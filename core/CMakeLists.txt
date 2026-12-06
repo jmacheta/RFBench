@@ -69,5 +69,7 @@ target_compile_definitions(
 )
 
 add_subdirectory(transport)
-add_subdirectory(server)
+if (RFBENCH_SERVER)
+  add_subdirectory(server)
+endif ()
 add_subdirectory(rfb)

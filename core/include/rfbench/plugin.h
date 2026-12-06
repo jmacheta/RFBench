@@ -191,9 +191,9 @@ typedef struct RfbenchInstrument {
 } RfbenchInstrument;
 
 enum RfbenchDriverFlags : uint32_t {
-  /* the engine runs this driver in a local relay; its vendor library is loaded in open, never when the module loads */
+  /* reserved for running the driver in a separate process; the engine ignores it */
   RFBENCH_DRIVER_ISOLATE = 1U << 0U,
-  RFBENCH_DRIVER_ONE_DEVICE_PER_PROCESS = 1U << 1U, /* each open instrument gets a local relay of its own */
+  RFBENCH_DRIVER_ONE_DEVICE_PER_PROCESS = 1U << 1U, /* reserved for one process per open instrument; the engine ignores it */
 };
 typedef enum RfbenchDriverFlags RfbenchDriverFlags;
 

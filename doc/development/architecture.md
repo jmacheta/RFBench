@@ -1,38 +1,35 @@
 # Architecture
 
+The current component plan is the [MVP plan](mvp_plan.md); this document describes the design as it stands.
+
 ## Processes
 
 ```
- GUI (browser)   Python   rfb CLI   agent (MCP)
-       └──────────┴─────────┴──────────┘
-                    │ API: JSON-RPC + binary frames over WebSocket
+ GUI (browser)   scripts   rfb CLI
+       └───────────┴─────────┘
+                    │ API: JSON-RPC + binary frames over WebSocket (frozen server)
            ┌────────┴─────────────────────────────┐
            │ rfb (engine)                         │
            │ instruments, sessions, measurements, │
            │ DSP pipeline, safety, recording      │
            │ built-in and loaded plugins          │
-           └───┬──────────────────────┬───────────┘
-               │ in process           │ driver protocol (local socket + shared memory, or TLS)
-        drivers of plugins      rfb-relay: started by the engine on this machine,
-                                or started by the user on any machine
+           └──────────────────┬───────────────────┘
+                              │ in process
+                       drivers of plugins
 ```
 
-- `rfbench_core` is a static library holding the model, the registry and the services; the engine and the relay link
-  it. Plugins link nothing of it.
-- The engine owns the instruments it uses ([sessions](../functional/instruments.md#sessions-and-sharing)); a relay
-  leases an instrument to one engine at a time.
-- The relay is a second executable built from the same core, in transport mode or in driver mode
-  ([remote instruments](../functional/remote_instruments.md)).
+- `rfbench_core` is a static library holding the model, the registry and the services; the engine links it. Plugins
+  link nothing of it.
+- The engine owns the instruments it uses ([sessions](../functional/instruments.md#sessions-and-sharing)).
+- The JSON-RPC server and the GUI are frozen: built only with `RFBENCH_SERVER=ON`, waiting to return as the web API.
 
 ## Source layout
 
 | Folder | Contents |
 | --- | --- |
-| `core/` | `rfbench_core` (the model, the plugin registry, the services) and its public headers, `plugin.h` among them; the engine executable `rfb` in `core/rfb/`; the transport library in `core/transport/`; the API server in `core/server/` |
-| `relay/` | the relay executable `rfb-relay` |
-| `gui/` | the web GUI (TypeScript), bundled into static files that the engine serves |
+| `core/` | `rfbench_core` (the model, the plugin registry, the services) and its public headers, `plugin.h` among them; the engine executable `rfb` in `core/rfb/`; the transport library in `core/transport/`; the frozen API server in `core/server/` |
+| `gui/` | the frozen web GUI (TypeScript), bundled into static files that the engine serves |
 | `plugins/` | drivers, one folder per plugin |
-| `python/` | the Python client package |
 | `schema/` | the OpenRPC schema and the code generator |
 | `tests/` | unit tests; hardware tests in `tests/hardware/` |
 
@@ -78,8 +75,7 @@ A plugin contributes any of:
 
 What a plugin adds beyond the schema (device settings, its own measurements) describes itself: a descriptor gives each
 setting's or parameter's name, type, unit, range or allowed values and help text. The API has generic calls that list
-descriptors and get, set or run by name, and the Python client, the GUI and the agent tools build their objects from
-the descriptors at run time.
+descriptors and get, set or run by name, and clients build their objects from the descriptors at run time.
 
 ## Capabilities in code
 
@@ -120,21 +116,8 @@ a dialect a profile cannot express, as the LibreVNA's, is C++ on top of `Scpi`.
 
 ## Isolated drivers
 
-A driver runs in the engine's process unless it needs isolation, and then the engine runs it in a local relay that it
-starts, supervises and stops itself; the user never starts these relays. The engine isolates a driver when:
-
-- its plugin asks for it, because its vendor library has symbols that clash with other libraries, or exists only for
-  another architecture (a 32-bit library);
-- its vendor library allows one device per process (the Linux RSA API 1.0.0014): each open instrument gets its own
-  relay;
-- the operator marks the driver isolated, or the driver crashed before: the engine restarts it isolated.
-
-The discovery of an isolated driver runs in a local relay as well, since it may need the vendor library.
-
-The local relay talks to the engine over a local socket for control and a shared-memory ring buffer for data, so that
-isolation costs no bandwidth. When it crashes, the engine marks its instruments disconnected, restarts it with a
-back-off and reapplies the last settings. A relay the user starts by hand, on this or another machine, is used in the
-same way once the engine has paired with it.
+A driver runs in the engine's process. The `RFBENCH_DRIVER_ISOLATE` flag of its description reserves the right to run
+in a separate process reached over a protocol; that mechanism is not built, and no driver asks for it yet.
 
 ## Threads and performance
 
@@ -195,20 +178,15 @@ settings and acquires again. Each request carries its client, so a client can ab
 the driver's abort every 10 ms until the aborted call returns. Closing refuses new requests, aborts the running call,
 joins both threads, then closes the driver.
 
-The API server (`rfbench_server`, Boost.Beast) has one event loop thread for its connections, sessions and instrument
-registry. The control threads' callbacks post their results into it, and discovering, opening and closing instruments,
-which may take seconds, run on one worker thread that keeps them in order, so the loop never waits for a device. The same port serves the GUI's files over HTTP from `<datadir>/rfbench/gui`, found
-relative to the executable like the plugins; a path that resolves outside that directory gets 404. With a certificate,
-every connection on the port is TLS (Beast's `ssl_stream` over OpenSSL, TLS 1.3, no session tickets), so a session holds
-a plain or a TLS WebSocket and the code that reads and writes it visits either. `session.hello` reads the token store
-at every call on the loop thread, so that `rfb token`, a separate process, takes effect at once.
-
-## Driver protocol
-
-A driver behind a relay is reached through the driver protocol of the
-[remote instruments](../functional/remote_instruments.md#the-driver-protocol): a proxy driver in the engine implements
-the capability structures by sending each call to the relay, which calls the real driver. Both sides use the types
-generated from the schema ([D4](../roadmap.md#open-decisions)), so the proxy is generated too.
+The frozen API server (`rfbench_server`, Boost.Beast, built only with `RFBENCH_SERVER=ON`) has one event loop thread
+for its connections, sessions and instrument registry. The control threads' callbacks post their results into it, and
+discovering, opening and closing instruments, which may take seconds, run on one worker thread that keeps them in
+order, so the loop never waits for a device. The same port serves the GUI's files over HTTP from
+`<datadir>/rfbench/gui`, found relative to the executable like the plugins; a path that resolves outside that directory
+gets 404. With a certificate, every connection on the port is TLS (Beast's `ssl_stream` over OpenSSL, TLS 1.3, no
+session tickets), so a session holds a plain or a TLS WebSocket and the code that reads and writes it visits either.
+`session.hello` reads the token store at every call on the loop thread, so that `rfb token`, a separate process, takes
+effect at once.
 
 ## Plugin search
 
@@ -222,12 +200,11 @@ that needs them and never in the current folder.
 ## Logging
 
 The engine and every driver log through the core's logger, each message tagged with its instrument; the log goes to a
-rotated file in the user's log directory. Clients subscribe to log messages through the API by level and instrument,
-and the agent tools read the recent messages of an instrument.
+rotated file in the user's log directory. Clients subscribe to log messages through the API by level and instrument.
 
 ## Targets
 
-The engine, the relay and plugins are built for 64-bit targets; the plugin structures are laid out without padding there.
+The engine and plugins are built for 64-bit targets; the plugin structures are laid out without padding there.
 
 ## Units and time
 

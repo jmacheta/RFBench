@@ -12,29 +12,25 @@ Everything builds through the presets in `CMakePresets.json`:
 The first three have workflow presets, for example `cmake --workflow --preset native-linux`. Executables and modules of
 a configuration land in `build/<preset>/<config>/bin` and `lib`, the layout of an installation, so `rfb` finds the
 plugin modules of the build tree and a test loads them from there. The test modules that `rfb` must refuse are in
-`build/<preset>/tests/modules/<config>`, and the `rfb_plugins` test passes that directory to `--plugin-path`.
+`build/<preset>/tests/modules/<config>`, and the `rfb_devices` test passes that directory to `--plugin-path`.
 
 Every test runs in its own process, so the plugin registry starts empty in each. A test that needs an instrument uses
 the simulated one, or, for a serial driver, a recorded session in `tests/data` replayed through the driver's address.
 
-The test `python_client` runs the Python client's tests in `python/tests` against `rfb serve` with the sim. CMake adds
-it when the Python it finds has `pytest` and `websockets`, and says so otherwise; the cache variable `Python3_EXECUTABLE`
-set to the interpreter of a virtual environment picks one that has them.
-
-TLS, the certificate and the token store need OpenSSL 3 (`find_package(OpenSSL)`; `libssl-dev`, which CI installs).
-Without it, the configure step says so, `rfb serve` listens on a loopback address only, accepts only the engine file's
-operator token, and `rfb token` fails. `rfbench_ut_security` tests the token store and the certificate,
-`rfbench_ut_server` the TLS server with a client that pins the certificate, the roles, a remote client (from
-`127.0.0.2`, an address other than the one it reaches) and the `Host` and `Origin` checks, and `python_client` the
-Python client over WSS with a pinned fingerprint and the `rfb token` commands. Tests set `XDG_CONFIG_HOME` and
-`XDG_RUNTIME_DIR` to directories of their own, so they never touch the user's certificate, tokens or engine file.
+The JSON-RPC server and the web GUI are frozen: `RFBENCH_SERVER` is OFF by default, and with it their code is not
+configured at all. With `-DRFBENCH_SERVER=ON`, the tests `rfbench_ut_server` and `rfbench_ut_security` are configured
+too, and TLS, the certificate and the token store need OpenSSL 3 (`find_package(OpenSSL)`; `libssl-dev`). Without it,
+the configure step says so, `rfb serve` listens on a loopback address only, accepts only the engine file's operator
+token, and `rfb token` fails. `rfbench_ut_security` tests the token store and the certificate, and `rfbench_ut_server`
+the TLS server with a client that pins the certificate, the roles, a remote client (from `127.0.0.2`, an address other
+than the one it reaches) and the `Host` and `Origin` checks. Tests set `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR` to
+directories of their own, so they never touch the user's certificate, tokens or engine file.
 
 The SoapySDR plugin is built when `find_package(SoapySDR CONFIG)` finds SoapySDR, and the configure step says so when it
 leaves the plugin out; CI installs `libsoapysdr-dev`. The build copies the Soapy profiles next to the module. The tests
-of its addresses and profiles (`rfbench_ut_soapysdr`) need neither SoapySDR nor a device, and `rfb_capture` records the
-sim's IQ source.
+of its addresses and profiles (`rfbench_ut_soapysdr`) need neither SoapySDR nor a device.
 
-The GUI is built when CMake finds npm (`-DRFBENCH_GUI=OFF` leaves it out): `npm ci` installs the pinned build tools
+The GUI is built with `RFBENCH_SERVER=ON` when CMake also finds npm: `npm ci` installs the pinned build tools
 into `gui/node_modules`, and esbuild bundles `gui/src` into `build/<preset>/<config>/share/rfbench/gui`, where `rfb serve`
 finds it. The tests `gui_check` (`tsc --noEmit`) and `gui_unit` (`node --test`, the frame decoder, the axis labels, the markers and the device settings logic)
 run in `gui/`, and `rfb_serve_gui_link` checks the link `rfb serve` prints; CMake adds them with the GUI.
@@ -45,10 +41,10 @@ label is a regular expression and `hardware_long` would match `-L hardware`: run
 `RFBENCH_HARDWARE=1 ctest --preset native-linux -L hw_long`. `rfbench_hw_soapysdr` loads the SoapySDR plugin's module, so that its profiles apply, runs on
 every SoapySDR device discovered, one at a time, prints the rates, sample counts, levels, traces per second, peaks, device settings
 and the effect of a gain change it measured, and skips when there is none. `RFBENCH_RECORD_DIR=<dir>` makes the tinySA test record its attenuation and device settings sessions there, which is
-how `tests/data/tinysa_ultra_attenuation.jsonl` and `tinysa_ultra_settings.jsonl` were made; the other recordings were made with
-`rfb sweep 'tinysa:/dev/ttyACM1?record=<file>'` and, for the abort and synchronization sessions, edited from them.
+how `tests/data/tinysa_ultra_attenuation.jsonl` and `tinysa_ultra_settings.jsonl` were made; the other recordings were made by
+opening the device with `?record=<file>` in its address and, for the abort and synchronization sessions, edited from them.
 `rfbench_hw_librevna` needs LibreVNA-GUI and the LibreVNA, and for its generator test the LibreSDR over USB with the
-LibreVNA's port 1 cabled to its input through 13 dB of attenuation; it never sets the generator above −30 dBm, gives the
+LibreVNA's port 1 cabled to its input through 3 dB of attenuation; it never sets the generator above −30 dBm, gives the
 engine's limit of −20 dBm, keeps the LibreSDR's gain at 10 dB and switches the output off at its end, also when it fails.
 Its first test records its session, in which no output is on, to `librevna_modes.jsonl` in the build tree;
 `tests/data/librevna_modes.jsonl` is that recording with the polls of a running sweep cut to two, and

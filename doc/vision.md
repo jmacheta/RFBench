@@ -7,8 +7,8 @@ one vendor or one device, with five data formats and no common way to script the
 R&S InstrumentView and VSE, Keysight PathWave, Signal Hound Spike) are closed, mostly Windows-only and drive only their
 own hardware. Open-source tools cover slices: SDR receivers (SDR++, SDRangel), single-device GUIs (QtTinySA,
 LibreVNA-GUI), driver libraries without a GUI or a common model (PyMeasure, QCoDeS), raw SCPI consoles (lxi-tools) and
-oscilloscope-centered clients (ngscopeclient). AI agents can drive a scope through one of many MCP servers, but none of
-them knows what a resolution bandwidth or a channel power measurement is.
+oscilloscope-centered clients (ngscopeclient). AI agents can drive a scope through one of many generic bridges, but none
+of them knows what a resolution bandwidth or a channel power measurement is.
 
 ## What RFBench is
 
@@ -20,8 +20,7 @@ A vendor-neutral RF measurement application:
   instrument able to deliver the data they need, natively on the instrument when it offers them;
 - results that carry everything needed to trust and repeat them: the settings the instrument actually applied, its
   identity, the calibration state of the values and overload flags;
-- one API used by the GUI, Python scripts, the command line and AI agents, so that anything the GUI does can be
-  automated;
+- one API used by the GUI, scripts, the command line and AI agents, so that anything the GUI does can be automated;
 - device support in plugins, loaded at run time or linked into the program;
 - Linux, Windows and macOS.
 
@@ -39,8 +38,7 @@ A vendor-neutral RF measurement application:
 
 1. **Computation runs in the engine, by default on the user's machine.** The engine, its signal processing and the
    measurements run on the user's machine, or on a lab server in the headless topology. Only the connection to an
-   instrument is remote: a relay next to the instrument forwards its transport, or hosts its driver when the vendor
-   library has to run there ([remote instruments](functional/remote_instruments.md)).
+   instrument is remote.
 2. **The GUI has no private API.** The GUI is a client of the same API as scripts and agents.
 3. **Capabilities, not instrument classes.** An instrument offers capabilities (a swept spectrum, an IQ stream,
    S-parameters, a tracking generator); a device that is both a spectrum analyzer and a VNA offers both
@@ -61,10 +59,9 @@ A vendor-neutral RF measurement application:
 | Topology | Where things run | Typical use |
 | --- | --- | --- |
 | Single machine | engine, GUI and instruments (LAN or USB) on one PC | bench work |
-| Relay | engine and GUI on the user's PC; a relay on a Raspberry Pi or mini-PC next to a remote instrument | instrument in another room, lab or chamber |
 | Headless engine | engine on a lab server; GUIs, scripts and agents connect over the network | CI, long monitoring, agents, shared instruments |
 
-The topologies combine: a headless engine can use relays.
+The topologies combine: a headless engine serves the bench and the machines around it.
 
 ## Scope
 

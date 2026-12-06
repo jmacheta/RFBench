@@ -48,26 +48,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # SoapySDR builds the SoapySDR plugin; its unit tests need no device. OpenSSL gives the server TLS and tokens
-      - name: 🔧 Install Ninja, GCC 14, SoapySDR and OpenSSL
+      # SoapySDR builds the SoapySDR plugin; its unit tests need no device; the server and the GUI are off by default, so Node.js and OpenSSL are not needed
+      - name: 🔧 Install Ninja, GCC 14 and SoapySDR
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libsoapysdr-dev libssl-dev
+          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libsoapysdr-dev
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
-
-      # a virtual environment first on the PATH is the Python that CMake finds, so the python_client test runs
-      - name: 🐍 Install the Python client's test dependencies
-        run: |
-          python3 -m venv "$HOME/venv"
-          "$HOME/venv/bin/pip" install pytest websockets numpy
-          echo "VIRTUAL_ENV=$HOME/venv" >> "$GITHUB_ENV"
-          echo "$HOME/venv/bin" >> "$GITHUB_PATH"
-
-      # Node.js builds the GUI and runs its type check and unit tests
-      - name: 🟩 Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
 
       - name: 🔨 Configure, build, test
         uses: lukka/run-cmake@5d55ea7949e25f69f0ecb516d8d572297e03a956 # v10.9

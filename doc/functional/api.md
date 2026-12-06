@@ -1,7 +1,8 @@
 # Client API
 
-The engine's API, version 1.0, as the GUI, the Python client, the command line and the agent tools use it. The general
-rules (tokens, roles, TLS, versioning policy) are in [interfaces](interfaces.md#api); this document lists the messages.
+The engine's API, version 1.0, as the GUI and the API clients use it. The server that speaks it is frozen: built only
+with `RFBENCH_SERVER=ON` ([the MVP plan](../development/mvp_plan.md)). The general rules (tokens, roles, TLS,
+versioning policy) are in [interfaces](interfaces.md#api); this document lists the messages.
 
 ## Transport
 

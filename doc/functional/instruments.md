@@ -1,5 +1,8 @@
 # Instruments
 
+The API server and the GUI that present most of this are frozen: built only with `RFBENCH_SERVER=ON`
+([the MVP plan](../development/mvp_plan.md)).
+
 ## Model
 
 An **instrument** is one connected device. It has an identity (vendor, model, serial number, firmware, options) and
@@ -210,10 +213,9 @@ The LibreVNA driver records a session at the address `librevna:<serial>?record=<
 `librevna:replay=<file>`, where no LibreVNA-GUI is started; the file is the same JSON Lines with the SCPI commands and
 replies.
 
-`rfb capture` records the IQ samples of one settings generation as SigMF: `<file>.sigmf-data` holds CF32 little-endian
-samples, and `<file>.sigmf-meta` has `core:sample_rate`, `core:frequency`, `core:datetime` and, in the `rfbench`
-namespace, the address, the applied settings, the calibration state, the full scale, the level accuracy and the number
-of blocks after lost samples.
+IQ recordings are stored as SigMF: `<file>.sigmf-data` holds CF32 little-endian samples, and `<file>.sigmf-meta` has
+`core:sample_rate`, `core:frequency`, `core:datetime` and, in the `rfbench` namespace, the address, the applied
+settings, the calibration state, the full scale, the level accuracy and the number of blocks after lost samples.
 
 A serial driver records a session when its address ends in `?record=<file>` (`tinysa:/dev/ttyACM1?record=session.jsonl`),
 and replays one at the address `tinysa:replay=<file>`. The file is JSON Lines: one object per command sent (`tx`) and per
@@ -380,8 +382,8 @@ comes back.
 ## Discovery
 
 The engine lists instruments it can reach without configuration: LXI and mDNS on the LAN, USBTMC and known USB serial
-devices (tinySA, NanoVNA), SoapySDR enumeration, vendor libraries' own search, and relays announced on the LAN. A
-device it cannot discover (a raw socket on a fixed address, GPIB) is added by its address once and remembered.
+devices (tinySA, NanoVNA), SoapySDR enumeration, and vendor libraries' own search. A device it cannot discover (a raw
+socket on a fixed address, GPIB) is added by its address once and remembered.
 
 USB access needs no manual step: on Linux the package installs udev rules for the supported devices; on Windows, USB
 serial devices use the system's driver, and USBTMC devices use the driver of an installed VISA or, for a device that has

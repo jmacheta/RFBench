@@ -45,7 +45,6 @@ words:
 - bindir
 - bugprone
 - buildsystems
-- cacheprovider
 - ccdf
 - cispr
 - cppcheck
@@ -54,6 +53,7 @@ words:
 - dbfs
 - dbmv
 - dbuv
+- deleter
 - dladdr
 - dlopen
 - docdir
@@ -72,9 +72,11 @@ words:
 - fstack
 - ftrivial
 - fwrev
+- gcov
 - glibcxx
 - gnuc
 - gpib
+- graphviz
 - hann
 - hdronly
 - hicpp
@@ -108,15 +110,12 @@ words:
 - nolintnextline
 - nosniff
 - nullptr
-- numpy
 - overrange
 - papr
 - pdeathsig
 - plutosdr
 - pocketfft
 - psabi
-- pytest
-- pythonpath
 - replugged
 - retuned
 - retunes
@@ -130,7 +129,6 @@ words:
 - scpi
 - sdrangel
 - sdrplay
-- setuptools
 - siglent
 - sigmf
 - soapyrsa
@@ -138,6 +136,7 @@ words:
 - solt
 - soname
 - soversion
+- strided
 - streamable
 - streq
 - strequal
@@ -148,6 +147,7 @@ words:
 - trac
 - tsan
 - typeinfo
+- uhubctl
 - uncal
 - usbtmc
 - usrp

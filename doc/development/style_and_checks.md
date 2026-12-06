@@ -30,7 +30,7 @@ Rules no tool checks:
 - the top-level `CMakeLists.txt` holds only `project`, options, `include` and `add_subdirectory`; headers go through
   `target_sources` `FILE_SET`, never `target_include_directories`; the language standard comes from
   `target_compile_features`; target names are snake_case; CMake variables have no leading `_`;
-- `core/`, `relay/` and `plugins/` define only the product's targets; helper targets for tests live in `tests/`.
+- `core/` and `plugins/` define only the product's targets; helper targets for tests live in `tests/`.
 
 ## Documentation
 

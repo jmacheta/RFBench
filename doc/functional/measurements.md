@@ -1,5 +1,8 @@
 # Measurements
 
+The API server and the GUI that present most of these are frozen: built only with `RFBENCH_SERVER=ON`
+([the MVP plan](../development/mvp_plan.md)).
+
 ## How a measurement runs
 
 A measurement takes its parameters (for channel power: center, bandwidth, integration method), sets the instrument up,
@@ -85,7 +88,7 @@ labeled pre-compliance.
 
 ## Host implementations
 
-The engine computes these on any spectrum trace, in the [API](api.md#measurements-and-limit-lines), the GUI and Python. Each point
+The engine computes these on any spectrum trace, in the [API](api.md#measurements-and-limit-lines) and the GUI. Each point
 of a trace stands for the power in the trace's ENBW at its frequency:
 
 - **channel power** is the mean power of the points within the band times the bandwidth over the ENBW, so that a flat noise floor

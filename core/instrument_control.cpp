@@ -92,7 +92,7 @@ template <class Call> auto InstrumentControl::call_driver(Call &&call, Instrumen
     }
   }
   if(!result.has_value() && result.error().status == RFBENCH_ERROR_DISCONNECTED) {
-    // ponytail: no reconnect yet; the instrument stays disconnected until it is closed (the relay supervisor of step 14 reconnects)
+    // ponytail: no reconnect yet; the instrument stays disconnected until it is closed
     log(RFBENCH_LOG_WARNING, instrument->address() + ": disconnected: " + result.error().message);
     set_state(InstrumentState::disconnected);
   }

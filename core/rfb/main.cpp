@@ -9,7 +9,9 @@
 #include <string_view>
 #include <vector>
 
+#ifdef RFBENCH_SERVER
 #include "commands.hpp"
+#endif
 #include "rfbench/instrument.hpp"
 #include "rfbench/log.hpp"
 #include "rfbench/plugin_search.hpp"
@@ -18,14 +20,21 @@
 
 namespace {
 
-constexpr std::string_view usage = R"(Usage: rfb [--log-level debug|info|warning|error] [--plugin-path <dir>]... <command> [options]
+constexpr std::string_view usage_head = R"(Usage: rfb [--log-level debug|info|warning|error] [--plugin-path <dir>]... <command> [options]
        rfb --version | --help
 
 Options:
   --plugin-path <dir>   search this directory for plugin modules too (repeatable)
 
 Commands:
-  serve [--port <n>] [--listen <address>] [--tls] [--max-output-dbm <dBm>] [--remote-outputs]
+)";
+
+constexpr std::string_view devices_usage = R"(  devices   list the loaded plugins with their versions, the refused modules with the reason, and the
+            devices the drivers find: address, vendor, model, serial, label; takes no measurement
+)";
+
+#ifdef RFBENCH_SERVER
+constexpr std::string_view server_usage = R"(  serve [--port <n>] [--listen <address>] [--tls] [--max-output-dbm <dBm>] [--remote-outputs]
             run the API server at ws://127.0.0.1:7350/api until Ctrl-C; --port 0 picks a free port; the port and the
             operator token go to $XDG_RUNTIME_DIR/rfbench/engine.json; an address that is not a loopback address, or
             --tls, serves over TLS with the certificate in $XDG_CONFIG_HOME/rfbench, made at the first start;
@@ -33,17 +42,19 @@ Commands:
             agents and clients on other machines switch outputs on
   token create --role operator|script|agent [--label <label>] | token list | token revoke <label>
             manage the tokens that clients, on other machines too, present; create prints the token once
-  plugins   list the plugins and the modules that were refused
-  discover  list the devices the drivers find: address, vendor, model, serial, label
-  sweep <address> [--center <Hz>] [--span <Hz>] [--start <Hz> --stop <Hz>] [--points <n>] [--rbw <Hz>]
-        [--format csv|json] [--output <file>]
-            take one trace; numbers accept 100e6 and the suffixes k, M, G
-  watch <address> [settings as in sweep] [--count <n>]
-            sweep continuously and print a line per trace (time, settings generation, points, peak); Ctrl-C stops
-  capture <address> [--center <Hz>] [--rate <Hz>] [--bandwidth <Hz>] [--gain <dB>] (--seconds <s> | --samples <n>)
-          -o <file>
-            record IQ samples as SigMF (<file>.sigmf-data, <file>.sigmf-meta) and print a line per second of samples
 )";
+#endif
+
+/**
+ * Prints the usage of the commands that this build has.
+ */
+void print_usage() {
+  std::print("{}", usage_head);
+#ifdef RFBENCH_SERVER
+  std::print("{}", server_usage);
+#endif
+  std::print("{}", devices_usage);
+}
 
 /**
  * Reports a command line error.
@@ -58,11 +69,11 @@ int usage_error(std::string_view message) {
 }
 
 /**
- * Prints the plugins and the refusals.
+ * Prints the loaded plugins and the refused modules, then the devices that the drivers found.
  *
  * @return the exit code 0
  */
-int list_plugins() {
+int list_devices() {
   auto const plugins = rfbench::plugins();
   auto const errors = rfbench::plugin_errors();
   if(plugins.empty() && errors.empty()) {
@@ -81,15 +92,6 @@ int list_plugins() {
   for(std::string const &error : errors) {
     std::println("refused: {}", error);
   }
-  return 0;
-}
-
-/**
- * Prints the devices that the drivers found.
- *
- * @return the exit code 0
- */
-int list_devices() {
   for(rfbench::DeviceInfo const &device : rfbench::discover()) {
     std::println("{}\t{}\t{}\t{}\t{}", device.address, device.vendor, device.model, device.serial, device.label);
   }
@@ -109,7 +111,7 @@ int run(std::span<std::string_view const> args) {
   for(std::size_t i = 0; i < args.size(); ++i) {
     std::string_view const arg = args[i];
     if(arg == "--help") {
-      std::print("{}", usage);
+      print_usage();
       return 0;
     }
     if(arg == "--version") {
@@ -136,31 +138,28 @@ int run(std::span<std::string_view const> args) {
     return usage_error("no command");
   }
   std::string_view const command = rest.front();
+  auto load = [&] {
+    std::vector<std::filesystem::path> directories = rfbench::default_plugin_directories();
+    directories.insert(directories.end(), plugin_paths.begin(), plugin_paths.end());
+    rfbench::load_plugins(directories);
+  };
+#ifdef RFBENCH_SERVER
   if(command == "token") {
     return token_command(std::span{rest}.subspan(1));
   }
-  if(command != "serve" && command != "plugins" && command != "discover" && command != "sweep" && command != "watch" && command != "capture") {
-    return usage_error(command.starts_with('-') ? std::format("unknown option '{}'", command) : std::format("unknown command '{}'", command));
-  }
-  if((command == "plugins" || command == "discover") && rest.size() > 1) {
-    return usage_error(std::format("unexpected argument '{}'", rest[1]));
-  }
-  std::vector<std::filesystem::path> directories = rfbench::default_plugin_directories();
-  directories.insert(directories.end(), plugin_paths.begin(), plugin_paths.end());
-  rfbench::load_plugins(directories);
-  if(command == "plugins") {
-    return list_plugins();
-  }
-  if(command == "discover") {
-    return list_devices();
-  }
   if(command == "serve") {
+    load();
     return serve_command(std::span{rest}.subspan(1));
   }
-  if(command == "capture") {
-    return capture_command(std::span{rest}.subspan(1));
+#endif
+  if(command != "devices") {
+    return usage_error(command.starts_with('-') ? std::format("unknown option '{}'", command) : std::format("unknown command '{}'", command));
   }
-  return command == "sweep" ? sweep_command(std::span{rest}.subspan(1)) : watch_command(std::span{rest}.subspan(1));
+  if(rest.size() > 1) {
+    return usage_error(std::format("unexpected argument '{}'", rest[1]));
+  }
+  load();
+  return list_devices();
 }
 
 } // namespace

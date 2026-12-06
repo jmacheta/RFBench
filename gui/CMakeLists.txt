@@ -1,8 +1,9 @@
-# The web GUI: TypeScript bundled by esbuild into <datadir>/rfbench/gui, where the engine finds it; left out without npm
-find_program(NPM_EXECUTABLE npm)
-if (NOT RFBENCH_GUI)
+# The web GUI of the frozen server: TypeScript bundled by esbuild into <datadir>/rfbench/gui, where the engine finds it; built only with RFBENCH_SERVER=ON and npm
+if (NOT RFBENCH_SERVER)
   return()
-elseif (NOT NPM_EXECUTABLE)
+endif ()
+find_program(NPM_EXECUTABLE npm)
+if (NOT NPM_EXECUTABLE)
   message(STATUS "The web GUI is left out: it needs npm (Node.js 22.18 or newer)")
   return()
 endif ()

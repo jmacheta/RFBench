@@ -63,17 +63,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # SoapySDR builds the SoapySDR plugin; its unit tests need no device. OpenSSL gives the server TLS and tokens
-      - name: 🔧 Install Ninja, GCC 14, SoapySDR and OpenSSL
+      # SoapySDR builds the SoapySDR plugin. The server and the GUI are off by default, so Node.js and OpenSSL are not needed
+      - name: 🔧 Install Ninja, GCC 14 and SoapySDR
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libsoapysdr-dev libssl-dev
+          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libsoapysdr-dev
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
-
-      - name: 🟩 Install Node.js, which builds the GUI
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
 
       - name: 🔨 Build and install
         run: |

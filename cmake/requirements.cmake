@@ -4,19 +4,22 @@ include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# JSON of the API and of the command line
+# JSON of the session recordings, of the SoapySDR profiles and, with RFBENCH_SERVER=ON, of the API
 CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)
 
-# WebSocket and HTTP of the API server: Boost.Beast over Boost.Asio, header-only; only Beast and what it needs are configured
-CPMAddPackage(
-  NAME Boost VERSION 1.92.0 URL https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-cmake.tar.xz
-  OPTIONS "BOOST_INCLUDE_LIBRARIES beast" "BOOST_CONTAINER_HEADER_ONLY ON" "BOOST_SKIP_INSTALL_RULES ON" SYSTEM YES EXCLUDE_FROM_ALL YES
-)
+# the frozen server and its GUI: configured only when RFBENCH_SERVER is ON
+if (RFBENCH_SERVER)
+  # WebSocket and HTTP of the API server: Boost.Beast over Boost.Asio, header-only; only Beast and what it needs are configured
+  CPMAddPackage(
+    NAME Boost VERSION 1.92.0 URL https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-cmake.tar.xz
+    OPTIONS "BOOST_INCLUDE_LIBRARIES beast" "BOOST_CONTAINER_HEADER_ONLY ON" "BOOST_SKIP_INSTALL_RULES ON" SYSTEM YES EXCLUDE_FROM_ALL YES
+  )
 
-# TLS of the API server and the hashes of its token store; without OpenSSL, rfb serve listens on the loopback interface only
-find_package(OpenSSL 3)
-if (NOT OpenSSL_FOUND)
-  message(STATUS "OpenSSL is not found: rfb serve listens on the loopback interface only, and rfb token is unavailable")
+  # TLS of the API server and the hashes of its token store; without OpenSSL, rfb serve listens on the loopback interface only
+  find_package(OpenSSL 3)
+  if (NOT OpenSSL_FOUND)
+    message(STATUS "OpenSSL is not found: rfb serve listens on the loopback interface only, and rfb token is unavailable")
+  endif ()
 endif ()
 
 # FFTs of the spectrum from IQ: pocketfft's header-only C++ version (BSD-3-Clause), single-threaded
