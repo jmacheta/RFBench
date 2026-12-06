@@ -1,0 +1,10 @@
+{
+  "sample_rates_hz": [4000000, 2000000, 1000000, 10000000],
+  "gain_db": 40,
+  "dc_offset_auto": true,
+  "calibration": "relative",
+  "usable_bandwidth_fraction": 0.8,
+  "dc_exclusion_hz": 15000,
+  "stream_latency_s": 0.15,
+  "tx_full_scale_dbm": 7
+}

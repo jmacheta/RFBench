@@ -1,0 +1,8 @@
+build/
+install/
+.cpm-cache/
+CMakeUserPresets.json
+.cache/
+__pycache__/
+*.pyc
+node_modules/

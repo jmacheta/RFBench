@@ -1,0 +1,112 @@
+// TcpSocket on POSIX: a non-blocking socket without Nagle's delay, poll for the timeouts.
+#include <array>
+#include <cerrno>
+#include <string>
+#include <utility>
+
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "posix_io.hpp"
+#include "rfbench/transport/tcp_socket.hpp"
+
+namespace rfbench::transport {
+
+namespace {
+
+constexpr std::chrono::milliseconds write_timeout{1000};
+
+} // namespace
+
+struct TcpSocket::Impl {
+  int fd;
+  std::string pending; // bytes read and not returned yet
+
+  explicit Impl(int fd) : fd{fd} {}
+  Impl(Impl const &) = delete;
+  Impl &operator=(Impl const &) = delete;
+  ~Impl() { ::close(fd); }
+};
+
+TcpSocket::TcpSocket(std::unique_ptr<Impl> impl) noexcept : impl{std::move(impl)} {}
+TcpSocket::TcpSocket(TcpSocket &&other) noexcept = default;
+TcpSocket &TcpSocket::operator=(TcpSocket &&other) noexcept = default;
+TcpSocket::~TcpSocket() = default;
+
+Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port, std::chrono::milliseconds timeout) {
+  addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo *found = nullptr;
+  if(int const code = ::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found); code != 0) {
+    return std::unexpected{Error{.status = Status::failed, .message = "cannot resolve " + host + ": " + ::gai_strerror(code)}};
+  }
+  std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> const addresses{found, ::freeaddrinfo};
+  std::string const where = host + ":" + std::to_string(port);
+  int const fd = ::socket(found->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if(fd < 0) {
+    return posix::system_error("socket");
+  }
+  auto impl = std::make_unique<Impl>(fd); // closes the socket on every return below
+  int const on = 1;
+  if(::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) != 0) {
+    return posix::system_error("configure the connection to " + where);
+  }
+  if(::connect(fd, found->ai_addr, found->ai_addrlen) != 0) {
+    if(errno != EINPROGRESS) {
+      return posix::system_error("connect to " + where);
+    }
+    auto const ready = posix::wait_for(fd, POLLOUT, timeout);
+    if(!ready.has_value()) {
+      return std::unexpected{ready.error()};
+    }
+    if(!ready.value()) {
+      return std::unexpected{Error{.status = Status::timeout, .message = where + " does not answer"}};
+    }
+    int code = 0;
+    socklen_t size = sizeof(code);
+    if(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
+      errno = code;
+      return posix::system_error("connect to " + where);
+    }
+  }
+  return TcpSocket{std::move(impl)};
+}
+
+Result<void> TcpSocket::write(std::string_view data) {
+  while(!data.empty()) {
+    ssize_t const written = ::send(impl->fd, data.data(), data.size(), MSG_NOSIGNAL); // a closed peer is an error, not SIGPIPE
+    if(written >= 0) {
+      data.remove_prefix(static_cast<std::size_t>(written));
+    } else if(errno == EAGAIN || errno == EINTR) {
+      auto const ready = posix::wait_for(impl->fd, POLLOUT, write_timeout);
+      if(!ready.has_value()) {
+        return std::unexpected{ready.error()};
+      }
+      if(!ready.value()) {
+        return std::unexpected{Error{.status = Status::timeout, .message = "the connection does not accept data"}};
+      }
+    } else {
+      return posix::system_error("send");
+    }
+  }
+  return {};
+}
+
+Result<std::string> TcpSocket::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
+  return posix::read_until(impl->fd, impl->pending, delimiter, timeout);
+}
+
+void TcpSocket::discard_input() {
+  impl->pending.clear();
+  std::array<char, 4096> chunk{};
+  while(::recv(impl->fd, chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) { // a closed connection fails the next read anyway
+  }
+}
+
+} // namespace rfbench::transport

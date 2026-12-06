@@ -1,0 +1,81 @@
+{"rfbench_serial_recording":1}
+{"t":5.3e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.000107,"dir":"rx","data":"LibreVNA,LibreVNA-GUI,Not connected,1.6.5\n"}
+{"t":0.000144,"dir":"tx","data":"GEN:PORT 0\n"}
+{"t":0.000171,"dir":"tx","data":"*ESR?\n"}
+{"t":0.000195,"dir":"rx","data":"0\n"}
+{"t":0.000224,"dir":"tx","data":"SA:TRACK:EN FALSE\n"}
+{"t":0.000408,"dir":"tx","data":"*ESR?\n"}
+{"t":0.000457,"dir":"rx","data":"0\n"}
+{"t":0.000491,"dir":"tx","data":"DEV:MODE SA\n"}
+{"t":0.000518,"dir":"tx","data":"*ESR?\n"}
+{"t":0.001418,"dir":"rx","data":"0\n"}
+{"t":0.001495,"dir":"tx","data":"SA:ACQ:SINGLE TRUE\n"}
+{"t":0.001529,"dir":"tx","data":"*ESR?\n"}
+{"t":0.001779,"dir":"rx","data":"0\n"}
+{"t":0.001854,"dir":"tx","data":"DEV:LIST?\n"}
+{"t":0.029181,"dir":"rx","data":"209D30805532\n"}
+{"t":0.029265,"dir":"tx","data":"DEV:CONN 209D30805532\n"}
+{"t":0.029302,"dir":"tx","data":"DEV:CONN?\n"}
+{"t":0.068437,"dir":"rx","data":"209D30805532\n"}
+{"t":0.068523,"dir":"tx","data":"*ESR?\n"}
+{"t":0.068754,"dir":"rx","data":"0\n"}
+{"t":0.068832,"dir":"tx","data":"DEV:INF:FWREV?\n"}
+{"t":0.068864,"dir":"rx","data":"1.6.5\n"}
+{"t":0.068894,"dir":"tx","data":"DEV:INF:HWREV?\n"}
+{"t":0.068916,"dir":"rx","data":"1 Rev.B\n"}
+{"t":0.068944,"dir":"tx","data":"DEV:INF:LIM:MINF?\n"}
+{"t":0.068977,"dir":"rx","data":"0\n"}
+{"t":0.069025,"dir":"tx","data":"DEV:INF:LIM:MAXF?\n"}
+{"t":0.069055,"dir":"rx","data":"6e+09\n"}
+{"t":0.069085,"dir":"tx","data":"DEV:INF:LIM:MINPOW?\n"}
+{"t":0.069107,"dir":"rx","data":"-40\n"}
+{"t":0.069135,"dir":"tx","data":"DEV:INF:LIM:MAXPOW?\n"}
+{"t":0.069157,"dir":"rx","data":"0\n"}
+{"t":0.069184,"dir":"tx","data":"DEV:INF:LIM:MINRBW?\n"}
+{"t":0.069214,"dir":"rx","data":"13\n"}
+{"t":0.069261,"dir":"tx","data":"DEV:INF:LIM:MAXRBW?\n"}
+{"t":0.069286,"dir":"rx","data":"111500\n"}
+{"t":0.069314,"dir":"tx","data":"GEN:FREQ?\n"}
+{"t":0.069336,"dir":"rx","data":"1e+09\n"}
+{"t":0.069363,"dir":"tx","data":"GEN:LVL?\n"}
+{"t":0.069384,"dir":"rx","data":"-40\n"}
+{"t":0.069411,"dir":"tx","data":"SA:FREQ:CENT?\n"}
+{"t":0.069432,"dir":"rx","data":"1000000000\n"}
+{"t":0.069462,"dir":"tx","data":"SA:FREQ:SPAN?\n"}
+{"t":0.069491,"dir":"rx","data":"100000000\n"}
+{"t":0.069521,"dir":"tx","data":"SA:ACQ:RBW?\n"}
+{"t":0.069543,"dir":"rx","data":"10000\n"}
+{"t":0.06957,"dir":"tx","data":"SA:ACQ:DET?\n"}
+{"t":0.069591,"dir":"rx","data":"+PEAK\n"}
+{"dir": "tx", "data": "GEN:PORT 0\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "SA:TRACK:EN FALSE\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "DEV:MODE GEN\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "GEN:FREQ 433920000\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "GEN:LVL -30.00\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "GEN:PORT 1\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "GEN:PORT 0\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "SA:TRACK:EN FALSE\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "GEN:PORT 0\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "SA:TRACK:EN FALSE\n"}
+{"dir": "tx", "data": "*ESR?\n"}
+{"dir": "rx", "data": "0\n"}
+{"dir": "tx", "data": "DEV:DISC\n"}

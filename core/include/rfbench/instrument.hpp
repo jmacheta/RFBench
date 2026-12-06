@@ -1,0 +1,400 @@
+#ifndef RFBENCH_INSTRUMENT_HPP
+#define RFBENCH_INSTRUMENT_HPP
+
+#include <chrono>
+#include <complex>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "rfbench/plugin.h"
+
+// The engine's side of the instrument interface: C++ objects over the C tables of the drivers. Calls on one instrument come from one thread
+// at a time, as plugin.h requires.
+
+namespace rfbench {
+
+// Why a call failed.
+struct Error {
+  RfbenchStatus status;
+  std::uint64_t field; // the fields bit of the setting that failed, 0 when none
+  std::string message;
+};
+
+// A device that a driver found.
+struct DeviceInfo {
+  std::string address;
+  std::string driver;
+  std::string vendor;
+  std::string model;
+  std::string serial;
+  std::string label;
+};
+
+// An instrument's identity as a copy.
+struct Identity {
+  std::string vendor;
+  std::string model;
+  std::string serial;
+  std::string firmware;
+  std::string options;
+  std::vector<std::string> capabilities;
+  std::vector<std::string> active_capabilities;
+};
+
+// The limits as a copy; the pointers of limits are nullptr, the lists are in the vectors.
+struct SpectrumLimits {
+  RfbenchSpectrumLimits limits;
+  std::vector<double> rbw_values;
+  std::vector<std::uint32_t> points_values;
+};
+
+// A trace and what it was taken with.
+struct Trace {
+  std::vector<float> levels; // equally spaced from start_hz to stop_hz
+  std::uint32_t flags;       // RfbenchResultFlags
+  double start_hz;
+  double stop_hz;
+  double level_accuracy_db; // NaN when unknown
+  std::int64_t start_ns;    // UTC
+  std::int64_t end_ns;
+  RfbenchLevelUnit unit;
+  RfbenchCalibration calibration;
+  RfbenchTimeSource time_source;
+  std::uint64_t settings_generation; // the generation the trace was taken in
+  RfbenchSpectrumSettings applied;
+  std::vector<float> negative_levels; // the negative peaks of AUTO_PEAK, empty when the driver delivered none
+};
+
+// A device setting's description as a copy; the pointers of its fields are nullptr.
+struct SettingDescriptor {
+  RfbenchValueType type;
+  std::uint32_t flags; // RfbenchSettingFlags
+  std::string name;
+  std::string label;
+  std::string help;
+  std::string unit;
+  RfbenchRange range; // NaN for what the setting does not have
+  std::vector<std::string> choices;
+};
+
+// What came with a block of IQ samples; the samples are in the caller's buffer.
+struct IqBlock {
+  std::uint32_t count;               // samples written
+  std::uint32_t flags;               // RfbenchResultFlags
+  std::uint64_t first_sample;        // index since start; a jump shows lost samples
+  std::uint64_t settings_generation; // the generation every sample was taken in
+  double full_scale;                 // the sample magnitude of 0 dBFS
+  double level_accuracy_db;          // NaN when unknown
+  std::int64_t time_ns;              // time of the first sample, UTC
+  RfbenchCalibration calibration;
+  RfbenchTimeSource time_source;
+};
+
+/**
+ * Asks every registered driver for its devices. A driver that fails is logged and skipped.
+ *
+ * @return the devices, driver by driver
+ */
+[[nodiscard]] std::vector<DeviceInfo> discover();
+
+/**
+ * Makes spectrum settings that request nothing: struct_size is set, the doubles are NaN, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchSpectrumSettings make_spectrum_settings() noexcept;
+
+/**
+ * Makes IQ settings that request nothing: struct_size is set, the doubles are NaN, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchIqSettings make_iq_settings() noexcept;
+
+/**
+ * Makes signal source settings that request nothing: struct_size is set, the doubles are NaN, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchSignalSourceSettings make_source_settings() noexcept;
+
+/**
+ * Makes an empty value of a type, ready for a driver to fill: struct_size is set.
+ *
+ * @param type the value's type
+ *
+ * @return the value
+ */
+[[nodiscard]] RfbenchValue make_value(RfbenchValueType type) noexcept;
+
+// The spectrum.v1 capability of an open instrument; it stays valid while the instrument is open, also after the Instrument object moved.
+class Spectrum {
+public:
+  /**
+   * Reads the limits for the current settings.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<SpectrumLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSpectrumSettings, Error> configure(RfbenchSpectrumSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSpectrumSettings, Error> settings() const;
+
+  /**
+   * Takes one trace. The buffer starts with the points of the last trace (1001 before the first) and grows once when the driver says it
+   * is too small.
+   *
+   * @param timeout how long to wait for the trace
+   *
+   * @return the trace, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Trace, Error> acquire(std::chrono::nanoseconds timeout) const;
+
+private:
+  friend class Instrument;
+  Spectrum(void *self, RfbenchSpectrumV1 const *table) noexcept;
+
+  void *self;
+  RfbenchSpectrumV1 const *table;
+  mutable std::uint32_t last_points = 0; // the points of the last trace, 0 before the first
+};
+
+// The iq.v1 capability of an open instrument, valid like Spectrum. read runs on an acquisition thread, which may be another one than the
+// thread of the other calls only when the instrument has RFBENCH_INSTRUMENT_CONCURRENT_READ.
+class Iq {
+public:
+  /**
+   * Reads the limits for the current settings.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchIqLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchIqSettings, Error> configure(RfbenchIqSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchIqSettings, Error> settings() const;
+
+  /**
+   * Starts streaming with the applied settings.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] std::expected<void, Error> start() const;
+
+  /**
+   * Reads the next samples as soon as at least one is there.
+   *
+   * @param timeout how long to wait for the first sample
+   * @param samples the buffer to fill; the applied format must be RFBENCH_SAMPLES_CF32
+   *
+   * @return what came with the samples, or why the driver failed
+   */
+  [[nodiscard]] std::expected<IqBlock, Error> read(std::chrono::nanoseconds timeout, std::span<std::complex<float>> samples) const;
+
+  /** Stops streaming. */
+  void stop() const noexcept;
+
+private:
+  friend class Instrument;
+  Iq(void *self, RfbenchIqV1 const *table) noexcept;
+
+  void *self;
+  RfbenchIqV1 const *table;
+};
+
+// The signal_source.v1 capability of an open instrument, valid like Spectrum.
+class SignalSource {
+public:
+  /**
+   * Reads the limits.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSignalSourceLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSignalSourceSettings, Error> configure(RfbenchSignalSourceSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSignalSourceSettings, Error> settings() const;
+
+private:
+  friend class Instrument;
+  SignalSource(void *self, RfbenchSignalSourceV1 const *table) noexcept;
+
+  void *self;
+  RfbenchSignalSourceV1 const *table;
+};
+
+// The device_settings.v1 capability of an open instrument, valid like Spectrum.
+class DeviceSettings {
+public:
+  /**
+   * Reads the descriptions of all settings.
+   *
+   * @return the descriptors, or why the driver failed
+   */
+  [[nodiscard]] std::expected<std::vector<SettingDescriptor>, Error> describe() const;
+
+  /**
+   * Reads a setting.
+   *
+   * @param name the setting's name
+   *
+   * @return its value, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchValue, Error> get(std::string const &name) const;
+
+  /**
+   * Sets a setting.
+   *
+   * @param name the setting's name
+   * @param value the new value, of the setting's type
+   *
+   * @return the value the device took, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchValue, Error> set(std::string const &name, RfbenchValue const &value) const;
+
+private:
+  friend class Instrument;
+  DeviceSettings(void *self, RfbenchDeviceSettingsV1 const *table) noexcept;
+
+  void *self;
+  RfbenchDeviceSettingsV1 const *table;
+};
+
+// An open instrument; it is closed when the object is destroyed.
+class Instrument {
+public:
+  /**
+   * Opens the instrument at an address with the driver that the address names before its first ':'.
+   *
+   * @param address a device's address, e.g. "sim:spectrum"
+   *
+   * @return the instrument, or why it could not be opened
+   */
+  [[nodiscard]] static std::expected<Instrument, Error> open(std::string_view address);
+
+  Instrument(Instrument &&other) noexcept;
+  Instrument &operator=(Instrument &&other) noexcept;
+  Instrument(Instrument const &) = delete;
+  Instrument &operator=(Instrument const &) = delete;
+  ~Instrument();
+
+  /**
+   * Reads the identity; the capabilities include the spectrum.v1 that the engine derives from iq.v1.
+   *
+   * @return a copy of it, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Identity, Error> identity() const;
+
+  /**
+   * Gets the spectrum.v1 capability: the instrument's own, or else the engine's spectrum from its iq.v1, which reads the IQ stream itself.
+   *
+   * @return the capability, or nothing when the instrument offers neither
+   */
+  [[nodiscard]] std::optional<Spectrum> spectrum() const;
+
+  /**
+   * Gets the iq.v1 capability.
+   *
+   * @return the capability, or nothing when the instrument does not offer it
+   */
+  [[nodiscard]] std::optional<Iq> iq() const;
+
+  /**
+   * Gets the device_settings.v1 capability.
+   *
+   * @return the capability, or nothing when the instrument does not offer it
+   */
+  [[nodiscard]] std::optional<DeviceSettings> device_settings() const;
+
+  /**
+   * Gets the signal_source.v1 capability.
+   *
+   * @return the capability, or nothing when the instrument does not offer it
+   */
+  [[nodiscard]] std::optional<SignalSource> signal_source() const;
+
+  /**
+   * Switches every output off; an instrument without outputs has nothing to do.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] std::expected<void, Error> outputs_off() const;
+
+  /**
+   * Tells whether the instrument has outputs: its driver switches them off.
+   *
+   * @return true when the driver has outputs_off
+   */
+  [[nodiscard]] bool has_outputs() const noexcept;
+
+  /**
+   * Tells whether the driver reported a mode switch since the last call, and forgets it.
+   *
+   * @return true once after each RFBENCH_EVENT_MODE_CHANGED
+   */
+  [[nodiscard]] bool take_mode_change() const noexcept;
+
+  /**
+   * Tells the address it was opened with.
+   *
+   * @return the address
+   */
+  [[nodiscard]] std::string const &address() const noexcept;
+
+  /** Makes the call that runs on the instrument return RFBENCH_ERROR_ABORTED; unlike every other function it may be called from another thread. */
+  void abort() const noexcept;
+
+private:
+  struct Impl;
+  explicit Instrument(std::unique_ptr<Impl> impl) noexcept;
+
+  std::unique_ptr<Impl> impl;
+};
+
+} // namespace rfbench
+
+#endif

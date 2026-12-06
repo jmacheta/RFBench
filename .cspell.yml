@@ -1,0 +1,159 @@
+---
+version: "0.2"
+language: en
+caseSensitive: false
+
+useGitignore: false # ensures better compatibility when used in multiple projects
+
+enabledFileTypes:
+ - cpp
+ - c
+ - markdown
+ - cmake
+ - json
+ - yaml
+
+files: /**
+ignorePaths:
+ - .clangd
+ - .clang-format
+ - .cmake-format
+ - .cspell.yml
+ - .git/**
+ - build/**
+ - install/**
+ - .cpm-cache/**
+ - cmake/CPM.cmake # vendored third-party file, not ours to spell-check
+ - LICENSE.txt
+ - "**/node_modules/**"
+ - gui/package-lock.json
+
+ignoreRegExpList:
+ - /-W(no)*[a-z]+/g # ignore compiler warning flags
+ - /-D[A-Z]+/g # ignore compiler define flags
+
+words:
+- aclr
+- adalm
+- airspy
+- altera
+- anritsu
+- argmax
+- argn
+- asan
+- asio
+- bindir
+- bugprone
+- buildsystems
+- cacheprovider
+- ccdf
+- cispr
+- cppcheck
+- ctest
+- cxxflags
+- dbfs
+- dbmv
+- dbuv
+- dladdr
+- dlopen
+- docdir
+- dokumenty
+- drogon
+- edata
+- embe
+- enbw
+- endforeach
+- endfunction
+- esbuild
+- exitcode
+- fftw
+- fini
+- fsanitize
+- fstack
+- ftrivial
+- fwrev
+- glibcxx
+- gnuc
+- gpib
+- hann
+- hdronly
+- hicpp
+- hwrev
+- ifdef
+- ifndef
+- inlines
+- kwargs
+- libabigail
+- libc
+- libcpp
+- libcxx
+- libresdr
+- librevna
+- libsoapysdr
+- libstdc
+- lnaw
+- localappdata
+- maxf
+- maxrbw
+- minrbw
+- msvc
+- multiarch
+- nagle
+- ngscopeclient
+- nlohmann
+- nodiscard
+- nolint
+- nolintbegin
+- nolintend
+- nolintnextline
+- nosniff
+- nullptr
+- numpy
+- overrange
+- papr
+- pdeathsig
+- plutosdr
+- pocketfft
+- psabi
+- pytest
+- pythonpath
+- replugged
+- retuned
+- retunes
+- rfbench
+- rigol
+- rosenfell
+- rtld
+- rtlsdr
+- rtsas
+- scanraw
+- scpi
+- sdrangel
+- sdrplay
+- setuptools
+- siglent
+- sigmf
+- soapyrsa
+- soapysdr
+- solt
+- soname
+- soversion
+- streamable
+- streq
+- strequal
+- suppr
+- sysfs
+- tektronix
+- tinysa
+- trac
+- tsan
+- typeinfo
+- uncal
+- usbtmc
+- usrp
+- vbat
+- vswr
+- wideband
+- windres
+- wlan
+- xarray

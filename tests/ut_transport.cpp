@@ -1,0 +1,512 @@
+// The transport library: recording and replay, the serial port on a pseudo-terminal, TCP on the loopback interface, SCPI over replays, USB
+// enumeration over a made-up sysfs, and child processes.
+#include <cctype>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <tuple>
+
+#include <fcntl.h>
+#include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include "rfbench/transport/process.hpp"
+#include "rfbench/transport/scpi.hpp"
+#include "rfbench/transport/serial_port.hpp"
+#include "rfbench/transport/stream.hpp"
+#include "rfbench/transport/tcp_socket.hpp"
+#include "rfbench/transport/usb_serial.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+using rfbench::transport::Status;
+
+// A fixed reply for every read, as a device that answers the same command each time.
+class ScriptedStream final : public rfbench::transport::Stream {
+public:
+  std::string written;
+
+  rfbench::transport::Result<void> write(std::string_view data) override {
+    written += data;
+    return {};
+  }
+  rfbench::transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds) override {
+    if(replies.empty()) {
+      return std::unexpected{rfbench::transport::Error{.status = Status::timeout, .message = "nothing"}};
+    }
+    std::string reply = replies.front();
+    replies.erase(replies.begin());
+    EXPECT_TRUE(reply.ends_with(delimiter));
+    return reply;
+  }
+  void discard_input() override {}
+
+  std::vector<std::string> replies;
+};
+
+/**
+ * Makes a file name in the test's temporary directory.
+ *
+ * @param name the file's name
+ *
+ * @return the path, whose directory exists
+ */
+[[nodiscard]] std::filesystem::path temporary(std::string const &name) {
+  auto const folder = std::filesystem::temp_directory_path() / ("rfbench_ut_transport_" + std::to_string(::getpid()));
+  std::filesystem::create_directories(folder);
+  return folder / name;
+}
+
+} // namespace
+
+TEST(Recording, ReplaysWhatWasRecorded) {
+  auto const file = temporary("round_trip.jsonl");
+  auto inner = std::make_unique<ScriptedStream>();
+  inner->replies = {"version\r\ntinySA4_v1.4\r\nch> ", std::string{"\xFF\x00garbage\r\nch> ", 15}};
+  {
+    auto recorder = rfbench::transport::record(std::move(inner), file);
+    ASSERT_TRUE(recorder.has_value());
+    ASSERT_TRUE((*recorder)->write("version\r").has_value());
+    ASSERT_TRUE((*recorder)->read_until("ch> ", 1s).has_value());
+    ASSERT_TRUE((*recorder)->write("\r").has_value());
+    ASSERT_TRUE((*recorder)->read_until("ch> ", 1s).has_value());
+    EXPECT_EQ((*recorder)->read_until("ch> ", 1ms).error().status, Status::timeout); // leaves no line
+  }
+  std::ifstream in{file};
+  std::string line;
+  std::getline(in, line);
+  EXPECT_EQ(line, "{\"rfbench_serial_recording\":1}");
+  std::getline(in, line);
+  EXPECT_NE(line.find("\"dir\":\"tx\",\"data\":\"version\\r\""), std::string::npos) << line;
+  int lines = 2;
+  while(std::getline(in, line)) {
+    ++lines;
+  }
+  EXPECT_EQ(lines, 5);
+  auto const replayed = rfbench::transport::replay(file);
+  ASSERT_TRUE(replayed.has_value());
+  ASSERT_TRUE((*replayed)->write("version\r").has_value());
+  EXPECT_EQ((*replayed)->read_until("ch> ", 1s).value(), "version\r\ntinySA4_v1.4\r\nch> ");
+  ASSERT_TRUE((*replayed)->write("\r").has_value());
+  EXPECT_EQ((*replayed)->read_until("ch> ", 1s).value(), std::string("\xFF\x00garbage\r\nch> ", 15)); // bytes that are no UTF-8
+}
+
+TEST(Recording, ReplayRefusesWhatTheRecordingLacks) {
+  auto const file = temporary("mismatch.jsonl");
+  std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n"
+                         "{\"t\":0.0,\"dir\":\"tx\",\"data\":\"version\\r\"}\n"
+                         "{\"t\":0.1,\"dir\":\"rx\",\"data\":\"v1\\r\\nch> \"}\n";
+  auto replayed = rfbench::transport::replay(file);
+  ASSERT_TRUE(replayed.has_value());
+  auto const different = (*replayed)->write("info\r");
+  ASSERT_FALSE(different.has_value());
+  EXPECT_EQ(different.error().status, Status::failed);
+  EXPECT_EQ(different.error().message, "replay line 2: the driver sent \"info\\r\", the recording has \"version\\r\"");
+  EXPECT_EQ((*replayed)->read_until("ch> ", 1ms).error().status, Status::timeout); // a read before the write has no reply
+  ASSERT_TRUE((*replayed)->write("version\r").has_value());
+  EXPECT_EQ((*replayed)->read_until("> ", 1s)->size(), 8U);
+  EXPECT_FALSE((*replayed)->write("version\r").has_value()) << "the recording ended";
+  EXPECT_EQ((*replayed)->read_until("ch> ", 1ms).error().status, Status::timeout);
+}
+
+TEST(Recording, ReplayChecksTheDelimiterAndTheFile) {
+  auto const file = temporary("delimiter.jsonl");
+  std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n{\"dir\":\"rx\",\"data\":\"abc\"}\n";
+  auto replayed = rfbench::transport::replay(file);
+  EXPECT_EQ((*replayed)->read_until("ch> ", 1ms).error().status, Status::failed);
+  EXPECT_FALSE(rfbench::transport::replay(temporary("missing.jsonl")).has_value());
+  std::ofstream{file} << "";
+  EXPECT_FALSE(rfbench::transport::replay(file).has_value());
+  std::ofstream{file} << "{\"other\":1}\n";
+  EXPECT_FALSE(rfbench::transport::replay(file).has_value());
+  std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n{\"dir\":\"up\",\"data\":\"\"}\n";
+  EXPECT_FALSE(rfbench::transport::replay(file).has_value());
+}
+
+namespace {
+
+// The master side of a pseudo-terminal, whose slave a SerialPort opens.
+struct Terminal {
+  int master = ::posix_openpt(O_RDWR | O_NOCTTY);
+  std::string slave;
+
+  Terminal() {
+    EXPECT_GE(master, 0);
+    EXPECT_EQ(::grantpt(master), 0);
+    EXPECT_EQ(::unlockpt(master), 0);
+    slave = ::ptsname(master);
+  }
+  Terminal(Terminal const &) = delete;
+  Terminal &operator=(Terminal const &) = delete;
+  ~Terminal() { ::close(master); }
+
+  /**
+   * Plays the device: sends bytes to the port.
+   *
+   * @param data the bytes
+   */
+  void send(std::string_view data) const { EXPECT_EQ(::write(master, data.data(), data.size()), static_cast<ssize_t>(data.size())); }
+};
+
+} // namespace
+
+TEST(SerialPort, WritesReadsUntilADelimiterAndKeepsTheRest) {
+  Terminal const terminal;
+  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  ASSERT_TRUE(port.has_value());
+  ASSERT_TRUE(port->write("hello\r").has_value());
+  std::string typed(6, '\0');
+  EXPECT_EQ(::read(terminal.master, typed.data(), typed.size()), 6);
+  EXPECT_EQ(typed, "hello\r") << "raw mode: no echo, no translation";
+  terminal.send("one\r\nch> two\r\nch");
+  EXPECT_EQ(port->read_until("ch> ", 1s).value(), "one\r\nch> ");
+  auto const early = port->read_until("ch> ", 20ms);
+  ASSERT_FALSE(early.has_value());
+  EXPECT_EQ(early.error().status, Status::timeout);
+  terminal.send("> ");
+  EXPECT_EQ(port->read_until("ch> ", 1s).value(), "two\r\nch> ") << "bytes before a timeout are kept, and a delimiter may arrive in pieces";
+  terminal.send("stale");
+  std::this_thread::sleep_for(20ms);
+  port->discard_input();
+  EXPECT_EQ(port->read_until("x", 10ms).error().status, Status::timeout);
+  EXPECT_EQ(port->read_until("x", 10ms).error().message, "no 1-byte delimiter in time");
+}
+
+TEST(SerialPort, IsExclusiveAndRefusesWhatItCannotOpen) {
+  Terminal const terminal;
+  auto const first = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
+  EXPECT_EQ(rfbench::transport::SerialPort::open("/dev/null/none", 115200).error().status, Status::failed);
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 12345).error().message, "unsupported baud rate 12345");
+}
+
+TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
+  Terminal const terminal;
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
+  ASSERT_GE(other, 0);
+  ASSERT_EQ(::flock(other, LOCK_EX | LOCK_NB), 0); // a program that ignores the exclusive-open flag, as flock users do
+  EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
+  ::close(other);
+}
+
+TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
+  Terminal const terminal;
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // the port's settings are those of the terminal, whoever opens it
+  ASSERT_GE(other, 0);
+  termios before{};
+  ASSERT_EQ(::tcgetattr(other, &before), 0);
+  before.c_lflag |= ECHO | ICANON;
+  ASSERT_EQ(::tcsetattr(other, TCSANOW, &before), 0);
+  {
+    auto const port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+    ASSERT_TRUE(port.has_value());
+    termios during{};
+    ASSERT_EQ(::tcgetattr(other, &during), 0);
+    EXPECT_EQ(during.c_lflag & (ECHO | ICANON), 0U) << "raw mode while open";
+  }
+  termios after{};
+  ASSERT_EQ(::tcgetattr(other, &after), 0);
+  EXPECT_EQ(after.c_lflag, before.c_lflag);
+  EXPECT_EQ(after.c_iflag, before.c_iflag);
+  EXPECT_EQ(after.c_oflag, before.c_oflag);
+  EXPECT_EQ(after.c_cflag, before.c_cflag);
+  ::close(other);
+}
+
+namespace {
+
+/** Does nothing: a signal handler without SA_RESTART makes a blocked poll fail with EINTR. */
+void ignore_signal(int) {}
+
+} // namespace
+
+TEST(SerialPort, ASignalDoesNotShortenAWait) {
+  Terminal const terminal;
+  auto port = rfbench::transport::SerialPort::open(terminal.slave, 115200);
+  ASSERT_TRUE(port.has_value());
+  struct sigaction action{};
+  action.sa_handler = ignore_signal;
+  ::sigemptyset(&action.sa_mask);
+  struct sigaction previous{};
+  ASSERT_EQ(::sigaction(SIGUSR1, &action, &previous), 0);
+  pthread_t const waiting = ::pthread_self();
+  std::thread interrupter{[&] {
+    for(int signal = 0; signal < 5; ++signal) {
+      std::this_thread::sleep_for(30ms);
+      ::pthread_kill(waiting, SIGUSR1);
+    }
+  }};
+  auto const started = std::chrono::steady_clock::now();
+  auto const result = port->read_until("x", 300ms);
+  auto const waited = std::chrono::steady_clock::now() - started;
+  interrupter.join();
+  ASSERT_EQ(::sigaction(SIGUSR1, &previous, nullptr), 0);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().status, Status::timeout);
+  EXPECT_GE(waited, 290ms);
+}
+
+TEST(SerialPort, ReportsAPortThatIsGone) {
+  auto terminal = std::make_unique<Terminal>();
+  auto port = rfbench::transport::SerialPort::open(terminal->slave, 115200);
+  ASSERT_TRUE(port.has_value());
+  terminal.reset();
+  EXPECT_EQ(port->read_until("ch> ", 1s).error().status, Status::disconnected);
+}
+
+TEST(UsbSerial, ListsOnlyUsbSerialPortsWithTheirIds) {
+  namespace fs = std::filesystem;
+  auto const root = temporary("sysfs");
+  fs::remove_all(root);
+  auto const device = root / "devices" / "usb1" / "1-2";
+  fs::create_directories(device / "1-2:1.0");
+  fs::create_directories(root / "devices" / "platform" / "serial8250");
+  fs::create_directories(root / "class" / "tty" / "ttyACM1");
+  fs::create_directories(root / "class" / "tty" / "ttyS0");
+  fs::create_directory_symlink(device / "1-2:1.0", root / "class" / "tty" / "ttyACM1" / "device");
+  fs::create_directory_symlink(root / "devices" / "platform" / "serial8250", root / "class" / "tty" / "ttyS0" / "device");
+  std::ofstream{device / "idVendor"} << "0483\n";
+  std::ofstream{device / "idProduct"} << "5740\n";
+  std::ofstream{device / "serial"} << "400\n";
+  std::ofstream{device / "product"} << "tinySA4\n";
+  auto const ports = rfbench::transport::list_usb_serial_ports(root / "class" / "tty");
+  ASSERT_EQ(ports.size(), 1U);
+  EXPECT_EQ(ports[0].path, "/dev/ttyACM1");
+  EXPECT_EQ(ports[0].vendor_id, 0x0483);
+  EXPECT_EQ(ports[0].product_id, 0x5740);
+  EXPECT_EQ(ports[0].serial, "400");
+  EXPECT_EQ(ports[0].product, "tinySA4");
+  EXPECT_TRUE(rfbench::transport::list_usb_serial_ports(root / "nothing").empty());
+}
+
+TEST(UsbSerial, TellsDevicesThatShareAnIdPairByTheirProductName) {
+  namespace fs = std::filesystem;
+  auto const root = temporary("sysfs_products");
+  fs::remove_all(root);
+  fs::create_directories(root / "class" / "tty");
+  int index = 1;
+  for(std::string const product : {"tinySA4", "tinySA", "NanoVNA-H", ""}) { // Ultra, Basic, another device with ST's generic ID, none
+    auto const device = root / "devices" / ("1-" + std::to_string(index));
+    fs::create_directories(device / "1-1:1.0");
+    fs::create_directories(root / "class" / "tty" / ("ttyACM" + std::to_string(index)));
+    fs::create_directory_symlink(device / "1-1:1.0", root / "class" / "tty" / ("ttyACM" + std::to_string(index)) / "device");
+    std::ofstream{device / "idVendor"} << "0483\n";
+    std::ofstream{device / "idProduct"} << "5740\n";
+    if(!product.empty()) {
+      std::ofstream{device / "product"} << product << '\n';
+    }
+    ++index;
+  }
+  auto const ports = rfbench::transport::list_usb_serial_ports(root / "class" / "tty");
+  ASSERT_EQ(ports.size(), 4U);
+  EXPECT_TRUE(ports[0].matches(0x0483, 0x5740, "tinySA"));
+  EXPECT_TRUE(ports[1].matches(0x0483, 0x5740, "tinySA"));
+  EXPECT_FALSE(ports[2].matches(0x0483, 0x5740, "tinySA"));
+  EXPECT_FALSE(ports[3].matches(0x0483, 0x5740, "tinySA"));
+  EXPECT_FALSE(ports[0].matches(0x0483, 0x374b, "tinySA"));
+}
+
+namespace {
+
+// A server on a free loopback port that answers each line it reads with the line in capitals, once.
+class UpperServer {
+public:
+  UpperServer() {
+    listener = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof(address);
+    EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
+    EXPECT_EQ(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size), 0);
+    EXPECT_EQ(::listen(listener, 1), 0);
+    port = ntohs(address.sin_port);
+    thread = std::thread{[this] {
+      int const connection = ::accept(listener, nullptr, nullptr);
+      std::string line;
+      char byte = 0;
+      while(::read(connection, &byte, 1) == 1) {
+        line += static_cast<char>(std::toupper(static_cast<unsigned char>(byte)));
+        if(byte == '\n') {
+          std::ignore = ::write(connection, line.data(), line.size());
+          line.clear();
+        }
+      }
+      ::close(connection);
+    }};
+  }
+  UpperServer(UpperServer const &) = delete;
+  UpperServer &operator=(UpperServer const &) = delete;
+  ~UpperServer() {
+    thread.join();
+    ::close(listener);
+  }
+
+  std::uint16_t port = 0;
+
+private:
+  int listener = -1;
+  std::thread thread;
+};
+
+// A replayed SCPI session of an instrument with the event status register only.
+[[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
+scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
+            rfbench::transport::ScpiDialect dialect = {
+                .terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
+  auto const file = temporary(name);
+  std::ofstream{file} << "{\"rfbench_serial_recording\":1}\n" << lines;
+  auto stream = rfbench::transport::replay(file);
+  EXPECT_TRUE(stream.has_value());
+  return std::make_unique<rfbench::transport::Scpi>(std::move(*stream), std::move(dialect), [&aborted] { return aborted; });
+}
+
+} // namespace
+
+TEST(TcpSocket, ConnectsWritesReadsAndIsRecordedLikeAnyStream) {
+  auto const file = temporary("tcp.jsonl");
+  {
+    UpperServer server;
+    auto socket = rfbench::transport::TcpSocket::connect("127.0.0.1", server.port, 1s);
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    auto recorder = rfbench::transport::record(std::make_unique<rfbench::transport::TcpSocket>(*std::move(socket)), file);
+    ASSERT_TRUE(recorder.has_value());
+    ASSERT_TRUE((*recorder)->write("*idn?\nsa:freq?\n").has_value());
+    EXPECT_EQ((*recorder)->read_until("\n", 1s).value(), "*IDN?\n");
+    EXPECT_EQ((*recorder)->read_until("\n", 1s).value(), "SA:FREQ?\n") << "the rest of a read stays for the next";
+    EXPECT_EQ((*recorder)->read_until("\n", 10ms).error().status, Status::timeout);
+  } // the server ends when the connection closes
+  auto replayed = rfbench::transport::replay(file);
+  ASSERT_TRUE(replayed.has_value());
+  ASSERT_TRUE((*replayed)->write("*idn?\nsa:freq?\n").has_value());
+  EXPECT_EQ((*replayed)->read_until("\n", 1s).value(), "*IDN?\n");
+}
+
+TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
+  std::uint16_t port = 0;
+  {
+    UpperServer server;
+    port = server.port;
+    auto socket = rfbench::transport::TcpSocket::connect("127.0.0.1", port, 1s);
+    ASSERT_TRUE(socket.has_value());
+    rfbench::transport::TcpSocket closing = *std::move(socket);
+    std::ignore = closing.write("x\n");
+    EXPECT_EQ(closing.read_until("\n", 1s).value(), "X\n");
+  }
+  EXPECT_FALSE(rfbench::transport::TcpSocket::connect("127.0.0.1", port, 1s).has_value());
+  EXPECT_FALSE(rfbench::transport::TcpSocket::connect("no.such.host.invalid", port, 1s).has_value());
+}
+
+TEST(Scpi, QueriesAndChecksEveryCommandAgainstTheEventStatus) {
+  bool const aborted = false;
+  auto scpi = scpi_replay("scpi_esr.jsonl",
+                          R"({"dir":"tx","data":"*IDN?\n"}
+{"dir":"rx","data":"Maker,Model,1,1.0\r\n"}
+{"dir":"tx","data":"GEN:PORT 0\n"}
+{"dir":"tx","data":"*ESR?\n"}
+{"dir":"rx","data":"0\n"}
+{"dir":"tx","data":"GEN:PORT 3\n"}
+{"dir":"tx","data":"*ESR?\n"}
+{"dir":"rx","data":"32\n"}
+{"dir":"tx","data":"BOGUS?\n"}
+{"dir":"tx","data":"*ESR?\n"}
+{"dir":"rx","data":"32\n"}
+{"dir":"tx","data":"SLOW?\n"}
+{"dir":"tx","data":"*ESR?\n"}
+{"dir":"rx","data":"0\n"}
+)",
+                          aborted);
+  EXPECT_EQ(scpi->query("*IDN?").value(), "Maker,Model,1,1.0") << "without the terminator and a carriage return";
+  EXPECT_TRUE(scpi->command("GEN:PORT 0").has_value());
+  auto const refused = scpi->command("GEN:PORT 3");
+  EXPECT_EQ(refused.error().status, Status::device);
+  EXPECT_EQ(refused.error().message, "'GEN:PORT 3': the instrument reports a command error (event status 32)");
+  EXPECT_EQ(scpi->query("BOGUS?").error().status, Status::device) << "a query without a reply that the instrument refused";
+  auto const silent = scpi->query("SLOW?");
+  EXPECT_EQ(silent.error().status, Status::timeout);
+  EXPECT_EQ(silent.error().message, "no reply to 'SLOW?'");
+}
+
+TEST(Scpi, ReadsTheWholeErrorQueueAndReportsTheFirst) {
+  bool const aborted = false;
+  auto scpi = scpi_replay("scpi_queue.jsonl",
+                          R"({"dir":"tx","data":"FREQ 1\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-222,\"Data out of range\"\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-113,\"Undefined header\"\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"+0,\"No error\"\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"0,\"No error\"\n"}
+)",
+                          aborted, {});
+  auto const failed = scpi->command("FREQ 1");
+  EXPECT_EQ(failed.error().status, Status::device);
+  EXPECT_EQ(failed.error().message, R"('FREQ 1': the instrument reports -222,"Data out of range")");
+  EXPECT_TRUE(scpi->check_errors().has_value());
+}
+
+TEST(Scpi, PollsUntilTheExpectedReplyAndStopsOnATimeoutOrAnAbort) {
+  bool aborted = false;
+  auto scpi = scpi_replay("scpi_poll.jsonl",
+                          R"({"dir":"tx","data":"FIN?\n"}
+{"dir":"rx","data":"FALSE\n"}
+{"dir":"tx","data":"FIN?\n"}
+{"dir":"rx","data":"TRUE\n"}
+{"dir":"tx","data":"FIN?\n"}
+{"dir":"rx","data":"FALSE\n"}
+{"dir":"tx","data":"FIN?\n"}
+{"dir":"rx","data":"FALSE\n"}
+)",
+                          aborted);
+  EXPECT_TRUE(scpi->poll("FIN?", "TRUE", 1s, 1ms).has_value());
+  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 5ms, 10ms).error().status, Status::timeout);
+  aborted = true;
+  EXPECT_EQ(scpi->poll("FIN?", "TRUE", 1s, 1ms).error().status, Status::aborted);
+}
+
+TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
+  auto const root = temporary("usb_devices");
+  std::filesystem::create_directories(root / "3-1.4");
+  std::filesystem::create_directories(root / "3-1.4:1.0");
+  std::ofstream{root / "3-1.4/idVendor"} << "1209\n";
+  std::ofstream{root / "3-1.4/idProduct"} << "4121\n";
+  std::ofstream{root / "3-1.4/serial"} << "209D30805532\n";
+  std::ofstream{root / "3-1.4/product"} << "VNA\n";
+  auto const devices = rfbench::transport::list_usb_devices(root);
+  ASSERT_EQ(devices.size(), 1U);
+  EXPECT_EQ(devices[0].vendor_id, 0x1209);
+  EXPECT_EQ(devices[0].product_id, 0x4121);
+  EXPECT_EQ(devices[0].serial, "209D30805532");
+  EXPECT_EQ(devices[0].product, "VNA");
+  EXPECT_TRUE(rfbench::transport::list_usb_devices(root / "missing").empty());
+}
+
+TEST(ChildProcess, RunsAProgramAndStopsIt) {
+  auto started = rfbench::transport::ChildProcess::start("/bin/sleep", {"30"}, {"RFBENCH_TEST=1"});
+  ASSERT_TRUE(started.has_value());
+  EXPECT_TRUE(started->is_running());
+  auto const begin = std::chrono::steady_clock::now();
+  started->stop();
+  EXPECT_FALSE(started->is_running());
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s) << "sleep ends on SIGTERM";
+  auto missing = rfbench::transport::ChildProcess::start("/nonexistent/program", {}, {});
+  ASSERT_TRUE(missing.has_value()) << "exec fails in the child";
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(missing->is_running());
+}

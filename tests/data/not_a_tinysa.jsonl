@@ -1,0 +1,7 @@
+{"rfbench_serial_recording":1}
+{"t":0.0,"dir":"tx","data":"\r"}
+{"t":0.0,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.1,"dir":"tx","data":"version\r"}
+{"t":0.1,"dir":"rx","data":"version\r\nNanoVNA-H 1.2\r\nch> "}
+{"t":0.2,"dir":"tx","data":"info\r"}
+{"t":0.2,"dir":"rx","data":"info\r\nNanoVNA\r\nch> "}

@@ -1,0 +1,110 @@
+// SerialPort on POSIX: termios in raw mode, poll for the timeouts, an exclusive lock against other programs.
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <string>
+#include <tuple>
+#include <utility>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include "posix_io.hpp"
+#include "rfbench/transport/serial_port.hpp"
+
+namespace rfbench::transport {
+
+namespace {
+
+constexpr std::array<std::pair<unsigned, speed_t>, 8> speeds{
+    {{9600, B9600}, {19200, B19200}, {38400, B38400}, {57600, B57600}, {115200, B115200}, {230400, B230400}, {460800, B460800}, {921600, B921600}}};
+constexpr std::chrono::milliseconds write_timeout{1000};
+
+using posix::system_error;
+using posix::wait_for;
+
+} // namespace
+
+struct SerialPort::Impl {
+  int fd;
+  std::string pending; // bytes read and not returned yet
+  termios original{};  // the port's settings before open, restored on close
+  bool has_original = false;
+
+  explicit Impl(int fd) : fd{fd} {}
+  Impl(Impl const &) = delete;
+  Impl &operator=(Impl const &) = delete;
+  ~Impl() {
+    if(has_original) {
+      std::ignore = ::tcsetattr(fd, TCSANOW, &original); // a port that is gone cannot be restored
+    }
+    ::close(fd);
+  }
+};
+
+SerialPort::SerialPort(std::unique_ptr<Impl> impl) noexcept : impl{std::move(impl)} {}
+SerialPort::SerialPort(SerialPort &&other) noexcept = default;
+SerialPort &SerialPort::operator=(SerialPort &&other) noexcept = default;
+SerialPort::~SerialPort() = default;
+
+Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
+  auto const speed = std::ranges::find(speeds, baud, &std::pair<unsigned, speed_t>::first);
+  if(speed == speeds.end()) {
+    return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
+  }
+  int const fd = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+  if(fd < 0) {
+    return system_error("open " + path);
+  }
+  auto impl = std::make_unique<Impl>(fd); // closes the port on every return below
+  termios settings{};
+  if(::flock(fd, LOCK_EX | LOCK_NB) != 0 || ::ioctl(fd, TIOCEXCL) != 0 || ::tcgetattr(fd, &settings) != 0) { // flock: programs that ignore TIOCEXCL
+    return system_error("configure " + path);
+  }
+  impl->original = settings;
+  impl->has_original = true;
+  ::cfmakeraw(&settings);
+  settings.c_cflag |= CLOCAL | CREAD;
+  settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS);
+  settings.c_cc[VMIN] = 0;
+  settings.c_cc[VTIME] = 0;
+  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(fd, TCSANOW, &settings) != 0 || ::tcflush(fd, TCIOFLUSH) != 0) {
+    return system_error("configure " + path);
+  }
+  return SerialPort{std::move(impl)};
+}
+
+Result<void> SerialPort::write(std::string_view data) {
+  while(!data.empty()) {
+    ssize_t const written = ::write(impl->fd, data.data(), data.size());
+    if(written >= 0) {
+      data.remove_prefix(static_cast<std::size_t>(written));
+    } else if(errno == EAGAIN || errno == EINTR) {
+      auto const ready = wait_for(impl->fd, POLLOUT, write_timeout);
+      if(!ready.has_value()) {
+        return std::unexpected{ready.error()};
+      }
+      if(!ready.value()) {
+        return std::unexpected{Error{.status = Status::timeout, .message = "the port does not accept data"}};
+      }
+    } else {
+      return system_error("write");
+    }
+  }
+  return {};
+}
+
+Result<std::string> SerialPort::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
+  return posix::read_until(impl->fd, impl->pending, delimiter, timeout);
+}
+
+void SerialPort::discard_input() {
+  impl->pending.clear();
+  std::ignore = ::tcflush(impl->fd, TCIFLUSH); // a port that is gone fails the next read anyway
+}
+
+} // namespace rfbench::transport

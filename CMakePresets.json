@@ -1,0 +1,200 @@
+{
+    "version": 8,
+    "configurePresets": [
+        {
+            "name": "common",
+            "hidden": true,
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/install/${presetName}",
+            "cacheVariables": {
+                "CMAKE_CONFIGURATION_TYPES": "Release;Debug",
+                "CMAKE_CROSS_CONFIGS": "all",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "CMAKE_CXX_FLAGS_DEBUG": "-g -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -ftrivial-auto-var-init=pattern"
+            },
+            "environment": {
+                "CFLAGS": "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion",
+                "CXXFLAGS": "-Wall -Wextra -Wpedantic -Wunused-parameter -Winit-self -Wcast-align -Wconversion -Wnull-dereference -Wduplicated-cond -Wsign-conversion -Wlogical-op -Wno-psabi",
+                "CPM_SOURCE_CACHE": "${sourceDir}/.cpm-cache",
+                "CPM_USE_NAMED_CACHE_DIRECTORIES": "ON"
+            }
+        },
+        {
+            "name": "native-linux",
+            "displayName": "Linux native",
+            "description": "Native Linux build: the core, the plugins and the unit tests",
+            "inherits": "common",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_C_COMPILER": "gcc"
+            }
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "[Sanitize] Linux native (ASan+UBSan)",
+            "description": "Unit tests instrumented with AddressSanitizer and UndefinedBehaviorSanitizer",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined"
+            }
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "[Sanitize] Linux native (TSan)",
+            "description": "Unit tests instrumented with ThreadSanitizer",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+                "CMAKE_C_FLAGS": "-fsanitize=thread -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=thread"
+            }
+        },
+        {
+            "name": "x86_64-w64-mingw32",
+            "displayName": "Windows x86_64 (cross, MinGW-w64)",
+            "description": "Cross-compile for Windows, without the tests",
+            "inherits": "common",
+            "toolchainFile": "${sourceDir}/cmake/toolchain-x86_64-w64-mingw32.cmake",
+            "cacheVariables": {
+                "RFBENCH_TESTS": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "native-linux-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-release",
+            "displayName": "all [Release]",
+            "configurePreset": "native-linux",
+            "configuration": "Release"
+        },
+        {
+            "name": "native-linux-asan-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-asan",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-tsan-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-tsan",
+            "configuration": "Debug"
+        },
+        {
+            "name": "x86_64-w64-mingw32-release",
+            "displayName": "all [Release]",
+            "configurePreset": "x86_64-w64-mingw32",
+            "configuration": "Release"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "native-linux",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "native-linux",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "Run Tests [Debug, ASan+UBSan]",
+            "configurePreset": "native-linux-asan",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "Run Tests [Debug, TSan]",
+            "configurePreset": "native-linux-tsan",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        }
+    ],
+    "workflowPresets": [
+        {
+            "name": "native-linux",
+            "displayName": "Linux native: configure, build [Debug], test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux"
+                }
+            ]
+        },
+        {
+            "name": "native-linux-asan",
+            "displayName": "ASan+UBSan: configure, build, test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux-asan"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-asan-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux-asan"
+                }
+            ]
+        },
+        {
+            "name": "native-linux-tsan",
+            "displayName": "TSan: configure, build, test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-linux-tsan"
+                },
+                {
+                    "type": "build",
+                    "name": "native-linux-tsan-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-linux-tsan"
+                }
+            ]
+        }
+    ]
+}
