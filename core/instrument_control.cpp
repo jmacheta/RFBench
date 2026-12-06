@@ -51,11 +51,11 @@ template <class List> [[nodiscard]] List take_client(List &list, ClientId client
 } // namespace
 
 InstrumentControl::InstrumentControl(Instrument instrument, std::move_only_function<void(InstrumentState)> on_state,
-                                     std::move_only_function<void(std::vector<std::string>)> on_mode_changed)
-    : instrument{std::move(instrument)}, spectrum{this->instrument->spectrum()}, device_settings{this->instrument->device_settings()},
-      source{this->instrument->signal_source()}, outputs{this->instrument->has_outputs()}, on_state{std::move(on_state)},
-      on_mode_changed{std::move(on_mode_changed)}, control{[this] { run(); }}, aborter{[this](std::stop_token const &stop) { repeat_aborts(stop); }} {
-}
+                                     std::move_only_function<void(std::vector<std::string>)> on_mode_changed, std::unique_ptr<ControlArbiter> arbiter)
+    : instrument{std::move(instrument)}, arbiter{arbiter != nullptr ? std::move(arbiter) : std::make_unique<ExclusiveControl>()},
+      spectrum{this->instrument->spectrum()}, device_settings{this->instrument->device_settings()}, source{this->instrument->signal_source()},
+      outputs{this->instrument->has_outputs()}, on_state{std::move(on_state)}, on_mode_changed{std::move(on_mode_changed)},
+      control{[this] { run(); }}, aborter{[this](std::stop_token const &stop) { repeat_aborts(stop); }} {}
 
 InstrumentControl::~InstrumentControl() { close(); }
 
@@ -210,10 +210,14 @@ void InstrumentControl::run() {
     if(!jobs.empty()) {
       Job job = std::move(jobs.front());
       jobs.pop_front();
+      std::optional<Error> refusal;
+      if(job.needs_control && !control_allowed(job.client, job.epoch)) {
+        refusal = make_error(not_controller_status, "the client is not the controller");
+      }
       running_client = job.client;
       job_aborted = false;
       lock.unlock();
-      job.run(std::nullopt);
+      job.run(std::move(refusal));
       lock.lock();
       running_client.reset();
       continue;
@@ -312,6 +316,9 @@ void InstrumentControl::submit(Job job) {
   {
     std::scoped_lock const lock{mutex};
     if(!closing) {
+      if(job.needs_control) {
+        job.epoch = arbiter->epoch(); // the epoch of the submission: a takeover that raises it fails this request before the driver
+      }
       jobs.push_back(std::move(job));
       changed.notify_all();
       return;
@@ -320,9 +327,90 @@ void InstrumentControl::submit(Job job) {
   job.run(make_error(RFBENCH_ERROR_ABORTED, "the instrument is closed"));
 }
 
+bool InstrumentControl::control_allowed(ClientId client, ControlEpoch stamp) const {
+  return stamp == arbiter->epoch() && arbiter->may_configure(client);
+}
+
+std::deque<InstrumentControl::Job> InstrumentControl::take_stale_jobs() {
+  std::deque<Job> stale;
+  for(auto job = jobs.begin(); job != jobs.end();) {
+    if(job->needs_control && !control_allowed(job->client, job->epoch)) {
+      stale.push_back(std::move(*job));
+      job = jobs.erase(job);
+    } else {
+      ++job;
+    }
+  }
+  return stale;
+}
+
+InstrumentControl::Job InstrumentControl::outputs_off_job() {
+  return {.client = engine_client, .needs_control = false, .run = [this](std::optional<Error> refusal) {
+            if(!refusal.has_value()) {
+              if(auto const off = call_driver([this] { return instrument->outputs_off(); }); !off.has_value()) {
+                // the job has no listener, and an output that stayed on must not pass unnoticed
+                log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off at a change of control failed: " + off.error().message);
+              }
+            }
+          }};
+}
+
+std::expected<ControlEpoch, Error> InstrumentControl::take(ClientId client, bool force) {
+  std::deque<Job> stale;
+  std::expected<ControlEpoch, Error> result = std::unexpected{make_error(RFBENCH_ERROR_ABORTED, "the instrument is closed")};
+  bool changed_control = false;
+  {
+    std::scoped_lock const lock{mutex};
+    if(!closing) {
+      ControlEpoch const before = arbiter->epoch();
+      result = arbiter->take(client, force);
+      if(result.has_value()) {
+        changed_control = arbiter->epoch() != before; // a takeover raised it; claiming an unclaimed instrument kept it
+        stale = take_stale_jobs();
+        if(changed_control && outputs) {
+          jobs.push_front(outputs_off_job()); // the outputs go off before any later request runs
+        }
+        changed.notify_all();
+      }
+    }
+  }
+  for(Job &job : stale) {
+    job.run(make_error(not_controller_status, "the control was taken"));
+  }
+  return result;
+}
+
+void InstrumentControl::release(ClientId client) {
+  std::deque<Job> stale;
+  {
+    std::scoped_lock const lock{mutex};
+    if(!closing) {
+      ControlEpoch const before = arbiter->epoch();
+      arbiter->release(client);
+      if(arbiter->epoch() != before) { // only the controller's release raised it
+        stale = take_stale_jobs();     // the released controller's queued changes carried the old epoch and fall away
+        if(outputs) {
+          jobs.push_front(outputs_off_job());
+        }
+        changed.notify_all();
+      }
+    }
+  }
+  for(Job &job : stale) {
+    job.run(make_error(not_controller_status, "the controller released the instrument"));
+  }
+}
+
+ControlEpoch InstrumentControl::epoch() {
+  std::scoped_lock const lock{mutex};
+  return arbiter->epoch();
+}
+
 template <class T, class Capability, class Call>
-void InstrumentControl::queue(ClientId client, std::optional<Capability> InstrumentControl::*offered, Done<T> done, Call call) {
-  submit({.client = client, .run = [this, offered, done = std::move(done), call = std::move(call)](std::optional<Error> refusal) mutable {
+void InstrumentControl::queue(ClientId client, std::optional<Capability> InstrumentControl::*offered, bool needs_control, Done<T> done, Call call) {
+  submit({.client = client,
+          .needs_control = needs_control,
+          .run = [this, offered, done = std::move(done), call = std::move(call)](std::optional<Error> refusal) mutable {
             if(refusal.has_value()) {
               done(std::unexpected{*std::move(refusal)});
             } else if(!(this->*offered).has_value()) {
@@ -334,7 +422,7 @@ void InstrumentControl::queue(ClientId client, std::optional<Capability> Instrum
 }
 
 void InstrumentControl::limits(ClientId client, Done<SpectrumLimits> done) {
-  queue(client, &InstrumentControl::spectrum, std::move(done), [this] {
+  queue(client, &InstrumentControl::spectrum, false, std::move(done), [this] {
     auto read = call_driver([this] { return spectrum->limits(); });
     if(read.has_value()) {
       read->limits.fields |= RFBENCH_SPECTRUM_TRACE_MODE;
@@ -347,7 +435,7 @@ void InstrumentControl::limits(ClientId client, Done<SpectrumLimits> done) {
 }
 
 void InstrumentControl::settings(ClientId client, Done<RfbenchSpectrumSettings> done) {
-  queue(client, &InstrumentControl::spectrum, std::move(done), [this] {
+  queue(client, &InstrumentControl::spectrum, false, std::move(done), [this] {
     auto applied = call_driver([this] { return spectrum->settings(); });
     note_generation(applied);
     if(applied.has_value()) {
@@ -357,40 +445,65 @@ void InstrumentControl::settings(ClientId client, Done<RfbenchSpectrumSettings> 
   });
 }
 
+std::expected<RfbenchSpectrumSettings, Error> InstrumentControl::apply_spectrum(RfbenchSpectrumSettings const &requested) {
+  auto driver_request = requested;
+  driver_request.fields &= ~static_cast<std::uint64_t>(RFBENCH_SPECTRUM_TRACE_MODE);
+  bool const mode_requested = (requested.fields & RFBENCH_SPECTRUM_TRACE_MODE) != 0;
+  if(mode_requested && (requested.average_count < 1 || requested.average_count > max_average_count)) {
+    return std::unexpected{
+        Error{.status = RFBENCH_ERROR_INVALID_ARGUMENT, .field = RFBENCH_SPECTRUM_TRACE_MODE, .message = "average_count is 1 to 1000"}};
+  }
+  auto applied = call_driver([&] { return driver_request.fields == 0 ? spectrum->settings() : spectrum->configure(driver_request); });
+  note_generation(applied);
+  if(applied.has_value()) {
+    if(mode_requested) {
+      trace_mode = requested.trace_mode;
+      average_count = requested.average_count;
+      restart_hold();
+    }
+    add_trace_mode(*applied);
+  }
+  return applied;
+}
+
+std::expected<RfbenchSpectrumSettings, Error>
+InstrumentControl::read_modify_write(std::move_only_function<std::optional<RfbenchSpectrumSettings>(RfbenchSpectrumSettings const &)> &modify) {
+  auto current = call_driver([this] { return spectrum->settings(); });
+  note_generation(current);
+  if(!current.has_value()) {
+    return std::unexpected{current.error()};
+  }
+  auto const requested = modify(*current);
+  if(requested.has_value()) {
+    return apply_spectrum(*requested);
+  }
+  add_trace_mode(*current);
+  return current;
+}
+
 void InstrumentControl::configure(ClientId client, RfbenchSpectrumSettings const &requested, Done<RfbenchSpectrumSettings> done) {
-  queue(client, &InstrumentControl::spectrum, std::move(done), [this, requested] {
-    auto driver_request = requested;
-    driver_request.fields &= ~static_cast<std::uint64_t>(RFBENCH_SPECTRUM_TRACE_MODE);
-    bool const mode_requested = (requested.fields & RFBENCH_SPECTRUM_TRACE_MODE) != 0;
-    if(mode_requested && (requested.average_count < 1 || requested.average_count > max_average_count)) {
-      return std::expected<RfbenchSpectrumSettings, Error>{std::unexpected{
-          Error{.status = RFBENCH_ERROR_INVALID_ARGUMENT, .field = RFBENCH_SPECTRUM_TRACE_MODE, .message = "average_count is 1 to 1000"}}};
-    }
-    auto applied = call_driver([&] { return driver_request.fields == 0 ? spectrum->settings() : spectrum->configure(driver_request); });
-    note_generation(applied);
-    if(applied.has_value()) {
-      if(mode_requested) {
-        trace_mode = requested.trace_mode;
-        average_count = requested.average_count;
-        restart_hold();
-      }
-      add_trace_mode(*applied);
-    }
-    return applied;
-  });
+  queue(client, &InstrumentControl::spectrum, true, std::move(done), [this, requested] { return apply_spectrum(requested); });
+}
+
+void InstrumentControl::update_settings(ClientId client,
+                                        std::move_only_function<std::optional<RfbenchSpectrumSettings>(RfbenchSpectrumSettings const &)> modify,
+                                        Done<RfbenchSpectrumSettings> done) {
+  queue(client, &InstrumentControl::spectrum, true, std::move(done),
+        [this, modify = std::move(modify)]() mutable { return read_modify_write(modify); });
 }
 
 void InstrumentControl::describe_settings(ClientId client, Done<std::vector<SettingDescriptor>> done) {
-  queue(client, &InstrumentControl::device_settings, std::move(done), [this] { return call_driver([this] { return device_settings->describe(); }); });
+  queue(client, &InstrumentControl::device_settings, false, std::move(done),
+        [this] { return call_driver([this] { return device_settings->describe(); }); });
 }
 
 void InstrumentControl::get_setting(ClientId client, std::string name, Done<RfbenchValue> done) {
-  queue(client, &InstrumentControl::device_settings, std::move(done),
+  queue(client, &InstrumentControl::device_settings, false, std::move(done),
         [this, name = std::move(name)] { return call_driver([&] { return device_settings->get(name); }); });
 }
 
 void InstrumentControl::set_setting(ClientId client, std::string name, RfbenchValue value, Done<RfbenchValue> done) {
-  queue(client, &InstrumentControl::device_settings, std::move(done), [this, name = std::move(name), value] {
+  queue(client, &InstrumentControl::device_settings, true, std::move(done), [this, name = std::move(name), value] {
     auto applied = call_driver([&] { return device_settings->set(name, value); });
     if(spectrum.has_value()) {
       note_generation(call_driver([this] { return spectrum->settings(); })); // a setting may restart the sweep: later traces carry the new generation
@@ -400,15 +513,15 @@ void InstrumentControl::set_setting(ClientId client, std::string name, RfbenchVa
 }
 
 void InstrumentControl::source_limits(ClientId client, Done<RfbenchSignalSourceLimits> done) {
-  queue(client, &InstrumentControl::source, std::move(done), [this] { return call_driver([this] { return source->limits(); }); });
+  queue(client, &InstrumentControl::source, false, std::move(done), [this] { return call_driver([this] { return source->limits(); }); });
 }
 
 void InstrumentControl::source_settings(ClientId client, Done<RfbenchSignalSourceSettings> done) {
-  queue(client, &InstrumentControl::source, std::move(done), [this] { return call_driver([this] { return source->settings(); }); });
+  queue(client, &InstrumentControl::source, false, std::move(done), [this] { return call_driver([this] { return source->settings(); }); });
 }
 
 void InstrumentControl::configure_source(ClientId client, RfbenchSignalSourceSettings const &requested, Done<RfbenchSignalSourceSettings> done) {
-  queue(client, &InstrumentControl::source, std::move(done), [this, requested] -> std::expected<RfbenchSignalSourceSettings, Error> {
+  queue(client, &InstrumentControl::source, true, std::move(done), [this, requested] -> std::expected<RfbenchSignalSourceSettings, Error> {
     double const max_dbm = max_output_level_dbm;
     auto const refuse = [&](std::string const &message) {
       return std::unexpected{Error{.status = safety_limit_status, .field = RFBENCH_SOURCE_LEVEL, .message = message}};
@@ -428,7 +541,9 @@ void InstrumentControl::configure_source(ClientId client, RfbenchSignalSourceSet
     }
     auto applied = call_driver([&] { return requested.fields == 0 ? source->settings() : source->configure(requested); });
     if(applied.has_value() && applied->output_on && !(applied->level_dbm <= max_dbm)) {
-      std::ignore = call_driver([this] { return instrument->outputs_off(); }); // the request fails with the reason either way
+      if(auto const off = call_driver([this] { return instrument->outputs_off(); }); !off.has_value()) {
+        log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off after an applied over-limit level failed: " + off.error().message);
+      }
       return refuse(std::format("the source applied {:g} dBm, above the safety limit of {:g} dBm, so its outputs were switched off",
                                 applied->level_dbm, max_dbm));
     }
@@ -539,6 +654,11 @@ void InstrumentControl::close() {
     control.join();
     aborter.request_stop();
     aborter.join();
+    if(outputs && current_state != InstrumentState::disconnected) { // every output goes off at close, before the driver closes the instrument
+      if(auto const off = instrument->outputs_off(); !off.has_value()) {
+        log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off at close failed: " + off.error().message); // no listener here
+      }
+    }
     spectrum.reset();
     device_settings.reset();
     source.reset();
@@ -546,5 +666,27 @@ void InstrumentControl::close() {
     set_state(InstrumentState::closed);
   });
 }
+
+std::expected<ControlEpoch, Error> ExclusiveControl::take(ClientId client, bool force) {
+  if(owner.has_value() && owner != client) {
+    if(!force) {
+      return std::unexpected{make_error(RFBENCH_ERROR_IN_USE, "another client has control of the instrument")};
+    }
+    ++current_epoch; // a takeover: the old controller's queued changes carry the old epoch
+  }
+  owner = client;
+  return current_epoch;
+}
+
+void ExclusiveControl::release(ClientId client) {
+  if(owner == client) {
+    owner.reset();
+    ++current_epoch; // the released controller's queued changes carry the old epoch
+  }
+}
+
+bool ExclusiveControl::may_configure(ClientId client) const { return !owner.has_value() || owner == client; }
+
+ControlEpoch ExclusiveControl::epoch() const noexcept { return current_epoch; }
 
 } // namespace rfbench

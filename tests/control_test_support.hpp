@@ -1,0 +1,66 @@
+// Helpers shared by the test programs of InstrumentControl.
+#ifndef RFBENCH_TEST_CONTROL_TEST_SUPPORT_HPP
+#define RFBENCH_TEST_CONTROL_TEST_SUPPORT_HPP
+
+#include <chrono>
+#include <expected>
+#include <future>
+#include <memory>
+#include <string_view>
+#include <thread>
+#include <utility>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/instrument.hpp"
+#include "rfbench/instrument_control.hpp"
+
+namespace control_test {
+
+/**
+ * Opens an instrument and starts its control thread.
+ *
+ * @param address the address
+ * @param on_state the state listener
+ *
+ * @return the instrument
+ */
+[[nodiscard]] inline std::unique_ptr<rfbench::InstrumentControl> open(std::string_view address,
+                                                                      std::move_only_function<void(rfbench::InstrumentState)> on_state = nullptr) {
+  auto instrument = rfbench::Instrument::open(address);
+  EXPECT_TRUE(instrument.has_value());
+  return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state));
+}
+
+/**
+ * Makes a callback that fulfils a promise, and the future of it.
+ *
+ * @return the callback and the future
+ */
+template <class T> [[nodiscard]] inline std::pair<rfbench::Done<T>, std::future<std::expected<T, rfbench::Error>>> promised() {
+  auto promise = std::make_shared<std::promise<std::expected<T, rfbench::Error>>>();
+  auto future = promise->get_future();
+  return {[promise](std::expected<T, rfbench::Error> result) { promise->set_value(std::move(result)); }, std::move(future)};
+}
+
+/**
+ * Waits until a condition holds.
+ *
+ * @param condition the condition
+ *
+ * @return whether it held within 5 s
+ */
+template <class Condition> [[nodiscard]] inline bool eventually(Condition condition) {
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+  while(!condition()) {
+    if(std::chrono::steady_clock::now() > deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  return true;
+}
+
+} // namespace control_test
+
+#endif

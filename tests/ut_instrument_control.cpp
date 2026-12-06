@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include "control_test_support.hpp"
 #include "rfbench/driver.hpp"
 #include "rfbench/instrument.hpp"
 #include "rfbench/instrument_control.hpp"
@@ -23,6 +24,9 @@
 namespace {
 
 using namespace std::chrono_literals;
+using control_test::eventually;
+using control_test::open;
+using control_test::promised;
 using rfbench::InstrumentState;
 using rfbench::Trace;
 using rfbench::driver::fail;
@@ -188,21 +192,6 @@ constexpr RfbenchPlugin probe_plugin{.struct_size = sizeof(RfbenchPlugin),
 [[maybe_unused]] bool const probe_added = rfbench::add_builtin_plugin([](RfbenchHost const *) -> RfbenchPlugin const * { return &probe_plugin; });
 
 /**
- * Opens an instrument and starts its control thread.
- *
- * @param address the address
- * @param on_state the state listener
- *
- * @return the instrument
- */
-[[nodiscard]] std::unique_ptr<rfbench::InstrumentControl> open(std::string_view address,
-                                                               std::move_only_function<void(InstrumentState)> on_state = nullptr) {
-  auto instrument = rfbench::Instrument::open(address);
-  EXPECT_TRUE(instrument.has_value());
-  return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state));
-}
-
-/**
  * Makes a request for a center frequency.
  *
  * @param center_hz the center
@@ -215,35 +204,6 @@ constexpr RfbenchPlugin probe_plugin{.struct_size = sizeof(RfbenchPlugin),
   settings.span_hz = 2e6;
   settings.fields = RFBENCH_SPECTRUM_FREQUENCY;
   return settings;
-}
-
-/**
- * Makes a callback that fulfils a promise, and the future of it.
- *
- * @return the callback and the future
- */
-template <class T> [[nodiscard]] std::pair<rfbench::Done<T>, std::future<std::expected<T, rfbench::Error>>> promised() {
-  auto promise = std::make_shared<std::promise<std::expected<T, rfbench::Error>>>();
-  auto future = promise->get_future();
-  return {[promise](std::expected<T, rfbench::Error> result) { promise->set_value(std::move(result)); }, std::move(future)};
-}
-
-/**
- * Waits until a condition holds.
- *
- * @param condition the condition
- *
- * @return whether it held within 5 s
- */
-template <class Condition> [[nodiscard]] bool eventually(Condition condition) {
-  auto const deadline = std::chrono::steady_clock::now() + 5s;
-  while(!condition()) {
-    if(std::chrono::steady_clock::now() > deadline) {
-      return false;
-    }
-    std::this_thread::sleep_for(1ms);
-  }
-  return true;
 }
 
 // The traces a subscriber got, up to a limit.
@@ -550,6 +510,40 @@ TEST(InstrumentControl, ChangingADeviceSettingStartsANewGenerationOfTheSweep) {
   ASSERT_TRUE(eventually([&] { return last == generation + 1; }));
   control->unsubscribe(subscription);
   EXPECT_EQ(late_old, 0);
+}
+
+TEST(InstrumentControl, UpdateSettingsAppliesAModificationOfTheSettingsItRead) {
+  auto control = open("probe:plain");
+  auto [setup_done, setup] = promised<RfbenchSpectrumSettings>();
+  control->configure(0, centered(2e9), std::move(setup_done));
+  ASSERT_TRUE(setup.get().has_value());
+  auto [done, applied] = promised<RfbenchSpectrumSettings>();
+  control->update_settings(
+      0,
+      [](RfbenchSpectrumSettings const &current) {
+        auto change = rfbench::make_spectrum_settings();
+        change.center_hz = current.center_hz + 1e6;
+        change.span_hz = current.span_hz;
+        change.fields = RFBENCH_SPECTRUM_FREQUENCY;
+        return change;
+      },
+      std::move(done));
+  auto const result = applied.get();
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  EXPECT_EQ(result->center_hz, 2e9 + 1e6);
+  auto [read_done, read] = promised<RfbenchSpectrumSettings>();
+  control->settings(0, std::move(read_done));
+  EXPECT_EQ(read.get()->center_hz, 2e9 + 1e6);
+}
+
+TEST(InstrumentControl, UpdateSettingsKeepsTheSettingsWhenModifyAsksForNothing) {
+  auto control = open("probe:plain");
+  auto [done, applied] = promised<RfbenchSpectrumSettings>();
+  control->update_settings(0, [](RfbenchSpectrumSettings const &) { return std::optional<RfbenchSpectrumSettings>{}; }, std::move(done));
+  auto const result = applied.get();
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  EXPECT_EQ(result->center_hz, 1e9);
+  EXPECT_NE(result->fields & RFBENCH_SPECTRUM_TRACE_MODE, 0U);
 }
 
 TEST(InstrumentControl, DeviceSettingsOfAnInstrumentThatHasNoneAreUnsupported) {

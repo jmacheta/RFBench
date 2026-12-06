@@ -23,11 +23,19 @@
 // queue and run in order; while anybody waits for traces the thread sweeps in short acquire slices and serves the queue between them.
 //
 // Results come back through callbacks rather than futures, so that an event loop gets them without a thread blocked on a future: a callback
-// posts its result into the loop. A callback runs on the control thread, or on the thread that aborts or closes when that ends a request
-// before it ran; it must not close the instrument.
+// posts its result into the loop. A callback runs on the control thread, or on the thread that aborts, closes, takes or releases when that
+// ends a request before it ran; it must not close the instrument.
 //
 // The thread applies the trace modes (max hold, min hold, average) to the traces of every instrument, so that the drivers deliver clear
 // write only; a mode restarts with a change of mode or count and with the settings generation of the traces.
+//
+// Every request that changes the instrument carries its client and the epoch of its submission, and the thread checks it against the
+// arbiter before the driver: an old epoch or a client that may not configure fails with not_controller_status and does not call the driver.
+//
+// A take or release that changes control raises the epoch, fails the queued changes the arbiter no longer allows and switches every output
+// off before any request of the new epoch runs; reads, acquires and the engine's own outputs_off need no control.
+//
+// A read-modify-write of the settings is one request, so that nothing runs between its read and its write.
 
 namespace rfbench {
 
@@ -36,10 +44,105 @@ using ClientId = std::uint64_t;
 
 using SubscriptionId = std::uint64_t;
 
+// A control epoch: it grows with every takeover and release, and a queued change of an older one never reaches the driver.
+using ControlEpoch = std::uint64_t;
+
 template <class T> using Done = std::move_only_function<void(std::expected<T, Error>)>;
 
 // The status of a request that the engine's safety limits refuse; it is the engine's own, and no driver returns it.
 inline constexpr auto safety_limit_status = static_cast<RfbenchStatus>(1000);
+
+// The status of a change the arbiter refuses, of an old epoch or from a client that is not the controller: RFBENCH_ERROR_IN_USE of plugin.h.
+inline constexpr RfbenchStatus not_controller_status = RFBENCH_ERROR_IN_USE;
+
+// Who may change an instrument, and since when: an implementation decides the policy, InstrumentControl holds the epoch and enforces it.
+// The methods run on the thread that holds the lock of the instrument they arbitrate; the policy itself needs no synchronization.
+class ControlArbiter {
+public:
+  ControlArbiter(ControlArbiter const &) = delete;
+  ControlArbiter &operator=(ControlArbiter const &) = delete;
+  ControlArbiter(ControlArbiter &&) = delete;
+  ControlArbiter &operator=(ControlArbiter &&) = delete;
+  virtual ~ControlArbiter() = default;
+
+  /**
+   * Asks for control of the instrument.
+   *
+   * @param client who asks
+   * @param force take it from the current controller when there is one
+   *
+   * @return the epoch the requester must stamp its changes with, or RFBENCH_ERROR_IN_USE when someone else controls it and force is false
+   */
+  [[nodiscard]] virtual std::expected<ControlEpoch, Error> take(ClientId client, bool force) = 0;
+
+  /**
+   * Gives control back; only the controller's call has an effect.
+   *
+   * @param client who releases
+   */
+  virtual void release(ClientId client) = 0;
+
+  /**
+   * Tells whether a client may change the instrument now.
+   *
+   * @param client the client
+   *
+   * @return true when its changes may reach the driver
+   */
+  [[nodiscard]] virtual bool may_configure(ClientId client) const = 0;
+
+  /**
+   * Tells the current epoch; every change carries the epoch it was submitted in, and a takeover or release raises it.
+   *
+   * @return the epoch now
+   */
+  [[nodiscard]] virtual ControlEpoch epoch() const noexcept = 0;
+
+protected:
+  ControlArbiter() = default;
+};
+
+// The MVP's policy: one controller per instrument, and any client may change an instrument that has no controller yet. A forced take and a
+// release raise the epoch, a take of no controller and a re-take of the owner keep it.
+class ExclusiveControl final : public ControlArbiter {
+public:
+  /**
+   * Takes control, stealing it from another controller only with force.
+   *
+   * @param client who asks
+   * @param force take it from the current controller when there is one
+   *
+   * @return the epoch now, or RFBENCH_ERROR_IN_USE
+   */
+  [[nodiscard]] std::expected<ControlEpoch, Error> take(ClientId client, bool force) override;
+
+  /**
+   * Releases control; the controller's release raises the epoch, another client's does nothing.
+   *
+   * @param client who releases
+   */
+  void release(ClientId client) override;
+
+  /**
+   * Tells whether a client may change the instrument.
+   *
+   * @param client the client
+   *
+   * @return true when no controller holds the instrument or when the client is it
+   */
+  [[nodiscard]] bool may_configure(ClientId client) const override;
+
+  /**
+   * Tells the current epoch.
+   *
+   * @return the epoch now
+   */
+  [[nodiscard]] ControlEpoch epoch() const noexcept override;
+
+private:
+  std::optional<ClientId> owner; // the controller, nothing when the instrument is unclaimed
+  ControlEpoch current_epoch = 0;
+};
 
 // The maximum output level of an instrument until an operator sets another one.
 inline constexpr double default_max_output_level_dbm = -10.0;
@@ -66,9 +169,11 @@ public:
    * @param instrument the instrument; nothing else calls it from now on
    * @param on_state called with every change of state, nullptr for none
    * @param on_mode_changed called on the control thread with the capabilities usable after each mode switch, nullptr for none
+   * @param arbiter who may change the instrument, ExclusiveControl for nullptr
    */
   explicit InstrumentControl(Instrument instrument, std::move_only_function<void(InstrumentState)> on_state = nullptr,
-                             std::move_only_function<void(std::vector<std::string>)> on_mode_changed = nullptr);
+                             std::move_only_function<void(std::vector<std::string>)> on_mode_changed = nullptr,
+                             std::unique_ptr<ControlArbiter> arbiter = nullptr);
 
   InstrumentControl(InstrumentControl const &) = delete;
   InstrumentControl &operator=(InstrumentControl const &) = delete;
@@ -84,6 +189,32 @@ public:
    * @return the state now
    */
   [[nodiscard]] InstrumentState state() const noexcept;
+
+  /**
+   * Asks for control of the instrument. A take fails the queued changes the arbiter no longer allows with not_controller_status, and a take
+   * that changes control also queues an outputs-off ahead of every later request.
+   *
+   * @param client who asks
+   * @param force take it from the current controller when there is one
+   *
+   * @return the epoch to stamp changes with, or RFBENCH_ERROR_IN_USE when someone else controls it and force is false
+   */
+  [[nodiscard]] std::expected<ControlEpoch, Error> take(ClientId client, bool force);
+
+  /**
+   * Gives control back, as the controller only: the epoch grows, the queued changes that carried it fail with not_controller_status and
+   * every output switches off before a later request runs. Until someone takes control again, any client may change the instrument.
+   *
+   * @param client who releases
+   */
+  void release(ClientId client);
+
+  /**
+   * Tells the current control epoch.
+   *
+   * @return the epoch now
+   */
+  [[nodiscard]] ControlEpoch epoch();
 
   /**
    * Queues a read of the spectrum limits.
@@ -102,13 +233,26 @@ public:
   void settings(ClientId client, Done<RfbenchSpectrumSettings> done);
 
   /**
-   * Queues a configure; it takes effect before the next trace of a running sweep.
+   * Queues a configure; it takes effect before the next trace of a running sweep. Only the controller may ask: a client that may not
+   * configure, or a request overtaken by a takeover, fails with not_controller_status and does not reach the driver.
    *
    * @param client who asks
    * @param requested the settings, with the bits of the groups to change in fields
    * @param done gets the applied settings or the error
    */
   void configure(ClientId client, RfbenchSpectrumSettings const &requested, Done<RfbenchSpectrumSettings> done);
+
+  /**
+   * Queues a read-modify-write of the spectrum settings: one request that reads the settings as the instrument has them, hands them to
+   * modify and applies what modify asks for, so that no other request runs between the read and the write. It needs control like a
+   * configure. The engine has no read and write-back of its own; this is the API for changing a part of the settings.
+   *
+   * @param client who asks
+   * @param modify sees the current settings and returns the settings to change, or nothing to change and return them as they are
+   * @param done gets the applied settings or the error
+   */
+  void update_settings(ClientId client, std::move_only_function<std::optional<RfbenchSpectrumSettings>(RfbenchSpectrumSettings const &)> modify,
+                       Done<RfbenchSpectrumSettings> done);
 
   /**
    * Queues a read of the descriptions of the device settings.
@@ -128,7 +272,8 @@ public:
   void get_setting(ClientId client, std::string name, Done<RfbenchValue> done);
 
   /**
-   * Queues a change of a device setting. A change reads the spectrum settings back, so that traces taken before it are dropped.
+   * Queues a change of a device setting, which needs control like a configure. A change reads the spectrum settings back, so that traces
+   * taken before it are dropped.
    *
    * @param client who asks
    * @param name the setting's name
@@ -156,7 +301,7 @@ public:
   /**
    * Queues a configure of the signal source under the maximum output level: a level above it is refused with safety_limit_status, and so
    * is switching the output on at a level above it that the request leaves as it is. A source that applies a level above it with the
-   * output on has its outputs switched off, and the request fails with safety_limit_status.
+   * output on has its outputs switched off, and the request fails with safety_limit_status. It needs control like a configure.
    *
    * @param client who asks
    * @param requested the settings, with the bits of the groups to change in fields
@@ -244,9 +389,13 @@ private:
   static constexpr std::uint32_t default_average_count = 10;
   static constexpr std::uint32_t max_average_count = 1000;
 
-  // A queued request: run calls the driver and delivers the result, or delivers the refusal without calling the driver.
+  // A queued request: run calls the driver and delivers the result, or delivers the refusal without calling the driver. A request that
+  // changes the instrument carries the epoch submit stamps, and it is refused before its run when that epoch is not current or its client
+  // may no longer configure.
   struct Job {
     ClientId client;
+    bool needs_control = false;
+    ControlEpoch epoch = 0;
     std::move_only_function<void(std::optional<Error> refusal)> run;
   };
 
@@ -256,7 +405,8 @@ private:
     Done<std::shared_ptr<Trace const>> done;
   };
 
-  std::optional<Instrument> instrument; // reset by close
+  std::optional<Instrument> instrument;    // reset by close
+  std::unique_ptr<ControlArbiter> arbiter; // under the mutex: who may change the instrument
   std::optional<Spectrum> spectrum;
   std::optional<DeviceSettings> device_settings;
   std::optional<SignalSource> source;
@@ -331,11 +481,56 @@ private:
    *
    * @param client who asks
    * @param offered the capability the request needs; when the instrument lacks it, done gets RFBENCH_ERROR_UNSUPPORTED
+   * @param needs_control true for a request that changes the instrument; submit stamps it with the epoch of its submission
    * @param done gets the result
    * @param call run on the control thread; it calls the driver through call_driver and returns the result
    */
   template <class T, class Capability, class Call>
-  void queue(ClientId client, std::optional<Capability> InstrumentControl::*offered, Done<T> done, Call call);
+  void queue(ClientId client, std::optional<Capability> InstrumentControl::*offered, bool needs_control, Done<T> done, Call call);
+
+  /**
+   * Whether a control request may still reach the driver; the mutex is held.
+   *
+   * @param client whose request it is
+   * @param stamp the epoch submit gave it
+   *
+   * @return true when the epoch is current and the client may configure
+   */
+  [[nodiscard]] bool control_allowed(ClientId client, ControlEpoch stamp) const;
+
+  /**
+   * Applies a configure on the control thread, the engine's trace mode included: the shared body of configure and of a read-modify-write.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the applied settings, or the error
+   */
+  [[nodiscard]] std::expected<RfbenchSpectrumSettings, Error> apply_spectrum(RfbenchSpectrumSettings const &requested);
+
+  /**
+   * Reads the spectrum settings on the control thread, asks modify what to change and applies it without giving the thread up, so that
+   * nothing runs between the read and the write.
+   *
+   * @param modify sees the current settings and returns the settings to change, or nothing to change none
+   *
+   * @return the applied settings, or the error
+   */
+  [[nodiscard]] std::expected<RfbenchSpectrumSettings, Error>
+  read_modify_write(std::move_only_function<std::optional<RfbenchSpectrumSettings>(RfbenchSpectrumSettings const &)> &modify);
+
+  /**
+   * The engine's own outputs-off job, for take and release to put ahead of the queue.
+   *
+   * @return the job; its result has no listener
+   */
+  [[nodiscard]] Job outputs_off_job();
+
+  /**
+   * Fails the queued requests that control_allowed refuses, so that a change of control answers them at once; the mutex is held.
+   *
+   * @return them, in their order, to run outside the lock
+   */
+  [[nodiscard]] std::deque<Job> take_stale_jobs();
 
   /** Marks the running driver call and the running request aborted; the mutex is held. */
   void mark_running_aborted();

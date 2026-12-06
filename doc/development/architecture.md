@@ -176,7 +176,16 @@ subscriber or a single acquire waits, the thread acquires in slices of 100 ms an
 configure takes effect before the next trace; it drops a trace of another settings generation than the last applied
 settings and acquires again. Each request carries its client, so a client can abort its own. A second thread repeats
 the driver's abort every 10 ms until the aborted call returns. Closing refuses new requests, aborts the running call,
-joins both threads, then closes the driver.
+joins both threads, switches every output off and then closes the driver.
+
+Every request that changes the instrument is stamped with the control epoch of its submission and checked against the
+`ControlArbiter` on the control thread before it touches the driver: a request of an old epoch, or from a client that may
+not configure, fails with `RFBENCH_ERROR_IN_USE` and does not reach the driver. The MVP's implementation `ExclusiveControl`
+holds one controller per instrument, and any client may change an instrument that has no controller yet. A `take` with
+force and a `release` raise the epoch, fail the queued changes the arbiter no longer allows and put an outputs-off ahead of
+the queue, so it runs before any request of the new epoch. A read-modify-write of the settings is one such request
+(`update_settings`), so that nothing runs between its read and its write. Reads, acquires and the engine's own
+`outputs_off` need no control.
 
 The frozen API server (`rfbench_server`, Boost.Beast, built only with `RFBENCH_SERVER=ON`) has one event loop thread
 for its connections, sessions and instrument registry. The control threads' callbacks post their results into it, and

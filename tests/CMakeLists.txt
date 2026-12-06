@@ -79,6 +79,12 @@ target_link_libraries(rfbench_ut_instrument_control PRIVATE GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_instrument_control sim)
 gtest_discover_tests(rfbench_ut_instrument_control)
 
+# the fixed safety regressions of plan §2.4, green on every step
+add_executable(rfbench_ut_safety ut_safety.cpp)
+target_link_libraries(rfbench_ut_safety PRIVATE GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_safety sim)
+gtest_discover_tests(rfbench_ut_safety)
+
 # the frozen server: its tests are configured only with RFBENCH_SERVER=ON
 if (RFBENCH_SERVER)
   # the API server through a WebSocket client of Boost.Beast
