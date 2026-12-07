@@ -658,6 +658,16 @@ private:
   [[nodiscard]] Result fetch_block();
 
   /**
+   * Takes the library's note about a delivered block: its place in the counters, its gap and its overrange.
+   *
+   * @param pairs the pairs the library delivered
+   * @param info what it reported with them
+   *
+   * @return success
+   */
+  [[nodiscard]] Result note_fetched(int pairs, vendor::IQSTRMIQINFO const &info);
+
+  /**
    * Lists the nearest sample rate of the library's to a requested one.
    *
    * @param rate_hz the request
@@ -702,6 +712,7 @@ private:
   bool pending = false;          // an acquisition is started and not collected
   std::vector<float> held;       // the traces of a collected acquisition that did not fit, per channel
   std::uint32_t held_channels = 0;
+  std::size_t held_points = 0; // the points per channel held holds, so a settings change while held drops it
   bool iq_running = false;
   std::vector<float> block;      // the library's block, interleaved I and Q in volts into 50 ohm
   std::size_t block_pairs = 0;   // the pairs of the last block
@@ -1193,6 +1204,9 @@ Result Rsa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
   auto const points = static_cast<std::size_t>(spectrum.traceLength);
   bool const auto_peak = detector == RFBENCH_DETECTOR_AUTO_PEAK;
   std::uint32_t const channels = auto_peak ? 2U : 1U;
+  if(!held.empty() && (held_points != points || held_channels != channels)) {
+    held.clear(); // the settings changed while the trace was held: its samples no longer describe an acquisition of these points
+  }
   if(held.empty()) {
     if(!spectrum_running) {
       if(Result const enabled = check(api.SPECTRUM_SetEnable(true), "SPECTRUM_SetEnable"); !enabled.has_value()) {
@@ -1225,23 +1239,36 @@ Result Rsa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
       }
     }
     pending = false;
-    held.assign(points * channels, 0.0F);
-    held_channels = channels;
+    // the trace points are known before the read: when the engine's buffer holds them, the library writes into it and there is no copy;
+    // a smaller buffer keeps the held path, which delivers this trace on the next call
+    bool const fits = rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) >= points && (!auto_peak || trace.levels.channels >= 2);
+    if(!fits) {
+      held.assign(points * channels, 0.0F);
+      held_channels = channels;
+      held_points = points;
+    }
     for(std::uint32_t channel = 0; channel < channels; ++channel) {
+      float *const into = fits ? rfbench::driver::buffer_channel<float>(trace.levels, channel) : held.data() + (channel * points);
       int delivered = 0;
-      if(Result const got = check(api.SPECTRUM_GetTrace(channel == 0 ? vendor::SpectrumTrace1 : vendor::SpectrumTrace2, static_cast<int>(points),
-                                                        held.data() + (channel * points), &delivered),
-                                  "SPECTRUM_GetTrace");
+      if(Result const got =
+             check(api.SPECTRUM_GetTrace(channel == 0 ? vendor::SpectrumTrace1 : vendor::SpectrumTrace2, static_cast<int>(points), into, &delivered),
+                   "SPECTRUM_GetTrace");
          !got.has_value() || static_cast<std::size_t>(delivered) != points) {
         held.clear();
         return got.has_value() ? fail(RFBENCH_ERROR_DEVICE, fmt::format("RSA SPECTRUM_GetTrace returned {} points, not {}", delivered, points)) : got;
       }
     }
+    if(!fits) {
+      trace.points = static_cast<std::uint32_t>(points);
+      return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, fmt::format("the trace has {} points", points)); // the next call delivers the held trace
+    }
+  } else {
+    trace.points = static_cast<std::uint32_t>(points);
+    if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < points || (auto_peak && trace.levels.channels < 2)) {
+      return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, fmt::format("the trace has {} points", points)); // the held trace stays for a later call
+    }
   }
   trace.points = static_cast<std::uint32_t>(points);
-  if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < points || (auto_peak && trace.levels.channels < 2)) {
-    return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, fmt::format("the trace has {} points", points)); // the next call delivers the held trace
-  }
   vendor::Spectrum_TraceInfo info{};
   if(Result const got = check(api.SPECTRUM_GetTraceInfo(&info), "SPECTRUM_GetTraceInfo"); !got.has_value()) {
     return got;
@@ -1257,10 +1284,12 @@ Result Rsa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
   if(Result const got = check(api.REFTIME_GetCurrentTime(&seconds, &nanoseconds, &ticks), "REFTIME_GetCurrentTime"); !got.has_value()) {
     return got;
   }
-  for(std::uint32_t channel = 0; channel < held_channels; ++channel) {
-    std::memcpy(rfbench::driver::buffer_channel<float>(trace.levels, channel), held.data() + (channel * points), points * sizeof(float));
+  if(!held.empty()) { // the held trace is copied and dropped only after every call that can fail has succeeded, so a failure keeps it for a retry
+    for(std::uint32_t channel = 0; channel < held_channels; ++channel) {
+      std::memcpy(rfbench::driver::buffer_channel<float>(trace.levels, channel), held.data() + (channel * points), points * sizeof(float));
+    }
+    held.clear();
   }
-  held.clear();
   trace.levels.channels = channels;
   trace.start_hz = spectrum.actualStartFreq;
   trace.stop_hz = spectrum.actualStopFreq;
@@ -1287,6 +1316,7 @@ Result Rsa::limits(RfbenchIqLimits &limits) const {
   limits.usable_bandwidth_fraction = bandwidth_per_rate;
   limits.dc_exclusion_hz = nan;
   limits.settle_time_s = nan;
+  limits.read_block_samples = block.size() / 2; // the library's block of the running stream, 0 before it starts
   return {};
 }
 
@@ -1393,16 +1423,11 @@ void Rsa::stop() {
   }
 }
 
-Result Rsa::fetch_block() {
-  int length = static_cast<int>(block.size() / 2);
-  vendor::IQSTRMIQINFO info{};
-  if(Result const got = check(api.IQSTREAM_GetIQData(block.data(), &length, &info), "IQSTREAM_GetIQData"); !got.has_value()) {
-    return got;
-  }
-  if(length <= 0) {
+Result Rsa::note_fetched(int pairs, vendor::IQSTRMIQINFO const &info) {
+  if(pairs <= 0) {
     return {};
   }
-  block_pairs = std::min(static_cast<std::size_t>(length), block.size() / 2);
+  block_pairs = std::min(static_cast<std::size_t>(pairs), block.size() / 2);
   unread_pairs = block_pairs;
   auto const status = info.acqStatus >> vendor::IQSTRM_STATUS_NONSTICKY_SHIFT;
   block_overrange = (status & vendor::IQSTRM_STATUS_OVERRANGE) != 0;
@@ -1420,6 +1445,15 @@ Result Rsa::fetch_block() {
   return {};
 }
 
+Result Rsa::fetch_block() {
+  int length = static_cast<int>(block.size() / 2);
+  vendor::IQSTRMIQINFO info{};
+  if(Result const got = check(api.IQSTREAM_GetIQData(block.data(), &length, &info), "IQSTREAM_GetIQData"); !got.has_value()) {
+    return got;
+  }
+  return note_fetched(length, info);
+}
+
 Result Rsa::read(std::int64_t timeout_ns, RfbenchIqBlock &out) {
   rfbench::driver::AbortGate::Call const call{gate};
   if(mode != Mode::iq) {
@@ -1432,9 +1466,24 @@ Result Rsa::read(std::int64_t timeout_ns, RfbenchIqBlock &out) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the stream is not started");
   }
   auto const deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds{timeout_ns};
+  // when the host's block holds one whole library block, the library writes into it directly; a smaller block keeps the copy through the driver's
+  // own vector, which also serves the rest of a block a previous read left unread
+  auto const capacity_pairs = rfbench::driver::buffer_capacity(out.samples, 2 * sizeof(float));
+  bool const direct = unread_pairs == 0 && capacity_pairs >= block.size() / 2;
+  bool in_place = false;
   while(true) {
     if(unread_pairs == 0) {
-      if(Result const fetched = fetch_block(); !fetched.has_value()) {
+      if(direct) {
+        int length = static_cast<int>(block.size() / 2);
+        vendor::IQSTRMIQINFO info{};
+        if(Result const got = check(api.IQSTREAM_GetIQData(out.samples.data, &length, &info), "IQSTREAM_GetIQData"); !got.has_value()) {
+          return got;
+        }
+        if(Result const noted = note_fetched(length, info); !noted.has_value()) {
+          return noted;
+        }
+        in_place = length > 0;
+      } else if(Result const fetched = fetch_block(); !fetched.has_value()) {
         return fetched;
       }
     }
@@ -1450,13 +1499,19 @@ Result Rsa::read(std::int64_t timeout_ns, RfbenchIqBlock &out) {
     std::this_thread::sleep_for(read_poll);
   }
   std::size_t const first = block_pairs - unread_pairs;
-  std::size_t const count = std::min<std::size_t>(unread_pairs, rfbench::driver::buffer_capacity(out.samples, 2 * sizeof(float)));
+  std::size_t const count = std::min<std::size_t>(unread_pairs, capacity_pairs);
   auto const pair_ticks = std::llround(static_cast<double>(first) * static_cast<double>(tick_rate_hz) / iq_rate_hz);
   auto time = time_of(block_ticks + static_cast<std::uint64_t>(pair_ticks));
   if(!time.has_value()) {
+    if(in_place) { // the failed call leaves the samples in a buffer the caller throws away: forget them, the stream has a gap
+      unread_pairs = 0;
+      lost_samples = true;
+    }
     return std::unexpected{time.error()};
   }
-  std::memcpy(out.samples.data, block.data() + (2 * first), count * 2 * sizeof(float));
+  if(!in_place) {
+    std::memcpy(out.samples.data, block.data() + (2 * first), count * 2 * sizeof(float));
+  }
   unread_pairs -= count;
   out.samples.channels = 1;
   out.count = static_cast<std::uint32_t>(count);
@@ -1486,6 +1541,7 @@ void Rsa::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = center_hz; // the output is a carrier at the center frequency of the analyzer
   applied.level_dbm = tg_level_dbm;
   applied.output_on = tg_on;
+  applied.settings_generation = generation;
 }
 
 Result Rsa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {

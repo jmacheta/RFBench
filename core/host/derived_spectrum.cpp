@@ -88,6 +88,7 @@ driver::Result IqSpectrum::know_settings() {
       iq_applied.reset();
       return fail_with(device.error());
     }
+    align_buffer(device->read_block_samples);
     double const fraction = std::isnan(device->usable_bandwidth_fraction) ? default_usable_fraction : device->usable_bandwidth_fraction;
     center_hz = read->center_hz;
     span_hz = fraction * read->sample_rate_hz;
@@ -217,6 +218,12 @@ void IqSpectrum::report(RfbenchSpectrumSettings &applied) const {
   applied.rbw_auto = std::isnan(rbw_hz);
   applied.detector = detector;
   applied.settings_generation = generation;
+}
+
+void IqSpectrum::align_buffer(std::uint64_t const grain) {
+  if(grain != 0 && grain <= buffer.size()) {
+    buffer.resize(((buffer.size() + grain - 1U) / grain) * grain); // a whole number of the device's blocks, so reads need no copy
+  }
 }
 
 void IqSpectrum::restart_trace() {
@@ -377,6 +384,9 @@ driver::Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace,
       return fail_with(started.error());
     }
     streaming = true;
+    if(auto const device = iq.limits(); device.has_value()) {
+      align_buffer(device->read_block_samples); // a driver that learns its block size at start tells it here
+    }
     last_read = Clock::now();
   } else if(starting && Clock::now() - last_read > drain_after) {
     // a trace that starts after a pause on a running stream uses only samples taken after this call: what the stream holds goes unread

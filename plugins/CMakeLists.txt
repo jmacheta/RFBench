@@ -7,6 +7,9 @@ rfbench_add_plugin(
   fmt::fmt
   nlohmann_json::nlohmann_json
 )
+# The simulated IQ source produces samples on the wall clock; compiled without optimization it cannot sustain the rates its cadence tests drive, and
+# those tests would measure the simulator's own speed rather than the engine's. Debug gets -O2 here, the other configurations keep their own flags.
+set_source_files_properties(sim/sim_plugin.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 # serial ports, sockets and child processes are implemented for POSIX only
 if (UNIX)
   rfbench_add_plugin(tinysa SOURCES tinysa/tinysa_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)

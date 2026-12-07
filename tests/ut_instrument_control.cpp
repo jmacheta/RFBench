@@ -706,3 +706,49 @@ TEST(InstrumentControl, ASettingsGenerationChangeRestartsAHold) {
   EXPECT_GT(restarted, held[0]->levels().front()) << "the hold began again with the sweep after the change";
   EXPECT_EQ(fresh.back()->header.settings_generation, 2U);
 }
+
+// The cadence of the spectrum derived from IQ, through the pool, the control thread and a lossless queue, on a plan whose FFT batch
+// covers a full 1/30 s of samples — as on the hardware cadence test, at a rate the simulator still synthesizes beside the engine's work:
+// a trace's DSP and synthesis must not outlast the samples it paces on.
+TEST(InstrumentControl, TheHeavyDerivedPlanKeepsAboutThirtyTracesASecond) {
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+  GTEST_SKIP() << "a sanitizer changes the speed of every thread and of the simulated synthesis";
+#endif
+  auto opened = rfbench::Instrument::open("sim:iq");
+  ASSERT_TRUE(opened.has_value());
+  auto const iq = opened->iq();
+  ASSERT_TRUE(iq.has_value());
+  RfbenchIqSettings rate = rfbench::make_iq_settings();
+  rate.fields = RFBENCH_IQ_SAMPLE_RATE;
+  rate.sample_rate_hz = 15e6;
+  ASSERT_TRUE(iq->configure(rate).has_value());
+  rfbench::InstrumentControl control{*std::move(opened)};
+  RfbenchSpectrumSettings request = rfbench::make_spectrum_settings();
+  request.fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM_POINTS;
+  request.center_hz = 1e9;
+  request.span_hz = 6e6;
+  request.points = 1024;
+  std::promise<std::expected<RfbenchSpectrumSettings, rfbench::Error>> configured;
+  control.configure(0, request, [&](auto result) { configured.set_value(std::move(result)); });
+  auto const applied = configured.get_future().get();
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  auto const queue = control.add_subscriber(rfbench::Subscriber::Policy::lossless, 4096);
+  std::atomic<bool> stop = false;
+  std::atomic<std::size_t> count = 0; // the reader counts, the main thread reads the count mid-run
+  std::thread reader([&] {
+    while(!stop) {
+      if(auto const delivery = queue->next(50ms); delivery.result != nullptr) {
+        ++count;
+      }
+    }
+  });
+  std::this_thread::sleep_for(1s); // the stream starts and the first traces run
+  std::size_t const before = count;
+  std::this_thread::sleep_for(3s);
+  stop = true;
+  reader.join();
+  control.remove_subscriber(queue);
+  double const per_second = static_cast<double>(count - before) / 3.0;
+  EXPECT_GE(per_second, 26.0) << "the traces fell below their 1/30 s pace";
+  EXPECT_LE(per_second, 32.0);
+}

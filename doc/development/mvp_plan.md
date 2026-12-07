@@ -103,6 +103,13 @@ Rules:
   `shared_ptr` to the pool state in the deleter).
 - Sample formats in the ABI: `CF32`, `CI16`, `CI8`, `F32`, `I16`, `I8`, that is complex and real, with a scale and an
   offset for integers. Conversion to `float` happens only at a consumer that needs it.
+- The decision of architecture review 2, accepted: the buffers stay **host-owned** (the table above). Two extensions have
+  triggers: `grow_buffer` in `RfbenchHost` (the host allocates on the driver's word, for a result whose size is only
+  known during the read — a SCPI driver reading a binary `#<n><len>` block, a scope whose record length the device picks,
+  a segments-until-timeout mode), and **lending driver buffers** (with a loan limit and a copy fallback) only for an
+  instrument at ≥ ~2 GB/s whose library returns holdable buffers in ≥ 4 slots. `ResultBlock {memory, size, release,
+  context}` already carries a borrowed block, so a later lending changes the ABI and the adapter, not `Result` or
+  `Subscriber`; a host pool in shared memory is also what keeps process isolation (`RFBENCH_DRIVER_ISOLATE`) zero-copy.
 
 ### 2.3 Threads
 
@@ -314,13 +321,16 @@ Every step must meet the same conditions:
 | S3 | ABI part 1: the revision, capability instances, text without arrays, `RfbenchTimestamp`, the enum rules; all drivers rewritten | layout tests and probes; all the unit and hardware tests so far pass |
 | S4 | Buffers and results: `BufferPool`, `Result`, `Subscriber` (`Latest`, `Lossless`), `RfbenchBuffer` in the ABI, sample formats; zero copies from the driver to the consumer | a test that the data address at the consumer = the address in the driver's buffer; a pool-exhaustion test; TSan; no leaks in ASan |
 | S5 | The scenario simulator: channels, formats, tone(s), noise, delay, gaps, errors (timeout, disconnect, a bad reply), outputs; the `waveform.v1` sketches (real samples, many channels, trigger, segments) and `power_sensor.v1` implemented in sim only | every class has correct and failing scenarios; property tests on sim |
-| S6 | `s_parameters.v1` and the LibreVNA VNA mode (K4) | sim + recordings; on hardware S11/S21 with documented cabling and a stimulus ≤ −20 dBm |
-| S7 | Many IQ channels: Lime 2 × RX coherently in one block (K5); Pluto 1 channel | on hardware: two channels, the same timestamp, throughput without `GAP` |
-| S8 | Full coverage of every device's settings (`device_settings` per instance, field roles) and the complete set of hardware tests from the §4 matrix | a coverage table in `doc/functional/instruments.md`: every setting of every device has a test |
-| S9 | Fuzzing (the `fuzz` preset, corpora) and extended property tests | 10 min per target without a crash; found bugs have regression tests |
 | S5b | `InstrumentLifecycle`: the state model of §2.6 in `acquisition`, all scenarios on the simulator | the transition table in code; a test for every (state, call) pair; no call hangs longer than its time limit |
+| S5x | The fixes of architecture review 2: the scenario parser as untrusted input (bounded file reads, duplicate setting and action names refused in the host, bounded lists), the IQ read granularity in the limits with zero-copy RSA reads, the `waveform.v1` corrections (uint64 counts, channel mask and position map, per-channel scale as the only scale, per-segment flags, checked sizes), `full_scale` per IQ channel, the settings generation in the source settings, the documents that disagreed with the code | the three presets pass; every refusal has its test; the RSA reads into the host buffer when it fits, the fallback tested too |
+| S5c | The acquisition layer for every class: the watchdog and the `Hung` lifecycle state (a call that no abort ends detaches the control thread, close and exit do not wait for it), per-class controllers in `acquisition` (IQ, waveform and power get the pool, the arbiter, the epoch and the subscribers the spectrum has), `Result` metadata per class, the `RFBENCH_CAPABILITY_ACTIVE` flag honored (a mode that excludes a capability stops its sweeps at once), a common `RfbenchTrigger` in the ABI | the spectrum-free classes deliver through `InstrumentControl` on sim; a hung fake driver reaches `Hung` and the engine closes cleanly; the RSA in IQ mode idles its spectrum without per-second warnings |
+| S5d | Field roles (`OUTPUT_LEVEL`, `OUTPUT_SWITCH` on typed fields and descriptors) and actions through the arbiter and the safety policy (an action that can switch an output goes the way a set does: epoch, applied check, outputs off) — moved from S8 | the safety regressions of `ut_safety` extended to actions and roles; an action cannot leave power on a connector |
+| S6 | `s_parameters.v1` and the LibreVNA VNA mode (K4) | sim + recordings; on hardware S11/S21 with documented cabling and a stimulus ≤ −20 dBm |
+| S7 | Many IQ channels: Lime 2 × RX coherently in one block (K5); Pluto 1 channel; the IQ block aggregation and the per-class pool budgets of review 2 §1.6 | on hardware: two channels, the same timestamp, throughput without `GAP` |
+| S8 | Full coverage of every device's settings (`device_settings` per instance) and the complete set of hardware tests from the §4 matrix | a coverage table in `doc/functional/instruments.md`: every setting of every device has a test |
 | S8b | The lifecycle scenarios on hardware (disconnect through `uhubctl` or manually, LibreSDR over IP by blocking the traffic) | every driver passes the scenarios of §2.6 |
 | S8c | Presets (§2.7) and the calibration data model with a flag in the result (§2.8) | save → load replays `applied` bit for bit on sim and on every device; a report of refused fields; preset outputs off |
+| S9 | Fuzzing (the `fuzz` preset, corpora) and extended property tests | 10 min per target without a crash; found bugs have regression tests |
 | S10 | Mutation tests with mutant_strain on `acquisition`, `dsp` and `host`: the final verification of the test cases' worth | the report saved; surviving mutants closed with tests or justified; tests that kill no mutant removed or merged |
 
 ## 7. The work protocol with Strata

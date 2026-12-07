@@ -198,7 +198,7 @@ public:
   // this one dies), and the shape of its channels. A block that is a plain allocation (the consumer has no pool) works the same way.
   struct Data {
     ResultBlock block;          // owns the memory; empty for a result without data
-    std::uint32_t count = 0;    // the points of a trace, the samples of an IQ block, per channel
+    std::uint64_t count = 0;    // the points of a trace, the samples of an IQ block, per channel
     std::uint32_t channels = 0; // at least 1 when the block is not empty
     RfbenchSampleFormat format = RFBENCH_SAMPLES_F32;
     std::uint64_t channel_stride_bytes = 0; // the distance between the starts of two channels; 0 for a single channel
@@ -216,7 +216,8 @@ public:
   RfbenchSpectrumSettings applied{}; // the settings the trace was taken with; struct_size is 0 for another kind
   // The metadata of iq.v1; zero for another kind.
   std::uint64_t first_sample = 0;
-  double full_scale = std::numeric_limits<double>::quiet_NaN(); // the raw sample magnitude of 0 dBFS
+  double full_scale = std::numeric_limits<double>::quiet_NaN(); // of channel 0, or of every channel when full_scales has one entry
+  std::vector<double> full_scales;                              // one entry per data channel: the raw sample magnitude of 0 dBFS
   // The metadata of waveform.v1; zero for another kind. Channel c of segment s of the data starts at the channel's first
   // byte plus s * segment_stride_bytes; segment_times and waveform_channels carry one entry per channel and segment.
   double x_origin_s = 0.0;    // seconds from a segment's first sample to its trigger, negative for a pre-trigger
@@ -224,6 +225,8 @@ public:
   std::uint32_t segments = 0;
   std::uint64_t segment_stride_bytes = 0;
   std::vector<WaveformChannelInfo> waveform_channels;
+  std::vector<std::uint32_t> waveform_channel_of_position; // the instrument input behind each position of the block
+  std::vector<std::uint32_t> segment_flags;                // RfbenchResultFlags bits per segment, RFBENCH_RESULT_NOT_TRIGGERED among them
   std::vector<RfbenchTimestamp> segment_times;
   // The reading of power_sensor.v1, in the header's unit; NaN for another kind. The result has no data block.
   double power_value = std::numeric_limits<double>::quiet_NaN();
@@ -321,20 +324,23 @@ public:
 
 /**
  * Closes a waveform record the driver wrote into the block into an immutable result; the result owns the block and returns it to its
- * pool. The channels and times are the engine's owned copies of the driver's per-channel and per-segment descriptions, taken before
- * the driver's next call.
+ * pool. The channels, map, flags and times are the engine's owned copies of the driver's per-channel and per-segment descriptions,
+ * taken before the driver's next call.
  *
  * @param capability_id the class ID of the capability that produced the record
  * @param capability_index the instance's number within the class
  * @param filled what the driver filled, with its data pointing into block
- * @param channels the per-channel descriptions, in channel order
+ * @param channels the per-channel descriptions, in position order
+ * @param channel_of_position the instrument input behind each position, empty when the position is the input's number
+ * @param segment_flags the per-segment RfbenchResultFlags, empty when no segment carries any
  * @param segment_times the trigger time of every segment
  * @param block the memory the record was written into
  *
  * @return the result
  */
 [[nodiscard]] Result make_waveform_result(std::string capability_id, std::uint32_t capability_index, RfbenchWaveformBlock const &filled,
-                                          std::vector<WaveformChannelInfo> channels, std::vector<RfbenchTimestamp> segment_times, ResultBlock block);
+                                          std::vector<WaveformChannelInfo> channels, std::vector<std::uint32_t> channel_of_position,
+                                          std::vector<std::uint32_t> segment_flags, std::vector<RfbenchTimestamp> segment_times, ResultBlock block);
 
 /**
  * Closes a power reading into an immutable result; the result carries no data block.

@@ -820,6 +820,7 @@ void LibreVna::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = source_frequency_hz;
   applied.level_dbm = source_level_dbm;
   applied.output_on = output_on;
+  applied.settings_generation = generation;
 }
 
 Result LibreVna::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {
@@ -864,6 +865,9 @@ Result LibreVna::configure(RfbenchSignalSourceSettings const &requested, Rfbench
   }
   if(!result.has_value() && output_on) {
     std::ignore = outputs_off(); // the request failed, so its output stays off
+  }
+  if(result.has_value()) {
+    ++generation; // a generator that may have taken a command reports a new generation
   }
   report(applied);
   return result;

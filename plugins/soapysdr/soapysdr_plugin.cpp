@@ -1245,6 +1245,7 @@ void SoapyInstrument::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = tx_frequency_hz;
   applied.level_dbm = tx_level_dbm;
   applied.output_on = tx_on;
+  applied.settings_generation = settings.settings_generation;
 }
 
 Result SoapyInstrument::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {

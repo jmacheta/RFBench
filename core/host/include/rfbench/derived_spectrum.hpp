@@ -140,6 +140,13 @@ private:
   void restart_trace();
 
   /**
+   * Rounds the read buffer up to a whole number of the device's read blocks, so the driver can fill it without a copy.
+   *
+   * @param grain the samples per channel of the device's block, 0 when any size is as good
+   */
+  void align_buffer(std::uint64_t grain);
+
+  /**
    * Delivers a finished trace when it fits.
    *
    * @param finished the trace

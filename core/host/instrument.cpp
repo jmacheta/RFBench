@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -74,8 +75,27 @@ constexpr std::uint32_t highest_trigger_mode = RFBENCH_TRIGGER_MODE_SINGLE;
 [[nodiscard]] Error internal_error(std::string message) { return {.status = RFBENCH_ERROR_INTERNAL, .field = 0, .message = std::move(message)}; }
 
 /**
+ * Multiplies two counts, refusing the wrap.
+ *
+ * @param a one factor
+ * @param b the other factor
+ * @param out the product, 0 when the multiplication refuses
+ *
+ * @return true when the product fits
+ */
+[[nodiscard]] constexpr bool ckd_mul(std::size_t a, std::size_t b, std::size_t &out) noexcept {
+  if(a != 0 && b > std::numeric_limits<std::size_t>::max() / a) {
+    out = 0;
+    return false;
+  }
+  out = a * b;
+  return true;
+}
+
+/**
  * Tells the least block size that holds a waveform record: the room of every channel is rounded so that the strides derived from
- * it still fit every segment, the way Waveform::acquire_into lays the block out.
+ * it still fit every segment, the way Waveform::acquire_into lays the block out. A driver's applied settings are untrusted input:
+ * the products are checked, and an overflow is no usable record.
  *
  * @param shape the applied settings naming the record
  * @param bytes_per_sample the bytes of one sample of the format
@@ -86,10 +106,24 @@ constexpr std::uint32_t highest_trigger_mode = RFBENCH_TRIGGER_MODE_SINGLE;
   if(shape.channel_count == 0 || shape.segments == 0 || shape.record_samples == 0 || bytes_per_sample == 0) {
     return 0;
   }
-  // every segment's room is rounded to 8 bytes, like the strides the engine derives; the per-channel room is the segments' sum
-  std::size_t const segment_bytes = (shape.record_samples * bytes_per_sample + 7U) & ~static_cast<std::size_t>(7U);
-  std::size_t const per_channel = shape.segments * segment_bytes;
-  return shape.channel_count == 1 ? per_channel : static_cast<std::size_t>(shape.channel_count) * per_channel;
+  std::size_t segment_bytes = 0;
+  if(!ckd_mul(static_cast<std::size_t>(shape.record_samples), bytes_per_sample, segment_bytes) ||
+     segment_bytes > std::numeric_limits<std::size_t>::max() - 7U) {
+    return 0;
+  }
+  segment_bytes = (segment_bytes + 7U) & ~static_cast<std::size_t>(7U); // every segment's room is rounded to 8 bytes, like the engine's strides
+  std::size_t per_channel = 0;
+  if(!ckd_mul(shape.segments, segment_bytes, per_channel)) {
+    return 0;
+  }
+  if(shape.channel_count == 1) {
+    return per_channel;
+  }
+  std::size_t all = 0;
+  if(!ckd_mul(shape.channel_count, per_channel, all)) {
+    return 0;
+  }
+  return all;
 }
 
 /**
@@ -537,11 +571,14 @@ std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::sp
     return std::unexpected{internal_error("the driver wrote more samples than the buffer holds")};
   }
   sanitize_timestamp_source(raw.time, *enums, address, "iq.block.time.source");
+  double const first_full_scale = raw.channels_info != nullptr && raw.channels_info[0] != nullptr
+                                      ? rfbench::driver::import_struct(*raw.channels_info[0]).full_scale
+                                      : raw.full_scale;
   return IqBlock{.count = raw.count,
                  .flags = raw.flags,
                  .first_sample = raw.first_sample,
                  .settings_generation = raw.settings_generation,
-                 .full_scale = raw.full_scale,
+                 .full_scale = first_full_scale,
                  .level_accuracy_db = raw.level_accuracy_db,
                  .time = raw.time,
                  .calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration")};
@@ -597,9 +634,10 @@ std::expected<RfbenchWaveformLimits, Error> Waveform::limits() const {
 
 std::vector<WaveformChannelInfo> Waveform::copy_channels(RfbenchWaveformChannel const *const *channels, std::uint32_t count) {
   std::vector<WaveformChannelInfo> copied;
-  for(std::uint32_t index = 0; channels != nullptr && index < count; ++index) {
-    if(channels[index] == nullptr) {
-      continue; // a channel the driver left out keeps no description
+  for(std::uint32_t index = 0; index < count; ++index) {
+    if(channels == nullptr || channels[index] == nullptr) {
+      copied.push_back({}); // an entry the driver left out keeps its position with the default description: the index names the channel
+      continue;
     }
     RfbenchWaveformChannel const channel = rfbench::driver::import_struct(*channels[index]);
     copied.push_back({.name = copy(channel.name),
@@ -620,6 +658,12 @@ std::expected<WaveformSettings, Error> Waveform::configure(RfbenchWaveformSettin
   applied.trigger.slope = sanitize(applied.trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, *enums, address, "waveform.applied.slope");
   applied.trigger.mode =
       sanitize(applied.trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, *enums, address, "waveform.applied.trigger_mode");
+  if(applied.channel_count > 64U) { // the ABI bounds it to the popcount of the 64-bit mask; a driver above it is broken or hostile
+    return std::unexpected{internal_error("the driver applied more waveform channels than the mask can name")};
+  }
+  if(applied.enabled_channels != 0 && static_cast<std::uint32_t>(std::popcount(applied.enabled_channels)) != applied.channel_count) {
+    return std::unexpected{internal_error("the driver applied a channel mask that does not name as many inputs as its channel count")};
+  }
   WaveformSettings copy{.settings = applied, .channels = copy_channels(applied.channels, applied.channel_count)};
   copy.settings.channels = nullptr;
   return copy;
@@ -653,6 +697,8 @@ std::expected<PooledRecord, Error> Waveform::acquire_into(std::chrono::nanosecon
   PooledRecord pooled{.block = std::move(block),
                       .record = {},
                       .applied = WaveformSettings{.settings = shape, .channels = std::move(wanted->channels)},
+                      .channel_of_position = {},
+                      .segment_flags = {},
                       .segment_times = {}};
   RfbenchWaveformBlock &raw = pooled.record;
   raw.struct_size = sizeof(raw);
@@ -671,15 +717,34 @@ std::expected<PooledRecord, Error> Waveform::acquire_into(std::chrono::nanosecon
   if(status != RFBENCH_OK) {
     return std::unexpected{make_error(status, error)};
   }
+  // a waveform scales per channel: the host keeps the block scale at 1 and its offset at 0, and a driver that changes them is broken
   bool const shape_kept = raw.data.data == pooled.block.data() && raw.data.capacity_bytes == capacity_bytes && raw.data.format == shape.format &&
-                          raw.data.channel_stride_bytes == stride && raw.segment_stride_bytes == segment_stride;
+                          raw.data.channel_stride_bytes == stride && raw.segment_stride_bytes == segment_stride && raw.data.scale == 1.0 &&
+                          raw.data.offset == 0.0;
   std::size_t const channel_room = raw.segment_stride_bytes == 0 ? per_channel : raw.segment_stride_bytes;
+  std::size_t record_bytes_taken = 0;
+  bool const samples_fit =
+      raw.samples != 0 && ckd_mul(static_cast<std::size_t>(raw.samples), bytes_per_sample, record_bytes_taken) && record_bytes_taken <= channel_room;
   if(!shape_kept || raw.data.channels != shape.channel_count || raw.channels == 0 || raw.channels > shape.channel_count || raw.segments == 0 ||
-     raw.segments > shape.segments || raw.samples == 0 || static_cast<std::size_t>(raw.samples) * bytes_per_sample > channel_room) {
+     raw.segments > shape.segments || !samples_fit) {
     return std::unexpected{internal_error("the driver filled the record past the shape of its buffer")};
   }
   if(raw.segments > 1 && raw.segment_times == nullptr) {
     return std::unexpected{internal_error("the driver filled segments without their times")};
+  }
+  // the host checks that the map's numbers fit the 64-bit enabled_channels mask, not that the named inputs exist: only the driver knows their count
+  if(raw.channel_of_position != nullptr) {
+    for(std::uint32_t position = 0; position < raw.channels; ++position) {
+      if(raw.channel_of_position[position] >= 64U) {
+        return std::unexpected{internal_error("the driver mapped a waveform position to a number the mask cannot name")};
+      }
+      pooled.channel_of_position.push_back(raw.channel_of_position[position]);
+    }
+  }
+  if(raw.segment_flags != nullptr) {
+    for(std::uint32_t segment = 0; segment < raw.segments; ++segment) {
+      pooled.segment_flags.push_back(raw.segment_flags[segment]);
+    }
   }
   pooled.applied.settings.format =
       sanitize(pooled.applied.settings.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "waveform.applied.format");
@@ -717,7 +782,8 @@ std::expected<Result, Error> Waveform::acquire(std::chrono::nanoseconds timeout)
       }
       return std::unexpected{std::move(failure)};
     }
-    return make_waveform_result(RFBENCH_WAVEFORM_V1, instance, pooled->record, std::move(pooled->applied.channels), std::move(pooled->segment_times),
+    return make_waveform_result(RFBENCH_WAVEFORM_V1, instance, pooled->record, std::move(pooled->applied.channels),
+                                std::move(pooled->channel_of_position), std::move(pooled->segment_flags), std::move(pooled->segment_times),
                                 std::move(pooled->block));
   }
 }
@@ -871,6 +937,9 @@ std::expected<std::vector<SettingDescriptor>, Error> DeviceSettings::describe() 
     raw.range = nan_range;
     if(table->describe(self, index, &raw) != count || raw.name == nullptr) {
       return std::unexpected{internal_error("the driver described its settings inconsistently")};
+    }
+    if(std::ranges::any_of(descriptors, [name = std::string_view{raw.name}](SettingDescriptor const &seen) { return seen.name == name; })) {
+      return std::unexpected{internal_error("the driver described the setting " + copy(raw.name) + " twice")}; // get and set could not name one
     }
     descriptors.push_back({.type = sanitize(raw.type, highest_value_type, RFBENCH_VALUE_UNKNOWN, *enums, address, "device_settings.descriptor.type"),
                            .flags = raw.flags,

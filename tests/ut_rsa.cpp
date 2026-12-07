@@ -94,6 +94,7 @@ struct Fake {
   std::uint64_t block_ticks = 1'120'000'000;
   std::uint64_t skipped_ticks = 0; // added before the next block, as the time of lost samples
   vendor::ReturnStatus run_status = vendor::noError;
+  bool time_fails = false; // REFTIME_GetTimeFromTimestamp answers with an error
 };
 
 Fake fake;
@@ -328,6 +329,9 @@ vendor::ReturnStatus REFTIME_GetReferenceTimeSource(vendor::REFTIME_SRC *source)
   return vendor::noError;
 }
 vendor::ReturnStatus REFTIME_GetTimeFromTimestamp(std::uint64_t ticks, std::time_t *seconds, std::uint64_t *nanoseconds) {
+  if(fake.time_fails) {
+    return vendor::errorFailed;
+  }
   *seconds = static_cast<std::time_t>(epoch_s + static_cast<std::int64_t>(ticks / tick_rate));
   *nanoseconds = ticks % tick_rate * 1'000'000'000 / tick_rate;
   return vendor::noError;
@@ -916,6 +920,65 @@ TEST_F(Rsa, ABlockLargerThanTheBufferComesInPiecesOfOneSequence) {
   EXPECT_EQ(second->first_sample, 40000U);
   EXPECT_EQ(third->first_sample, static_cast<std::uint64_t>(block_pairs));
   EXPECT_EQ(first->flags, 0U);
+}
+
+TEST_F(Rsa, ATraceWiderThanTheFirstBlockIsKeptAndDeliveredWhole) {
+  auto const instrument = open();
+  auto const spectrum = *instrument.spectrum();
+  RfbenchSpectrumSettings request = request_spectrum();
+  request.points = 2001; // wider than the engine's first block of 1001 points: the library's trace is held and comes on the retry
+  ASSERT_TRUE(spectrum.configure(request).has_value());
+  auto const trace = spectrum.acquire(5s);
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  EXPECT_EQ(trace->data.count, 2001U);
+  ASSERT_EQ(trace->levels().size(), 2001U);
+  EXPECT_FLOAT_EQ(trace->levels()[10], -49.9F) << "the held trace arrives undamaged";
+}
+
+TEST_F(Rsa, TheIqLimitsTellTheBlockSizeTheStreamDelivers) {
+  auto const instrument = open();
+  ASSERT_TRUE(instrument.iq()->configure(request_iq()).has_value());
+  auto const before = instrument.iq()->limits();
+  ASSERT_TRUE(before.has_value());
+  EXPECT_EQ(before->read_block_samples, 0U) << "no block is known before the stream starts";
+  ASSERT_TRUE(instrument.iq()->start().has_value());
+  auto const after = instrument.iq()->limits();
+  ASSERT_TRUE(after.has_value());
+  EXPECT_EQ(after->read_block_samples, static_cast<std::uint64_t>(block_pairs));
+}
+
+TEST_F(Rsa, ABlockComesDirectlyIntoTheBufferOrThroughTheDriverByItsSize) {
+  for(std::uint32_t const capacity : {static_cast<std::uint32_t>(block_pairs), static_cast<std::uint32_t>(block_pairs / 2)}) {
+    SCOPED_TRACE(capacity);
+    auto const instrument = open();
+    auto const iq = *instrument.iq();
+    ASSERT_TRUE(iq.configure(request_iq()).has_value());
+    ASSERT_TRUE(iq.start().has_value());
+    std::vector<std::complex<float>> samples(capacity);
+    auto const first = iq.read(1s, samples);
+    ASSERT_TRUE(first.has_value()) << first.error().message;
+    EXPECT_EQ(first->count, capacity) << "the block that fits is taken whole; a small one takes its half";
+    EXPECT_FLOAT_EQ(samples[3].real(), 0.003F);
+    EXPECT_FLOAT_EQ(samples[3].imag(), -0.002F);
+  }
+}
+
+TEST_F(Rsa, ADirectBlockWhoseTimeFailsIsDroppedAndMarksAGap) {
+  auto const instrument = open();
+  auto const iq = *instrument.iq();
+  ASSERT_TRUE(iq.configure(request_iq()).has_value());
+  ASSERT_TRUE(iq.start().has_value());
+  std::vector<std::complex<float>> samples(block_pairs);
+  ASSERT_TRUE(iq.read(1s, samples).has_value()); // the direct path: the buffer holds one whole library block
+  fake.time_fails = true;
+  auto const failed = iq.read(1s, samples);
+  ASSERT_FALSE(failed.has_value()) << "the clock call failing after the in-place write is still an error";
+  fake.time_fails = false;
+  std::fill(samples.begin(), samples.end(), std::complex<float>{-9.0F, -9.0F});
+  auto const after = iq.read(1s, samples);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_NE(after->flags & RFBENCH_RESULT_GAP, 0U) << "the dropped block left a gap in the stream";
+  EXPECT_FLOAT_EQ(samples[3].real(), 0.003F) << "the next read delivers a fresh block, not the bytes of the dropped one";
 }
 
 TEST_F(Rsa, EachReadCarriesTheTimeOfItsFirstSample) {

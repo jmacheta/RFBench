@@ -16,6 +16,7 @@
 
 #include "rfbench/instrument.hpp"
 #include "rfbench/plugins.hpp"
+#include "rfbench/result.hpp"
 
 namespace {
 
@@ -302,4 +303,20 @@ TEST(Iq, TheDriverTableKeepsToAnOlderBlockSize) {
   EXPECT_EQ(block.full_scale, -1.0);
   table->stop(instance.self);
   handle.ops->close(handle.self);
+}
+
+TEST(Iq, TheResultPrefersThePerChannelScalesAndNamesChannelOne) {
+  RfbenchIqChannel const scales[] = {RfbenchIqChannel{.struct_size = sizeof(RfbenchIqChannel), .reserved0 = 0, .full_scale = 2.0},
+                                     RfbenchIqChannel{.struct_size = sizeof(RfbenchIqChannel), .reserved0 = 0, .full_scale = 0.5}};
+  RfbenchIqChannel const *const info[] = {&scales[0], &scales[1]};
+  RfbenchIqBlock block{};
+  block.struct_size = sizeof(block);
+  block.samples.channels = 2;
+  block.samples.format = RFBENCH_SAMPLES_CF32;
+  block.count = 8;
+  block.full_scale = 1.0; // the scalar disagrees with channel 0 on purpose: the per-channel array wins
+  block.channels_info = info;
+  auto const result = rfbench::make_iq_result("iq.v1", 0, block, rfbench::ResultBlock{});
+  EXPECT_EQ(result.full_scales, (std::vector<double>{2.0, 0.5}));
+  EXPECT_DOUBLE_EQ(result.full_scale, 2.0) << "the block scalar is channel 0's scale, not the driver's leftover";
 }

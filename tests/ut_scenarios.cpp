@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -264,6 +265,107 @@ TEST(Scenario, TheScopeDeliversSegmentsWithTheirTimes) {
     max_difference = std::max(max_difference, std::abs(first[sample] - second[sample]));
   }
   EXPECT_LT(max_difference, 1e-3F);
+}
+
+TEST(Scenario, TheScopeAcquiresTheEnabledInputs) {
+  auto const instrument = open_instrument(inline_address(waveform_scenario)); // two inputs, CH1 and CH2
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_CHANNELS;
+  RfbenchWaveformChannel const *const one[] = {nullptr};
+  request.channels = one;
+  request.channel_count = 1;
+  request.enabled_channels = 0b10U; // only the second input takes part, as a scope measuring CH1+CH3 would ask
+  auto const applied = scope.configure(request);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_EQ(applied->settings.enabled_channels, 0b10U);
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value()) << record.error().message;
+  ASSERT_EQ(record->waveform_channels.size(), 1U);
+  EXPECT_EQ(record->waveform_channels[0].name, "CH2") << "the one position holds the enabled input, not the first one";
+  EXPECT_EQ(record->waveform_channel_of_position, (std::vector<std::uint32_t>{1U})) << "the block maps its position to input 1";
+  EXPECT_DOUBLE_EQ(record->data.scale, 1.0) << "a waveform scales per channel; the block scale stays 1";
+  EXPECT_DOUBLE_EQ(record->waveform_channels[0].scale, 0.5);
+  float peak = 0.0F;
+  for(float const sample : record->channel<float>(0, 0)) { // the samples must be CH2's four-volt sine, not CH1's two-volt one
+    peak = std::max(peak, std::abs(sample));
+  }
+  EXPECT_GT(peak, 3.9F) << "the position carries the enabled input's raw samples";
+  auto beyond = rfbench::make_waveform_settings(); // a mask naming an input the instance does not have
+  beyond.fields = RFBENCH_WAVEFORM_CHANNELS;
+  beyond.channels = one;
+  beyond.channel_count = 1;
+  beyond.enabled_channels = 0b100U;
+  EXPECT_EQ(scope.configure(beyond).error().field, RFBENCH_WAVEFORM_CHANNELS);
+  auto mismatch = rfbench::make_waveform_settings(); // a count that is not the mask's popcount
+  mismatch.fields = RFBENCH_WAVEFORM_CHANNELS;
+  mismatch.channels = one;
+  mismatch.channel_count = 1;
+  mismatch.enabled_channels = 0b11U;
+  EXPECT_EQ(scope.configure(mismatch).error().field, RFBENCH_WAVEFORM_CHANNELS);
+}
+
+TEST(Scenario, AnAutoSegmentTakenWithoutACrossingSaysSo) {
+  auto const instrument = open_instrument(inline_address(waveform_scenario));
+  auto const scope = *instrument.waveform();
+  auto untriggered = rfbench::make_waveform_settings(); // a NaN level crosses nothing: AUTO takes the record anyway
+  untriggered.fields = RFBENCH_WAVEFORM_TRIGGER;
+  untriggered.trigger.struct_size = sizeof(untriggered.trigger);
+  untriggered.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
+  untriggered.trigger.level = std::numeric_limits<double>::quiet_NaN();
+  untriggered.trigger.holdoff_s = std::numeric_limits<double>::quiet_NaN();
+  untriggered.trigger.position = 0.5;
+  ASSERT_TRUE(scope.configure(untriggered).has_value());
+  auto const forced = scope.acquire(5s);
+  ASSERT_TRUE(forced.has_value()) << forced.error().message;
+  ASSERT_EQ(forced->segment_flags.size(), 1U);
+  EXPECT_NE(forced->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U) << "the segment came without a trigger";
+  auto triggered = untriggered;
+  triggered.trigger.level = 1.0; // the CH1 sine crosses one volt: the record is triggered
+  ASSERT_TRUE(scope.configure(triggered).has_value());
+  auto const real = scope.acquire(5s);
+  ASSERT_TRUE(real.has_value()) << real.error().message;
+  ASSERT_EQ(real->segment_flags.size(), 1U);
+  EXPECT_EQ(real->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U);
+}
+
+TEST(Scenario, TheHostKeepsChannelSlotsForMissingDescriptions) {
+  auto const instrument = open_instrument("liar:meta"); // fills two channels, describes only the second, maps them to inputs 5 and 1
+  auto const scope = *instrument.waveform();
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value()) << record.error().message;
+  ASSERT_EQ(record->waveform_channels.size(), 2U) << "the missing description keeps its slot";
+  EXPECT_TRUE(record->waveform_channels[0].name.empty());
+  EXPECT_DOUBLE_EQ(record->waveform_channels[0].scale, 1.0);
+  EXPECT_EQ(record->waveform_channels[1].name, "CH9");
+  EXPECT_EQ(record->waveform_channel_of_position, (std::vector<std::uint32_t>{5U, 1U}));
+  EXPECT_EQ(record->segment_flags, (std::vector<std::uint32_t>{RFBENCH_RESULT_NOT_TRIGGERED}));
+}
+
+TEST(Scenario, TheIqResultCarriesOneFullScalePerChannel) {
+  auto const instrument = open_instrument(inline_address(iq_scenario));
+  auto const iq = *instrument.iq();
+  ASSERT_TRUE(iq.start().has_value());
+  std::vector<std::complex<float>> samples(64);
+  auto const result = iq.read(5s, rfbench::ResultBlock{reinterpret_cast<std::byte *>(samples.data()), samples.size() * sizeof(std::complex<float>),
+                                                       [](void *, std::byte *) noexcept {}});
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  EXPECT_EQ(result->full_scales, (std::vector<double>{1.0})) << "one entry per channel; the scenario stream has one";
+  EXPECT_DOUBLE_EQ(result->full_scales[0], result->full_scale);
+}
+
+TEST(Scenario, TheSourceSettingsCarryTheGeneration) {
+  auto const instrument = open_instrument(inline_address(source_scenario));
+  auto const source = *instrument.signal_source();
+  auto const before = source.settings();
+  ASSERT_TRUE(before.has_value());
+  EXPECT_GE(before->settings_generation, 1U);
+  RfbenchSignalSourceSettings request = rfbench::make_source_settings();
+  request.fields = RFBENCH_SOURCE_LEVEL;
+  request.level_dbm = -30.0;
+  auto const applied = source.configure(request);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_GT(applied->settings_generation, before->settings_generation) << "the level moved; the generation moved with it";
 }
 
 TEST(Scenario, TheScopeCarriesPerChannelScaleAndOffset) {
@@ -556,6 +658,84 @@ TEST(Scenario, AScenarioReadsItsFileAndRefusesAMissingOne) {
   EXPECT_NE(missing.error().message.find("cannot be read"), std::string::npos);
 }
 
+// A scenario is untrusted input: the lists it names are bounded, and its file is read only as far as the limit.
+TEST(Scenario, RefusesListsLongerThanSixtyFourItems) {
+  auto const sixty_five = [](std::string_view head, std::string_view tail, std::string_view quote, auto &&entry) {
+    std::string body{head};
+    for(std::size_t index = 0; index < 65; ++index) {
+      body += index == 0 ? "" : ",";
+      body += quote + entry(index) + quote;
+    }
+    return body + std::string{tail};
+  };
+  std::array<std::pair<std::string_view, std::string>, 4> const cases{{
+      {"tones", sixty_five(R"({"capabilities":[{"class":"spectrum.v1","tones":[)", R"(]}]})", "",
+                           [](std::size_t index) { return R"({"frequency_hz":)" + std::to_string(index) + R"(,"level_dbm":-1})"; })},
+      {"settings", sixty_five(R"({"capabilities":[{"class":"device_settings.v1","settings":[)", R"(]}]})", "",
+                              [](std::size_t index) { return R"({"name":"sim.s)" + std::to_string(index) + R"(","type":"number"})"; })},
+      {"actions", sixty_five(R"({"capabilities":[{"class":"device_settings.v1","actions":[)", R"(]}]})", "",
+                             [](std::size_t index) { return "{\"name\":\"a" + std::to_string(index) + "\"}"; })},
+      {"choices", sixty_five(R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.c","type":"choice","choices":[)", R"(]}]}]})",
+                             "\"", [](std::size_t index) { return "c" + std::to_string(index); })},
+  }};
+  for(auto const &[name, body] : cases) {
+    auto const opened = rfbench::Instrument::open(inline_address(body));
+    ASSERT_FALSE(opened.has_value()) << name << ": " << body;
+    EXPECT_EQ(opened.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+    EXPECT_NE(opened.error().message.find(name), std::string::npos) << opened.error().message;
+  }
+}
+
+// The file branch of the address reads at most the limit, and only from a regular file.
+TEST(Scenario, RefusesScenarioFilesThatAreNoFilesOrTooLarge) {
+  std::filesystem::path const path = std::filesystem::temp_directory_path() / "rfbench_scenario_too_big.json";
+  struct Cleaner { // the file goes even when a check below fails
+    std::filesystem::path at;
+    ~Cleaner() {
+      std::error_code ignored;
+      std::filesystem::remove(at, ignored);
+    }
+  } const cleaner{path};
+  {
+    std::ofstream file{path};
+    file << std::string((1U << 20U) + 1U, ' '); // one byte past the 1 MiB the parser accepts, valid JSON aside from parsing
+  }
+  struct Case {
+    std::string address;
+    std::string_view reason;
+  };
+  std::vector<Case> const cases{{"sim:/dev/zero", "cannot be read"}, // an endless character device
+                                {"sim:" + path.string(), "too large"}};
+  for(Case const &test : cases) {
+    auto const refused = rfbench::Instrument::open(test.address);
+    ASSERT_FALSE(refused.has_value()) << test.address;
+    EXPECT_NE(refused.error().message.find(test.reason), std::string::npos) << refused.error().message;
+  }
+}
+
+// The host refuses a driver that describes two settings or actions under one name; it covers every driver, the sim included.
+TEST(Scenario, TheHostRefusesDescriptorsThatShareAName) {
+  struct Case {
+    std::string_view body;
+    std::string_view name;
+  };
+  constexpr std::array<Case, 3> cases{{
+      {R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.a","type":"number"},{"name":"sim.a","type":"text"}]}]})", "sim.a"},
+      {R"({"capabilities":[{"class":"device_settings.v1","actions":[{"name":"zero"},{"name":"zero"}]}]})", "zero"},
+      {R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"clash","type":"number"}],"actions":[{"name":"clash"}]}]})", "clash"},
+  }};
+  for(Case const &test : cases) {
+    auto const instrument = open_instrument(inline_address(test.body)); // the scenario itself opens: the duplicate is the driver's fault
+    auto const settings = instrument.device_settings();
+    ASSERT_TRUE(settings.has_value());
+    auto const described = settings->describe();
+    ASSERT_FALSE(described.has_value()) << test.name;
+    EXPECT_EQ(described.error().status, RFBENCH_ERROR_INTERNAL);
+    EXPECT_NE(described.error().message.find(test.name), std::string::npos) << described.error().message;
+    EXPECT_NE(described.error().message.find("twice"), std::string::npos) << described.error().message;
+  }
+}
+
 TEST(Scenario, TheBuiltInScenarioCarriesEveryClass) {
   auto const instrument = open_instrument("sim:scenario");
   auto const instances = instrument.capabilities();
@@ -721,15 +901,32 @@ public:
 
   Result configure(RfbenchWaveformSettings const &requested, RfbenchWaveformSettings &applied) {
     std::ignore = requested;
-    report(applied);
+    report(applied, meta);
     return {};
   }
 
   Result arm() { return {}; }
 
+  explicit LyingScope(bool const meta) : meta{meta} {}
+
   Result acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, RfbenchWaveformSettings &applied) {
     std::ignore = timeout_ns;
-    block.samples = static_cast<std::uint32_t>(block.data.capacity_bytes / sizeof(float) + 1U); // the lie: one sample past the room
+    if(meta) { // honest about the shape, but with holes and a map: what the host must keep aligned
+      block.samples = 64U;
+      block.channels = 2;
+      block.segments = 1;
+      block.flags = 0;
+      block.channel_info = holey_pointers.data(); // the first entry missing: position 0 must keep its slot
+      block.channel_of_position = positions.data();
+      block.segment_flags = flags.data();
+      block.segment_times = nullptr;
+      block.x_origin_s = 0.0;
+      block.x_increment_s = 1e-6;
+      block.settings_generation = 1;
+      report(applied, true);
+      return {};
+    }
+    block.samples = static_cast<std::uint64_t>(block.data.capacity_bytes / sizeof(float) + 1U); // the lie: one sample past the room
     block.channels = 1;
     block.segments = 1;
     block.flags = 0;
@@ -738,18 +935,23 @@ public:
     block.x_origin_s = 0.0;
     block.x_increment_s = 1e-6;
     block.settings_generation = 1;
-    report(applied);
+    report(applied, false);
     return {};
   }
 
 private:
-  RfbenchWaveformChannel channel{.struct_size = sizeof(channel), .reserved0 = 0, .name = "CH1", .unit = "V", .scale = 1.0, .offset = 0.0};
+  bool meta; // true: fill a legal record with a holey channel list, a position map and segment flags
+  RfbenchWaveformChannel channel{.struct_size = sizeof(channel), .reserved0 = 0, .name = "CH9", .unit = "mV", .scale = 2.0, .offset = 1.0};
   std::array<RfbenchWaveformChannel const *, 1> pointers{&channel};
+  std::array<RfbenchWaveformChannel const *, 2> holey_pointers{nullptr, &channel};
+  std::array<std::uint32_t, 2> positions{5U, 1U};
+  std::array<std::uint32_t, 1> flags{RFBENCH_RESULT_NOT_TRIGGERED};
 
-  static void report(RfbenchWaveformSettings &applied) {
+  static void report(RfbenchWaveformSettings &applied, bool const meta) {
     applied.fields = RFBENCH_WAVEFORM_CHANNELS | RFBENCH_WAVEFORM_SAMPLE_RATE | RFBENCH_WAVEFORM_RECORD | RFBENCH_WAVEFORM_FORMAT |
                      RFBENCH_WAVEFORM_TRIGGER | RFBENCH_WAVEFORM_SEGMENTS;
-    applied.channel_count = 1;
+    applied.channel_count = meta ? 2U : 1U;
+    applied.enabled_channels = meta ? 0b1010U : 0b10U;
     applied.sample_rate_hz = 1e6;
     applied.record_samples = 1000;
     applied.segments = 1;
@@ -762,9 +964,9 @@ private:
 
 RfbenchStatus liar_discover(RfbenchHost const *, RfbenchDeviceFound, void *, RfbenchError *) noexcept { return RFBENCH_OK; }
 
-RfbenchStatus liar_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+RfbenchStatus liar_open(RfbenchHost const *, char const *address, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
   return rfbench::driver::guard(error, [&]() -> Result {
-    instrument->self = std::make_unique<LyingScope>().release();
+    instrument->self = std::make_unique<LyingScope>(std::string_view{address} == "liar:meta").release();
     instrument->ops = &rfbench::driver::instrument_ops<LyingScope>;
     return {};
   });

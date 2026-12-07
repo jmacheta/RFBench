@@ -283,7 +283,8 @@ enum RfbenchResultFlags : uint32_t {
   RFBENCH_RESULT_ADC_OVERRANGE = 1U << 1U,
   RFBENCH_RESULT_UNCALIBRATED = 1U << 2U, /* the instrument's own UNCAL indication */
   RFBENCH_RESULT_NOT_SETTLED = 1U << 3U,
-  RFBENCH_RESULT_GAP = 1U << 4U, /* data were lost before this result */
+  RFBENCH_RESULT_GAP = 1U << 4U,           /* data were lost before this result */
+  RFBENCH_RESULT_NOT_TRIGGERED = 1U << 5U, /* a waveform segment taken without a trigger (AUTO mode) */
 };
 typedef enum RfbenchResultFlags RfbenchResultFlags;
 
@@ -327,8 +328,9 @@ typedef enum RfbenchSampleFormat RfbenchSampleFormat;
  * data + c * channel_stride_bytes, with the samples of a channel following each other; channel_stride_bytes is 0 for a single channel.
  * The value of a raw sample s of an integer format is s * scale + offset; scale and offset are 1 and 0 for the float formats. The
  * engine sets data, capacity_bytes, channel_stride_bytes and the format it can read and the driver leaves them; the driver sets the
- * channels it filled, and with a future integer format also its scale and offset. The engine sends the float formats only until it
- * learns to negotiate the integer ones.
+ * channels it filled, and with a future integer format also its scale and offset. A waveform's format comes from its applied settings,
+ * an integer format included, and there this buffer's scale and offset stay 1 and 0: a waveform scales per channel, see
+ * RfbenchWaveformChannel.
  */
 typedef struct RfbenchBuffer {
   void *data;
@@ -529,7 +531,16 @@ typedef struct RfbenchIqLimits {
   double usable_bandwidth_fraction; /* the part of the sample rate around the center where the response is flat, NaN when unknown */
   double dc_exclusion_hz;           /* the distance from the center within which the device's own DC and LO spurs lie, NaN when unknown */
   double settle_time_s;             /* how long the samples after a retune or a start are unreliable, NaN when unknown */
+  uint64_t read_block_samples;      /* the samples per channel a read delivers best at once (the library's block, a transfer's worth); the
+                                     * engine sizes its buffers to a multiple of it; 0 when any size is as good */
 } RfbenchIqLimits;
+
+/* One input channel of an iq.v1 block: the channel's own scale for a device whose channels differ. */
+typedef struct RfbenchIqChannel {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  double full_scale; /* the raw sample magnitude of 0 dBFS of this channel */
+} RfbenchIqChannel;
 
 typedef struct RfbenchIqBlock {
   uint32_t struct_size;
@@ -541,11 +552,13 @@ typedef struct RfbenchIqBlock {
   /* index of the first sample since start, counted on across restarts inside configure; a jump shows lost samples */
   uint64_t first_sample;
   uint64_t settings_generation; /* the settings generation (see Settings above) every sample of the block was taken in */
-  double full_scale;            /* the raw sample magnitude of 0 dBFS */
+  double full_scale;            /* the raw sample magnitude of 0 dBFS; of every channel when channels_info is nullptr, else of channel 0 */
   double level_accuracy_db;     /* NaN when unknown */
   RfbenchTimestamp time;        /* the time of the first sample */
   RfbenchCalibration calibration;
   uint32_t reserved1;
+  /* exactly samples.channels entries, the number the host reads, valid until the driver's next call; nullptr when every channel shares full_scale. */
+  RfbenchIqChannel const *const *channels_info;
 } RfbenchIqBlock;
 
 typedef struct RfbenchIqV1 {
@@ -587,6 +600,7 @@ typedef struct RfbenchSignalSourceSettings {
   uint64_t fields; /* RfbenchSignalSourceField bits */
   double frequency_hz;
   double level_dbm;
+  uint64_t settings_generation; /* in applied settings only: the current settings generation */
 } RfbenchSignalSourceSettings;
 
 typedef struct RfbenchSignalSourceLimits {
@@ -662,8 +676,11 @@ typedef enum RfbenchWaveformField RfbenchWaveformField;
 
 typedef struct RfbenchWaveformSettings {
   uint32_t struct_size;
-  uint32_t channel_count; /* the channels to acquire, 1 to the instance's channels */
+  uint32_t channel_count; /* the channels to acquire: the bits set in enabled_channels */
   uint64_t fields;        /* RfbenchWaveformField bits */
+  /* With CHANNELS: the inputs to acquire, bit i for the instance's input i (below the limits' channels). 0 means the first
+   * channel_count inputs; a channel_count that is not its popcount, or a bit at or above the limits' channels, is INVALID_ARGUMENT. */
+  uint64_t enabled_channels;
   RfbenchSampleFormat format;
   uint32_t segments;       /* segments one acquire delivers, at least 1 */
   uint64_t record_samples; /* samples per channel and segment */
@@ -693,22 +710,28 @@ typedef struct RfbenchWaveformLimits {
 
 typedef struct RfbenchWaveformBlock {
   uint32_t struct_size;
-  uint32_t samples;  /* samples written per channel of a segment */
   uint32_t channels; /* channels the driver filled */
   uint32_t segments; /* segments the driver filled, at most the applied settings' segments */
-  uint32_t flags;    /* RfbenchResultFlags */
-  uint32_t reserved0;
+  uint32_t flags;    /* RfbenchResultFlags of the whole record */
+  uint64_t samples;  /* samples written per channel of a segment */
   /* The engine's buffer, laid out for the record of the applied settings: channel c of segment s starts at
    * data + c * channel_stride_bytes + s * segment_stride_bytes. The engine sets data, capacity_bytes, channels, format,
    * channel_stride_bytes and segment_stride_bytes from those settings and the driver leaves them; the driver writes its
-   * samples and sets the block's channels and segments to what it filled. */
+   * samples and sets the block's channels and segments to what it filled. The engine's scale and offset stay 1 and 0:
+   * a waveform scales per channel, see RfbenchWaveformChannel. */
   RfbenchBuffer data;
   uint64_t segment_stride_bytes;                     /* the distance between the same channel of two segments; 0 when segments is 1 */
   RfbenchWaveformChannel const *const *channel_info; /* channels entries as the driver has them, valid until the next call */
+  /* channels entries: the input channel each position of the block holds, per the applied settings' enabled_channels;
+   * nullptr when the position is the input's number. */
+  uint32_t const *channel_of_position;
   RfbenchTimestamp const *segment_times; /* segments entries: the time of each segment's trigger point, the driver's, until its next call */
-  double x_origin_s;                     /* seconds from the first sample of a segment to its trigger: −position × record / sample rate */
-  double x_increment_s;                  /* seconds between two samples of one channel: 1 / sample_rate */
-  uint64_t settings_generation;          /* the settings generation every sample of the record was taken in */
+  /* segments entries: RfbenchResultFlags of each segment (RFBENCH_RESULT_NOT_TRIGGERED for an AUTO segment);
+   * nullptr when no segment has anything to report. */
+  uint32_t const *segment_flags;
+  double x_origin_s;            /* seconds from the first sample of a segment to its trigger: −position × record / sample rate */
+  double x_increment_s;         /* seconds between two samples of one channel: 1 / sample_rate */
+  uint64_t settings_generation; /* the settings generation every sample of the record was taken in */
 } RfbenchWaveformBlock;
 
 typedef struct RfbenchWaveformV1 {

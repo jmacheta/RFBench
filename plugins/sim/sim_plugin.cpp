@@ -778,12 +778,16 @@ public:
   [[nodiscard]] bool is_output_on() const noexcept { return output_on; }
 
   /** Switches this output off. */
-  void switch_off() noexcept { output_on = false; }
+  void switch_off() noexcept {
+    output_on = false;
+    ++generation;
+  }
 
 private:
   double frequency_hz = 1e9;
   double level_dbm = -40.0;
   bool output_on = false;
+  std::uint64_t generation = 1; // grows whenever the settings change
 
   /**
    * Copies the settings.
@@ -805,6 +809,7 @@ void SimSource::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = frequency_hz;
   applied.level_dbm = level_dbm;
   applied.output_on = output_on;
+  applied.settings_generation = generation;
 }
 
 Result SimSource::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {
@@ -821,14 +826,21 @@ Result SimSource::configure(RfbenchSignalSourceSettings const &requested, Rfbenc
      !(source_level_range.min <= requested.level_dbm && requested.level_dbm <= source_level_range.max)) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the level must be -100 to 20 dBm", RFBENCH_SOURCE_LEVEL);
   }
+  bool changed = false;
   if((requested.fields & RFBENCH_SOURCE_FREQUENCY) != 0) {
+    changed = changed || frequency_hz != requested.frequency_hz; // the comparisons are written so that NaN counts as a change
     frequency_hz = requested.frequency_hz;
   }
   if((requested.fields & RFBENCH_SOURCE_LEVEL) != 0) {
+    changed = changed || level_dbm != requested.level_dbm;
     level_dbm = requested.level_dbm;
   }
   if((requested.fields & RFBENCH_SOURCE_OUTPUT) != 0) {
+    changed = changed || output_on != requested.output_on;
     output_on = requested.output_on;
+  }
+  if(changed) {
+    ++generation;
   }
   report(applied);
   return {};

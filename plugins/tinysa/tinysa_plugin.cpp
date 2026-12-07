@@ -1206,6 +1206,7 @@ void TinySa::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = source_frequency_hz;
   applied.level_dbm = source_level_dbm;
   applied.output_on = output_on;
+  applied.settings_generation = generation;
 }
 
 Result TinySa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {
@@ -1232,6 +1233,7 @@ Result TinySa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSi
   if(result.has_value() && has(RFBENCH_SOURCE_OUTPUT) && !requested.output_on) {
     result = send_command("output off");
     output_on = output_on && !result.has_value();
+    ++generation; // the output state is part of the applied settings
   }
   // `sweep cw` sets the generator's frequency; `freq` would tune the synthesizer only and pause the sweep
   if(result.has_value() && has(RFBENCH_SOURCE_FREQUENCY)) {
@@ -1249,6 +1251,7 @@ Result TinySa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSi
   if(result.has_value() && has(RFBENCH_SOURCE_OUTPUT) && requested.output_on) {
     output_on = true; // a command lost on the way may have been taken
     result = send_command("output on");
+    ++generation;
   }
   if(!result.has_value() && output_on) {
     std::ignore = send_command("output off"); // the request failed, so its output stays off

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -22,7 +23,6 @@
 #include <optional>
 #include <random>
 #include <ranges>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -41,6 +41,7 @@ using rfbench::driver::Outcome;
 using rfbench::driver::Result;
 
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+constexpr std::size_t max_list_items = 64; // tones, settings, actions and choices: text size alone would let a scenario list tens of thousands
 
 /** Why a scenario is refused; the message names the key. */
 struct BadScenario {
@@ -343,6 +344,9 @@ struct Scenario {
   if(!value.is_array()) {
     refuse(path, "must be an array of tones");
   }
+  if(value.size() > max_list_items) {
+    refuse(path, "lists more tones than the 64 a scenario may have");
+  }
   for(std::size_t index = 0; index < value.size(); ++index) {
     nlohmann::json tone_object = value[index];
     std::string const tone_path = path + "[" + std::to_string(index) + "]";
@@ -435,6 +439,9 @@ struct Scenario {
   if(found_choices != object.end()) {
     if(!found_choices->is_array()) {
       refuse(path + ".choices", "must be an array of texts");
+    }
+    if(found_choices->size() > max_list_items) {
+      refuse(path + ".choices", "lists more choices than the 64 a scenario may have");
     }
     for(nlohmann::json const &choice : *found_choices) {
       setting.choices.push_back(need_string(choice, path + ".choices"));
@@ -636,6 +643,9 @@ struct Scenario {
       if(!found_settings->is_array()) {
         refuse(path + ".settings", "must be an array of settings");
       }
+      if(found_settings->size() > max_list_items) {
+        refuse(path + ".settings", "lists more settings than the 64 a scenario may have");
+      }
       for(std::size_t index = 0; index < found_settings->size(); ++index) {
         cap.settings.push_back(parse_setting((*found_settings)[index], path + ".settings[" + std::to_string(index) + "]"));
       }
@@ -645,6 +655,9 @@ struct Scenario {
     if(found_actions != object.end()) {
       if(!found_actions->is_array()) {
         refuse(path + ".actions", "must be an array of actions");
+      }
+      if(found_actions->size() > max_list_items) {
+        refuse(path + ".actions", "lists more actions than the 64 a scenario may have");
       }
       for(std::size_t index = 0; index < found_actions->size(); ++index) {
         nlohmann::json action_object = (*found_actions)[index];
@@ -1319,6 +1332,7 @@ public:
     settings.struct_size = sizeof(settings);
     settings.trigger.struct_size = sizeof(settings.trigger);
     settings.channel_count = static_cast<std::uint32_t>(cap.channels.size());
+    settings.enabled_channels = (1ULL << cap.channels.size()) - 1U; // every input of the scenario takes part
     settings.sample_rate_hz = std::clamp(1e6, cap.sample_rate_hz.min, cap.sample_rate_hz.max);
     settings.record_samples = static_cast<std::uint64_t>(std::clamp(1000.0, cap.record_samples.min, cap.record_samples.max));
     settings.segments = 1;
@@ -1341,6 +1355,10 @@ public:
       stored.offset = channel.offset;
       pointers.push_back(&stored);
     }
+    for(std::uint32_t input = 0; input < settings.channel_count; ++input) {
+      inputs.push_back(input); // at first every position holds its own input
+    }
+    position_pointers = pointers;
     shared.scope = this;
   }
 
@@ -1365,10 +1383,13 @@ private:
   Shared &shared;
   CapSpec const &cap;
   RfbenchWaveformSettings settings{};           // every field set here or in the constructor
-  std::vector<RfbenchWaveformChannel> channels; // the per-channel state, pointed at by pointers
+  std::vector<RfbenchWaveformChannel> channels; // the per-input state, pointed at by pointers
   std::vector<RfbenchWaveformChannel const *> pointers;
-  std::vector<RfbenchTimestamp> times; // the driver's segment times, valid until the next acquire
-  bool armed = true;                   // a SINGLE that fired disarms until arm again
+  std::vector<std::uint32_t> inputs;                             // the enabled input behind each position of a record, per settings.enabled_channels
+  std::vector<RfbenchWaveformChannel const *> position_pointers; // pointers of the enabled inputs, in position order
+  std::vector<RfbenchTimestamp> times;                           // the driver's segment times, valid until the next acquire
+  std::vector<std::uint32_t> segment_flags;                      // the driver's per-segment flags, valid until the next acquire
+  bool armed = true;                                             // a SINGLE that fired disarms until arm again
 
   /**
    * Copies the settings the instrument has.
@@ -1400,11 +1421,12 @@ private:
 void ScnScope::report(RfbenchWaveformSettings &applied) const {
   applied.fields = supported_fields;
   applied.channel_count = settings.channel_count;
+  applied.enabled_channels = settings.enabled_channels;
   applied.sample_rate_hz = settings.sample_rate_hz;
   applied.record_samples = settings.record_samples;
   applied.segments = settings.segments;
   applied.format = settings.format;
-  applied.channels = pointers.data();
+  applied.channels = position_pointers.data(); // the enabled inputs, in position order
   applied.trigger = settings.trigger;
   applied.settings_generation = shared.generation;
 }
@@ -1448,16 +1470,25 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
     if(requested.channel_count == 0 || requested.channel_count > static_cast<std::uint32_t>(cap.channels.size())) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the channel count is not one to the instance's channels", RFBENCH_WAVEFORM_CHANNELS);
     }
-    next.channel_count = requested.channel_count; // the count selects what to acquire even where every entry is nullptr
+    // the mask picks the inputs; 0 means the first channel_count of them, and the count must agree with the mask
+    std::uint64_t const mask = requested.enabled_channels != 0 ? requested.enabled_channels : (1ULL << requested.channel_count) - 1U;
+    if(mask >> cap.channels.size() != 0) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the enabled channels name inputs the instance does not have", RFBENCH_WAVEFORM_CHANNELS);
+    }
+    if(static_cast<std::uint32_t>(std::popcount(mask)) != requested.channel_count) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the channel count is not the number of enabled channels", RFBENCH_WAVEFORM_CHANNELS);
+    }
     std::uint32_t const source_after = has(RFBENCH_WAVEFORM_TRIGGER) ? requested.trigger.source : settings.trigger.source;
     if(source_after >= requested.channel_count) { // shrinking below the trigger's source would leave the applied trigger illegal
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the trigger source would not be a channel of the record", RFBENCH_WAVEFORM_CHANNELS);
     }
-    for(std::uint32_t index = 0; index < requested.channel_count; ++index) {
-      if(requested.channels[index] == nullptr) {
+    next.channel_count = requested.channel_count;
+    next.enabled_channels = mask;
+    for(std::uint32_t position = 0; position < requested.channel_count; ++position) {
+      if(requested.channels[position] == nullptr) {
         continue; // the driver leaves what the request left out
       }
-      RfbenchWaveformChannel const wanted = rfbench::driver::import_struct(*requested.channels[index]);
+      RfbenchWaveformChannel const wanted = rfbench::driver::import_struct(*requested.channels[position]);
       if(!std::isfinite(wanted.scale) || !std::isfinite(wanted.offset)) {
         return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the channel scale and offset must be finite", RFBENCH_WAVEFORM_CHANNELS);
       }
@@ -1508,15 +1539,24 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
     next.trigger = trigger;
   }
   bool changed = std::memcmp(&next, &settings, sizeof(next)) != 0;
-  if(has(RFBENCH_WAVEFORM_CHANNELS)) { // every check passed: apply the validated channel values
-    for(std::uint32_t index = 0; index < requested.channel_count; ++index) {
-      if(requested.channels[index] == nullptr) {
+  if(has(RFBENCH_WAVEFORM_CHANNELS)) { // every check passed: apply the validated channel values to the enabled inputs, in position order
+    inputs.clear();
+    position_pointers.clear();
+    for(std::uint32_t input = 0; input < static_cast<std::uint32_t>(cap.channels.size()); ++input) {
+      if((next.enabled_channels & (1ULL << input)) != 0) {
+        inputs.push_back(input);
+        position_pointers.push_back(pointers[input]);
+      }
+    }
+    for(std::uint32_t position = 0; position < requested.channel_count; ++position) {
+      if(requested.channels[position] == nullptr) {
         continue;
       }
-      RfbenchWaveformChannel const wanted = rfbench::driver::import_struct(*requested.channels[index]);
-      changed = changed || wanted.scale != channels[index].scale || wanted.offset != channels[index].offset;
-      channels[index].scale = wanted.scale;
-      channels[index].offset = wanted.offset;
+      RfbenchWaveformChannel const wanted = rfbench::driver::import_struct(*requested.channels[position]);
+      RfbenchWaveformChannel &stored = channels[inputs[position]];
+      changed = changed || wanted.scale != stored.scale || wanted.offset != stored.offset;
+      stored.scale = wanted.scale;
+      stored.offset = wanted.offset;
     }
   }
   if(changed) {
@@ -1529,11 +1569,12 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
 }
 
 bool ScnScope::autoset() {
+  std::size_t const input = inputs[settings.trigger.source]; // the trigger sits on its own source, which need not be the first input
   RfbenchWaveformTrigger const wanted = {.struct_size = sizeof(settings.trigger),
                                          .source = settings.trigger.source,
                                          .slope = settings.trigger.slope,
                                          .mode = RFBENCH_TRIGGER_MODE_AUTO,
-                                         .level = std::clamp(channels.front().offset + channels.front().scale * cap.channels.front().amplitude / 2.0,
+                                         .level = std::clamp(channels[input].offset + channels[input].scale * cap.channels[input].amplitude / 2.0,
                                                              cap.trigger_level.min, cap.trigger_level.max),
                                          .holdoff_s = settings.trigger.holdoff_s,
                                          .position = std::clamp(0.5, cap.position.min, cap.position.max)};
@@ -1553,8 +1594,8 @@ Result ScnScope::arm() {
   return {};
 }
 
-double ScnScope::value(std::size_t channel, std::int64_t sample) const {
-  Channel const &spec = cap.channels[channel]; // the raw sample: what the buffer carries and the reported scale and offset turn into a value
+double ScnScope::value(std::size_t position, std::int64_t sample) const {
+  Channel const &spec = cap.channels[inputs[position]]; // the raw sample: what the buffer carries and the scale and offset turn into a value
   double const t = static_cast<double>(sample) / settings.sample_rate_hz;
   return spec.frequency_hz > 0.0 ? spec.amplitude * std::sin(2.0 * std::numbers::pi * spec.frequency_hz * t) : 0.0;
 }
@@ -1565,7 +1606,8 @@ std::optional<std::int64_t> ScnScope::find_trigger(std::int64_t from) const {
     return std::nullopt; // a trigger armed by an action alone never crosses a level
   }
   auto shown = [&](std::int64_t sample) {
-    return value(settings.trigger.source, sample) * channels[settings.trigger.source].scale + channels[settings.trigger.source].offset;
+    RfbenchWaveformChannel const &source = channels[inputs[settings.trigger.source]]; // the trigger reads the position's input, scaled
+    return value(settings.trigger.source, sample) * source.scale + source.offset;
   };
   std::int64_t const below = std::max<std::int64_t>(from, 1);
   std::int64_t const until = below + std::max<std::int64_t>(4 * static_cast<std::int64_t>(settings.record_samples), 10000);
@@ -1595,7 +1637,7 @@ Result ScnScope::acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, R
   if(settings.trigger.mode == RFBENCH_TRIGGER_MODE_SINGLE && !armed) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the single trigger is not armed");
   }
-  bool forced = shared.force_next; // a force_trigger action takes the first segment of the next record without a crossing
+  bool const forced = shared.force_next; // a force_trigger action takes the first segment of the next record without a crossing
   shared.force_next = false;
   std::int64_t const record = static_cast<std::int64_t>(settings.record_samples);
   std::int64_t const holdoff_samples =
@@ -1609,21 +1651,26 @@ Result ScnScope::acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, R
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the record needs " + std::to_string(record) + " samples per channel and segment");
   }
   std::vector<std::int64_t> triggers;
+  segment_flags.clear();
   std::int64_t search_from = 0;
   for(std::uint32_t segment = 0; segment < settings.segments; ++segment) {
     std::optional<std::int64_t> trigger;
+    bool untriggered = false;
     if(segment == 0 && forced) {
       trigger = search_from;
+      untriggered = true; // a forced segment has no crossing behind it
     } else {
       trigger = find_trigger(search_from);
       if(!trigger.has_value() && settings.trigger.mode == RFBENCH_TRIGGER_MODE_AUTO) {
         trigger = search_from; // AUTO takes the record at the holdoff even without a crossing
+        untriggered = true;
       }
     }
     if(!trigger.has_value()) {
       return fail(RFBENCH_ERROR_TIMEOUT, "the trigger did not come");
     }
     triggers.push_back(*trigger);
+    segment_flags.push_back(untriggered ? RFBENCH_RESULT_NOT_TRIGGERED : 0U);
     search_from = *trigger + holdoff_samples + 1;
   }
   std::int64_t const pre = static_cast<std::int64_t>(settings.trigger.position * static_cast<double>(record));
@@ -1633,20 +1680,22 @@ Result ScnScope::acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, R
                      .fs = 0,
                      .source = RFBENCH_TIME_HOST});
     auto *const channel_base = static_cast<std::byte *>(block.data.data);
-    for(std::uint32_t channel = 0; channel < settings.channel_count; ++channel) {
+    for(std::uint32_t position = 0; position < settings.channel_count; ++position) {
       auto *const destination =
-          reinterpret_cast<float *>(channel_base + block.data.channel_stride_bytes * channel + block.segment_stride_bytes * segment);
+          reinterpret_cast<float *>(channel_base + block.data.channel_stride_bytes * position + block.segment_stride_bytes * segment);
       std::int64_t const start = triggers[segment] - pre; // the record starts position×record before its trigger
       for(std::int64_t sample = 0; sample < record; ++sample) {
-        destination[sample] = static_cast<float>(value(channel, start + sample));
+        destination[sample] = static_cast<float>(value(position, start + sample));
       }
     }
   }
-  block.samples = static_cast<std::uint32_t>(record);
+  block.samples = static_cast<std::uint64_t>(record);
   block.channels = settings.channel_count;
   block.segments = settings.segments;
-  block.channel_info = pointers.data();
+  block.channel_info = position_pointers.data();
+  block.channel_of_position = inputs.data(); // where each position of the record came from
   block.segment_times = times.data();
+  block.segment_flags = segment_flags.data();
   block.x_origin_s = -static_cast<double>(pre) / settings.sample_rate_hz;
   block.x_increment_s = 1.0 / settings.sample_rate_hz;
   block.flags = shared.delivered(cap);
@@ -1834,6 +1883,7 @@ void ScnSource::report(RfbenchSignalSourceSettings &applied) const {
   applied.frequency_hz = settings.frequency_hz;
   applied.level_dbm = settings.level_dbm;
   applied.output_on = output_on;
+  applied.settings_generation = shared.generation;
 }
 
 Result ScnSource::limits(RfbenchSignalSourceLimits &limits) const {
@@ -2118,10 +2168,15 @@ Result ScnSettings::run(std::string_view name) {
 }
 
 void ScnSettings::switch_output_off() noexcept {
+  bool changed = false;
   for(std::size_t index = 0; index < cap.settings.size(); ++index) {
     if((cap.settings[index].flags & RFBENCH_SETTING_OUTPUT) != 0 && cap.settings[index].type == RFBENCH_VALUE_BOOL && values[index].boolean) {
-      values[index].boolean = false; // outputs off changes no settings generation: like the source, it is a safety action, not a change
+      values[index].boolean = false;
+      changed = true;
     }
+  }
+  if(changed) {
+    ++shared.generation; // an output switched off changes what the settings report, so the reference drivers treat it as a new generation
   }
 }
 
@@ -2275,18 +2330,22 @@ Outcome<RfbenchInstrument> open(RfbenchHost const &host, std::string_view rest) 
   } else if(!rest.empty() && rest.front() == '{') {
     text = std::string{rest};
   } else if(rest.find('/') != std::string_view::npos || rest.ends_with(".json")) {
-    std::error_code size_error;
-    if(std::uintmax_t const size = std::filesystem::file_size(rest, size_error);
-       !size_error && size > max_file_bytes) {                                                                 // a missing file fails on open below
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the scenario file " + std::string{rest} + " is too large"); // refused before it is read
+    std::error_code file_error;
+    // a directory, a device, a FIFO or a /proc entry is not a scenario: a regular file has a size an endless read cannot exceed
+    if(!std::filesystem::is_regular_file(rest, file_error)) { // a missing file lands here too, and every one of them says cannot be read
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the scenario file " + std::string{rest} + " cannot be read");
     }
     std::ifstream file{std::string{rest}, std::ios::binary};
     if(!file.is_open()) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the scenario file " + std::string{rest} + " cannot be read");
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    text = buffer.str();
+    std::string bytes(max_file_bytes + 1U, '\0'); // the one byte past the limit tells too large from fits, and nothing more is ever read
+    file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    auto const got = static_cast<std::size_t>(file.gcount());
+    if(got > max_file_bytes) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the scenario file " + std::string{rest} + " is too large");
+    }
+    text = bytes.substr(0, got);
   } else {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
                 "the simulated driver has sim:spectrum, sim:iq, sim:dual, sim:scenario, sim:{...} and sim:<file>.json");

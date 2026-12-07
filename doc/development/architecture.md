@@ -98,7 +98,9 @@ What a plugin adds beyond the schema (device settings, its own measurements) des
 setting's or parameter's name, type, unit, range or allowed values and help text. The API has generic calls that list
 descriptors and get, set or run by name, and clients build their objects from the descriptors at run time. Device
 operations with no value (a zero, an autoset, a force trigger) are described among the settings with type
-`RFBENCH_VALUE_ACTION` and run by name; running one is a control request like a set. A driver reports what the device did
+`RFBENCH_VALUE_ACTION` and run by name; running one is a control call on the driver. The acquisition layer does not arbitrate
+actions yet: they reach the driver through the host's `DeviceSettings.run`, without the epoch and mode-change checks a set gets
+(plan §6, S5d). A driver reports what the device did
 by itself through `RfbenchHost.event`, which names the capability instance the event concerns (or the whole instrument).
 The `sim` plugin is the reference device: beyond its fixed spectrum, IQ and dual-source instruments it opens an
 instrument from a scenario — JSON in the address, in a file, or the built-in `sim:scenario` — that names its capability
@@ -143,7 +145,8 @@ plus `segment_stride_bytes` × s, with the per-channel descriptions and the trig
 power reading closes as a `Result` with no data block at all. Subscribers and waiting acquires get the same `std::shared_ptr<Result const>`, so the address the
 driver wrote is the address the consumer reads; the engine's trace-mode fold writes its result over the sweep in the same block.
 
-When the pool is exhausted the producer drops the trace — it never blocks and never allocates outside the pool on the hot path —
+When the pool is exhausted the producer drops the trace — it never blocks, and on the hot path it allocates no sample memory
+outside the pool, only the small bookkeeping of a result (its pool reference, header strings and shared handle, the queue node) —
 and marks the next delivered `Result` with `RFBENCH_RESULT_GAP`. `Subscriber` (`subscriber.hpp`) is a consumer's queue with two
 policies: `latest` holds one result and counts the replaced ones, `lossless(n)` holds n and drops the oldest on overflow, telling
 it with `RFBENCH_RESULT_GAP` on the next delivered result and a skipped counter. Publishing takes the queue's mutex, wakes its
@@ -196,7 +199,8 @@ a dialect a profile cannot express, as the LibreVNA's, is C++ on top of `Scpi`.
 ## Isolated drivers
 
 A driver runs in the engine's process. The `RFBENCH_DRIVER_ISOLATE` flag of its description reserves the right to run
-in a separate process reached over a protocol; that mechanism is not built, and no driver asks for it yet.
+in a separate process reached over a protocol; the engine ignores the flag today. The RSA driver already sets it: the vendor
+library keeps process-wide state (one analyzer per process), so its isolation is asked for and not yet given.
 
 ## Threads and performance
 

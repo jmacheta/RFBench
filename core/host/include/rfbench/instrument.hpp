@@ -81,10 +81,12 @@ struct WaveformSettings {
 
 // A waveform record the driver wrote into the block the caller passed, before it closes into a Result. The data of record point into block.
 struct PooledRecord {
-  ResultBlock block;                           // the memory the driver wrote
-  RfbenchWaveformBlock record{};               // what the driver filled, sanitized
-  WaveformSettings applied;                    // the settings the record was taken with, with the per-channel descriptions
-  std::vector<RfbenchTimestamp> segment_times; // the driver's times, copied and sanitized
+  ResultBlock block;                              // the memory the driver wrote
+  RfbenchWaveformBlock record{};                  // what the driver filled, sanitized
+  WaveformSettings applied;                       // the settings the record was taken with, with the per-channel descriptions
+  std::vector<std::uint32_t> channel_of_position; // the input channel behind each position, empty when the position is the input's number
+  std::vector<std::uint32_t> segment_flags;       // the driver's per-segment RfbenchResultFlags, empty when no segment carries any
+  std::vector<RfbenchTimestamp> segment_times;    // the driver's times, copied and sanitized
 };
 
 // Something the device reported happened by itself, as the host of an instrument keeps the last one.
