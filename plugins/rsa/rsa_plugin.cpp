@@ -928,7 +928,7 @@ Result Rsa::enter(Mode next) {
   ++generation;
   log(host, RFBENCH_LOG_DEBUG, next == Mode::spectrum ? "RSA: spectrum mode" : "RSA: IQ mode");
   if(host != nullptr && host->event != nullptr) {
-    host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, next == Mode::spectrum ? "spectrum" : "iq");
+    host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, nullptr, 0, next == Mode::spectrum ? "spectrum" : "iq");
   }
   return {};
 }
