@@ -28,11 +28,15 @@
 #include "rfbench/iq_spectrum.hpp"
 #include "rfbench/markers.hpp"
 #include "rfbench/plugins.hpp"
+#include "support.hpp"
 
 namespace {
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
+using rfbench::hardware::read_for;
+using rfbench::hardware::Reading;
+using rfbench::hardware::sweep;
 
 constexpr double center_hz = 100e6;
 constexpr double rate_tolerance = 0.05; // of the samples counted against the sample rate over a second
@@ -71,62 +75,6 @@ protected:
   settings.center_hz = frequency_hz;
   settings.fields = RFBENCH_IQ_FREQUENCY;
   return settings;
-}
-
-// What a stretch of reading delivered.
-struct Reading {
-  std::uint64_t samples = 0; // after the first block
-  std::uint64_t gaps = 0;
-  bool contiguous = true; // every first_sample follows the block before, apart from gaps
-  double power_dbfs = 0.0;
-  double seconds = 0.0; // from the first block to the last
-};
-
-/**
- * Reads for a while and counts.
- *
- * @param iq the started capability
- * @param generation the generation every block must have
- * @param duration how long to read
- *
- * @return the counts
- */
-[[nodiscard]] Reading read_for(rfbench::Iq const &iq, std::uint64_t generation, Clock::duration duration) {
-  Reading reading;
-  rfbench::BufferPool pool{1U << 20U}; // the reader holds one block at a time, so one 64 KiB block and room to spare
-  constexpr std::size_t block_bytes = (1U << 16U) * sizeof(std::complex<float>);
-  std::optional<Clock::time_point> first;
-  std::uint64_t next = 0;
-  double power = 0.0;
-  Clock::time_point const end = Clock::now() + duration;
-  while(Clock::now() < end) {
-    auto memory = pool.try_acquire(block_bytes);
-    if(!static_cast<bool>(memory)) {
-      ADD_FAILURE() << "the pool must hold one block";
-      break;
-    }
-    auto const block = iq.read(1s, std::move(memory));
-    if(!block.has_value()) {
-      ADD_FAILURE() << "read: " << block.error().message;
-      break;
-    }
-    auto const samples = block->channel<std::complex<float>>(0);
-    EXPECT_EQ(block->header.settings_generation, generation);
-    reading.gaps += (block->header.flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
-    reading.contiguous = reading.contiguous && (!first.has_value() || block->first_sample == next || (block->header.flags & RFBENCH_RESULT_GAP) != 0);
-    next = block->first_sample + block->data.count;
-    for(std::size_t index = 0; index < samples.size(); ++index) {
-      power += std::norm(samples[index]);
-    }
-    if(!first.has_value()) {
-      first = Clock::now();
-      continue;
-    }
-    reading.samples += block->data.count;
-    reading.seconds = std::chrono::duration<double>(Clock::now() - *first).count();
-    reading.power_dbfs = 10.0 * std::log10(power / static_cast<double>(reading.samples));
-  }
-  return reading;
 }
 
 /**
@@ -592,46 +540,6 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
   }
 }
 
-namespace {
-
-/**
- * Sweeps a frequency range once on a spectrum from IQ.
- *
- * @param spectrum the spectrum
- * @param start_hz the first point
- * @param stop_hz the last point
- * @param points the points
- * @param rbw_hz the RBW, NaN for the automatic one
- * @param detector the detector
- *
- * @return the trace and the seconds the sweep took, the start of the stream included
- */
-[[nodiscard]] std::pair<rfbench::Result, double> sweep(rfbench::Spectrum const &spectrum, double start_hz, double stop_hz, std::uint32_t points,
-                                                       double rbw_hz, RfbenchDetector detector) {
-  RfbenchSpectrumSettings request = rfbench::make_spectrum_settings();
-  request.fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM_POINTS | RFBENCH_SPECTRUM_RBW | RFBENCH_SPECTRUM_DETECTOR;
-  request.center_hz = (start_hz + stop_hz) / 2;
-  request.span_hz = stop_hz - start_hz;
-  request.points = points;
-  request.rbw_hz = rbw_hz;
-  request.rbw_auto = std::isnan(rbw_hz);
-  request.detector = detector;
-  auto const applied = spectrum.configure(request);
-  EXPECT_TRUE(applied.has_value()) << applied.error().message;
-  auto const start = Clock::now();
-  auto trace = spectrum.acquire(600s);
-  double const seconds = std::chrono::duration<double>(Clock::now() - start).count();
-  if(!trace.has_value()) {
-    ADD_FAILURE() << trace.error().message;
-    return {};
-  }
-  EXPECT_EQ(trace->levels().size(), points);
-  EXPECT_TRUE(std::ranges::all_of(trace->levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
-  return {std::move(*trace), seconds};
-}
-
-} // namespace
-
 TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
   // the strong FM stations here, as the tinySA shows them; 301 points of 100 kHz from 80 to 110 MHz with the RMS detector, which keeps the
   // noise between them smooth; RFBENCH_FM_DEVICES, a comma-separated list of substrings, names the devices to run this on
@@ -672,15 +580,12 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
     bool const is_lime = address.contains("driver=lime");
     int hidden = 0;
     for(double const station_hz : stations_hz) {
-      auto const point = static_cast<std::ptrdiff_t>(std::lround((station_hz - trace.start_hz) / 100e3));
-      std::vector<float> around(trace.levels().begin() + point - 15, trace.levels().begin() + point + 16);
-      float const highest = std::max({around[14], around[15], around[16]});
-      std::ranges::nth_element(around, around.begin() + 15);
-      fmt::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, highest - around[15]);
+      float const excess_db = rfbench::hardware::station_excess_db(trace.levels(), trace.start_hz, trace.stop_hz, station_hz, 100e3);
+      fmt::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, excess_db);
       if(is_lime && station_hz == 104.1e6) {
         continue;
       }
-      if(highest - around[15] < 1.0F) {
+      if(excess_db < 1.0F) {
         ++hidden;
         fmt::println("  {:.1f} MHz is hidden", station_hz / 1e6);
       }

@@ -32,3 +32,11 @@ if (TARGET rfbench_plugin_soapysdr)
   add_dependencies(rfbench_hw_librevna rfbench_plugin_librevna rfbench_plugin_soapysdr rfbench_plugin_tinysa)
   gtest_discover_tests(rfbench_hw_librevna PROPERTIES LABELS hardware TIMEOUT 300)
 endif ()
+
+# the RSA driver, built in: only the RSA507A is discovered and opened; the tracking generator and the GNSS antenna power stay off
+if (TARGET rfbench_plugin_rsa_builtin)
+  add_executable(rfbench_hw_rsa rsa.cpp)
+  target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_acquisition rfbench_analysis fmt::fmt GTest::gtest_main)
+  rfbench_link_builtin_plugins(rfbench_hw_rsa rsa)
+  gtest_discover_tests(rfbench_hw_rsa PROPERTIES LABELS hardware TIMEOUT 300)
+endif ()

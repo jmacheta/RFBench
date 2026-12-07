@@ -234,7 +234,7 @@ gone. A hand-written `quiet` line makes one read find nothing, as a scan that is
 | Class | Examples | Connection | Capabilities |
 | --- | --- | --- | --- |
 | Swept spectrum analyzer | Keysight X-Series, R&S FSV/FSW/FPL/FPC/FSH, Siglent SSA/SVA, Rigol RSA/DSA, Anritsu | SCPI over LAN (raw socket, VXI-11, HiSLIP), USBTMC, GPIB | `spectrum`, `native_measurement`, often `iq`, `tracking_generator`; FSH, Siglent SVA and FieldFox also `s_parameters` |
-| USB real-time analyzer | Tektronix RSA306/500A/600A, Signal Hound BB60/SM200 | vendor library | `iq`, `spectrum` (native: the vendor's DPX and spectrum functions), `tracking_generator` (RSA with option) |
+| USB real-time analyzer | Tektronix RSA306/500A/600A, Signal Hound BB60/SM200 | vendor library | `iq`, `spectrum` (native: the vendor's DPX and spectrum functions; the `rsa` driver has the spectrum functions, DPX is to come), `tracking_generator` (RSA with option) |
 | Low-cost analyzer | tinySA, tinySA Ultra | USB serial shell | `spectrum`, `signal_source` |
 | SDR | RTL-SDR, HackRF, Airspy, USRP, LimeSDR, PlutoSDR and LibreSDR, SDRplay; any SoapySDR device | SoapySDR | `iq`; `signal_source` and `tracking_generator` with TX |
 | VNA | LibreVNA, NanoVNA family, Copper Mountain, Siglent SVA, Keysight FieldFox | SCPI (the driver starts LibreVNA-GUI or the Copper Mountain software headless from its standard install location), USB serial | `s_parameters`; LibreVNA also `spectrum` and `signal_source` |
@@ -383,6 +383,51 @@ comes back.
   LibreVNA 1 Rev.B), which the driver refuses outside instead of letting the GUI clamp it. The output goes on after the
   frequency and the level are set; the applied frequency is the one sent, rounded to 1 Hz, since the GUI reads it back with
   6 digits only, and the applied level is the one sent, rounded to 0.01 dB.
+
+## RSA
+
+The `rsa` driver serves the Tektronix RSA500A analyzers (tested on an RSA507A with the tracking generator and the GNSS receiver) through the vendor
+library RSA_API, as `rsa:<serial number>`. The library, `libRSA_API.so` with `libcyusb_shared.so` (version 1.0.0014 is tested), is found on the
+library path or in `/usr/local/lib`, or at the path in `RFBENCH_RSA_API_LIBRARY`; it is loaded by discovery and by open, never when the plugin
+loads. Without it discovery lists nothing and logs why once, and open fails with `unsupported` naming the reason; version 2.0.0096, which delivers
+every IQ block twice, is refused. The library takes one connection per process, so a second open fails with `in_use` and discovery lists an open
+analyzer from memory instead of searching. Connecting takes about 4 s (7 s the first time in a process) and disconnecting 4 s, and the library can
+hang and ignore SIGTERM. Opening presets the configuration and switches the tracking generator and the GNSS antenna power off; closing and
+`outputs_off` switch both off, and closing selects the internal reference again. The driver never runs `ALIGN_RunAlignment`, which on Linux shifts
+every level by several dB until the USB cable is replugged.
+
+The spectrum and the IQ stream exclude each other (the library fails when both run), so the instrument has two modes. A configure of the capability
+that is not active switches the mode and reports it, as the LibreVNA's does; the tracking generator and the device settings work in both. A setting
+of the analyzer needs the library stopped, so the driver stops the acquisition for it and starts a running IQ stream again, in a new settings
+generation. The calibration of every result is `instrument` when `ALIGN_GetAlignmentNeeded` says no alignment is needed and `relative` when it says
+one is, which is the state of an analyzer that was never aligned on Linux; the accuracy is not specified.
+
+- `spectrum.v1`: the library's own spectrum measurement. Center frequency over the analyzer's range (9 kHz to 7.5 GHz on the RSA507A), span from
+  1 kHz to the library's 7.5 GHz, an odd number of points from 801 to 64001, RBW from 10 Hz to 10 MHz (the applied RBW is the library's actual one;
+  no automatic RBW), VBW (automatic is off), reference level −130 to +30 dBm, and the detectors peak, negative peak, sample, RMS and auto peak
+  (the first two traces of the library: peaks in the first channel, negative peaks in the second). The engine applies the trace modes. Levels are dBm;
+  a trace's start is the timestamp of its first sample in the library's reference time, its end the reference time when it was read. One acquisition
+  of the library covers 40 MHz and takes milliseconds (5 ms for 40 MHz); for a wider span the library steps through the range itself, which takes about
+  1 s for 100 MHz, 3 s for 1 GHz and 8 s for 3 GHz, so the engine has nothing to stitch. A timeout leaves the acquisition running for the next call.
+- `iq.v1`: CF32, the center frequency, the sample rate 56 MS/s / 2^N (N from 0 to 12; a request is rounded to the nearest and reported), the bandwidth,
+  which is 5/7 of it, and the reference level. A block of the library is 65536 pairs from 7 MS/s up, about 9 ms below, and a read hands out as many of
+  its samples as the buffer takes. The samples are peak volts into 50 ohm: `full_scale`, the magnitude of a tone at the reference level, is
+  sqrt(2 · 50 Ω · P), so the levels in dBFS plus the reference level are dBm, within 0.2 dB of the spectrum's power over the same band. The library gives
+  an IQ block a timestamp counter value (112 MHz) and the driver turns it into UTC with the library's reference time; the source is `instrument`
+  for the system or a user reference time and `gnss` when the reference time follows GNSS. A lost block flags the next one with a gap and
+  `first_sample` jumps by the samples lost; 56 MS/s is at the limit of USB 3, so a gap there is possible.
+- `signal_source.v1`: the tracking generator, a carrier at the center frequency of the analyzer, so it has no frequency of its own (it reports the
+  center frequency, and a request for one fails with `unsupported`). The level is −43 to −3 dBm, which the driver refuses outside instead of letting
+  the library clamp it. The library takes a level only while the generator is on, so a level asked for while it is off is kept, and switching on sets
+  the output first and then the level, taking the output off again when the level fails; the output cannot go on at a level nobody gave. The generator
+  is an output of the engine's safety limit and stays off in every test.
+- `device_settings.v1`: `rsa.preamp` (about 20 dB lower noise floor, down to a reference level of −50 dBm), `rsa.attenuation_auto`,
+  `rsa.attenuation_db` (0 to 51 dB; refused while the automatic attenuator is on), `rsa.frequency_reference` (`internal`, `external`, and `gnss` when the
+  receiver is installed; a source without a signal fails and the analyzer keeps the one it had), `rsa.window` (the spectrum's window: `kaiser`,
+  `mil_6db`, `blackman_harris`, `rectangle`, `flat_top`, `hann`), `rsa.gnss_antenna_power` (flagged as an output; the receiver is enabled for it and
+  disabled with it), and the read-only `rsa.over_temperature`, `rsa.warmed_up` and `rsa.alignment_needed`; the library reports no temperature in degrees.
+
+DPX, IQ blocks with triggers, audio and the IF stream are not offered yet.
 
 ## Discovery
 

@@ -5,6 +5,19 @@ if (UNIX)
   rfbench_add_plugin(librevna SOURCES librevna/librevna_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
 endif ()
 
+# the RSA driver opens the vendor library at run time with dlopen; it needs no vendor header or library to build
+if (UNIX)
+  rfbench_add_plugin(
+    rsa
+    SOURCES
+    rsa/rsa_plugin.cpp
+    rsa/rsa_library.cpp
+    LIBRARIES
+    fmt::fmt
+    ${CMAKE_DL_LIBS}
+  )
+endif ()
+
 # the SoapySDR driver, when SoapySDR is installed; it finds its own module with dladdr, and its profiles in soapysdr_profiles next to it
 find_package(SoapySDR CONFIG QUIET)
 if (SoapySDR_FOUND AND UNIX)
