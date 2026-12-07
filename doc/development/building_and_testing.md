@@ -14,6 +14,12 @@ a configuration land in `build/<preset>/<config>/bin` and `lib`, the layout of a
 plugin modules of the build tree and a test loads them from there. The test modules that `rfb` must refuse are in
 `build/<preset>/tests/modules/<config>`, and the `rfb_devices` test passes that directory to `--plugin-path`.
 
+Every target of the [plan's §1](mvp_plan.md#1-components) has its own test executable that links only it and its
+dependencies (`rfbench_ut_sdk`, `rfbench_ut_transport`, `rfbench_ut_dsp`, `rfbench_ut_host`, `rfbench_ut_acquisition`,
+`rfbench_ut_analysis`, plus `rfbench_ut_safety` kept separate; the drivers have `rfbench_ut_<driver>`). The CTest test
+`layering` regenerates the target graph with `cmake --graphviz` and fails on a dependency that points up or is not in the
+allowed list of `cmake/layering.cmake`.
+
 Every test runs in its own process, so the plugin registry starts empty in each. A test that needs an instrument uses
 the simulated one, or, for a serial driver, a recorded session in `tests/data` replayed through the driver's address.
 

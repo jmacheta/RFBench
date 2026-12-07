@@ -24,8 +24,32 @@ set_target_properties(
 )
 target_compile_features(rfbench_test_not_a_plugin PRIVATE c_std_23)
 
+# rfbench_sdk: driver.hpp alone
+add_executable(rfbench_ut_sdk ut_sdk.cpp)
+target_link_libraries(rfbench_ut_sdk PRIVATE rfbench_sdk GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_sdk)
+
+# rfbench_transport
+if (UNIX)
+  add_executable(rfbench_ut_transport ut_transport.cpp)
+  target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)
+  gtest_discover_tests(rfbench_ut_transport)
+endif ()
+
+# rfbench_dsp: the spectrum from IQ as pure functions
+add_executable(rfbench_ut_dsp ut_dsp.cpp)
+target_link_libraries(rfbench_ut_dsp PRIVATE rfbench_dsp GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_dsp)
+
+# rfbench_host: the loading, the registry, Instrument and its adapters, on the built-in sim and on test modules
+add_executable(rfbench_ut_host ut_instrument.cpp)
+target_link_libraries(rfbench_ut_host PRIVATE GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_host sim)
+add_dependencies(rfbench_ut_host rfbench_plugin_sim)
+gtest_discover_tests(rfbench_ut_host)
+
 add_executable(rfbench_ut_dynamic_plugins ut_dynamic_plugins.cpp)
-target_link_libraries(rfbench_ut_dynamic_plugins PRIVATE rfbench_core GTest::gtest_main)
+target_link_libraries(rfbench_ut_dynamic_plugins PRIVATE rfbench_host GTest::gtest_main)
 target_compile_definitions(
   rfbench_ut_dynamic_plugins PRIVATE RFBENCH_OTHER_ABI_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_other_abi_plugin>"
                                      RFBENCH_NOT_A_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_not_a_plugin>"
@@ -33,7 +57,7 @@ target_compile_definitions(
 add_dependencies(rfbench_ut_dynamic_plugins rfbench_test_other_abi_plugin rfbench_test_not_a_plugin)
 
 add_executable(rfbench_ut_plugin_search ut_plugin_search.cpp)
-target_link_libraries(rfbench_ut_plugin_search PRIVATE rfbench_core GTest::gtest_main)
+target_link_libraries(rfbench_ut_plugin_search PRIVATE rfbench_host GTest::gtest_main)
 target_compile_definitions(rfbench_ut_plugin_search PRIVATE RFBENCH_SIM_PLUGIN_PATH="$<TARGET_FILE:rfbench_plugin_sim>")
 add_dependencies(rfbench_ut_plugin_search rfbench_plugin_sim)
 gtest_discover_tests(rfbench_ut_plugin_search)
@@ -42,48 +66,40 @@ add_executable(rfbench_ut_builtin_plugins ut_builtin_plugins.cpp)
 target_link_libraries(rfbench_ut_builtin_plugins PRIVATE GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_builtin_plugins sim)
 
-add_executable(rfbench_ut_instrument ut_instrument.cpp)
-target_link_libraries(rfbench_ut_instrument PRIVATE GTest::gtest_main)
-rfbench_link_builtin_plugins(rfbench_ut_instrument sim)
-add_dependencies(rfbench_ut_instrument rfbench_plugin_sim)
-gtest_discover_tests(rfbench_ut_instrument)
-
 add_executable(rfbench_ut_iq ut_iq.cpp)
 target_link_libraries(rfbench_ut_iq PRIVATE GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_iq sim)
 gtest_discover_tests(rfbench_ut_iq)
 
+# the spectrum.v1 the engine derives for an IQ-only instrument, over the built-in sim
 add_executable(rfbench_ut_iq_spectrum ut_iq_spectrum.cpp)
 target_link_libraries(rfbench_ut_iq_spectrum PRIVATE GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_iq_spectrum sim)
 gtest_discover_tests(rfbench_ut_iq_spectrum)
 
+# rfbench_acquisition: the control thread, the epoch and the arbiter on the built-in sim, and the fixed safety regressions of plan §2.4
+add_executable(rfbench_ut_acquisition ut_instrument_control.cpp)
+target_link_libraries(rfbench_ut_acquisition PRIVATE rfbench_acquisition GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_acquisition sim)
+gtest_discover_tests(rfbench_ut_acquisition)
+
+add_executable(rfbench_ut_safety ut_safety.cpp)
+target_link_libraries(rfbench_ut_safety PRIVATE rfbench_acquisition GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_safety sim)
+gtest_discover_tests(rfbench_ut_safety)
+
+# rfbench_analysis: markers and measurements over results
+add_executable(rfbench_ut_analysis ut_markers.cpp ut_measurements.cpp)
+target_link_libraries(rfbench_ut_analysis PRIVATE rfbench_analysis GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_analysis)
+
 # the SoapySDR driver's addresses and profiles need neither SoapySDR nor a device
 add_executable(rfbench_ut_soapysdr ut_soapysdr.cpp)
-target_link_libraries(rfbench_ut_soapysdr PRIVATE rfbench_plugin_api nlohmann_json::nlohmann_json GTest::gtest_main)
+target_link_libraries(rfbench_ut_soapysdr PRIVATE rfbench_plugin_api rfbench_sdk nlohmann_json::nlohmann_json GTest::gtest_main)
 target_include_directories(rfbench_ut_soapysdr PRIVATE ${PROJECT_SOURCE_DIR}/plugins/soapysdr)
 target_compile_definitions(rfbench_ut_soapysdr PRIVATE RFBENCH_SOAPYSDR_PROFILES="${PROJECT_SOURCE_DIR}/plugins/soapysdr/profiles")
 target_compile_features(rfbench_ut_soapysdr PRIVATE cxx_std_26)
 gtest_discover_tests(rfbench_ut_soapysdr)
-
-add_executable(rfbench_ut_markers ut_markers.cpp)
-target_link_libraries(rfbench_ut_markers PRIVATE rfbench_core GTest::gtest_main)
-gtest_discover_tests(rfbench_ut_markers)
-
-add_executable(rfbench_ut_measurements ut_measurements.cpp)
-target_link_libraries(rfbench_ut_measurements PRIVATE rfbench_core GTest::gtest_main)
-gtest_discover_tests(rfbench_ut_measurements)
-
-add_executable(rfbench_ut_instrument_control ut_instrument_control.cpp)
-target_link_libraries(rfbench_ut_instrument_control PRIVATE GTest::gtest_main)
-rfbench_link_builtin_plugins(rfbench_ut_instrument_control sim)
-gtest_discover_tests(rfbench_ut_instrument_control)
-
-# the fixed safety regressions of plan §2.4, green on every step
-add_executable(rfbench_ut_safety ut_safety.cpp)
-target_link_libraries(rfbench_ut_safety PRIVATE GTest::gtest_main)
-rfbench_link_builtin_plugins(rfbench_ut_safety sim)
-gtest_discover_tests(rfbench_ut_safety)
 
 # the frozen server: its tests are configured only with RFBENCH_SERVER=ON
 if (RFBENCH_SERVER)
@@ -106,10 +122,6 @@ endif ()
 
 # the transport library and the tinySA driver are implemented for POSIX only
 if (UNIX)
-  add_executable(rfbench_ut_transport ut_transport.cpp)
-  target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)
-  gtest_discover_tests(rfbench_ut_transport)
-
   add_executable(rfbench_ut_tinysa ut_tinysa.cpp)
   target_link_libraries(rfbench_ut_tinysa PRIVATE GTest::gtest_main)
   target_compile_definitions(rfbench_ut_tinysa PRIVATE RFBENCH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
@@ -117,7 +129,7 @@ if (UNIX)
   gtest_discover_tests(rfbench_ut_tinysa)
 
   add_executable(rfbench_ut_librevna ut_librevna.cpp)
-  target_link_libraries(rfbench_ut_librevna PRIVATE GTest::gtest_main)
+  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_acquisition GTest::gtest_main)
   target_compile_definitions(rfbench_ut_librevna PRIVATE RFBENCH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
   rfbench_link_builtin_plugins(rfbench_ut_librevna librevna)
   gtest_discover_tests(rfbench_ut_librevna)
@@ -139,6 +151,10 @@ foreach (plugin IN ITEMS sim tinysa librevna soapysdr)
     )
   endif ()
 endforeach ()
+
+# the target graph obeys the layering of plan §1; the allowed edges are in cmake/layering.cmake
+add_test(NAME layering COMMAND ${CMAKE_COMMAND} -DGRAPH_SOURCE_DIR=${CMAKE_BINARY_DIR} -P ${PROJECT_SOURCE_DIR}/cmake/layering.cmake)
+set_tests_properties(layering PROPERTIES TIMEOUT 180)
 
 # rfb finds the sim plugin in the installation's directory of the build tree; the user's own plugins stay out
 set(no_user_plugins "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/no_user_plugins")

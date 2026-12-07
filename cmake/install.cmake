@@ -1,6 +1,6 @@
 include(GNUInstallDirs)
 
-install(TARGETS rfbench_plugin_api FILE_SET HEADERS)
+install(TARGETS rfbench_plugin_api rfbench_sdk FILE_SET HEADERS)
 install(TARGETS rfb RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS rfbench_plugin_sim LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/rfbench/plugins)
 if (TARGET rfbench_gui)

@@ -13,7 +13,7 @@ target_sources(
          include/rfbench/server.hpp
 )
 target_compile_features(rfbench_server PUBLIC cxx_std_26)
-target_link_libraries(rfbench_server PUBLIC rfbench_core nlohmann_json::nlohmann_json PRIVATE Boost::beast)
+target_link_libraries(rfbench_server PUBLIC rfbench_host rfbench_acquisition rfbench_analysis nlohmann_json::nlohmann_json PRIVATE Boost::beast)
 if (OpenSSL_FOUND)
   target_link_libraries(rfbench_server PRIVATE OpenSSL::SSL OpenSSL::Crypto)
   target_compile_definitions(rfbench_server PRIVATE RFBENCH_TLS)

@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <string>
 
-// The platform-specific code (core/library.cpp): opening a shared library.
+// The platform-specific code (core/host/library.cpp): opening a shared library.
 
 namespace rfbench {
 

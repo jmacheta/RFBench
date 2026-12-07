@@ -18,8 +18,9 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
                        drivers of plugins
 ```
 
-- `rfbench_core` is a static library holding the model, the registry and the services; the engine links it. Plugins
-  link nothing of it.
+- The engine links the core targets, and each target is developed and tested in isolation with dependencies that point
+  only downwards (§1 of the [MVP plan](mvp_plan.md)); the CTest test `layering` checks the target graph against those
+  edges. Plugins link `rfbench_sdk` and `rfbench_transport` and nothing of `core/`.
 - The engine owns the instruments it uses ([sessions](../functional/instruments.md#sessions-and-sharing)).
 - The JSON-RPC server and the GUI are frozen: built only with `RFBENCH_SERVER=ON`, waiting to return as the web API.
 
@@ -27,15 +28,21 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
 
 | Folder | Contents |
 | --- | --- |
-| `core/` | `rfbench_core` (the model, the plugin registry, the services) and its public headers, `plugin.h` among them; the engine executable `rfb` in `core/rfb/`; the transport library in `core/transport/`; the frozen API server in `core/server/` |
+| `sdk/` | what a plugin author compiles against: `rfbench_plugin_api` (`plugin.h`), `rfbench_sdk` (`driver.hpp`), and the transport library `rfbench_transport` in `sdk/transport/` |
+| `core/dsp/` | `rfbench_dsp`: the spectrum from IQ as pure functions (FFT powers, segment plan, trace detector) |
+| `core/host/` | `rfbench_host`: plugin loading and search, `Instrument`, its capability adapters (incl. the `IqSpectrum` derived from IQ), installation, log, version |
+| `core/acquisition/` | `rfbench_acquisition`: `InstrumentControl`, the epoch, the arbiter, safety |
+| `core/analysis/` | `rfbench_analysis`: markers and measurements over results |
+| `core/rfb/` | the engine executable `rfb` |
+| `core/server/` | the frozen API server |
 | `gui/` | the frozen web GUI (TypeScript), bundled into static files that the engine serves |
 | `plugins/` | drivers, one folder per plugin |
 | `schema/` | the OpenRPC schema and the code generator |
-| `tests/` | unit tests; hardware tests in `tests/hardware/` |
+| `tests/` | unit tests, one executable per target; hardware tests in `tests/hardware/` |
 
 ## Plugins
 
-The interface between the engine and a plugin is C: `core/include/rfbench/plugin.h` is all a plugin compiles against,
+The interface between the engine and a plugin is C: `sdk/include/rfbench/plugin.h` is all a plugin compiles against,
 and a plugin can be written in C23 or C++26 and built with GCC 14 or newer. A module exports two functions:
 
 - `rfbench_plugin_entry_v<N>`, whose name carries the plugin ABI version `RFBENCH_PLUGIN_ABI_VERSION`; it returns the
@@ -80,7 +87,7 @@ descriptors and get, set or run by name, and clients build their objects from th
 ## Capabilities in code
 
 Each capability of the [instrument model](../functional/instruments.md) is a C structure of function pointers with a
-versioned ID (`spectrum.v1`) in `core/include/rfbench/plugin.h`, written by hand until the code generator of step 12
+versioned ID (`spectrum.v1`) in `sdk/include/rfbench/plugin.h`, written by hand until the code generator of step 12
 produces it from the schema. A published capability keeps its meaning: a change in meaning makes a new version with a new ID, a driver may
 offer several versions, and the engine adapts an older version to the newer one where it can, so a plugin built against
 `spectrum.v1` keeps working when `spectrum.v2` appears. Within a version, a capability's function table and settings
@@ -93,7 +100,7 @@ the rules for threads, memory and errors.
 
 ## Transport library
 
-`rfbench_transport` (`core/transport/`) is a static library of byte streams that plugins link; the core does not use
+`rfbench_transport` (`sdk/transport/`) is a static library of byte streams that plugins link; the core does not use
 it. A `Stream` has `write`, `read_until` (a delimiter and a timeout) and `discard_input`. Its implementations are
 `SerialPort` (POSIX, raw mode, opened exclusively), `record`, which wraps a stream and appends every write and read to a
 JSON Lines file, and `replay`, which serves such a file to the driver that made it: a write must equal the recorded one,
@@ -158,7 +165,7 @@ engine's own request after those queued before, so that a request of the leaving
 after it. After every driver call it asks the instrument whether the driver reported a mode switch, and then reads the
 identity and hands the capabilities usable now to the server, which ends the subscriptions of a capability that is no
 longer usable. An instrument that has
-`iq.v1` and no `spectrum.v1` gets the engine's `IqSpectrum` (`iq_spectrum.hpp`) from `Instrument`, a `spectrum.v1`
+`iq.v1` and no `spectrum.v1` gets the engine's `IqSpectrum` (`derived_spectrum.hpp`) from `Instrument`, a `spectrum.v1`
 built with the tables of `driver.hpp`, so that `InstrumentControl`, the server and the GUI handle it as any other
 spectrum. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
 than the segment needs, and computes each segment there with pocketfft (header-only, single-threaded, the frames of a
@@ -222,5 +229,5 @@ source of the time recorded.
 
 ## Platform code
 
-Platform-specific code lives in `core/library.cpp` (loading modules) and, as it grows, in files named after the
+Platform-specific code lives in `core/host/library.cpp` (loading modules) and, as it grows, in files named after the
 platform service they wrap; no other file uses `#ifdef _WIN32`.

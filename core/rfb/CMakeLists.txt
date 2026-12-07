@@ -4,7 +4,7 @@ if (RFBENCH_SERVER)
   target_link_libraries(rfb PRIVATE rfbench_server)
   target_compile_definitions(rfb PRIVATE RFBENCH_SERVER)
 else ()
-  target_link_libraries(rfb PRIVATE rfbench_core)
+  target_link_libraries(rfb PRIVATE rfbench_host)
 endif ()
 # the build tree mirrors the installation: the executable is in bindir, next to libdir
 set_target_properties(rfb PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/$<CONFIG>/${CMAKE_INSTALL_BINDIR})

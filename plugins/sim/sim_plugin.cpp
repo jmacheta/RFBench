@@ -115,7 +115,7 @@ constexpr RfbenchIqSettings iq_initial{.struct_size = sizeof(RfbenchIqSettings),
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-// How often the simulated spectrum analyzer's outputs were switched off, by outputs_off or close, in this process; sim.outputs_off_count.
+// How often outputs_off ran in this process; the engine calls it at release, takeover and close. sim.outputs_off_count.
 std::atomic<std::int64_t> outputs_off_count = 0;
 
 // The device settings of both instruments: one of each type, a read-only one, and an output that is only stored, never RF. Two of them
@@ -228,7 +228,7 @@ private:
        RFBENCH_SETTING_OUTPUT},
       {"sim.outputs_off_count",
        "Outputs switched off",
-       "How often the engine or a close switched the simulated outputs off in this process.",
+       "How often the engine switched the simulated outputs off in this process, at a release, a takeover or a close.",
        "",
        RFBENCH_VALUE_INTEGER,
        {.min = nan, .max = nan},
@@ -342,9 +342,6 @@ public:
   SimInstrument &operator=(SimInstrument const &) = delete;
   SimInstrument(SimInstrument &&) = delete;
   SimInstrument &operator=(SimInstrument &&) = delete;
-
-  /** Switches the outputs off, as a close does. */
-  ~SimInstrument() { std::ignore = outputs_off(); }
 
   /**
    * Fills the identity.

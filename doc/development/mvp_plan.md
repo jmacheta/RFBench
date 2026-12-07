@@ -27,21 +27,22 @@ flowchart TB
     TR["rfbench_transport: serial, TCP, SCPI, process, record/replay"]
   end
   subgraph core["core/ (engine)"]
-    HOST["rfbench_host: plugin loading, Instrument, capability adapters"]
+    DSP["rfbench_dsp: windows, FFT, detectors, segment plan (pure)"]
+    HOST["rfbench_host: plugin loading, Instrument, capability adapters, the spectrum derived from IQ"]
     ACQ["rfbench_acquisition: InstrumentControl, ControlArbiter, SafetyPolicy, BufferPool, Result, Subscriber"]
-    DSP["rfbench_dsp: IqSpectrum, windows, FFT, detectors, segment plan"]
     AN["rfbench_analysis: markers, measurements (development frozen)"]
   end
   PL["plugins/: sim, tinysa, librevna, soapysdr"]
   SRV["server/, gui/ (frozen, outside the build)"]
   DRV --> H
-  TR --> DRV
+  DSP --> H
   PL --> DRV
   PL --> TR
   HOST --> H
+  HOST --> DRV
+  HOST --> DSP
   ACQ --> HOST
-  DSP --> ACQ
-  AN -.->|"result types only"| ACQ
+  AN --> HOST
   SRV -.-> ACQ
 ```
 
@@ -49,11 +50,11 @@ flowchart TB
 | --- | --- | --- | --- |
 | `rfbench_plugin_api` | the C contract | — | `plugin_layout`, `plugin_header` (C and C++) |
 | `rfbench_sdk` | C++ helpers for a driver: concepts, `guard`, operation tables, `AbortGate` | `plugin_api` | `ut_sdk` with a minimal driver in the test |
-| `rfbench_transport` | device I/O and recording/replaying of sessions | `sdk` | `ut_transport`, fuzzing of the parsers (§5) |
-| `rfbench_host` | loading modules, validating descriptions, `Instrument` as the host side of the ABI | `plugin_api` | `ut_host` with test modules, including hostile ones |
+| `rfbench_transport` | device I/O and recording/replaying of sessions | — | `ut_transport`, fuzzing of the parsers (§5) |
+| `rfbench_dsp` | the spectrum from IQ as pure functions: the FFT powers, the segment plan, the trace detector | `plugin_api` | `ut_dsp` without plugins, property tests |
+| `rfbench_host` | loading modules, validating descriptions, `Instrument` as the host side of the ABI, the capability adapters incl. the `IqSpectrum` derived from IQ | `plugin_api`, `sdk`, `dsp` | `ut_host` with test modules, including hostile ones |
 | `rfbench_acquisition` | control threads, the epoch, the arbiter, safety, buffers, distributing results | `host` | `ut_acquisition` on a fake driver (`FakeInstrument`), TSan |
-| `rfbench_dsp` | the spectrum from IQ as pure functions, and `IqSpectrum` | `acquisition` (buffer types) | `ut_dsp` without plugins, property tests |
-| `rfbench_analysis` | markers and measurements on results | result types | `ut_analysis` (the existing tests) |
+| `rfbench_analysis` | markers and measurements on results | `host` (the result types) | `ut_analysis` (the existing tests) |
 | plugins | drivers | `sdk`, `transport` | `ut_<driver>` on recordings, `hw_<driver>` on hardware |
 
 Rules:

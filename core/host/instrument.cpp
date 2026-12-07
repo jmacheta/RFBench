@@ -9,8 +9,8 @@
 #include <span>
 #include <utility>
 
+#include "rfbench/derived_spectrum.hpp"
 #include "rfbench/driver.hpp"
-#include "rfbench/iq_spectrum.hpp"
 #include "rfbench/log.hpp"
 #include "rfbench/plugins.hpp"
 
