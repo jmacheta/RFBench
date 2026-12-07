@@ -30,6 +30,9 @@ constexpr std::size_t known_spectrum_size = offsetof(RfbenchSpectrumV1, acquire)
 constexpr std::size_t known_iq_size = offsetof(RfbenchIqV1, stop) + sizeof(RfbenchIqV1::stop);
 constexpr std::size_t known_settings_size = offsetof(RfbenchDeviceSettingsV1, set) + sizeof(RfbenchDeviceSettingsV1::set);
 constexpr std::size_t known_source_size = offsetof(RfbenchSignalSourceV1, configure) + sizeof(RfbenchSignalSourceV1::configure);
+constexpr std::size_t known_waveform_size = offsetof(RfbenchWaveformV1, acquire) + sizeof(RfbenchWaveformV1::acquire);
+constexpr std::size_t known_power_size = offsetof(RfbenchPowerSensorV1, read) + sizeof(RfbenchPowerSensorV1::read);
+constexpr std::size_t device_run_size = offsetof(RfbenchDeviceSettingsV1, run) + sizeof(RfbenchDeviceSettingsV1::run);
 constexpr std::size_t outputs_off_size = offsetof(RfbenchInstrumentOps, outputs_off) + sizeof(RfbenchInstrumentOps::outputs_off);
 
 // The highest enumeration value of each kind that this core knows; a result above it becomes the UNKNOWN member.
@@ -37,11 +40,13 @@ constexpr std::uint32_t highest_detector = RFBENCH_DETECTOR_AUTO_PEAK;
 constexpr std::uint32_t highest_trace_mode = RFBENCH_TRACE_AVERAGE;
 constexpr std::uint32_t highest_trigger = RFBENCH_TRIGGER_IF_POWER;
 constexpr std::uint32_t highest_frequency_reference = RFBENCH_REFERENCE_GNSS;
-constexpr std::uint32_t highest_level_unit = RFBENCH_UNIT_DBUV;
+constexpr std::uint32_t highest_level_unit = RFBENCH_UNIT_W;
 constexpr std::uint32_t highest_calibration = RFBENCH_CALIBRATION_RELATIVE;
 constexpr std::uint32_t highest_sample_format = RFBENCH_SAMPLES_I8;
-constexpr std::uint32_t highest_value_type = RFBENCH_VALUE_TEXT;
+constexpr std::uint32_t highest_value_type = RFBENCH_VALUE_ACTION;
 constexpr std::uint32_t highest_time_source = RFBENCH_TIME_GNSS;
+constexpr std::uint32_t highest_slope = RFBENCH_SLOPE_EITHER;
+constexpr std::uint32_t highest_trigger_mode = RFBENCH_TRIGGER_MODE_SINGLE;
 
 /**
  * Makes an Error of a failed call. A status this core does not know is RFBENCH_ERROR_INTERNAL.
@@ -65,6 +70,25 @@ constexpr std::uint32_t highest_time_source = RFBENCH_TIME_GNSS;
  * @return the error with RFBENCH_ERROR_INTERNAL
  */
 [[nodiscard]] Error internal_error(std::string message) { return {.status = RFBENCH_ERROR_INTERNAL, .field = 0, .message = std::move(message)}; }
+
+/**
+ * Tells the least block size that holds a waveform record: the room of every channel is rounded so that the strides derived from
+ * it still fit every segment, the way Waveform::acquire_into lays the block out.
+ *
+ * @param shape the applied settings naming the record
+ * @param bytes_per_sample the bytes of one sample of the format
+ *
+ * @return the bytes, 0 when the settings name no usable record
+ */
+[[nodiscard]] std::size_t record_bytes(RfbenchWaveformSettings const &shape, std::size_t bytes_per_sample) {
+  if(shape.channel_count == 0 || shape.segments == 0 || shape.record_samples == 0 || bytes_per_sample == 0) {
+    return 0;
+  }
+  // every segment's room is rounded to 8 bytes, like the strides the engine derives; the per-channel room is the segments' sum
+  std::size_t const segment_bytes = (shape.record_samples * bytes_per_sample + 7U) & ~static_cast<std::size_t>(7U);
+  std::size_t const per_channel = shape.segments * segment_bytes;
+  return shape.channel_count == 1 ? per_channel : static_cast<std::size_t>(shape.channel_count) * per_channel;
+}
 
 /**
  * Frees a block of storage the engine allocated itself, with the alignment it was made with.
@@ -216,6 +240,8 @@ void host_log(void *context, RfbenchLogLevel level, char const *message) noexcep
 struct InstrumentHost {
   std::string prefix;                     // the address, which every message starts with
   std::atomic<bool> mode_changed = false; // set by the driver's event from any thread
+  mutable std::mutex events_mutex;        // guards last_event
+  std::optional<Event> last_event;        // the last event the driver reported, taken by take_event
 };
 
 /**
@@ -230,20 +256,32 @@ void instrument_log(void *context, RfbenchLogLevel level, char const *message) n
 }
 
 /**
- * The event function of an instrument's host: a mode switch is noted for take_mode_change, and every event is logged.
+ * The event function of an instrument's host: a mode switch is noted for take_mode_change, every event is kept for take_event
+ * with the capability instance it names, and every event is logged.
  *
  * @param context the InstrumentHost
  * @param kind what happened
+ * @param capability_id the class ID of the instance the event concerns, nullptr for the whole instrument
+ * @param capability_index the instance's number within that class
  * @param message the text
  */
-void instrument_event(void *context, RfbenchEventKind kind, char const *message) noexcept {
+void instrument_event(void *context, RfbenchEventKind kind, char const *capability_id, std::uint32_t capability_index, char const *message) noexcept {
   auto &host = *static_cast<InstrumentHost *>(context);
   if(kind == RFBENCH_EVENT_MODE_CHANGED) {
     host.mode_changed = true;
   }
   try { // a C caller must not see an exception
+    {
+      std::scoped_lock const lock{host.events_mutex};
+      host.last_event = Event{.kind = kind,
+                              .capability = capability_id == nullptr ? std::string{} : std::string{capability_id},
+                              .index = capability_index,
+                              .message = message == nullptr ? std::string{} : std::string{message}};
+    }
     host_log(&host.prefix, kind == RFBENCH_EVENT_MODE_CHANGED ? RFBENCH_LOG_INFO : RFBENCH_LOG_WARNING,
-             ("event " + std::to_string(static_cast<std::uint32_t>(kind)) + ": " + (message == nullptr ? "" : message)).c_str());
+             ("event " + std::to_string(static_cast<std::uint32_t>(kind)) + " " + (capability_id == nullptr ? "" : capability_id) + "#" +
+              std::to_string(capability_index) + ": " + (message == nullptr ? "" : message))
+                 .c_str());
   } catch(...) {
   }
 }
@@ -312,6 +350,23 @@ RfbenchSignalSourceSettings make_source_settings() noexcept {
   RfbenchSignalSourceSettings settings{};
   settings.struct_size = sizeof(RfbenchSignalSourceSettings);
   settings.frequency_hz = settings.level_dbm = nan;
+  return settings;
+}
+
+RfbenchWaveformSettings make_waveform_settings() noexcept {
+  RfbenchWaveformSettings settings{};
+  settings.struct_size = sizeof(RfbenchWaveformSettings);
+  settings.sample_rate_hz = nan;
+  settings.trigger.struct_size = sizeof(RfbenchWaveformTrigger);
+  settings.trigger.level = settings.trigger.holdoff_s = nan;
+  settings.trigger.position = 0.5;
+  return settings;
+}
+
+RfbenchPowerSensorSettings make_power_sensor_settings() noexcept {
+  RfbenchPowerSensorSettings settings{};
+  settings.struct_size = sizeof(RfbenchPowerSensorSettings);
+  settings.frequency_hz = nan;
   return settings;
 }
 
@@ -521,6 +576,195 @@ std::expected<Result, Error> Iq::read(std::chrono::nanoseconds timeout, ResultBl
 
 void Iq::stop() const noexcept { table->stop(self); }
 
+Waveform::Waveform(void *self, RfbenchWaveformV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)}, instance{index} {}
+
+std::uint32_t Waveform::index() const noexcept { return instance; }
+
+std::expected<RfbenchWaveformLimits, Error> Waveform::limits() const {
+  RfbenchWaveformLimits limits{};
+  limits.struct_size = sizeof(limits);
+  limits.sample_rate_hz = limits.record_samples = limits.segments = nan_range;
+  limits.trigger_level = limits.position = limits.holdoff_s = nan_range;
+  auto const result = checked([&](RfbenchError *error) { return table->limits(self, &limits, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  return limits;
+}
+
+std::vector<WaveformChannelInfo> Waveform::copy_channels(RfbenchWaveformChannel const *const *channels, std::uint32_t count) {
+  std::vector<WaveformChannelInfo> copied;
+  for(std::uint32_t index = 0; channels != nullptr && index < count; ++index) {
+    if(channels[index] == nullptr) {
+      continue; // a channel the driver left out keeps no description
+    }
+    RfbenchWaveformChannel const channel = rfbench::driver::import_struct(*channels[index]);
+    copied.push_back({.name = copy(channel.name),
+                      .unit = copy(channel.unit),
+                      .scale = std::isnan(channel.scale) ? 1.0 : channel.scale,
+                      .offset = std::isnan(channel.offset) ? 0.0 : channel.offset});
+  }
+  return copied;
+}
+
+std::expected<WaveformSettings, Error> Waveform::configure(RfbenchWaveformSettings const &requested) const {
+  RfbenchWaveformSettings applied = make_waveform_settings();
+  auto const result = checked([&](RfbenchError *error) { return table->configure(self, &requested, &applied, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  applied.format = sanitize(applied.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "waveform.applied.format");
+  applied.trigger.slope = sanitize(applied.trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, *enums, address, "waveform.applied.slope");
+  applied.trigger.mode =
+      sanitize(applied.trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, *enums, address, "waveform.applied.trigger_mode");
+  WaveformSettings copy{.settings = applied, .channels = copy_channels(applied.channels, applied.channel_count)};
+  copy.settings.channels = nullptr;
+  return copy;
+}
+
+std::expected<WaveformSettings, Error> Waveform::settings() const { return configure(make_waveform_settings()); }
+
+std::expected<void, Error> Waveform::arm() const {
+  return checked([&](RfbenchError *error) { return table->arm(self, error); });
+}
+
+std::expected<PooledRecord, Error> Waveform::acquire_into(std::chrono::nanoseconds timeout, ResultBlock block) const {
+  // the record's shape comes from the settings: channels × segments × record_samples of the format, laid out by the engine
+  auto wanted = settings();
+  if(!wanted.has_value()) {
+    return std::unexpected{wanted.error()};
+  }
+  RfbenchWaveformSettings const &shape = wanted->settings;
+  std::size_t const bytes_per_sample = sample_bytes(shape.format);
+  std::size_t const needed = record_bytes(shape, bytes_per_sample);
+  if(needed == 0) {
+    return std::unexpected{internal_error("the waveform settings name no record to take")};
+  }
+  std::size_t const capacity_bytes = block.capacity();
+  if(capacity_bytes < needed) {
+    return std::unexpected{
+        Error{.status = RFBENCH_ERROR_BUFFER_TOO_SMALL, .field = 0, .message = "the record needs " + std::to_string(needed) + " bytes"}};
+  }
+  std::size_t const stride = shape.channel_count == 1 ? 0 : (capacity_bytes / shape.channel_count) & ~static_cast<std::size_t>(7U);
+  std::size_t const per_channel = stride == 0 ? capacity_bytes : stride;
+  PooledRecord pooled{.block = std::move(block),
+                      .record = {},
+                      .applied = WaveformSettings{.settings = shape, .channels = std::move(wanted->channels)},
+                      .segment_times = {}};
+  RfbenchWaveformBlock &raw = pooled.record;
+  raw.struct_size = sizeof(raw);
+  raw.data.data = pooled.block.data();
+  raw.data.capacity_bytes = capacity_bytes;
+  raw.data.channels = shape.channel_count;
+  raw.data.format = shape.format;
+  raw.data.channel_stride_bytes = stride;
+  raw.data.scale = 1.0;
+  raw.data.offset = 0.0;
+  std::size_t const segment_stride = shape.segments == 1 ? 0 : (per_channel / shape.segments) & ~static_cast<std::size_t>(7U);
+  raw.segment_stride_bytes = segment_stride; // rounded to 8 bytes so that every segment's first sample is aligned
+  raw.x_origin_s = raw.x_increment_s = nan;
+  RfbenchError error{};
+  RfbenchStatus const status = table->acquire(self, timeout.count(), &raw, &pooled.applied.settings, &error);
+  if(status != RFBENCH_OK) {
+    return std::unexpected{make_error(status, error)};
+  }
+  bool const shape_kept = raw.data.data == pooled.block.data() && raw.data.capacity_bytes == capacity_bytes && raw.data.format == shape.format &&
+                          raw.data.channel_stride_bytes == stride && raw.segment_stride_bytes == segment_stride;
+  std::size_t const channel_room = raw.segment_stride_bytes == 0 ? per_channel : raw.segment_stride_bytes;
+  if(!shape_kept || raw.data.channels != shape.channel_count || raw.channels == 0 || raw.channels > shape.channel_count || raw.segments == 0 ||
+     raw.segments > shape.segments || raw.samples == 0 || static_cast<std::size_t>(raw.samples) * bytes_per_sample > channel_room) {
+    return std::unexpected{internal_error("the driver filled the record past the shape of its buffer")};
+  }
+  if(raw.segments > 1 && raw.segment_times == nullptr) {
+    return std::unexpected{internal_error("the driver filled segments without their times")};
+  }
+  pooled.applied.settings.format =
+      sanitize(pooled.applied.settings.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "waveform.applied.format");
+  pooled.applied.settings.trigger.slope =
+      sanitize(pooled.applied.settings.trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, *enums, address, "waveform.applied.slope");
+  pooled.applied.settings.trigger.mode = sanitize(pooled.applied.settings.trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, *enums,
+                                                  address, "waveform.applied.trigger_mode");
+  for(std::uint32_t segment = 0; segment < raw.segments; ++segment) { // the driver's times are copied out while they stay valid
+    RfbenchTimestamp const time = raw.segment_times == nullptr ? RfbenchTimestamp{} : raw.segment_times[segment];
+    RfbenchTimestamp sanitized = time;
+    sanitize_timestamp_source(sanitized, *enums, address, "waveform.segment_time.source");
+    pooled.segment_times.push_back(sanitized);
+  }
+  pooled.applied.channels = copy_channels(raw.channel_info, raw.channels);
+  pooled.applied.settings.channels = nullptr; // the driver's array does not outlive the call; the copy in .channels does
+  return pooled;
+}
+
+std::expected<Result, Error> Waveform::acquire(std::chrono::nanoseconds timeout) const {
+  constexpr std::size_t max_record_bytes = static_cast<std::size_t>(1U) << 30U; // what a driver may ask for with BUFFER_TOO_SMALL
+  std::size_t capacity_bytes = 64U * 1024U;
+  for(int attempt = 0;; ++attempt) {
+    auto pooled = acquire_into(timeout, own_block(capacity_bytes));
+    if(!pooled.has_value()) {
+      Error failure = std::move(pooled).error();
+      if(failure.status == RFBENCH_ERROR_BUFFER_TOO_SMALL && attempt == 0) {
+        auto const wanted = settings();
+        if(wanted.has_value()) {
+          std::size_t const needed = record_bytes(wanted->settings, sample_bytes(wanted->settings.format));
+          if(needed > capacity_bytes && needed <= max_record_bytes) {
+            capacity_bytes = needed;
+            continue;
+          }
+        }
+      }
+      return std::unexpected{std::move(failure)};
+    }
+    return make_waveform_result(RFBENCH_WAVEFORM_V1, instance, pooled->record, std::move(pooled->applied.channels), std::move(pooled->segment_times),
+                                std::move(pooled->block));
+  }
+}
+
+PowerSensor::PowerSensor(void *self, RfbenchPowerSensorV1 const *table, std::shared_ptr<EnumLog> enums, std::string address,
+                         std::uint32_t index) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)}, instance{index} {}
+
+std::uint32_t PowerSensor::index() const noexcept { return instance; }
+
+std::expected<RfbenchPowerSensorLimits, Error> PowerSensor::limits() const {
+  RfbenchPowerSensorLimits limits{};
+  limits.struct_size = sizeof(limits);
+  limits.frequency_hz = limits.level_dbm = limits.averaging_count = nan_range;
+  limits.calibration_uncertainty_db = nan;
+  auto const result = checked([&](RfbenchError *error) { return table->limits(self, &limits, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  return limits;
+}
+
+std::expected<RfbenchPowerSensorSettings, Error> PowerSensor::configure(RfbenchPowerSensorSettings const &requested) const {
+  RfbenchPowerSensorSettings applied = make_power_sensor_settings();
+  auto const result = checked([&](RfbenchError *error) { return table->configure(self, &requested, &applied, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  applied.unit = sanitize(applied.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "power.applied.unit");
+  return applied;
+}
+
+std::expected<RfbenchPowerSensorSettings, Error> PowerSensor::settings() const { return configure(make_power_sensor_settings()); }
+
+std::expected<Result, Error> PowerSensor::read(std::chrono::nanoseconds timeout) const {
+  RfbenchPowerReading reading{};
+  reading.struct_size = sizeof(reading);
+  reading.value = reading.accuracy_db = nan;
+  RfbenchPowerSensorSettings applied = make_power_sensor_settings();
+  auto const result = checked([&](RfbenchError *error) { return table->read(self, timeout.count(), &reading, &applied, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  sanitize_timestamp_source(reading.time, *enums, address, "power.reading.time.source");
+  reading.unit = sanitize(reading.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "power.reading.unit");
+  reading.calibration = sanitize(reading.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "power.reading.calibration");
+  return make_power_result(RFBENCH_POWER_SENSOR_V1, instance, reading);
+}
+
 SignalSource::SignalSource(void *self, RfbenchSignalSourceV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
     : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
 
@@ -590,7 +834,8 @@ namespace {
     raw.text = value.text.c_str();
     break;
   case RFBENCH_VALUE_UNKNOWN:
-    break; // the driver refuses the type it does not know
+  case RFBENCH_VALUE_ACTION:
+    break; // the driver refuses the type it does not know, and a request never names an action
   }
   return raw;
 }
@@ -656,6 +901,13 @@ std::expected<Value, Error> DeviceSettings::set(std::string const &name, Value c
   }
   applied.type = sanitize(applied.type, highest_value_type, RFBENCH_VALUE_UNKNOWN, *enums, address, "device_settings.value.type");
   return owned(applied);
+}
+
+std::expected<void, Error> DeviceSettings::run(std::string const &name) const {
+  if(table->struct_size < device_run_size || table->run == nullptr) {
+    return std::unexpected{Error{.status = RFBENCH_ERROR_UNSUPPORTED, .field = 0, .message = "the instrument has no actions"}};
+  }
+  return checked([&](RfbenchError *error) { return table->run(self, name.c_str(), error); });
 }
 
 // The instrument's host and handle; it lives on the heap so that the host's context stays valid when the Instrument moves.
@@ -868,6 +1120,22 @@ std::optional<SignalSource> Instrument::signal_source(std::uint32_t index) const
   }
 }
 
+std::optional<Waveform> Instrument::waveform(std::uint32_t index) const {
+  if(CapabilityEntry const *const entry = impl->instance(RFBENCH_WAVEFORM_V1, index, known_waveform_size); entry == nullptr) {
+    return std::nullopt;
+  } else {
+    return Waveform{entry->self, static_cast<RfbenchWaveformV1 const *>(entry->table), impl->enums, impl->context.prefix, index};
+  }
+}
+
+std::optional<PowerSensor> Instrument::power_sensor(std::uint32_t index) const {
+  if(CapabilityEntry const *const entry = impl->instance(RFBENCH_POWER_SENSOR_V1, index, known_power_size); entry == nullptr) {
+    return std::nullopt;
+  } else {
+    return PowerSensor{entry->self, static_cast<RfbenchPowerSensorV1 const *>(entry->table), impl->enums, impl->context.prefix, index};
+  }
+}
+
 std::expected<void, Error> Instrument::outputs_off() const {
   RfbenchInstrumentOps const &ops = *impl->handle.ops;
   if(ops.struct_size < outputs_off_size || ops.outputs_off == nullptr) {
@@ -882,6 +1150,13 @@ bool Instrument::has_outputs() const noexcept {
 }
 
 bool Instrument::take_mode_change() const noexcept { return impl->context.mode_changed.exchange(false); }
+
+std::optional<Event> Instrument::take_event() const {
+  std::scoped_lock const lock{impl->context.events_mutex};
+  std::optional<Event> event = impl->context.last_event;
+  impl->context.last_event = std::nullopt;
+  return event;
+}
 
 std::string const &Instrument::address() const noexcept { return impl->context.prefix; }
 

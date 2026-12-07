@@ -1,4 +1,12 @@
-rfbench_add_plugin(sim SOURCES sim/sim_plugin.cpp LIBRARIES fmt::fmt)
+rfbench_add_plugin(
+  sim
+  SOURCES
+  sim/sim_plugin.cpp
+  sim/scenario.cpp
+  LIBRARIES
+  fmt::fmt
+  nlohmann_json::nlohmann_json
+)
 # serial ports, sockets and child processes are implemented for POSIX only
 if (UNIX)
   rfbench_add_plugin(tinysa SOURCES tinysa/tinysa_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)

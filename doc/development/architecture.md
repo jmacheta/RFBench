@@ -96,7 +96,15 @@ A plugin contributes any of:
 
 What a plugin adds beyond the schema (device settings, its own measurements) describes itself: a descriptor gives each
 setting's or parameter's name, type, unit, range or allowed values and help text. The API has generic calls that list
-descriptors and get, set or run by name, and clients build their objects from the descriptors at run time.
+descriptors and get, set or run by name, and clients build their objects from the descriptors at run time. Device
+operations with no value (a zero, an autoset, a force trigger) are described among the settings with type
+`RFBENCH_VALUE_ACTION` and run by name; running one is a control request like a set. A driver reports what the device did
+by itself through `RfbenchHost.event`, which names the capability instance the event concerns (or the whole instrument).
+The `sim` plugin is the reference device: beyond its fixed spectrum, IQ and dual-source instruments it opens an
+instrument from a scenario — JSON in the address, in a file, or the built-in `sim:scenario` — that names its capability
+instances, limits, signals, device settings, actions and faults (timeouts, a disconnect after N calls or N blocks, a bad
+reply, an output that applies above the ask); the parser validates every key and value and refuses what it does not know,
+naming the key.
 
 ## Capabilities in code
 
@@ -107,8 +115,11 @@ offer several versions, and the engine adapts an older version to the newer one 
 `spectrum.v1` keeps working when `spectrum.v2` appears. Within a version, a capability's function table and settings
 grow only at their end, like every structure. C++ wrappers serve both sides: a driver author implements a C++
 class and the header-only `driver.hpp` fills the C tables (exceptions become `RFBENCH_ERROR_INTERNAL`), and the engine
-calls the capability through the C++ objects of `instrument.hpp` (`Instrument`, `Spectrum`, `Iq`, `DeviceSettings`), which
-address a capability by its class and instance number (`Instrument::capabilities()` lists the instances). The host maps
+calls the capability through the C++ objects of `instrument.hpp` (`Instrument`, `Spectrum`, `Iq`, `SignalSource`,
+`Waveform`, `PowerSensor`, `DeviceSettings`), which address a capability by its class and instance number
+(`Instrument::capabilities()` lists the instances). `waveform.v1` (an oscilloscope's triggered multi-channel record with
+per-channel scale and offset, a time axis and segments with their timestamps) and `power_sensor.v1` (an absolute reading
+at a frequency) are the ABI of plan §2.1's new classes, implemented in the simulator until hardware arrives. The host maps
 an enumeration value of a result that it does not know to the enumeration's UNKNOWN member and logs it once per
 instrument and field. Settings go
 through one call per capability that takes the requested settings, with a bit for each group to change, and returns
@@ -127,7 +138,9 @@ control thread leases a block, hands it to the driver through the capability's `
 sanitized metadata into an immutable `Result` (`result.hpp`) that owns the block and returns it to the pool when the last owner lets
 go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit) plus the
 capability's metadata and `std::span` views of the channels — a channel is a strided view, and the AUTO_PEAK trace keeps its
-negative peaks in channel 1. Subscribers and waiting acquires get the same `std::shared_ptr<Result const>`, so the address the
+negative peaks in channel 1. A waveform record adds the segment dimension (channel c of segment s starts at the channel's bytes
+plus `segment_stride_bytes` × s, with the per-channel descriptions and the trigger time of every segment as owned copies) and a
+power reading closes as a `Result` with no data block at all. Subscribers and waiting acquires get the same `std::shared_ptr<Result const>`, so the address the
 driver wrote is the address the consumer reads; the engine's trace-mode fold writes its result over the sweep in the same block.
 
 When the pool is exhausted the producer drops the trace — it never blocks and never allocates outside the pool on the hot path —

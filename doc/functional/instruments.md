@@ -22,6 +22,7 @@ concerns.
 | `s_parameters` | complex S-parameters over a frequency sweep | VNAs, FSH and FieldFox with the VNA option, LibreVNA, NanoVNA |
 | `tracking_generator` | a source that follows the sweep | SAs with a TG, RSA500A/600A, SDRs with TX |
 | `signal_source` | a CW or modulated output at a set frequency and level | signal generators, LibreVNA, tinySA |
+| `waveform` | a triggered record of several channels at once, each with its own scale and offset | oscilloscopes, the scope inputs of AWGs |
 | `power_sensor` | an absolute power reading | power meters and sensors |
 | `noise_source` | a switched noise source with its ENR table | noise sources driven by an SA |
 | `raw` | the device's own commands, passed through | devices driven by commands (SCPI, the tinySA and NanoVNA shells); a vendor-library device offers device settings instead |
@@ -84,10 +85,40 @@ which is flagged as an output and puts no power anywhere, and the read-only `sim
 or a close switched the simulated outputs off in the engine's process. `sim:spectrum` also offers `signal_source.v1`, a
 simulated generator from 1 MHz to 6 GHz and −100 to +20 dBm whose output is `sim.output_on`.
 
+A **scenario** describes a whole simulated instrument as JSON: `sim:scenario` is the built-in one, `sim:{...}` carries
+the JSON in the address and `sim:<path>.json` reads it from a file. A scenario names the instrument's identity, its
+capability instances with their limits and signals — spectrum tones and noise, IQ tones and backlog, scope channels with
+their sines, a sensor's reading and cal factor, a source's ranges, device settings and actions — and its faults:
+`timeout_calls` answers TIMEOUT for the first N capability calls, `disconnect_calls` unplugs the device after N calls,
+`disconnect_blocks` does it after N delivered data blocks, `bad_reply_call` answers one call with a corrupt reply,
+`event_call` reports a settings change of a capability instance through the host, `delay_ns` makes a capability slow and
+`gap_every` flags every Nth block, and a source with `applied_level_offset_db` applies a level above what it was asked
+for. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
+key. The built-in `sim:scenario` carries one instance of every class: a spectrum analyzer with a tone at 1 GHz, a
+two-channel scope, a power sensor, a signal source and device settings with the actions `zero`, `autoset` and
+`force_trigger`.
+
 Settings of the `signal_source` capability: `frequency_hz`, `level_dbm` and `output_on`. The engine checks every level and
 every switching on against the instrument's maximum output level ([interfaces](interfaces.md#safety)), and switches the
 outputs off when the instrument's controller changes, its session ends, the instrument closes or the engine stops; a driver
 switches them off when it opens and closes the device too.
+
+Settings of the `waveform` capability (in `waveform.v1`, implemented in the simulator while no oscilloscope driver exists):
+the sample rate of all channels at once, the record length in samples per channel and segment, the segment count
+(FastFrame), the sample format, and the per-channel state — name, unit, `scale` and `offset`, the value of a raw sample
+being `raw * scale + offset` — with its own entry per channel; one array of channel descriptions travels with the settings
+and with every record. The trigger names its source channel, slope (`rising`, `falling`, `either`), level in the source
+channel's unit, holdoff, position (the part of the record before the trigger point, 0 to 1) and mode: `auto` takes a
+forced record when the trigger does not come, `normal` waits, `single` waits and disarms until armed again. `arm` arms,
+and `acquire` waits for the trigger and delivers the record with its time axis (`x_origin_s`, `x_increment_s`) and one
+timestamp per segment. Settings of `power_sensor.v1`: the frequency (for which the sensor applies its cal factor), the
+averaging count and the unit (`dBm` or `W`). A reading is one value with a timestamp, flags, unit and calibration state;
+zeroing and calibrating are actions run through the instrument's device settings.
+
+A setting or operation the model has no field for is a **device setting** in the device's own namespace. Among them the
+device also lists its **actions** (type `action`, `RFBENCH_VALUE_ACTION`): operations with no value that run like
+pressing a button (`run`), a zero, an autoset, a force trigger; setting one is refused. Running one changes what the
+device's readings and settings say from then on and starts a new settings generation.
 
 ## Results
 

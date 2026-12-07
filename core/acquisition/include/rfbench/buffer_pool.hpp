@@ -51,6 +51,14 @@ public:
    */
   [[nodiscard]] std::size_t used_bytes() const noexcept;
 
+  /**
+   * Tells the bytes in blocks that are out and not yet returned: what the pool holds minus its free list, so zero once every
+   * block is back.
+   *
+   * @return the leased bytes
+   */
+  [[nodiscard]] std::size_t leased_bytes() const noexcept;
+
 private:
   struct State; // the pool's data, shared with every block's release
   struct PoolRef;

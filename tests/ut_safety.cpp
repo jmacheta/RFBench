@@ -142,7 +142,7 @@ public:
     if(name == "safety.output") {
       if(mode == Mode::modes && !mode_told && requested.boolean) {
         mode_told = true; // switching the output on is done by entering the generator mode: the device says the mode switched
-        host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, "generator");
+        host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, RFBENCH_SIGNAL_SOURCE_V1, 0, "generator");
       }
       output_on = requested.boolean;
       fake.output_on = output_on;
@@ -160,8 +160,8 @@ public:
       return {};
     }
     if(name == "safety.mode_switch") {
-      host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, "the fake switched modes"); // the driver says: a mode switch happened
-      applied = rfbench::driver::bool_value(false);                                      // the knob springs back
+      host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, nullptr, 0, "the fake switched modes"); // the driver says: a mode switch happened
+      applied = rfbench::driver::bool_value(false);                                                  // the knob springs back
       return {};
     }
     return fail(RFBENCH_ERROR_UNSUPPORTED, "the fake has no setting " + std::string{name});
@@ -217,12 +217,13 @@ public:
         return fail(RFBENCH_ERROR_DEVICE, "the level cannot be read");
       }
     } else if(mode == Mode::modefail) {
-      host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, "generator"); // it switches modes and dies there, having applied nothing
+      host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, RFBENCH_SIGNAL_SOURCE_V1, 0,
+                  "generator"); // it switches modes and dies, applying nothing
       return fail(RFBENCH_ERROR_DEVICE, "the mode switch broke the session");
     } else {
       if(mode == Mode::modes && !mode_told) {
         mode_told = true; // entering the generator mode to apply the change: the device says the mode switched
-        host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, "generator");
+        host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, RFBENCH_SIGNAL_SOURCE_V1, 0, "generator");
       }
       ++fake.source_configures;
       if((requested.fields & RFBENCH_SOURCE_LEVEL) != 0) {

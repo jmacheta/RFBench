@@ -99,6 +99,12 @@ target_link_libraries(rfbench_ut_safety PRIVATE rfbench_acquisition GTest::gtest
 rfbench_link_builtin_plugins(rfbench_ut_safety sim)
 gtest_discover_tests(rfbench_ut_safety)
 
+# the scenario simulator: correct and failing scenarios per capability class through the host, and random settings sequences (plan §5)
+add_executable(rfbench_ut_sim ut_scenarios.cpp ut_sim_properties.cpp)
+target_link_libraries(rfbench_ut_sim PRIVATE rfbench_acquisition GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_sim sim)
+gtest_discover_tests(rfbench_ut_sim PROPERTIES TIMEOUT 120)
+
 # rfbench_analysis: markers and measurements over results
 add_executable(rfbench_ut_analysis ut_markers.cpp ut_measurements.cpp)
 target_link_libraries(rfbench_ut_analysis PRIVATE rfbench_analysis GTest::gtest_main)

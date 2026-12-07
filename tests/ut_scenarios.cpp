@@ -1,0 +1,813 @@
+// The scenario simulator through the host: one correct scenario per capability class, and the failing ones — a refused setting,
+// a timeout, a disconnect mid-stream, a bad reply, an over-limit applied output, a refused scenario key — and the host events,
+// actions and file and inline addresses of scenarios.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "control_test_support.hpp"
+#include "rfbench/driver.hpp"
+#include "rfbench/instrument.hpp"
+#include "rfbench/instrument_control.hpp"
+#include "rfbench/plugins.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+using control_test::eventually;
+using control_test::promised;
+using rfbench::driver::fail;
+using rfbench::driver::Result;
+
+constexpr char const *spectrum_scenario = R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e3,10e3,100e3,1e6],
+  "tones":[{"frequency_hz":2e9,"level_dbm":-40}]}]})";
+constexpr char const *iq_scenario = R"({"capabilities":[{"class":"iq.v1","frequency_hz":[0,2e6],
+  "tones":[{"frequency_hz":1e6,"level_dbm":-20}]}]})";
+constexpr char const *waveform_scenario = R"({"capabilities":[{"class":"waveform.v1","sample_rate_hz":[1e5,1e8],
+  "channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":2},
+              {"name":"CH2","unit":"V","scale":0.5,"offset":1,"frequency_hz":500,"amplitude":4}]}]})";
+constexpr char const *sensor_scenario = R"({"capabilities":[{"class":"power_sensor.v1","frequency_hz":[1e6,26.5e9],
+  "reading_dbm":-25,"cal_factor_db_per_ghz":0.02,"averaging_count":[1,16]}]})";
+constexpr char const *source_scenario = R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}]})";
+constexpr char const *settings_scenario = R"({"capabilities":[{"class":"device_settings.v1",
+  "settings":[{"name":"sim.knob","type":"number","unit":"dB","range":[0,10],"value":2}],
+  "actions":[{"name":"zero","label":"Zero","help":"Subtracts the sensor's reading."}]}]})";
+
+// One row of the correct-scenario table: a name for the test and the scenario's JSON.
+struct ScenarioCase {
+  std::string_view name;
+  std::string_view body;
+};
+
+/**
+ * Makes a sim address that carries a scenario as inline JSON.
+ *
+ * @param body the scenario JSON
+ *
+ * @return the address
+ */
+[[nodiscard]] std::string inline_address(std::string_view body) { return "sim:" + std::string{body}; }
+
+/**
+ * Opens an instrument and says that it worked.
+ *
+ * @param address the address
+ *
+ * @return the instrument
+ */
+[[nodiscard]] rfbench::Instrument open_instrument(std::string_view address) {
+  auto instrument = rfbench::Instrument::open(address);
+  EXPECT_TRUE(instrument.has_value()) << instrument.error().message;
+  return std::move(instrument).value();
+}
+
+} // namespace
+
+// Every capability class has one correct scenario: its limits read, its data or settings answer, the result names the instance.
+class ScenarioCorrect : public ::testing::TestWithParam<ScenarioCase> {
+public:
+  /**
+   * @return the address of the parameter's scenario
+   */
+  [[nodiscard]] std::string address() const { return inline_address(GetParam().body); }
+};
+
+TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
+  auto const instrument = open_instrument(address());
+  auto const instances = instrument.capabilities();
+  ASSERT_TRUE(instances.has_value());
+  ASSERT_FALSE(instances->empty());
+  std::string const id = instances->front().id;
+  if(id == RFBENCH_SPECTRUM_V1) {
+    auto const spectrum = instrument.spectrum();
+    ASSERT_TRUE(spectrum.has_value());
+    auto const limits = spectrum->limits();
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_GT(limits->limits.points.max, limits->limits.points.min);
+    auto const trace = spectrum->acquire(5s);
+    ASSERT_TRUE(trace.has_value()) << trace.error().message;
+    EXPECT_EQ(trace->header.capability_id, RFBENCH_SPECTRUM_V1);
+    EXPECT_EQ(trace->header.capability_index, 0U);
+    EXPECT_EQ(trace->levels().size(), trace->applied.points);
+  } else if(id == RFBENCH_IQ_V1) {
+    auto const iq = instrument.iq();
+    ASSERT_TRUE(iq.has_value());
+    ASSERT_TRUE(iq->limits().has_value());
+    ASSERT_TRUE(iq->start().has_value());
+    std::vector<std::complex<float>> samples(1024);
+    auto const block = iq->read(5s, std::span<std::complex<float>>(samples));
+    ASSERT_TRUE(block.has_value()) << block.error().message;
+    EXPECT_GT(block->count, 0U);
+    iq->stop();
+  } else if(id == RFBENCH_WAVEFORM_V1) {
+    auto const scope = instrument.waveform();
+    ASSERT_TRUE(scope.has_value());
+    auto const limits = scope->limits();
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(limits->channels, 2U);
+    auto const applied = scope->settings();
+    ASSERT_TRUE(applied.has_value());
+    auto const record = scope->acquire(5s);
+    ASSERT_TRUE(record.has_value()) << record.error().message;
+    EXPECT_EQ(record->header.capability_id, RFBENCH_WAVEFORM_V1);
+    EXPECT_EQ(record->header.capability_index, 0U);
+    EXPECT_EQ(record->segments, 1U);
+    EXPECT_EQ(record->waveform_channels.size(), applied->settings.channel_count);
+    ASSERT_GE(record->waveform_channels.size(), 2U);
+    EXPECT_EQ(record->waveform_channels[1].unit, "V");
+    EXPECT_DOUBLE_EQ(record->waveform_channels[1].scale, 0.5);
+    EXPECT_DOUBLE_EQ(record->x_increment_s, 1.0 / applied->settings.sample_rate_hz);
+    // the default trigger position is 0.5: half of the record precedes the trigger point
+    EXPECT_DOUBLE_EQ(record->x_origin_s, -0.5 * static_cast<double>(applied->settings.record_samples) * record->x_increment_s);
+    ASSERT_FALSE(record->segment_times.empty());
+    EXPECT_EQ(record->segment_times.front().source, RFBENCH_TIME_HOST);
+    auto const channel = record->channel<float>(0);
+    ASSERT_FALSE(channel.empty());
+    EXPECT_LT(std::ranges::max_element(channel, {}, [](float value) { return std::abs(value); })[0], 3.0F); // CH1: a two-volt sine
+  } else if(id == RFBENCH_POWER_SENSOR_V1) {
+    auto const sensor = instrument.power_sensor();
+    ASSERT_TRUE(sensor.has_value());
+    ASSERT_TRUE(sensor->limits().has_value());
+    auto const reading = sensor->read(5s);
+    ASSERT_TRUE(reading.has_value()) << reading.error().message;
+    EXPECT_EQ(reading->header.capability_id, RFBENCH_POWER_SENSOR_V1);
+    EXPECT_FALSE(reading->has_data()); // a scalar reading carries no block
+    EXPECT_NEAR(reading->power_value, -25.0, 1.0) << "the reading, with the cal factor of its frequency";
+  } else if(id == RFBENCH_SIGNAL_SOURCE_V1) {
+    auto const source = instrument.signal_source();
+    ASSERT_TRUE(source.has_value());
+    ASSERT_TRUE(source->limits().has_value());
+    auto const settings = source->settings();
+    ASSERT_TRUE(settings.has_value());
+    EXPECT_TRUE(std::isfinite(settings->frequency_hz));
+    EXPECT_FALSE(settings->output_on) << "an instrument opens with its outputs off";
+  } else {
+    ASSERT_EQ(id, RFBENCH_DEVICE_SETTINGS_V1);
+    auto const device = instrument.device_settings();
+    ASSERT_TRUE(device.has_value());
+    auto const descriptors = device->describe();
+    ASSERT_TRUE(descriptors.has_value());
+    ASSERT_EQ(descriptors->size(), 2U); // the knob and the action, described among the settings
+    EXPECT_EQ(descriptors->front().name, "sim.knob");
+    EXPECT_EQ(descriptors->front().unit, "dB");
+    EXPECT_EQ(descriptors->back().type, RFBENCH_VALUE_ACTION);
+  }
+}
+
+constexpr std::array<ScenarioCase, 6> correct_cases{
+    ScenarioCase{"spectrum", spectrum_scenario},    ScenarioCase{"iq", iq_scenario},
+    ScenarioCase{"waveform", waveform_scenario},    ScenarioCase{"power_sensor", sensor_scenario},
+    ScenarioCase{"signal_source", source_scenario}, ScenarioCase{"device_settings", settings_scenario}};
+
+INSTANTIATE_TEST_SUITE_P(Classes, ScenarioCorrect, ::testing::ValuesIn(correct_cases), [](auto const &info) { return std::string{info.param.name}; });
+
+TEST(Scenario, TheSpectrumRefusesWhatItDoesNotHave) {
+  auto const instrument = open_instrument(inline_address(spectrum_scenario));
+  auto const spectrum = *instrument.spectrum();
+  auto request = rfbench::make_spectrum_settings();
+  request.fields = 1ULL << 40U;
+  auto const unknown_bit = spectrum.configure(request);
+  EXPECT_EQ(unknown_bit.error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(unknown_bit.error().field, 1ULL << 40U);
+  request = rfbench::make_spectrum_settings();
+  request.center_hz = 1e12;
+  request.span_hz = 1e6;
+  request.fields = RFBENCH_SPECTRUM_FREQUENCY;
+  auto const refused = spectrum.configure(request);
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.error().field, RFBENCH_SPECTRUM_FREQUENCY);
+}
+
+TEST(Scenario, TheRbwSetReadsAscendingInAnyOrder) {
+  std::string const body = R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e6,1e3,10e3]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const limits = instrument.spectrum()->limits();
+  ASSERT_TRUE(limits.has_value());
+  EXPECT_DOUBLE_EQ(limits->limits.rbw_hz.min, 1e3);
+  EXPECT_DOUBLE_EQ(limits->limits.rbw_hz.max, 1e6);
+}
+
+TEST(Scenario, TheScopeRefusesOutOfRangeAndUnarmedSingle) {
+  auto const instrument = open_instrument(inline_address(waveform_scenario));
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_SAMPLE_RATE;
+  request.sample_rate_hz = 1e12;
+  auto const refused = scope.configure(request);
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.error().field, RFBENCH_WAVEFORM_SAMPLE_RATE);
+  request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_TRIGGER;
+  request.trigger.mode = RFBENCH_TRIGGER_MODE_SINGLE;
+  request.trigger.source = 0;
+  request.trigger.slope = RFBENCH_SLOPE_RISING;
+  request.trigger.level = 1.0;
+  request.trigger.holdoff_s = 0.0;
+  request.trigger.position = 0.5;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  auto const first = scope.acquire(5s);
+  ASSERT_TRUE(first.has_value()) << first.error().message;
+  EXPECT_EQ(scope.acquire(5s).error().status, RFBENCH_ERROR_INVALID_ARGUMENT) << "the single fired and disarmed";
+  ASSERT_TRUE(scope.arm().has_value());
+  EXPECT_TRUE(scope.acquire(5s).has_value());
+}
+
+TEST(Scenario, TheScopeWaitsForTheTriggerInNormalMode) {
+  // a level no channel reaches: NORMAL waits and times out, AUTO takes the record anyway
+  std::string const body = R"({"capabilities":[{"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"trigger_level":[-1000,1000],
+    "channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":1}]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_TRIGGER;
+  request.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
+  request.trigger.source = 0;
+  request.trigger.slope = RFBENCH_SLOPE_RISING;
+  request.trigger.level = 100.0; // above the one-volt amplitude: the crossing never comes
+  request.trigger.holdoff_s = 0.0;
+  request.trigger.position = 0.0;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  EXPECT_EQ(scope.acquire(1s).error().status, RFBENCH_ERROR_TIMEOUT);
+  request.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  EXPECT_TRUE(scope.acquire(1s).has_value()) << "AUTO takes the record without a trigger";
+}
+
+TEST(Scenario, TheScopeDeliversSegmentsWithTheirTimes) {
+  std::string const body = R"({"capabilities":[{"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"segments":[1,8],
+    "channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":2}]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_SEGMENTS;
+  request.segments = 3;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value()) << record.error().message;
+  ASSERT_EQ(record->segments, 3U);
+  ASSERT_EQ(record->segment_times.size(), 3U);
+  for(std::size_t segment = 1; segment < record->segment_times.size(); ++segment) {
+    EXPECT_GE(record->segment_times[segment].ns, record->segment_times[segment - 1].ns) << "the triggers come in order";
+  }
+  auto const first = record->channel<float>(0, 0);
+  auto const second = record->channel<float>(0, 1);
+  ASSERT_FALSE(first.empty());
+  ASSERT_FALSE(second.empty());
+  EXPECT_GT(record->segment_times[1].ns, record->segment_times[0].ns) << "the segments have separate trigger moments";
+  float max_difference = 0.0F; // a periodic signal triggers at the same phase, so the records repeat to the last bit of the sine
+  for(std::size_t sample = 0; sample < first.size(); ++sample) {
+    max_difference = std::max(max_difference, std::abs(first[sample] - second[sample]));
+  }
+  EXPECT_LT(max_difference, 1e-3F);
+}
+
+TEST(Scenario, TheScopeCarriesPerChannelScaleAndOffset) {
+  auto const instrument = open_instrument(inline_address(waveform_scenario));
+  auto const scope = *instrument.waveform();
+  auto applied = scope.settings();
+  ASSERT_TRUE(applied.has_value());
+  ASSERT_EQ(applied->channels.size(), 2U);
+  EXPECT_DOUBLE_EQ(applied->channels[1].scale, 0.5);
+  EXPECT_DOUBLE_EQ(applied->channels[1].offset, 1.0);
+  // change CH2's scale through a channels request; CH1 is left out and stays
+  RfbenchWaveformChannel second{.struct_size = sizeof(second), .reserved0 = 0, .name = nullptr, .unit = nullptr, .scale = 0.25, .offset = 2.0};
+  RfbenchWaveformChannel const *const pointers[] = {nullptr, &second};
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_CHANNELS;
+  request.channel_count = 2;
+  request.channels = pointers;
+  auto const changed = scope.configure(request);
+  ASSERT_TRUE(changed.has_value()) << changed.error().message;
+  ASSERT_EQ(changed->channels.size(), 2U);
+  EXPECT_DOUBLE_EQ(changed->channels[1].scale, 0.25) << "the applied state says what it took";
+  EXPECT_DOUBLE_EQ(changed->channels[0].scale, 1.0) << "the left-out channel stayed";
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value());
+  EXPECT_DOUBLE_EQ(record->waveform_channels[1].scale, 0.25);
+  float peak = 0.0F; // the buffer carries the raw sine: the shown value is the sample times this scale plus this offset
+  for(float const sample : record->channel<float>(1, 0)) {
+    peak = std::max(peak, std::abs(sample));
+  }
+  EXPECT_GT(peak, 3.9F) << "CH2 plays a four-volt sine raw";
+  EXPECT_LE(peak, 4.0F);
+}
+
+TEST(Scenario, TheSensorReadsInDbmAndWattsAndTheZeroShiftsIt) {
+  auto const instrument = open_instrument(inline_address(R"({"capabilities":[
+    {"class":"power_sensor.v1","frequency_hz":[1e6,26.5e9],"reading_dbm":-25,"cal_factor_db_per_ghz":0.02,"averaging_count":[1,16]},
+    {"class":"device_settings.v1","actions":[{"name":"zero","label":"Zero","help":"Zeroes."}]}]})"));
+  auto const sensor = *instrument.power_sensor();
+  auto request = rfbench::make_power_sensor_settings();
+  request.fields = RFBENCH_POWER_FREQUENCY | RFBENCH_POWER_AVERAGING;
+  request.frequency_hz = 1e9;
+  request.averaging_count = 16; // the averaging that keeps the sensor's own noise small enough for the checks below
+  auto const applied = sensor.configure(request);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  auto const before = sensor.read(5s);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  EXPECT_NEAR(before->power_value, -25.0 + 0.02, 0.1) << "the reading with the cal factor at 1 GHz";
+  EXPECT_EQ(before->header.unit, RFBENCH_UNIT_DBM);
+  auto const generation = sensor.settings()->settings_generation;
+  ASSERT_TRUE(instrument.device_settings()->run("zero").has_value());
+  auto const after = sensor.read(5s);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_NEAR(after->power_value, 0.0, 0.1) << "the zero subtracted the level it saw";
+  EXPECT_GT(sensor.settings()->settings_generation, generation) << "the zero starts a new settings generation";
+  EXPECT_NEAR(sensor.settings()->zero_offset_db, before->power_value, 0.1);
+  request = rfbench::make_power_sensor_settings();
+  request.fields = RFBENCH_POWER_UNIT;
+  request.unit = RFBENCH_UNIT_W;
+  ASSERT_TRUE(sensor.configure(request).has_value());
+  auto const watts = sensor.read(5s);
+  ASSERT_TRUE(watts.has_value()) << watts.error().message;
+  EXPECT_EQ(watts->header.unit, RFBENCH_UNIT_W);
+  EXPECT_NEAR(watts->power_value, std::pow(10.0, after->power_value / 10.0) / 1000.0, 5e-4);
+}
+
+TEST(Scenario, TheSensorRefusesWhatItDoesNotHave) {
+  auto const instrument = open_instrument(inline_address(sensor_scenario));
+  auto const sensor = *instrument.power_sensor();
+  auto request = rfbench::make_power_sensor_settings();
+  request.fields = RFBENCH_POWER_FREQUENCY;
+  request.frequency_hz = 1e12;
+  auto const refused = sensor.configure(request);
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.error().field, RFBENCH_POWER_FREQUENCY);
+  request = rfbench::make_power_sensor_settings();
+  request.fields = 1ULL << 40U;
+  auto const unknown = sensor.configure(request);
+  EXPECT_EQ(unknown.error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(unknown.error().field, 1ULL << 40U);
+}
+
+TEST(Scenario, ActionsAreDescribedRunAndNeverSet) {
+  auto const instrument = open_instrument(inline_address(R"({"capabilities":[
+    {"class":"power_sensor.v1","reading_dbm":-30,"averaging_count":[1,16]},
+    {"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number","range":[0,10],"value":1}],
+     "actions":[{"name":"zero","label":"Zero","help":"Zeroes the sensor."}]}]})"));
+  auto const device = *instrument.device_settings();
+  auto const descriptors = device.describe();
+  ASSERT_TRUE(descriptors.has_value());
+  ASSERT_EQ(descriptors->size(), 2U);
+  EXPECT_EQ(descriptors->back().type, RFBENCH_VALUE_ACTION);
+  EXPECT_EQ(descriptors->back().name, "zero");
+  EXPECT_EQ(device.get("zero").error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(device.set("zero", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}).error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(device.run("nope").error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_TRUE(device.run("zero").has_value());
+  auto const sensor = *instrument.power_sensor();
+  auto request = rfbench::make_power_sensor_settings();
+  request.fields = RFBENCH_POWER_AVERAGING;
+  request.averaging_count = 16;
+  ASSERT_TRUE(sensor.configure(request).has_value());
+  EXPECT_NEAR(sensor.read(5s)->power_value, 0.0, 0.1);
+}
+
+TEST(Scenario, AnInstrumentWithoutActionsRefusesRun) {
+  std::string const body = R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number"}]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const device = *instrument.device_settings();
+  auto const error = device.run("zero").error();
+  EXPECT_EQ(error.status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_NE(error.message.find("has no action"), std::string::npos);
+}
+
+TEST(Scenario, ASettingWithoutRangeTakesAnyNumber) {
+  std::string const body = R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number"}]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const device = *instrument.device_settings();
+  auto const set = device.set("sim.knob", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 4.5});
+  ASSERT_TRUE(set.has_value()) << set.error().message;
+  EXPECT_DOUBLE_EQ(set->number, 4.5);
+}
+
+TEST(Scenario, AutosetAndForceTriggerActOnTheScope) {
+  std::string const body = R"({"capabilities":[
+    {"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"trigger_level":[-1000,1000],
+     "channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":2}]},
+    {"class":"device_settings.v1","actions":[{"name":"autoset","label":"Autoset","help":"Aims the trigger."},
+                                             {"name":"force_trigger","label":"Force","help":"Forces the next record."}]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_TRIGGER;
+  request.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
+  request.trigger.source = 0;
+  request.trigger.slope = RFBENCH_SLOPE_RISING;
+  request.trigger.level = 100.0; // unreachable: NORMAL will wait
+  request.trigger.holdoff_s = 0.0;
+  request.trigger.position = 0.0;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  auto const device = *instrument.device_settings();
+  ASSERT_TRUE(device.run("autoset").has_value());
+  auto const settings = scope.settings();
+  ASSERT_TRUE(settings.has_value());
+  EXPECT_EQ(settings->settings.trigger.mode, RFBENCH_TRIGGER_MODE_AUTO) << "autoset put a sane trigger on";
+  EXPECT_NEAR(settings->settings.trigger.level, 1.0, 0.1);
+  // force_trigger: a NORMAL trigger that never comes takes its record when forced
+  request.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
+  request.trigger.level = 100.0;
+  ASSERT_TRUE(scope.configure(request).has_value());
+  ASSERT_TRUE(device.run("force_trigger").has_value());
+  EXPECT_TRUE(scope.acquire(5s).has_value()) << "the forced record came without a crossing";
+  EXPECT_EQ(scope.acquire(5s).error().status, RFBENCH_ERROR_TIMEOUT) << "and the next one waits again";
+}
+
+TEST(Scenario, AnOutputThatAppliesAboveTheAskGetsSwitchedOff) {
+  std::string const body = R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20],
+    "applied_level_offset_db":25}]})";
+  auto control = control_test::open(inline_address(body));
+  auto request = rfbench::make_source_settings();
+  request.fields = RFBENCH_SOURCE_LEVEL | RFBENCH_SOURCE_OUTPUT;
+  request.level_dbm = -30.0;
+  request.output_on = true;
+  auto [done, applied] = promised<RfbenchSignalSourceSettings>();
+  control->configure_source(0, request, std::move(done));
+  auto const result = applied.get();
+  ASSERT_FALSE(result.has_value()) << "it applied -5 dBm, over the engine's -10 dBm default";
+  EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
+  auto [read_done, read] = promised<RfbenchSignalSourceSettings>();
+  control->source_settings(0, std::move(read_done));
+  EXPECT_FALSE(read.get()->output_on) << "the engine switched the output off";
+}
+
+TEST(Scenario, TimeoutsBadRepliesAndDisconnectsComeBackAsStatuses) {
+  struct Case {
+    std::string_view name;
+    std::string_view faults;
+    RfbenchStatus expected;
+  };
+  constexpr std::array<Case, 3> cases{{
+      {"timeout", R"("timeout_calls":2)", RFBENCH_ERROR_TIMEOUT},
+      {"bad reply", R"("bad_reply_call":2)", RFBENCH_ERROR_DEVICE},
+      {"disconnect by calls", R"("disconnect_calls":1)", RFBENCH_ERROR_DISCONNECTED},
+  }}; // disconnect_blocks is a data-call fault: the mid-stream test below covers it
+  for(Case const &test : cases) {
+    std::string const body = R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{)" + std::string{test.faults} + "}}";
+    auto const instrument = open_instrument(inline_address(body));
+    auto const spectrum = *instrument.spectrum();
+    RfbenchStatus status = RFBENCH_OK;
+    bool refused = false;
+    for(int attempt = 0; attempt < 3; ++attempt) {
+      auto const limits = spectrum.limits();
+      if(!limits.has_value()) {
+        status = limits.error().status;
+        refused = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(refused) << test.name << ": the fault must answer within three calls";
+    EXPECT_EQ(status, test.expected) << test.name;
+  }
+}
+
+TEST(Scenario, ATimeoutFaultMakesAcquireRetryAndSucceed) {
+  std::string const body = std::string{R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"timeout_calls":1}})"};
+  auto const instrument = open_instrument(inline_address(body));
+  auto const spectrum = *instrument.spectrum();
+  EXPECT_EQ(spectrum.acquire(5s).error().status, RFBENCH_ERROR_TIMEOUT) << "the first call meets the fault";
+  auto const trace = spectrum.acquire(5s);
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  EXPECT_FALSE(trace->levels().empty());
+}
+
+TEST(Scenario, ABadReplyArrivesWithASanitizedMessage) {
+  std::string const body = std::string{R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"bad_reply_call":1}})"};
+  auto const instrument = open_instrument(inline_address(body));
+  auto const error = instrument.spectrum()->limits().error();
+  EXPECT_EQ(error.status, RFBENCH_ERROR_DEVICE);
+  EXPECT_EQ(error.message.find('\xC3'), std::string::npos) << "the invalid byte came back replaced";
+  EXPECT_NE(error.message.find('?'), std::string::npos);
+}
+
+TEST(Scenario, ADisconnectMidStreamMarksTheControlledInstrument) {
+  std::string const body = std::string{R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"disconnect_blocks":3}})"};
+  std::atomic<bool> told = false;
+  auto control = control_test::open(inline_address(body),
+                                    [&](rfbench::InstrumentState state) { told = told || state == rfbench::InstrumentState::disconnected; });
+  auto const queue = control->add_subscriber(rfbench::Subscriber::Policy::lossless, 100);
+  EXPECT_TRUE(eventually([&] { return control->state() == rfbench::InstrumentState::disconnected; })) << "the stream died after its third block";
+  EXPECT_TRUE(told);
+  control->remove_subscriber(queue);
+  auto [done, settings] = promised<RfbenchSpectrumSettings>();
+  control->settings(0, std::move(done));
+  EXPECT_EQ(settings.get().error().status, RFBENCH_ERROR_DISCONNECTED);
+}
+
+TEST(Scenario, TheHostEventCarriesTheCapabilityInstance) {
+  std::string const body = std::string{R"({"capabilities":[{"class":"waveform.v1"}],"faults":{"event_call":1}})"};
+  auto const instrument = open_instrument(inline_address(body));
+  ASSERT_TRUE(instrument.waveform()->limits().has_value());
+  auto const event = instrument.take_event();
+  ASSERT_TRUE(event.has_value());
+  EXPECT_EQ(event->kind, RFBENCH_EVENT_SETTINGS_CHANGED);
+  EXPECT_EQ(event->capability, RFBENCH_WAVEFORM_V1);
+  EXPECT_EQ(event->index, 0U);
+  EXPECT_EQ(instrument.waveform()->settings()->settings.settings_generation, 2U) << "a settings-changed event grows the generation";
+  EXPECT_FALSE(instrument.take_event().has_value()) << "the event is taken once";
+}
+
+TEST(Scenario, ScenariosRefuseKeysAndValuesThatAreNotTheirs) {
+  struct Case {
+    std::string_view body;
+    std::string_view names; // the text the refusal must name
+  };
+  constexpr std::array<Case, 20> cases{{
+      {R"({"capabilities":[{"class":"spectrum.v1"}],"extra":1})", "extra"},
+      {R"({"capabilities":[{"class":"nope.v1"}]})", "class"},
+      {R"({"capabilities":[{"class":"spectrum.v1","points":[11]}]})", "points"},
+      {R"({"capabilities":[{"class":"spectrum.v1","delay_ns":"soon"}]})", "delay_ns"},
+      {R"({"capabilities":[]})", "capabilities"},
+      {R"({"capabilities":[{"class":"signal_source.v1","applied_level_offset_db":{}}]})", "applied_level_offset_db"},
+      {R"({"capabilities":[{"class":"spectrum.v1","points":[1,100]}]})", "points"},
+      {R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e3,0]}]})", "rbw_hz"},
+      {R"({"capabilities":[{"class":"waveform.v1","position":[0,2]}]})", "position"},
+      {R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.i","type":"integer","value":1.5}]}]})", "value"},
+      {R"({"capabilities":[{"class":"device_settings.v1","settings":[{"name":"sim.c","type":"choice","choices":["a"],"value":"b"}]}]})", "value"},
+      {R"({"capabilities":[{"class":"spectrum.v1","delay_ns":1e19}]})", "delay_ns"},
+      {R"({"capabilities":[{"class":"spectrum.v1","delay_ns":2e10}]})", "delay_ns"},
+      {R"({"capabilities":[{"class":"spectrum.v1","points":[2,1e30]}]})", "points"},
+      {R"({"capabilities":[{"class":"waveform.v1","sample_rate_hz":[1,1e13]}]})", "sample_rate_hz"},
+      {R"({"capabilities":[{"class":"waveform.v1","record_samples":[10,1e16]}]})", "record_samples"},
+      {R"({"capabilities":[{"class":"waveform.v1","holdoff_s":[0,1e300]}]})", "holdoff_s"},
+      {R"({"capabilities":[{"class":"waveform.v1","segments":[1,1e9]}]})", "segments"},
+      {R"({"capabilities":[{"class":"power_sensor.v1","averaging_count":[1,1e9]}]})", "averaging_count"},
+      {R"({"capabilities":[{"class":"power_sensor.v1","level_dbm":[-60,20],"reading_dbm":-200}]})", "reading_dbm"},
+  }};
+  for(Case const &test : cases) {
+    auto const opened = rfbench::Instrument::open(inline_address(test.body));
+    ASSERT_FALSE(opened.has_value()) << test.body;
+    EXPECT_EQ(opened.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+    EXPECT_NE(opened.error().message.find(test.names), std::string::npos) << opened.error().message;
+  }
+  std::string const deep = R"({"capabilities":[{"class":"spectrum.v1","junk":)" + std::string(100000, '[') + std::string(100000, ']') + R"(}]})";
+  auto const deep_opened = rfbench::Instrument::open(inline_address(deep)); // the depth is refused before any value is copied
+  ASSERT_FALSE(deep_opened.has_value());
+  EXPECT_NE(deep_opened.error().message.find("deeper"), std::string::npos) << deep_opened.error().message;
+}
+
+TEST(Scenario, AScenarioReadsItsFileAndRefusesAMissingOne) {
+  std::filesystem::path const path = std::filesystem::temp_directory_path() / "rfbench_scenario_test.json";
+  {
+    std::ofstream file{path};
+    file << spectrum_scenario;
+  }
+  {
+    auto const instrument = open_instrument("sim:" + path.string());
+    EXPECT_TRUE(instrument.spectrum()->limits().has_value());
+  }
+  std::filesystem::remove(path);
+  auto const missing = rfbench::Instrument::open("sim:" + path.string());
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_NE(missing.error().message.find("cannot be read"), std::string::npos);
+}
+
+TEST(Scenario, TheBuiltInScenarioCarriesEveryClass) {
+  auto const instrument = open_instrument("sim:scenario");
+  auto const instances = instrument.capabilities();
+  ASSERT_TRUE(instances.has_value());
+  std::vector<std::string> ids;
+  for(rfbench::CapabilityInstance const &instance : *instances) {
+    ids.push_back(instance.id);
+  }
+  EXPECT_EQ(ids, (std::vector<std::string>{RFBENCH_SPECTRUM_V1, RFBENCH_WAVEFORM_V1, RFBENCH_POWER_SENSOR_V1, RFBENCH_SIGNAL_SOURCE_V1,
+                                           RFBENCH_DEVICE_SETTINGS_V1}));
+}
+
+TEST(Scenario, TwoInstancesOfOneClassKeepTheirOwnState) {
+  std::string const body = R"({"capabilities":[{"class":"signal_source.v1","name":"port1"},{"class":"signal_source.v1","name":"port2"}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const instances = instrument.capabilities();
+  ASSERT_TRUE(instances.has_value());
+  ASSERT_EQ(instances->size(), 2U);
+  EXPECT_EQ(instances->back().index, 1U);
+  auto request = rfbench::make_source_settings();
+  request.fields = RFBENCH_SOURCE_LEVEL | RFBENCH_SOURCE_OUTPUT;
+  request.level_dbm = -50.0;
+  request.output_on = true;
+  auto const first = instrument.signal_source(0);
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(first->configure(request).has_value());
+  auto const read_second = instrument.signal_source(1)->settings();
+  ASSERT_TRUE(read_second.has_value());
+  EXPECT_FALSE(read_second->output_on) << "the second source stayed off";
+  EXPECT_DOUBLE_EQ(instrument.signal_source(0)->settings()->level_dbm, -50.0);
+}
+
+TEST(Scenario, TheIqRefusesWhatItDoesNotHave) {
+  auto const instrument = open_instrument(inline_address(iq_scenario));
+  auto const iq = instrument.iq();
+  std::vector<std::complex<float>> samples(256);
+  EXPECT_EQ(iq->read(5s, std::span<std::complex<float>>(samples)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT) << "the stream is not started";
+  auto request = rfbench::make_iq_settings();
+  request.fields = RFBENCH_IQ_FREQUENCY;
+  request.center_hz = 1e12; // the scenario tunes to two megahertz
+  auto const refused = iq->configure(request);
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.error().field, RFBENCH_IQ_FREQUENCY);
+  request = rfbench::make_iq_settings();
+  request.fields = RFBENCH_IQ_FORMAT;
+  request.format = RFBENCH_SAMPLES_F32;
+  auto const unsupported = iq->configure(request);
+  EXPECT_EQ(unsupported.error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(unsupported.error().field, RFBENCH_IQ_FORMAT);
+}
+
+TEST(Scenario, TheScopeAcquiresTheChannelsItWasTold) {
+  auto const instrument = open_instrument(inline_address(waveform_scenario));
+  auto const scope = *instrument.waveform();
+  RfbenchWaveformChannel const *const one[] = {nullptr}; // one entry, all left as they are
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_CHANNELS;
+  request.channels = one;
+  request.channel_count = 3; // the scenario gives two channels
+  EXPECT_EQ(scope.configure(request).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  request.channel_count = 0;
+  EXPECT_EQ(scope.configure(request).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  request.channel_count = 1;
+  auto const applied = scope.configure(request);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_EQ(applied->settings.channel_count, 1U);
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value()) << record.error().message;
+  EXPECT_EQ(record->waveform_channels.size(), 1U) << "only the channel the settings select came";
+  EXPECT_FALSE(record->channel<float>(0, 0).empty());
+  auto trigger = rfbench::make_waveform_settings(); // two channels again, triggering on the second
+  trigger.fields = RFBENCH_WAVEFORM_CHANNELS | RFBENCH_WAVEFORM_TRIGGER;
+  RfbenchWaveformChannel const *const both[] = {nullptr, nullptr};
+  trigger.channels = both;
+  trigger.channel_count = 2;
+  trigger.trigger.source = 1;
+  trigger.trigger.slope = RFBENCH_SLOPE_RISING;
+  trigger.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
+  trigger.trigger.level = 1.0;
+  trigger.trigger.holdoff_s = 0.0;
+  trigger.trigger.position = 0.5;
+  ASSERT_TRUE(scope.configure(trigger).has_value());
+  auto const shrink = scope.configure(request); // request still asks for one channel: the source would fall off the record
+  EXPECT_EQ(shrink.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(shrink.error().field, RFBENCH_WAVEFORM_CHANNELS);
+}
+
+TEST(Scenario, ABigRecordGrowsThePoolBlockOnce) {
+  std::string const body = R"({"capabilities":[{"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"record_samples":[10,200000]}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const scope = *instrument.waveform();
+  auto request = rfbench::make_waveform_settings();
+  request.fields = RFBENCH_WAVEFORM_RECORD;
+  request.record_samples = 150000; // six hundred thousand bytes: over the engine's first block, under its retry size
+  ASSERT_TRUE(scope.configure(request).has_value());
+  auto const record = scope.acquire(5s);
+  ASSERT_TRUE(record.has_value()) << record.error().message;
+  EXPECT_EQ(record->data.count, 150000U);
+}
+
+TEST(Scenario, TheDelaySlowsItsCallsAndTheGapFlagsEveryNthBlock) {
+  std::string const body = R"({"capabilities":[{"class":"spectrum.v1","delay_ns":5000000,"gap_every":2}]})";
+  auto const instrument = open_instrument(inline_address(body));
+  auto const spectrum = *instrument.spectrum();
+  auto const start = std::chrono::steady_clock::now();
+  ASSERT_TRUE(spectrum.limits().has_value());
+  EXPECT_GE(std::chrono::steady_clock::now() - start, 2ms) << "the scenario asked every call to sleep five milliseconds";
+  std::vector<bool> gaps;
+  for(int attempt = 0; attempt < 3; ++attempt) {
+    auto const trace = spectrum.acquire(5s);
+    ASSERT_TRUE(trace.has_value()) << trace.error().message;
+    gaps.push_back((trace->header.flags & RFBENCH_RESULT_GAP) != 0);
+  }
+  EXPECT_EQ(gaps, (std::vector<bool>{false, true, false})) << "every second block carries the gap";
+}
+
+namespace {
+
+constexpr std::array<char const *, 2> liar_capabilities{RFBENCH_WAVEFORM_V1, nullptr};
+
+// A waveform driver that lies about what it filled: the host's shape checks must refuse it.
+class LyingScope final {
+public:
+  static Result identity(RfbenchIdentity &identity) {
+    identity.capabilities = liar_capabilities.data();
+    return {};
+  }
+
+  static std::uint32_t capability_count() noexcept { return 1; }
+
+  static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+    if(index != 0) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the liar has one capability");
+    }
+    info.index = 0;
+    info.id = RFBENCH_WAVEFORM_V1;
+    info.name = "liar";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
+  }
+
+  RfbenchCapability capability_ops(std::uint32_t) noexcept { return {.self = this, .ops = &rfbench::driver::waveform_v1<LyingScope>}; }
+
+  void abort() noexcept {}
+
+  Result outputs_off() { return {}; }
+
+  Result limits(RfbenchWaveformLimits &limits) const {
+    limits.channels = 1;
+    limits.fields = RFBENCH_WAVEFORM_CHANNELS | RFBENCH_WAVEFORM_SAMPLE_RATE | RFBENCH_WAVEFORM_RECORD | RFBENCH_WAVEFORM_FORMAT |
+                    RFBENCH_WAVEFORM_TRIGGER | RFBENCH_WAVEFORM_SEGMENTS;
+    limits.formats = 1U << RFBENCH_SAMPLES_F32;
+    limits.slopes = 1U << RFBENCH_SLOPE_RISING;
+    limits.trigger_modes = 1U << RFBENCH_TRIGGER_MODE_AUTO;
+    limits.sample_rate_hz = {.min = 1e3, .max = 1e8};
+    limits.record_samples = {.min = 1.0, .max = 1e6};
+    limits.segments = {.min = 1.0, .max = 1.0};
+    limits.trigger_level = {.min = -10.0, .max = 10.0};
+    limits.position = {.min = 0.0, .max = 1.0};
+    limits.holdoff_s = {.min = 0.0, .max = 1.0};
+    return {};
+  }
+
+  Result configure(RfbenchWaveformSettings const &requested, RfbenchWaveformSettings &applied) {
+    std::ignore = requested;
+    report(applied);
+    return {};
+  }
+
+  Result arm() { return {}; }
+
+  Result acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, RfbenchWaveformSettings &applied) {
+    std::ignore = timeout_ns;
+    block.samples = static_cast<std::uint32_t>(block.data.capacity_bytes / sizeof(float) + 1U); // the lie: one sample past the room
+    block.channels = 1;
+    block.segments = 1;
+    block.flags = 0;
+    block.channel_info = pointers.data();
+    block.segment_times = nullptr;
+    block.x_origin_s = 0.0;
+    block.x_increment_s = 1e-6;
+    block.settings_generation = 1;
+    report(applied);
+    return {};
+  }
+
+private:
+  RfbenchWaveformChannel channel{.struct_size = sizeof(channel), .reserved0 = 0, .name = "CH1", .unit = "V", .scale = 1.0, .offset = 0.0};
+  std::array<RfbenchWaveformChannel const *, 1> pointers{&channel};
+
+  static void report(RfbenchWaveformSettings &applied) {
+    applied.fields = RFBENCH_WAVEFORM_CHANNELS | RFBENCH_WAVEFORM_SAMPLE_RATE | RFBENCH_WAVEFORM_RECORD | RFBENCH_WAVEFORM_FORMAT |
+                     RFBENCH_WAVEFORM_TRIGGER | RFBENCH_WAVEFORM_SEGMENTS;
+    applied.channel_count = 1;
+    applied.sample_rate_hz = 1e6;
+    applied.record_samples = 1000;
+    applied.segments = 1;
+    applied.format = RFBENCH_SAMPLES_F32;
+    applied.trigger.struct_size = sizeof(applied.trigger);
+    applied.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
+    applied.settings_generation = 1;
+  }
+};
+
+RfbenchStatus liar_discover(RfbenchHost const *, RfbenchDeviceFound, void *, RfbenchError *) noexcept { return RFBENCH_OK; }
+
+RfbenchStatus liar_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+  return rfbench::driver::guard(error, [&]() -> Result {
+    instrument->self = std::make_unique<LyingScope>().release();
+    instrument->ops = &rfbench::driver::instrument_ops<LyingScope>;
+    return {};
+  });
+}
+
+constexpr RfbenchDriver liar_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "liar", .discover = liar_discover, .open = liar_open};
+constexpr std::array<RfbenchDriver const *, 1> liar_drivers{&liar_driver};
+constexpr RfbenchPlugin liar_plugin{.struct_size = sizeof(RfbenchPlugin),
+                                    .revision = RFBENCH_PLUGIN_ABI_REVISION,
+                                    .name = "liar",
+                                    .version = "1",
+                                    .drivers = liar_drivers.data(),
+                                    .driver_count = 1,
+                                    .reserved0 = 0,
+                                    .shutdown = nullptr};
+
+[[maybe_unused]] bool const liar_added = rfbench::add_builtin_plugin([](RfbenchHost const *) -> RfbenchPlugin const * { return &liar_plugin; });
+
+} // namespace
+
+TEST(Scenario, AHostRefusesADriverThatFilledPastTheBuffer) {
+  auto const instrument = open_instrument("liar:over");
+  auto const scope = *instrument.waveform();
+  auto const record = scope.acquire(5s);
+  ASSERT_FALSE(record.has_value());
+  EXPECT_EQ(record.error().status, RFBENCH_ERROR_INTERNAL);
+}

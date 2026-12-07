@@ -174,6 +174,7 @@ inline std::string setting_text(RfbenchValue const &value) {
   case RFBENCH_VALUE_CHOICE:
   case RFBENCH_VALUE_TEXT:
   case RFBENCH_VALUE_UNKNOWN:
+  case RFBENCH_VALUE_ACTION:
     break;
   }
   return value.text == nullptr ? std::string{} : std::string{value.text};
@@ -203,6 +204,7 @@ inline RfbenchValue setting_value(rfbench::driver::ValueText &texts, RfbenchValu
     value.text = texts.store(text);
     break;
   case RFBENCH_VALUE_UNKNOWN:
+  case RFBENCH_VALUE_ACTION:
     break;
   }
   return value;

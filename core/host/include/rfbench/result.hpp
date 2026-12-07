@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "rfbench/plugin.h"
 
@@ -159,6 +160,15 @@ private:
   void *context = nullptr; // the pool's state or whatever else release needs to free the block
 };
 
+// One input channel of a waveform result: the driver's description of it as an owned copy. The value of a raw sample s is
+// s * scale + offset, in unit.
+struct WaveformChannelInfo {
+  std::string name;
+  std::string unit;
+  double scale = 1.0;
+  double offset = 0.0;
+};
+
 // The metadata every result carries.
 struct ResultHeader {
   std::string capability_id;                    // the class ID of the capability that produced the result, "spectrum.v1", "iq.v1"
@@ -207,6 +217,16 @@ public:
   // The metadata of iq.v1; zero for another kind.
   std::uint64_t first_sample = 0;
   double full_scale = std::numeric_limits<double>::quiet_NaN(); // the raw sample magnitude of 0 dBFS
+  // The metadata of waveform.v1; zero for another kind. Channel c of segment s of the data starts at the channel's first
+  // byte plus s * segment_stride_bytes; segment_times and waveform_channels carry one entry per channel and segment.
+  double x_origin_s = 0.0;    // seconds from a segment's first sample to its trigger, negative for a pre-trigger
+  double x_increment_s = 0.0; // seconds between two samples of one channel
+  std::uint32_t segments = 0;
+  std::uint64_t segment_stride_bytes = 0;
+  std::vector<WaveformChannelInfo> waveform_channels;
+  std::vector<RfbenchTimestamp> segment_times;
+  // The reading of power_sensor.v1, in the header's unit; NaN for another kind. The result has no data block.
+  double power_value = std::numeric_limits<double>::quiet_NaN();
 
   Data data;
 
@@ -218,13 +238,23 @@ public:
   [[nodiscard]] bool has_data() const noexcept;
 
   /**
-   * The raw bytes of one channel.
+   * The raw bytes of one channel of the first segment.
    *
    * @param channel the channel's number
    *
    * @return the bytes, empty for an absent channel or a result without data
    */
   [[nodiscard]] std::span<std::byte const> bytes(std::size_t channel = 0) const noexcept;
+
+  /**
+   * The raw bytes of one channel of one segment of a waveform result.
+   *
+   * @param channel the channel's number
+   * @param segment the segment's number, below segments
+   *
+   * @return the bytes, empty for an absent channel or segment or a result without data
+   */
+  [[nodiscard]] std::span<std::byte const> bytes(std::size_t channel, std::size_t segment) const noexcept;
 
   /**
    * One channel as samples of a type the format names.
@@ -235,6 +265,16 @@ public:
    * format and the other way round, even when both take the same bytes)
    */
   template <class T> [[nodiscard]] std::span<T const> channel(std::size_t index = 0) const noexcept;
+
+  /**
+   * One channel of one segment of a waveform result, as samples of a type the format names.
+   *
+   * @param index the channel's number
+   * @param segment the segment's number, below segments
+   *
+   * @return the samples, empty for an absent channel or segment or a type whose format is not the data's
+   */
+  template <class T> [[nodiscard]] std::span<T const> channel(std::size_t index, std::size_t segment) const noexcept;
 
   /**
    * The levels of a trace: the first channel as floats.
@@ -279,6 +319,34 @@ public:
  */
 [[nodiscard]] Result make_iq_result(std::string capability_id, std::uint32_t capability_index, RfbenchIqBlock const &filled, ResultBlock block);
 
+/**
+ * Closes a waveform record the driver wrote into the block into an immutable result; the result owns the block and returns it to its
+ * pool. The channels and times are the engine's owned copies of the driver's per-channel and per-segment descriptions, taken before
+ * the driver's next call.
+ *
+ * @param capability_id the class ID of the capability that produced the record
+ * @param capability_index the instance's number within the class
+ * @param filled what the driver filled, with its data pointing into block
+ * @param channels the per-channel descriptions, in channel order
+ * @param segment_times the trigger time of every segment
+ * @param block the memory the record was written into
+ *
+ * @return the result
+ */
+[[nodiscard]] Result make_waveform_result(std::string capability_id, std::uint32_t capability_index, RfbenchWaveformBlock const &filled,
+                                          std::vector<WaveformChannelInfo> channels, std::vector<RfbenchTimestamp> segment_times, ResultBlock block);
+
+/**
+ * Closes a power reading into an immutable result; the result carries no data block.
+ *
+ * @param capability_id the class ID of the capability that produced the reading
+ * @param capability_index the instance's number within the class
+ * @param reading what the driver filled
+ *
+ * @return the result
+ */
+[[nodiscard]] Result make_power_result(std::string capability_id, std::uint32_t capability_index, RfbenchPowerReading const &reading);
+
 inline ResultBlock::ResultBlock(std::byte *block_memory, std::size_t capacity_bytes, Release block_release, void *block_context) noexcept
     : memory{block_memory}, size{capacity_bytes}, release{block_release}, context{block_context} {}
 
@@ -315,20 +383,25 @@ inline ResultBlock::~ResultBlock() {
 
 inline bool Result::has_data() const noexcept { return static_cast<bool>(data.block); }
 
-template <class T> inline std::span<T const> Result::channel(std::size_t index) const noexcept {
+template <class T> inline std::span<T const> Result::channel(std::size_t index) const noexcept { return channel<T>(index, 0); }
+
+template <class T> inline std::span<T const> Result::channel(std::size_t index, std::size_t segment) const noexcept {
   if(sample_format_of<T>() != data.format) {
     return {};
   }
-  auto const raw = bytes(index);
+  auto const raw = bytes(index, segment);
   return {reinterpret_cast<T const *>(raw.data()), raw.size() / sizeof(T)};
 }
 
-inline std::span<std::byte const> Result::bytes(std::size_t channel) const noexcept {
-  if(!static_cast<bool>(data.block) || channel >= data.channels) {
+inline std::span<std::byte const> Result::bytes(std::size_t channel) const noexcept { return bytes(channel, 0); }
+
+inline std::span<std::byte const> Result::bytes(std::size_t channel, std::size_t segment) const noexcept {
+  if(!static_cast<bool>(data.block) || channel >= data.channels || (segment > 0 && segment >= segments)) {
     return {};
   }
   std::size_t const length = static_cast<std::size_t>(data.count) * sample_bytes(data.format);
-  std::size_t const start_offset = channel == 0 ? 0 : static_cast<std::size_t>(data.channel_stride_bytes) * channel;
+  std::size_t const start_offset =
+      (channel == 0 ? 0 : static_cast<std::size_t>(data.channel_stride_bytes) * channel) + segment_stride_bytes * segment;
   std::size_t const capacity = data.block.capacity();
   if(start_offset > capacity || length > capacity - start_offset) { // the views never reach past the block the result owns
     return {};

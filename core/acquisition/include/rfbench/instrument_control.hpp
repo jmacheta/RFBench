@@ -350,6 +350,13 @@ public:
   [[nodiscard]] bool has_outputs() const noexcept;
 
   /**
+   * Tells the bytes of the instrument's BufferPool that are out in blocks and not yet returned: zero when every block is back.
+   *
+   * @return the leased bytes
+   */
+  [[nodiscard]] std::size_t pool_leased_bytes() const noexcept;
+
+  /**
    * Asks for the next trace taken in the current settings generation: the next one of the running sweep, or a sweep of its own.
    *
    * @param client who asks

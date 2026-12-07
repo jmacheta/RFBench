@@ -1,6 +1,6 @@
-// The simulated instrument: it becomes the spectrum analyzer, IQ source and VNA that tests, demos and agents use without hardware.
-// Today it is a spectrum analyzer (sim:spectrum), an IQ source (sim:iq), both with a thermal noise floor and a CW tone at 1 GHz, and
-// the two-source sim:dual, which is not discovered and only serves the tests of capability instances.
+// The simulated instruments: the spectrum analyzer (sim:spectrum), the IQ source (sim:iq) and the two-source sim:dual that tests
+// and demos use without hardware, and the instruments a scenario drives (sim:scenario, sim:{...}, sim:<file>.json) with every
+// capability class and injectable faults, in scenario.cpp.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -23,11 +23,13 @@
 
 #include "rfbench/driver.hpp"
 #include "rfbench/plugin.h"
+#include "scenario.hpp"
 
 namespace {
 
 using rfbench::driver::fail;
 using rfbench::driver::Result;
+using rfbench::sim::outputs_off_count;
 using namespace std::chrono_literals;
 
 constexpr std::string_view address = "sim:spectrum";
@@ -116,8 +118,8 @@ constexpr RfbenchIqSettings iq_initial{.struct_size = sizeof(RfbenchIqSettings),
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-// How often outputs_off ran in this process; the engine calls it at release, takeover and close. sim.outputs_off_count.
-std::atomic<std::int64_t> outputs_off_count = 0;
+// outputs_off_count lives in rfbench::sim (scenario.hpp): the engine calls outputs_off at release, takeover and close, and
+// sim.outputs_off_count reads the counter every sim instrument shares.
 
 // The device settings of both instruments: one of each type, a read-only one, and an output that is only stored, never RF. Two of them
 // change what the instrument produces.
@@ -340,7 +342,8 @@ Result SimSettings::set(std::string_view name, RfbenchValue const &requested, Rf
     break;
   }
   case RFBENCH_VALUE_UNKNOWN:
-    break;
+  case RFBENCH_VALUE_ACTION:
+    break; // the old sim has no actions and no unknown types
   }
   was_changed = text_changed || !rfbench::driver::value_equals(next, values[index]);
   values[index] = next;
@@ -1298,7 +1301,7 @@ RfbenchStatus discover(RfbenchHost const *, RfbenchDeviceFound found, void *cont
   });
 }
 
-RfbenchStatus open(RfbenchHost const *, char const *name, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+RfbenchStatus open(RfbenchHost const *host, char const *name, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
   return rfbench::driver::guard(error, [&]() -> Result {
     if(std::string_view const text{name}; text.starts_with(iq_address)) {
       double backlog_s = 0.0;
@@ -1323,13 +1326,21 @@ RfbenchStatus open(RfbenchHost const *, char const *name, RfbenchInstrument *ins
       instrument->ops = &rfbench::driver::instrument_ops<SimDual>;
       return {};
     }
-    if(name != address) {
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
-                  "the simulated driver has " + std::string{address} + ", " + std::string{iq_address} + " and " + std::string{dual_address});
+    if(name == address) {
+      instrument->self = std::make_unique<SimInstrument>().release();
+      instrument->ops = &rfbench::driver::instrument_ops<SimInstrument>;
+      return {};
     }
-    instrument->self = std::make_unique<SimInstrument>().release();
-    instrument->ops = &rfbench::driver::instrument_ops<SimInstrument>;
-    return {};
+    if(std::string_view const rest = std::string_view{name}.substr(4); rfbench::sim::is_scenario(rest)) {
+      auto opened = rfbench::sim::open(*host, rest);
+      if(!opened.has_value()) {
+        return std::unexpected{opened.error()};
+      }
+      *instrument = opened.value();
+      return {};
+    }
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the simulated driver has " + std::string{address} + ", " + std::string{iq_address} + ", " +
+                                                    std::string{dual_address} + ", sim:scenario, sim:{...} and sim:<file>.json");
   });
 }
 

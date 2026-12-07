@@ -493,6 +493,100 @@ inline constexpr RfbenchSignalSourceV1 signal_source_v1{
     },
 };
 
+// A class that offers waveform.v1.
+template <class T>
+concept WaveformCapability = requires(T &waveform, RfbenchWaveformLimits &limits, RfbenchWaveformSettings const &requested,
+                                      RfbenchWaveformSettings &applied, RfbenchWaveformBlock &block, std::int64_t timeout_ns) {
+  { waveform.limits(limits) } -> std::same_as<Result>;
+  { waveform.configure(requested, applied) } -> std::same_as<Result>;
+  { waveform.arm() } -> std::same_as<Result>;
+  { waveform.acquire(timeout_ns, block, applied) } -> std::same_as<Result>;
+};
+
+// The waveform.v1 table of a class, in the same way as spectrum_v1.
+template <WaveformCapability T>
+inline constexpr RfbenchWaveformV1 waveform_v1{
+    .struct_size = sizeof(RfbenchWaveformV1),
+    .reserved0 = 0,
+    .limits = [](void *self, RfbenchWaveformLimits *limits, RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchWaveformLimits local = import_struct(*limits);
+        Result result = static_cast<T *>(self)->limits(local);
+        export_struct(local, *limits);
+        return result;
+      });
+    },
+    .configure = [](void *self, RfbenchWaveformSettings const *requested, RfbenchWaveformSettings *applied,
+                    RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchWaveformSettings const request = import_struct(*requested);
+        RfbenchWaveformSettings local = import_struct(*applied);
+        Result result = static_cast<T *>(self)->configure(request, local);
+        export_struct(local, *applied);
+        return result;
+      });
+    },
+    .arm = [](void *self, RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result { return static_cast<T *>(self)->arm(); });
+    },
+    .acquire = [](void *self, std::int64_t timeout_ns, RfbenchWaveformBlock *block, RfbenchWaveformSettings *applied,
+                  RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchWaveformBlock local_block = import_struct(*block);
+        RfbenchWaveformSettings local_applied = import_struct(*applied);
+        Result result = static_cast<T *>(self)->acquire(timeout_ns, local_block, local_applied);
+        export_struct(local_block, *block);
+        export_struct(local_applied, *applied);
+        return result;
+      });
+    },
+};
+
+// A class that offers power_sensor.v1.
+template <class T>
+concept PowerSensorCapability = requires(T &sensor, RfbenchPowerSensorLimits &limits, RfbenchPowerSensorSettings const &requested,
+                                         RfbenchPowerSensorSettings &applied, RfbenchPowerReading &reading, std::int64_t timeout_ns) {
+  { sensor.limits(limits) } -> std::same_as<Result>;
+  { sensor.configure(requested, applied) } -> std::same_as<Result>;
+  { sensor.read(timeout_ns, reading, applied) } -> std::same_as<Result>;
+};
+
+// The power_sensor.v1 table of a class, in the same way as spectrum_v1.
+template <PowerSensorCapability T>
+inline constexpr RfbenchPowerSensorV1 power_sensor_v1{
+    .struct_size = sizeof(RfbenchPowerSensorV1),
+    .reserved0 = 0,
+    .limits = [](void *self, RfbenchPowerSensorLimits *limits, RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchPowerSensorLimits local = import_struct(*limits);
+        Result result = static_cast<T *>(self)->limits(local);
+        export_struct(local, *limits);
+        return result;
+      });
+    },
+    .configure = [](void *self, RfbenchPowerSensorSettings const *requested, RfbenchPowerSensorSettings *applied,
+                    RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchPowerSensorSettings const request = import_struct(*requested);
+        RfbenchPowerSensorSettings local = import_struct(*applied);
+        Result result = static_cast<T *>(self)->configure(request, local);
+        export_struct(local, *applied);
+        return result;
+      });
+    },
+    .read = [](void *self, std::int64_t timeout_ns, RfbenchPowerReading *reading, RfbenchPowerSensorSettings *applied,
+               RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchPowerReading local_reading = import_struct(*reading);
+        RfbenchPowerSensorSettings local_applied = import_struct(*applied);
+        Result result = static_cast<T *>(self)->read(timeout_ns, local_reading, local_applied);
+        export_struct(local_reading, *reading);
+        export_struct(local_applied, *applied);
+        return result;
+      });
+    },
+};
+
 // The texts a driver returns in the values of one call, kept until the next call on the instrument; the tables below clear the member
 // named value_text of a settings class before every get and set.
 class ValueText {
@@ -533,6 +627,12 @@ concept DeviceSettingsCapability = requires(T &settings, std::uint32_t index, Rf
   { settings.describe(index, descriptor) } -> std::same_as<std::uint32_t>;
   { settings.get(name, value) } -> std::same_as<Result>;
   { settings.set(name, requested, value) } -> std::same_as<Result>;
+};
+
+// A device_settings class that also has actions; the table below leaves run nullptr for one that does not.
+template <class T>
+concept HasActions = requires(T &settings, std::string_view name) {
+  { settings.run(name) } -> std::same_as<Result>;
 };
 
 // The device_settings.v1 table of a class, in the same way as spectrum_v1.
@@ -584,6 +684,15 @@ inline constexpr RfbenchDeviceSettingsV1 device_settings_v1{
         return result;
       });
     },
+    .run = []() -> decltype(RfbenchDeviceSettingsV1::run) {
+      if constexpr(HasActions<T>) {
+        return [](void *self, char const *name, RfbenchError *error) noexcept -> RfbenchStatus {
+          return guard(error, [&] { return static_cast<T *>(self)->run(name); });
+        };
+      } else {
+        return nullptr;
+      }
+    }(),
 };
 
 /**
@@ -675,7 +784,8 @@ inline constexpr RfbenchDeviceSettingsV1 device_settings_v1{
     return a == b;
   }
   case RFBENCH_VALUE_UNKNOWN:
-    return true;
+  case RFBENCH_VALUE_ACTION:
+    return true; // neither carries a value to compare
   }
   return true;
 }

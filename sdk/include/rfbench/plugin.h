@@ -25,6 +25,8 @@
  *
  * Settings: every capability's configure, and device_settings.v1 set, apply what is requested and fill applied with the settings
  * as the device has them now, also when they fail; a configure request with no fields only reads the settings back.
+ * Actions: an operation that takes and returns no value (a zero, an autoset, a force trigger) is described among the device settings
+ * with type RFBENCH_VALUE_ACTION and run through device_settings.v1 run; it changes what the device's readings and settings say.
  * Settings generations: an instrument's generation is 1 at open and grows with every configure or set that changes anything,
  * every RFBENCH_EVENT_SETTINGS_CHANGED and every mode switch; only equality is compared. A result reports the generation it was
  * taken in, the settings structures that have a settings_generation field report the current one, and the engine drops results
@@ -135,7 +137,11 @@ typedef struct RfbenchHost {
   uint32_t revision; /* RFBENCH_PLUGIN_ABI_REVISION of the engine: a plugin whose entry point or open gets a host of another one refuses it */
   void *context;     /* passed back to every function below */
   void (*log)(void *context, RfbenchLogLevel level, char const *message);
-  void (*event)(void *context, RfbenchEventKind kind, char const *message); /* nullptr in the plugin's and discover's host */
+  /**
+   * Reports that something happened on the device by itself. capability_id and capability_index name the capability instance the event
+   * concerns, or are nullptr and 0 when it concerns the whole instrument. nullptr in the plugin's and discover's host.
+   */
+  void (*event)(void *context, RfbenchEventKind kind, char const *capability_id, uint32_t capability_index, char const *message);
 } RfbenchHost;
 
 /* ---- Drivers and instruments ---- */
@@ -258,6 +264,7 @@ enum RfbenchLevelUnit : uint32_t {
   RFBENCH_UNIT_DBMV = 2,
   RFBENCH_UNIT_DBUV = 3,
   RFBENCH_UNIT_UNKNOWN = 4, /* the driver returned a unit it does not know */
+  RFBENCH_UNIT_W = 5,       /* linear watts, of a power reading */
 };
 typedef enum RfbenchLevelUnit RfbenchLevelUnit;
 
@@ -597,6 +604,187 @@ typedef struct RfbenchSignalSourceV1 {
   RfbenchStatus (*configure)(void *self, RfbenchSignalSourceSettings const *requested, RfbenchSignalSourceSettings *applied, RfbenchError *error);
 } RfbenchSignalSourceV1;
 
+/* ---- waveform.v1: triggered records of many channels at once (an oscilloscope) ---- */
+
+#define RFBENCH_WAVEFORM_V1 "waveform.v1"
+
+enum RfbenchWaveformSlope : uint32_t {
+  RFBENCH_SLOPE_RISING = 0,
+  RFBENCH_SLOPE_FALLING = 1,
+  RFBENCH_SLOPE_EITHER = 2,
+  RFBENCH_SLOPE_UNKNOWN = 3, /* the driver returned a slope it does not know */
+};
+typedef enum RfbenchWaveformSlope RfbenchWaveformSlope;
+
+enum RfbenchTriggerMode : uint32_t {
+  RFBENCH_TRIGGER_MODE_AUTO = 0,    /* take the record at holdoff also when the trigger never comes */
+  RFBENCH_TRIGGER_MODE_NORMAL = 1,  /* acquire waits for the trigger */
+  RFBENCH_TRIGGER_MODE_SINGLE = 2,  /* like normal, and one acquire disarms until arm again */
+  RFBENCH_TRIGGER_MODE_UNKNOWN = 3, /* the driver returned a mode it does not know */
+};
+typedef enum RfbenchTriggerMode RfbenchTriggerMode;
+
+/* One input channel of a waveform instance and how its samples become values: value = raw * scale + offset, in unit.
+ * scale and offset are 1 and 0 for a float format that already carries the unit; they are the probe attenuation and the
+ * position of a scope's input stage. */
+typedef struct RfbenchWaveformChannel {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  char const *name; /* the channel's name for people, "CH1"; a driver's string is valid until the next call on this instrument */
+  char const *unit; /* SI symbol of the values, "V"; empty when none */
+  double scale;
+  double offset;
+} RfbenchWaveformChannel;
+
+/* The trigger of a waveform instance: the record is taken around the moment the source channel crosses level with the
+ * slope; position is the part of the record before that moment. */
+typedef struct RfbenchWaveformTrigger {
+  uint32_t struct_size;
+  uint32_t source; /* the channel that triggers, below channel_count */
+  RfbenchWaveformSlope slope;
+  RfbenchTriggerMode mode;
+  double level;     /* in the unit of the source channel; NaN when the trigger is only armed by an action */
+  double holdoff_s; /* the shortest time between two triggers; NaN when none */
+  double position;  /* 0 to 1: the part of the record before the trigger point */
+} RfbenchWaveformTrigger;
+
+enum RfbenchWaveformField : uint64_t {
+  RFBENCH_WAVEFORM_CHANNELS = 1ULL << 0U,    /* channel_count and channels */
+  RFBENCH_WAVEFORM_SAMPLE_RATE = 1ULL << 1U, /* sample_rate_hz, of every channel at once */
+  RFBENCH_WAVEFORM_RECORD = 1ULL << 2U,      /* record_samples */
+  RFBENCH_WAVEFORM_FORMAT = 1ULL << 3U,      /* format */
+  RFBENCH_WAVEFORM_TRIGGER = 1ULL << 4U,     /* trigger */
+  RFBENCH_WAVEFORM_SEGMENTS = 1ULL << 5U,    /* segments per acquire (FastFrame) */
+};
+typedef enum RfbenchWaveformField RfbenchWaveformField;
+
+typedef struct RfbenchWaveformSettings {
+  uint32_t struct_size;
+  uint32_t channel_count; /* the channels to acquire, 1 to the instance's channels */
+  uint64_t fields;        /* RfbenchWaveformField bits */
+  RfbenchSampleFormat format;
+  uint32_t segments;       /* segments one acquire delivers, at least 1 */
+  uint64_t record_samples; /* samples per channel and segment */
+  double sample_rate_hz;
+  /* With CHANNELS in a request: channel_count entries, the ones to change; an entry left nullptr stays as it is.
+   * In applied: the driver's array of channel_count entries, valid until the next call on this instrument. */
+  RfbenchWaveformChannel const *const *channels;
+  RfbenchWaveformTrigger trigger;
+  uint64_t settings_generation; /* in applied settings only: the current settings generation */
+} RfbenchWaveformSettings;
+
+typedef struct RfbenchWaveformLimits {
+  uint32_t struct_size;
+  uint32_t channels;      /* the input channels the instance has, at least 1 */
+  uint64_t fields;        /* the RfbenchWaveformField bits the device can set */
+  uint32_t formats;       /* bit 1 << RfbenchSampleFormat for each format it delivers */
+  uint32_t slopes;        /* bit 1 << RfbenchWaveformSlope for each slope it has */
+  uint32_t trigger_modes; /* bit 1 << RfbenchTriggerMode for each mode it has */
+  uint32_t reserved0;
+  RfbenchRange sample_rate_hz;
+  RfbenchRange record_samples;
+  RfbenchRange segments;
+  RfbenchRange trigger_level; /* in the unit set on the source channel */
+  RfbenchRange position;
+  RfbenchRange holdoff_s;
+} RfbenchWaveformLimits;
+
+typedef struct RfbenchWaveformBlock {
+  uint32_t struct_size;
+  uint32_t samples;  /* samples written per channel of a segment */
+  uint32_t channels; /* channels the driver filled */
+  uint32_t segments; /* segments the driver filled, at most the applied settings' segments */
+  uint32_t flags;    /* RfbenchResultFlags */
+  uint32_t reserved0;
+  /* The engine's buffer, laid out for the record of the applied settings: channel c of segment s starts at
+   * data + c * channel_stride_bytes + s * segment_stride_bytes. The engine sets data, capacity_bytes, channels, format,
+   * channel_stride_bytes and segment_stride_bytes from those settings and the driver leaves them; the driver writes its
+   * samples and sets the block's channels and segments to what it filled. */
+  RfbenchBuffer data;
+  uint64_t segment_stride_bytes;                     /* the distance between the same channel of two segments; 0 when segments is 1 */
+  RfbenchWaveformChannel const *const *channel_info; /* channels entries as the driver has them, valid until the next call */
+  RfbenchTimestamp const *segment_times; /* segments entries: the time of each segment's trigger point, the driver's, until its next call */
+  double x_origin_s;                     /* seconds from the first sample of a segment to its trigger: −position × record / sample rate */
+  double x_increment_s;                  /* seconds between two samples of one channel: 1 / sample_rate */
+  uint64_t settings_generation;          /* the settings generation every sample of the record was taken in */
+} RfbenchWaveformBlock;
+
+typedef struct RfbenchWaveformV1 {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  /** Fills the limits for the current settings, in any mode. */
+  RfbenchStatus (*limits)(void *self, RfbenchWaveformLimits *limits, RfbenchError *error);
+  /** Applies the requested groups (see Settings above); a request that includes TRIGGER restarts the arming. */
+  RfbenchStatus (*configure)(void *self, RfbenchWaveformSettings const *requested, RfbenchWaveformSettings *applied, RfbenchError *error);
+  /** Arms the trigger: the next acquire waits for it per the trigger settings; arming again re-arms a SINGLE that fired. */
+  RfbenchStatus (*arm)(void *self, RfbenchError *error);
+  /**
+   * Delivers one record of the applied settings: the segments, each taken around its trigger (AUTO takes a forced segment at
+   * holdoff when the trigger does not come), and the settings it was taken with. It returns RFBENCH_ERROR_TIMEOUT when no
+   * complete record is there within timeout_ns and the next call continues it, RFBENCH_ERROR_BUFFER_TOO_SMALL when the buffer
+   * holds less than the record — applied says with what settings, and a next call with a buffer for their channels × segments ×
+   * record_samples × the format's bytes delivers that record — and RFBENCH_ERROR_INVALID_ARGUMENT when a SINGLE is not armed.
+   */
+  RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchWaveformBlock *block, RfbenchWaveformSettings *applied, RfbenchError *error);
+} RfbenchWaveformV1;
+
+/* ---- power_sensor.v1: an absolute power reading at a frequency ---- */
+
+#define RFBENCH_POWER_SENSOR_V1 "power_sensor.v1"
+
+enum RfbenchPowerSensorField : uint64_t {
+  RFBENCH_POWER_FREQUENCY = 1ULL << 0U, /* frequency_hz: the sensor applies its cal factor for it */
+  RFBENCH_POWER_AVERAGING = 1ULL << 1U, /* averaging_count */
+  RFBENCH_POWER_UNIT = 1ULL << 2U,      /* unit: dBm or W */
+};
+typedef enum RfbenchPowerSensorField RfbenchPowerSensorField;
+
+typedef struct RfbenchPowerSensorSettings {
+  uint32_t struct_size;
+  RfbenchLevelUnit unit; /* RFBENCH_UNIT_DBM or RFBENCH_UNIT_W */
+  uint64_t fields;       /* RfbenchPowerSensorField bits */
+  double frequency_hz;
+  uint32_t averaging_count; /* readings folded into one, at least 1 */
+  uint32_t reserved0;
+  double zero_offset_db;        /* what the zero action stored; 0 when the sensor is not zeroed */
+  uint64_t settings_generation; /* in applied settings only: the current settings generation */
+} RfbenchPowerSensorSettings;
+
+typedef struct RfbenchPowerSensorLimits {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  uint64_t fields; /* the RfbenchPowerSensorField bits the device can set */
+  RfbenchRange frequency_hz;
+  RfbenchRange level_dbm; /* the measurable range */
+  RfbenchRange averaging_count;
+  double calibration_uncertainty_db; /* the cal factor's uncertainty at the set frequency, NaN when unknown */
+} RfbenchPowerSensorLimits;
+
+typedef struct RfbenchPowerReading {
+  uint32_t struct_size;
+  uint32_t flags; /* RfbenchResultFlags */
+  double value;   /* per unit: dBm or watts */
+  RfbenchLevelUnit unit;
+  RfbenchCalibration calibration;
+  RfbenchTimestamp time; /* when the reading was taken */
+  double accuracy_db;    /* NaN when unknown */
+  uint64_t settings_generation;
+} RfbenchPowerReading;
+
+typedef struct RfbenchPowerSensorV1 {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  /** Fills the limits. */
+  RfbenchStatus (*limits)(void *self, RfbenchPowerSensorLimits *limits, RfbenchError *error);
+  /** Applies the requested groups (see Settings above). */
+  RfbenchStatus (*configure)(void *self, RfbenchPowerSensorSettings const *requested, RfbenchPowerSensorSettings *applied, RfbenchError *error);
+  /**
+   * One reading of the averaged power; it returns RFBENCH_ERROR_TIMEOUT when the sensor delivers none within timeout_ns.
+   * Zeroing and calibrating are actions, run through the instrument's device_settings.v1.
+   */
+  RfbenchStatus (*read)(void *self, int64_t timeout_ns, RfbenchPowerReading *reading, RfbenchPowerSensorSettings *applied, RfbenchError *error);
+} RfbenchPowerSensorV1;
+
 /* ---- device_settings.v1: settings outside the capabilities, described by the device ---- */
 
 #define RFBENCH_DEVICE_SETTINGS_V1 "device_settings.v1"
@@ -608,6 +796,7 @@ enum RfbenchValueType : uint32_t {
   RFBENCH_VALUE_CHOICE = 3, /* one of the descriptor's choices */
   RFBENCH_VALUE_TEXT = 4,
   RFBENCH_VALUE_UNKNOWN = 5, /* the driver returned a type it does not know */
+  RFBENCH_VALUE_ACTION = 6,  /* an operation with no value: run it with run, never set it */
 };
 typedef enum RfbenchValueType RfbenchValueType;
 
@@ -654,8 +843,15 @@ typedef struct RfbenchDeviceSettingsV1 {
   /** Reads a setting; an unknown name is RFBENCH_ERROR_UNSUPPORTED. */
   RfbenchStatus (*get)(void *self, char const *name, RfbenchValue *value, RfbenchError *error);
   /** Sets a setting and fills applied with the value the device took; a value whose type is not the setting's, an unknown type included,
-   * is RFBENCH_ERROR_INVALID_ARGUMENT — the general UNKNOWN_ENUM rule's UNSUPPORTED does not reach here. */
+   * is RFBENCH_ERROR_INVALID_ARGUMENT — the general UNKNOWN_ENUM rule's UNSUPPORTED does not reach here. Setting one described as
+   * RFBENCH_VALUE_ACTION is RFBENCH_ERROR_UNSUPPORTED. */
   RfbenchStatus (*set)(void *self, char const *name, RfbenchValue const *value, RfbenchValue *applied, RfbenchError *error);
+  /**
+   * Runs the named action ("zero", "autoset", "force_trigger"), as pressing the device's button does, and changes what its readings
+   * and settings say from now on; a change starts a new settings generation. An unknown name is RFBENCH_ERROR_UNSUPPORTED. Actions
+   * are described among the settings with type RFBENCH_VALUE_ACTION. It may be nullptr for an instrument that has no actions.
+   */
+  RfbenchStatus (*run)(void *self, char const *name, RfbenchError *error);
 } RfbenchDeviceSettingsV1;
 
 /* ---- The plugin ---- */

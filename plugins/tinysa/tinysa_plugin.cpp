@@ -814,7 +814,8 @@ Result TinySa::enter(Mode next) {
   }
   mode = next;
   if(host != nullptr && host->event != nullptr) {
-    host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, next == Mode::spectrum ? "spectrum analyzer" : "generator");
+    host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, next == Mode::spectrum ? RFBENCH_SPECTRUM_V1 : RFBENCH_SIGNAL_SOURCE_V1, 0,
+                next == Mode::spectrum ? "spectrum analyzer" : "generator");
   }
   return {};
 }

@@ -130,4 +130,13 @@ std::size_t BufferPool::used_bytes() const noexcept {
   return state->used;
 }
 
+std::size_t BufferPool::leased_bytes() const noexcept {
+  std::scoped_lock const lock{state->mutex};
+  std::size_t free_bytes = 0;
+  for(FreeNode const *node = state->free_head; node != nullptr; node = node->next) {
+    free_bytes += node->bytes; // the free list holds a handful of blocks; a scan is cheaper than a counter to keep in step
+  }
+  return state->used - free_bytes;
+}
+
 } // namespace rfbench

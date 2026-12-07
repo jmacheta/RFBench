@@ -73,6 +73,28 @@ struct PooledTrace {
   RfbenchSpectrumSettings applied; // the settings the trace was taken with
 };
 
+// Applied waveform settings as a copy: the fields of settings and the per-channel descriptions; settings.channels is nullptr.
+struct WaveformSettings {
+  RfbenchWaveformSettings settings;
+  std::vector<WaveformChannelInfo> channels;
+};
+
+// A waveform record the driver wrote into the block the caller passed, before it closes into a Result. The data of record point into block.
+struct PooledRecord {
+  ResultBlock block;                           // the memory the driver wrote
+  RfbenchWaveformBlock record{};               // what the driver filled, sanitized
+  WaveformSettings applied;                    // the settings the record was taken with, with the per-channel descriptions
+  std::vector<RfbenchTimestamp> segment_times; // the driver's times, copied and sanitized
+};
+
+// Something the device reported happened by itself, as the host of an instrument keeps the last one.
+struct Event {
+  RfbenchEventKind kind;
+  std::string capability;  // the class ID of the instance the event concerns, empty for the whole instrument
+  std::uint32_t index = 0; // the instance's number within that class
+  std::string message;
+};
+
 // Why an acquire into a block failed; points_needed is the points the trace has for BUFFER_TOO_SMALL, 0 for every other failure.
 struct AcquireFailure {
   Error error;
@@ -139,6 +161,21 @@ struct IqBlock {
  * @return the settings
  */
 [[nodiscard]] RfbenchSignalSourceSettings make_source_settings() noexcept;
+
+/**
+ * Makes waveform settings that request nothing: struct_size is set, the doubles are NaN, the trigger requests no level and no
+ * holdoff, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchWaveformSettings make_waveform_settings() noexcept;
+
+/**
+ * Makes power sensor settings that request nothing: struct_size is set, the doubles are NaN, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchPowerSensorSettings make_power_sensor_settings() noexcept;
 
 // Records which unknown enumeration values of an instrument were already logged; one per instrument, shared with its capability handles.
 struct EnumLog {
@@ -324,6 +361,139 @@ private:
   std::string address;            // the instrument's address, the prefix of the log line
 };
 
+// The waveform.v1 capability of an open instrument, valid like Spectrum.
+class Waveform {
+public:
+  /**
+   * Reads the limits for the current settings.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchWaveformLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups and copies out the per-channel descriptions the driver answered with.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<WaveformSettings, Error> configure(RfbenchWaveformSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<WaveformSettings, Error> settings() const;
+
+  /**
+   * Arms the trigger: the next acquire waits for it per the trigger settings.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] std::expected<void, Error> arm() const;
+
+  /**
+   * Takes one record into a block the caller owns. The driver writes into the block as into its own memory.
+   *
+   * @param timeout how long to wait for the record
+   * @param block the memory to write into; the result keeps its ownership
+   *
+   * @return the record, its block and what it was taken with, or why the driver failed
+   */
+  [[nodiscard]] std::expected<PooledRecord, Error> acquire_into(std::chrono::nanoseconds timeout, ResultBlock block) const;
+
+  /**
+   * Takes one record into a block of its own, sized from the settings the driver answers a too-small first try with.
+   *
+   * @param timeout how long to wait for the record
+   *
+   * @return the result, which shares its block with the memory it was read into, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Result, Error> acquire(std::chrono::nanoseconds timeout) const;
+
+  /**
+   * Tells the instance's number within waveform.v1 this handle reads.
+   *
+   * @return the index
+   */
+  [[nodiscard]] std::uint32_t index() const noexcept;
+
+private:
+  friend class Instrument;
+  Waveform(void *self, RfbenchWaveformV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept;
+
+  /**
+   * Copies out the driver's per-channel array while its texts stay valid.
+   *
+   * @param channels the array of pointers the driver filled, count entries
+   * @param count the entries
+   *
+   * @return the owned copies
+   */
+  [[nodiscard]] static std::vector<WaveformChannelInfo> copy_channels(RfbenchWaveformChannel const *const *channels, std::uint32_t count);
+
+  void *self;
+  RfbenchWaveformV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
+  std::uint32_t instance;         // the instance's number within the class
+};
+
+// The power_sensor.v1 capability of an open instrument, valid like Spectrum.
+class PowerSensor {
+public:
+  /**
+   * Reads the limits.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchPowerSensorLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchPowerSensorSettings, Error> configure(RfbenchPowerSensorSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchPowerSensorSettings, Error> settings() const;
+
+  /**
+   * Takes one reading and closes it into a result without a data block.
+   *
+   * @param timeout how long to wait for a reading
+   *
+   * @return the result, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Result, Error> read(std::chrono::nanoseconds timeout) const;
+
+  /**
+   * Tells the instance's number within power_sensor.v1 this handle reads.
+   *
+   * @return the index
+   */
+  [[nodiscard]] std::uint32_t index() const noexcept;
+
+private:
+  friend class Instrument;
+  PowerSensor(void *self, RfbenchPowerSensorV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept;
+
+  void *self;
+  RfbenchPowerSensorV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
+  std::uint32_t instance;         // the instance's number within the class
+};
+
 // The device_settings.v1 capability of an open instrument, valid like Spectrum. The values its get and set return own their text.
 class DeviceSettings {
 public:
@@ -352,6 +522,15 @@ public:
    * @return the value the device took, or why the driver failed
    */
   [[nodiscard]] std::expected<Value, Error> set(std::string const &name, Value const &value) const;
+
+  /**
+   * Runs an action (a zero, an autoset), as pressing the device's button does.
+   *
+   * @param name the action's name
+   *
+   * @return nothing, why the driver failed, or RFBENCH_ERROR_UNSUPPORTED when the instrument has no actions
+   */
+  [[nodiscard]] std::expected<void, Error> run(std::string const &name) const;
 
 private:
   friend class Instrument;
@@ -433,6 +612,24 @@ public:
   [[nodiscard]] std::optional<SignalSource> signal_source(std::uint32_t index = 0) const;
 
   /**
+   * Gets a waveform.v1 instance.
+   *
+   * @param index the instance's number within waveform.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
+   */
+  [[nodiscard]] std::optional<Waveform> waveform(std::uint32_t index = 0) const;
+
+  /**
+   * Gets a power_sensor.v1 instance.
+   *
+   * @param index the instance's number within power_sensor.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
+   */
+  [[nodiscard]] std::optional<PowerSensor> power_sensor(std::uint32_t index = 0) const;
+
+  /**
    * Switches every output off; an instrument without outputs has nothing to do.
    *
    * @return nothing, or why the driver failed
@@ -452,6 +649,13 @@ public:
    * @return true once after each RFBENCH_EVENT_MODE_CHANGED
    */
   [[nodiscard]] bool take_mode_change() const noexcept;
+
+  /**
+   * Takes the last event the driver reported, with the capability instance it concerns, and forgets it.
+   *
+   * @return the event, nothing when the driver reported none since the last take
+   */
+  [[nodiscard]] std::optional<Event> take_event() const;
 
   /**
    * Tells the address it was opened with.

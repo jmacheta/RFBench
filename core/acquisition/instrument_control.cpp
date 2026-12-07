@@ -758,6 +758,8 @@ double InstrumentControl::max_output_level() const noexcept { return max_output_
 
 bool InstrumentControl::has_outputs() const noexcept { return outputs; }
 
+std::size_t InstrumentControl::pool_leased_bytes() const noexcept { return pool.leased_bytes(); }
+
 void InstrumentControl::acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Result const>> done) {
   if(timeout < std::chrono::nanoseconds::zero()) {
     done(std::unexpected{make_error(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative")});

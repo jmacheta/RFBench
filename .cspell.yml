@@ -42,6 +42,7 @@ words:
 - argn
 - asan
 - asio
+- autoset
 - bindir
 - bugprone
 - buildsystems
@@ -80,6 +81,7 @@ words:
 - hann
 - hdronly
 - hicpp
+- holdoff
 - hwrev
 - ifdef
 - ifndef
