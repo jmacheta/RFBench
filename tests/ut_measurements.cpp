@@ -1,10 +1,12 @@
 // The measurement, limit line and trace math on synthetic traces with known answers.
 #include <cmath>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "analysis_test_support.hpp"
 #include "rfbench/markers.hpp"
 #include "rfbench/measurements.hpp"
 
@@ -14,20 +16,15 @@ using rfbench::LimitLine;
 using rfbench::Measurement;
 using rfbench::MeasurementType;
 using rfbench::MeasurementValue;
-using rfbench::Trace;
+using rfbench::Result;
 
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double enbw_hz = 10.0;
 
 // A trace of dBm levels from 0 Hz in steps of 1 Hz, every point at one level.
-Trace flat(std::size_t points, float level) {
-  Trace trace{};
-  trace.stop_hz = static_cast<double>(points - 1);
-  trace.levels.assign(points, level);
-  return trace;
-}
+Result flat(std::size_t points, float level) { return analysis_test::trace_of(std::vector<float>(points, level)); }
 
-MeasurementValue measure(Measurement const &measurement, Trace const &trace) {
+MeasurementValue measure(Measurement const &measurement, Result const &trace) {
   EXPECT_TRUE(rfbench::validate(std::vector{measurement}).has_value());
   return rfbench::evaluate(std::vector{measurement}, trace, enbw_hz).front();
 }
@@ -44,15 +41,15 @@ TEST(ChannelPower, AFlatNoiseFloorIntegratesToItsDensityTimesTheBandwidth) {
 }
 
 TEST(ChannelPower, IsTheSameWithAnotherPointSpacing) {
-  Trace coarse = flat(101, -100);
+  Result coarse = flat(101, -100);
   coarse.stop_hz = 1000; // 10 Hz between points
   EXPECT_NEAR(*rfbench::band_power(coarse, 500, 200, enbw_hz), -110 + 10 * std::log10(200.0), 1e-6);
 }
 
 TEST(ChannelPower, ATonesPowerIsTheSumOverItsFilterShape) {
-  Trace trace = flat(1001, -150);
+  Result trace = flat(1001, -150);
   for(std::size_t point = 495; point < 505; ++point) {
-    trace.levels[point] = -50; // ten 1 Hz points of an ENBW of 10 Hz: the tone is -50 dBm
+    analysis_test::level_at(trace, point) = -50; // ten 1 Hz points of an ENBW of 10 Hz: the tone is -50 dBm
   }
   MeasurementValue const value = measure({.name = "C1", .type = MeasurementType::channel_power, .center_hz = 500, .bandwidth_hz = 100}, trace);
   EXPECT_NEAR(value.power, -50, 0.05); // 101 points stand for 100 Hz
@@ -60,7 +57,7 @@ TEST(ChannelPower, ATonesPowerIsTheSumOverItsFilterShape) {
 }
 
 TEST(ChannelPower, FailsWithTheReasonWhenTheBandLeavesTheTraceOrTheEnbwIsUnknown) {
-  Trace const trace = flat(1001, -100);
+  Result const trace = flat(1001, -100);
   EXPECT_FALSE(rfbench::band_power(trace, 950, 200, enbw_hz).has_value());
   EXPECT_FALSE(rfbench::band_power(trace, 500, 200, nan).has_value());
   EXPECT_TRUE(rfbench::band_power(trace, 900, 200, enbw_hz).has_value()); // up to the last point and half a step beyond
@@ -70,9 +67,9 @@ TEST(ChannelPower, FailsWithTheReasonWhenTheBandLeavesTheTraceOrTheEnbwIsUnknown
 }
 
 TEST(Obw, ARectangularSignalOccupiesItsWidth) {
-  Trace trace = flat(1001, -200);
+  Result trace = flat(1001, -200);
   for(std::size_t point = 400; point <= 600; ++point) {
-    trace.levels[point] = 0; // 201 points of 1 Hz each, from 399.5 to 600.5 Hz
+    analysis_test::level_at(trace, point) = 0; // 201 points of 1 Hz each, from 399.5 to 600.5 Hz
   }
   MeasurementValue const value = measure({.name = "O1", .type = MeasurementType::obw, .x_db = 3}, trace);
   EXPECT_NEAR(value.bandwidth_hz, 0.99 * 201, 1e-6);
@@ -84,12 +81,12 @@ TEST(Obw, ARectangularSignalOccupiesItsWidth) {
 }
 
 TEST(Obw, MeasuresTheGivenBandOnly) {
-  Trace trace = flat(1001, -200);
+  Result trace = flat(1001, -200);
   for(std::size_t point = 100; point <= 120; ++point) {
-    trace.levels[point] = 0;
+    analysis_test::level_at(trace, point) = 0;
   }
   for(std::size_t point = 700; point <= 800; ++point) {
-    trace.levels[point] = 0;
+    analysis_test::level_at(trace, point) = 0;
   }
   MeasurementValue const value = measure({.name = "O1", .type = MeasurementType::obw, .center_hz = 750, .bandwidth_hz = 200, .percent = 50}, trace);
   EXPECT_NEAR(value.bandwidth_hz, 0.5 * 101, 1e-6);
@@ -104,8 +101,8 @@ TEST(Obw, HasNoXDbBandwidthWhenTheLevelNeverFallsThatFar) {
 }
 
 TEST(Snr, ATonesLevelOverTheNoiseInOneEnbw) {
-  Trace trace = flat(1001, -100);
-  trace.levels[500] = -40;
+  Result trace = flat(1001, -100);
+  analysis_test::level_at(trace, 500) = -40;
   MeasurementValue const value = measure({.name = "S1", .type = MeasurementType::snr, .noise_hz = 800}, trace);
   EXPECT_EQ(value.signal_hz, 500); // the peak
   EXPECT_EQ(value.signal, -40);
@@ -114,9 +111,9 @@ TEST(Snr, ATonesLevelOverTheNoiseInOneEnbw) {
 }
 
 TEST(Snr, ASignalBandOverTheNoiseInTheSameBandwidth) {
-  Trace trace = flat(1001, -100);
+  Result trace = flat(1001, -100);
   for(std::size_t point = 495; point < 505; ++point) {
-    trace.levels[point] = -50; // a -50 dBm tone over -110 dBm/Hz
+    analysis_test::level_at(trace, point) = -50; // a -50 dBm tone over -110 dBm/Hz
   }
   MeasurementValue const value = measure({.name = "S1", .type = MeasurementType::snr, .center_hz = 500, .bandwidth_hz = 100, .noise_hz = 200}, trace);
   EXPECT_NEAR(value.noise, -90, 1e-6);
@@ -141,10 +138,10 @@ TEST(Measurements, ValidateRefusesMissingAndBadParameters) {
 }
 
 TEST(Limits, AnUpperLineFailsWhereTheTraceRisesAboveIt) {
-  Trace trace = flat(11, -80);
-  trace.levels[4] = -50;
-  trace.levels[5] = -45;
-  trace.levels[8] = -55;
+  Result trace = flat(11, -80);
+  analysis_test::level_at(trace, 4) = -50;
+  analysis_test::level_at(trace, 5) = -45;
+  analysis_test::level_at(trace, 8) = -55;
   // -60 dBm from 0 to 10 Hz, rising to -40 dBm at 10 Hz: -52 at 8 Hz
   LimitLine const line{.name = "L1",
                        .is_upper = true,
@@ -161,9 +158,9 @@ TEST(Limits, AnUpperLineFailsWhereTheTraceRisesAboveIt) {
 }
 
 TEST(Limits, ALowerLineTestsOnlyItsFrequenciesAndAStepTakesTheStricterLevel) {
-  Trace trace = flat(11, -50);
-  trace.levels[0] = -90; // outside the line
-  trace.levels[6] = -65;
+  Result trace = flat(11, -50);
+  analysis_test::level_at(trace, 0) = -90; // outside the line
+  analysis_test::level_at(trace, 6) = -65;
   LimitLine const line{.name = "L1",
                        .is_upper = false,
                        .points = {{.frequency_hz = 2, .level = -70},
@@ -174,7 +171,7 @@ TEST(Limits, ALowerLineTestsOnlyItsFrequenciesAndAStepTakesTheStricterLevel) {
   EXPECT_FALSE(value.is_pass); // -65 is below the -60 of the step at 6 Hz
   EXPECT_EQ(value.failed_points, 1U);
   EXPECT_NEAR(value.margin_db, -5, 1e-9);
-  trace.levels[6] = -50;
+  analysis_test::level_at(trace, 6) = -50;
   rfbench::LimitValue const passing = rfbench::evaluate(std::vector{line}, trace).front();
   EXPECT_TRUE(passing.is_pass);
   EXPECT_NEAR(passing.margin_db, 10, 1e-9);
@@ -192,18 +189,37 @@ TEST(Limits, ValidateRefusesFewPointsAndFallingFrequencies) {
 }
 
 TEST(TraceMath, SubtractsAReferenceInDbAndAddsAnOffset) {
-  Trace trace = flat(5, -40);
-  trace.levels[2] = -20;
-  Trace const reference = flat(5, -50);
-  std::optional<Trace> const difference = rfbench::apply_math(trace, &reference, 3);
+  Result trace = flat(5, -40);
+  analysis_test::level_at(trace, 2) = -20;
+  Result const reference = flat(5, -50);
+  std::optional<Result> const difference = rfbench::apply_math(trace, &reference, 3);
   ASSERT_TRUE(difference.has_value());
-  EXPECT_EQ(difference->levels, (std::vector<float>{13, 13, 33, 13, 13}));
-  EXPECT_EQ(rfbench::apply_math(trace, nullptr, -10)->levels[2], -30);
+  EXPECT_EQ(std::vector<float>(difference->levels().begin(), difference->levels().end()), (std::vector<float>{13, 13, 33, 13, 13}));
+  EXPECT_EQ(rfbench::apply_math(trace, nullptr, -10)->levels()[2], -30);
   EXPECT_FALSE(rfbench::apply_math(flat(6, -40), &reference, 0).has_value()); // other points
-  Trace shifted = flat(5, -40);
+  Result shifted = flat(5, -40);
   shifted.start_hz = 1;
   shifted.stop_hz = 5;
   EXPECT_FALSE(rfbench::apply_math(shifted, &reference, 0).has_value()); // other frequencies
+}
+
+TEST(TraceMath, AutoPeakNegativePeaksAreSubtractedTheSameWay) {
+  Result const trace = analysis_test::auto_peak_of({-40, -40, -20, -40, -40}, {-60, -60, -30, -60, -60});
+  Result const reference = analysis_test::auto_peak_of({-50, -50, -50, -50, -50}, {-70, -70, -70, -70, -70});
+  auto const difference = rfbench::apply_math(trace, &reference, 3);
+  ASSERT_TRUE(difference.has_value());
+  auto const to_vector = [](std::span<float const> values) { return std::vector<float>(values.begin(), values.end()); };
+  EXPECT_EQ(to_vector(difference->levels()), (std::vector<float>{13, 13, 33, 13, 13}));
+  EXPECT_EQ(to_vector(difference->negative_levels()), (std::vector<float>{13, 13, 43, 13, 13}));
+}
+
+TEST(TraceMath, AgainstAPeaksOnlyReferenceTheNegativePeaksFallAway) {
+  Result const trace = analysis_test::auto_peak_of({-40, -40, -20, -40, -40}, {-60, -60, -30, -60, -60});
+  Result const reference = flat(5, -50);
+  auto const difference = rfbench::apply_math(trace, &reference, 0);
+  ASSERT_TRUE(difference.has_value());
+  EXPECT_TRUE(difference->negative_levels().empty());
+  EXPECT_EQ(difference->levels()[2], 30.0F);
 }
 
 TEST(BandPowerMarker, ReadsTheChannelPowerOfItsSpan) {

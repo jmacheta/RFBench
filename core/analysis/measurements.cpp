@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <expected>
+#include <memory>
+#include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -25,7 +28,7 @@ constexpr double slack = 1e-9;               // of a point, for frequencies that
  *
  * @return the step
  */
-[[nodiscard]] double step_of(Trace const &trace) { return (trace.stop_hz - trace.start_hz) / static_cast<double>(trace.levels.size() - 1); }
+[[nodiscard]] double step_of(Result const &trace) { return (trace.stop_hz - trace.start_hz) / static_cast<double>(trace.levels().size() - 1); }
 
 /**
  * Turns a level into power.
@@ -60,8 +63,8 @@ struct Band {
  *
  * @return the points, the nearest one for a band narrower than a point, or why there are none
  */
-[[nodiscard]] std::expected<Band, std::string> band_of(Trace const &trace, double center_hz, double bandwidth_hz) {
-  std::size_t const count = trace.levels.size();
+[[nodiscard]] std::expected<Band, std::string> band_of(Result const &trace, double center_hz, double bandwidth_hz) {
+  std::size_t const count = trace.levels().size();
   if(count < 2 || !(trace.stop_hz > trace.start_hz)) {
     return std::unexpected{"the trace has fewer than two points"};
   }
@@ -89,7 +92,7 @@ struct Band {
  * @param enbw_hz the ENBW
  * @param value receives the result
  */
-void channel_power(Measurement const &measurement, Trace const &trace, double enbw_hz, MeasurementValue &value) {
+void channel_power(Measurement const &measurement, Result const &trace, double enbw_hz, MeasurementValue &value) {
   std::expected<double, std::string> const power = band_power(trace, measurement.center_hz, measurement.bandwidth_hz, enbw_hz);
   if(!power.has_value()) {
     value.error = power.error();
@@ -109,11 +112,11 @@ void channel_power(Measurement const &measurement, Trace const &trace, double en
  * @param enbw_hz the ENBW, NaN when unknown; the power is left out then
  * @param value receives the result
  */
-void occupied_bandwidth(Measurement const &measurement, Trace const &trace, double enbw_hz, MeasurementValue &value) {
-  std::expected<Band, std::string> band = Band{.first = 0, .last = trace.levels.size() - 1};
+void occupied_bandwidth(Measurement const &measurement, Result const &trace, double enbw_hz, MeasurementValue &value) {
+  std::expected<Band, std::string> band = Band{.first = 0, .last = trace.levels().size() - 1};
   if(!std::isnan(measurement.center_hz)) {
     band = band_of(trace, measurement.center_hz, measurement.bandwidth_hz);
-  } else if(trace.levels.size() < 2) {
+  } else if(trace.levels().size() < 2) {
     band = std::unexpected{"the trace has fewer than two points"};
   }
   if(!band.has_value()) {
@@ -125,7 +128,7 @@ void occupied_bandwidth(Measurement const &measurement, Trace const &trace, doub
   auto const frequency = [&](std::size_t index) { return trace.start_hz + step * static_cast<double>(index); };
   double total = 0;
   for(std::size_t index = first; index <= last; ++index) {
-    total += power_of(trace.levels[index]);
+    total += power_of(trace.levels()[index]);
   }
   if(!(total > 0)) {
     value.error = "the band holds no power";
@@ -135,16 +138,16 @@ void occupied_bandwidth(Measurement const &measurement, Trace const &trace, doub
   double const outside = total * (100 - measurement.percent) / 200;
   double below = 0;
   std::size_t low = first;
-  while(below + power_of(trace.levels[low]) < outside) {
-    below += power_of(trace.levels[low++]);
+  while(below + power_of(trace.levels()[low]) < outside) {
+    below += power_of(trace.levels()[low++]);
   }
   double above = 0;
   std::size_t high = last;
-  while(above + power_of(trace.levels[high]) < outside) {
-    above += power_of(trace.levels[high--]);
+  while(above + power_of(trace.levels()[high]) < outside) {
+    above += power_of(trace.levels()[high--]);
   }
-  value.start_hz = frequency(low) - step / 2 + step * (outside - below) / power_of(trace.levels[low]);
-  value.stop_hz = frequency(high) + step / 2 - step * (outside - above) / power_of(trace.levels[high]);
+  value.start_hz = frequency(low) - step / 2 + step * (outside - below) / power_of(trace.levels()[low]);
+  value.stop_hz = frequency(high) + step / 2 - step * (outside - above) / power_of(trace.levels()[high]);
   value.bandwidth_hz = value.stop_hz - value.start_hz;
   if(enbw_hz > 0) {
     value.power = level_of(total * step / enbw_hz);
@@ -152,26 +155,26 @@ void occupied_bandwidth(Measurement const &measurement, Trace const &trace, doub
   if(std::isnan(measurement.x_db)) {
     return;
   }
-  auto const levels = trace.levels.begin();
+  auto const levels = trace.levels().begin();
   auto const peak = static_cast<std::size_t>(
       std::max_element(levels + static_cast<std::ptrdiff_t>(first), levels + static_cast<std::ptrdiff_t>(last) + 1) - levels);
-  double const threshold = trace.levels[peak] - measurement.x_db;
+  double const threshold = trace.levels()[peak] - measurement.x_db;
   // the crossing between a point below the threshold and its neighbor toward the peak, interpolated in frequency
   auto const crossing = [&](std::size_t outer, std::size_t inner) {
-    double const outer_level = trace.levels[outer];
-    double const fraction = (threshold - outer_level) / (trace.levels[inner] - outer_level);
+    double const outer_level = trace.levels()[outer];
+    double const fraction = (threshold - outer_level) / (trace.levels()[inner] - outer_level);
     return frequency(outer) + (frequency(inner) - frequency(outer)) * fraction;
   };
   std::optional<double> start_hz;
   for(std::size_t index = peak; index > first; --index) {
-    if(trace.levels[index - 1] < threshold) {
+    if(trace.levels()[index - 1] < threshold) {
       start_hz = crossing(index - 1, index);
       break;
     }
   }
   std::optional<double> stop_hz;
   for(std::size_t index = peak; index < last; ++index) {
-    if(trace.levels[index + 1] < threshold) {
+    if(trace.levels()[index + 1] < threshold) {
       stop_hz = crossing(index + 1, index);
       break;
     }
@@ -191,16 +194,16 @@ void occupied_bandwidth(Measurement const &measurement, Trace const &trace, doub
  * @param enbw_hz the ENBW
  * @param value receives the result
  */
-void signal_to_noise(Measurement const &measurement, Trace const &trace, double enbw_hz, MeasurementValue &value) {
-  if(trace.levels.size() < 2) {
+void signal_to_noise(Measurement const &measurement, Result const &trace, double enbw_hz, MeasurementValue &value) {
+  if(trace.levels().size() < 2) {
     value.error = "the trace has fewer than two points";
     return;
   }
   double const step = step_of(trace);
   value.signal_hz = measurement.center_hz;
   if(std::isnan(value.signal_hz)) {
-    auto const highest = std::ranges::max_element(trace.levels);
-    value.signal_hz = trace.start_hz + step * static_cast<double>(highest - trace.levels.begin());
+    auto const highest = std::ranges::max_element(trace.levels());
+    value.signal_hz = trace.start_hz + step * static_cast<double>(highest - trace.levels().begin());
   }
   bool const has_band = !std::isnan(measurement.bandwidth_hz);
   if(has_band) {
@@ -216,7 +219,7 @@ void signal_to_noise(Measurement const &measurement, Trace const &trace, double 
       value.error = point.error();
       return;
     }
-    value.signal = trace.levels[point->first];
+    value.signal = trace.levels()[point->first];
   }
   double const noise_bandwidth_hz =
       !std::isnan(measurement.noise_bandwidth_hz) ? measurement.noise_bandwidth_hz : (has_band ? measurement.bandwidth_hz : enbw_hz);
@@ -256,7 +259,7 @@ void signal_to_noise(Measurement const &measurement, Trace const &trace, double 
 
 } // namespace
 
-std::expected<double, std::string> band_power(Trace const &trace, double center_hz, double bandwidth_hz, double enbw_hz) {
+std::expected<double, std::string> band_power(Result const &trace, double center_hz, double bandwidth_hz, double enbw_hz) {
   if(!(enbw_hz > 0)) {
     return std::unexpected{"the trace has no ENBW"};
   }
@@ -266,17 +269,18 @@ std::expected<double, std::string> band_power(Trace const &trace, double center_
   }
   double power = 0;
   for(std::size_t index = band->first; index <= band->last; ++index) {
-    power += power_of(trace.levels[index]);
+    power += power_of(trace.levels()[index]);
   }
   return level_of(power / static_cast<double>(band->last - band->first + 1) * bandwidth_hz / enbw_hz);
 }
 
-double noise_floor(Trace const &trace) {
-  if(trace.levels.empty()) {
+double noise_floor(Result const &trace) {
+  if(trace.levels().empty()) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   // ponytail: a percentile of the trace, which a signal filling most of the span lifts; a noise marker in an empty band is the alternative
-  std::vector<float> levels = trace.levels;
+  auto const points = trace.levels();
+  std::vector<float> levels(points.begin(), points.end());
   auto const nth = levels.begin() + static_cast<std::ptrdiff_t>(static_cast<double>(levels.size() - 1) * noise_floor_fraction);
   std::ranges::nth_element(levels, nth);
   return *nth;
@@ -331,7 +335,7 @@ std::expected<void, Error> validate(std::vector<Measurement> const &measurements
   return {};
 }
 
-std::vector<MeasurementValue> evaluate(std::vector<Measurement> const &measurements, Trace const &trace, double enbw_hz) {
+std::vector<MeasurementValue> evaluate(std::vector<Measurement> const &measurements, Result const &trace, double enbw_hz) {
   std::vector<MeasurementValue> values;
   values.reserve(measurements.size());
   for(Measurement const &measurement : measurements) {
@@ -376,10 +380,10 @@ std::expected<void, Error> validate(std::vector<LimitLine> const &lines) {
   return {};
 }
 
-std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Trace const &trace) {
+std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Result const &trace) {
   std::vector<LimitValue> values;
   values.reserve(lines.size());
-  std::size_t const count = trace.levels.size();
+  std::size_t const count = trace.levels().size();
   double const step = count < 2 ? 0.0 : step_of(trace);
   for(LimitLine const &line : lines) {
     LimitValue &value = values.emplace_back(LimitValue{.name = line.name});
@@ -390,7 +394,7 @@ std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Trace cons
       std::optional<double> const limit = limit_at(line, frequency_hz);
       bool is_failing = false;
       if(limit.has_value()) {
-        double const level = trace.levels[index];
+        double const level = trace.levels()[index];
         double const margin = line.is_upper ? *limit - level : level - *limit;
         if(std::isnan(value.margin_db) || margin < value.margin_db) {
           value.margin_db = margin;
@@ -416,24 +420,40 @@ std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Trace cons
   return values;
 }
 
-std::optional<Trace> apply_math(Trace const &trace, Trace const *reference, double offset_db) {
-  std::size_t const count = trace.levels.size();
+std::optional<Result> apply_math(Result const &trace, Result const *reference, double offset_db) {
+  std::size_t const count = trace.levels().size();
   if(reference != nullptr) {
     double const tolerance = count < 2 ? slack : step_of(trace) * 1e-6;
-    if(reference->levels.size() != count || std::abs(reference->start_hz - trace.start_hz) > tolerance ||
+    if(reference->levels().size() != count || std::abs(reference->start_hz - trace.start_hz) > tolerance ||
        std::abs(reference->stop_hz - trace.stop_hz) > tolerance) {
       return std::nullopt;
     }
   }
-  Trace result = trace;
-  auto const shift = [&](std::vector<float> &levels) {
-    for(std::size_t index = 0; index < levels.size(); ++index) {
-      double const subtracted = reference == nullptr ? 0.0 : reference->levels[index];
-      levels[index] = static_cast<float>(levels[index] - subtracted + offset_db);
+  // the negative peaks survive the math only when the reference has them too; against a peaks-only reference they would subtract noise
+  bool const negative = trace.data.channels > 1 && trace.negative_levels().size() == count &&
+                        (reference == nullptr || (reference->data.channels > 1 && reference->negative_levels().size() == count));
+  std::size_t const channel_bytes = count * sizeof(float);
+  auto block = std::shared_ptr<void>(::operator new(negative ? 2 * channel_bytes : channel_bytes),
+                                     [](void *memory) noexcept { ::operator delete(memory); }); // the math's own memory, there is no pool here
+  Result result = trace;
+  auto const shift = [&](std::span<float const> source, float *target, std::span<float const> minus) {
+    for(std::size_t index = 0; index < source.size(); ++index) {
+      double const subtracted = reference == nullptr ? 0.0 : static_cast<double>(minus[index]);
+      target[index] = static_cast<float>(static_cast<double>(source[index]) - subtracted + offset_db);
     }
   };
-  shift(result.levels);
-  shift(result.negative_levels);
+  auto *const levels = static_cast<float *>(block.get());
+  shift(trace.levels(), levels, reference == nullptr ? std::span<float const>{} : reference->levels());
+  if(negative) {
+    shift(trace.negative_levels(), levels + count, reference == nullptr ? std::span<float const>{} : reference->negative_levels());
+  }
+  result.data = {.block = std::move(block),
+                 .count = static_cast<std::uint32_t>(count),
+                 .channels = negative ? 2U : 1U,
+                 .format = RFBENCH_SAMPLES_F32,
+                 .channel_stride_bytes = channel_bytes,
+                 .scale = 1.0,
+                 .offset = 0.0};
   return result;
 }
 

@@ -16,10 +16,12 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "rfbench/buffer_pool.hpp"
 #include "rfbench/driver.hpp"
 #include "rfbench/instrument.hpp"
 #include "rfbench/instrument_control.hpp"
@@ -91,33 +93,63 @@ struct Reading {
  */
 [[nodiscard]] Reading read_for(rfbench::Iq const &iq, std::uint64_t generation, Clock::duration duration) {
   Reading reading;
-  std::vector<std::complex<float>> samples(1U << 16U);
+  rfbench::BufferPool pool{1U << 20U}; // the reader holds one block at a time, so one 64 KiB block and room to spare
+  constexpr std::size_t block_bytes = (1U << 16U) * sizeof(std::complex<float>);
   std::optional<Clock::time_point> first;
   std::uint64_t next = 0;
   double power = 0.0;
   Clock::time_point const end = Clock::now() + duration;
   while(Clock::now() < end) {
-    auto const block = iq.read(1s, samples);
+    auto const memory = pool.try_acquire(block_bytes);
+    if(memory == nullptr) {
+      ADD_FAILURE() << "the pool must hold one block";
+      break;
+    }
+    auto const block = iq.read(1s, memory, block_bytes);
     if(!block.has_value()) {
       ADD_FAILURE() << "read: " << block.error().message;
       break;
     }
-    EXPECT_EQ(block->settings_generation, generation);
-    reading.gaps += (block->flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
-    reading.contiguous = reading.contiguous && (!first.has_value() || block->first_sample == next || (block->flags & RFBENCH_RESULT_GAP) != 0);
-    next = block->first_sample + block->count;
-    for(std::uint32_t index = 0; index < block->count; ++index) {
+    auto const samples = block->channel<std::complex<float>>(0);
+    EXPECT_EQ(block->header.settings_generation, generation);
+    reading.gaps += (block->header.flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
+    reading.contiguous = reading.contiguous && (!first.has_value() || block->first_sample == next || (block->header.flags & RFBENCH_RESULT_GAP) != 0);
+    next = block->first_sample + block->data.count;
+    for(std::size_t index = 0; index < samples.size(); ++index) {
       power += std::norm(samples[index]);
     }
     if(!first.has_value()) {
       first = Clock::now();
       continue;
     }
-    reading.samples += block->count;
+    reading.samples += block->data.count;
     reading.seconds = std::chrono::duration<double>(Clock::now() - *first).count();
     reading.power_dbfs = 10.0 * std::log10(power / static_cast<double>(reading.samples));
   }
   return reading;
+}
+
+/**
+ * Reads blocks of a pool in a thread and remembers each block's settings generation and first sample, for the tests that watch the
+ * reading across a change and check it afterwards.
+ *
+ * @param iq the started capability
+ * @param done the flag that ends the thread
+ * @param stamps where the thread records what it read
+ */
+void stamp_reads(rfbench::Iq const &iq, std::atomic<bool> const &done, std::vector<std::pair<std::uint64_t, std::uint64_t>> &stamps) {
+  rfbench::BufferPool pool{1U << 20U};
+  constexpr std::size_t block_bytes = (1U << 14U) * sizeof(std::complex<float>);
+  while(!done) {
+    auto const memory = pool.try_acquire(block_bytes);
+    ASSERT_TRUE(memory != nullptr) << "the pool must hold one block";
+    auto const block = iq.read(1s, memory, block_bytes);
+    if(!block.has_value()) {
+      ADD_FAILURE() << "read: " << block.error().message;
+      return;
+    }
+    stamps.emplace_back(block->header.settings_generation, block->first_sample);
+  }
 }
 
 } // namespace
@@ -240,18 +272,8 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
     auto const low = iq.settings();
     Reading const quiet = read_for(iq, low->settings_generation, 500ms);
     std::atomic<bool> done = false;
-    std::vector<rfbench::IqBlock> blocks;
-    std::thread acquisition{[&] {
-      std::vector<std::complex<float>> samples(1U << 14U);
-      while(!done) {
-        auto const block = iq.read(1s, samples);
-        if(!block.has_value()) {
-          ADD_FAILURE() << "read: " << block.error().message;
-          return;
-        }
-        blocks.push_back(*block);
-      }
-    }};
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> stamps; // generation and first sample of every block
+    std::thread acquisition{[&] { stamp_reads(iq, done, stamps); }};
     std::this_thread::sleep_for(200ms);
     auto const set = device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before + 10.0});
     std::this_thread::sleep_for(200ms);
@@ -260,9 +282,9 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
     ASSERT_TRUE(set.has_value()) << set.error().message;
     auto const high = iq.settings();
     EXPECT_NE(high->settings_generation, low->settings_generation);
-    ASSERT_FALSE(blocks.empty());
-    EXPECT_TRUE(std::ranges::is_sorted(blocks, {}, &rfbench::IqBlock::settings_generation));
-    EXPECT_EQ(blocks.back().settings_generation, high->settings_generation);
+    ASSERT_FALSE(stamps.empty());
+    EXPECT_TRUE(std::ranges::is_sorted(stamps, {}, &std::pair<std::uint64_t, std::uint64_t>::first));
+    EXPECT_EQ(stamps.back().first, high->settings_generation);
     Reading const loud = read_for(iq, high->settings_generation, 500ms);
     iq.stop();
     ASSERT_TRUE(device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
@@ -310,18 +332,8 @@ TEST_F(SoapyHardware, ConfigureWhileReadingStartsANewGeneration) {
     ASSERT_TRUE(iq.configure(tuned(center_hz)).has_value());
     ASSERT_TRUE(iq.start().has_value());
     std::atomic<bool> done = false;
-    std::vector<rfbench::IqBlock> blocks;
-    std::thread acquisition{[&] {
-      std::vector<std::complex<float>> samples(1U << 14U);
-      while(!done) {
-        auto const block = iq.read(1s, samples);
-        if(!block.has_value()) {
-          ADD_FAILURE() << "read: " << block.error().message;
-          return;
-        }
-        blocks.push_back(*block);
-      }
-    }};
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> stamps; // generation and first sample of every block
+    std::thread acquisition{[&] { stamp_reads(iq, done, stamps); }};
     std::vector<std::uint64_t> generations;
     std::chrono::duration<double, std::milli> longest{};
     for(double const frequency_hz : {center_hz + 5e6, center_hz + 10e6, center_hz}) {
@@ -336,11 +348,11 @@ TEST_F(SoapyHardware, ConfigureWhileReadingStartsANewGeneration) {
     done = true;
     acquisition.join();
     iq.stop();
-    ASSERT_FALSE(blocks.empty());
-    EXPECT_TRUE(std::ranges::is_sorted(blocks, {}, &rfbench::IqBlock::settings_generation));
-    EXPECT_EQ(blocks.back().settings_generation, generations.back());
-    EXPECT_TRUE(std::ranges::is_sorted(blocks, {}, &rfbench::IqBlock::first_sample));
-    std::println("{}: {} blocks over 3 retunes while reading, the longest configure {:.0f} ms", address, blocks.size(), longest.count());
+    ASSERT_FALSE(stamps.empty());
+    EXPECT_TRUE(std::ranges::is_sorted(stamps, {}, &std::pair<std::uint64_t, std::uint64_t>::first));
+    EXPECT_EQ(stamps.back().first, generations.back());
+    EXPECT_TRUE(std::ranges::is_sorted(stamps, {}, &std::pair<std::uint64_t, std::uint64_t>::second));
+    std::println("{}: {} blocks over 3 retunes while reading, the longest configure {:.0f} ms", address, stamps.size(), longest.count());
   }
 }
 
@@ -450,8 +462,8 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
     auto const applied = configured.get_future().get();
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     std::mutex mutex;
-    std::vector<std::shared_ptr<rfbench::Trace const>> traces;
-    auto const subscription = control.subscribe([&](std::shared_ptr<rfbench::Trace const> const &trace) {
+    std::vector<std::shared_ptr<rfbench::Result const>> traces;
+    auto const subscription = control.subscribe([&](std::shared_ptr<rfbench::Result const> const &trace) {
       std::scoped_lock const lock{mutex};
       traces.push_back(trace);
     });
@@ -467,13 +479,13 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
     double const span_hz = applied->span_hz;
     std::size_t gaps = 0;
     for(auto const &trace : traces) {
-      EXPECT_EQ(trace->settings_generation, applied->settings_generation);
-      EXPECT_EQ(trace->levels.size(), applied->points);
+      EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
+      EXPECT_EQ(trace->levels().size(), applied->points);
       EXPECT_NEAR(trace->start_hz, applied->center_hz - (span_hz / 2), 1.0);
-      EXPECT_EQ(trace->unit, RFBENCH_UNIT_DBFS);
+      EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBFS);
       EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_RELATIVE);
-      EXPECT_TRUE(std::ranges::all_of(trace->levels, [](float level) { return std::isfinite(level) && level < 10.0F; }));
-      gaps += (trace->flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
+      EXPECT_TRUE(std::ranges::all_of(trace->levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
+      gaps += (trace->header.flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
     }
     double const per_second = static_cast<double>(counted) / 3.0;
     std::string peaks;
@@ -540,8 +552,8 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     EXPECT_FALSE(instrument->take_mode_change()) << "transmitting does not change the receive settings' mode";
     auto const tone = spectrum->acquire(60s);
     ASSERT_TRUE(tone.has_value()) << tone.error().message;
-    auto const peak = static_cast<std::size_t>(std::ranges::max_element(tone->levels) - tone->levels.begin());
-    double const step_hz = (tone->stop_hz - tone->start_hz) / static_cast<double>(tone->levels.size() - 1);
+    auto const peak = static_cast<std::size_t>(std::ranges::max_element(tone->levels()) - tone->levels().begin());
+    double const step_hz = (tone->stop_hz - tone->start_hz) / static_cast<double>(tone->levels().size() - 1);
     EXPECT_NEAR(tone->start_hz + static_cast<double>(peak) * step_hz, center_hz, 1.5 * step_hz) << "the tone is at its frequency, not on the LO";
 
     // the frequency set while the output is off reaches the device when it comes back on, and the tone moves with it
@@ -557,14 +569,14 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     ASSERT_TRUE(source->configure(request).has_value()) << "switching on without a level takes the kept one";
     auto const moved = spectrum->acquire(60s);
     ASSERT_TRUE(moved.has_value()) << moved.error().message;
-    auto const moved_peak = static_cast<std::size_t>(std::ranges::max_element(moved->levels) - moved->levels.begin());
+    auto const moved_peak = static_cast<std::size_t>(std::ranges::max_element(moved->levels()) - moved->levels().begin());
     EXPECT_NEAR(moved->start_hz + static_cast<double>(moved_peak) * step_hz, center_hz + 1e6, 1.5 * step_hz);
     ASSERT_TRUE(instrument->outputs_off().has_value());
     auto const off = spectrum->acquire(60s);
     ASSERT_TRUE(off.has_value()) << off.error().message;
-    std::println("{}: tone {:.1f} dBFS at {:.3f} MHz, {} dBFS on its bin with the output off; wanted {:.1f} dBm", address, tone->levels[peak],
-                 center_hz / 1e6, off->levels[peak], level_dbm);
-    EXPECT_GT(static_cast<double>(tone->levels[peak]), static_cast<double>(off->levels[peak]) + 3.0);
+    std::println("{}: tone {:.1f} dBFS at {:.3f} MHz, {} dBFS on its bin with the output off; wanted {:.1f} dBm", address, tone->levels()[peak],
+                 center_hz / 1e6, off->levels()[peak], level_dbm);
+    EXPECT_GT(static_cast<double>(tone->levels()[peak]), static_cast<double>(off->levels()[peak]) + 3.0);
     // the instrument closes with the transmitter off; nothing here can put power on the connector afterwards
   }
 }
@@ -583,8 +595,8 @@ namespace {
  *
  * @return the trace and the seconds the sweep took, the start of the stream included
  */
-[[nodiscard]] std::pair<rfbench::Trace, double> sweep(rfbench::Spectrum const &spectrum, double start_hz, double stop_hz, std::uint32_t points,
-                                                      double rbw_hz, RfbenchDetector detector) {
+[[nodiscard]] std::pair<rfbench::Result, double> sweep(rfbench::Spectrum const &spectrum, double start_hz, double stop_hz, std::uint32_t points,
+                                                       double rbw_hz, RfbenchDetector detector) {
   RfbenchSpectrumSettings request = rfbench::make_spectrum_settings();
   request.fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM_POINTS | RFBENCH_SPECTRUM_RBW | RFBENCH_SPECTRUM_DETECTOR;
   request.center_hz = (start_hz + stop_hz) / 2;
@@ -602,9 +614,9 @@ namespace {
     ADD_FAILURE() << trace.error().message;
     return {};
   }
-  EXPECT_EQ(trace->levels.size(), points);
-  EXPECT_TRUE(std::ranges::all_of(trace->levels, [](float level) { return std::isfinite(level) && level < 10.0F; }));
-  return {*std::move(trace), seconds};
+  EXPECT_EQ(trace->levels().size(), points);
+  EXPECT_TRUE(std::ranges::all_of(trace->levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
+  return {std::move(*trace), seconds};
 }
 
 } // namespace
@@ -633,7 +645,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
     auto instrument = rfbench::Instrument::open(address);
     ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
     auto const [trace, seconds] = sweep(*instrument->spectrum(), 80e6, 110e6, 301, 50e3, RFBENCH_DETECTOR_RMS);
-    if(trace.levels.empty()) {
+    if(trace.levels().empty()) {
       continue;
     }
     std::string shown;
@@ -641,7 +653,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
       shown += std::format(" {:.1f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
     std::println("{}: 80-110 MHz in {:.2f} s (samples {:.3f} s); peaks (dBFS):{}", address, seconds,
-                 static_cast<double>(trace.end.ns - trace.start.ns) / 1e9, shown);
+                 static_cast<double>(trace.end.ns - trace.header.time.ns) / 1e9, shown);
     // a station stands out of its neighborhood (1.5 MHz either side, where the LimeSDR has spurs and steps) within one point of its
     // frequency; the RMS detector over 256 FFTs keeps the noise within about 0.3 dB. The LimeSDR receives the stations 3 to 4 dB above it
     // and 104.1 MHz at most 2 dB, often within its own spurs, so it is not checked there and one more station may stay hidden; the LibreSDR
@@ -650,7 +662,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
     int hidden = 0;
     for(double const station_hz : stations_hz) {
       auto const point = static_cast<std::ptrdiff_t>(std::lround((station_hz - trace.start_hz) / 100e3));
-      std::vector<float> around(trace.levels.begin() + point - 15, trace.levels.begin() + point + 16);
+      std::vector<float> around(trace.levels().begin() + point - 15, trace.levels().begin() + point + 16);
       float const highest = std::max({around[14], around[15], around[16]});
       std::ranges::nth_element(around, around.begin() + 15);
       std::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, highest - around[15]);
@@ -676,7 +688,7 @@ TEST_F(SoapyHardware, ScansFrom70MHzTo6GHz) {
     double const stop_hz = std::min(6e9, limits->frequency_hz.max); // the LimeSDR-USB tunes up to 3.8 GHz
     auto const [trace, seconds] =
         sweep(*instrument->spectrum(), 70e6, stop_hz, 1001, std::numeric_limits<double>::quiet_NaN(), RFBENCH_DETECTOR_PEAK);
-    if(trace.levels.empty()) {
+    if(trace.levels().empty()) {
       continue;
     }
     std::string shown;
@@ -684,7 +696,7 @@ TEST_F(SoapyHardware, ScansFrom70MHzTo6GHz) {
       shown += std::format(" {:.0f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
     std::println("{}: 70-{:.0f} MHz, RBW {:.0f} kHz, in {:.1f} s{}; peaks (dBFS):{}", address, stop_hz / 1e6, trace.applied.rbw_hz / 1e3, seconds,
-                 (trace.flags & RFBENCH_RESULT_GAP) != 0 ? ", samples lost" : "", shown);
+                 (trace.header.flags & RFBENCH_RESULT_GAP) != 0 ? ", samples lost" : "", shown);
     EXPECT_LT(seconds, 900.0) << "segments of half the usable band, so twice the retunes of a plain stitching";
   }
 }
@@ -701,7 +713,7 @@ TEST_F(SoapyHardware, TheSeamsOfAStitchedSpanAreSmall) {
     ASSERT_TRUE(limits.has_value() && settings.has_value());
     auto const [trace, seconds] =
         sweep(*instrument->spectrum(), 1.2e9, 1.3e9, points, std::numeric_limits<double>::quiet_NaN(), RFBENCH_DETECTOR_RMS);
-    if(trace.levels.empty()) {
+    if(trace.levels().empty()) {
       continue;
     }
     double const step_hz = (trace.stop_hz - trace.start_hz) / (points - 1);
@@ -710,7 +722,7 @@ TEST_F(SoapyHardware, TheSeamsOfAStitchedSpanAreSmall) {
     auto const mean_db = [&](std::ptrdiff_t first) {
       double power = 0.0;
       for(std::ptrdiff_t index = first; index < first + 10; ++index) {
-        power += std::pow(10.0, trace.levels[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(index, 0, points - 1))] / 10.0) / 10;
+        power += std::pow(10.0, trace.levels()[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(index, 0, points - 1))] / 10.0) / 10;
       }
       return 10.0 * std::log10(power);
     };

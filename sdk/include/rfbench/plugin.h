@@ -46,8 +46,9 @@
  * - the engine calls close only when no read runs; stop ends a blocking read with RFBENCH_ERROR_ABORTED;
  * - host functions may be called from any thread, also during a driver call; they never call into the driver;
  * - discover calls found on its own thread before it returns.
- * Memory: the engine owns every buffer and output structure it passes; a string a driver returns is valid until the next call on that
- * instrument, and the engine copies what it keeps. Strings are NUL-terminated UTF-8.
+ * Memory: the engine owns every buffer and output structure it passes; the memory of an RfbenchBuffer belongs to the engine and the driver
+ * only writes into it; a string a driver returns is valid until the next call on that instrument, and the engine copies what it keeps.
+ * Strings are NUL-terminated UTF-8.
  * Errors: a function that can fail returns RfbenchStatus and, on failure, fills the RfbenchError it gets, which is never nullptr. No function throws
  * or calls back into the engine other than through RfbenchHost.
  */
@@ -288,6 +289,36 @@ enum RfbenchFrequencyReference : uint32_t {
 };
 typedef enum RfbenchFrequencyReference RfbenchFrequencyReference;
 
+/* The sample formats of an RfbenchBuffer: complex and real, floating and integer. */
+enum RfbenchSampleFormat : uint32_t {
+  RFBENCH_SAMPLES_CF32 = 0,    /* interleaved float I, Q; 8 bytes per sample */
+  RFBENCH_SAMPLES_CI16 = 1,    /* interleaved int16_t I, Q; 4 bytes per sample */
+  RFBENCH_SAMPLES_CI8 = 2,     /* interleaved int8_t I, Q; 2 bytes per sample */
+  RFBENCH_SAMPLES_F32 = 3,     /* float; 4 bytes per sample */
+  RFBENCH_SAMPLES_I16 = 4,     /* int16_t; 2 bytes per sample */
+  RFBENCH_SAMPLES_I8 = 5,      /* int8_t; 1 byte per sample */
+  RFBENCH_SAMPLES_UNKNOWN = 6, /* the driver returned a format it does not know */
+};
+typedef enum RfbenchSampleFormat RfbenchSampleFormat;
+
+/*
+ * A block of memory the engine owns and the driver writes: capacity_bytes covers the whole block and channel c of the data starts at
+ * data + c * channel_stride_bytes, with the samples of a channel following each other; channel_stride_bytes is 0 for a single channel.
+ * The value of a raw sample s of an integer format is s * scale + offset; scale and offset are 1 and 0 for the float formats. The
+ * engine sets data, capacity_bytes, channel_stride_bytes and the format it can read and the driver leaves them; the driver sets the
+ * channels it filled, and with a future integer format also its scale and offset. The engine sends the float formats only until it
+ * learns to negotiate the integer ones.
+ */
+typedef struct RfbenchBuffer {
+  void *data;
+  uint64_t capacity_bytes;
+  uint32_t channels;             /* at least 1 */
+  uint32_t format;               /* RfbenchSampleFormat */
+  uint64_t channel_stride_bytes; /* the distance between the starts of two channels, 0 for a single channel */
+  double scale;                  /* of the integer formats; 1 for the float ones */
+  double offset;                 /* of the integer formats; 0 for the float ones */
+} RfbenchBuffer;
+
 /* ---- spectrum.v1: a swept or FFT spectrum trace ---- */
 
 #define RFBENCH_SPECTRUM_V1 "spectrum.v1"
@@ -399,10 +430,12 @@ typedef struct RfbenchSpectrumLimits {
 
 typedef struct RfbenchTrace {
   uint32_t struct_size;
-  uint32_t capacity; /* points the buffer holds */
-  float *levels;     /* the engine's buffer */
-  uint32_t points;   /* points written, equally spaced from start_hz to stop_hz; the points needed with BUFFER_TOO_SMALL */
-  uint32_t flags;    /* RfbenchResultFlags */
+  uint32_t points; /* points written, equally spaced from start_hz to stop_hz; the points needed with BUFFER_TOO_SMALL */
+  uint32_t flags;  /* RfbenchResultFlags */
+  uint32_t reserved0;
+  /* The engine's buffer, of the F32 format, holding two channels: the levels, and space for the negative peaks of AUTO_PEAK.
+   * The driver sets channels to 1 when it did not write the second channel. */
+  RfbenchBuffer levels;
   double start_hz;
   double stop_hz;
   double level_accuracy_db; /* the device's specified level accuracy for these settings, NaN when unknown */
@@ -410,7 +443,6 @@ typedef struct RfbenchTrace {
   RfbenchTimestamp end;     /* the time just after the last point */
   RfbenchLevelUnit unit;
   RfbenchCalibration calibration;
-  float *negative_levels;       /* the engine's buffer of capacity points for the negative peaks of AUTO_PEAK, or nullptr */
   uint64_t settings_generation; /* the settings generation the trace was taken in */
 } RfbenchTrace;
 
@@ -426,8 +458,10 @@ typedef struct RfbenchSpectrumV1 {
    * with: one sweep in clear write and the hold modes, the running average after each sweep in average mode (flagged NOT_SETTLED
    * until average_count sweeps are in). With a span of 0 the points are equally spaced in time from start to end. It
    * returns RFBENCH_ERROR_TIMEOUT when that trace is not complete after timeout_ns, and the next call continues it; it returns
-   * RFBENCH_ERROR_BUFFER_TOO_SMALL with points set when the trace exceeds capacity, and the next call delivers that trace. With
-   * AUTO_PEAK, levels gets the peaks and negative_levels, when not nullptr, the negative peaks.
+   * RFBENCH_ERROR_BUFFER_TOO_SMALL with points set when the trace has more points than the levels buffer holds per channel, and the
+   * next call delivers that trace. With
+   * AUTO_PEAK, the peaks go to the first channel of levels and the negative peaks to its second, with channels left at 2; a driver
+   * without negative peaks sets channels to 1.
    */
   RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchTrace *trace, RfbenchSpectrumSettings *applied, RfbenchError *error);
 } RfbenchSpectrumV1;
@@ -435,13 +469,6 @@ typedef struct RfbenchSpectrumV1 {
 /* ---- iq.v1: complex samples at a center frequency ---- */
 
 #define RFBENCH_IQ_V1 "iq.v1"
-
-enum RfbenchSampleFormat : uint32_t {
-  RFBENCH_SAMPLES_CF32 = 0,    /* interleaved float I, Q */
-  RFBENCH_SAMPLES_CS16 = 1,    /* interleaved int16_t I, Q */
-  RFBENCH_SAMPLES_UNKNOWN = 2, /* the driver returned a format it does not know */
-};
-typedef enum RfbenchSampleFormat RfbenchSampleFormat;
 
 enum RfbenchIqField : uint64_t {
   RFBENCH_IQ_FREQUENCY = 1ULL << 0U, /* center_hz */
@@ -485,18 +512,19 @@ typedef struct RfbenchIqLimits {
 
 typedef struct RfbenchIqBlock {
   uint32_t struct_size;
-  uint32_t capacity; /* samples (I and Q pairs) the buffer holds */
-  void *samples;     /* the engine's buffer, in the applied format */
-  uint32_t count;    /* samples written */
-  uint32_t flags;    /* RfbenchResultFlags */
+  uint32_t count; /* samples written, of the format of the buffer */
+  uint32_t flags; /* RfbenchResultFlags */
+  uint32_t reserved0;
+  /* The engine's buffer, of the applied format the engine has set; the driver writes its samples and the channels it filled. */
+  RfbenchBuffer samples;
   /* index of the first sample since start, counted on across restarts inside configure; a jump shows lost samples */
   uint64_t first_sample;
   uint64_t settings_generation; /* the settings generation (see Settings above) every sample of the block was taken in */
-  double full_scale;            /* the sample magnitude of 0 dBFS */
+  double full_scale;            /* the raw sample magnitude of 0 dBFS */
   double level_accuracy_db;     /* NaN when unknown */
   RfbenchTimestamp time;        /* the time of the first sample */
   RfbenchCalibration calibration;
-  uint32_t reserved0;
+  uint32_t reserved1;
 } RfbenchIqBlock;
 
 typedef struct RfbenchIqV1 {

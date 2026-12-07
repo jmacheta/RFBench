@@ -64,7 +64,7 @@ struct Peak {
  * highest point, the lowest frequency of a plateau. A band power marker keeps its frequency and integrates the power of its span with
  * enbw_hz, and has no level when the span leaves the trace or enbw_hz is unknown.
  */
-[[nodiscard]] std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Trace const &trace, double enbw_hz);
+[[nodiscard]] std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Result const &trace, double enbw_hz);
 
 /**
  * Finds the peaks of a trace: local maxima that rise at least excursion_db above the higher of the two bases on either side, each base
@@ -78,7 +78,7 @@ struct Peak {
  *
  * @return the peaks, highest first and from the lowest frequency among equals
  */
-[[nodiscard]] std::vector<Peak> find_peaks(Trace const &trace, std::size_t count, std::optional<double> threshold, double excursion_db);
+[[nodiscard]] std::vector<Peak> find_peaks(Result const &trace, std::size_t count, std::optional<double> threshold, double excursion_db);
 
 } // namespace rfbench
 

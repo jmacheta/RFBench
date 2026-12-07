@@ -3,6 +3,7 @@
 #define RFBENCH_TEST_CONTROL_TEST_SUPPORT_HPP
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <future>
 #include <memory>
@@ -22,14 +23,15 @@ namespace control_test {
  *
  * @param address the address
  * @param on_state the state listener
+ * @param buffer_pool_bytes the byte budget of the instrument's BufferPool, the default for 0
  *
  * @return the instrument
  */
-[[nodiscard]] inline std::unique_ptr<rfbench::InstrumentControl> open(std::string_view address,
-                                                                      std::move_only_function<void(rfbench::InstrumentState)> on_state = nullptr) {
+[[nodiscard]] inline std::unique_ptr<rfbench::InstrumentControl>
+open(std::string_view address, std::move_only_function<void(rfbench::InstrumentState)> on_state = nullptr, std::size_t buffer_pool_bytes = 0) {
   auto instrument = rfbench::Instrument::open(address);
   EXPECT_TRUE(instrument.has_value());
-  return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state));
+  return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state), nullptr, nullptr, buffer_pool_bytes);
 }
 
 /**

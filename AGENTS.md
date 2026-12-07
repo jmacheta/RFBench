@@ -13,4 +13,5 @@ document for your task.
 | What comes next, open decisions | [doc/roadmap.md](doc/roadmap.md) |
 
 The JSON-RPC server, the web GUI and the `rfb serve` and `rfb token` commands are frozen: they build only with
-`RFBENCH_SERVER=ON` and take no changes.
+`RFBENCH_SERVER=ON` and take no changes; they do not follow the ABI work and do not compile until they are ported back as
+the web API.

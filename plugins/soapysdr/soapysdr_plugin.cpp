@@ -1062,10 +1062,11 @@ Result SoapyInstrument::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
       }
       streamed = true;
       auto const left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
-      std::array<void *, 1> const buffers{block.samples};
+      std::array<void *, 1> const buffers{block.samples.data};
       int flags = 0;
       long long time_ns = 0;
-      int const count = device->readStream(stream, buffers.data(), block.capacity, flags, time_ns,
+      auto const capacity = static_cast<std::size_t>(rfbench::driver::buffer_capacity(block.samples, sizeof(std::complex<float>)));
+      int const count = device->readStream(stream, buffers.data(), capacity, flags, time_ns,
                                            static_cast<long>(std::clamp<std::chrono::microseconds>(left, 0us, read_slice).count()));
       if(count > 0) {
         double const rate = settings.sample_rate_hz;
@@ -1075,6 +1076,7 @@ Result SoapyInstrument::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
         }
         end_time = timed ? std::optional{time_ns + std::llround(count * 1e9 / rate)} : std::nullopt;
         block.count = static_cast<std::uint32_t>(count);
+        block.samples.channels = 1;
         block.flags = overflowed ? RFBENCH_RESULT_GAP : 0U;
         block.first_sample = next_sample;
         block.settings_generation = settings.settings_generation;

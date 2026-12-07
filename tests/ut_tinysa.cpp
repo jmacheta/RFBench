@@ -103,17 +103,17 @@ TEST(TinySa, ReadsTheSettingsFromTheDeviceAndAcquiresATrace) {
   EXPECT_EQ(applied->settings_generation, 2U);
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  ASSERT_EQ(trace->levels.size(), 51U);
+  ASSERT_EQ(trace->levels().size(), 51U);
   EXPECT_EQ(trace->start_hz, 75e6);
   EXPECT_EQ(trace->stop_hz, 125e6);
-  EXPECT_EQ(trace->settings_generation, 2U);
+  EXPECT_EQ(trace->header.settings_generation, 2U);
   EXPECT_EQ(trace->applied.settings_generation, 2U);
-  EXPECT_EQ(trace->unit, RFBENCH_UNIT_DBM);
+  EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
   EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
-  EXPECT_EQ(trace->start.source, RFBENCH_TIME_HOST);
+  EXPECT_EQ(trace->header.time.source, RFBENCH_TIME_HOST);
   EXPECT_TRUE(std::isnan(trace->level_accuracy_db));
-  EXPECT_LE(trace->start.ns, trace->end.ns);
-  auto const [lowest, highest] = std::ranges::minmax_element(trace->levels);
+  EXPECT_LE(trace->header.time.ns, trace->end.ns);
+  auto const [lowest, highest] = std::ranges::minmax_element(trace->levels());
   EXPECT_GT(*lowest, -120.0F);
   EXPECT_LT(*highest, -20.0F);
 }
@@ -133,7 +133,7 @@ TEST(TinySa, RoundsTheRbwToTheDevicesSetAndReadsItBack) {
   EXPECT_EQ(applied->points, 101U);
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value());
-  EXPECT_EQ(trace->levels.size(), 101U);
+  EXPECT_EQ(trace->levels().size(), 101U);
   EXPECT_EQ(trace->applied.rbw_hz, 30e3);
 }
 
@@ -148,10 +148,10 @@ TEST(TinySa, AutomaticSettingsAreReadBackAfterTheTrace) {
   EXPECT_EQ(result->manual.rbw_hz, 30e3);
   EXPECT_TRUE(result->automatic.rbw_auto);
   EXPECT_TRUE(result->automatic.attenuation_auto);
-  EXPECT_EQ(result->trace.levels.size(), 41U);
+  EXPECT_EQ(result->trace.levels().size(), 41U);
   EXPECT_TRUE(result->trace.applied.rbw_auto);
-  EXPECT_GT(result->trace.settings_generation, 1U);
-  EXPECT_EQ(result->read_again.settings_generation, result->trace.settings_generation);
+  EXPECT_GT(result->trace.header.settings_generation, 1U);
+  EXPECT_EQ(result->read_again.settings_generation, result->trace.header.settings_generation);
 }
 
 TEST(TinySa, DeviceSettingsAreReadSetAndRestored) {
@@ -177,7 +177,7 @@ TEST(TinySa, DeviceSettingsAreReadSetAndRestored) {
   EXPECT_GT(result->generation_changed, result->generation_defaults);
   auto const trace = instrument.spectrum()->acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  EXPECT_EQ(trace->levels.size(), 450U);
+  EXPECT_EQ(trace->levels().size(), 450U);
 }
 
 TEST(TinySa, RefusesBadDeviceSettingsWithoutTalkingToTheDevice) {
@@ -251,7 +251,7 @@ TEST(TinySa, ATimeoutLeavesTheScanRunningAndAnAbortEndsTheCall) {
   EXPECT_EQ(spectrum.acquire(20ms).error().status, RFBENCH_ERROR_TIMEOUT);
   EXPECT_EQ(spectrum.acquire(20ms).error().status, RFBENCH_ERROR_TIMEOUT) << "the scan is not sent again";
   std::atomic<bool> done = false;
-  std::expected<rfbench::Trace, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
+  std::expected<rfbench::Result, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
   std::thread scan{[&] {
     trace = spectrum.acquire(60s);
     done = true;
@@ -270,7 +270,7 @@ TEST(TinySa, ATimeoutLeavesTheScanRunningAndAnAbortEndsTheCall) {
   EXPECT_LT(std::chrono::steady_clock::now() - resync_started, 1s);
   auto const next = spectrum.acquire(5s);
   ASSERT_TRUE(next.has_value()) << next.error().message; // the shell is synchronized again, and the scan is sent again
-  EXPECT_EQ(next->levels.size(), 51U);
+  EXPECT_EQ(next->levels().size(), 51U);
 }
 
 TEST(TinySa, AScanAfterAnAbortReadsTheFirmwaresMinus100) {
@@ -282,7 +282,7 @@ TEST(TinySa, AScanAfterAnAbortReadsTheFirmwaresMinus100) {
   slow.fields |= RFBENCH_SPECTRUM_RBW;
   ASSERT_TRUE(spectrum.configure(slow).has_value());
   std::atomic<bool> done = false;
-  std::expected<rfbench::Trace, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
+  std::expected<rfbench::Result, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
   std::thread scan{[&] {
     trace = spectrum.acquire(60s);
     done = true;
@@ -296,8 +296,8 @@ TEST(TinySa, AScanAfterAnAbortReadsTheFirmwaresMinus100) {
   EXPECT_EQ(trace.error().status, RFBENCH_ERROR_ABORTED);
   auto const again = spectrum.acquire(60s);
   ASSERT_TRUE(again.has_value()) << again.error().message;
-  ASSERT_EQ(again->levels.size(), 450U);
-  EXPECT_EQ(std::ranges::count(again->levels, -100.0F), 1);
+  ASSERT_EQ(again->levels().size(), 450U);
+  EXPECT_EQ(std::ranges::count(again->levels(), -100.0F), 1);
 }
 
 TEST(TinySa, ReadingTheSettingsAsksTheDeviceNothingAndLeavesAScanRunning) {
@@ -311,8 +311,8 @@ TEST(TinySa, ReadingTheSettingsAsksTheDeviceNothingAndLeavesAScanRunning) {
   EXPECT_EQ(settings->settings_generation, 2U);
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  EXPECT_EQ(trace->levels.size(), 51U);
-  EXPECT_EQ(trace->settings_generation, 2U);
+  EXPECT_EQ(trace->levels().size(), 51U);
+  EXPECT_EQ(trace->header.settings_generation, 2U);
 }
 
 TEST(TinySa, AFailedReadbackStillCountsTheChangeAndKeepsTheSettingsThatApply) {
@@ -338,7 +338,7 @@ TEST(TinySa, AFailedReadbackStillCountsTheChangeAndKeepsTheSettingsThatApply) {
   EXPECT_EQ(settings.settings_generation, 3U) << "the device may have taken the command";
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  EXPECT_EQ(trace->settings_generation, 3U);
+  EXPECT_EQ(trace->header.settings_generation, 3U);
   EXPECT_EQ(trace->applied.settings_generation, 3U);
 }
 

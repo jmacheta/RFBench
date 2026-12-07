@@ -68,13 +68,13 @@ TEST(LibreVna, SweepsAndSwitchesBetweenTheAnalyzerAndTheGenerator) {
   EXPECT_EQ(applied->points, 1001U);
   auto const trace = spectrum.acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  EXPECT_EQ(trace->levels.size(), 1001U);
+  EXPECT_EQ(trace->levels().size(), 1001U);
   EXPECT_EQ(trace->start_hz, tone_hz - 1e6);
   EXPECT_EQ(trace->stop_hz, tone_hz + 1e6);
-  EXPECT_EQ(trace->unit, RFBENCH_UNIT_DBM);
+  EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
   EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
-  EXPECT_EQ(trace->settings_generation, applied->settings_generation);
-  EXPECT_LT(trace->levels[500], -60.0F);
+  EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
+  EXPECT_LT(trace->levels()[500], -60.0F);
   auto const generating = generator.configure(source(-40.0, false));
   ASSERT_TRUE(generating.has_value()) << generating.error().message;
   EXPECT_FALSE(generating->output_on);

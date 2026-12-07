@@ -18,7 +18,6 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using driver::fail;
-using driver::Result;
 
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr std::uint32_t min_points = 64;
@@ -73,7 +72,7 @@ IqSpectrum::~IqSpectrum() {
   }
 }
 
-Result IqSpectrum::know_settings() {
+driver::Result IqSpectrum::know_settings() {
   if(iq_applied.has_value()) {
     return {};
   }
@@ -148,7 +147,7 @@ std::expected<bool, driver::Failure> IqSpectrum::fit_span(double width_hz, std::
   return raised;
 }
 
-Result IqSpectrum::refresh() {
+driver::Result IqSpectrum::refresh() {
   if(!iq_applied.has_value()) {
     return know_settings();
   }
@@ -232,7 +231,7 @@ void IqSpectrum::restart_trace() {
   trace_after_ns.reset();
 }
 
-Result IqSpectrum::limits(RfbenchSpectrumLimits &limits) const {
+driver::Result IqSpectrum::limits(RfbenchSpectrumLimits &limits) const {
   auto const device = iq.limits();
   if(!device.has_value()) {
     return fail_with(device.error());
@@ -252,8 +251,8 @@ Result IqSpectrum::limits(RfbenchSpectrumLimits &limits) const {
   return {};
 }
 
-Result IqSpectrum::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumSettings &applied) {
-  if(Result known = refresh(); !known.has_value()) {
+driver::Result IqSpectrum::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumSettings &applied) {
+  if(driver::Result known = refresh(); !known.has_value()) {
     return known;
   }
   report(applied);
@@ -328,15 +327,17 @@ Result IqSpectrum::configure(RfbenchSpectrumSettings const &requested, RfbenchSp
   return {};
 }
 
-Result IqSpectrum::deliver(Finished const &finished, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
+driver::Result IqSpectrum::deliver(Finished const &finished, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
   trace.points = points;
-  if(trace.capacity < points) {
+  if(driver::buffer_capacity(trace.levels, sizeof(float)) < points) {
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the trace has " + std::to_string(points) + " points");
   }
-  std::ranges::copy(finished.levels, trace.levels);
-  if(trace.negative_levels != nullptr && !finished.negative_levels.empty()) {
-    std::ranges::copy(finished.negative_levels, trace.negative_levels);
+  std::ranges::copy(finished.levels, driver::buffer_channel<float>(trace.levels, 0));
+  bool const negative = trace.levels.channels > 1 && !finished.negative_levels.empty();
+  if(negative) {
+    std::ranges::copy(finished.negative_levels, driver::buffer_channel<float>(trace.levels, 1));
   }
+  trace.levels.channels = negative ? 2U : 1U;
   trace.flags = finished.flags;
   trace.start_hz = center_hz - (span_hz / 2);
   trace.stop_hz = center_hz + (span_hz / 2);
@@ -352,11 +353,11 @@ Result IqSpectrum::deliver(Finished const &finished, RfbenchTrace &trace, Rfbenc
   return {};
 }
 
-Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
+driver::Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
   if(timeout_ns < 0) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative");
   }
-  if(Result known = know_settings(); !known.has_value()) {
+  if(driver::Result known = know_settings(); !known.has_value()) {
     return known;
   }
   report(applied);

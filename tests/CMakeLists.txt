@@ -87,8 +87,9 @@ target_link_libraries(rfbench_ut_iq_spectrum PRIVATE GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_iq_spectrum sim)
 gtest_discover_tests(rfbench_ut_iq_spectrum)
 
-# rfbench_acquisition: the control thread, the epoch and the arbiter on the built-in sim, and the fixed safety regressions of plan §2.4
-add_executable(rfbench_ut_acquisition ut_instrument_control.cpp)
+# rfbench_acquisition: the control thread, the epoch and the arbiter on the built-in sim, the buffers, results and subscriber queues, and the fixed
+# safety regressions of plan §2.4
+add_executable(rfbench_ut_acquisition ut_buffers.cpp ut_instrument_control.cpp)
 target_link_libraries(rfbench_ut_acquisition PRIVATE rfbench_acquisition GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_acquisition sim)
 gtest_discover_tests(rfbench_ut_acquisition)

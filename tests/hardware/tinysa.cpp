@@ -86,14 +86,14 @@ TEST_F(TinySaHardware, SweepsWithPlausibleLevels) {
   EXPECT_EQ(applied->span_hz, 50e6);
   auto const trace = spectrum.acquire(60s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  ASSERT_EQ(trace->levels.size(), 51U);
+  ASSERT_EQ(trace->levels().size(), 51U);
   EXPECT_EQ(trace->start_hz, 75e6);
   EXPECT_EQ(trace->stop_hz, 125e6);
-  auto const [lowest, highest] = std::ranges::minmax_element(trace->levels);
+  auto const [lowest, highest] = std::ranges::minmax_element(trace->levels());
   EXPECT_GT(*lowest, -140.0F) << "noise floor";
   EXPECT_LT(*highest, 0.0F) << "no input signal is that strong";
-  EXPECT_EQ(trace->unit, RFBENCH_UNIT_DBM);
-  EXPECT_EQ(trace->settings_generation, applied->settings_generation);
+  EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
+  EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
 }
 
 TEST_F(TinySaHardware, AttenuationAndAutomaticSettings) {
@@ -111,9 +111,9 @@ TEST_F(TinySaHardware, AttenuationAndAutomaticSettings) {
   EXPECT_EQ(result->manual.rbw_hz, 30e3);
   EXPECT_TRUE(result->automatic.rbw_auto);
   EXPECT_TRUE(result->automatic.attenuation_auto);
-  EXPECT_EQ(result->trace.levels.size(), 41U);
-  EXPECT_GT(result->trace.settings_generation, before->settings_generation);
-  EXPECT_EQ(result->read_again.settings_generation, result->trace.settings_generation);
+  EXPECT_EQ(result->trace.levels().size(), 41U);
+  EXPECT_GT(result->trace.header.settings_generation, before->settings_generation);
+  EXPECT_EQ(result->read_again.settings_generation, result->trace.header.settings_generation);
   RfbenchSpectrumSettings restore = rfbench::make_spectrum_settings(); // the settings the device had
   restore.rbw_hz = before->rbw_hz;
   restore.rbw_auto = false;
@@ -168,7 +168,7 @@ TEST_F(TinySaHardware, AbortEndsAScanAndTheDeviceStaysUsable) {
   slow.fields |= RFBENCH_SPECTRUM_RBW;
   ASSERT_TRUE(spectrum.configure(slow).has_value());
   std::atomic<bool> done = false;
-  std::expected<rfbench::Trace, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
+  std::expected<rfbench::Result, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
   std::thread scan{[&] {
     trace = spectrum.acquire(120s);
     done = true;
@@ -185,7 +185,7 @@ TEST_F(TinySaHardware, AbortEndsAScanAndTheDeviceStaysUsable) {
   EXPECT_EQ(trace.error().status, RFBENCH_ERROR_ABORTED);
   auto const again = spectrum.acquire(120s); // waits for the end of the abandoned scan, then scans again
   ASSERT_TRUE(again.has_value()) << again.error().message;
-  EXPECT_EQ(again->levels.size(), 450U);
+  EXPECT_EQ(again->levels().size(), 450U);
   RfbenchSpectrumSettings restore = rfbench::make_spectrum_settings();
   restore.rbw_hz = before->rbw_hz;
   restore.rbw_auto = false;

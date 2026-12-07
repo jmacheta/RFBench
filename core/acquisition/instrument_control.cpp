@@ -7,6 +7,7 @@
 #include <tuple>
 #include <utility>
 
+#include "rfbench/driver.hpp"
 #include "rfbench/log.hpp"
 
 namespace rfbench {
@@ -19,6 +20,18 @@ constexpr std::chrono::nanoseconds acquire_slice = 100ms; // how long a sweep ho
 constexpr std::chrono::milliseconds abort_repeat = 10ms;  // how often an abort is sent again until the call returns
 constexpr std::chrono::seconds failed_sweep_pause = 1s;   // the pause after a failed acquire before a sweep tries again
 constexpr std::chrono::nanoseconds longest_timeout = std::chrono::hours{24 * 365}; // a longer acquire timeout waits as long
+constexpr std::chrono::milliseconds pool_retry_pause = 10ms;                       // the pause before a sweep asks the exhausted pool again
+constexpr std::uint32_t default_trace_points = 1001;                               // the points a block is sized for before the first trace is known
+constexpr std::uint32_t max_trace_points = 1U << 24U;                              // what a driver may ask for with BUFFER_TOO_SMALL
+
+/**
+ * The bytes of a block that holds a trace of this many points, two F32 channels: the levels and the negative peaks.
+ *
+ * @param points the points per channel
+ *
+ * @return the bytes
+ */
+[[nodiscard]] constexpr std::size_t trace_block_bytes(std::uint32_t points) noexcept { return static_cast<std::size_t>(points) * 2U * sizeof(float); }
 
 /**
  * Makes an error of the engine's own.
@@ -51,11 +64,13 @@ template <class List> [[nodiscard]] List take_client(List &list, ClientId client
 } // namespace
 
 InstrumentControl::InstrumentControl(Instrument instrument, std::move_only_function<void(InstrumentState)> on_state,
-                                     std::move_only_function<void(std::vector<std::string>)> on_mode_changed, std::unique_ptr<ControlArbiter> arbiter)
+                                     std::move_only_function<void(std::vector<std::string>)> on_mode_changed, std::unique_ptr<ControlArbiter> arbiter,
+                                     std::size_t buffer_pool_bytes)
     : instrument{std::move(instrument)}, arbiter{arbiter != nullptr ? std::move(arbiter) : std::make_unique<ExclusiveControl>()},
       spectrum{this->instrument->spectrum()}, device_settings{this->instrument->device_settings()}, source{this->instrument->signal_source()},
-      outputs{this->instrument->has_outputs()}, on_state{std::move(on_state)}, on_mode_changed{std::move(on_mode_changed)},
-      control{[this] { run(); }}, aborter{[this](std::stop_token const &stop) { repeat_aborts(stop); }} {}
+      pool{buffer_pool_bytes != 0 ? buffer_pool_bytes : default_buffer_pool_bytes}, outputs{this->instrument->has_outputs()},
+      on_state{std::move(on_state)}, on_mode_changed{std::move(on_mode_changed)}, control{[this] { run(); }},
+      aborter{[this](std::stop_token const &stop) { repeat_aborts(stop); }} {}
 
 InstrumentControl::~InstrumentControl() { close(); }
 
@@ -118,12 +133,12 @@ void InstrumentControl::restart_hold() {
   negatives = {};
 }
 
-void InstrumentControl::fold(Accumulator &held, std::vector<float> &levels) const {
+void InstrumentControl::fold(Accumulator &held, std::span<float> levels) const {
   if(levels.empty()) {
     return;
   }
   if(held.sweeps == 0 || held.levels.size() != levels.size()) {
-    held = {.levels = levels, .sweeps = 1};
+    held = {.levels = {levels.begin(), levels.end()}, .sweeps = 1};
     return;
   }
   held.sweeps = std::min(held.sweeps + 1, average_count);
@@ -143,12 +158,13 @@ void InstrumentControl::fold(Accumulator &held, std::vector<float> &levels) cons
       break;
     }
     }
+    levels[index] = old; // the sweep the subscribers see is the held one
   }
-  levels = held.levels;
 }
 
-void InstrumentControl::apply_trace_mode(Trace &trace) {
-  add_trace_mode(trace.applied);
+void InstrumentControl::apply_trace_mode(PooledTrace &pooled) {
+  RfbenchTrace &trace = pooled.trace;
+  add_trace_mode(pooled.applied);
   if(trace_mode == RFBENCH_TRACE_CLEAR_WRITE) {
     return;
   }
@@ -156,8 +172,11 @@ void InstrumentControl::apply_trace_mode(Trace &trace) {
     restart_hold();
     held_generation = trace.settings_generation;
   }
-  fold(peaks, trace.levels);
-  fold(negatives, trace.negative_levels);
+  using driver::buffer_channel;
+  fold(peaks, std::span{buffer_channel<float>(trace.levels, 0), trace.points});
+  if(trace.levels.channels > 1) {
+    fold(negatives, std::span{buffer_channel<float>(trace.levels, 1), trace.points});
+  }
   if(trace_mode == RFBENCH_TRACE_AVERAGE && peaks.sweeps < average_count) {
     trace.flags |= RFBENCH_RESULT_NOT_SETTLED;
   }
@@ -186,6 +205,7 @@ void InstrumentControl::run() {
   std::unique_lock lock{mutex};
   while(!closing) {
     auto const now = std::chrono::steady_clock::now();
+    std::erase_if(queues, [](std::weak_ptr<Subscriber> const &queue) { return queue.expired(); }); // a released queue stops the sweeps it started
     bool const can_sweep = spectrum.has_value() && current_state != InstrumentState::disconnected;
     std::vector<Waiter> failed;
     for(auto waiter = waiters.begin(); waiter != waiters.end();) {
@@ -222,7 +242,7 @@ void InstrumentControl::run() {
       running_client.reset();
       continue;
     }
-    bool const wanted = can_sweep && (!waiters.empty() || !subscribers.empty());
+    bool const wanted = can_sweep && (!waiters.empty() || !subscribers.empty() || !queues.empty());
     if(wanted && now >= retry_time) {
       lock.unlock();
       sweep();
@@ -243,7 +263,9 @@ void InstrumentControl::run() {
       wake = std::min(wake, retry_time);
     }
     // a waiting acquire wakes the thread also when it cannot sweep, so that the acquire fails at once
-    auto const has_work = [&] { return closing || !jobs.empty() || (!wanted && (!waiters.empty() || (can_sweep && !subscribers.empty()))); };
+    auto const has_work = [&] {
+      return closing || !jobs.empty() || (!wanted && (!waiters.empty() || (can_sweep && (!subscribers.empty() || !queues.empty()))));
+    };
     if(wake == std::chrono::steady_clock::time_point::max()) {
       changed.wait(lock, has_work);
     } else {
@@ -263,27 +285,62 @@ void InstrumentControl::repeat_aborts(std::stop_token const &stop) {
   }
 }
 
-void InstrumentControl::sweep() {
-  auto result = call_driver([this] { return spectrum->acquire(acquire_slice); }, InstrumentState::sweeping);
-  if(!result.has_value() && result.error().status == RFBENCH_ERROR_TIMEOUT) {
-    return; // the trace is not complete yet: the next slice continues it
+std::expected<PooledTrace, Error> InstrumentControl::acquire_round() {
+  std::size_t bytes = trace_block_bytes(last_trace_points != 0 ? last_trace_points : default_trace_points);
+  auto block = pool.try_acquire(bytes);
+  if(block == nullptr) {
+    gap_pending = true; // the pool is exhausted: the trace goes to no one and the next one tells with a GAP
+    retry_time = std::chrono::steady_clock::now() + pool_retry_pause;
+    return std::unexpected{make_error(RFBENCH_ERROR_TIMEOUT, "the buffer pool is exhausted")};
   }
-  if(result.has_value() && result->settings_generation == generation) {
+  auto pooled = spectrum->acquire_into(acquire_slice, std::move(block), bytes);
+  if(!pooled.has_value() && pooled.error().error.status == RFBENCH_ERROR_BUFFER_TOO_SMALL) {
+    std::uint32_t const needed = pooled.error().points_needed;
+    if(needed <= max_trace_points) {
+      std::size_t const bigger = trace_block_bytes(needed);
+      if(auto grown = pool.try_acquire(bigger); grown != nullptr) {
+        last_trace_points = needed; // the next block is sized for this trace already
+        pooled = spectrum->acquire_into(acquire_slice, std::move(grown), bigger);
+      } else {
+        gap_pending = true;
+        retry_time = std::chrono::steady_clock::now() + pool_retry_pause;
+        return std::unexpected{make_error(RFBENCH_ERROR_TIMEOUT, "the buffer pool cannot hold the trace")};
+      }
+    }
+  }
+  if(!pooled.has_value()) {
+    return std::unexpected{std::move(pooled).error().error};
+  }
+  return std::move(pooled).value();
+}
+
+void InstrumentControl::sweep() {
+  auto result = call_driver([this] { return acquire_round(); }, InstrumentState::sweeping);
+  if(!result.has_value() && result.error().status == RFBENCH_ERROR_TIMEOUT) {
+    return; // the trace is not complete yet, or the pool has no block: the next slice continues
+  }
+  if(result.has_value() && result->trace.settings_generation == generation) {
     apply_trace_mode(*result);
   } else if(result.has_value()) {
-    log(RFBENCH_LOG_DEBUG, instrument->address() + ": dropped a trace of settings generation " + std::to_string(result->settings_generation) +
+    log(RFBENCH_LOG_DEBUG, instrument->address() + ": dropped a trace of settings generation " + std::to_string(result->trace.settings_generation) +
                                ", the current one is " + std::to_string(generation));
     note_generation(call_driver([this] { return spectrum->settings(); })); // the settings may have changed without a configure
     return;
   }
   std::vector<Waiter> served;
-  std::vector<std::shared_ptr<TraceCallback>> receivers;
+  std::vector<std::shared_ptr<ResultCallback>> receivers;
+  std::vector<std::shared_ptr<Subscriber>> receivers_queues;
   {
     std::scoped_lock const lock{mutex};
     served.swap(waiters);
     if(result.has_value()) {
       for(auto const &[subscription, on_trace] : subscribers) {
         receivers.push_back(on_trace);
+      }
+      for(auto const &queue : queues) {
+        if(auto const alive = queue.lock(); alive != nullptr) {
+          receivers_queues.push_back(alive);
+        }
       }
       delivering = true;
     }
@@ -298,9 +355,17 @@ void InstrumentControl::sweep() {
     }
     return;
   }
-  auto const trace = std::make_shared<Trace const>(*std::move(result));
+  if(gap_pending) {
+    result->trace.flags |= RFBENCH_RESULT_GAP;
+    gap_pending = false;
+  }
+  last_trace_points = result->trace.points;
+  auto const trace = make_spectrum_result(RFBENCH_SPECTRUM_V1, spectrum->index(), result->trace, result->applied, std::move(result->block));
   for(auto const &on_trace : receivers) {
     (*on_trace)(trace);
+  }
+  for(auto const &queue : receivers_queues) {
+    queue->publish(trace);
   }
   {
     std::scoped_lock const lock{mutex};
@@ -567,7 +632,7 @@ double InstrumentControl::max_output_level() const noexcept { return max_output_
 
 bool InstrumentControl::has_outputs() const noexcept { return outputs; }
 
-void InstrumentControl::acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Trace const>> done) {
+void InstrumentControl::acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Result const>> done) {
   if(timeout < std::chrono::nanoseconds::zero()) {
     done(std::unexpected{make_error(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative")});
     return;
@@ -584,9 +649,9 @@ void InstrumentControl::acquire(ClientId client, std::chrono::nanoseconds timeou
   done(std::unexpected{make_error(RFBENCH_ERROR_ABORTED, "the instrument is closed")});
 }
 
-SubscriptionId InstrumentControl::subscribe(TraceCallback on_trace) {
+SubscriptionId InstrumentControl::subscribe(ResultCallback on_trace) {
   std::scoped_lock const lock{mutex};
-  subscribers.emplace(++last_subscription, std::make_shared<TraceCallback>(std::move(on_trace)));
+  subscribers.emplace(++last_subscription, std::make_shared<ResultCallback>(std::move(on_trace)));
   changed.notify_all();
   return last_subscription;
 }
@@ -597,6 +662,19 @@ void InstrumentControl::unsubscribe(SubscriptionId subscription) {
   if(std::this_thread::get_id() != control.get_id()) {
     changed.wait(lock, [&] { return !delivering; });
   }
+}
+
+std::shared_ptr<Subscriber> InstrumentControl::add_subscriber(Subscriber::Policy policy, std::size_t capacity) {
+  std::scoped_lock const lock{mutex};
+  auto subscriber = std::make_shared<Subscriber>(policy, capacity);
+  queues.push_back(subscriber);
+  changed.notify_all();
+  return subscriber;
+}
+
+void InstrumentControl::remove_subscriber(std::shared_ptr<Subscriber> const &subscriber) {
+  std::scoped_lock const lock{mutex};
+  std::erase_if(queues, [&](std::weak_ptr<Subscriber> const &queue) { return queue.expired() || queue.lock() == subscriber; });
 }
 
 void InstrumentControl::abort() {

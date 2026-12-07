@@ -2,6 +2,7 @@
 #define RFBENCH_TESTS_TINYSA_SCENARIOS_HPP
 
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -16,7 +17,7 @@ namespace tinysa_scenarios {
 struct AttenuationResult {
   RfbenchSpectrumSettings manual;     // after setting 10 dB and 30 kHz
   RfbenchSpectrumSettings automatic;  // after setting both automatic
-  rfbench::Trace trace;               // taken in automatic attenuation and RBW
+  rfbench::Result trace;              // taken in automatic attenuation and RBW
   RfbenchSpectrumSettings read_again; // the settings read back after the trace
 };
 

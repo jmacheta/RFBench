@@ -113,12 +113,13 @@ struct Peak {
  *
  * @return its peak and floor
  */
-[[nodiscard]] Peak peak_of(rfbench::Trace const &trace) {
-  auto const highest = std::ranges::max_element(trace.levels);
-  double const step_hz = (trace.stop_hz - trace.start_hz) / static_cast<double>(trace.levels.size() - 1);
-  std::vector<float> sorted = trace.levels;
+[[nodiscard]] Peak peak_of(rfbench::Result const &trace) {
+  auto const levels = trace.levels();
+  auto const highest = std::ranges::max_element(levels);
+  double const step_hz = (trace.stop_hz - trace.start_hz) / static_cast<double>(levels.size() - 1);
+  std::vector<float> sorted(levels.begin(), levels.end());
   std::ranges::sort(sorted);
-  return {.frequency_hz = trace.start_hz + step_hz * static_cast<double>(highest - trace.levels.begin()),
+  return {.frequency_hz = trace.start_hz + step_hz * static_cast<double>(highest - levels.begin()),
           .level = *highest,
           .floor = sorted[sorted.size() / 2],
           .step_hz = step_hz};
@@ -159,15 +160,15 @@ TEST_F(LibreVnaHardware, SweepsSwitchesModesAndRefusesLevelsOutsideItsRange) {
   EXPECT_EQ(applied->rbw_hz, 10e3);
   auto const trace = spectrum.acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
-  EXPECT_EQ(trace->levels.size(), 1001U);
+  EXPECT_EQ(trace->levels().size(), 1001U);
   EXPECT_EQ(trace->start_hz, tone_hz - span_hz / 2);
   EXPECT_EQ(trace->stop_hz, tone_hz + span_hz / 2);
-  EXPECT_EQ(trace->settings_generation, applied->settings_generation);
+  EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
   Peak const peak = peak_of(*trace);
   EXPECT_LT(peak.floor, -60.0);
   EXPECT_GT(peak.floor, -140.0);
   std::println("spectrum: 1001 points over 2 MHz, RBW 10 kHz, sweep {:.2f} s, floor {:.1f} dBm, peak {:.1f} dBm at {:.4f} MHz",
-               static_cast<double>(trace->end.ns - trace->start.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
+               static_cast<double>(trace->end.ns - trace->header.time.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
   // the generator mode, output off: the analyzer refuses until a configure of its own switches back
   auto const generating = generator.configure(source(-40.0, false));
   ASSERT_TRUE(generating.has_value()) << generating.error().message;

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "rfbench/plugin.h"
+#include "rfbench/result.hpp"
 
 // The engine's side of the instrument interface: C++ objects over the C tables of the drivers. Calls on one instrument come from one thread
 // at a time, as plugin.h requires.
@@ -64,20 +65,18 @@ struct SpectrumLimits {
   std::vector<std::uint32_t> points_values;
 };
 
-// A trace and what it was taken with.
-struct Trace {
-  std::vector<float> levels; // equally spaced from start_hz to stop_hz
-  std::uint32_t flags;       // RfbenchResultFlags
-  double start_hz;
-  double stop_hz;
-  double level_accuracy_db; // NaN when unknown
-  RfbenchTimestamp start;   // the time of the first point
-  RfbenchTimestamp end;     // the time just after the last point
-  RfbenchLevelUnit unit;
-  RfbenchCalibration calibration;
-  std::uint64_t settings_generation; // the generation the trace was taken in
-  RfbenchSpectrumSettings applied;
-  std::vector<float> negative_levels; // the negative peaks of AUTO_PEAK, empty when the driver delivered none
+// A trace the driver wrote into the block the caller passed, before it closes into a Result. The members of trace point into block,
+// which the holder may change until it publishes the result.
+struct PooledTrace {
+  std::shared_ptr<void> block;     // the memory the driver wrote, owned by the instrument's BufferPool
+  RfbenchTrace trace{};            // what the driver filled, sanitized
+  RfbenchSpectrumSettings applied; // the settings the trace was taken with
+};
+
+// Why an acquire into a block failed; points_needed is the points the trace has for BUFFER_TOO_SMALL, 0 for every other failure.
+struct AcquireFailure {
+  Error error;
+  std::uint32_t points_needed = 0;
 };
 
 // A device setting's description as a copy; the pointers of its fields are nullptr.
@@ -174,23 +173,44 @@ public:
   [[nodiscard]] std::expected<RfbenchSpectrumSettings, Error> settings() const;
 
   /**
-   * Takes one trace. The buffer starts with the points of the last trace (1001 before the first) and grows once when the driver says it
-   * is too small.
+   * Takes one trace into a block the caller owns. The driver writes into the block as into its own memory and the trace is not yet
+   * a Result: the holder may still fold trace modes into it before publishing.
+   *
+   * @param timeout how long to wait for the trace
+   * @param block the memory to write into, at least two channels of F32 samples
+   * @param capacity_bytes the size of the block
+   *
+   * @return the trace and what it was taken with, or why the driver failed, with the points needed when the block was too small
+   */
+  [[nodiscard]] std::expected<PooledTrace, AcquireFailure> acquire_into(std::chrono::nanoseconds timeout, std::shared_ptr<void> block,
+                                                                        std::size_t capacity_bytes) const;
+
+  /**
+   * Takes one trace into a block of its own. The block starts with the points of the last trace (1001 before the first) and grows
+   * once when the driver says it is too small.
    *
    * @param timeout how long to wait for the trace
    *
-   * @return the trace, or why the driver failed
+   * @return the result, which shares its block with the memory it was read into, or why the driver failed
    */
-  [[nodiscard]] std::expected<Trace, Error> acquire(std::chrono::nanoseconds timeout) const;
+  [[nodiscard]] std::expected<Result, Error> acquire(std::chrono::nanoseconds timeout) const;
+
+  /**
+   * Tells the instance's number within spectrum.v1 this handle reads.
+   *
+   * @return the index
+   */
+  [[nodiscard]] std::uint32_t index() const noexcept;
 
 private:
   friend class Instrument;
-  Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
+  Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept;
 
   void *self;
   RfbenchSpectrumV1 const *table;
   std::shared_ptr<EnumLog> enums;        // the unknown enumeration values logged for this instrument
   std::string address;                   // the instrument's address, the prefix of the log line
+  std::uint32_t instance;                // the instance's number within the class
   mutable std::uint32_t last_points = 0; // the points of the last trace, 0 before the first
 };
 
@@ -238,17 +258,37 @@ public:
    */
   [[nodiscard]] std::expected<IqBlock, Error> read(std::chrono::nanoseconds timeout, std::span<std::complex<float>> samples) const;
 
+  /**
+   * Reads the next samples into a block the caller owns and closes the block into a result; the applied format must be
+   * RFBENCH_SAMPLES_CF32. The result shares the block: what the driver wrote is what the result views.
+   *
+   * @param timeout how long to wait for the first sample
+   * @param block the memory to write into
+   * @param capacity_bytes the size of the block
+   *
+   * @return the result, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Result, Error> read(std::chrono::nanoseconds timeout, std::shared_ptr<void> block, std::size_t capacity_bytes) const;
+
   /** Stops streaming. */
   void stop() const noexcept;
 
+  /**
+   * Tells the instance's number within iq.v1 this handle reads.
+   *
+   * @return the index
+   */
+  [[nodiscard]] std::uint32_t index() const noexcept;
+
 private:
   friend class Instrument;
-  Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
+  Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept;
 
   void *self;
   RfbenchIqV1 const *table;
   std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
   std::string address;            // the instrument's address, the prefix of the log line
+  std::uint32_t instance;         // the instance's number within the class
 };
 
 // The signal_source.v1 capability of an open instrument, valid like Spectrum.

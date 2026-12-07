@@ -90,7 +90,7 @@ inline constexpr std::size_t max_limit_failures = 100;
  *
  * @return the power in the trace's unit, or why there is none: an unknown ENBW, or a band that leaves the trace by more than half a point
  */
-[[nodiscard]] std::expected<double, std::string> band_power(Trace const &trace, double center_hz, double bandwidth_hz, double enbw_hz);
+[[nodiscard]] std::expected<double, std::string> band_power(Result const &trace, double center_hz, double bandwidth_hz, double enbw_hz);
 
 /**
  * Estimates the noise floor of a trace as the level that a tenth of its points lie below.
@@ -99,7 +99,7 @@ inline constexpr std::size_t max_limit_failures = 100;
  *
  * @return the level of one point, NaN for an empty trace
  */
-[[nodiscard]] double noise_floor(Trace const &trace);
+[[nodiscard]] double noise_floor(Result const &trace);
 
 /**
  * Checks a list of measurements.
@@ -121,7 +121,7 @@ inline constexpr std::size_t max_limit_failures = 100;
  * analyzed (the whole trace without one), with the x dB bandwidth around its highest point. SNR is the signal's power, or the level of its
  * point without a bandwidth, over the power in the noise band.
  */
-[[nodiscard]] std::vector<MeasurementValue> evaluate(std::vector<Measurement> const &measurements, Trace const &trace, double enbw_hz);
+[[nodiscard]] std::vector<MeasurementValue> evaluate(std::vector<Measurement> const &measurements, Result const &trace, double enbw_hz);
 
 /**
  * Checks a list of limit lines.
@@ -141,7 +141,7 @@ inline constexpr std::size_t max_limit_failures = 100;
  *
  * @return one value per line
  */
-[[nodiscard]] std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Trace const &trace);
+[[nodiscard]] std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Result const &trace);
 
 /**
  * Subtracts a reference trace in dB and adds an offset.
@@ -152,7 +152,7 @@ inline constexpr std::size_t max_limit_failures = 100;
  *
  * @return the trace with the new levels, or nothing when the reference has other frequencies or another number of points
  */
-[[nodiscard]] std::optional<Trace> apply_math(Trace const &trace, Trace const *reference, double offset_db);
+[[nodiscard]] std::optional<Result> apply_math(Result const &trace, Result const *reference, double offset_db);
 
 } // namespace rfbench
 

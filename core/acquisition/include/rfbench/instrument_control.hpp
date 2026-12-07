@@ -12,15 +12,24 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "rfbench/buffer_pool.hpp"
 #include "rfbench/instrument.hpp"
+#include "rfbench/result.hpp"
+#include "rfbench/subscriber.hpp"
 
 // An open instrument with its control thread, the only thread that calls into the driver after construction. Requests from any thread
 // queue and run in order; while anybody waits for traces the thread sweeps in short acquire slices and serves the queue between them.
+//
+// The thread takes every trace block from its BufferPool and publishes the trace as an immutable Result that the driver wrote into
+// that block without a further copy; every consumer holds the same shared_ptr and views the same memory. When the pool is exhausted
+// the thread drops the trace — it never waits and never allocates outside the pool — and the next delivered Result carries
+// RFBENCH_RESULT_GAP.
 //
 // Results come back through callbacks rather than futures, so that an event loop gets them without a thread blocked on a future: a callback
 // posts its result into the loop. A callback runs on the control thread, or on the thread that aborts, closes, takes or releases when that
@@ -150,8 +159,11 @@ inline constexpr double default_max_output_level_dbm = -10.0;
 // The client of the requests that the engine makes itself.
 inline constexpr ClientId engine_client = ~ClientId{0};
 
-// Every subscriber gets the same immutable trace.
-using TraceCallback = std::move_only_function<void(std::shared_ptr<Trace const> const &)>;
+// Every subscriber gets the same immutable result; the callback runs on the control thread.
+using ResultCallback = std::move_only_function<void(std::shared_ptr<Result const> const &)>;
+
+// The byte budget of the BufferPool of one instrument: tens of full-size traces, so that slow consumers do not starve the producer.
+inline constexpr std::size_t default_buffer_pool_bytes = 16U << 20U;
 
 enum class InstrumentState : std::uint8_t {
   open,         // idle
@@ -170,10 +182,11 @@ public:
    * @param on_state called with every change of state, nullptr for none
    * @param on_mode_changed called on the control thread with the capabilities usable after each mode switch, nullptr for none
    * @param arbiter who may change the instrument, ExclusiveControl for nullptr
+   * @param buffer_pool_bytes the byte budget of the instrument's BufferPool, default_buffer_pool_bytes for 0
    */
   explicit InstrumentControl(Instrument instrument, std::move_only_function<void(InstrumentState)> on_state = nullptr,
                              std::move_only_function<void(std::vector<std::string>)> on_mode_changed = nullptr,
-                             std::unique_ptr<ControlArbiter> arbiter = nullptr);
+                             std::unique_ptr<ControlArbiter> arbiter = nullptr, std::size_t buffer_pool_bytes = 0);
 
   InstrumentControl(InstrumentControl const &) = delete;
   InstrumentControl &operator=(InstrumentControl const &) = delete;
@@ -342,9 +355,9 @@ public:
    *
    * @param client who asks
    * @param timeout how long to wait; when it passes, done gets RFBENCH_ERROR_TIMEOUT and the sweep that started goes on
-   * @param done gets the trace or the error
+   * @param done gets the result or the error
    */
-  void acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Trace const>> done);
+  void acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Result const>> done);
 
   /**
    * Adds a subscriber: while there is one, the instrument sweeps continuously and every subscriber gets every trace.
@@ -353,7 +366,7 @@ public:
    *
    * @return the subscription
    */
-  [[nodiscard]] SubscriptionId subscribe(TraceCallback on_trace);
+  [[nodiscard]] SubscriptionId subscribe(ResultCallback on_trace);
 
   /**
    * Removes a subscriber. Once it returns, its callback is not running and is never called again, except when called from the callback.
@@ -361,6 +374,26 @@ public:
    * @param subscription what subscribe returned
    */
   void unsubscribe(SubscriptionId subscription);
+
+  /**
+   * Adds a result queue: while there is one, the instrument sweeps continuously and every queue gets every trace. The producer
+   * publishes without waiting for the reader; see Subscriber. Letting go of the returned pointer ends the subscription: the queue and
+   * the blocks of the results it holds go with it.
+   *
+   * @param policy the queue's policy, Latest or Lossless
+   * @param capacity the results the lossless queue holds before its oldest drops out
+   *
+   * @return the subscriber, until it is released, removed or closed
+   */
+  [[nodiscard]] std::shared_ptr<Subscriber> add_subscriber(Subscriber::Policy policy, std::size_t capacity = 1);
+
+  /**
+   * Removes a result queue; results already in it stay for its reader, and a sweep that was delivering when the removal came can still
+   * hand it one last result.
+   *
+   * @param subscriber the queue what add_subscriber returned
+   */
+  void remove_subscriber(std::shared_ptr<Subscriber> const &subscriber);
 
   /** Ends the running driver call, whoever asked for it, and fails every waiting acquire; queued requests still run. */
   void abort();
@@ -402,7 +435,7 @@ private:
   struct Waiter {
     ClientId client;
     std::chrono::steady_clock::time_point deadline;
-    Done<std::shared_ptr<Trace const>> done;
+    Done<std::shared_ptr<Result const>> done;
   };
 
   std::optional<Instrument> instrument;    // reset by close
@@ -410,7 +443,8 @@ private:
   std::optional<Spectrum> spectrum;
   std::optional<DeviceSettings> device_settings;
   std::optional<SignalSource> source;
-  bool outputs; // the instrument has outputs
+  BufferPool pool; // the blocks of the sweeps, one instrument's budget
+  bool outputs;    // the instrument has outputs
   std::move_only_function<void(InstrumentState)> on_state;
   std::move_only_function<void(std::vector<std::string>)> on_mode_changed;
   std::atomic<double> max_output_level_dbm = default_max_output_level_dbm;
@@ -419,16 +453,19 @@ private:
   std::chrono::steady_clock::time_point retry_time;        // control thread only: when to sweep again after a failed acquire
   RfbenchTraceMode trace_mode = RFBENCH_TRACE_CLEAR_WRITE; // control thread only, with the members below
   std::uint32_t average_count = default_average_count;
-  std::uint64_t held_generation = 0; // the settings generation of the sweeps held
-  Accumulator peaks;                 // the levels held or averaged
-  Accumulator negatives;             // the same for the negative peaks
+  std::uint64_t held_generation = 0;   // the settings generation of the sweeps held
+  Accumulator peaks;                   // the levels held or averaged
+  Accumulator negatives;               // the same for the negative peaks
+  std::uint32_t last_trace_points = 0; // control thread only: the points of the last trace, the size of the next block
+  bool gap_pending = false;            // control thread only: a trace dropped for a full pool, told to the subscribers with the next one
 
   std::mutex mutex; // guards everything below
   std::condition_variable_any changed;
   bool closing = false;
   std::deque<Job> jobs;
   std::vector<Waiter> waiters;
-  std::map<SubscriptionId, std::shared_ptr<TraceCallback>> subscribers;
+  std::map<SubscriptionId, std::shared_ptr<ResultCallback>> subscribers;
+  std::vector<std::weak_ptr<Subscriber>> queues; // the result queues that get every sweep; a dropped queue disappears from here
   SubscriptionId last_subscription = 0;
   bool delivering = false;                // the control thread calls subscribers
   std::uint64_t last_call = 0;            // the ID of the last driver call
@@ -452,19 +489,19 @@ private:
   void restart_hold();
 
   /**
-   * Folds a sweep into the held levels per the trace mode and replaces the sweep with the result.
+   * Folds a sweep into the held levels per the trace mode, writing the held result back over the sweep.
    *
    * @param held the sweeps held
-   * @param levels the new sweep
+   * @param levels the points of the new sweep, changed to the held ones
    */
-  void fold(Accumulator &held, std::vector<float> &levels) const;
+  void fold(Accumulator &held, std::span<float> levels) const;
 
   /**
-   * Applies the trace mode to a trace of the driver and says what the instrument has.
+   * Applies the trace mode to a trace the driver wrote and says what the instrument has.
    *
-   * @param trace the trace
+   * @param trace the trace of the driver
    */
-  void apply_trace_mode(Trace &trace);
+  void apply_trace_mode(PooledTrace &trace);
 
   /** The control thread: runs the queue, then sweeps while anybody waits for traces, until close. */
   void run();
@@ -560,6 +597,14 @@ private:
    * @param applied the result of a settings or configure call
    */
   void note_generation(std::expected<RfbenchSpectrumSettings, Error> const &applied);
+
+  /**
+   * Takes one acquire slice from a pool block: a trace the driver wrote into a block of the instrument's BufferPool. When the pool
+   * cannot give a block, the trace is dropped, gap_pending is set and the return is RFBENCH_ERROR_TIMEOUT; the thread never waits.
+   *
+   * @return the trace and its block, or why there is none
+   */
+  [[nodiscard]] std::expected<PooledTrace, Error> acquire_round();
 
   /** Takes one acquire slice and delivers a complete trace of the current generation to the subscribers and waiting acquires. */
   void sweep();

@@ -22,7 +22,8 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
   only downwards (§1 of the [MVP plan](mvp_plan.md)); the CTest test `layering` checks the target graph against those
   edges. Plugins link `rfbench_sdk` and `rfbench_transport` and nothing of `core/`.
 - The engine owns the instruments it uses ([sessions](../functional/instruments.md#sessions-and-sharing)).
-- The JSON-RPC server and the GUI are frozen: built only with `RFBENCH_SERVER=ON`, waiting to return as the web API.
+- The JSON-RPC server and the GUI are frozen: built only with `RFBENCH_SERVER=ON`, waiting to return as the web API. The frozen code
+  takes no changes and does not follow the ABI work, so `RFBENCH_SERVER=ON` does not compile until it is ported.
 
 ## Source layout
 
@@ -30,8 +31,8 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
 | --- | --- |
 | `sdk/` | what a plugin author compiles against: `rfbench_plugin_api` (`plugin.h`), `rfbench_sdk` (`driver.hpp`), and the transport library `rfbench_transport` in `sdk/transport/` |
 | `core/dsp/` | `rfbench_dsp`: the spectrum from IQ as pure functions (FFT powers, segment plan, trace detector) |
-| `core/host/` | `rfbench_host`: plugin loading and search, `Instrument`, its capability adapters (incl. the `IqSpectrum` derived from IQ), installation, log, version |
-| `core/acquisition/` | `rfbench_acquisition`: `InstrumentControl`, the epoch, the arbiter, safety |
+| `core/host/` | `rfbench_host`: plugin loading and search, `Instrument`, its capability adapters (incl. the `IqSpectrum` derived from IQ), `Result`, installation, log, version |
+| `core/acquisition/` | `rfbench_acquisition`: `InstrumentControl`, the epoch, the arbiter, safety, `BufferPool`, `Subscriber` |
 | `core/analysis/` | `rfbench_analysis`: markers and measurements over results |
 | `core/rfb/` | the engine executable `rfb` |
 | `core/server/` | the frozen API server |
@@ -62,7 +63,10 @@ Rules the header states in full, in short: text is `const char *`, valid until t
 fixed array; time is `RfbenchTimestamp` (UTC nanoseconds, a femtosecond fraction, the time source); growable arrays of
 structures are arrays of pointers; an enumeration value in a result that the engine does not know becomes the UNKNOWN
 member of that enumeration and is logged once per instrument and field, and a request value the driver does not know is
-refused with `UNSUPPORTED` naming the field.
+refused with `UNSUPPORTED` naming the field. Data travels in an `RfbenchBuffer` (memory of `data`, `capacity_bytes`,
+`channels`, `format`, `channel_stride_bytes`, `scale` and `offset`): the engine owns it and the driver only writes; the
+formats are CF32, CI16, CI8, F32, I16 and I8, complex and real, with `scale` and `offset` for the integer ones; a trace
+delivers its negative peaks as the second channel of its levels buffer.
 
 `RFBENCH_PLUGIN_DEFINE_ENTRY` defines the entry point (and `RFBENCH_PLUGIN_CHECK_HOST` is its revision check), and
 `rfbench_add_plugin` in `cmake/plugins.cmake` builds the same sources twice:
@@ -109,6 +113,25 @@ instrument and field. Settings go
 through one call per capability that takes the requested settings, with a bit for each group to change, and returns
 every setting as applied, so that drivers can apply coupled settings in the order the device needs. The header states
 the rules for threads, memory and errors.
+
+## Results and buffers
+
+The memory model of plan §2.2 has zero copies from the driver to the consumer. Per instrument, `InstrumentControl` owns a
+`BufferPool` (`buffer_pool.hpp`) with a fixed byte budget: `try_acquire` never waits, reuses a released block by best fit — a freed
+big block serves a later smaller request — and
+returns nothing when the budget is used up; the pool's state lives on in each block's deleter, so a block may outlive the pool. The
+control thread leases a block, hands it to the driver through the capability's `RfbenchBuffer`, and closes the block and the
+sanitized metadata into an immutable `Result` (`result.hpp`) that owns the block and returns it to the pool when the last owner lets
+go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit) plus the
+capability's metadata and `std::span` views of the channels — a channel is a strided view, and the AUTO_PEAK trace keeps its
+negative peaks in channel 1. Subscribers and waiting acquires get the same `std::shared_ptr<Result const>`, so the address the
+driver wrote is the address the consumer reads; the engine's trace-mode fold writes its result over the sweep in the same block.
+
+When the pool is exhausted the producer drops the trace — it never blocks and never allocates outside the pool on the hot path —
+and marks the next delivered `Result` with `RFBENCH_RESULT_GAP`. `Subscriber` (`subscriber.hpp`) is a consumer's queue with two
+policies: `latest` holds one result and counts the replaced ones, `lossless(n)` holds n and drops the oldest on overflow, telling
+it with `RFBENCH_RESULT_GAP` on the next delivered result and a skipped counter. Publishing takes the queue's mutex, wakes its
+condition variable and never waits for the reader; there are no lock-free structures.
 
 ## Transport library
 

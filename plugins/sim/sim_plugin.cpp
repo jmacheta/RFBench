@@ -721,7 +721,7 @@ Result SimInstrument::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbe
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative");
   }
   trace.points = settings.points;
-  if(trace.capacity < settings.points) {
+  if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < settings.points) {
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the trace has " + std::to_string(settings.points) + " points");
   }
   trace.start = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
@@ -729,9 +729,11 @@ Result SimInstrument::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbe
   trace.start_hz = settings.center_hz - settings.span_hz / 2;
   trace.stop_hz = settings.center_hz + settings.span_hz / 2;
   double const step_hz = (trace.stop_hz - trace.start_hz) / (settings.points - 1);
+  auto *const levels = rfbench::driver::buffer_channel<float>(trace.levels, 0);
   for(std::uint32_t point = 0; point < settings.points; ++point) {
-    trace.levels[point] = static_cast<float>(level_dbm(trace.start_hz + point * step_hz, random));
+    levels[point] = static_cast<float>(level_dbm(trace.start_hz + point * step_hz, random));
   }
+  trace.levels.channels = 1; // the simulated analyzer has no negative peaks
   trace.end = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
   trace.flags = 0;
   trace.level_accuracy_db = 1.0;
@@ -1052,14 +1054,15 @@ Result SimIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
         next_sample = std::min(produced - kept, delivered); // the reader is late: the oldest samples are lost
         block.flags = RFBENCH_RESULT_GAP;
       }
-      if(std::uint64_t const count = std::min<std::uint64_t>(delivered - next_sample, block.capacity); count > 0) {
+      std::uint64_t const capacity = rfbench::driver::buffer_capacity(block.samples, sizeof(std::complex<float>));
+      if(std::uint64_t const count = std::min<std::uint64_t>(delivered - next_sample, capacity); count > 0) {
         double const amplitude = device.is_tone_on() ? std::pow(10.0, (tone_dbm - settings.reference_level_dbm) / 20.0) : 0.0;
         double const offset_hz = tone_hz - settings.center_hz;
         bool const tone_inside = std::abs(offset_hz) < rate / 2;
         double const noise_mw = std::pow(10.0, (noise_floor_dbm_at_1khz + device.noise_figure_db()) / 10.0) * rate / 1e3;
         double const noise_dbfs = 10.0 * std::log10(noise_mw) - settings.reference_level_dbm;
         std::normal_distribution<float> noise{0.0F, static_cast<float>(std::sqrt(std::pow(10.0, noise_dbfs / 10.0) / 2))};
-        auto *const samples = static_cast<std::complex<float> *>(block.samples);
+        auto *const samples = rfbench::driver::buffer_channel<std::complex<float>>(block.samples, 0);
         for(std::uint64_t index = 0; index < count; ++index) {
           double const phase = 2.0 * std::numbers::pi * offset_hz * static_cast<double>(next_sample + index - segment_sample) / rate;
           std::complex<float> const tone =
@@ -1068,6 +1071,7 @@ Result SimIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
           samples[index] = tone + std::complex<float>{noise(random), noise(random)};
         }
         block.count = static_cast<std::uint32_t>(count);
+        block.samples.channels = 1;
         block.first_sample = next_sample;
         block.settings_generation = settings.settings_generation;
         block.full_scale = 1.0;

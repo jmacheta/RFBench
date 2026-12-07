@@ -162,6 +162,47 @@ void export_struct(T const &local, T &caller) noexcept {
 }
 
 /**
+ * Tells how many samples of one channel fit in a buffer the engine passed.
+ *
+ * @param buffer the buffer
+ * @param sample_bytes the size of one sample of the buffer's format
+ *
+ * @return the number of samples per channel
+ */
+[[nodiscard]] constexpr std::uint64_t buffer_capacity(RfbenchBuffer const &buffer, std::uint64_t sample_bytes) noexcept {
+  return buffer.channels > 1 ? buffer.channel_stride_bytes / sample_bytes
+                             : buffer.capacity_bytes / (sample_bytes * (buffer.channels == 0 ? 1 : buffer.channels));
+}
+
+/**
+ * Points at the samples of one channel of a buffer, typed.
+ *
+ * @param buffer the buffer
+ * @param channel the channel's number, below its channels
+ *
+ * @return the first sample
+ */
+template <class T>
+  requires std::is_trivially_copyable_v<T>
+[[nodiscard]] constexpr T *buffer_channel(RfbenchBuffer &buffer, std::uint32_t channel) noexcept {
+  return reinterpret_cast<T *>(static_cast<std::byte *>(buffer.data) + (channel == 0 ? 0 : buffer.channel_stride_bytes * channel));
+}
+
+/**
+ * Points at the samples of one channel of a buffer, typed, read-only.
+ *
+ * @param buffer the buffer
+ * @param channel the channel's number, below its channels
+ *
+ * @return the first sample
+ */
+template <class T>
+  requires std::is_trivially_copyable_v<T>
+[[nodiscard]] constexpr T const *buffer_channel(RfbenchBuffer const &buffer, std::uint32_t channel) noexcept {
+  return reinterpret_cast<T const *>(static_cast<std::byte const *>(buffer.data) + (channel == 0 ? 0 : buffer.channel_stride_bytes * channel));
+}
+
+/**
  * Runs a driver function that may fail or throw and turns its outcome into a status: nothing escapes.
  *
  * @param error the error to fill on failure

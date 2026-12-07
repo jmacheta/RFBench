@@ -1129,7 +1129,7 @@ Result TinySa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpec
     return fail(RFBENCH_ERROR_WRONG_MODE, "the tinySA is a generator now");
   }
   trace.points = state.points;
-  if(trace.capacity < state.points) {
+  if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < state.points) {
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the trace has " + std::to_string(state.points) + " points");
   }
   auto const timeout = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::nanoseconds{timeout_ns});
@@ -1165,13 +1165,15 @@ Result TinySa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpec
     return fail(RFBENCH_ERROR_DEVICE, "the tinySA answers scan with " + std::to_string(lines->size()) + " lines instead of " +
                                           std::to_string(scan.state.points) + (lines->empty() ? "" : ": " + lines->front()));
   }
+  auto *const levels = rfbench::driver::buffer_channel<float>(trace.levels, 0);
   for(std::size_t point = 0; point < lines->size(); ++point) {
     auto const level = parse_level((*lines)[point]);
     if(!level.has_value()) {
       return fail(RFBENCH_ERROR_DEVICE, "a level of the scan is no number: " + (*lines)[point]);
     }
-    trace.levels[point] = static_cast<float>(*level);
+    levels[point] = static_cast<float>(*level);
   }
+  trace.levels.channels = 1; // the tinySA has no negative peaks
   if(state.rbw_auto || state.attenuation_auto) {
     auto const read = read_settings(); // what the automatic settings came to for this scan
     report(applied);

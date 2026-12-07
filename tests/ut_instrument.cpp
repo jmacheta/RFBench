@@ -59,15 +59,22 @@ public:
   }
   static Result acquire(std::int64_t, RfbenchTrace &trace, RfbenchSpectrumSettings &) {
     trace.points = tiny_points;
-    if(trace.capacity < tiny_points) {
+    if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < tiny_points) {
       return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "needs more");
     }
+    auto *const levels = rfbench::driver::buffer_channel<float>(trace.levels, 0);
     for(std::uint32_t point = 0; point < tiny_points; ++point) {
-      trace.levels[point] = static_cast<float>(point);
+      levels[point] = static_cast<float>(point);
     }
+    trace.levels.channels = 1;
+    tiny_trace_buffer = trace.levels.data; // where the driver wrote: the consumer must see exactly this
     return {};
   }
+
+  static void const *tiny_trace_buffer; // the buffer of the last acquire, for the zero-copy test
 };
+
+void const *TinyInstrument::tiny_trace_buffer = nullptr;
 
 // A driver whose results carry enumeration values the host does not know: every one of them must come back as the UNKNOWN member.
 class BadEnumInstrument {
@@ -107,7 +114,8 @@ public:
   }
   static Result acquire(std::int64_t, RfbenchTrace &trace, RfbenchSpectrumSettings &) {
     trace.points = 1;
-    trace.levels[0] = 0.0F;
+    rfbench::driver::buffer_channel<float>(trace.levels, 0)[0] = 0.0F;
+    trace.levels.channels = 1;
     trace.unit = static_cast<RfbenchLevelUnit>(99);
     trace.calibration = static_cast<RfbenchCalibration>(99);
     trace.start.source = 99;
@@ -429,9 +437,10 @@ TEST(DeviceSettings, TheSimsNoiseFigureRaisesTheNoiseFloorAndTheToneCanBeSwitche
   auto const peak_and_median = [&] {
     auto const trace = spectrum.acquire(std::chrono::seconds{5});
     EXPECT_TRUE(trace.has_value());
-    std::vector<float> sorted = trace->levels;
+    auto const levels = trace->levels();
+    std::vector<float> sorted(levels.begin(), levels.end());
     std::ranges::nth_element(sorted, sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2));
-    return std::pair{*std::ranges::max_element(trace->levels), sorted[sorted.size() / 2]};
+    return std::pair{*std::ranges::max_element(levels), sorted[sorted.size() / 2]};
   };
   auto const [tone, floor] = peak_and_median();
   EXPECT_GT(tone, floor + 40.0F);
@@ -483,19 +492,31 @@ TEST(Spectrum, AcquiresTheToneAtOneGigahertz) {
   ASSERT_TRUE(spectrum.configure(request).has_value());
   auto const first = spectrum.acquire(std::chrono::seconds{1});
   ASSERT_TRUE(first.has_value());
-  ASSERT_EQ(first->levels.size(), 101U);
-  auto const peak = std::ranges::max_element(first->levels);
-  auto const index = static_cast<double>(peak - first->levels.begin());
+  ASSERT_EQ(first->levels().size(), 101U);
+  auto const peak = std::ranges::max_element(first->levels());
+  auto const index = static_cast<double>(peak - first->levels().begin());
   EXPECT_NEAR(first->start_hz + index * (first->stop_hz - first->start_hz) / 100, 1e9, first->applied.rbw_hz);
   EXPECT_NEAR(*peak, -30.0F, 1.0F);
-  EXPECT_EQ(first->unit, RFBENCH_UNIT_DBM);
+  EXPECT_EQ(first->header.unit, RFBENCH_UNIT_DBM);
   EXPECT_EQ(first->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
-  EXPECT_EQ(first->start.source, RFBENCH_TIME_HOST);
+  EXPECT_EQ(first->header.time.source, RFBENCH_TIME_HOST);
   EXPECT_EQ(first->level_accuracy_db, 1.0);
-  EXPECT_LE(first->start.ns, first->end.ns);
+  EXPECT_LE(first->header.time.ns, first->end.ns);
   EXPECT_EQ(first->applied.points, 101U);
+  EXPECT_EQ(first->header.capability_id, RFBENCH_SPECTRUM_V1);
+  EXPECT_EQ(first->header.capability_index, 0U);
   auto const second = spectrum.acquire(std::chrono::seconds{1});
-  EXPECT_NE(first->levels, second->levels); // every acquire is a new sweep
+  EXPECT_FALSE(std::ranges::equal(first->levels(), second->levels())); // every acquire is a new sweep
+}
+
+TEST(Spectrum, TheConsumerSeesTheBufferTheDriverWrote) {
+  auto const instrument = rfbench::Instrument::open("tiny:x");
+  ASSERT_TRUE(instrument.has_value());
+  auto const trace = instrument->spectrum()->acquire(std::chrono::seconds{1});
+  ASSERT_TRUE(trace.has_value());
+  EXPECT_EQ(static_cast<void const *>(trace->levels().data()), TinyInstrument::tiny_trace_buffer);
+  EXPECT_EQ(trace->data.channels, 1U);
+  EXPECT_TRUE(trace->negative_levels().empty());
 }
 
 TEST(Spectrum, CountsTheGenerationsOfItsSettings) {
@@ -508,14 +529,14 @@ TEST(Spectrum, CountsTheGenerationsOfItsSettings) {
   EXPECT_EQ(spectrum.configure(range(1e9, 10e9)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
   EXPECT_EQ(spectrum.settings()->settings_generation, 2U) << "a refused request changes nothing";
   auto const first = spectrum.acquire(std::chrono::seconds{1});
-  EXPECT_EQ(first->settings_generation, 2U);
+  EXPECT_EQ(first->header.settings_generation, 2U);
   EXPECT_EQ(first->applied.settings_generation, 2U);
   RfbenchSpectrumSettings request = rfbench::make_spectrum_settings();
   request.rbw_hz = 1e6;
   request.rbw_auto = false;
   request.fields = RFBENCH_SPECTRUM_RBW;
   EXPECT_EQ(spectrum.configure(request)->settings_generation, 3U);
-  EXPECT_EQ(spectrum.acquire(std::chrono::seconds{1})->settings_generation, 3U);
+  EXPECT_EQ(spectrum.acquire(std::chrono::seconds{1})->header.settings_generation, 3U);
 }
 
 TEST(Spectrum, RefusesWhatItDoesNotHave) {
@@ -539,8 +560,8 @@ TEST(Spectrum, AcquireRetriesOnceWithALargerBuffer) {
   ASSERT_TRUE(instrument.has_value());
   auto const trace = instrument->spectrum()->acquire(std::chrono::seconds{1});
   ASSERT_TRUE(trace.has_value());
-  ASSERT_EQ(trace->levels.size(), tiny_points);
-  EXPECT_EQ(trace->levels.back(), static_cast<float>(tiny_points - 1));
+  ASSERT_EQ(trace->levels().size(), tiny_points);
+  EXPECT_EQ(trace->levels().back(), static_cast<float>(tiny_points - 1));
   EXPECT_TRUE(std::isnan(trace->level_accuracy_db));
 }
 
@@ -634,9 +655,9 @@ TEST(Enums, UnknownValuesOfResultsBecomeUnknown) {
   EXPECT_EQ(applied->frequency_reference, RFBENCH_REFERENCE_UNKNOWN);
   auto const trace = spectrum.acquire(std::chrono::seconds{1});
   ASSERT_TRUE(trace.has_value());
-  EXPECT_EQ(trace->unit, RFBENCH_UNIT_UNKNOWN);
+  EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_UNKNOWN);
   EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_UNKNOWN);
-  EXPECT_EQ(trace->start.source, RFBENCH_TIME_UNKNOWN);
+  EXPECT_EQ(trace->header.time.source, RFBENCH_TIME_UNKNOWN);
   EXPECT_EQ(trace->end.source, RFBENCH_TIME_UNKNOWN);
   auto const settings = *instrument->device_settings();
   auto const descriptors = settings.describe();

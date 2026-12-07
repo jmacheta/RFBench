@@ -28,10 +28,9 @@ using control_test::eventually;
 using control_test::open;
 using control_test::promised;
 using rfbench::InstrumentState;
-using rfbench::Trace;
 using rfbench::driver::fail;
 using rfbench::driver::Result;
-using TracePointer = std::shared_ptr<Trace const>;
+using ResultPointer = std::shared_ptr<rfbench::Result const>;
 
 constexpr std::array<char const *, 2> probe_capabilities{RFBENCH_SPECTRUM_V1, nullptr};
 constexpr float stale_marker = -999.0F; // the first level of the trace that the stale probe returns with the old generation
@@ -47,6 +46,7 @@ struct Probe {
   std::atomic<int> aborts = 0;
   std::atomic<int> configures = 0;
   std::atomic<int> stale_traces = 0;
+  std::atomic<void *> buffer = nullptr; // the block the last acquire wrote its levels into
 };
 
 Probe probe;
@@ -120,16 +120,22 @@ public:
     }
     std::this_thread::sleep_for(1ms);
     trace.points = probe_points;
-    for(std::uint32_t point = 0; point < probe_points; ++point) {
-      trace.levels[point] = mode == Mode::wave ? (sequence % 2 == 0 ? -10.0F : -20.0F) : static_cast<float>(sequence);
+    if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < probe_points) {
+      return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the probe trace has " + std::to_string(probe_points) + " points");
     }
+    auto *const levels = rfbench::driver::buffer_channel<float>(trace.levels, 0);
+    probe.buffer = trace.levels.data;
+    for(std::uint32_t point = 0; point < probe_points; ++point) {
+      levels[point] = mode == Mode::wave ? (sequence % 2 == 0 ? -10.0F : -20.0F) : static_cast<float>(sequence);
+    }
+    trace.levels.channels = 1; // the probe has no negative peaks
     ++sequence;
     trace.start_hz = center_hz - 1e6;
     trace.stop_hz = center_hz + 1e6;
     trace.settings_generation = generation;
     if(stale) {
       stale = false;
-      trace.levels[0] = stale_marker;
+      levels[0] = stale_marker;
       trace.settings_generation = generation - 1;
       ++probe.stale_traces;
     }
@@ -182,6 +188,7 @@ RfbenchStatus probe_open(RfbenchHost const *, char const *address, RfbenchInstru
     probe.aborts = 0;
     probe.configures = 0;
     probe.stale_traces = 0;
+    probe.buffer = nullptr;
     instrument->self = std::make_unique<ProbeInstrument>(mode).release();
     instrument->ops = &rfbench::driver::instrument_ops<ProbeInstrument>;
     return {};
@@ -220,11 +227,11 @@ constexpr RfbenchPlugin probe_plugin{.struct_size = sizeof(RfbenchPlugin),
 // The traces a subscriber got, up to a limit.
 struct Collected {
   std::mutex mutex;
-  std::vector<TracePointer> traces;
+  std::vector<ResultPointer> traces;
   std::atomic<std::size_t> count = 0;
 
-  [[nodiscard]] rfbench::TraceCallback callback(std::size_t limit = 50) {
-    return [this, limit](TracePointer const &trace) {
+  [[nodiscard]] rfbench::ResultCallback callback(std::size_t limit = 50) {
+    return [this, limit](ResultPointer const &trace) {
       std::scoped_lock const lock{mutex};
       if(traces.size() < limit) {
         traces.push_back(trace);
@@ -244,15 +251,15 @@ struct Collected {
  *
  * @return the traces
  */
-[[nodiscard]] std::vector<TracePointer> traces_in_mode(rfbench::InstrumentControl &control, RfbenchTraceMode mode, std::uint32_t count,
-                                                       std::size_t wanted) {
+[[nodiscard]] std::vector<ResultPointer> traces_in_mode(rfbench::InstrumentControl &control, RfbenchTraceMode mode, std::uint32_t count,
+                                                        std::size_t wanted) {
   auto request = rfbench::make_spectrum_settings();
   request.fields = RFBENCH_SPECTRUM_TRACE_MODE;
   request.trace_mode = mode;
   request.average_count = count;
   Collected collected;
   std::atomic<bool> configured = false;
-  auto const subscription = control.subscribe([&](TracePointer const &trace) { // runs on the control thread, in order with the configure
+  auto const subscription = control.subscribe([&](ResultPointer const &trace) { // runs on the control thread, in order with the configure
     if(configured) {
       collected.callback(wanted)(trace);
     }
@@ -326,7 +333,7 @@ TEST(InstrumentControl, AClientAbortsOnlyItsOwnRequests) {
   control->limits(1, std::move(own_done));
   auto [other_done, other] = promised<rfbench::SpectrumLimits>();
   control->limits(2, std::move(other_done));
-  auto [waiting_done, waiting] = promised<TracePointer>();
+  auto [waiting_done, waiting] = promised<ResultPointer>();
   control->acquire(1, 10s, std::move(waiting_done));
   ASSERT_TRUE(eventually([&] { return probe.configures == 1; }));
   control->abort(3);
@@ -375,7 +382,7 @@ TEST(InstrumentControl, ClosesWhileACallRunsAndAbortsComeFromOtherThreads) {
 
 TEST(InstrumentControl, DestructionEndsABlockingSweepAndItsWaiters) {
   auto control = open("probe:blocking");
-  auto [waiting_done, waiting] = promised<TracePointer>();
+  auto [waiting_done, waiting] = promised<ResultPointer>();
   control->acquire(0, 10s, std::move(waiting_done));
   ASSERT_TRUE(eventually([&] { return control->state() == InstrumentState::sweeping; }));
   control.reset();
@@ -407,7 +414,7 @@ TEST(InstrumentControl, SubscribersGetTheSameTracesUntilTheyUnsubscribe) {
   EXPECT_EQ(first.count, first_count);
   EXPECT_EQ(second.count, second_count);
   std::scoped_lock const lock{first.mutex, second.mutex};
-  for(TracePointer const &trace : second.traces) {
+  for(ResultPointer const &trace : second.traces) {
     EXPECT_NE(std::ranges::find(first.traces, trace), first.traces.end()) << "both get the same object";
   }
 }
@@ -418,14 +425,14 @@ TEST(InstrumentControl, AConfigureBetweenTracesTakesEffectAndStaleTracesAreDropp
   std::atomic<int> after_configure = 0;
   std::atomic<int> wrong = 0;
   std::atomic<int> traces = 0;
-  auto const subscription = control->subscribe([&](TracePointer const &trace) {
+  auto const subscription = control->subscribe([&](ResultPointer const &trace) {
     ++traces;
-    if(trace->levels.front() == stale_marker) {
+    if(trace->levels().front() == stale_marker) {
       ++wrong;
     }
     if(configured) { // both callbacks run on the control thread, in order
       ++after_configure;
-      wrong += trace->settings_generation == 2 && trace->start_hz == 2e9 - 1e6 ? 0 : 1;
+      wrong += trace->header.settings_generation == 2 && trace->start_hz == 2e9 - 1e6 ? 0 : 1;
     }
   });
   ASSERT_TRUE(eventually([&] { return traces >= 2; }));
@@ -446,7 +453,7 @@ TEST(InstrumentControl, AnAcquireWhileSubscribedGetsTheNextTraceOfTheSweep) {
   Collected collected;
   auto const subscription = control->subscribe(collected.callback(1000));
   ASSERT_TRUE(eventually([&] { return collected.count >= 2; }));
-  auto [done, acquired] = promised<TracePointer>();
+  auto [done, acquired] = promised<ResultPointer>();
   control->acquire(0, 5s, std::move(done));
   auto const trace = acquired.get();
   control->unsubscribe(subscription);
@@ -457,12 +464,12 @@ TEST(InstrumentControl, AnAcquireWhileSubscribedGetsTheNextTraceOfTheSweep) {
 
 TEST(InstrumentControl, AnAcquireWithoutSubscribersSweepsOnceOrTimesOut) {
   auto sim = open("sim:spectrum");
-  auto [sim_done, sim_trace] = promised<TracePointer>();
+  auto [sim_done, sim_trace] = promised<ResultPointer>();
   sim->acquire(0, 5s, std::move(sim_done));
   ASSERT_TRUE(sim_trace.get().has_value());
   EXPECT_TRUE(eventually([&] { return sim->state() == InstrumentState::open; }));
   auto silent = open("probe:silent");
-  auto [silent_done, silent_trace] = promised<TracePointer>();
+  auto [silent_done, silent_trace] = promised<ResultPointer>();
   silent->acquire(0, 300ms, std::move(silent_done));
   EXPECT_EQ(silent_trace.get().error().status, RFBENCH_ERROR_TIMEOUT);
 }
@@ -470,7 +477,7 @@ TEST(InstrumentControl, AnAcquireWithoutSubscribersSweepsOnceOrTimesOut) {
 TEST(InstrumentControl, ADisconnectedDeviceMarksTheInstrumentAndRefusesRequests) {
   std::atomic<bool> told = false;
   auto control = open("probe:gone", [&](InstrumentState state) { told = told || state == InstrumentState::disconnected; });
-  auto [done, acquired] = promised<TracePointer>();
+  auto [done, acquired] = promised<ResultPointer>();
   control->acquire(0, 5s, std::move(done));
   EXPECT_EQ(acquired.get().error().status, RFBENCH_ERROR_DISCONNECTED);
   EXPECT_EQ(control->state(), InstrumentState::disconnected);
@@ -507,9 +514,9 @@ TEST(InstrumentControl, ChangingADeviceSettingStartsANewGenerationOfTheSweep) {
   std::atomic<std::uint64_t> last = 0;
   std::atomic<std::uint64_t> changed_at = 0; // the traces that arrive once the set returned
   std::atomic<int> late_old = 0;
-  auto const subscription = control->subscribe([&](TracePointer const &trace) {
-    last = trace->settings_generation;
-    late_old += changed_at != 0 && trace->settings_generation != changed_at ? 1 : 0;
+  auto const subscription = control->subscribe([&](ResultPointer const &trace) {
+    last = trace->header.settings_generation;
+    late_old += changed_at != 0 && trace->header.settings_generation != changed_at ? 1 : 0;
   });
   ASSERT_TRUE(eventually([&] { return last == generation; }));
   auto [set_done, set] = promised<rfbench::Value>();
@@ -597,12 +604,12 @@ TEST(InstrumentControl, MaxHoldKeepsTheHighestAndMinHoldTheLowestLevel) {
   auto const highest = traces_in_mode(*control, RFBENCH_TRACE_MAX_HOLD, 1, 4);
   ASSERT_EQ(highest.size(), 4U);
   for(std::size_t index = 1; index < highest.size(); ++index) {
-    EXPECT_EQ(highest[index]->levels.front(), -10.0F);
+    EXPECT_EQ(highest[index]->levels().front(), -10.0F);
   }
   auto const lowest = traces_in_mode(*control, RFBENCH_TRACE_MIN_HOLD, 1, 4);
   ASSERT_EQ(lowest.size(), 4U);
   for(std::size_t index = 1; index < lowest.size(); ++index) {
-    EXPECT_EQ(lowest[index]->levels.front(), -20.0F);
+    EXPECT_EQ(lowest[index]->levels().front(), -20.0F);
   }
 }
 
@@ -610,16 +617,65 @@ TEST(InstrumentControl, AverageIsTheMeanPowerAndNotSettledUntilTheCountIsIn) {
   auto control = open("probe:wave");
   auto const traces = traces_in_mode(*control, RFBENCH_TRACE_AVERAGE, 2, 3);
   ASSERT_EQ(traces.size(), 3U);
-  EXPECT_NE(traces[0]->flags & RFBENCH_RESULT_NOT_SETTLED, 0U);
-  EXPECT_EQ(traces[1]->flags & RFBENCH_RESULT_NOT_SETTLED, 0U);
-  EXPECT_NEAR(traces[1]->levels.front(), 10.0 * std::log10(0.055), 0.01); // (10^-1 + 10^-2) / 2, whichever came first
+  EXPECT_NE(traces[0]->header.flags & RFBENCH_RESULT_NOT_SETTLED, 0U);
+  EXPECT_EQ(traces[1]->header.flags & RFBENCH_RESULT_NOT_SETTLED, 0U);
+  EXPECT_NEAR(traces[1]->levels().front(), 10.0 * std::log10(0.055), 0.01); // (10^-1 + 10^-2) / 2, whichever came first
+}
+
+TEST(InstrumentControl, TheSubscribersSeeTheBufferTheDriverWrote) {
+  auto control = open("probe:plain");
+  auto [done, acquired] = promised<ResultPointer>();
+  control->acquire(0, 5s, std::move(done));
+  auto const trace = acquired.get();
+  ASSERT_TRUE(trace.has_value());
+  EXPECT_EQ(static_cast<void const *>((*trace)->levels().data()), probe.buffer.load()) << "no copy between the driver and the consumer";
+  EXPECT_EQ((*trace)->levels().size(), probe_points);
+}
+
+TEST(InstrumentControl, AnExhaustedPoolDropsTracesAndTellsTheSubscribersWithGap) {
+  auto control = open("probe:plain", nullptr, 8008 + 2 * 88); // the first block and two of the probe's eleven points
+  std::mutex mutex;
+  std::vector<ResultPointer> held; // the callback keeps every trace, so it uses the pool up
+  std::atomic<int> delivered = 0;
+  std::atomic<int> flagged = 0;
+  auto const subscription = control->subscribe([&](ResultPointer const &trace) {
+    ++delivered;
+    if((trace->header.flags & RFBENCH_RESULT_GAP) != 0) {
+      ++flagged;
+    }
+    std::scoped_lock const lock{mutex};
+    held.push_back(trace);
+  });
+  ASSERT_TRUE(eventually([&] { return delivered >= 3; })) << "the producer never waits for the pool";
+  int const stuck_at = delivered;
+  std::this_thread::sleep_for(100ms); // several of the pool's retry pauses
+  EXPECT_EQ(delivered, stuck_at) << "with every block held by the subscriber the traces stop, the control thread keeps running";
+  auto [done, applied] = promised<RfbenchSpectrumSettings>(); // a request runs between the drops
+  control->configure(0, centered(2e9), std::move(done));
+  EXPECT_TRUE(applied.get().has_value()) << "an exhausted pool does not block the producer";
+  {
+    std::scoped_lock const lock{mutex};
+    held.clear(); // the blocks go back and the producer can sweep again
+  }
+  EXPECT_TRUE(eventually([&] { return flagged >= 1; })) << "the dropped traces arrive as a GAP";
+  control->unsubscribe(subscription);
+}
+
+TEST(InstrumentControl, AQueueSubscriberGetsResultsAndTheInstrumentSweepsForIt) {
+  auto control = open("probe:plain");
+  auto const queue = control->add_subscriber(rfbench::Subscriber::Policy::latest);
+  auto const trace = queue->next(5s);
+  ASSERT_TRUE(trace != nullptr) << "the queue keeps the instrument sweeping";
+  EXPECT_EQ(trace->levels().size(), probe_points);
+  EXPECT_EQ(trace->header.capability_id, RFBENCH_SPECTRUM_V1);
+  control->remove_subscriber(queue);
 }
 
 TEST(InstrumentControl, ASettingsGenerationChangeRestartsAHold) {
   auto control = open("probe:plain");
   auto const held = traces_in_mode(*control, RFBENCH_TRACE_MIN_HOLD, 1, 3);
   ASSERT_EQ(held.size(), 3U);
-  EXPECT_EQ(held[2]->levels.front(), held[0]->levels.front()); // the first sweep stays the lowest
+  EXPECT_EQ(held[2]->levels().front(), held[0]->levels().front()); // the first sweep stays the lowest
   Collected collected;
   auto const subscription = control->subscribe(collected.callback());
   auto [done, applied] = promised<RfbenchSpectrumSettings>();
@@ -628,7 +684,7 @@ TEST(InstrumentControl, ASettingsGenerationChangeRestartsAHold) {
   ASSERT_TRUE(eventually([&] { return collected.count >= 6; }));
   control->unsubscribe(subscription);
   std::scoped_lock const lock{collected.mutex};
-  float const restarted = collected.traces.back()->levels.front();
-  EXPECT_GT(restarted, held[0]->levels.front());
-  EXPECT_EQ(collected.traces.back()->settings_generation, 2U);
+  float const restarted = collected.traces.back()->levels().front();
+  EXPECT_GT(restarted, held[0]->levels().front());
+  EXPECT_EQ(collected.traces.back()->header.settings_generation, 2U);
 }

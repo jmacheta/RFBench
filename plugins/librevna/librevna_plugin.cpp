@@ -788,10 +788,11 @@ Result LibreVna::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSp
     ready = std::move(read);
   }
   trace.points = static_cast<std::uint32_t>(ready->levels.size());
-  if(trace.capacity < trace.points) {
+  if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < trace.points) {
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the trace has " + std::to_string(trace.points) + " points");
   }
-  std::ranges::copy(ready->levels, trace.levels);
+  std::ranges::copy(ready->levels, rfbench::driver::buffer_channel<float>(trace.levels, 0));
+  trace.levels.channels = 1; // the LibreVNA has no negative peaks
   trace.start_hz = ready->start_hz;
   trace.stop_hz = ready->stop_hz;
   trace.start = {.ns = ready->start_ns, .fs = 0, .source = RFBENCH_TIME_HOST};

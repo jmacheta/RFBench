@@ -6,6 +6,7 @@ add_library(rfbench_host STATIC)
 target_sources(
   rfbench_host
   PRIVATE instrument.cpp
+          result.cpp
           derived_spectrum.cpp
           installation.cpp
           plugin.cpp
@@ -25,6 +26,7 @@ target_sources(
          include/rfbench/log.hpp
          include/rfbench/plugin_search.hpp
          include/rfbench/plugins.hpp
+         include/rfbench/result.hpp
          include/rfbench/version.hpp
   PRIVATE FILE_SET
           private_headers

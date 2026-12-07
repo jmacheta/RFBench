@@ -30,7 +30,6 @@ constexpr std::size_t known_iq_size = offsetof(RfbenchIqV1, stop) + sizeof(Rfben
 constexpr std::size_t known_settings_size = offsetof(RfbenchDeviceSettingsV1, set) + sizeof(RfbenchDeviceSettingsV1::set);
 constexpr std::size_t known_source_size = offsetof(RfbenchSignalSourceV1, configure) + sizeof(RfbenchSignalSourceV1::configure);
 constexpr std::size_t outputs_off_size = offsetof(RfbenchInstrumentOps, outputs_off) + sizeof(RfbenchInstrumentOps::outputs_off);
-constexpr std::uint32_t max_iq_samples = std::numeric_limits<std::uint32_t>::max(); // a block's capacity is a uint32_t
 
 // The highest enumeration value of each kind that this core knows; a result above it becomes the UNKNOWN member.
 constexpr std::uint32_t highest_detector = RFBENCH_DETECTOR_AUTO_PEAK;
@@ -39,7 +38,7 @@ constexpr std::uint32_t highest_trigger = RFBENCH_TRIGGER_IF_POWER;
 constexpr std::uint32_t highest_frequency_reference = RFBENCH_REFERENCE_GNSS;
 constexpr std::uint32_t highest_level_unit = RFBENCH_UNIT_DBUV;
 constexpr std::uint32_t highest_calibration = RFBENCH_CALIBRATION_RELATIVE;
-constexpr std::uint32_t highest_sample_format = RFBENCH_SAMPLES_CS16;
+constexpr std::uint32_t highest_sample_format = RFBENCH_SAMPLES_I8;
 constexpr std::uint32_t highest_value_type = RFBENCH_VALUE_TEXT;
 constexpr std::uint32_t highest_time_source = RFBENCH_TIME_GNSS;
 
@@ -65,6 +64,17 @@ constexpr std::uint32_t highest_time_source = RFBENCH_TIME_GNSS;
  * @return the error with RFBENCH_ERROR_INTERNAL
  */
 [[nodiscard]] Error internal_error(std::string message) { return {.status = RFBENCH_ERROR_INTERNAL, .field = 0, .message = std::move(message)}; }
+
+/**
+ * Takes a block of memory that frees itself when the last owner lets go; what Spectrum::acquire uses when its caller has no BufferPool.
+ *
+ * @param bytes the size of the block
+ *
+ * @return the block, aligned for samples of every format
+ */
+[[nodiscard]] std::shared_ptr<void> own_block(std::size_t bytes) {
+  return {::operator new(bytes), [](void *block) noexcept { ::operator delete(block); }};
+}
 
 /**
  * Calls a driver function and turns a failure into an Error.
@@ -292,8 +302,10 @@ RfbenchSignalSourceSettings make_source_settings() noexcept {
   return settings;
 }
 
-Spectrum::Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
-    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
+Spectrum::Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)}, instance{index} {}
+
+std::uint32_t Spectrum::index() const noexcept { return instance; }
 
 std::expected<SpectrumLimits, Error> Spectrum::limits() const {
   RfbenchSpectrumLimits raw{};
@@ -330,61 +342,76 @@ std::expected<RfbenchSpectrumSettings, Error> Spectrum::configure(RfbenchSpectru
 
 std::expected<RfbenchSpectrumSettings, Error> Spectrum::settings() const { return configure(make_spectrum_settings()); }
 
-std::expected<Trace, Error> Spectrum::acquire(std::chrono::nanoseconds timeout) const {
-  std::uint32_t capacity = last_points != 0 ? last_points : default_points;
+std::expected<PooledTrace, AcquireFailure> Spectrum::acquire_into(std::chrono::nanoseconds timeout, std::shared_ptr<void> block,
+                                                                  std::size_t capacity_bytes) const {
+  using driver::buffer_capacity;
+  using driver::buffer_channel;
+
+  if(capacity_bytes < 2 * sizeof(float)) {
+    return std::unexpected{AcquireFailure{.error = internal_error("the trace block is too small for two channels")}};
+  }
+  // The engine's shape of the block: what the driver must hand back unchanged, so that no view can reach past the memory.
+  auto const stride = (capacity_bytes / 2) & ~static_cast<std::size_t>(alignof(float) - 1);
+  PooledTrace pooled{.block = std::move(block), .trace = {}, .applied = make_spectrum_settings()};
+  RfbenchTrace &raw = pooled.trace;
+  raw.struct_size = sizeof(raw);
+  raw.levels.data = pooled.block.get();
+  raw.levels.capacity_bytes = capacity_bytes;
+  raw.levels.channels = 2;
+  raw.levels.format = RFBENCH_SAMPLES_F32;
+  raw.levels.channel_stride_bytes = stride;
+  raw.levels.scale = 1.0;
+  raw.levels.offset = 0.0;
+  raw.start_hz = raw.stop_hz = raw.level_accuracy_db = nan;
+  for(std::size_t channel = 0; channel < 2; ++channel) {
+    auto *const values = buffer_channel<float>(raw.levels, static_cast<std::uint32_t>(channel));
+    std::fill_n(values, stride / sizeof(float), static_cast<float>(nan)); // a channel the driver leaves alone stays NaN
+  }
+  RfbenchError error{};
+  RfbenchStatus const status = table->acquire(self, timeout.count(), &raw, &pooled.applied, &error);
+  if(status != RFBENCH_OK) {
+    return std::unexpected{AcquireFailure{.error = make_error(status, error), .points_needed = raw.points}};
+  }
+  bool const shape_kept = raw.levels.data == pooled.block.get() && raw.levels.capacity_bytes == capacity_bytes &&
+                          raw.levels.channel_stride_bytes == stride && raw.levels.format == RFBENCH_SAMPLES_F32;
+  if(!shape_kept || raw.levels.channels == 0 || raw.levels.channels > 2) {
+    return std::unexpected{AcquireFailure{.error = internal_error("the driver changed the trace buffer it was given")}};
+  }
+  if(raw.points > buffer_capacity(raw.levels, sizeof(float))) {
+    return std::unexpected{AcquireFailure{.error = internal_error("the driver wrote more points than the buffer holds")}};
+  }
+  sanitize_spectrum_settings(pooled.applied, *enums, address);
+  sanitize_timestamp_source(raw.start, *enums, address, "spectrum.trace.start.source");
+  sanitize_timestamp_source(raw.end, *enums, address, "spectrum.trace.end.source");
+  raw.unit = sanitize(raw.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "spectrum.trace.unit");
+  raw.calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "spectrum.trace.calibration");
+  return pooled;
+}
+
+std::expected<Result, Error> Spectrum::acquire(std::chrono::nanoseconds timeout) const {
+  constexpr std::size_t channel_bytes = sizeof(float);
+  std::size_t points = last_points != 0 ? last_points : default_points;
   for(int attempt = 0;; ++attempt) {
-    Trace trace{.levels = std::vector<float>(capacity),
-                .flags = 0,
-                .start_hz = nan,
-                .stop_hz = nan,
-                .level_accuracy_db = nan,
-                .start = {},
-                .end = {},
-                .unit = RFBENCH_UNIT_DBM,
-                .calibration = RFBENCH_CALIBRATION_INSTRUMENT,
-                .settings_generation = 0,
-                .applied = make_spectrum_settings(),
-                .negative_levels = std::vector<float>(capacity, static_cast<float>(nan))};
-    RfbenchTrace raw{};
-    raw.struct_size = sizeof(raw);
-    raw.capacity = capacity;
-    raw.levels = trace.levels.data();
-    raw.negative_levels = trace.negative_levels.data();
-    raw.start_hz = raw.stop_hz = raw.level_accuracy_db = nan;
-    RfbenchError error{};
-    RfbenchStatus const status = table->acquire(self, timeout.count(), &raw, &trace.applied, &error);
-    if(status == RFBENCH_ERROR_BUFFER_TOO_SMALL && attempt == 0 && raw.points > capacity && raw.points <= max_points) {
-      capacity = raw.points; // the next call delivers the same trace
-      continue;
+    std::size_t const capacity_bytes = points * 2 * channel_bytes;
+    auto const pooled = acquire_into(timeout, own_block(capacity_bytes), capacity_bytes);
+    if(!pooled.has_value()) {
+      AcquireFailure failure = std::move(pooled).error();
+      if(failure.error.status == RFBENCH_ERROR_BUFFER_TOO_SMALL && attempt == 0 && failure.points_needed > points &&
+         failure.points_needed <= max_points) {
+        points = failure.points_needed; // the next call delivers the same trace
+        continue;
+      }
+      return std::unexpected{std::move(failure.error)};
     }
-    if(status != RFBENCH_OK) {
-      return std::unexpected{make_error(status, error)};
-    }
-    if(raw.points > capacity) {
-      return std::unexpected{internal_error("the driver wrote more points than the buffer holds")};
-    }
-    sanitize_spectrum_settings(trace.applied, *enums, address);
-    sanitize_timestamp_source(raw.start, *enums, address, "spectrum.trace.start.source");
-    sanitize_timestamp_source(raw.end, *enums, address, "spectrum.trace.end.source");
-    last_points = raw.points;
-    trace.levels.resize(raw.points);
-    bool const negative = trace.applied.detector == RFBENCH_DETECTOR_AUTO_PEAK && raw.points > 0 && !std::isnan(trace.negative_levels.front());
-    trace.negative_levels.resize(negative ? raw.points : 0);
-    trace.flags = raw.flags;
-    trace.start_hz = raw.start_hz;
-    trace.stop_hz = raw.stop_hz;
-    trace.level_accuracy_db = raw.level_accuracy_db;
-    trace.start = raw.start;
-    trace.end = raw.end;
-    trace.unit = sanitize(raw.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "spectrum.trace.unit");
-    trace.calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "spectrum.trace.calibration");
-    trace.settings_generation = raw.settings_generation;
-    return trace;
+    last_points = pooled->trace.points;
+    return *make_spectrum_result(RFBENCH_SPECTRUM_V1, instance, pooled->trace, pooled->applied, std::move(pooled->block));
   }
 }
 
-Iq::Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
-    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
+Iq::Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)}, instance{index} {}
+
+std::uint32_t Iq::index() const noexcept { return instance; }
 
 std::expected<RfbenchIqLimits, Error> Iq::limits() const {
   RfbenchIqLimits limits{};
@@ -419,14 +446,24 @@ std::expected<void, Error> Iq::start() const {
 std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::span<std::complex<float>> samples) const {
   RfbenchIqBlock raw{};
   raw.struct_size = sizeof(raw);
-  raw.capacity = static_cast<std::uint32_t>(std::min<std::size_t>(samples.size(), max_iq_samples));
-  raw.samples = samples.data();
+  raw.samples.data = samples.data();
+  raw.samples.capacity_bytes = samples.size() * sizeof(std::complex<float>);
+  raw.samples.channels = 1;
+  raw.samples.format = RFBENCH_SAMPLES_CF32;
+  raw.samples.scale = 1.0;
+  raw.samples.offset = 0.0;
   raw.full_scale = raw.level_accuracy_db = nan;
   auto const result = checked([&](RfbenchError *error) { return table->read(self, timeout.count(), &raw, error); });
   if(!result.has_value()) {
     return std::unexpected{result.error()};
   }
-  if(raw.count > raw.capacity) {
+  std::size_t const held = samples.size() * sizeof(std::complex<float>); // the engine's size: what the driver must hand back unchanged
+  bool const shape_kept = raw.samples.data == samples.data() && raw.samples.capacity_bytes == held && raw.samples.format == RFBENCH_SAMPLES_CF32 &&
+                          raw.samples.channels == 1;
+  if(!shape_kept) {
+    return std::unexpected{internal_error("the driver changed the sample buffer it was given")};
+  }
+  if(static_cast<std::size_t>(raw.count) * sizeof(std::complex<float>) > held) {
     return std::unexpected{internal_error("the driver wrote more samples than the buffer holds")};
   }
   sanitize_timestamp_source(raw.time, *enums, address, "iq.block.time.source");
@@ -438,6 +475,34 @@ std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::sp
                  .level_accuracy_db = raw.level_accuracy_db,
                  .time = raw.time,
                  .calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration")};
+}
+
+std::expected<Result, Error> Iq::read(std::chrono::nanoseconds timeout, std::shared_ptr<void> block, std::size_t capacity_bytes) const {
+  RfbenchIqBlock raw{};
+  raw.struct_size = sizeof(raw);
+  raw.samples.data = block.get();
+  raw.samples.capacity_bytes = capacity_bytes;
+  raw.samples.channels = 1;
+  raw.samples.format = RFBENCH_SAMPLES_CF32;
+  raw.samples.scale = 1.0;
+  raw.samples.offset = 0.0;
+  raw.full_scale = raw.level_accuracy_db = nan;
+  RfbenchError error{};
+  RfbenchStatus const status = table->read(self, timeout.count(), &raw, &error);
+  if(status != RFBENCH_OK) {
+    return std::unexpected{make_error(status, error)};
+  }
+  bool const shape_kept = raw.samples.data == block.get() && raw.samples.capacity_bytes == capacity_bytes &&
+                          raw.samples.format == RFBENCH_SAMPLES_CF32 && raw.samples.channels == 1;
+  if(!shape_kept) {
+    return std::unexpected{internal_error("the driver changed the sample buffer it was given")};
+  }
+  if(static_cast<std::size_t>(raw.count) * sizeof(std::complex<float>) > capacity_bytes) {
+    return std::unexpected{internal_error("the driver wrote more samples than the buffer holds")};
+  }
+  sanitize_timestamp_source(raw.time, *enums, address, "iq.block.time.source");
+  raw.calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration");
+  return *make_iq_result(RFBENCH_IQ_V1, instance, raw, std::move(block));
 }
 
 void Iq::stop() const noexcept { table->stop(self); }
@@ -756,10 +821,10 @@ bool Instrument::has_own_spectrum() const {
 
 std::optional<Spectrum> Instrument::spectrum(std::uint32_t index) const {
   if(void const *const table = impl->table(RFBENCH_SPECTRUM_V1, index, known_spectrum_size); table != nullptr) {
-    return Spectrum{impl->handle.self, static_cast<RfbenchSpectrumV1 const *>(table), impl->enums, impl->context.prefix};
+    return Spectrum{impl->handle.self, static_cast<RfbenchSpectrumV1 const *>(table), impl->enums, impl->context.prefix, index};
   }
   if(index == 0 && impl->derived != nullptr) {
-    return Spectrum{impl->derived.get(), &driver::spectrum_v1<IqSpectrum>, impl->enums, impl->context.prefix};
+    return Spectrum{impl->derived.get(), &driver::spectrum_v1<IqSpectrum>, impl->enums, impl->context.prefix, 0};
   }
   return std::nullopt;
 }
@@ -768,7 +833,7 @@ std::optional<Iq> Instrument::iq(std::uint32_t index) const {
   if(void const *const table = impl->table(RFBENCH_IQ_V1, index, known_iq_size); table == nullptr) {
     return std::nullopt;
   } else {
-    return Iq{impl->handle.self, static_cast<RfbenchIqV1 const *>(table), impl->enums, impl->context.prefix};
+    return Iq{impl->handle.self, static_cast<RfbenchIqV1 const *>(table), impl->enums, impl->context.prefix, index};
   }
 }
 

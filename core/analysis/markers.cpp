@@ -28,10 +28,10 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
  *
  * @return its frequency
  */
-[[nodiscard]] double frequency_at(Trace const &trace, std::size_t index) {
-  return trace.levels.size() < 2
+[[nodiscard]] double frequency_at(Result const &trace, std::size_t index) {
+  return trace.levels().size() < 2
              ? trace.start_hz
-             : trace.start_hz + (trace.stop_hz - trace.start_hz) * static_cast<double>(index) / static_cast<double>(trace.levels.size() - 1);
+             : trace.start_hz + (trace.stop_hz - trace.start_hz) * static_cast<double>(index) / static_cast<double>(trace.levels().size() - 1);
 }
 
 /**
@@ -42,8 +42,8 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
  *
  * @return the point, or nothing when the frequency is more than half a point outside the span or the trace is empty
  */
-[[nodiscard]] std::optional<std::size_t> nearest_point(Trace const &trace, double frequency_hz) {
-  std::size_t const count = trace.levels.size();
+[[nodiscard]] std::optional<std::size_t> nearest_point(Result const &trace, double frequency_hz) {
+  std::size_t const count = trace.levels().size();
   if(count == 0 || !std::isfinite(frequency_hz)) {
     return std::nullopt;
   }
@@ -63,11 +63,11 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
  *
  * @return the point's frequency and level, or the name and the frequency asked for when the trace does not reach it
  */
-[[nodiscard]] MarkerValue read_point(Trace const &trace, std::string const &name, double frequency_hz) {
+[[nodiscard]] MarkerValue read_point(Result const &trace, std::string const &name, double frequency_hz) {
   MarkerValue value{.name = name, .frequency_hz = frequency_hz};
   if(std::optional<std::size_t> const index = nearest_point(trace, frequency_hz); index.has_value()) {
     value.frequency_hz = frequency_at(trace, *index);
-    value.level = trace.levels[*index];
+    value.level = trace.levels()[*index];
   }
   return value;
 }
@@ -81,13 +81,13 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
  *
  * @return the level per Hz in the trace's unit
  */
-[[nodiscard]] double noise_level(Trace const &trace, std::size_t index, double enbw_hz) {
+[[nodiscard]] double noise_level(Result const &trace, std::size_t index, double enbw_hz) {
   auto const middle = static_cast<std::ptrdiff_t>(index);
   std::ptrdiff_t const first = std::max<std::ptrdiff_t>(middle - noise_radius, 0);
-  std::ptrdiff_t const last = std::min<std::ptrdiff_t>(middle + noise_radius, static_cast<std::ptrdiff_t>(trace.levels.size()) - 1);
+  std::ptrdiff_t const last = std::min<std::ptrdiff_t>(middle + noise_radius, static_cast<std::ptrdiff_t>(trace.levels().size()) - 1);
   double power = 0;
   for(std::ptrdiff_t point = first; point <= last; ++point) {
-    power += std::pow(10.0, static_cast<double>(trace.levels[static_cast<std::size_t>(point)]) / 10);
+    power += std::pow(10.0, static_cast<double>(trace.levels()[static_cast<std::size_t>(point)]) / 10);
   }
   return 10 * std::log10(power / static_cast<double>(last - first + 1)) - 10 * std::log10(enbw_hz);
 }
@@ -139,7 +139,7 @@ std::expected<void, Error> validate(std::vector<Marker> const &markers) {
   return {};
 }
 
-std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Trace const &trace, double enbw_hz) {
+std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Result const &trace, double enbw_hz) {
   std::vector<MarkerValue> values;
   values.reserve(markers.size());
   auto const earlier = [&](std::string const &name) -> MarkerValue const & {
@@ -164,16 +164,16 @@ std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Trace cons
       break;
     }
     case MarkerType::peak:
-      if(!trace.levels.empty()) {
-        auto const highest = std::ranges::max_element(trace.levels); // the first of equal levels
-        auto const index = static_cast<std::size_t>(highest - trace.levels.begin());
+      if(!trace.levels().empty()) {
+        auto const highest = std::ranges::max_element(trace.levels()); // the first of equal levels
+        auto const index = static_cast<std::size_t>(highest - trace.levels().begin());
         value.frequency_hz = frequency_at(trace, index);
         value.level = *highest;
       }
       break;
     case MarkerType::next_peak: {
       if(peaks.empty()) {
-        peaks = find_peaks(trace, trace.levels.size(), std::nullopt, default_excursion_db);
+        peaks = find_peaks(trace, trace.levels().size(), std::nullopt, default_excursion_db);
       }
       MarkerValue const &after = earlier(marker.after);
       auto const next = std::ranges::find_if(peaks, [&](Peak const &peak) { return is_after(peak, after.frequency_hz, after.level); });
@@ -199,8 +199,8 @@ std::vector<MarkerValue> evaluate(std::vector<Marker> const &markers, Trace cons
   return values;
 }
 
-std::vector<Peak> find_peaks(Trace const &trace, std::size_t count, std::optional<double> threshold, double excursion_db) {
-  std::vector<float> const &levels = trace.levels;
+std::vector<Peak> find_peaks(Result const &trace, std::size_t count, std::optional<double> threshold, double excursion_db) {
+  auto const levels = trace.levels();
   std::vector<Peak> peaks;
   for(std::size_t first = 0; first < levels.size();) {
     std::size_t last = first; // the plateau of equal levels from first to last

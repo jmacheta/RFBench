@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include "analysis_test_support.hpp"
 #include "rfbench/markers.hpp"
 
 namespace {
@@ -14,23 +15,18 @@ using rfbench::Marker;
 using rfbench::MarkerType;
 using rfbench::MarkerValue;
 using rfbench::Peak;
-using rfbench::Trace;
+using rfbench::Result;
 
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
 // A trace of dBm levels from 0 Hz in steps of 1 Hz.
-Trace trace_of(std::vector<float> levels) {
-  Trace trace{};
-  trace.stop_hz = static_cast<double>(levels.size() - 1);
-  trace.levels = std::move(levels);
-  return trace;
-}
+Result trace_of(std::vector<float> levels) { return analysis_test::trace_of(std::move(levels)); }
 
 Marker marker(char const *name, MarkerType type, double frequency_hz = nan) {
   return {.name = name, .type = type, .frequency_hz = frequency_hz, .reference = {}, .after = {}};
 }
 
-std::vector<Peak> peaks(Trace const &trace, double excursion_db = 6, std::optional<double> threshold = std::nullopt) {
+std::vector<Peak> peaks(Result const &trace, double excursion_db = 6, std::optional<double> threshold = std::nullopt) {
   return rfbench::find_peaks(trace, 100, threshold, excursion_db);
 }
 
@@ -44,14 +40,14 @@ TEST(Peaks, FindsLocalMaximaHighestFirst) {
 }
 
 TEST(Peaks, ExcursionRejectsShallowPeaks) {
-  Trace const trace = trace_of({0, 10, 8, 12, 0});
+  Result const trace = trace_of({0, 10, 8, 12, 0});
   EXPECT_EQ(peaks(trace, 6).size(), 1U); // 10 rises only 2 dB above the dip to 8
   EXPECT_EQ(peaks(trace, 2).size(), 2U);
   EXPECT_EQ(peaks(trace, 0).size(), 2U);
 }
 
 TEST(Peaks, ThresholdRejectsLowPeaks) {
-  Trace const trace = trace_of({-90, -50, -90, -70, -90});
+  Result const trace = trace_of({-90, -50, -90, -70, -90});
   EXPECT_EQ(peaks(trace, 6, -60).size(), 1U);
   EXPECT_EQ(peaks(trace, 6, -70).size(), 2U); // a level equal to the threshold counts
 }
@@ -75,7 +71,7 @@ TEST(Peaks, TheEdgesCanBePeaks) {
 TEST(Peaks, AFlatTraceHasNoPeak) {
   EXPECT_TRUE(peaks(trace_of({-50, -50, -50, -50})).empty());
   EXPECT_TRUE(peaks(trace_of({-50})).empty());
-  EXPECT_TRUE(peaks(Trace{}).empty());
+  EXPECT_TRUE(peaks(Result{}).empty());
 }
 
 TEST(Peaks, APlateauIsOnePeakAtItsMiddle) {
@@ -87,7 +83,7 @@ TEST(Peaks, APlateauIsOnePeakAtItsMiddle) {
 
 TEST(Peaks, AHigherNeighbourSetsTheBase) {
   // the 20 dB peak at 1 sits next to a 30 dB one; its base is the dip between them, so it has only 5 dB excursion
-  Trace const trace = trace_of({0, 20, 15, 30, 0});
+  Result const trace = trace_of({0, 20, 15, 30, 0});
   auto const found = peaks(trace);
   ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found[0].frequency_hz, 3);
@@ -107,7 +103,7 @@ TEST(Peaks, TiesKeepTheLowerFrequencyFirst) {
 }
 
 TEST(Peaks, FrequenciesFollowTheSpan) {
-  Trace trace = trace_of({0, 0, 10, 0, 0});
+  Result trace = trace_of({0, 0, 10, 0, 0});
   trace.start_hz = 100e6;
   trace.stop_hz = 104e6;
   EXPECT_EQ(peaks(trace)[0].frequency_hz, 102e6);
@@ -137,7 +133,7 @@ TEST(Markers, ValidateRefusesBadLists) {
 }
 
 TEST(Markers, NormalReadsTheNearestPoint) {
-  Trace const trace = trace_of({-80, -70, -60, -50});
+  Result const trace = trace_of({-80, -70, -60, -50});
   auto const values = rfbench::evaluate({marker("M1", MarkerType::normal, 1.4), marker("M2", MarkerType::normal, 1.6)}, trace, nan);
   EXPECT_EQ(values[0].frequency_hz, 1);
   EXPECT_EQ(values[0].level, -70);
@@ -146,7 +142,7 @@ TEST(Markers, NormalReadsTheNearestPoint) {
 }
 
 TEST(Markers, NormalOutsideTheSpanHasNoLevel) {
-  Trace const trace = trace_of({-80, -70, -60, -50});
+  Result const trace = trace_of({-80, -70, -60, -50});
   auto const values = rfbench::evaluate({marker("A", MarkerType::normal, -0.4), marker("B", MarkerType::normal, -0.6),
                                          marker("C", MarkerType::normal, 3.4), marker("D", MarkerType::normal, 99)},
                                         trace, nan);
@@ -159,7 +155,7 @@ TEST(Markers, NormalOutsideTheSpanHasNoLevel) {
 
 TEST(Markers, AnEmptyTraceGivesNoValues) {
   auto const values =
-      rfbench::evaluate({marker("M1", MarkerType::peak), marker("M2", MarkerType::normal, 1), marker("M3", MarkerType::noise, 1)}, Trace{}, 1);
+      rfbench::evaluate({marker("M1", MarkerType::peak), marker("M2", MarkerType::normal, 1), marker("M3", MarkerType::noise, 1)}, Result{}, 1);
   for(MarkerValue const &value : values) {
     EXPECT_TRUE(std::isnan(value.level)) << value.name;
   }
@@ -230,33 +226,33 @@ TEST(Markers, NextPeakAfterANormalMarkerTakesTheHighestLowerPeak) {
 }
 
 TEST(Markers, NoiseDividesTheAveragedPowerByTheEnbw) {
-  Trace const trace = trace_of({-100, -100, -100, -100, -100, -100, -100});
+  Result const trace = trace_of({-100, -100, -100, -100, -100, -100, -100});
   auto const values = rfbench::evaluate({marker("N", MarkerType::noise, 3)}, trace, 1000);
   EXPECT_NEAR(values[0].level, -130, 1e-9);
   EXPECT_EQ(values[0].frequency_hz, 3);
 }
 
 TEST(Markers, NoiseAveragesPowerNotDecibels) {
-  Trace const trace = trace_of({-100, -100, -90, -100, -100});
+  Result const trace = trace_of({-100, -100, -90, -100, -100});
   auto const values = rfbench::evaluate({marker("N", MarkerType::noise, 2)}, trace, 1);
   EXPECT_NEAR(values[0].level, 10 * std::log10((4 * 1e-10 + 1e-9) / 5), 1e-6);
 }
 
 TEST(Markers, NoiseAtAnEdgeUsesThePointsThereAre) {
-  Trace const trace = trace_of({-100, -100, -100, -100});
+  Result const trace = trace_of({-100, -100, -100, -100});
   EXPECT_NEAR(rfbench::evaluate({marker("N", MarkerType::noise, 0)}, trace, 10)[0].level, -110, 1e-9);
   EXPECT_NEAR(rfbench::evaluate({marker("N", MarkerType::noise, 3)}, trace, 10)[0].level, -110, 1e-9);
 }
 
 TEST(Markers, NoiseNeedsAPositiveEnbw) {
-  Trace const trace = trace_of({-100, -100, -100});
+  Result const trace = trace_of({-100, -100, -100});
   EXPECT_TRUE(std::isnan(rfbench::evaluate({marker("N", MarkerType::noise, 1)}, trace, nan)[0].level));
   EXPECT_TRUE(std::isnan(rfbench::evaluate({marker("N", MarkerType::noise, 1)}, trace, 0)[0].level));
   EXPECT_TRUE(std::isnan(rfbench::evaluate({marker("N", MarkerType::noise, 99)}, trace, 1)[0].level));
 }
 
 TEST(Markers, ValuesAreNeverInfinite) {
-  Trace const trace = trace_of({-100, -90, -100});
+  Result const trace = trace_of({-100, -90, -100});
   for(MarkerValue const &value :
       rfbench::evaluate({marker("A", MarkerType::noise, 1), marker("B", MarkerType::peak), marker("C", MarkerType::normal, 1)}, trace, 1e5)) {
     EXPECT_FALSE(std::isinf(value.level)) << value.name;

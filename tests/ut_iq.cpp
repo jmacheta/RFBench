@@ -6,6 +6,8 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <memory>
+#include <new>
 #include <numbers>
 #include <thread>
 #include <vector>
@@ -122,7 +124,7 @@ TEST(Iq, RefusesWhatItCannotDo) {
   EXPECT_EQ(iq.configure(gain).error().status, RFBENCH_ERROR_UNSUPPORTED);
   RfbenchIqSettings format = rfbench::make_iq_settings();
   format.fields = RFBENCH_IQ_FORMAT;
-  format.format = RFBENCH_SAMPLES_CS16;
+  format.format = RFBENCH_SAMPLES_CI16;
   EXPECT_EQ(iq.configure(format).error().status, RFBENCH_ERROR_UNSUPPORTED);
   EXPECT_EQ(iq.settings()->settings_generation, 1U); // a refused request changes nothing
 }
@@ -138,6 +140,24 @@ TEST(Iq, ReadsOnlyWhileStarted) {
   iq.stop();
   iq.stop();
   EXPECT_EQ(iq.read(0ns, samples).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+}
+
+TEST(Iq, ReadsIntoTheCallersBlockWithoutCopying) {
+  auto const instrument = open_iq();
+  auto const iq = *instrument.iq();
+  ASSERT_TRUE(iq.start().has_value());
+  constexpr std::size_t capacity_samples = 64;
+  constexpr std::size_t capacity_bytes = capacity_samples * sizeof(std::complex<float>);
+  std::shared_ptr<void> block(::operator new(capacity_bytes), [](void *memory) noexcept { ::operator delete(memory); });
+  void *const memory = block.get();
+  auto const read = iq.read(1s, std::move(block), capacity_bytes);
+  ASSERT_TRUE(read.has_value()) << read.error().message;
+  EXPECT_EQ(read->data.block.get(), memory) << "the consumer sees the samples in the block the driver wrote";
+  EXPECT_GT(read->data.count, 0U);
+  EXPECT_EQ(read->data.format, RFBENCH_SAMPLES_CF32);
+  EXPECT_EQ(read->header.capability_id, RFBENCH_IQ_V1);
+  auto const samples = read->channel<std::complex<float>>(0);
+  EXPECT_EQ(samples.size(), read->data.count);
 }
 
 TEST(Iq, DeliversTheToneAtItsOffsetAndLevel) {
@@ -268,8 +288,10 @@ TEST(Iq, TheDriverTableKeepsToAnOlderBlockSize) {
   std::vector<std::complex<float>> samples(64);
   RfbenchIqBlock block{};
   block.struct_size = offsetof(RfbenchIqBlock, full_scale); // an engine that knew the block up to settings_generation
-  block.capacity = static_cast<std::uint32_t>(samples.size());
-  block.samples = samples.data();
+  block.samples.data = samples.data();
+  block.samples.capacity_bytes = samples.size() * sizeof(std::complex<float>);
+  block.samples.channels = 1;
+  block.samples.format = RFBENCH_SAMPLES_CF32;
   block.full_scale = -1.0;
   ASSERT_EQ(table->read(handle.self, 1'000'000'000, &block, &error), RFBENCH_OK);
   EXPECT_EQ(block.struct_size, offsetof(RfbenchIqBlock, full_scale));
