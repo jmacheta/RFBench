@@ -212,13 +212,31 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * Looks a capability up.
+   * The capability instances of this instrument: the receive channel, the transmit channel of the same number when the device has one,
+   * and the settings.
    *
-   * @param id the capability ID
-   *
-   * @return its table, or nullptr when the instrument does not offer it
+   * @return 2 or 3
    */
-  [[nodiscard]] void const *capability(std::string_view id) const noexcept;
+  [[nodiscard]] std::uint32_t capability_count() const noexcept { return has_transmitter() ? 3U : 2U; }
+
+  /**
+   * Fills the info of one instance.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const;
+
+  /**
+   * Returns the table of one instance.
+   *
+   * @param index the instance's number
+   *
+   * @return the table, or nullptr for an index the instrument does not have
+   */
+  [[nodiscard]] void const *capability_ops(std::uint32_t index) const noexcept;
 
   /** Ends a blocking read; a control call ends when SoapySDR returns. */
   void abort() noexcept;
@@ -351,13 +369,13 @@ private:
   void list_settings();
 
   /**
-   * Reads a device setting's value.
+   * Reads a device setting's value; the text it carries points into value_text.
    *
    * @param entry the setting
    *
    * @return its value
    */
-  [[nodiscard]] RfbenchValue read_value(SettingEntry const &entry) const;
+  [[nodiscard]] RfbenchValue read_value(SettingEntry const &entry);
 
   /**
    * Writes a device setting's value.
@@ -445,6 +463,8 @@ private:
   RfbenchIqLimits device_limits{};
   RfbenchIqSettings settings{}; // as read back after the last change
   std::string vendor, model, serial, firmware;
+  std::string rx_name, tx_name;          // the instance names "rx<n>" and "tx<n>", filled at open
+  rfbench::driver::ValueText value_text; // the texts of the values get and set return; the device_settings table clears it before each call
 
   rfbench::driver::AbortGate read_gate;
   std::mutex stream_mutex; // guards the stream and the members below it
@@ -492,6 +512,7 @@ Outcome<std::unique_ptr<SoapyInstrument>> SoapyInstrument::open(RfbenchHost cons
     if(channel >= device->getNumChannels(SOAPY_SDR_RX)) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the device has " + std::to_string(device->getNumChannels(SOAPY_SDR_RX)) + " receive channels");
     }
+    instrument->rx_name = "rx" + std::to_string(channel);
     instrument->profile = load_profile(host, instrument->arguments.at("driver"), device->getHardwareKey());
     instrument->vendor = instrument->profile.vendor.empty() ? device->getDriverKey() : instrument->profile.vendor;
     instrument->model = device->getHardwareKey();
@@ -548,6 +569,7 @@ Outcome<std::unique_ptr<SoapyInstrument>> SoapyInstrument::open(RfbenchHost cons
     try {
       if(channel < device->getNumChannels(SOAPY_SDR_TX)) {
         instrument->tx_channel = channel;
+        instrument->tx_name = "tx" + std::to_string(channel);
         if(auto const range = span(device->getFrequencyRange(SOAPY_SDR_TX, channel)); range.has_value()) {
           instrument->tx_frequency_range = *range;
         }
@@ -604,14 +626,39 @@ Result SoapyInstrument::identity(RfbenchIdentity &identity) const {
   return {};
 }
 
-void const *SoapyInstrument::capability(std::string_view id) const noexcept {
-  if(id == RFBENCH_DEVICE_SETTINGS_V1) {
-    return &rfbench::driver::device_settings_v1<SoapyInstrument>;
+Result SoapyInstrument::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const {
+  if(index >= capability_count()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the device has " + std::to_string(capability_count()) + " capability instances");
   }
-  if(id == RFBENCH_SIGNAL_SOURCE_V1) {
-    return has_transmitter() ? &rfbench::driver::signal_source_v1<SoapyInstrument> : nullptr;
+  bool const transceiver = has_transmitter();
+  info.index = 0;                         // this instrument serves one channel, so it is the first instance of its class; the number is in the name
+  info.flags = RFBENCH_CAPABILITY_ACTIVE; // the receive and the transmit direction work at the same time; the device has no modes
+  if(index == 0) {
+    info.id = RFBENCH_IQ_V1;
+    info.name = rx_name.c_str();
+  } else if(transceiver && index == 1) {
+    info.id = RFBENCH_SIGNAL_SOURCE_V1;
+    info.name = tx_name.c_str();
+  } else {
+    info.id = RFBENCH_DEVICE_SETTINGS_V1;
+    info.name = "settings";
   }
-  return id == RFBENCH_IQ_V1 ? &rfbench::driver::iq_v1<SoapyInstrument> : nullptr;
+  return {};
+}
+
+void const *SoapyInstrument::capability_ops(std::uint32_t index) const noexcept {
+  bool const transceiver = has_transmitter();
+  switch(index) {
+  case 0:
+    return &rfbench::driver::iq_v1<SoapyInstrument>;
+  case 1:
+    return transceiver ? static_cast<void const *>(&rfbench::driver::signal_source_v1<SoapyInstrument>)
+                       : static_cast<void const *>(&rfbench::driver::device_settings_v1<SoapyInstrument>);
+  case 2:
+    return transceiver ? &rfbench::driver::device_settings_v1<SoapyInstrument> : nullptr;
+  default:
+    return nullptr;
+  }
 }
 
 void SoapyInstrument::abort() noexcept { read_gate.abort(); }
@@ -762,7 +809,7 @@ std::uint32_t SoapyInstrument::describe(std::uint32_t index, RfbenchSettingDescr
   return static_cast<std::uint32_t>(entries.size());
 }
 
-RfbenchValue SoapyInstrument::read_value(SettingEntry const &entry) const {
+RfbenchValue SoapyInstrument::read_value(SettingEntry const &entry) {
   using Kind = SettingEntry::Kind;
   using rfbench::driver::bool_value;
   using rfbench::driver::number_value;
@@ -773,17 +820,17 @@ RfbenchValue SoapyInstrument::read_value(SettingEntry const &entry) const {
   case Kind::gain_stage:
     return number_value(device->getGain(SOAPY_SDR_RX, channel, entry.key));
   case Kind::antenna:
-    return text_value(RFBENCH_VALUE_CHOICE, device->getAntenna(SOAPY_SDR_RX, channel));
+    return text_value(RFBENCH_VALUE_CHOICE, value_text.store(device->getAntenna(SOAPY_SDR_RX, channel)));
   case Kind::gain_auto:
     return bool_value(device->getGainMode(SOAPY_SDR_RX, channel));
   case Kind::dc_offset_auto:
     return bool_value(device->getDCOffsetMode(SOAPY_SDR_RX, channel));
   case Kind::device_setting:
-    return rfbench::soapysdr::setting_value(entry.type, device->readSetting(entry.key));
+    return rfbench::soapysdr::setting_value(value_text, entry.type, device->readSetting(entry.key));
   case Kind::channel_setting:
     break;
   }
-  return rfbench::soapysdr::setting_value(entry.type, device->readSetting(SOAPY_SDR_RX, channel, entry.key));
+  return rfbench::soapysdr::setting_value(value_text, entry.type, device->readSetting(SOAPY_SDR_RX, channel, entry.key));
 }
 
 void SoapyInstrument::write_value(SettingEntry const &entry, RfbenchValue const &value) const {
@@ -841,8 +888,7 @@ Result SoapyInstrument::set(std::string_view name, RfbenchValue const &requested
   if(entry->type == RFBENCH_VALUE_INTEGER && !std::isnan(entry->range.min) && !is_within(entry->range, static_cast<double>(requested.integer))) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("{} must lie within {:g} to {:g}", name, entry->range.min, entry->range.max));
   }
-  if(entry->type == RFBENCH_VALUE_CHOICE &&
-     !std::ranges::contains(entry->choices, std::string{requested.text, strnlen(requested.text, sizeof(requested.text))})) {
+  if(entry->type == RFBENCH_VALUE_CHOICE && (requested.text == nullptr || !std::ranges::contains(entry->choices, requested.text))) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " takes one of its choices");
   }
   auto const lock = lock_stream();
@@ -860,8 +906,8 @@ Result SoapyInstrument::set(std::string_view name, RfbenchValue const &requested
     antenna_chosen = antenna_chosen || (entry->kind == SettingEntry::Kind::antenna && !failure.has_value());
     applied = read_value(*entry);
     read_back();
-    // the value bytes are equal when the value is, and a failed write may have changed the device
-    if(failure.has_value() || std::memcmp(&before, &applied, sizeof(before)) != 0) {
+    // a failed write may have changed the device, and equal values may carry different text pointers
+    if(failure.has_value() || !rfbench::driver::value_equals(before, applied)) {
       ++settings.settings_generation;
     }
   } catch(std::exception const &error) {
@@ -1035,9 +1081,9 @@ Result SoapyInstrument::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
         block.full_scale = profile.full_scale;
         block.level_accuracy_db = profile.level_accuracy_db;
         // when the first sample was taken, about: the host read it after the block's length plus the time it spent in the driver
-        block.time_ns = now_ns() - std::llround((static_cast<double>(count) / rate + stream_latency_s) * 1e9);
+        block.time = {
+            .ns = now_ns() - std::llround((static_cast<double>(count) / rate + stream_latency_s) * 1e9), .fs = 0, .source = RFBENCH_TIME_HOST};
         block.calibration = profile.calibration;
-        block.time_source = RFBENCH_TIME_HOST;
         next_sample += static_cast<std::uint64_t>(count);
         overflowed = false;
         return {};
@@ -1327,7 +1373,7 @@ RfbenchStatus open(RfbenchHost const *host, char const *address, RfbenchInstrume
 constexpr RfbenchDriver driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "soapy", .discover = discover, .open = open};
 constexpr std::array<RfbenchDriver const *, 1> drivers{&driver};
 constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
-                               .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                               .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                .name = "soapysdr",
                                .version = "0.0.1",
                                .drivers = drivers.data(),
@@ -1337,4 +1383,7 @@ constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
 
 } // namespace
 
-RFBENCH_PLUGIN_DEFINE_ENTRY { return &plugin; }
+RFBENCH_PLUGIN_DEFINE_ENTRY {
+  RFBENCH_PLUGIN_CHECK_HOST(host);
+  return &plugin;
+}

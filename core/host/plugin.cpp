@@ -75,7 +75,7 @@ struct HostContext {
 EntryResult call_entry(RfbenchPluginEntry entry, std::string const &origin) {
   HostContext context{.origin = origin, .mutex = {}, .problem = {}};
   RfbenchHost const host{.struct_size = sizeof(RfbenchHost),
-                         .reserved0 = 0,
+                         .revision = RFBENCH_PLUGIN_ABI_REVISION,
                          .context = &context,
                          .log =
                              [](void *self, RfbenchLogLevel level, char const *message) noexcept {
@@ -159,11 +159,11 @@ std::expected<void, std::string> add(Registry &reg, EntryResult const &result, s
     if(!result.problem.empty()) {
       error += ": " + result.problem;
     }
-  } else if(plugin->abi_version != RFBENCH_PLUGIN_ABI_VERSION) {
-    error =
-        "the description is for plugin ABI " + std::to_string(plugin->abi_version) + ", the core is " + std::to_string(RFBENCH_PLUGIN_ABI_VERSION);
   } else if(plugin->struct_size < known_plugin_size) {
     error = "the description is too small (" + std::to_string(plugin->struct_size) + " bytes)";
+  } else if(plugin->revision != RFBENCH_PLUGIN_ABI_REVISION) {
+    error = "the description is for plugin ABI revision " + std::to_string(plugin->revision) + ", the core is " +
+            std::to_string(RFBENCH_PLUGIN_ABI_REVISION);
   } else if(plugin->name == nullptr || *plugin->name == '\0' || plugin->version == nullptr) {
     error = "the description has no name or no version";
   } else if(auto const same = std::ranges::find(reg.entries, std::string_view{plugin->name}, &Entry::name); same != reg.entries.end()) {
@@ -196,7 +196,7 @@ std::expected<void, std::string> add_and_clean_up(Registry &reg, EntryResult con
     added = add(reg, result, origin);
   }
   RfbenchPlugin const *const plugin = result.plugin;
-  if(!added.has_value() && plugin != nullptr && plugin->abi_version == RFBENCH_PLUGIN_ABI_VERSION && plugin->struct_size >= known_plugin_size &&
+  if(!added.has_value() && plugin != nullptr && plugin->revision == RFBENCH_PLUGIN_ABI_REVISION && plugin->struct_size >= known_plugin_size &&
      plugin->shutdown != nullptr) {
     plugin->shutdown();
   }
@@ -248,12 +248,7 @@ std::expected<void, std::string> load_plugin(std::filesystem::path const &path) 
   }
   auto const entry = reinterpret_cast<RfbenchPluginEntry>(find_symbol(handle.value(), RFBENCH_PLUGIN_ENTRY_NAME));
   if(entry == nullptr) {
-    using AbiVersion = std::uint32_t (*)();
-    auto const abi_version = reinterpret_cast<AbiVersion>(find_symbol(handle.value(), RFBENCH_PLUGIN_ABI_VERSION_NAME));
-    if(abi_version == nullptr) {
-      return refuse("not an RFBench plugin");
-    }
-    return refuse("built for plugin ABI " + std::to_string(abi_version()) + ", the core is " + std::to_string(RFBENCH_PLUGIN_ABI_VERSION));
+    return refuse("not an RFBench plugin");
   }
   EntryResult const result = call_entry(entry, origin);
   return add_and_clean_up(reg, result, origin);

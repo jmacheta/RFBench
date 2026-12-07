@@ -225,6 +225,7 @@ void IqSpectrum::restart_trace() {
   samples_read = 0;
   flags = 0;
   segment = 0;
+  start_source = end_source = RFBENCH_TIME_HOST;
   settle_left = plan.settle_samples;
   detected.reset();
   ready.reset();
@@ -339,11 +340,11 @@ Result IqSpectrum::deliver(Finished const &finished, RfbenchTrace &trace, Rfbenc
   trace.flags = finished.flags;
   trace.start_hz = center_hz - (span_hz / 2);
   trace.stop_hz = center_hz + (span_hz / 2);
-  trace.start_ns = finished.start_ns; // the times of the samples; drivers that cannot tell give the host time of the read
-  trace.end_ns = finished.end_ns;
+  // the times come from the blocks that held the first and the last sample, with the source those blocks reported
+  trace.start = {.ns = finished.start_ns, .fs = 0, .source = finished.start_source};
+  trace.end = {.ns = finished.end_ns, .fs = 0, .source = finished.end_source};
   trace.unit = RFBENCH_UNIT_DBFS;
   trace.calibration = RFBENCH_CALIBRATION_RELATIVE;
-  trace.time_source = RFBENCH_TIME_HOST;
   trace.settings_generation = generation;
   report(applied);
   ready.reset();
@@ -388,7 +389,7 @@ Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbench
         }
         break; // nothing is buffered any more, or none of it reaches the time the driver knows
       }
-      auto const end_ns = drained->time_ns + static_cast<std::int64_t>(static_cast<double>(drained->count) / rate_hz * 1e9);
+      auto const end_ns = drained->time.ns + static_cast<std::int64_t>(static_cast<double>(drained->count) / rate_hz * 1e9);
       if(end_ns >= *trace_after_ns) {
         break; // this block already holds samples taken after the call; they begin the trace
       }
@@ -438,14 +439,14 @@ Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbench
       if(block->settings_generation != iq_applied->settings_generation) {
         continue; // dropped; a change by a device setting is read back by the next configure
       }
-      auto const block_end_ns = block->time_ns + static_cast<std::int64_t>(static_cast<double>(block->count) / rate_hz * 1e9);
+      auto const block_end_ns = block->time.ns + static_cast<std::int64_t>(static_cast<double>(block->count) / rate_hz * 1e9);
       if(trace_after_ns.has_value() && block_end_ns < *trace_after_ns) {
         continue; // the block ends before the call: the stream still delivers what it buffered or what its latency holds
       }
       // of a block that crosses the call, the samples taken before it are dropped as well
       std::uint64_t stale = 0;
-      if(trace_after_ns.has_value() && block->time_ns < *trace_after_ns) {
-        stale = (*trace_after_ns - block->time_ns) * static_cast<std::uint64_t>(rate_hz) / 1000000000ULL + 1ULL;
+      if(trace_after_ns.has_value() && block->time.ns < *trace_after_ns) {
+        stale = static_cast<std::uint64_t>(*trace_after_ns - block->time.ns) * static_cast<std::uint64_t>(rate_hz) / 1000000000ULL + 1ULL;
       }
       stale = std::min<std::uint64_t>(stale, block->count);
       auto const skipped = static_cast<std::size_t>(std::min<std::uint64_t>(std::max<std::uint64_t>(settle_left, stale), block->count));
@@ -457,11 +458,13 @@ Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbench
         auto const offset_ns = [&](std::size_t samples) { return static_cast<std::int64_t>(static_cast<double>(samples) / rate_hz * 1e9); };
         if(frames.empty()) {
           if(segment == 0) {
-            start_ns = block->time_ns + offset_ns(skipped);
+            start_ns = block->time.ns + offset_ns(skipped);
+            start_source = block->time.source;
           }
           full_scale = std::isfinite(block->full_scale) && block->full_scale > 0 ? block->full_scale : 1.0;
         }
-        end_ns = block->time_ns + offset_ns(skipped + used);
+        end_ns = block->time.ns + offset_ns(skipped + used);
+        end_source = block->time.source;
         auto const first = buffer.begin() + static_cast<std::ptrdiff_t>(skipped);
         frames.insert(frames.end(), first, first + static_cast<std::ptrdiff_t>(used));
       }
@@ -476,7 +479,9 @@ Result IqSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbench
                     .negative_levels = std::vector<float>(detector == RFBENCH_DETECTOR_AUTO_PEAK ? points : 0),
                     .flags = flags,
                     .start_ns = start_ns,
-                    .end_ns = end_ns};
+                    .end_ns = end_ns,
+                    .start_source = start_source,
+                    .end_source = end_source};
   detected->finish(detector, finished.levels, finished.negative_levels);
   ready = std::move(finished);
   detected.reset();

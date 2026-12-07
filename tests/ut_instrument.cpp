@@ -1,6 +1,7 @@
 // The instrument wrappers and driver.hpp, against the built-in sim plugin and a small driver of the test.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -29,9 +30,18 @@ public:
     identity.capabilities = tiny_capabilities.data();
     return {};
   }
-  static void const *capability(std::string_view id) noexcept {
-    return id == RFBENCH_SPECTRUM_V1 ? &rfbench::driver::spectrum_v1<TinyInstrument> : nullptr;
+  static std::uint32_t capability_count() noexcept { return 1; }
+  static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+    if(index != 0) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the tiny instrument has one capability instance");
+    }
+    info.index = 0;
+    info.id = RFBENCH_SPECTRUM_V1;
+    info.name = "analyzer";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
   }
+  static void const *capability_ops(std::uint32_t index) noexcept { return index == 0 ? &rfbench::driver::spectrum_v1<TinyInstrument> : nullptr; }
   static void abort() noexcept {}
   static Result limits(RfbenchSpectrumLimits &) { return {}; }
   static Result configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumSettings &) {
@@ -59,6 +69,68 @@ public:
   }
 };
 
+// A driver whose results carry enumeration values the host does not know: every one of them must come back as the UNKNOWN member.
+class BadEnumInstrument {
+public:
+  static Result identity(RfbenchIdentity &identity) {
+    identity.capabilities = tiny_capabilities.data();
+    return {};
+  }
+  static std::uint32_t capability_count() noexcept { return 2; }
+  static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+    if(index >= 2) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the bad instrument has two capability instances");
+    }
+    info.index = 0;
+    info.id = index == 0 ? RFBENCH_SPECTRUM_V1 : RFBENCH_DEVICE_SETTINGS_V1;
+    info.name = index == 0 ? "analyzer" : "settings";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
+  }
+  static void const *capability_ops(std::uint32_t index) noexcept {
+    if(index == 0) {
+      return &rfbench::driver::spectrum_v1<BadEnumInstrument>;
+    }
+    return index == 1 ? &rfbench::driver::device_settings_v1<BadEnumInstrument> : nullptr;
+  }
+  static void abort() noexcept {}
+  static Result limits(RfbenchSpectrumLimits &limits) {
+    limits.unit = static_cast<RfbenchLevelUnit>(99);
+    return {};
+  }
+  static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &applied) {
+    applied.detector = static_cast<RfbenchDetector>(77);
+    applied.trace_mode = static_cast<RfbenchTraceMode>(77);
+    applied.trigger = static_cast<RfbenchTrigger>(77);
+    applied.frequency_reference = static_cast<RfbenchFrequencyReference>(77);
+    return {};
+  }
+  static Result acquire(std::int64_t, RfbenchTrace &trace, RfbenchSpectrumSettings &) {
+    trace.points = 1;
+    trace.levels[0] = 0.0F;
+    trace.unit = static_cast<RfbenchLevelUnit>(99);
+    trace.calibration = static_cast<RfbenchCalibration>(99);
+    trace.start.source = 99;
+    trace.end.source = 99;
+    return {};
+  }
+  static std::uint32_t describe(std::uint32_t index, RfbenchSettingDescriptor *descriptor) {
+    if(descriptor != nullptr && index == 0) {
+      descriptor->type = static_cast<RfbenchValueType>(42);
+      descriptor->name = "bad.type";
+    }
+    return 1;
+  }
+  static Result get(std::string_view, RfbenchValue &value) {
+    value.type = static_cast<RfbenchValueType>(42);
+    return {};
+  }
+  static Result set(std::string_view, RfbenchValue const &, RfbenchValue &applied) {
+    applied.type = static_cast<RfbenchValueType>(42);
+    return {};
+  }
+};
+
 RfbenchStatus tiny_discover(RfbenchHost const *, RfbenchDeviceFound, void *, RfbenchError *error) noexcept {
   return rfbench::driver::guard(error, []() -> Result { return fail(RFBENCH_ERROR_DEVICE, "no bus"); });
 }
@@ -71,7 +143,48 @@ RfbenchStatus tiny_open(RfbenchHost const *, char const *, RfbenchInstrument *in
   });
 }
 
-// The one device of the "old" driver comes from a structure without the label field, which holds a pointer that must not be read.
+RfbenchStatus bad_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+  return rfbench::driver::guard(error, [&]() -> Result {
+    instrument->self = std::make_unique<BadEnumInstrument>().release();
+    instrument->ops = &rfbench::driver::instrument_ops<BadEnumInstrument>;
+    return {};
+  });
+}
+
+// A driver whose table leaves abort out; the host must refuse it and still close the instrument it opened.
+std::atomic<int> incomplete_closes = 0;
+RfbenchInstrumentOps const incomplete_ops = [] {
+  RfbenchInstrumentOps ops = rfbench::driver::instrument_ops<TinyInstrument>;
+  ops.abort = nullptr;
+  ops.close = +[](void *self) noexcept {
+    ++incomplete_closes;
+    delete static_cast<TinyInstrument *>(self);
+  };
+  return ops;
+}();
+
+// A driver that enumerates an instance with an empty name, which the host must refuse.
+class UnnamedInstrument {
+public:
+  static Result identity(RfbenchIdentity &identity) {
+    identity.capabilities = tiny_capabilities.data();
+    return {};
+  }
+  static std::uint32_t capability_count() noexcept { return 1; }
+  static Result capability_info(std::uint32_t, RfbenchCapabilityInfo &info) {
+    info.index = 0;
+    info.id = RFBENCH_SPECTRUM_V1;
+    info.name = "";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
+  }
+  static void const *capability_ops(std::uint32_t) noexcept { return &rfbench::driver::spectrum_v1<UnnamedInstrument>; }
+  static void abort() noexcept {}
+  static Result limits(RfbenchSpectrumLimits &) { return {}; }
+  static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &) { return {}; }
+  static Result acquire(std::int64_t, RfbenchTrace &, RfbenchSpectrumSettings &) { return {}; }
+};
+
 RfbenchStatus old_discover(RfbenchHost const *, RfbenchDeviceFound found, void *context, RfbenchError *) noexcept {
   RfbenchDeviceInfo const device{.struct_size = offsetof(RfbenchDeviceInfo, label),
                                  .reserved0 = 0,
@@ -84,15 +197,69 @@ RfbenchStatus old_discover(RfbenchHost const *, RfbenchDeviceFound found, void *
   return RFBENCH_OK;
 }
 
+// A driver that enumerates the same capability instance twice, which the host must refuse.
+class DuplicateInstrument {
+public:
+  static Result identity(RfbenchIdentity &identity) {
+    identity.capabilities = tiny_capabilities.data();
+    return {};
+  }
+  static std::uint32_t capability_count() noexcept { return 2; }
+  static Result capability_info(std::uint32_t, RfbenchCapabilityInfo &info) {
+    info.index = 0;
+    info.id = RFBENCH_SPECTRUM_V1;
+    info.name = "analyzer";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
+  }
+  static void const *capability_ops(std::uint32_t) noexcept { return &rfbench::driver::spectrum_v1<DuplicateInstrument>; }
+  static void abort() noexcept {}
+  static Result limits(RfbenchSpectrumLimits &) { return {}; }
+  static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &) { return {}; }
+  static Result acquire(std::int64_t, RfbenchTrace &, RfbenchSpectrumSettings &) { return {}; }
+};
+
+RfbenchStatus dup_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+  return rfbench::driver::guard(error, [&]() -> Result {
+    instrument->self = std::make_unique<DuplicateInstrument>().release();
+    instrument->ops = &rfbench::driver::instrument_ops<DuplicateInstrument>;
+    return {};
+  });
+}
+
+RfbenchStatus incomplete_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+  return rfbench::driver::guard(error, [&]() -> Result {
+    instrument->self = std::make_unique<TinyInstrument>().release();
+    instrument->ops = &incomplete_ops;
+    return {};
+  });
+}
+
+RfbenchStatus unnamed_open(RfbenchHost const *, char const *, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+  return rfbench::driver::guard(error, [&]() -> Result {
+    instrument->self = std::make_unique<UnnamedInstrument>().release();
+    instrument->ops = &rfbench::driver::instrument_ops<UnnamedInstrument>;
+    return {};
+  });
+}
+
+RfbenchStatus bad_discover(RfbenchHost const *, RfbenchDeviceFound, void *, RfbenchError *) noexcept { return RFBENCH_OK; }
+
 constexpr RfbenchDriver tiny_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "tiny", .discover = tiny_discover, .open = tiny_open};
 constexpr RfbenchDriver old_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "old", .discover = old_discover, .open = tiny_open};
-constexpr std::array<RfbenchDriver const *, 2> tiny_drivers{&tiny_driver, &old_driver};
+constexpr RfbenchDriver bad_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "bad", .discover = bad_discover, .open = bad_open};
+constexpr RfbenchDriver dup_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "dup", .discover = bad_discover, .open = dup_open};
+constexpr RfbenchDriver incomplete_driver{
+    .struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "incomplete", .discover = bad_discover, .open = incomplete_open};
+constexpr RfbenchDriver unnamed_driver{
+    .struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "unnamed", .discover = bad_discover, .open = unnamed_open};
+constexpr std::array<RfbenchDriver const *, 6> tiny_drivers{&tiny_driver, &old_driver, &bad_driver, &dup_driver, &incomplete_driver, &unnamed_driver};
 constexpr RfbenchPlugin tiny_plugin{.struct_size = sizeof(RfbenchPlugin),
-                                    .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                    .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                     .name = "tiny",
                                     .version = "1",
                                     .drivers = tiny_drivers.data(),
-                                    .driver_count = 2,
+                                    .driver_count = 6,
                                     .reserved0 = 0,
                                     .shutdown = nullptr};
 
@@ -198,16 +365,30 @@ TEST(DeviceSettings, SetReturnsWhatTheDeviceTookAndGetReadsItBack) {
   EXPECT_TRUE(settings.get("sim.tone_on")->boolean);
   EXPECT_EQ(settings.get("sim.temperature_c")->number, 25.0);
   auto const generation = instrument->spectrum()->settings()->settings_generation;
-  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::driver::number_value(12.5))->number, 12.5);
+  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 12.5})->number, 12.5);
   EXPECT_EQ(settings.get("sim.noise_figure_db")->number, 12.5);
-  EXPECT_EQ(settings.set("sim.averages", rfbench::driver::integer_value(8))->integer, 8);
-  EXPECT_STREQ(settings.set("sim.window", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "flat_top"))->text, "flat_top");
-  EXPECT_STREQ(settings.set("sim.note", rfbench::driver::text_value(RFBENCH_VALUE_TEXT, "hello"))->text, "hello");
-  EXPECT_TRUE(settings.set("sim.output_on", rfbench::driver::bool_value(true))->boolean);
+  EXPECT_EQ(settings.set("sim.averages", rfbench::Value{.type = RFBENCH_VALUE_INTEGER, .integer = 8})->integer, 8);
+  EXPECT_EQ(settings.set("sim.window", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "flat_top"})->text, "flat_top");
+  EXPECT_EQ(settings.set("sim.note", rfbench::Value{.type = RFBENCH_VALUE_TEXT, .text = "hello"})->text, "hello");
+  EXPECT_TRUE(settings.set("sim.output_on", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true})->boolean);
   EXPECT_NE(instrument->spectrum()->settings()->settings_generation, generation);
   auto const same = instrument->spectrum()->settings()->settings_generation;
-  EXPECT_TRUE(settings.set("sim.output_on", rfbench::driver::bool_value(true)).has_value());
+  EXPECT_TRUE(settings.set("sim.output_on", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}).has_value());
   EXPECT_EQ(instrument->spectrum()->settings()->settings_generation, same) << "a value that does not change keeps the generation";
+}
+
+TEST(DeviceSettings, AChangedTextStartsANewGeneration) {
+  auto const instrument = rfbench::Instrument::open("sim:spectrum");
+  ASSERT_TRUE(instrument.has_value());
+  auto const settings = *instrument->device_settings();
+  auto const spectrum = *instrument->spectrum();
+  auto const before = spectrum.settings()->settings_generation;
+  EXPECT_EQ(settings.set("sim.window", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "flat_top"})->text, "flat_top");
+  auto const changed = spectrum.settings()->settings_generation;
+  EXPECT_NE(changed, before) << "a different text is a change";
+  EXPECT_EQ(settings.get("sim.window")->text, "flat_top") << "the stored text is the new one, not an alias of the old";
+  EXPECT_TRUE(settings.set("sim.window", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "flat_top"}).has_value());
+  EXPECT_EQ(spectrum.settings()->settings_generation, changed) << "the same text again changes nothing";
 }
 
 TEST(DeviceSettings, TheSimRefusesWhatTheDescriptorForbids) {
@@ -215,13 +396,16 @@ TEST(DeviceSettings, TheSimRefusesWhatTheDescriptorForbids) {
   ASSERT_TRUE(instrument.has_value());
   auto const settings = *instrument->device_settings();
   EXPECT_EQ(settings.get("sim.nothing").error().status, RFBENCH_ERROR_UNSUPPORTED);
-  EXPECT_EQ(settings.set("sim.nothing", rfbench::driver::bool_value(true)).error().status, RFBENCH_ERROR_UNSUPPORTED);
-  EXPECT_EQ(settings.set("sim.temperature_c", rfbench::driver::number_value(1.0)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
-  EXPECT_EQ(settings.set("sim.tone_on", rfbench::driver::number_value(1.0)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
-  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::driver::number_value(41.0)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
-  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::driver::number_value(std::nan(""))).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
-  EXPECT_EQ(settings.set("sim.averages", rfbench::driver::integer_value(0)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
-  EXPECT_EQ(settings.set("sim.window", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "gauss")).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.nothing", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}).error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(settings.set("sim.temperature_c", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 1.0}).error().status,
+            RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.tone_on", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 1.0}).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 41.0}).error().status,
+            RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = std::nan("")}).error().status,
+            RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.averages", rfbench::Value{.type = RFBENCH_VALUE_INTEGER, .integer = 0}).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.set("sim.window", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "gauss"}).error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
   EXPECT_EQ(settings.get("sim.noise_figure_db")->number, 0.0) << "a refused value changes nothing";
 }
 
@@ -251,9 +435,9 @@ TEST(DeviceSettings, TheSimsNoiseFigureRaisesTheNoiseFloorAndTheToneCanBeSwitche
   };
   auto const [tone, floor] = peak_and_median();
   EXPECT_GT(tone, floor + 40.0F);
-  ASSERT_TRUE(settings.set("sim.noise_figure_db", rfbench::driver::number_value(20.0)).has_value());
+  ASSERT_TRUE(settings.set("sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 20.0}).has_value());
   EXPECT_NEAR(peak_and_median().second - floor, 20.0F, 2.0F);
-  ASSERT_TRUE(settings.set("sim.tone_on", rfbench::driver::bool_value(false)).has_value());
+  ASSERT_TRUE(settings.set("sim.tone_on", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = false}).has_value());
   EXPECT_LT(peak_and_median().first, floor + 20.0F + 15.0F) << "no tone above the noise";
 }
 
@@ -306,9 +490,9 @@ TEST(Spectrum, AcquiresTheToneAtOneGigahertz) {
   EXPECT_NEAR(*peak, -30.0F, 1.0F);
   EXPECT_EQ(first->unit, RFBENCH_UNIT_DBM);
   EXPECT_EQ(first->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
-  EXPECT_EQ(first->time_source, RFBENCH_TIME_HOST);
+  EXPECT_EQ(first->start.source, RFBENCH_TIME_HOST);
   EXPECT_EQ(first->level_accuracy_db, 1.0);
-  EXPECT_LE(first->start_ns, first->end_ns);
+  EXPECT_LE(first->start.ns, first->end.ns);
   EXPECT_EQ(first->applied.points, 101U);
   auto const second = spectrum.acquire(std::chrono::seconds{1});
   EXPECT_NE(first->levels, second->levels); // every acquire is a new sweep
@@ -369,13 +553,101 @@ TEST(Driver, ThunkTurnsAnExceptionIntoInternal) {
   EXPECT_EQ(error.message, "boom");
 }
 
-TEST(Driver, MessagesAreCutAtACharacterBoundary) {
+TEST(Driver, MessagesArriveWholeAndValidUtf8) {
   auto const instrument = rfbench::Instrument::open("tiny:x");
   auto const error = instrument->spectrum()->configure(range(777, 1)).error();
   EXPECT_EQ(error.status, RFBENCH_ERROR_DEVICE);
   EXPECT_EQ(error.field, 5U);
-  EXPECT_EQ(error.message.size(), 510U); // 255 whole characters; a 511th byte would be half of one
-  EXPECT_EQ(error.message.substr(508), "\xC3\xA9");
+  EXPECT_EQ(error.message.size(), 600U); // 300 whole characters, none cut
+  EXPECT_EQ(error.message.substr(598), "\xC3\xA9");
+}
+
+// The capability instances of an instrument as {id, index, name} strings, for comparison.
+[[nodiscard]] std::vector<std::string> instance_names(std::vector<rfbench::CapabilityInstance> const &instances) {
+  std::vector<std::string> names;
+  for(rfbench::CapabilityInstance const &instance : instances) {
+    names.push_back(instance.id + "#" + std::to_string(instance.index) + " " + instance.name);
+  }
+  return names;
+}
+
+TEST(Instrument, ListsTheCapabilityInstancesOfTheSim) {
+  auto const spectrum = open_sim();
+  auto const instances = spectrum.capabilities();
+  ASSERT_TRUE(instances.has_value());
+  EXPECT_EQ(instance_names(*instances),
+            (std::vector<std::string>{"spectrum.v1#0 analyzer", "device_settings.v1#0 settings", "signal_source.v1#0 output"}));
+  EXPECT_TRUE(
+      std::ranges::all_of(*instances, [](rfbench::CapabilityInstance const &instance) { return instance.flags == RFBENCH_CAPABILITY_ACTIVE; }));
+  auto const iq_instrument = rfbench::Instrument::open("sim:iq");
+  ASSERT_TRUE(iq_instrument.has_value());
+  auto const iq_instances = iq_instrument->capabilities();
+  ASSERT_TRUE(iq_instances.has_value());
+  EXPECT_EQ(instance_names(*iq_instances),
+            (std::vector<std::string>{"iq.v1#0 rx0", "device_settings.v1#0 settings", "spectrum.v1#0 spectrum from IQ"}));
+}
+
+TEST(Instrument, RefusesADriverThatEnumeratesAnInstanceTwice) {
+  auto const opened = rfbench::Instrument::open("dup:x");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().status, RFBENCH_ERROR_INTERNAL);
+  EXPECT_NE(opened.error().message.find("twice"), std::string::npos) << opened.error().message;
+}
+
+TEST(Instrument, RefusesADriverThatEnumeratesAnInstanceWithoutAName) {
+  auto const opened = rfbench::Instrument::open("unnamed:x");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().status, RFBENCH_ERROR_INTERNAL);
+}
+
+TEST(Instrument, RefusesADriverThatLeavesOutAFunctionAndClosesTheInstrument) {
+  auto const opened = rfbench::Instrument::open("incomplete:x");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().status, RFBENCH_ERROR_INTERNAL);
+  EXPECT_EQ(incomplete_closes, 1) << "the opened instrument is closed, its device is not left claimed";
+}
+
+TEST(Instrument, AddressesCapabilitiesByInstance) {
+  auto const instrument = open_sim();
+  EXPECT_TRUE(instrument.spectrum(0).has_value());
+  EXPECT_FALSE(instrument.spectrum(1).has_value());
+  EXPECT_FALSE(instrument.iq(0).has_value());
+  auto const iq_instrument = rfbench::Instrument::open("sim:iq");
+  ASSERT_TRUE(iq_instrument.has_value());
+  EXPECT_TRUE(iq_instrument->iq(0).has_value());
+  EXPECT_FALSE(iq_instrument->iq(1).has_value());
+  EXPECT_TRUE(iq_instrument->device_settings(0).has_value());
+}
+
+TEST(Enums, UnknownValuesOfResultsBecomeUnknown) {
+  auto const instrument = rfbench::Instrument::open("bad:x");
+  ASSERT_TRUE(instrument.has_value());
+  auto const spectrum = *instrument->spectrum();
+  auto const limits = spectrum.limits();
+  ASSERT_TRUE(limits.has_value());
+  EXPECT_EQ(limits->limits.unit, RFBENCH_UNIT_UNKNOWN);
+  auto const applied = spectrum.configure(range(1e9, 1e6));
+  ASSERT_TRUE(applied.has_value());
+  EXPECT_EQ(applied->detector, RFBENCH_DETECTOR_UNKNOWN);
+  EXPECT_EQ(applied->trace_mode, RFBENCH_TRACE_UNKNOWN);
+  EXPECT_EQ(applied->trigger, RFBENCH_TRIGGER_UNKNOWN);
+  EXPECT_EQ(applied->frequency_reference, RFBENCH_REFERENCE_UNKNOWN);
+  auto const trace = spectrum.acquire(std::chrono::seconds{1});
+  ASSERT_TRUE(trace.has_value());
+  EXPECT_EQ(trace->unit, RFBENCH_UNIT_UNKNOWN);
+  EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_UNKNOWN);
+  EXPECT_EQ(trace->start.source, RFBENCH_TIME_UNKNOWN);
+  EXPECT_EQ(trace->end.source, RFBENCH_TIME_UNKNOWN);
+  auto const settings = *instrument->device_settings();
+  auto const descriptors = settings.describe();
+  ASSERT_TRUE(descriptors.has_value());
+  ASSERT_EQ(descriptors->size(), 1U);
+  EXPECT_EQ(descriptors->front().type, RFBENCH_VALUE_UNKNOWN);
+  EXPECT_EQ(settings.get("bad.type")->type, RFBENCH_VALUE_UNKNOWN);
+  EXPECT_EQ(settings.set("bad.type", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true})->type, RFBENCH_VALUE_UNKNOWN);
+  auto const second = spectrum.limits(); // the same value again: mapped again, logged only once
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->limits.unit, RFBENCH_UNIT_UNKNOWN);
 }
 
 TEST(Driver, StructuresAreCopiedWithinBothSizes) {

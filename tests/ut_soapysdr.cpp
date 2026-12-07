@@ -194,16 +194,17 @@ TEST(SoapySdr, TheShippedProfilesParse) {
 TEST(SoapySdr, WritesAndReadsTheTextOfASetting) {
   using rfbench::soapysdr::setting_text;
   using rfbench::soapysdr::setting_value;
-  EXPECT_EQ(setting_text(setting_value(RFBENCH_VALUE_BOOL, "true")), "true");
-  EXPECT_FALSE(setting_value(RFBENCH_VALUE_BOOL, "false").boolean);
-  EXPECT_TRUE(setting_value(RFBENCH_VALUE_BOOL, "1").boolean);
-  EXPECT_EQ(setting_value(RFBENCH_VALUE_INTEGER, "-4").integer, -4);
-  EXPECT_EQ(setting_value(RFBENCH_VALUE_INTEGER, "many").integer, 0);
-  EXPECT_EQ(setting_value(RFBENCH_VALUE_NUMBER, "-1.000000").number, -1.0);
-  EXPECT_TRUE(std::isnan(setting_value(RFBENCH_VALUE_NUMBER, "").number));
-  EXPECT_STREQ(setting_value(RFBENCH_VALUE_CHOICE, "LNAW").text, "LNAW");
-  EXPECT_EQ(setting_text(setting_value(RFBENCH_VALUE_NUMBER, "0.5")), "0.5");
-  EXPECT_EQ(setting_text(setting_value(RFBENCH_VALUE_INTEGER, "16")), "16");
-  EXPECT_EQ(setting_text(setting_value(RFBENCH_VALUE_TEXT, "file.cfg")), "file.cfg");
-  EXPECT_EQ(std::string{setting_value(RFBENCH_VALUE_TEXT, std::string(300, 'x')).text}.size(), 127U) << "a long text is cut";
+  rfbench::driver::ValueText texts;
+  EXPECT_EQ(setting_text(setting_value(texts, RFBENCH_VALUE_BOOL, "true")), "true");
+  EXPECT_FALSE(setting_value(texts, RFBENCH_VALUE_BOOL, "false").boolean);
+  EXPECT_TRUE(setting_value(texts, RFBENCH_VALUE_BOOL, "1").boolean);
+  EXPECT_EQ(setting_value(texts, RFBENCH_VALUE_INTEGER, "-4").integer, -4);
+  EXPECT_EQ(setting_value(texts, RFBENCH_VALUE_INTEGER, "many").integer, 0);
+  EXPECT_EQ(setting_value(texts, RFBENCH_VALUE_NUMBER, "-1.000000").number, -1.0);
+  EXPECT_TRUE(std::isnan(setting_value(texts, RFBENCH_VALUE_NUMBER, "").number));
+  EXPECT_STREQ(setting_value(texts, RFBENCH_VALUE_CHOICE, "LNAW").text, "LNAW");
+  EXPECT_EQ(setting_text(setting_value(texts, RFBENCH_VALUE_NUMBER, "0.5")), "0.5");
+  EXPECT_EQ(setting_text(setting_value(texts, RFBENCH_VALUE_INTEGER, "16")), "16");
+  EXPECT_EQ(setting_text(setting_value(texts, RFBENCH_VALUE_TEXT, "file.cfg")), "file.cfg");
+  EXPECT_EQ(std::string{setting_value(texts, RFBENCH_VALUE_TEXT, std::string(300, 'x')).text}.size(), 300U) << "the whole text is kept";
 }

@@ -1,6 +1,8 @@
 // driver.hpp alone: the error filling, the UTF-8 rule and the AbortGate, with no instrument and no plugin.
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -11,13 +13,13 @@
 
 namespace {
 
-TEST(Driver, FillErrorKeepsShortMessagesWhole) {
+TEST(Driver, FillErrorKeepsMessagesWhole) {
   RfbenchError error{};
   rfbench::driver::fill_error(error, "abc", 2);
   EXPECT_STREQ(error.message, "abc");
   EXPECT_EQ(error.field, 2U);
   rfbench::driver::fill_error(error, std::string(600, 'a'));
-  EXPECT_EQ(std::string{error.message}.size(), 511U);
+  EXPECT_EQ(std::string{error.message}.size(), 600U); // the message is the driver's string: it is not cut to an array
 }
 
 TEST(Driver, MessagesWithRawDeviceBytesAreMadeValidUtf8) {
@@ -34,10 +36,26 @@ TEST(Driver, MessagesWithRawDeviceBytesAreMadeValidUtf8) {
   EXPECT_STREQ(error.message, "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80");
   rfbench::driver::fill_error(error, "x\0y"sv);
   EXPECT_STREQ(error.message, "x?y");
-  rfbench::driver::fill_error(error, std::string(510, 'a') + "\xC3\xA9" + "z"); // the 2-byte character would end at 512
-  EXPECT_EQ(std::string{error.message}.size(), 510U);
   rfbench::driver::fill_error(error, std::string(600, '\xFF'));
-  EXPECT_EQ(std::string{error.message}, std::string(511, '?'));
+  EXPECT_EQ(std::string{error.message}, std::string(600, '?'));
+}
+
+TEST(Driver, ValueEqualsComparesContentNotPointers) {
+  using rfbench::driver::bool_value;
+  using rfbench::driver::number_value;
+  using rfbench::driver::text_value;
+  using rfbench::driver::value_equals;
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(value_equals(number_value(nan), number_value(nan))) << "two unknowns are the same value";
+  EXPECT_FALSE(value_equals(number_value(1.0), number_value(nan)));
+  EXPECT_FALSE(value_equals(number_value(1.0), bool_value(false))) << "another type is never equal";
+  char const held[] = "hann";
+  auto const first = text_value(RFBENCH_VALUE_CHOICE, held);
+  auto const copy = text_value(RFBENCH_VALUE_CHOICE, "hann"); // equal text, different pointer
+  EXPECT_TRUE(value_equals(first, copy));
+  auto const empty = text_value(RFBENCH_VALUE_TEXT, "");
+  auto const none = text_value(RFBENCH_VALUE_TEXT, nullptr);
+  EXPECT_TRUE(value_equals(empty, none)) << "an empty text and no text are the same value";
 }
 
 TEST(AbortGate, AnAbortDuringACallIsNeverLostAndOnlyHitsThatCall) {

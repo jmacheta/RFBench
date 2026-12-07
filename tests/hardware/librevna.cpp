@@ -167,7 +167,7 @@ TEST_F(LibreVnaHardware, SweepsSwitchesModesAndRefusesLevelsOutsideItsRange) {
   EXPECT_LT(peak.floor, -60.0);
   EXPECT_GT(peak.floor, -140.0);
   std::println("spectrum: 1001 points over 2 MHz, RBW 10 kHz, sweep {:.2f} s, floor {:.1f} dBm, peak {:.1f} dBm at {:.4f} MHz",
-               static_cast<double>(trace->end_ns - trace->start_ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
+               static_cast<double>(trace->end.ns - trace->start.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
   // the generator mode, output off: the analyzer refuses until a configure of its own switches back
   auto const generating = generator.configure(source(-40.0, false));
   ASSERT_TRUE(generating.has_value()) << generating.error().message;

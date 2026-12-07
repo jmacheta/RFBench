@@ -184,7 +184,7 @@ TEST_F(SoapyHardware, ListsSetsAndReadsBackTheGainAndTheAntenna) {
     double const before = device->get("soapy.gain_db")->number;
     double const target = before > gain->range.min + 15.0 ? before - 10.0 : before + 10.0;
     auto const generation = iq.settings()->settings_generation;
-    auto const set = device->set("soapy.gain_db", rfbench::driver::number_value(target));
+    auto const set = device->set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = target});
     ASSERT_TRUE(set.has_value()) << set.error().message;
     EXPECT_NEAR(set->number, target, 1.5);
     EXPECT_EQ(device->get("soapy.gain_db")->number, set->number);
@@ -197,32 +197,32 @@ TEST_F(SoapyHardware, ListsSetsAndReadsBackTheGainAndTheAntenna) {
         std::println("{}: {} = {:.1f} dB", address, descriptor.name, device->get(descriptor.name)->number);
       }
     }
-    ASSERT_TRUE(device->set("soapy.gain_db", rfbench::driver::number_value(before)).has_value());
-    EXPECT_FALSE(device->set("soapy.gain_db", rfbench::driver::number_value(gain->range.max + 1.0)).has_value());
-    EXPECT_FALSE(device->set("soapy.gain_db", rfbench::driver::bool_value(true)).has_value());
+    ASSERT_TRUE(device->set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
+    EXPECT_FALSE(device->set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = gain->range.max + 1.0}).has_value());
+    EXPECT_FALSE(device->set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}).has_value());
     EXPECT_EQ(device->get("soapy.nothing").error().status, RFBENCH_ERROR_UNSUPPORTED);
     // the antenna: setting the current port changes nothing, another receive port takes over, and the first one comes back
     auto const antenna = find("soapy.antenna");
     ASSERT_NE(antenna, descriptors->end());
     std::string const port = device->get("soapy.antenna")->text;
     auto const same_generation = iq.settings()->settings_generation;
-    EXPECT_STREQ(device->set("soapy.antenna", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, port))->text, port.c_str());
+    EXPECT_EQ(device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = port})->text, port);
     EXPECT_EQ(iq.settings()->settings_generation, same_generation);
     auto const other = std::ranges::find_if(antenna->choices, [&](std::string const &choice) {
       return choice != port && choice != "NONE" && !choice.starts_with("LB"); // loopbacks and the disconnected port are not receive ports
     });
     if(other != antenna->choices.end()) {
-      auto const moved = device->set("soapy.antenna", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, *other));
+      auto const moved = device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = *other});
       ASSERT_TRUE(moved.has_value()) << moved.error().message;
-      EXPECT_STREQ(moved->text, other->c_str());
+      EXPECT_EQ(moved->text, *other);
       EXPECT_NE(iq.settings()->settings_generation, same_generation);
       auto const retuned = iq.configure(tuned(center_hz + 1e6));
       ASSERT_TRUE(retuned.has_value());
       EXPECT_EQ(device->get("soapy.antenna")->text, *other) << "a retune keeps the port that was set";
-      ASSERT_TRUE(device->set("soapy.antenna", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, port)).has_value());
+      ASSERT_TRUE(device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = port}).has_value());
       std::println("{}: antenna {} -> {} -> {}", address, port, *other, device->get("soapy.antenna")->text);
     }
-    EXPECT_FALSE(device->set("soapy.antenna", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "TX1")).has_value());
+    EXPECT_FALSE(device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "TX1"}).has_value());
   }
 }
 
@@ -235,7 +235,7 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
     auto const device = *instrument->device_settings();
     ASSERT_TRUE(iq.configure(tuned(center_hz)).has_value());
     double const before = device.get("soapy.gain_db")->number;
-    ASSERT_TRUE(device.set("soapy.gain_db", rfbench::driver::number_value(before)).has_value());
+    ASSERT_TRUE(device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
     ASSERT_TRUE(iq.start().has_value());
     auto const low = iq.settings();
     Reading const quiet = read_for(iq, low->settings_generation, 500ms);
@@ -253,7 +253,7 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
       }
     }};
     std::this_thread::sleep_for(200ms);
-    auto const set = device.set("soapy.gain_db", rfbench::driver::number_value(before + 10.0));
+    auto const set = device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before + 10.0});
     std::this_thread::sleep_for(200ms);
     done = true;
     acquisition.join();
@@ -265,7 +265,7 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
     EXPECT_EQ(blocks.back().settings_generation, high->settings_generation);
     Reading const loud = read_for(iq, high->settings_generation, 500ms);
     iq.stop();
-    ASSERT_TRUE(device.set("soapy.gain_db", rfbench::driver::number_value(before)).has_value());
+    ASSERT_TRUE(device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
     std::println("{}: gain {:.1f} -> {:.1f} dB: power {:.1f} -> {:.1f} dBFS ({:+.1f} dB)", address, low->gain_db, high->gain_db, quiet.power_dbfs,
                  loud.power_dbfs, loud.power_dbfs - quiet.power_dbfs);
     EXPECT_GT(loud.power_dbfs, quiet.power_dbfs + 3.0);
@@ -641,7 +641,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
       shown += std::format(" {:.1f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
     std::println("{}: 80-110 MHz in {:.2f} s (samples {:.3f} s); peaks (dBFS):{}", address, seconds,
-                 static_cast<double>(trace.end_ns - trace.start_ns) / 1e9, shown);
+                 static_cast<double>(trace.end.ns - trace.start.ns) / 1e9, shown);
     // a station stands out of its neighborhood (1.5 MHz either side, where the LimeSDR has spurs and steps) within one point of its
     // frequency; the RMS detector over 256 FFTs keeps the noise within about 0.3 dB. The LimeSDR receives the stations 3 to 4 dB above it
     // and 104.1 MHz at most 2 dB, often within its own spurs, so it is not checked there and one more station may stay hidden; the LibreSDR

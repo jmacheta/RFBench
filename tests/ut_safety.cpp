@@ -63,14 +63,28 @@ public:
     return {};
   }
 
-  static void const *capability(std::string_view id) noexcept {
-    if(id == RFBENCH_SPECTRUM_V1) {
+  static std::uint32_t capability_count() noexcept { return 2; }
+
+  static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+    if(index >= 2) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the fake has two capability instances");
+    }
+    info.index = 0;
+    info.id = index == 0 ? RFBENCH_SPECTRUM_V1 : RFBENCH_SIGNAL_SOURCE_V1;
+    info.name = index == 0 ? "analyzer" : "output";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
+  }
+
+  static void const *capability_ops(std::uint32_t index) noexcept {
+    switch(index) {
+    case 0:
       return &rfbench::driver::spectrum_v1<FakeInstrument>;
-    }
-    if(id == RFBENCH_SIGNAL_SOURCE_V1) {
+    case 1:
       return &rfbench::driver::signal_source_v1<FakeInstrument>;
+    default:
+      return nullptr;
     }
-    return nullptr;
   }
 
   void abort() noexcept { gate.abort(); }
@@ -182,7 +196,7 @@ RfbenchStatus fake_open(RfbenchHost const *, char const *address, RfbenchInstrum
 constexpr RfbenchDriver fake_driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "safety", .discover = fake_discover, .open = fake_open};
 constexpr std::array<RfbenchDriver const *, 1> fake_drivers{&fake_driver};
 constexpr RfbenchPlugin fake_plugin{.struct_size = sizeof(RfbenchPlugin),
-                                    .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                    .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                     .name = "safety",
                                     .version = "1",
                                     .drivers = fake_drivers.data(),
@@ -216,7 +230,7 @@ constexpr RfbenchPlugin fake_plugin{.struct_size = sizeof(RfbenchPlugin),
  * @return sim.outputs_off_count
  */
 [[nodiscard]] std::int64_t sim_outputs_off(InstrumentControl &control) {
-  auto [done, value] = promised<RfbenchValue>();
+  auto [done, value] = promised<rfbench::Value>();
   control.get_setting(0, "sim.outputs_off_count", std::move(done));
   auto const read = value.get();
   EXPECT_TRUE(read.has_value()) << read.error().message;
@@ -249,7 +263,7 @@ TEST_P(SafetyLimitRefusal, RefusesSwitchingTheOutputOnAboveTheLimit) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
   EXPECT_EQ(result.error().field, RFBENCH_SOURCE_LEVEL);
-  auto [read_done, read] = promised<RfbenchValue>();
+  auto [read_done, read] = promised<rfbench::Value>();
   control->get_setting(0, "sim.output_on", std::move(read_done));
   EXPECT_FALSE(read.get()->boolean) << "the driver never saw the change";
 }

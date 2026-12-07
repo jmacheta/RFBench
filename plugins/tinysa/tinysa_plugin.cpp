@@ -354,13 +354,30 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * Looks a capability up.
+   * The capability instances of this instrument.
    *
-   * @param id the capability ID
-   *
-   * @return its table, or nullptr when the instrument does not offer it
+   * @return 3
    */
-  [[nodiscard]] static void const *capability(std::string_view id) noexcept;
+  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 3; }
+
+  /**
+   * Fills the info of one instance; the analyzer and the generator instances are active only in their mode, the settings always.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
+
+  /**
+   * Returns the table of one instance.
+   *
+   * @param index the instance's number
+   *
+   * @return the table, or nullptr for an index the instrument does not have
+   */
+  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
 
   /** Ends the call that runs: its reads stop within a few milliseconds. */
   void abort() noexcept;
@@ -825,14 +842,39 @@ Result TinySa::identity(RfbenchIdentity &identity) const {
   return {};
 }
 
-void const *TinySa::capability(std::string_view id) noexcept {
-  if(id == RFBENCH_DEVICE_SETTINGS_V1) {
-    return &rfbench::driver::device_settings_v1<TinySa>;
+Result TinySa::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+  struct Instance {
+    char const *id;
+    char const *name;
+    Mode mode; // the mode this instance works in, spectrum for a capability without modes
+  };
+  constexpr std::array<Instance, 3> instances{{
+      {RFBENCH_SPECTRUM_V1, "analyzer", Mode::spectrum},
+      {RFBENCH_SIGNAL_SOURCE_V1, "generator", Mode::generator},
+      {RFBENCH_DEVICE_SETTINGS_V1, "settings", Mode::spectrum},
+  }};
+  if(index >= instances.size()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the tinySA has " + std::to_string(instances.size()) + " capability instances");
   }
-  if(id == RFBENCH_SIGNAL_SOURCE_V1) {
+  Instance const &instance = instances[index];
+  info.index = 0;
+  info.id = instance.id;
+  info.name = instance.name;
+  info.flags = std::string_view{instance.id} == RFBENCH_DEVICE_SETTINGS_V1 || mode == instance.mode ? RFBENCH_CAPABILITY_ACTIVE : 0U;
+  return {};
+}
+
+void const *TinySa::capability_ops(std::uint32_t index) noexcept {
+  switch(index) {
+  case 0:
+    return &rfbench::driver::spectrum_v1<TinySa>;
+  case 1:
     return &rfbench::driver::signal_source_v1<TinySa>;
+  case 2:
+    return &rfbench::driver::device_settings_v1<TinySa>;
+  default:
+    return nullptr;
   }
-  return id == RFBENCH_SPECTRUM_V1 ? &rfbench::driver::spectrum_v1<TinySa> : nullptr;
 }
 
 void TinySa::abort() noexcept { gate.abort(); }
@@ -1049,6 +1091,7 @@ Result TinySa::set(std::string_view name, RfbenchValue const &requested, Rfbench
   }
   applied = requested;
   if(entry->type == RFBENCH_VALUE_BOOL) {
+    applied.text = nullptr;
     if(Result const sent = send_command(requested.boolean ? "lna on" : "lna off"); !sent.has_value()) {
       lna.reset(); // the shell may have taken the command
       ++generation;
@@ -1059,11 +1102,12 @@ Result TinySa::set(std::string_view name, RfbenchValue const &requested, Rfbench
     return {};
   }
   auto const choice = std::ranges::find_if(spur_choices, [&](char const *candidate) {
-    return candidate != nullptr && std::string_view{candidate} == std::string_view{requested.text, strnlen(requested.text, sizeof(requested.text))};
+    return candidate != nullptr && requested.text != nullptr && std::string_view{candidate} == requested.text;
   });
   if(choice == spur_choices.end() || *choice == nullptr) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " is off, on or auto");
   }
+  applied.text = *choice; // the driver's string, not the caller's, which may go before the engine reads it
   auto const index = static_cast<unsigned>(choice - spur_choices.begin());
   if(Result const sent = send_command(std::string{"spur "} + *choice); !sent.has_value()) {
     spur.reset();
@@ -1112,7 +1156,7 @@ Result TinySa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpec
   }
   PendingScan const scan = *pending;
   pending.reset();
-  trace.end_ns = now_ns();
+  std::int64_t const end_ns = now_ns();
   auto const lines = body_of(scan_command(scan.state), *reply);
   if(!lines.has_value()) {
     return std::unexpected{lines.error()};
@@ -1135,14 +1179,14 @@ Result TinySa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpec
       return std::unexpected{read.error()};
     }
   }
-  trace.start_ns = scan.start_ns;
+  trace.start = {.ns = scan.start_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
+  trace.end = {.ns = end_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
   trace.start_hz = scan.state.start_hz;
   trace.stop_hz = scan.state.stop_hz;
   trace.flags = 0;
   trace.level_accuracy_db = nan;
   trace.unit = RFBENCH_UNIT_DBM;
   trace.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-  trace.time_source = RFBENCH_TIME_HOST;
   trace.settings_generation = scan.generation;
   return {};
 }
@@ -1314,7 +1358,7 @@ RfbenchStatus open(RfbenchHost const *host, char const *address, RfbenchInstrume
 constexpr RfbenchDriver driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "tinysa", .discover = discover, .open = open};
 constexpr std::array<RfbenchDriver const *, 1> drivers{&driver};
 constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
-                               .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                               .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                .name = "tinysa",
                                .version = "0.0.1",
                                .drivers = drivers.data(),
@@ -1324,4 +1368,7 @@ constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
 
 } // namespace
 
-RFBENCH_PLUGIN_DEFINE_ENTRY { return &plugin; }
+RFBENCH_PLUGIN_DEFINE_ENTRY {
+  RFBENCH_PLUGIN_CHECK_HOST(host);
+  return &plugin;
+}

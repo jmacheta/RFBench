@@ -110,9 +110,9 @@ TEST(TinySa, ReadsTheSettingsFromTheDeviceAndAcquiresATrace) {
   EXPECT_EQ(trace->applied.settings_generation, 2U);
   EXPECT_EQ(trace->unit, RFBENCH_UNIT_DBM);
   EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
-  EXPECT_EQ(trace->time_source, RFBENCH_TIME_HOST);
+  EXPECT_EQ(trace->start.source, RFBENCH_TIME_HOST);
   EXPECT_TRUE(std::isnan(trace->level_accuracy_db));
-  EXPECT_LE(trace->start_ns, trace->end_ns);
+  EXPECT_LE(trace->start.ns, trace->end.ns);
   auto const [lowest, highest] = std::ranges::minmax_element(trace->levels);
   EXPECT_GT(*lowest, -120.0F);
   EXPECT_LT(*highest, -20.0F);
@@ -167,12 +167,12 @@ TEST(TinySa, DeviceSettingsAreReadSetAndRestored) {
   auto const result = tinysa_scenarios::settings(instrument);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->lna_default.boolean);
-  EXPECT_STREQ(result->spur_default.text, "auto");
+  EXPECT_EQ(result->spur_default.text, "auto");
   EXPECT_EQ(result->battery.integer, 4248);
   EXPECT_TRUE(result->lna_on.boolean);
-  EXPECT_STREQ(result->spur_on.text, "on");
+  EXPECT_EQ(result->spur_on.text, "on");
   EXPECT_FALSE(result->lna_restored.boolean);
-  EXPECT_STREQ(result->spur_restored.text, "auto");
+  EXPECT_EQ(result->spur_restored.text, "auto");
   EXPECT_GT(result->generation_defaults, result->generation_start);
   EXPECT_GT(result->generation_changed, result->generation_defaults);
   auto const trace = instrument.spectrum()->acquire(30s);
@@ -184,10 +184,13 @@ TEST(TinySa, RefusesBadDeviceSettingsWithoutTalkingToTheDevice) {
   auto const instrument = open_replay("tinysa_ultra_sweep.jsonl");
   auto const settings = *instrument.device_settings();
   EXPECT_EQ(settings.get("tinysa.nothing").error().status, RFBENCH_ERROR_UNSUPPORTED);
-  EXPECT_EQ(settings.set("tinysa.nothing", rfbench::driver::bool_value(true)).error().status, RFBENCH_ERROR_UNSUPPORTED);
-  EXPECT_EQ(settings.set("tinysa.battery_mv", rfbench::driver::integer_value(1)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT) << "read-only";
-  EXPECT_EQ(settings.set("tinysa.lna", rfbench::driver::integer_value(1)).error().status, RFBENCH_ERROR_INVALID_ARGUMENT) << "wrong type";
-  auto const bad_choice = settings.set("tinysa.spur_removal", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "sometimes"));
+  EXPECT_EQ(settings.set("tinysa.nothing", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}).error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(settings.set("tinysa.battery_mv", rfbench::Value{.type = RFBENCH_VALUE_INTEGER, .integer = 1}).error().status,
+            RFBENCH_ERROR_INVALID_ARGUMENT)
+      << "read-only";
+  EXPECT_EQ(settings.set("tinysa.lna", rfbench::Value{.type = RFBENCH_VALUE_INTEGER, .integer = 1}).error().status, RFBENCH_ERROR_INVALID_ARGUMENT)
+      << "wrong type";
+  auto const bad_choice = settings.set("tinysa.spur_removal", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "sometimes"});
   EXPECT_EQ(bad_choice.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
 }
 

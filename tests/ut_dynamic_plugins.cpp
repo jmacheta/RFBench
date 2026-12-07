@@ -38,7 +38,7 @@ namespace {
 [[nodiscard]] bool contains(std::string const &text, std::string_view part) { return text.find(part) != std::string::npos; }
 
 constexpr RfbenchPlugin wrong_abi{.struct_size = sizeof(RfbenchPlugin),
-                                  .abi_version = 99,
+                                  .revision = RFBENCH_PLUGIN_ABI_REVISION + 1,
                                   .name = "wrong_abi",
                                   .version = "1",
                                   .drivers = nullptr,
@@ -46,7 +46,7 @@ constexpr RfbenchPlugin wrong_abi{.struct_size = sizeof(RfbenchPlugin),
                                   .reserved0 = 0,
                                   .shutdown = nullptr};
 constexpr RfbenchPlugin no_name{.struct_size = sizeof(RfbenchPlugin),
-                                .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                 .name = nullptr,
                                 .version = "1",
                                 .drivers = nullptr,
@@ -54,7 +54,7 @@ constexpr RfbenchPlugin no_name{.struct_size = sizeof(RfbenchPlugin),
                                 .reserved0 = 0,
                                 .shutdown = nullptr};
 constexpr RfbenchPlugin too_small{.struct_size = 8,
-                                  .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                  .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                   .name = "too_small",
                                   .version = "1",
                                   .drivers = nullptr,
@@ -85,7 +85,7 @@ constexpr RfbenchDriver const *small_list[] = {&small_driver};
  */
 [[nodiscard]] constexpr RfbenchPlugin with_drivers(char const *name, RfbenchDriver const *const *drivers, uint32_t count) {
   return {.struct_size = sizeof(RfbenchPlugin),
-          .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+          .revision = RFBENCH_PLUGIN_ABI_REVISION,
           .name = name,
           .version = "1",
           .drivers = drivers,
@@ -106,7 +106,7 @@ void count_shutdown() { ++shutdowns_of_refused; }
 
 // Descriptions that the engine refuses: with a shutdown the engine calls, with one it must not call (too small, another ABI).
 constexpr RfbenchPlugin refused_with_shutdown{.struct_size = sizeof(RfbenchPlugin),
-                                              .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                              .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                               .name = "refused_with_shutdown",
                                               .version = "1",
                                               .drivers = colon_list,
@@ -114,7 +114,7 @@ constexpr RfbenchPlugin refused_with_shutdown{.struct_size = sizeof(RfbenchPlugi
                                               .reserved0 = 0,
                                               .shutdown = count_shutdown};
 constexpr RfbenchPlugin too_small_with_shutdown{.struct_size = offsetof(RfbenchPlugin, shutdown),
-                                                .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                                .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                                 .name = "too_small_with_shutdown",
                                                 .version = "1",
                                                 .drivers = nullptr,
@@ -122,7 +122,7 @@ constexpr RfbenchPlugin too_small_with_shutdown{.struct_size = offsetof(RfbenchP
                                                 .reserved0 = 0,
                                                 .shutdown = count_shutdown};
 constexpr RfbenchPlugin other_abi_with_shutdown{.struct_size = sizeof(RfbenchPlugin),
-                                                .abi_version = 99,
+                                                .revision = RFBENCH_PLUGIN_ABI_REVISION + 1,
                                                 .name = "other_abi_with_shutdown",
                                                 .version = "1",
                                                 .drivers = nullptr,
@@ -130,6 +130,15 @@ constexpr RfbenchPlugin other_abi_with_shutdown{.struct_size = sizeof(RfbenchPlu
                                                 .reserved0 = 0,
                                                 .shutdown = count_shutdown};
 constexpr RfbenchPlugin unknown_flags = with_drivers("unknown_flags", unknown_flags_list, 1);
+
+constexpr RfbenchPlugin checks_the_host{.struct_size = sizeof(RfbenchPlugin),
+                                        .revision = RFBENCH_PLUGIN_ABI_REVISION,
+                                        .name = "checks_the_host",
+                                        .version = "1",
+                                        .drivers = nullptr,
+                                        .driver_count = 0,
+                                        .reserved0 = 0,
+                                        .shutdown = nullptr};
 
 } // namespace
 
@@ -151,10 +160,43 @@ TEST(DynamicPlugins, ReportsAMissingFile) {
   EXPECT_EQ(rfbench::plugins().size(), before);
 }
 
-TEST(DynamicPlugins, RefusesAnotherAbiVersion) {
+TEST(DynamicPlugins, RefusesAnotherAbiRevision) {
   auto const loaded = rfbench::load_plugin(RFBENCH_OTHER_ABI_PLUGIN_PATH);
   ASSERT_FALSE(loaded.has_value());
-  EXPECT_TRUE(contains(loaded.error(), "built for plugin ABI 2, the core is 1")) << loaded.error();
+  EXPECT_TRUE(contains(loaded.error(), "plugin ABI revision " + std::to_string(RFBENCH_PLUGIN_ABI_REVISION + 1) + ", the core is " +
+                                           std::to_string(RFBENCH_PLUGIN_ABI_REVISION)))
+      << loaded.error();
+}
+
+TEST(DynamicPlugins, RefusesAModuleWhoseEntryRefusesTheHost) {
+  auto const loaded = rfbench::load_plugin(RFBENCH_OTHER_HOST_PLUGIN_PATH);
+  ASSERT_FALSE(loaded.has_value());
+  EXPECT_TRUE(contains(loaded.error(), "this module speaks plugin ABI revision 1 only")) << loaded.error();
+}
+
+TEST(DynamicPlugins, AnEntryRefusesAHostOfAnotherRevision) {
+  // the entry body every plugin has: it refuses a host that does not speak its revision, and names the reason through the host
+  auto const entry = +[](RfbenchHost const *host) -> RfbenchPlugin const * {
+    RFBENCH_PLUGIN_CHECK_HOST(host);
+    return &checks_the_host;
+  };
+  auto make_host = [](std::uint32_t revision, std::string &logged) {
+    return RfbenchHost{
+        .struct_size = sizeof(RfbenchHost),
+        .revision = revision,
+        .context = &logged,
+        .log = [](void *context, RfbenchLogLevel, char const *message) { *static_cast<std::string *>(context) = message == nullptr ? "" : message; },
+        .event = nullptr};
+  };
+  std::string logged;
+  RfbenchHost const other = make_host(RFBENCH_PLUGIN_ABI_REVISION + 1, logged);
+  EXPECT_EQ(entry(&other), nullptr);
+  EXPECT_TRUE(contains(logged, "plugin ABI revision " + std::to_string(RFBENCH_PLUGIN_ABI_REVISION))) << logged;
+  RfbenchHost const mine = make_host(RFBENCH_PLUGIN_ABI_REVISION, logged);
+  EXPECT_EQ(entry(&mine), &checks_the_host);
+  EXPECT_EQ(entry(nullptr), nullptr) << "no host at all is refused, without logging";
+  RfbenchHost const tiny{.struct_size = 4, .revision = RFBENCH_PLUGIN_ABI_REVISION, .context = nullptr, .log = nullptr, .event = nullptr};
+  EXPECT_EQ(entry(&tiny), nullptr) << "a host whose struct_size does not even cover the revision is refused";
 }
 
 TEST(DynamicPlugins, RefusesALibraryThatIsNoPlugin) {
@@ -172,7 +214,7 @@ TEST(DynamicPlugins, RefusesBadDescriptions) {
   auto const errors = rfbench::plugin_errors();
   ASSERT_EQ(errors.size(), errors_before + 4);
   EXPECT_TRUE(contains(errors[errors_before], "no description"));
-  EXPECT_TRUE(contains(errors[errors_before + 1], "plugin ABI 99"));
+  EXPECT_TRUE(contains(errors[errors_before + 1], "plugin ABI revision " + std::to_string(RFBENCH_PLUGIN_ABI_REVISION + 1)));
   EXPECT_TRUE(contains(errors[errors_before + 2], "no name"));
   EXPECT_TRUE(contains(errors[errors_before + 3], "too small"));
 }

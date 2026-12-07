@@ -269,7 +269,7 @@ public:
    * @param name the setting's name
    * @param done gets the value or the error
    */
-  void get_setting(ClientId client, std::string name, Done<RfbenchValue> done);
+  void get_setting(ClientId client, std::string name, Done<Value> done);
 
   /**
    * Queues a change of a device setting, which needs control like a configure. A change reads the spectrum settings back, so that traces
@@ -280,7 +280,7 @@ public:
    * @param value the new value
    * @param done gets the value the device took or the error
    */
-  void set_setting(ClientId client, std::string name, RfbenchValue value, Done<RfbenchValue> done);
+  void set_setting(ClientId client, std::string name, Value value, Done<Value> done);
 
   /**
    * Queues a read of the signal source's limits.

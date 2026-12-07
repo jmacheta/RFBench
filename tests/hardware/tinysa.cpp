@@ -138,16 +138,16 @@ TEST_F(TinySaHardware, DeviceSettingsListSetAndReadBack) {
   auto const result = tinysa_scenarios::settings(*instrument);
   ASSERT_TRUE(result.has_value());
   EXPECT_FALSE(result->lna_default.boolean);
-  EXPECT_STREQ(result->spur_default.text, "auto");
+  EXPECT_EQ(result->spur_default.text, "auto");
   EXPECT_GT(result->battery.integer, 3000) << "mV";
   EXPECT_LT(result->battery.integer, 5500) << "mV";
   EXPECT_TRUE(result->lna_on.boolean);
-  EXPECT_STREQ(result->spur_on.text, "on");
+  EXPECT_EQ(result->spur_on.text, "on");
   EXPECT_FALSE(result->lna_restored.boolean);
-  EXPECT_STREQ(result->spur_restored.text, "auto");
+  EXPECT_EQ(result->spur_restored.text, "auto");
   EXPECT_GT(result->generation_defaults, result->generation_start);
   EXPECT_GT(result->generation_changed, result->generation_defaults);
-  auto const readonly = instrument->device_settings()->set("tinysa.battery_mv", rfbench::driver::integer_value(1));
+  auto const readonly = instrument->device_settings()->set("tinysa.battery_mv", rfbench::Value{.type = RFBENCH_VALUE_INTEGER, .integer = 1});
   ASSERT_FALSE(readonly.has_value());
   EXPECT_EQ(readonly.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
   auto const trace = instrument->spectrum()->acquire(60s); // the sweep works with the settings restored

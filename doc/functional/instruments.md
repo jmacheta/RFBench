@@ -9,6 +9,11 @@ An **instrument** is one connected device. It has an identity (vendor, model, se
 offers one or more **capabilities**. A capability is a set of settings, actions and results with the same meaning on
 every device that offers it. Clients ask an instrument which capabilities it has and use only those.
 
+A client addresses a **capability instance**: one of the device's concrete ports or channels of a class, named by the
+class ID, a number within the class and a name for people — `iq.v1#0 "rx0"`, `signal_source.v1#0 "port1"`. An
+instrument with two receive channels has two `iq` instances; every call on a capability says which instance it
+concerns.
+
 | Capability | What it gives | Typical devices |
 | --- | --- | --- |
 | `spectrum` | a swept or FFT spectrum trace over a frequency range | swept SAs, tinySA, RTSAs, SDRs (through the engine) |

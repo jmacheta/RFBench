@@ -273,13 +273,30 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * Looks a capability up.
+   * The capability instances of this instrument.
    *
-   * @param id the capability ID
-   *
-   * @return its table, or nullptr when the instrument does not offer it
+   * @return 2
    */
-  [[nodiscard]] static void const *capability(std::string_view id) noexcept;
+  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 2; }
+
+  /**
+   * Fills the info of one instance; the analyzer and the generator instances are active only in their mode.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
+
+  /**
+   * Returns the table of one instance.
+   *
+   * @param index the instance's number
+   *
+   * @return the table, or nullptr for an index the instrument does not have
+   */
+  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
 
   /** Ends the call that runs: its reads and polls stop within 10 ms; a sweep that runs ends by itself. */
   void abort() noexcept { gate.abort(); }
@@ -595,11 +612,33 @@ Result LibreVna::identity(RfbenchIdentity &identity) const {
   return {};
 }
 
-void const *LibreVna::capability(std::string_view id) noexcept {
-  if(id == RFBENCH_SPECTRUM_V1) {
-    return &rfbench::driver::spectrum_v1<LibreVna>;
+Result LibreVna::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+  struct Instance {
+    char const *id;
+    char const *name;
+    Mode mode;
+  };
+  constexpr std::array<Instance, 2> instances{
+      {{RFBENCH_SPECTRUM_V1, "analyzer", Mode::spectrum}, {RFBENCH_SIGNAL_SOURCE_V1, "port1", Mode::generator}}};
+  if(index >= instances.size()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the LibreVNA has " + std::to_string(instances.size()) + " capability instances");
   }
-  return id == RFBENCH_SIGNAL_SOURCE_V1 ? &rfbench::driver::signal_source_v1<LibreVna> : nullptr;
+  info.index = 0;
+  info.id = instances[index].id;
+  info.name = instances[index].name;
+  info.flags = mode == instances[index].mode ? RFBENCH_CAPABILITY_ACTIVE : 0U;
+  return {};
+}
+
+void const *LibreVna::capability_ops(std::uint32_t index) noexcept {
+  switch(index) {
+  case 0:
+    return &rfbench::driver::spectrum_v1<LibreVna>;
+  case 1:
+    return &rfbench::driver::signal_source_v1<LibreVna>;
+  default:
+    return nullptr;
+  }
 }
 
 Result LibreVna::outputs_off() {
@@ -755,13 +794,12 @@ Result LibreVna::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSp
   std::ranges::copy(ready->levels, trace.levels);
   trace.start_hz = ready->start_hz;
   trace.stop_hz = ready->stop_hz;
-  trace.start_ns = ready->start_ns;
-  trace.end_ns = ready->end_ns;
+  trace.start = {.ns = ready->start_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
+  trace.end = {.ns = ready->end_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
   trace.flags = 0;
   trace.level_accuracy_db = nan;
   trace.unit = RFBENCH_UNIT_DBM;
   trace.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-  trace.time_source = RFBENCH_TIME_HOST;
   trace.settings_generation = generation;
   ready.reset();
   return {};
@@ -925,7 +963,7 @@ RfbenchStatus open(RfbenchHost const *host, char const *address, RfbenchInstrume
 constexpr RfbenchDriver driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "librevna", .discover = discover, .open = open};
 constexpr std::array<RfbenchDriver const *, 1> drivers{&driver};
 constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
-                               .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                               .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                .name = "librevna",
                                .version = "0.0.1",
                                .drivers = drivers.data(),
@@ -935,4 +973,7 @@ constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
 
 } // namespace
 
-RFBENCH_PLUGIN_DEFINE_ENTRY { return &plugin; }
+RFBENCH_PLUGIN_DEFINE_ENTRY {
+  RFBENCH_PLUGIN_CHECK_HOST(host);
+  return &plugin;
+}

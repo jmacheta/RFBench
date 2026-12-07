@@ -11,7 +11,7 @@ namespace {
 std::vector<std::string> shutdown_order; // the names of the plugins in the order they were shut down
 
 constexpr RfbenchPlugin first{.struct_size = sizeof(RfbenchPlugin),
-                              .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                              .revision = RFBENCH_PLUGIN_ABI_REVISION,
                               .name = "first",
                               .version = "1",
                               .drivers = nullptr,
@@ -19,7 +19,7 @@ constexpr RfbenchPlugin first{.struct_size = sizeof(RfbenchPlugin),
                               .reserved0 = 0,
                               .shutdown = [] { shutdown_order.emplace_back("first"); }};
 constexpr RfbenchPlugin second{.struct_size = sizeof(RfbenchPlugin),
-                               .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                               .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                .name = "second",
                                .version = "1",
                                .drivers = nullptr,

@@ -4,7 +4,10 @@
 /*
  * The C23 interface between the engine and its plugins; it compiles as C23 and as C++26. A plugin needs only this header.
  *
- * Structure sizes: every structure that starts with struct_size may grow within an ABI version by fields appended after its
+ * Revision: RFBENCH_PLUGIN_ABI_REVISION travels both ways, RfbenchHost.revision into the plugin and RfbenchPlugin.revision back. Until
+ * the freeze, the engine refuses a plugin of another revision naming both revisions, and a plugin refuses a host of another revision
+ * naming its own.
+ * Structure sizes: every structure that starts with struct_size may grow within a revision by fields appended after its
  * last member, never into a reserved field; no structure has implicit padding (a test compiles this header with -Wpadded), so
  * every appended field changes the size. Reserved fields are zero. The caller sets struct_size to the size it was compiled with,
  * for input and output structures alike, and initializes an output structure before the call (doubles to NaN, everything else
@@ -12,8 +15,10 @@
  * function table and its settings grow the same way; a change in the meaning of anything published, or a new enumeration value
  * in a result, makes a new capability ID (spectrum.v2).
  * Unknown values: a request with a fields bit or an enumeration value the callee does not know fails with
- * RFBENCH_ERROR_UNSUPPORTED. The engine ignores result flags it does not know and treats a status it does not know as
- * RFBENCH_ERROR_INTERNAL. A double the callee cannot fill is NaN.
+ * RFBENCH_ERROR_UNSUPPORTED naming the field it concerns. An enumeration value in a result that the engine does not know is replaced by
+ * the UNKNOWN member of that enumeration and logged once per instrument and field; the engine ignores result flags and mask bits it does
+ * not know and treats a status it does not know as RFBENCH_ERROR_INTERNAL. A double the callee cannot fill is NaN.
+ * Arrays of structures that can grow are arrays of pointers, never a T* indexed by sizeof.
  * Function pointers: none is nullptr unless its comment says so.
  * Targets: 64-bit only; the layouts above have no implicit padding there.
  * Flags: the engine refuses a plugin with a driver, and closes an instrument, whose flags it does not know.
@@ -25,9 +30,9 @@
  * taken in, the settings structures that have a settings_generation field report the current one, and the engine drops results
  * of another generation.
  * Modes: a device whose capabilities exclude each other (a generator mode and an analyzer mode) switches modes only in a
- * configure with fields or a set, and then raises RFBENCH_EVENT_MODE_CHANGED. limits works in every mode; any other function of
- * a capability whose mode is not active, a configure without fields included, fails with RFBENCH_ERROR_WRONG_MODE. The table
- * capability returns is valid until close.
+ * configure with fields or a set, and then raises RFBENCH_EVENT_MODE_CHANGED. limits works in every mode; any other function of a capability whose
+ * mode is not active, a configure without fields included, fails with RFBENCH_ERROR_WRONG_MODE. The tables and the capability instances an
+ * open instrument returns are valid until close.
  * Timeouts: a timeout_ns of 0 polls; a negative one is RFBENCH_ERROR_INVALID_ARGUMENT.
  *
  * Threads:
@@ -41,8 +46,8 @@
  * - the engine calls close only when no read runs; stop ends a blocking read with RFBENCH_ERROR_ABORTED;
  * - host functions may be called from any thread, also during a driver call; they never call into the driver;
  * - discover calls found on its own thread before it returns.
- * Memory: the engine owns every buffer and output structure it passes; strings a driver returns stay valid as documented next to
- * them. Strings are NUL-terminated UTF-8.
+ * Memory: the engine owns every buffer and output structure it passes; a string a driver returns is valid until the next call on that
+ * instrument, and the engine copies what it keeps. Strings are NUL-terminated UTF-8.
  * Errors: a function that can fail returns RfbenchStatus and, on failure, fills the RfbenchError it gets, which is never nullptr. No function throws
  * or calls back into the engine other than through RfbenchHost.
  */
@@ -53,23 +58,19 @@
 static_assert(sizeof(void *) == 8, "plugins are built for 64-bit targets");
 
 /*
- * The plugin ABI version is part of the entry point's name (rfbench_plugin_entry_v1), so a module built for another version
- * exports another name and is never called.
+ * The ABI revision, exchanged at the entry point; 0 until the freeze, when it grows and structures only get appended to.
  */
-#define RFBENCH_PLUGIN_ABI_VERSION 1
+#define RFBENCH_PLUGIN_ABI_REVISION 0
 
 #define RFBENCH_PLUGIN_CONCAT_TOKENS(a, b) a##b
 #define RFBENCH_PLUGIN_CONCAT(a, b) RFBENCH_PLUGIN_CONCAT_TOKENS(a, b)
 #define RFBENCH_PLUGIN_STRINGIFY_VALUE(x) #x
 #define RFBENCH_PLUGIN_STRINGIFY(x) RFBENCH_PLUGIN_STRINGIFY_VALUE(x)
 
-/* The entry point of a module, and of a built-in plugin named n. */
-#define RFBENCH_PLUGIN_ENTRY_SYMBOL RFBENCH_PLUGIN_CONCAT(rfbench_plugin_entry_v, RFBENCH_PLUGIN_ABI_VERSION)
+/* The entry point of a module, and of a built-in plugin named n; the revision is a field of the description, not of the name. */
+#define RFBENCH_PLUGIN_ENTRY_SYMBOL rfbench_plugin_entry
 #define RFBENCH_PLUGIN_ENTRY_NAME RFBENCH_PLUGIN_STRINGIFY(RFBENCH_PLUGIN_ENTRY_SYMBOL)
 #define RFBENCH_BUILTIN_PLUGIN_ENTRY(n) RFBENCH_PLUGIN_CONCAT(RFBENCH_PLUGIN_CONCAT(RFBENCH_PLUGIN_ENTRY_SYMBOL, _), n)
-
-/* Exported by every module under the same name in every version, so that the engine can say which version a module needs. */
-#define RFBENCH_PLUGIN_ABI_VERSION_NAME "rfbench_plugin_abi_version"
 
 #ifdef __cplusplus
 #define RFBENCH_PLUGIN_EXTERN_C extern "C"
@@ -103,8 +104,9 @@ enum RfbenchStatus : uint32_t {
 typedef enum RfbenchStatus RfbenchStatus;
 
 typedef struct RfbenchError {
-  uint64_t field;    /* the fields bit of the setting that failed, 0 when none */
-  char message[512]; /* why the call failed, for a person; always NUL-terminated, truncated at a UTF-8 character boundary */
+  uint64_t field;      /* the fields bit of the setting that failed, 0 when none */
+  char const *message; /* why the call failed, for a person; filled on every failure; the engine copies it before it calls again, and a
+                        * driver must keep it valid at least until its next failing call on this thread */
 } RfbenchError;
 
 /* ---- Services of the engine ---- */
@@ -127,8 +129,8 @@ typedef enum RfbenchEventKind RfbenchEventKind;
 /* The engine's services for a plugin, a driver or an instrument. */
 typedef struct RfbenchHost {
   uint32_t struct_size;
-  uint32_t reserved0;
-  void *context; /* passed back to every function below */
+  uint32_t revision; /* RFBENCH_PLUGIN_ABI_REVISION of the engine: a plugin whose entry point or open gets a host of another one refuses it */
+  void *context;     /* passed back to every function below */
   void (*log)(void *context, RfbenchLogLevel level, char const *message);
   void (*event)(void *context, RfbenchEventKind kind, char const *message); /* nullptr in the plugin's and discover's host */
 } RfbenchHost;
@@ -148,7 +150,7 @@ typedef struct RfbenchDeviceInfo {
 
 typedef void (*RfbenchDeviceFound)(void *context, RfbenchDeviceInfo const *device);
 
-/* An instrument's identity; the strings and the list are valid until the next identity call or close. */
+/* An instrument's identity; the strings and the list are valid until close. */
 typedef struct RfbenchIdentity {
   uint32_t struct_size;
   uint32_t reserved0;
@@ -157,7 +159,7 @@ typedef struct RfbenchIdentity {
   char const *serial;
   char const *firmware;
   char const *options;
-  char const *const *capabilities;        /* the capability IDs it offers, ending with nullptr, e.g. {"spectrum.v1", nullptr} */
+  char const *const *capabilities;        /* the capability class IDs it offers, ending with nullptr, e.g. {"spectrum.v1", nullptr} */
   char const *const *active_capabilities; /* those usable in the current mode, ending with nullptr; the same list without modes */
 } RfbenchIdentity;
 
@@ -166,14 +168,36 @@ enum RfbenchInstrumentFlags : uint32_t {
 };
 typedef enum RfbenchInstrumentFlags RfbenchInstrumentFlags;
 
+enum RfbenchCapabilityFlags : uint32_t {
+  RFBENCH_CAPABILITY_ACTIVE = 1U << 0U, /* usable in the current mode; a driver without modes sets it on every instance */
+};
+typedef enum RfbenchCapabilityFlags RfbenchCapabilityFlags;
+
+/* One capability instance of an instrument: {id, index, name}, e.g. {"iq.v1", 1, "rx1"}. */
+typedef struct RfbenchCapabilityInfo {
+  uint32_t struct_size;
+  uint32_t index;   /* the instance's number within its class, from 0; an instrument numbers the instances of one class without gaps */
+  char const *id;   /* the capability class ID, "iq.v1", valid until close */
+  char const *name; /* the instance's name for people, "rx1"; never empty, valid until close */
+  uint32_t flags;   /* RfbenchCapabilityFlags */
+  uint32_t reserved0;
+} RfbenchCapabilityInfo;
+
 /* The functions of an open instrument; self is the driver's instrument object. */
 typedef struct RfbenchInstrumentOps {
   uint32_t struct_size;
   uint32_t flags; /* RfbenchInstrumentFlags */
   /** Fills the identity. */
   RfbenchStatus (*identity)(void *self, RfbenchIdentity *identity, RfbenchError *error);
-  /** Returns the function table of a capability (RfbenchSpectrumV1 for "spectrum.v1", ...), or nullptr when it is not offered. */
-  void const *(*capability)(void *self, char const *id);
+  /** The number of capability instances, constant while the instrument is open. */
+  uint32_t (*capability_count)(void *self);
+  /** Fills the info of the instance with this number among capability_count; an index at or above the count is RFBENCH_ERROR_INVALID_ARGUMENT. */
+  RfbenchStatus (*capability_info)(void *self, uint32_t index, RfbenchCapabilityInfo *info, RfbenchError *error);
+  /**
+   * Returns the function table of the instance with this number (RfbenchSpectrumV1 for "spectrum.v1", ...), valid until close, or
+   * nullptr when the index is at or above capability_count.
+   */
+  void const *(*capability_ops)(void *self, uint32_t index);
   /** Makes the running call return RFBENCH_ERROR_ABORTED as soon as possible; see Threads above. */
   void (*abort)(void *self);
   /** Switches outputs off, releases the device and self; nothing else is called afterwards. */
@@ -200,7 +224,8 @@ typedef enum RfbenchDriverFlags RfbenchDriverFlags;
 typedef struct RfbenchDriver {
   uint32_t struct_size;
   uint32_t flags;   /* RfbenchDriverFlags */
-  char const *name; /* unique among all drivers, the prefix of its addresses without ':', e.g. "tinysa" */
+  char const *name; /* unique among all drivers, the prefix of its addresses without ':', e.g. "tinysa"; owned by the plugin, valid while it
+                       is loaded */
   /** Reports every device the driver reaches without configuration; it returns within a few seconds. */
   RfbenchStatus (*discover)(RfbenchHost const *host, RfbenchDeviceFound found, void *context, RfbenchError *error);
   /** Connects to the device at address; host stays valid until the instrument is closed. */
@@ -219,6 +244,7 @@ enum RfbenchLevelUnit : uint32_t {
   RFBENCH_UNIT_DBFS = 1,
   RFBENCH_UNIT_DBMV = 2,
   RFBENCH_UNIT_DBUV = 3,
+  RFBENCH_UNIT_UNKNOWN = 4, /* the driver returned a unit it does not know */
 };
 typedef enum RfbenchLevelUnit RfbenchLevelUnit;
 
@@ -226,6 +252,7 @@ enum RfbenchCalibration : uint32_t {
   RFBENCH_CALIBRATION_INSTRUMENT = 0, /* calibrated by the instrument */
   RFBENCH_CALIBRATION_USER = 1,       /* corrected by a user calibration table */
   RFBENCH_CALIBRATION_RELATIVE = 2,   /* no absolute meaning */
+  RFBENCH_CALIBRATION_UNKNOWN = 3,    /* the driver returned a state it does not know */
 };
 typedef enum RfbenchCalibration RfbenchCalibration;
 
@@ -239,16 +266,25 @@ enum RfbenchResultFlags : uint32_t {
 typedef enum RfbenchResultFlags RfbenchResultFlags;
 
 enum RfbenchTimeSource : uint32_t {
-  RFBENCH_TIME_HOST = 0,       /* the computer's clock when the data arrived */
-  RFBENCH_TIME_INSTRUMENT = 1, /* the instrument's clock */
-  RFBENCH_TIME_GNSS = 2,
+  RFBENCH_TIME_UNKNOWN = 0,    /* the driver does not say where the time comes from */
+  RFBENCH_TIME_HOST = 1,       /* the computer's clock when the data arrived */
+  RFBENCH_TIME_INSTRUMENT = 2, /* the instrument's clock */
+  RFBENCH_TIME_GNSS = 3,       /* a GPS/PPS-disciplined clock; reserved, no device has it yet */
 };
 typedef enum RfbenchTimeSource RfbenchTimeSource;
+
+/* One point in time: nanoseconds UTC with a femtosecond fraction, for sample rates where a nanosecond is already too coarse. */
+typedef struct RfbenchTimestamp {
+  int64_t ns;      /* nanoseconds since the Unix epoch */
+  uint32_t fs;     /* the fraction of the nanosecond in femtoseconds, 0 to 999999 */
+  uint32_t source; /* RfbenchTimeSource */
+} RfbenchTimestamp;
 
 enum RfbenchFrequencyReference : uint32_t {
   RFBENCH_REFERENCE_INTERNAL = 0,
   RFBENCH_REFERENCE_EXTERNAL = 1,
   RFBENCH_REFERENCE_GNSS = 2,
+  RFBENCH_REFERENCE_UNKNOWN = 3, /* the driver returned a reference it does not know */
 };
 typedef enum RfbenchFrequencyReference RfbenchFrequencyReference;
 
@@ -266,6 +302,7 @@ enum RfbenchDetector : uint32_t {
   RFBENCH_DETECTOR_CISPR_AVERAGE = 6,
   RFBENCH_DETECTOR_NORMAL = 7,    /* Rosenfell: peak and negative peak alternating where the signal is noise-like */
   RFBENCH_DETECTOR_AUTO_PEAK = 8, /* peak and negative peak of each point together */
+  RFBENCH_DETECTOR_UNKNOWN = 9,   /* the driver returned a detector it does not know */
 };
 typedef enum RfbenchDetector RfbenchDetector;
 
@@ -274,6 +311,7 @@ enum RfbenchTraceMode : uint32_t {
   RFBENCH_TRACE_MAX_HOLD = 1,
   RFBENCH_TRACE_MIN_HOLD = 2,
   RFBENCH_TRACE_AVERAGE = 3,
+  RFBENCH_TRACE_UNKNOWN = 4, /* the driver returned a mode it does not know */
 };
 typedef enum RfbenchTraceMode RfbenchTraceMode;
 
@@ -282,6 +320,7 @@ enum RfbenchTrigger : uint32_t {
   RFBENCH_TRIGGER_VIDEO = 1,
   RFBENCH_TRIGGER_EXTERNAL = 2,
   RFBENCH_TRIGGER_IF_POWER = 3,
+  RFBENCH_TRIGGER_UNKNOWN = 4, /* the driver returned a trigger it does not know */
 };
 typedef enum RfbenchTrigger RfbenchTrigger;
 
@@ -367,12 +406,10 @@ typedef struct RfbenchTrace {
   double start_hz;
   double stop_hz;
   double level_accuracy_db; /* the device's specified level accuracy for these settings, NaN when unknown */
-  int64_t start_ns;         /* acquisition start, UTC nanoseconds */
-  int64_t end_ns;
+  RfbenchTimestamp start;   /* the time of the first point */
+  RfbenchTimestamp end;     /* the time just after the last point */
   RfbenchLevelUnit unit;
   RfbenchCalibration calibration;
-  RfbenchTimeSource time_source;
-  uint32_t reserved0;
   float *negative_levels;       /* the engine's buffer of capacity points for the negative peaks of AUTO_PEAK, or nullptr */
   uint64_t settings_generation; /* the settings generation the trace was taken in */
 } RfbenchTrace;
@@ -387,7 +424,7 @@ typedef struct RfbenchSpectrumV1 {
   /**
    * Delivers a trace not delivered before, taken entirely in the current settings generation, and the settings it was taken
    * with: one sweep in clear write and the hold modes, the running average after each sweep in average mode (flagged NOT_SETTLED
-   * until average_count sweeps are in). With a span of 0 the points are equally spaced in time from start_ns to end_ns. It
+   * until average_count sweeps are in). With a span of 0 the points are equally spaced in time from start to end. It
    * returns RFBENCH_ERROR_TIMEOUT when that trace is not complete after timeout_ns, and the next call continues it; it returns
    * RFBENCH_ERROR_BUFFER_TOO_SMALL with points set when the trace exceeds capacity, and the next call delivers that trace. With
    * AUTO_PEAK, levels gets the peaks and negative_levels, when not nullptr, the negative peaks.
@@ -400,8 +437,9 @@ typedef struct RfbenchSpectrumV1 {
 #define RFBENCH_IQ_V1 "iq.v1"
 
 enum RfbenchSampleFormat : uint32_t {
-  RFBENCH_SAMPLES_CF32 = 0, /* interleaved float I, Q */
-  RFBENCH_SAMPLES_CS16 = 1, /* interleaved int16_t I, Q */
+  RFBENCH_SAMPLES_CF32 = 0,    /* interleaved float I, Q */
+  RFBENCH_SAMPLES_CS16 = 1,    /* interleaved int16_t I, Q */
+  RFBENCH_SAMPLES_UNKNOWN = 2, /* the driver returned a format it does not know */
 };
 typedef enum RfbenchSampleFormat RfbenchSampleFormat;
 
@@ -456,9 +494,9 @@ typedef struct RfbenchIqBlock {
   uint64_t settings_generation; /* the settings generation (see Settings above) every sample of the block was taken in */
   double full_scale;            /* the sample magnitude of 0 dBFS */
   double level_accuracy_db;     /* NaN when unknown */
-  int64_t time_ns;              /* time of the first sample, UTC nanoseconds */
+  RfbenchTimestamp time;        /* the time of the first sample */
   RfbenchCalibration calibration;
-  RfbenchTimeSource time_source;
+  uint32_t reserved0;
 } RfbenchIqBlock;
 
 typedef struct RfbenchIqV1 {
@@ -529,6 +567,7 @@ enum RfbenchValueType : uint32_t {
   RFBENCH_VALUE_NUMBER = 2,
   RFBENCH_VALUE_CHOICE = 3, /* one of the descriptor's choices */
   RFBENCH_VALUE_TEXT = 4,
+  RFBENCH_VALUE_UNKNOWN = 5, /* the driver returned a type it does not know */
 };
 typedef enum RfbenchValueType RfbenchValueType;
 
@@ -538,8 +577,10 @@ typedef struct RfbenchValue {
   int64_t integer;
   double number;
   bool boolean;
-  char text[128]; /* the choice or the text */
   uint8_t reserved0[7];
+  /* the choice or the text; nullptr when the type carries none. In a request the caller's string, read during the call; in a reply the
+   * driver's string, valid until the next call on this instrument. */
+  char const *text;
 } RfbenchValue;
 
 enum RfbenchSettingFlags : uint32_t {
@@ -572,7 +613,8 @@ typedef struct RfbenchDeviceSettingsV1 {
   uint32_t (*describe)(void *self, uint32_t index, RfbenchSettingDescriptor *descriptor);
   /** Reads a setting; an unknown name is RFBENCH_ERROR_UNSUPPORTED. */
   RfbenchStatus (*get)(void *self, char const *name, RfbenchValue *value, RfbenchError *error);
-  /** Sets a setting and fills applied with the value the device took; a value of another type is RFBENCH_ERROR_INVALID_ARGUMENT. */
+  /** Sets a setting and fills applied with the value the device took; a value whose type is not the setting's, an unknown type included,
+   * is RFBENCH_ERROR_INVALID_ARGUMENT — the general UNKNOWN_ENUM rule's UNSUPPORTED does not reach here. */
   RfbenchStatus (*set)(void *self, char const *name, RfbenchValue const *value, RfbenchValue *applied, RfbenchError *error);
 } RfbenchDeviceSettingsV1;
 
@@ -581,7 +623,7 @@ typedef struct RfbenchDeviceSettingsV1 {
 /* A plugin's description, owned by the plugin and valid until shutdown returns. */
 typedef struct RfbenchPlugin {
   uint32_t struct_size; /* sizeof(RfbenchPlugin) as the plugin was compiled */
-  uint32_t abi_version; /* RFBENCH_PLUGIN_ABI_VERSION */
+  uint32_t revision;    /* RFBENCH_PLUGIN_ABI_REVISION the plugin was built for; the engine refuses another one */
   char const *name;     /* unique among the loaded plugins */
   char const *version;
   RfbenchDriver const *const *drivers; /* the drivers it contributes */
@@ -594,22 +636,44 @@ typedef struct RfbenchPlugin {
 
 /*
  * Returns the plugin's description, or nullptr when the plugin cannot work here, after logging why through host; host is valid
- * during the call only.
+ * during the call only. A plugin checks host->revision first: a host of another revision it cannot serve means nullptr and a logged
+ * reason.
  */
 typedef RfbenchPlugin const *(*RfbenchPluginEntry)(RfbenchHost const *host);
 
 /*
  * Defines the plugin's entry point, with its parameter named host; the function body follows and returns the plugin's
  * description. Built with RFBENCH_PLUGIN_BUILTIN=<name> the entry point is named for a built-in plugin, otherwise it is exported
- * from the module with the ABI version function.
+ * from the module.
  */
 #ifdef RFBENCH_PLUGIN_BUILTIN
 #define RFBENCH_PLUGIN_DEFINE_ENTRY                                                                                                                  \
   RFBENCH_PLUGIN_EXTERN_C RfbenchPlugin const *RFBENCH_BUILTIN_PLUGIN_ENTRY(RFBENCH_PLUGIN_BUILTIN)([[maybe_unused]] RfbenchHost const *host)
 #else
 #define RFBENCH_PLUGIN_DEFINE_ENTRY                                                                                                                  \
-  RFBENCH_PLUGIN_EXTERN_C RFBENCH_PLUGIN_EXPORT uint32_t rfbench_plugin_abi_version(void) { return RFBENCH_PLUGIN_ABI_VERSION; }                     \
   RFBENCH_PLUGIN_EXTERN_C RFBENCH_PLUGIN_EXPORT RfbenchPlugin const *RFBENCH_PLUGIN_ENTRY_SYMBOL([[maybe_unused]] RfbenchHost const *host)
 #endif
+
+/* The smallest RfbenchHost struct_size whose revision, respectively log, an entry point may read. */
+#define RFBENCH_PLUGIN_HOST_HAS_REVISION (offsetof(RfbenchHost, revision) + sizeof(((RfbenchHost *)0)->revision))
+#define RFBENCH_PLUGIN_HOST_HAS_LOG (offsetof(RfbenchHost, log) + sizeof(((RfbenchHost *)0)->log))
+
+/*
+ * The check an entry point does first: a host of another revision, one whose struct_size does not even cover the revision, or
+ * none gets a logged reason when logging is reachable, and no description. The body of RFBENCH_PLUGIN_DEFINE_ENTRY starts with it.
+ */
+#define RFBENCH_PLUGIN_CHECK_HOST(host)                                                                                                              \
+  do {                                                                                                                                               \
+    RfbenchHost const *const rfbench_checked_host_ = (host);                                                                                         \
+    bool const rfbench_host_covers_ = rfbench_checked_host_ != nullptr && rfbench_checked_host_->struct_size >= RFBENCH_PLUGIN_HOST_HAS_REVISION;    \
+    if(!rfbench_host_covers_ || rfbench_checked_host_->revision != RFBENCH_PLUGIN_ABI_REVISION) {                                                    \
+      if(rfbench_checked_host_ != nullptr && rfbench_checked_host_->struct_size >= RFBENCH_PLUGIN_HOST_HAS_LOG &&                                    \
+         rfbench_checked_host_->log != nullptr) {                                                                                                    \
+        rfbench_checked_host_->log(rfbench_checked_host_->context, RFBENCH_LOG_ERROR,                                                                \
+                                   "this plugin is built for plugin ABI revision " RFBENCH_PLUGIN_STRINGIFY(RFBENCH_PLUGIN_ABI_REVISION));           \
+      }                                                                                                                                              \
+      return nullptr;                                                                                                                                \
+    }                                                                                                                                                \
+  } while(false)
 
 #endif

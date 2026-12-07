@@ -30,7 +30,18 @@ constexpr std::size_t known_iq_size = offsetof(RfbenchIqV1, stop) + sizeof(Rfben
 constexpr std::size_t known_settings_size = offsetof(RfbenchDeviceSettingsV1, set) + sizeof(RfbenchDeviceSettingsV1::set);
 constexpr std::size_t known_source_size = offsetof(RfbenchSignalSourceV1, configure) + sizeof(RfbenchSignalSourceV1::configure);
 constexpr std::size_t outputs_off_size = offsetof(RfbenchInstrumentOps, outputs_off) + sizeof(RfbenchInstrumentOps::outputs_off);
-constexpr std::size_t max_iq_samples = std::numeric_limits<std::uint32_t>::max(); // a block's capacity is a uint32_t
+constexpr std::uint32_t max_iq_samples = std::numeric_limits<std::uint32_t>::max(); // a block's capacity is a uint32_t
+
+// The highest enumeration value of each kind that this core knows; a result above it becomes the UNKNOWN member.
+constexpr std::uint32_t highest_detector = RFBENCH_DETECTOR_AUTO_PEAK;
+constexpr std::uint32_t highest_trace_mode = RFBENCH_TRACE_AVERAGE;
+constexpr std::uint32_t highest_trigger = RFBENCH_TRIGGER_IF_POWER;
+constexpr std::uint32_t highest_frequency_reference = RFBENCH_REFERENCE_GNSS;
+constexpr std::uint32_t highest_level_unit = RFBENCH_UNIT_DBUV;
+constexpr std::uint32_t highest_calibration = RFBENCH_CALIBRATION_RELATIVE;
+constexpr std::uint32_t highest_sample_format = RFBENCH_SAMPLES_CS16;
+constexpr std::uint32_t highest_value_type = RFBENCH_VALUE_TEXT;
+constexpr std::uint32_t highest_time_source = RFBENCH_TIME_GNSS;
 
 /**
  * Makes an Error of a failed call. A status this core does not know is RFBENCH_ERROR_INTERNAL.
@@ -43,7 +54,7 @@ constexpr std::size_t max_iq_samples = std::numeric_limits<std::uint32_t>::max()
 [[nodiscard]] Error make_error(RfbenchStatus status, RfbenchError const &error) {
   return {.status = status > RFBENCH_ERROR_WRONG_MODE ? RFBENCH_ERROR_INTERNAL : status,
           .field = error.field,
-          .message = std::string{error.message, strnlen(error.message, sizeof(error.message))}};
+          .message = error.message == nullptr ? std::string{} : std::string{error.message}};
 }
 
 /**
@@ -96,6 +107,64 @@ template <class Call> [[nodiscard]] std::expected<void, Error> checked(Call &&ca
 }
 
 /**
+ * Maps an enumeration value of a result that this core does not know to the UNKNOWN member and logs it once per instrument and
+ * field.
+ *
+ * @param value the value the driver returned
+ * @param highest_known the highest value of this enumeration this core knows
+ * @param unknown the UNKNOWN member to map to
+ * @param enums the instrument's log of values already reported
+ * @param address the instrument's address, for the message
+ * @param field the result field the value came from, for the message
+ *
+ * @return value as an enumeration, or unknown
+ */
+template <class E>
+[[nodiscard]] E sanitize(std::uint32_t value, std::uint32_t highest_known, E unknown, EnumLog &enums, std::string_view address,
+                         std::string_view field) {
+  if(value <= highest_known) {
+    return static_cast<E>(value);
+  }
+  bool first = false;
+  {
+    std::scoped_lock const lock{enums.mutex};
+    first = enums.seen.insert(std::string{field}).second;
+  }
+  if(first) {
+    log(RFBENCH_LOG_WARNING, std::string{address} + ": " + std::string{field} + ": the driver returned the unknown value " + std::to_string(value) +
+                                 ", mapped to UNKNOWN");
+  }
+  return unknown;
+}
+
+/**
+ * Sanitizes the enumeration members of applied spectrum settings.
+ *
+ * @param applied the settings a driver filled
+ * @param enums the instrument's enum log
+ * @param address the instrument's address
+ */
+void sanitize_spectrum_settings(RfbenchSpectrumSettings &applied, EnumLog &enums, std::string_view address) {
+  applied.detector = sanitize(applied.detector, highest_detector, RFBENCH_DETECTOR_UNKNOWN, enums, address, "spectrum.applied.detector");
+  applied.trace_mode = sanitize(applied.trace_mode, highest_trace_mode, RFBENCH_TRACE_UNKNOWN, enums, address, "spectrum.applied.trace_mode");
+  applied.trigger = sanitize(applied.trigger, highest_trigger, RFBENCH_TRIGGER_UNKNOWN, enums, address, "spectrum.applied.trigger");
+  applied.frequency_reference = sanitize(applied.frequency_reference, highest_frequency_reference, RFBENCH_REFERENCE_UNKNOWN, enums, address,
+                                         "spectrum.applied.frequency_reference");
+}
+
+/**
+ * Sanitizes the time source of a timestamp in place.
+ *
+ * @param time the timestamp a driver filled
+ * @param enums the instrument's enum log
+ * @param address the instrument's address
+ * @param field the result field the timestamp came from
+ */
+void sanitize_timestamp_source(RfbenchTimestamp &time, EnumLog &enums, std::string_view address, std::string_view field) {
+  time.source = sanitize(time.source, highest_time_source, RFBENCH_TIME_UNKNOWN, enums, address, field);
+}
+
+/**
  * The log function of every host: it prefixes the message with the string that the context points to.
  *
  * @param context the prefix, a std::string
@@ -118,7 +187,7 @@ void host_log(void *context, RfbenchLogLevel level, char const *message) noexcep
  * @return the host
  */
 [[nodiscard]] RfbenchHost make_host(std::string &prefix, decltype(RfbenchHost::event) event) noexcept {
-  return {.struct_size = sizeof(RfbenchHost), .reserved0 = 0, .context = &prefix, .log = host_log, .event = event};
+  return {.struct_size = sizeof(RfbenchHost), .revision = RFBENCH_PLUGIN_ABI_REVISION, .context = &prefix, .log = host_log, .event = event};
 }
 
 // The context of an instrument's host.
@@ -156,6 +225,14 @@ void instrument_event(void *context, RfbenchEventKind kind, char const *message)
   } catch(...) {
   }
 }
+
+// One capability instance as the host of an instrument keeps it; the table is the driver's and valid until close. The names and the
+// active flags are read from the driver afresh by Instrument::capabilities, so only the addressing and the table are cached.
+struct CapabilityEntry {
+  std::string id;
+  std::uint32_t index;
+  void const *table;
+};
 
 } // namespace
 
@@ -215,14 +292,8 @@ RfbenchSignalSourceSettings make_source_settings() noexcept {
   return settings;
 }
 
-RfbenchValue make_value(RfbenchValueType type) noexcept {
-  RfbenchValue value{};
-  value.struct_size = sizeof(RfbenchValue);
-  value.type = type;
-  return value;
-}
-
-Spectrum::Spectrum(void *self, RfbenchSpectrumV1 const *table) noexcept : self{self}, table{table} {}
+Spectrum::Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
 
 std::expected<SpectrumLimits, Error> Spectrum::limits() const {
   RfbenchSpectrumLimits raw{};
@@ -235,6 +306,7 @@ std::expected<SpectrumLimits, Error> Spectrum::limits() const {
     return std::unexpected{result.error()};
   }
   SpectrumLimits limits{.limits = raw, .rbw_values = {}, .points_values = {}};
+  limits.limits.unit = sanitize(raw.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "spectrum.limits.unit");
   if(raw.rbw_values != nullptr) {
     limits.rbw_values.assign(raw.rbw_values, raw.rbw_values + raw.rbw_value_count);
   }
@@ -252,6 +324,7 @@ std::expected<RfbenchSpectrumSettings, Error> Spectrum::configure(RfbenchSpectru
   if(!result.has_value()) {
     return std::unexpected{result.error()};
   }
+  sanitize_spectrum_settings(applied, *enums, address);
   return applied;
 }
 
@@ -265,11 +338,10 @@ std::expected<Trace, Error> Spectrum::acquire(std::chrono::nanoseconds timeout) 
                 .start_hz = nan,
                 .stop_hz = nan,
                 .level_accuracy_db = nan,
-                .start_ns = 0,
-                .end_ns = 0,
+                .start = {},
+                .end = {},
                 .unit = RFBENCH_UNIT_DBM,
                 .calibration = RFBENCH_CALIBRATION_INSTRUMENT,
-                .time_source = RFBENCH_TIME_HOST,
                 .settings_generation = 0,
                 .applied = make_spectrum_settings(),
                 .negative_levels = std::vector<float>(capacity, static_cast<float>(nan))};
@@ -291,6 +363,9 @@ std::expected<Trace, Error> Spectrum::acquire(std::chrono::nanoseconds timeout) 
     if(raw.points > capacity) {
       return std::unexpected{internal_error("the driver wrote more points than the buffer holds")};
     }
+    sanitize_spectrum_settings(trace.applied, *enums, address);
+    sanitize_timestamp_source(raw.start, *enums, address, "spectrum.trace.start.source");
+    sanitize_timestamp_source(raw.end, *enums, address, "spectrum.trace.end.source");
     last_points = raw.points;
     trace.levels.resize(raw.points);
     bool const negative = trace.applied.detector == RFBENCH_DETECTOR_AUTO_PEAK && raw.points > 0 && !std::isnan(trace.negative_levels.front());
@@ -299,17 +374,17 @@ std::expected<Trace, Error> Spectrum::acquire(std::chrono::nanoseconds timeout) 
     trace.start_hz = raw.start_hz;
     trace.stop_hz = raw.stop_hz;
     trace.level_accuracy_db = raw.level_accuracy_db;
-    trace.start_ns = raw.start_ns;
-    trace.end_ns = raw.end_ns;
-    trace.unit = raw.unit;
-    trace.calibration = raw.calibration;
-    trace.time_source = raw.time_source;
+    trace.start = raw.start;
+    trace.end = raw.end;
+    trace.unit = sanitize(raw.unit, highest_level_unit, RFBENCH_UNIT_UNKNOWN, *enums, address, "spectrum.trace.unit");
+    trace.calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "spectrum.trace.calibration");
     trace.settings_generation = raw.settings_generation;
     return trace;
   }
 }
 
-Iq::Iq(void *self, RfbenchIqV1 const *table) noexcept : self{self}, table{table} {}
+Iq::Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
 
 std::expected<RfbenchIqLimits, Error> Iq::limits() const {
   RfbenchIqLimits limits{};
@@ -329,6 +404,9 @@ std::expected<RfbenchIqSettings, Error> Iq::configure(RfbenchIqSettings const &r
   if(!result.has_value()) {
     return std::unexpected{result.error()};
   }
+  applied.format = sanitize(applied.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "iq.applied.format");
+  applied.frequency_reference = sanitize(applied.frequency_reference, highest_frequency_reference, RFBENCH_REFERENCE_UNKNOWN, *enums, address,
+                                         "iq.applied.frequency_reference");
   return applied;
 }
 
@@ -341,7 +419,7 @@ std::expected<void, Error> Iq::start() const {
 std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::span<std::complex<float>> samples) const {
   RfbenchIqBlock raw{};
   raw.struct_size = sizeof(raw);
-  raw.capacity = static_cast<std::uint32_t>(std::min(samples.size(), max_iq_samples));
+  raw.capacity = static_cast<std::uint32_t>(std::min<std::size_t>(samples.size(), max_iq_samples));
   raw.samples = samples.data();
   raw.full_scale = raw.level_accuracy_db = nan;
   auto const result = checked([&](RfbenchError *error) { return table->read(self, timeout.count(), &raw, error); });
@@ -351,20 +429,21 @@ std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::sp
   if(raw.count > raw.capacity) {
     return std::unexpected{internal_error("the driver wrote more samples than the buffer holds")};
   }
+  sanitize_timestamp_source(raw.time, *enums, address, "iq.block.time.source");
   return IqBlock{.count = raw.count,
                  .flags = raw.flags,
                  .first_sample = raw.first_sample,
                  .settings_generation = raw.settings_generation,
                  .full_scale = raw.full_scale,
                  .level_accuracy_db = raw.level_accuracy_db,
-                 .time_ns = raw.time_ns,
-                 .calibration = raw.calibration,
-                 .time_source = raw.time_source};
+                 .time = raw.time,
+                 .calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration")};
 }
 
 void Iq::stop() const noexcept { table->stop(self); }
 
-SignalSource::SignalSource(void *self, RfbenchSignalSourceV1 const *table) noexcept : self{self}, table{table} {}
+SignalSource::SignalSource(void *self, RfbenchSignalSourceV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
 
 std::expected<RfbenchSignalSourceLimits, Error> SignalSource::limits() const {
   RfbenchSignalSourceLimits limits{};
@@ -388,7 +467,71 @@ std::expected<RfbenchSignalSourceSettings, Error> SignalSource::configure(Rfbenc
 
 std::expected<RfbenchSignalSourceSettings, Error> SignalSource::settings() const { return configure(make_source_settings()); }
 
-DeviceSettings::DeviceSettings(void *self, RfbenchDeviceSettingsV1 const *table) noexcept : self{self}, table{table} {}
+DeviceSettings::DeviceSettings(void *self, RfbenchDeviceSettingsV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
+
+namespace {
+
+/**
+ * Makes an empty C value of a type, ready for a driver to fill.
+ *
+ * @param type the value's type
+ *
+ * @return the value
+ */
+[[nodiscard]] RfbenchValue make_value(RfbenchValueType type) noexcept {
+  RfbenchValue value{};
+  value.struct_size = sizeof(RfbenchValue);
+  value.type = type;
+  return value;
+}
+
+/**
+ * The C value of a request; its text points into value, which the caller keeps alive across the call. Only the member the type
+ * carries is filled, so the request the driver sees is canonical.
+ *
+ * @param value the owning request value
+ *
+ * @return the value for the driver
+ */
+[[nodiscard]] RfbenchValue request_value(Value const &value) {
+  RfbenchValue raw = make_value(value.type);
+  switch(value.type) {
+  case RFBENCH_VALUE_BOOL:
+    raw.boolean = value.boolean;
+    break;
+  case RFBENCH_VALUE_INTEGER:
+    raw.integer = value.integer;
+    break;
+  case RFBENCH_VALUE_NUMBER:
+    raw.number = value.number;
+    break;
+  case RFBENCH_VALUE_CHOICE:
+  case RFBENCH_VALUE_TEXT:
+    raw.text = value.text.c_str();
+    break;
+  case RFBENCH_VALUE_UNKNOWN:
+    break; // the driver refuses the type it does not know
+  }
+  return raw;
+}
+
+/**
+ * Copies a C value a driver filled into an owning one; call it right after the ABI call, while the driver's text is still valid.
+ *
+ * @param raw the value the driver filled
+ *
+ * @return the owning copy
+ */
+[[nodiscard]] Value owned(RfbenchValue const &raw) {
+  return {.type = raw.type,
+          .integer = raw.integer,
+          .number = raw.number,
+          .boolean = raw.boolean,
+          .text = raw.text == nullptr ? std::string{} : std::string{raw.text}};
+}
+
+} // namespace
 
 std::expected<std::vector<SettingDescriptor>, Error> DeviceSettings::describe() const {
   std::uint32_t const count = table->describe(self, 0, nullptr);
@@ -403,7 +546,7 @@ std::expected<std::vector<SettingDescriptor>, Error> DeviceSettings::describe() 
     if(table->describe(self, index, &raw) != count || raw.name == nullptr) {
       return std::unexpected{internal_error("the driver described its settings inconsistently")};
     }
-    descriptors.push_back({.type = raw.type,
+    descriptors.push_back({.type = sanitize(raw.type, highest_value_type, RFBENCH_VALUE_UNKNOWN, *enums, address, "device_settings.descriptor.type"),
                            .flags = raw.flags,
                            .name = copy(raw.name),
                            .label = copy(raw.label),
@@ -415,27 +558,32 @@ std::expected<std::vector<SettingDescriptor>, Error> DeviceSettings::describe() 
   return descriptors;
 }
 
-std::expected<RfbenchValue, Error> DeviceSettings::get(std::string const &name) const {
+std::expected<Value, Error> DeviceSettings::get(std::string const &name) const {
   RfbenchValue value = make_value(RFBENCH_VALUE_BOOL);
   auto const result = checked([&](RfbenchError *error) { return table->get(self, name.c_str(), &value, error); });
   if(!result.has_value()) {
     return std::unexpected{result.error()};
   }
-  return value;
+  value.type = sanitize(value.type, highest_value_type, RFBENCH_VALUE_UNKNOWN, *enums, address, "device_settings.value.type");
+  return owned(value);
 }
 
-std::expected<RfbenchValue, Error> DeviceSettings::set(std::string const &name, RfbenchValue const &requested) const {
-  RfbenchValue applied = make_value(requested.type);
-  auto const result = checked([&](RfbenchError *error) { return table->set(self, name.c_str(), &requested, &applied, error); });
+std::expected<Value, Error> DeviceSettings::set(std::string const &name, Value const &requested) const {
+  RfbenchValue const request = request_value(requested); // its text lives in requested, which outlives the call
+  RfbenchValue applied = make_value(request.type);
+  auto const result = checked([&](RfbenchError *error) { return table->set(self, name.c_str(), &request, &applied, error); });
   if(!result.has_value()) {
     return std::unexpected{result.error()};
   }
-  return applied;
+  applied.type = sanitize(applied.type, highest_value_type, RFBENCH_VALUE_UNKNOWN, *enums, address, "device_settings.value.type");
+  return owned(applied);
 }
 
 // The instrument's host and handle; it lives on the heap so that the host's context stays valid when the Instrument moves.
 struct Instrument::Impl {
   InstrumentHost context;
+  std::shared_ptr<EnumLog> enums = std::make_shared<EnumLog>(); // the unknown enumeration values logged for this instrument
+  std::vector<CapabilityEntry> capabilities;                    // the instances the driver enumerated, in its order
   RfbenchHost host{};
   RfbenchInstrument handle{.self = nullptr, .ops = nullptr};
   std::unique_ptr<IqSpectrum> derived; // the spectrum from IQ of an instrument without a spectrum of its own
@@ -444,6 +592,18 @@ struct Instrument::Impl {
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
   ~Impl();
+
+  /**
+   * The table of the instance of a class with this number, or nullptr when the instrument has no such instance or its table is too
+   * small for this core.
+   *
+   * @param id the capability class ID
+   * @param index the instance's number within the class
+   * @param known_size the fields of the table this core calls
+   *
+   * @return the table, or nullptr
+   */
+  [[nodiscard]] void const *table(std::string_view id, std::uint32_t index, std::size_t known_size) const;
 };
 
 Instrument::Impl::~Impl() {
@@ -451,6 +611,24 @@ Instrument::Impl::~Impl() {
   if(handle.ops != nullptr) {
     handle.ops->close(handle.self);
   }
+}
+
+void const *Instrument::Impl::table(std::string_view id, std::uint32_t index, std::size_t known_size) const {
+  for(CapabilityEntry const &entry : capabilities) {
+    if(entry.id != id || entry.index != index) {
+      continue;
+    }
+    if(entry.table == nullptr) {
+      log(RFBENCH_LOG_WARNING, context.prefix + ": the driver gave the " + std::string{id} + " instance no table");
+      return nullptr;
+    }
+    if(*static_cast<std::uint32_t const *>(entry.table) < known_size) {
+      log(RFBENCH_LOG_WARNING, context.prefix + ": the " + std::string{id} + " table is too small");
+      return nullptr;
+    }
+    return entry.table;
+  }
+  return nullptr;
 }
 
 Instrument::Instrument(std::unique_ptr<Impl> impl) noexcept : impl{std::move(impl)} {}
@@ -473,7 +651,11 @@ std::expected<Instrument, Error> Instrument::open(std::string_view address) {
   }
   auto impl = std::make_unique<Impl>();
   impl->context.prefix = address;
-  impl->host = {.struct_size = sizeof(RfbenchHost), .reserved0 = 0, .context = &impl->context, .log = instrument_log, .event = instrument_event};
+  impl->host = {.struct_size = sizeof(RfbenchHost),
+                .revision = RFBENCH_PLUGIN_ABI_REVISION,
+                .context = &impl->context,
+                .log = instrument_log,
+                .event = instrument_event};
   std::string const text{address};
   RfbenchInstrument handle{.self = nullptr, .ops = nullptr};
   auto const opened = checked([&](RfbenchError *error) { return driver->driver->open(&impl->host, text.c_str(), &handle, error); });
@@ -483,9 +665,36 @@ std::expected<Instrument, Error> Instrument::open(std::string_view address) {
   if(handle.self == nullptr || handle.ops == nullptr || handle.ops->struct_size < known_ops_size) {
     return std::unexpected{internal_error("the driver returned no usable instrument")}; // there is nothing to close without a table
   }
+  RfbenchInstrumentOps const &ops = *handle.ops;
+  if(ops.identity == nullptr || ops.capability_count == nullptr || ops.capability_info == nullptr || ops.capability_ops == nullptr ||
+     ops.abort == nullptr || ops.close == nullptr) {
+    if(ops.close != nullptr) {
+      ops.close(handle.self); // the device is claimed: hand it back before refusing
+    }
+    return std::unexpected{internal_error("the driver left one of the instrument's functions out")}; // plugin.h: only outputs_off may be null
+  }
   impl->handle = handle; // from here the Impl closes it
   if(constexpr std::uint32_t known_flags = RFBENCH_INSTRUMENT_CONCURRENT_READ; (handle.ops->flags & ~known_flags) != 0) {
     return std::unexpected{internal_error("the instrument has flags this core does not know")};
+  }
+  for(std::uint32_t i = 0, count = handle.ops->capability_count(handle.self); i < count; ++i) {
+    RfbenchCapabilityInfo info{};
+    info.struct_size = sizeof(info);
+    RfbenchError error{};
+    if(handle.ops->capability_info(handle.self, i, &info, &error) != RFBENCH_OK || info.id == nullptr || info.name == nullptr ||
+       *info.name == '\0') { // plugin.h: the name is never empty
+      return std::unexpected{internal_error("the driver enumerated its capabilities inconsistently")};
+    }
+    if(constexpr std::uint32_t known_flags = RFBENCH_CAPABILITY_ACTIVE; (info.flags & ~known_flags) != 0) {
+      return std::unexpected{internal_error("the capability instance " + copy(info.id) + " has flags this core does not know")};
+    }
+    bool const twice = std::ranges::any_of(
+        impl->capabilities, [&](CapabilityEntry const &entry) { return entry.index == info.index && entry.id == std::string_view{info.id}; });
+    if(twice) {
+      return std::unexpected{
+          internal_error("the driver enumerated the capability instance " + copy(info.id) + "#" + std::to_string(info.index) + " twice")};
+    }
+    impl->capabilities.push_back({.id = copy(info.id), .index = info.index, .table = handle.ops->capability_ops(handle.self, i)});
   }
   Instrument instrument{std::move(impl)};
   if(!instrument.spectrum().has_value()) {
@@ -510,35 +719,73 @@ std::expected<Identity, Error> Instrument::identity() const {
                     .options = copy(raw.options),
                     .capabilities = copy_list(raw.capabilities),
                     .active_capabilities = copy_list(raw.active_capabilities)};
-  if(impl->derived != nullptr) {
+  if(impl->derived != nullptr && !has_own_spectrum()) {
     identity.capabilities.emplace_back(RFBENCH_SPECTRUM_V1);
     identity.active_capabilities.emplace_back(RFBENCH_SPECTRUM_V1);
   }
   return identity;
 }
 
-std::optional<DeviceSettings> Instrument::device_settings() const {
-  auto const *const table = static_cast<RfbenchDeviceSettingsV1 const *>(impl->handle.ops->capability(impl->handle.self, RFBENCH_DEVICE_SETTINGS_V1));
-  if(table == nullptr) {
-    return std::nullopt;
+std::expected<std::vector<CapabilityInstance>, Error> Instrument::capabilities() const {
+  // read from the driver every time: the active flags of an instance follow the instrument's mode
+  std::vector<CapabilityInstance> instances;
+  for(std::uint32_t i = 0, count = impl->handle.ops->capability_count(impl->handle.self); i < count; ++i) {
+    RfbenchCapabilityInfo info{};
+    info.struct_size = sizeof(info);
+    auto const result = checked([&](RfbenchError *error) { return impl->handle.ops->capability_info(impl->handle.self, i, &info, error); });
+    if(!result.has_value()) {
+      return std::unexpected{result.error()};
+    }
+    if(info.id == nullptr || info.name == nullptr || *info.name == '\0') {
+      return std::unexpected{internal_error("the driver enumerated its capabilities inconsistently")};
+    }
+    if(constexpr std::uint32_t known_flags = RFBENCH_CAPABILITY_ACTIVE; (info.flags & ~known_flags) != 0) {
+      return std::unexpected{internal_error("the capability instance " + copy(info.id) + " has flags this core does not know")};
+    }
+    instances.push_back({.id = copy(info.id), .index = info.index, .name = copy(info.name), .flags = info.flags});
   }
-  if(table->struct_size < known_settings_size) {
-    log(RFBENCH_LOG_WARNING, impl->context.prefix + ": the device_settings.v1 table is too small");
-    return std::nullopt;
+  if(impl->derived != nullptr && !has_own_spectrum()) {
+    instances.push_back({.id = RFBENCH_SPECTRUM_V1, .index = 0, .name = "spectrum from IQ", .flags = RFBENCH_CAPABILITY_ACTIVE});
   }
-  return DeviceSettings{impl->handle.self, table};
+  return instances;
 }
 
-std::optional<SignalSource> Instrument::signal_source() const {
-  auto const *const table = static_cast<RfbenchSignalSourceV1 const *>(impl->handle.ops->capability(impl->handle.self, RFBENCH_SIGNAL_SOURCE_V1));
-  if(table == nullptr) {
-    return std::nullopt;
+bool Instrument::has_own_spectrum() const {
+  return std::ranges::any_of(impl->capabilities, [&](CapabilityEntry const &entry) { return entry.id == RFBENCH_SPECTRUM_V1; });
+}
+
+std::optional<Spectrum> Instrument::spectrum(std::uint32_t index) const {
+  if(void const *const table = impl->table(RFBENCH_SPECTRUM_V1, index, known_spectrum_size); table != nullptr) {
+    return Spectrum{impl->handle.self, static_cast<RfbenchSpectrumV1 const *>(table), impl->enums, impl->context.prefix};
   }
-  if(table->struct_size < known_source_size) {
-    log(RFBENCH_LOG_WARNING, impl->context.prefix + ": the signal_source.v1 table is too small");
-    return std::nullopt;
+  if(index == 0 && impl->derived != nullptr) {
+    return Spectrum{impl->derived.get(), &driver::spectrum_v1<IqSpectrum>, impl->enums, impl->context.prefix};
   }
-  return SignalSource{impl->handle.self, table};
+  return std::nullopt;
+}
+
+std::optional<Iq> Instrument::iq(std::uint32_t index) const {
+  if(void const *const table = impl->table(RFBENCH_IQ_V1, index, known_iq_size); table == nullptr) {
+    return std::nullopt;
+  } else {
+    return Iq{impl->handle.self, static_cast<RfbenchIqV1 const *>(table), impl->enums, impl->context.prefix};
+  }
+}
+
+std::optional<DeviceSettings> Instrument::device_settings(std::uint32_t index) const {
+  if(void const *const table = impl->table(RFBENCH_DEVICE_SETTINGS_V1, index, known_settings_size); table == nullptr) {
+    return std::nullopt;
+  } else {
+    return DeviceSettings{impl->handle.self, static_cast<RfbenchDeviceSettingsV1 const *>(table), impl->enums, impl->context.prefix};
+  }
+}
+
+std::optional<SignalSource> Instrument::signal_source(std::uint32_t index) const {
+  if(void const *const table = impl->table(RFBENCH_SIGNAL_SOURCE_V1, index, known_source_size); table == nullptr) {
+    return std::nullopt;
+  } else {
+    return SignalSource{impl->handle.self, static_cast<RfbenchSignalSourceV1 const *>(table), impl->enums, impl->context.prefix};
+  }
 }
 
 std::expected<void, Error> Instrument::outputs_off() const {
@@ -559,32 +806,5 @@ bool Instrument::take_mode_change() const noexcept { return impl->context.mode_c
 std::string const &Instrument::address() const noexcept { return impl->context.prefix; }
 
 void Instrument::abort() const noexcept { impl->handle.ops->abort(impl->handle.self); }
-
-std::optional<Spectrum> Instrument::spectrum() const {
-  if(impl->derived != nullptr) {
-    return Spectrum{impl->derived.get(), &driver::spectrum_v1<IqSpectrum>};
-  }
-  auto const *const table = static_cast<RfbenchSpectrumV1 const *>(impl->handle.ops->capability(impl->handle.self, RFBENCH_SPECTRUM_V1));
-  if(table == nullptr) {
-    return std::nullopt;
-  }
-  if(table->struct_size < known_spectrum_size) {
-    log(RFBENCH_LOG_WARNING, impl->context.prefix + ": the spectrum.v1 table is too small");
-    return std::nullopt;
-  }
-  return Spectrum{impl->handle.self, table};
-}
-
-std::optional<Iq> Instrument::iq() const {
-  auto const *const table = static_cast<RfbenchIqV1 const *>(impl->handle.ops->capability(impl->handle.self, RFBENCH_IQ_V1));
-  if(table == nullptr) {
-    return std::nullopt;
-  }
-  if(table->struct_size < known_iq_size) {
-    log(RFBENCH_LOG_WARNING, impl->context.prefix + ": the iq.v1 table is too small");
-    return std::nullopt;
-  }
-  return Iq{impl->handle.self, table};
-}
 
 } // namespace rfbench

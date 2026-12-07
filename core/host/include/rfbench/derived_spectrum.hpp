@@ -86,6 +86,8 @@ private:
     std::uint32_t flags;
     std::int64_t start_ns;
     std::int64_t end_ns;
+    std::uint32_t start_source; // the time source of the block that gave the start
+    std::uint32_t end_source;   // the time source of the block that gave the end
   };
 
   /**
@@ -168,6 +170,8 @@ private:
   std::uint32_t flags = 0;
   std::int64_t start_ns = 0;
   std::int64_t end_ns = 0;
+  std::uint32_t start_source = RFBENCH_TIME_HOST; // the source the blocks of this trace reported
+  std::uint32_t end_source = RFBENCH_TIME_HOST;
   double full_scale = 1.0;
   std::optional<PointDetector> detected; // the trace in progress
   std::optional<Finished> ready;

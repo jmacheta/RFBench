@@ -497,12 +497,12 @@ void InstrumentControl::describe_settings(ClientId client, Done<std::vector<Sett
         [this] { return call_driver([this] { return device_settings->describe(); }); });
 }
 
-void InstrumentControl::get_setting(ClientId client, std::string name, Done<RfbenchValue> done) {
+void InstrumentControl::get_setting(ClientId client, std::string name, Done<Value> done) {
   queue(client, &InstrumentControl::device_settings, false, std::move(done),
         [this, name = std::move(name)] { return call_driver([&] { return device_settings->get(name); }); });
 }
 
-void InstrumentControl::set_setting(ClientId client, std::string name, RfbenchValue value, Done<RfbenchValue> done) {
+void InstrumentControl::set_setting(ClientId client, std::string name, Value value, Done<Value> done) {
   queue(client, &InstrumentControl::device_settings, true, std::move(done), [this, name = std::move(name), value] {
     auto applied = call_driver([&] { return device_settings->set(name, value); });
     if(spectrum.has_value()) {

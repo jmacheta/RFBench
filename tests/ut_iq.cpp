@@ -257,11 +257,12 @@ TEST(Iq, TheDriverTableKeepsToAnOlderBlockSize) {
   auto const all = rfbench::drivers();
   auto const sim = std::ranges::find(all, std::string{"sim"}, &rfbench::DriverInfo::name);
   ASSERT_NE(sim, all.end());
-  RfbenchHost const host{.struct_size = sizeof(RfbenchHost), .reserved0 = 0, .context = nullptr, .log = nullptr, .event = nullptr};
+  RfbenchHost const host{
+      .struct_size = sizeof(RfbenchHost), .revision = RFBENCH_PLUGIN_ABI_REVISION, .context = nullptr, .log = nullptr, .event = nullptr};
   RfbenchInstrument handle{};
   RfbenchError error{};
   ASSERT_EQ(sim->driver->open(&host, "sim:iq", &handle, &error), RFBENCH_OK);
-  auto const *const table = static_cast<RfbenchIqV1 const *>(handle.ops->capability(handle.self, RFBENCH_IQ_V1));
+  auto const *const table = static_cast<RfbenchIqV1 const *>(handle.ops->capability_ops(handle.self, 0)); // the sim's rx0 is the IQ instance
   ASSERT_NE(table, nullptr);
   ASSERT_EQ(table->start(handle.self, &error), RFBENCH_OK);
   std::vector<std::complex<float>> samples(64);

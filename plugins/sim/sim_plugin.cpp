@@ -237,25 +237,29 @@ private:
   }};
 
   /**
-   * Makes the values at power-on.
+   * Makes the values at power-on; text values point into texts, which this call fills too.
+   *
+   * @param texts the text storage, filled once here
    *
    * @return one value per entry
    */
-  [[nodiscard]] static std::array<RfbenchValue, entries.size()> initial_values();
+  [[nodiscard]] static std::array<RfbenchValue, entries.size()> initial_values(std::array<std::string, entries.size()> &texts);
 
-  std::array<RfbenchValue, entries.size()> values = initial_values();
+  std::array<std::string, entries.size()> texts; // the choice and text values, pointed at by values
+  std::array<RfbenchValue, entries.size()> values = initial_values(texts);
   bool was_changed = false;
 };
 
-std::array<RfbenchValue, SimSettings::entries.size()> SimSettings::initial_values() {
+std::array<RfbenchValue, SimSettings::entries.size()> SimSettings::initial_values(std::array<std::string, entries.size()> &texts) {
   std::array<RfbenchValue, entries.size()> initial{};
+  texts[3] = "hann";
   for(std::size_t index = 0; index < initial.size(); ++index) {
     initial[index] = rfbench::driver::bool_value(false);
     initial[index].type = entries[index].type;
+    initial[index].text = texts[index].empty() ? nullptr : texts[index].c_str();
   }
   initial[tone_index].boolean = true;
   initial[2].integer = 1;
-  std::strcpy(initial[3].text, "hann");
   initial[5].number = 25.0;
   return initial;
 }
@@ -302,6 +306,7 @@ Result SimSettings::set(std::string_view name, RfbenchValue const &requested, Rf
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " has another type");
   }
   RfbenchValue next = values[index];
+  bool text_changed = false; // next.text would alias the old one, so the comparison must see the old text first
   switch(found->type) {
   case RFBENCH_VALUE_BOOL:
     next.boolean = requested.boolean;
@@ -319,16 +324,24 @@ Result SimSettings::set(std::string_view name, RfbenchValue const &requested, Rf
     }
     break;
   case RFBENCH_VALUE_CHOICE:
-    if(std::ranges::none_of(found->choices, [&](char const *choice) { return choice != nullptr && std::string_view{choice} == requested.text; })) {
+    if(std::ranges::none_of(found->choices, [&](char const *choice) {
+         return choice != nullptr && requested.text != nullptr && std::string_view{choice} == requested.text;
+       })) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " takes one of its choices");
     }
     [[fallthrough]];
-  case RFBENCH_VALUE_TEXT:
-    std::memcpy(next.text, requested.text, sizeof(next.text));
-    next.text[sizeof(next.text) - 1] = '\0';
+  case RFBENCH_VALUE_TEXT: {
+    std::string_view const stored{values[index].text == nullptr ? "" : values[index].text};
+    std::string_view const incoming{requested.text == nullptr ? "" : requested.text};
+    text_changed = stored != incoming;
+    texts[index].assign(incoming);
+    next.text = texts[index].c_str();
     break;
   }
-  was_changed = std::memcmp(&next, &values[index], sizeof(next)) != 0;
+  case RFBENCH_VALUE_UNKNOWN:
+    break;
+  }
+  was_changed = text_changed || !rfbench::driver::value_equals(next, values[index]);
   values[index] = next;
   applied = next;
   return {};
@@ -353,13 +366,30 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * Looks a capability up.
+   * The capability instances of this instrument.
    *
-   * @param id the capability ID
-   *
-   * @return its table, or nullptr when the instrument does not offer it
+   * @return 3
    */
-  [[nodiscard]] static void const *capability(std::string_view id) noexcept;
+  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 3; }
+
+  /**
+   * Fills the info of one instance.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
+
+  /**
+   * Returns the table of one instance.
+   *
+   * @param index the instance's number
+   *
+   * @return the table, or nullptr for an index the instrument does not have
+   */
+  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
 
   /** Does nothing: every call returns at once. */
   static void abort() noexcept {}
@@ -489,14 +519,34 @@ Result SimInstrument::identity(RfbenchIdentity &identity) const {
   return {};
 }
 
-void const *SimInstrument::capability(std::string_view id) noexcept {
-  if(id == RFBENCH_DEVICE_SETTINGS_V1) {
+Result SimInstrument::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+  struct Instance {
+    char const *id;
+    char const *name;
+  };
+  constexpr std::array<Instance, 3> instances{Instance{RFBENCH_SPECTRUM_V1, "analyzer"}, Instance{RFBENCH_DEVICE_SETTINGS_V1, "settings"},
+                                              Instance{RFBENCH_SIGNAL_SOURCE_V1, "output"}};
+  if(index >= instances.size()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the simulated analyzer has " + std::to_string(instances.size()) + " capability instances");
+  }
+  info.index = 0;
+  info.id = instances[index].id;
+  info.name = instances[index].name;
+  info.flags = RFBENCH_CAPABILITY_ACTIVE; // the simulated analyzer has no modes
+  return {};
+}
+
+void const *SimInstrument::capability_ops(std::uint32_t index) noexcept {
+  switch(index) {
+  case 0:
+    return &rfbench::driver::spectrum_v1<SimInstrument>;
+  case 1:
     return &rfbench::driver::device_settings_v1<SimInstrument>;
-  }
-  if(id == RFBENCH_SIGNAL_SOURCE_V1) {
+  case 2:
     return &rfbench::driver::signal_source_v1<SimInstrument>;
+  default:
+    return nullptr;
   }
-  return id == RFBENCH_SPECTRUM_V1 ? &rfbench::driver::spectrum_v1<SimInstrument> : nullptr;
 }
 
 Result SimInstrument::set(std::string_view name, RfbenchValue const &requested, RfbenchValue &applied) {
@@ -674,7 +724,7 @@ Result SimInstrument::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbe
   if(trace.capacity < settings.points) {
     return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the trace has " + std::to_string(settings.points) + " points");
   }
-  trace.start_ns = now_ns();
+  trace.start = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
   std::mt19937_64 random{++sweeps};
   trace.start_hz = settings.center_hz - settings.span_hz / 2;
   trace.stop_hz = settings.center_hz + settings.span_hz / 2;
@@ -682,12 +732,11 @@ Result SimInstrument::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbe
   for(std::uint32_t point = 0; point < settings.points; ++point) {
     trace.levels[point] = static_cast<float>(level_dbm(trace.start_hz + point * step_hz, random));
   }
-  trace.end_ns = now_ns();
+  trace.end = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
   trace.flags = 0;
   trace.level_accuracy_db = 1.0;
   trace.unit = RFBENCH_UNIT_DBM;
   trace.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-  trace.time_source = RFBENCH_TIME_HOST;
   trace.settings_generation = settings.settings_generation;
   return {};
 }
@@ -714,13 +763,30 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * Looks a capability up.
+   * The capability instances of this instrument.
    *
-   * @param id the capability ID
-   *
-   * @return its table, or nullptr when the instrument does not offer it
+   * @return 2
    */
-  [[nodiscard]] static void const *capability(std::string_view id) noexcept;
+  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 2; }
+
+  /**
+   * Fills the info of one instance.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
+
+  /**
+   * Returns the table of one instance.
+   *
+   * @param index the instance's number
+   *
+   * @return the table, or nullptr for an index the instrument does not have
+   */
+  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
 
   /** Ends a blocking read; control calls return at once anyway. */
   void abort() noexcept;
@@ -835,11 +901,31 @@ Result SimIq::identity(RfbenchIdentity &identity) const {
   return {};
 }
 
-void const *SimIq::capability(std::string_view id) noexcept {
-  if(id == RFBENCH_DEVICE_SETTINGS_V1) {
-    return &rfbench::driver::device_settings_v1<SimIq>;
+Result SimIq::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+  struct Instance {
+    char const *id;
+    char const *name;
+  };
+  constexpr std::array<Instance, 2> instances{Instance{RFBENCH_IQ_V1, "rx0"}, Instance{RFBENCH_DEVICE_SETTINGS_V1, "settings"}};
+  if(index >= instances.size()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the simulated IQ source has " + std::to_string(instances.size()) + " capability instances");
   }
-  return id == RFBENCH_IQ_V1 ? &rfbench::driver::iq_v1<SimIq> : nullptr;
+  info.index = 0;
+  info.id = instances[index].id;
+  info.name = instances[index].name;
+  info.flags = RFBENCH_CAPABILITY_ACTIVE; // the simulated IQ source has no modes
+  return {};
+}
+
+void const *SimIq::capability_ops(std::uint32_t index) noexcept {
+  switch(index) {
+  case 0:
+    return &rfbench::driver::iq_v1<SimIq>;
+  case 1:
+    return &rfbench::driver::device_settings_v1<SimIq>;
+  default:
+    return nullptr;
+  }
 }
 
 Result SimIq::get(std::string_view name, RfbenchValue &value) const {
@@ -987,9 +1073,10 @@ Result SimIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
         block.full_scale = 1.0;
         block.level_accuracy_db = 1.0;
         // the first sample was produced unread/rate ago; the backlog only delayed its arrival, not its taking
-        block.time_ns = now_ns() - static_cast<std::int64_t>(static_cast<double>(produced - next_sample) / rate * 1e9);
+        block.time = {.ns = now_ns() - static_cast<std::int64_t>(static_cast<double>(produced - next_sample) / rate * 1e9),
+                      .fs = 0,
+                      .source = RFBENCH_TIME_HOST};
         block.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-        block.time_source = RFBENCH_TIME_HOST;
         next_sample += count;
         return {};
       }
@@ -1058,7 +1145,7 @@ RfbenchStatus open(RfbenchHost const *, char const *name, RfbenchInstrument *ins
 constexpr RfbenchDriver driver{.struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "sim", .discover = discover, .open = open};
 constexpr std::array<RfbenchDriver const *, 1> drivers{&driver};
 constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
-                               .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                               .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                .name = "sim",
                                .version = "0.0.1",
                                .drivers = drivers.data(),
@@ -1068,4 +1155,7 @@ constexpr RfbenchPlugin plugin{.struct_size = sizeof(RfbenchPlugin),
 
 } // namespace
 
-RFBENCH_PLUGIN_DEFINE_ENTRY { return &plugin; }
+RFBENCH_PLUGIN_DEFINE_ENTRY {
+  RFBENCH_PLUGIN_CHECK_HOST(host);
+  return &plugin;
+}

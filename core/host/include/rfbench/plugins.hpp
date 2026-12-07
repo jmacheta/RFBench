@@ -37,11 +37,11 @@ struct DriverInfo {
 bool add_builtin_plugin(RfbenchPluginEntry entry) noexcept;
 
 /**
- * Loads a plugin module: resolves its entry point for the core's ABI version, calls it and checks the description.
+ * Loads a plugin module: resolves its entry point, calls it and checks the description.
  *
  * @param path the module file
  *
- * @return nothing, or why the module is refused (not loadable, another ABI version, not a plugin, a bad description, a name taken)
+ * @return nothing, or why the module is refused (not loadable, another ABI revision, not a plugin, a bad description, a name taken)
  */
 [[nodiscard]] std::expected<void, std::string> load_plugin(std::filesystem::path const &path);
 

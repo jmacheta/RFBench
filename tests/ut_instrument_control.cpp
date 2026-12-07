@@ -61,9 +61,20 @@ public:
     return {};
   }
 
-  static void const *capability(std::string_view id) noexcept {
-    return id == RFBENCH_SPECTRUM_V1 ? &rfbench::driver::spectrum_v1<ProbeInstrument> : nullptr;
+  static std::uint32_t capability_count() noexcept { return 1; }
+
+  static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
+    if(index != 0) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the probe has one capability instance");
+    }
+    info.index = 0;
+    info.id = RFBENCH_SPECTRUM_V1;
+    info.name = "analyzer";
+    info.flags = RFBENCH_CAPABILITY_ACTIVE;
+    return {};
   }
+
+  static void const *capability_ops(std::uint32_t index) noexcept { return index == 0 ? &rfbench::driver::spectrum_v1<ProbeInstrument> : nullptr; }
 
   void abort() noexcept {
     if(++probe.aborts > 1) {
@@ -181,7 +192,7 @@ constexpr RfbenchDriver probe_driver{
     .struct_size = sizeof(RfbenchDriver), .flags = 0, .name = "probe", .discover = probe_discover, .open = probe_open};
 constexpr std::array<RfbenchDriver const *, 1> probe_drivers{&probe_driver};
 constexpr RfbenchPlugin probe_plugin{.struct_size = sizeof(RfbenchPlugin),
-                                     .abi_version = RFBENCH_PLUGIN_ABI_VERSION,
+                                     .revision = RFBENCH_PLUGIN_ABI_REVISION,
                                      .name = "probe",
                                      .version = "1",
                                      .drivers = probe_drivers.data(),
@@ -477,14 +488,14 @@ TEST(InstrumentControl, DeviceSettingsQueueLikeOtherRequests) {
   auto [described_done, described] = promised<std::vector<rfbench::SettingDescriptor>>();
   control->describe_settings(0, std::move(described_done));
   EXPECT_EQ(described.get()->size(), 8U);
-  auto [read_done, read] = promised<RfbenchValue>();
+  auto [read_done, read] = promised<rfbench::Value>();
   control->get_setting(0, "sim.noise_figure_db", std::move(read_done));
   EXPECT_EQ(read.get()->number, 0.0);
-  auto [set_done, set] = promised<RfbenchValue>();
-  control->set_setting(0, "sim.noise_figure_db", rfbench::driver::number_value(10.0), std::move(set_done));
+  auto [set_done, set] = promised<rfbench::Value>();
+  control->set_setting(0, "sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 10.0}, std::move(set_done));
   EXPECT_EQ(set.get()->number, 10.0);
-  auto [refused_done, refused] = promised<RfbenchValue>();
-  control->set_setting(0, "sim.temperature_c", rfbench::driver::number_value(10.0), std::move(refused_done));
+  auto [refused_done, refused] = promised<rfbench::Value>();
+  control->set_setting(0, "sim.temperature_c", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 10.0}, std::move(refused_done));
   EXPECT_EQ(refused.get().error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
 }
 
@@ -501,8 +512,8 @@ TEST(InstrumentControl, ChangingADeviceSettingStartsANewGenerationOfTheSweep) {
     late_old += changed_at != 0 && trace->settings_generation != changed_at ? 1 : 0;
   });
   ASSERT_TRUE(eventually([&] { return last == generation; }));
-  auto [set_done, set] = promised<RfbenchValue>();
-  control->set_setting(0, "sim.noise_figure_db", rfbench::driver::number_value(10.0), [&](auto result) mutable {
+  auto [set_done, set] = promised<rfbench::Value>();
+  control->set_setting(0, "sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 10.0}, [&](auto result) mutable {
     changed_at = generation + 1; // the callback runs on the control thread, between two traces
     set_done(std::move(result));
   });
@@ -551,8 +562,8 @@ TEST(InstrumentControl, DeviceSettingsOfAnInstrumentThatHasNoneAreUnsupported) {
   auto [described_done, described] = promised<std::vector<rfbench::SettingDescriptor>>();
   control->describe_settings(0, std::move(described_done));
   EXPECT_EQ(described.get().error().status, RFBENCH_ERROR_UNSUPPORTED);
-  auto [set_done, set] = promised<RfbenchValue>();
-  control->set_setting(0, "x", rfbench::driver::bool_value(true), std::move(set_done));
+  auto [set_done, set] = promised<rfbench::Value>();
+  control->set_setting(0, "x", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true}, std::move(set_done));
   EXPECT_EQ(set.get().error().status, RFBENCH_ERROR_UNSUPPORTED);
 }
 

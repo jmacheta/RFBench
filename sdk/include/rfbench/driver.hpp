@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <expected>
 #include <string>
@@ -90,30 +92,41 @@ template <class T> using Outcome = std::expected<T, Failure>;
 }
 
 /**
- * Fills an error: each byte that is no part of a valid UTF-8 character becomes '?', the message is cut before the character that does
- * not fit, and it is NUL-terminated.
+ * The error text of this thread, kept until the next fill_error; the engine reads the message before it calls again.
+ *
+ * @return the thread's error message buffer
+ */
+[[nodiscard]] inline std::string &error_text() {
+  thread_local std::string text;
+  return text;
+}
+
+/**
+ * Fills an error: each byte that is no part of a valid UTF-8 character becomes '?'; the message lives until the next fill_error on
+ * this thread.
  *
  * @param error the error to fill
  * @param message the text for a person, e.g. raw bytes of a device
  * @param field the fields bit of the setting that failed, 0 when none
  */
 inline void fill_error(RfbenchError &error, std::string_view message, std::uint64_t field = 0) noexcept {
-  std::size_t size = 0;
-  while(!message.empty()) {
-    std::size_t const length = utf8_length(message);
-    std::size_t const take = std::max<std::size_t>(length, 1);
-    if(size + take >= sizeof(error.message)) {
-      break;
+  std::string &text = error_text();
+  try {
+    text.clear();
+    while(!message.empty()) {
+      std::size_t const length = utf8_length(message);
+      if(length == 0) {
+        text.push_back('?');
+        message.remove_prefix(1);
+      } else {
+        text.append(message, 0, length);
+        message.remove_prefix(length);
+      }
     }
-    if(length == 0) {
-      error.message[size] = '?';
-    } else {
-      std::memcpy(error.message + size, message.data(), length);
-    }
-    size += take;
-    message.remove_prefix(take);
+  } catch(...) { // out of memory: the status and the field still carry the failure
+    text.clear();
   }
-  error.message[size] = '\0';
+  error.message = text.c_str();
   error.field = field;
 }
 
@@ -228,12 +241,14 @@ inline bool AbortGate::aborted() const noexcept {
   return id != 0 && aborted_id == id;
 }
 
-// An instrument class: identity fills the structure (its strings stay valid until the next call), capability returns the table of a
-// capability or nullptr, abort may come from any thread.
+// An instrument class: identity fills the structure (its strings stay valid until close), capability_count, capability_info and
+// capability_ops enumerate the capability instances (their tables and names stay valid until close), abort may come from any thread.
 template <class T>
-concept Instrument = requires(T &instrument, RfbenchIdentity &identity, std::string_view id) {
+concept Instrument = requires(T &instrument, RfbenchIdentity &identity, RfbenchCapabilityInfo &info, std::uint32_t index) {
   { instrument.identity(identity) } -> std::same_as<Result>;
-  { instrument.capability(id) } -> std::same_as<void const *>;
+  { instrument.capability_count() } -> std::same_as<std::uint32_t>;
+  { instrument.capability_info(index, info) } -> std::same_as<Result>;
+  { instrument.capability_ops(index) } -> std::same_as<void const *>;
   { instrument.abort() } -> std::same_as<void>;
 };
 
@@ -256,15 +271,42 @@ inline constexpr RfbenchInstrumentOps instrument_ops{
         return result;
       });
     },
-    .capability = [](void *self, char const *id) noexcept -> void const * {
+    .capability_count = [](void *self) noexcept -> std::uint32_t {
       try {
-        return static_cast<T *>(self)->capability(id);
+        return static_cast<T *>(self)->capability_count();
+      } catch(...) { // a C caller must not see an exception
+        return 0;
+      }
+    },
+    .capability_info = [](void *self, std::uint32_t index, RfbenchCapabilityInfo *info, RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchCapabilityInfo local = import_struct(*info);
+        Result result = static_cast<T *>(self)->capability_info(index, local);
+        export_struct(local, *info);
+        return result;
+      });
+    },
+    .capability_ops = [](void *self, std::uint32_t index) noexcept -> void const * {
+      try {
+        return static_cast<T *>(self)->capability_ops(index);
       } catch(...) {
         return nullptr;
       }
     },
-    .abort = [](void *self) noexcept { static_cast<T *>(self)->abort(); },
-    .close = [](void *self) noexcept { delete static_cast<T *>(self); },
+    .abort =
+        [](void *self) noexcept {
+          try {
+            static_cast<T *>(self)->abort();
+          } catch(...) { // a C caller must not see an exception, and abort has no way to report one
+          }
+        },
+    .close =
+        [](void *self) noexcept {
+          try {
+            delete static_cast<T *>(self);
+          } catch(...) { // a C caller must not see an exception, and close has no way to report one
+          }
+        },
     .outputs_off = []() -> decltype(RfbenchInstrumentOps::outputs_off) {
       if constexpr(HasOutputs<T>) {
         return [](void *self, RfbenchError *error) noexcept -> RfbenchStatus {
@@ -408,6 +450,39 @@ inline constexpr RfbenchSignalSourceV1 signal_source_v1{
     },
 };
 
+// The texts a driver returns in the values of one call, kept until the next call on the instrument; the tables below clear the member
+// named value_text of a settings class before every get and set.
+class ValueText {
+public:
+  /**
+   * Copies a text and points at the copy, which stays valid until the next clear.
+   *
+   * @param text the choice or the text
+   *
+   * @return the pointer, NUL-terminated
+   */
+  [[nodiscard]] char const *store(std::string_view text);
+
+  /** Drops the copies. */
+  void clear() noexcept;
+
+private:
+  std::deque<std::string> texts; // a deque: a stored pointer stays valid while more texts arrive
+};
+
+inline char const *ValueText::store(std::string_view text) {
+  texts.emplace_back(text);
+  return texts.back().c_str();
+}
+
+inline void ValueText::clear() noexcept { texts.clear(); }
+
+// A settings class that keeps its value texts in a member the tables clear.
+template <class T>
+concept HasValueText = requires(T &settings) {
+  { settings.value_text } -> std::same_as<ValueText &>;
+};
+
 // A class that offers device_settings.v1; the strings that describe fills stay valid until the next call of describe or close.
 template <class T>
 concept DeviceSettingsCapability = requires(T &settings, std::uint32_t index, RfbenchSettingDescriptor *descriptor, std::string_view name,
@@ -437,6 +512,9 @@ inline constexpr RfbenchDeviceSettingsV1 device_settings_v1{
     },
     .get = [](void *self, char const *name, RfbenchValue *value, RfbenchError *error) noexcept -> RfbenchStatus {
       return guard(error, [&]() -> Result {
+        if constexpr(HasValueText<T>) {
+          static_cast<T *>(self)->value_text.clear(); // the texts of the call before this one may go
+        }
         RfbenchValue local = import_struct(*value);
         Result result = static_cast<T *>(self)->get(name, local);
         export_struct(local, *value);
@@ -445,7 +523,18 @@ inline constexpr RfbenchDeviceSettingsV1 device_settings_v1{
     },
     .set = [](void *self, char const *name, RfbenchValue const *requested, RfbenchValue *applied, RfbenchError *error) noexcept -> RfbenchStatus {
       return guard(error, [&]() -> Result {
-        RfbenchValue const request = import_struct(*requested);
+        RfbenchValue request_source = import_struct(*requested); // only the fields both sizes cover, never past the caller's structure
+        std::string request_text; // keeps a request text that points into the instrument's own arena across its clearing
+        if constexpr(HasValueText<T>) {
+          if(request_source.text != nullptr) {
+            request_text.assign(request_source.text);
+          }
+          static_cast<T *>(self)->value_text.clear();
+          if(request_source.text != nullptr) {
+            request_source.text = request_text.c_str();
+          }
+        }
+        RfbenchValue const request = request_source;
         RfbenchValue local = import_struct(*applied);
         Result result = static_cast<T *>(self)->set(name, request, local);
         export_struct(local, *applied);
@@ -500,19 +589,52 @@ inline constexpr RfbenchDeviceSettingsV1 device_settings_v1{
 }
 
 /**
- * Makes a choice or text value; a text that does not fit is cut.
+ * Makes a choice or text value that points at the given NUL-terminated string, which must outlive every use of the value: a static
+ * text or one the caller keeps.
  *
  * @param type RFBENCH_VALUE_CHOICE or RFBENCH_VALUE_TEXT
  * @param text the value
  *
  * @return the value structure
  */
-[[nodiscard]] inline RfbenchValue text_value(RfbenchValueType type, std::string_view text) noexcept {
+[[nodiscard]] inline RfbenchValue text_value(RfbenchValueType type, char const *text) noexcept {
   RfbenchValue value{};
   value.struct_size = sizeof(value);
   value.type = type;
-  std::memcpy(value.text, text.data(), std::min(text.size(), sizeof(value.text) - 1));
+  value.text = text;
   return value;
+}
+
+/**
+ * Tells whether two values carry the same content: equal types, and the member of that type equal; texts are compared as text, so a
+ * nullptr and an empty text are the same, and pointers that differ may carry the same value.
+ *
+ * @param first one value
+ * @param second the other
+ *
+ * @return whether they carry the same content
+ */
+[[nodiscard]] inline bool value_equals(RfbenchValue const &first, RfbenchValue const &second) noexcept {
+  if(first.type != second.type) {
+    return false;
+  }
+  switch(first.type) {
+  case RFBENCH_VALUE_BOOL:
+    return first.boolean == second.boolean;
+  case RFBENCH_VALUE_INTEGER:
+    return first.integer == second.integer;
+  case RFBENCH_VALUE_NUMBER:
+    return first.number == second.number || (std::isnan(first.number) && std::isnan(second.number)); // two unknowns are the same value
+  case RFBENCH_VALUE_CHOICE:
+  case RFBENCH_VALUE_TEXT: {
+    std::string_view const a{first.text == nullptr ? "" : first.text};
+    std::string_view const b{second.text == nullptr ? "" : second.text};
+    return a == b;
+  }
+  case RFBENCH_VALUE_UNKNOWN:
+    return true;
+  }
+  return true;
 }
 
 } // namespace rfbench::driver

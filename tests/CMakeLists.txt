@@ -6,15 +6,23 @@ target_link_libraries(rfbench_test_plugin_header PRIVATE rfbench_plugin_api)
 target_compile_features(rfbench_test_plugin_header PRIVATE cxx_std_26)
 target_compile_options(rfbench_test_plugin_header PRIVATE -Wpadded -Werror)
 
-# a module of another plugin ABI version, in C
+# a module whose description is of another plugin ABI revision, and a module whose entry refuses the host, both in C
 add_library(rfbench_test_other_abi_plugin MODULE other_abi_plugin.c)
 target_link_libraries(rfbench_test_other_abi_plugin PRIVATE rfbench_plugin_api)
 rfbench_plugin_exports(rfbench_test_other_abi_plugin)
+add_library(rfbench_test_other_host_plugin MODULE other_host_plugin.c)
+target_link_libraries(rfbench_test_other_host_plugin PRIVATE rfbench_plugin_api)
+rfbench_plugin_exports(rfbench_test_other_host_plugin)
 
 # the test modules are named so that the plugin search finds them, each set in a directory of its own
 set(test_modules_dir ${CMAKE_CURRENT_BINARY_DIR}/modules/$<CONFIG>)
 set_target_properties(
   rfbench_test_other_abi_plugin PROPERTIES PREFIX "" SUFFIX .so OUTPUT_NAME rfbench_plugin_other_abi LIBRARY_OUTPUT_DIRECTORY ${test_modules_dir}
+)
+# its own folder: the rfb_devices test scans ${test_modules_dir} and its refusal regex expects exactly the refusals found there
+set_target_properties(
+  rfbench_test_other_host_plugin PROPERTIES PREFIX "" SUFFIX .so OUTPUT_NAME rfbench_plugin_other_host
+                                            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/modules_host/$<CONFIG>
 )
 
 # a shared library that is no plugin
@@ -51,10 +59,12 @@ gtest_discover_tests(rfbench_ut_host)
 add_executable(rfbench_ut_dynamic_plugins ut_dynamic_plugins.cpp)
 target_link_libraries(rfbench_ut_dynamic_plugins PRIVATE rfbench_host GTest::gtest_main)
 target_compile_definitions(
-  rfbench_ut_dynamic_plugins PRIVATE RFBENCH_OTHER_ABI_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_other_abi_plugin>"
-                                     RFBENCH_NOT_A_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_not_a_plugin>"
+  rfbench_ut_dynamic_plugins
+  PRIVATE RFBENCH_OTHER_ABI_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_other_abi_plugin>"
+          RFBENCH_OTHER_HOST_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_other_host_plugin>"
+          RFBENCH_NOT_A_PLUGIN_PATH="$<TARGET_FILE:rfbench_test_not_a_plugin>"
 )
-add_dependencies(rfbench_ut_dynamic_plugins rfbench_test_other_abi_plugin rfbench_test_not_a_plugin)
+add_dependencies(rfbench_ut_dynamic_plugins rfbench_test_other_abi_plugin rfbench_test_other_host_plugin rfbench_test_not_a_plugin)
 
 add_executable(rfbench_ut_plugin_search ut_plugin_search.cpp)
 target_link_libraries(rfbench_ut_plugin_search PRIVATE rfbench_host GTest::gtest_main)
@@ -163,7 +173,7 @@ set(no_user_plugins "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/no_user_plugins")
 # lines: the CMake regex has no any-character escape and . does not match a newline; drivers may print noise between the refusals and the devices.
 set(rfb_devices_regex "sim +0.0.1 [^\n]*rfbench_plugin_sim.so[^\n]*\n(soapysdr [^\n]*\n)?(tinysa [^\n]*\n)?")
 string(APPEND rfb_devices_regex "refused: [^\n]*rfbench_plugin_not_a_plugin.so: not an RFBench plugin\n")
-string(APPEND rfb_devices_regex "refused: [^\n]*rfbench_plugin_other_abi.so: [^\n]*built for plugin ABI 2[^\n]*")
+string(APPEND rfb_devices_regex "refused: [^\n]*rfbench_plugin_other_abi.so: [^\n]*plugin ABI revision 1, the core is 0[^\n]*")
 string(APPEND rfb_devices_regex "([^ ]| )*sim:spectrum\tRFBench\tSimulated spectrum analyzer\t\t")
 add_test(NAME rfb_devices COMMAND rfb devices --plugin-path ${test_modules_dir})
 set_tests_properties(rfb_devices PROPERTIES ENVIRONMENT "${no_user_plugins}" PASS_REGULAR_EXPRESSION "${rfb_devices_regex}")

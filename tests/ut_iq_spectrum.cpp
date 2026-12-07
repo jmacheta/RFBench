@@ -113,7 +113,7 @@ TEST_F(IqSpectrumTest, ATraceShowsTheToneAtItsFrequencyAndLevel) {
   EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_RELATIVE);
   EXPECT_EQ(trace->settings_generation, applied->settings_generation);
   EXPECT_EQ(trace->flags, 0U);
-  EXPECT_GT(trace->end_ns, trace->start_ns);
+  EXPECT_GT(trace->end.ns, trace->start.ns);
   EXPECT_TRUE(trace->negative_levels.empty());
   EXPECT_EQ(std::ranges::max_element(trace->levels) - trace->levels.begin(), 700);
   EXPECT_NEAR(trace->levels[700], -30.0, 0.5);
@@ -140,7 +140,7 @@ TEST_F(IqSpectrumTest, AWideSpanRaisesTheRateAndStaysOneSegmentBesideDc) {
   EXPECT_EQ(trace->start_hz, 993e6);
   EXPECT_EQ(trace->stop_hz, 1013e6);
   EXPECT_EQ(trace->flags, 0U);
-  EXPECT_GT(trace->end_ns - trace->start_ns, 10'000'000) << "the samples of the trace span more than a tenth of a second at the raised rate";
+  EXPECT_GT(trace->end.ns - trace->start.ns, 10'000'000) << "the samples of the trace span more than a tenth of a second at the raised rate";
   EXPECT_EQ(std::ranges::max_element(trace->levels) - trace->levels.begin(), 350);
   EXPECT_NEAR(trace->levels[350], -30.0, 1.6); // up to the scalloping loss below
   std::vector<float> sorted = trace->levels;
@@ -228,7 +228,7 @@ TEST_F(IqSpectrumTest, ADeviceSettingStartsANewGenerationThatTheNextReadBackFoll
   ASSERT_TRUE(quiet.has_value());
   auto const device = instrument->device_settings();
   ASSERT_TRUE(device.has_value());
-  ASSERT_TRUE(device->set("sim.noise_figure_db", rfbench::driver::number_value(20.0)).has_value());
+  ASSERT_TRUE(device->set("sim.noise_figure_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 20.0}).has_value());
   auto const after = spectrum->settings();
   ASSERT_TRUE(after.has_value());
   EXPECT_NE(after->settings_generation, before->settings_generation);
@@ -330,9 +330,9 @@ TEST_F(BufferedIqSpectrumTest, ATraceAfterAPauseUsesOnlySamplesTakenAfterTheCall
   auto const trace = spectrum->acquire(10s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   auto const call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(call.time_since_epoch()).count();
-  EXPECT_GE(trace->start_ns, call_ns) << "the trace drained the backlog and begins with a sample taken after the call";
-  EXPECT_GT(trace->end_ns, trace->start_ns);
-  EXPECT_LE(trace->end_ns - trace->start_ns, 150'000'000) << "the trace is no longer than a stretch of live samples";
+  EXPECT_GE(trace->start.ns, call_ns) << "the trace drained the backlog and begins with a sample taken after the call";
+  EXPECT_GT(trace->end.ns, trace->start.ns);
+  EXPECT_LE(trace->end.ns - trace->start.ns, 150'000'000) << "the trace is no longer than a stretch of live samples";
   EXPECT_EQ(std::ranges::max_element(trace->levels) - trace->levels.begin(), 500);
 }
 

@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,6 +49,14 @@ struct Identity {
   std::vector<std::string> active_capabilities;
 };
 
+// One capability instance of an instrument: {id, index, name}, e.g. {"iq.v1", 1, "rx1"}.
+struct CapabilityInstance {
+  std::string id;
+  std::uint32_t index; // the instance's number within its class
+  std::string name;    // the name the driver gives it, for people
+  std::uint32_t flags; // RfbenchCapabilityFlags the engine knows
+};
+
 // The limits as a copy; the pointers of limits are nullptr, the lists are in the vectors.
 struct SpectrumLimits {
   RfbenchSpectrumLimits limits;
@@ -61,11 +71,10 @@ struct Trace {
   double start_hz;
   double stop_hz;
   double level_accuracy_db; // NaN when unknown
-  std::int64_t start_ns;    // UTC
-  std::int64_t end_ns;
+  RfbenchTimestamp start;   // the time of the first point
+  RfbenchTimestamp end;     // the time just after the last point
   RfbenchLevelUnit unit;
   RfbenchCalibration calibration;
-  RfbenchTimeSource time_source;
   std::uint64_t settings_generation; // the generation the trace was taken in
   RfbenchSpectrumSettings applied;
   std::vector<float> negative_levels; // the negative peaks of AUTO_PEAK, empty when the driver delivered none
@@ -83,6 +92,15 @@ struct SettingDescriptor {
   std::vector<std::string> choices;
 };
 
+// A device setting's value; it owns its text, so it stays valid as long as the caller keeps it.
+struct Value {
+  RfbenchValueType type = RFBENCH_VALUE_BOOL;
+  std::int64_t integer = 0;
+  double number = 0;
+  bool boolean = false;
+  std::string text{}; // the choice or the text, empty when the type carries none
+};
+
 // What came with a block of IQ samples; the samples are in the caller's buffer.
 struct IqBlock {
   std::uint32_t count;               // samples written
@@ -91,9 +109,8 @@ struct IqBlock {
   std::uint64_t settings_generation; // the generation every sample was taken in
   double full_scale;                 // the sample magnitude of 0 dBFS
   double level_accuracy_db;          // NaN when unknown
-  std::int64_t time_ns;              // time of the first sample, UTC
+  RfbenchTimestamp time;             // the time of the first sample
   RfbenchCalibration calibration;
-  RfbenchTimeSource time_source;
 };
 
 /**
@@ -124,14 +141,11 @@ struct IqBlock {
  */
 [[nodiscard]] RfbenchSignalSourceSettings make_source_settings() noexcept;
 
-/**
- * Makes an empty value of a type, ready for a driver to fill: struct_size is set.
- *
- * @param type the value's type
- *
- * @return the value
- */
-[[nodiscard]] RfbenchValue make_value(RfbenchValueType type) noexcept;
+// Records which unknown enumeration values of an instrument were already logged; one per instrument, shared with its capability handles.
+struct EnumLog {
+  std::mutex mutex;
+  std::set<std::string> seen;
+};
 
 // The spectrum.v1 capability of an open instrument; it stays valid while the instrument is open, also after the Instrument object moved.
 class Spectrum {
@@ -171,10 +185,12 @@ public:
 
 private:
   friend class Instrument;
-  Spectrum(void *self, RfbenchSpectrumV1 const *table) noexcept;
+  Spectrum(void *self, RfbenchSpectrumV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
 
   void *self;
   RfbenchSpectrumV1 const *table;
+  std::shared_ptr<EnumLog> enums;        // the unknown enumeration values logged for this instrument
+  std::string address;                   // the instrument's address, the prefix of the log line
   mutable std::uint32_t last_points = 0; // the points of the last trace, 0 before the first
 };
 
@@ -227,10 +243,12 @@ public:
 
 private:
   friend class Instrument;
-  Iq(void *self, RfbenchIqV1 const *table) noexcept;
+  Iq(void *self, RfbenchIqV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
 
   void *self;
   RfbenchIqV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
 };
 
 // The signal_source.v1 capability of an open instrument, valid like Spectrum.
@@ -261,13 +279,15 @@ public:
 
 private:
   friend class Instrument;
-  SignalSource(void *self, RfbenchSignalSourceV1 const *table) noexcept;
+  SignalSource(void *self, RfbenchSignalSourceV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
 
   void *self;
   RfbenchSignalSourceV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
 };
 
-// The device_settings.v1 capability of an open instrument, valid like Spectrum.
+// The device_settings.v1 capability of an open instrument, valid like Spectrum. The values its get and set return own their text.
 class DeviceSettings {
 public:
   /**
@@ -284,7 +304,7 @@ public:
    *
    * @return its value, or why the driver failed
    */
-  [[nodiscard]] std::expected<RfbenchValue, Error> get(std::string const &name) const;
+  [[nodiscard]] std::expected<Value, Error> get(std::string const &name) const;
 
   /**
    * Sets a setting.
@@ -294,14 +314,16 @@ public:
    *
    * @return the value the device took, or why the driver failed
    */
-  [[nodiscard]] std::expected<RfbenchValue, Error> set(std::string const &name, RfbenchValue const &value) const;
+  [[nodiscard]] std::expected<Value, Error> set(std::string const &name, Value const &value) const;
 
 private:
   friend class Instrument;
-  DeviceSettings(void *self, RfbenchDeviceSettingsV1 const *table) noexcept;
+  DeviceSettings(void *self, RfbenchDeviceSettingsV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept;
 
   void *self;
   RfbenchDeviceSettingsV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
 };
 
 // An open instrument; it is closed when the object is destroyed.
@@ -330,32 +352,48 @@ public:
   [[nodiscard]] std::expected<Identity, Error> identity() const;
 
   /**
-   * Gets the spectrum.v1 capability: the instrument's own, or else the engine's spectrum from its iq.v1, which reads the IQ stream itself.
+   * Lists the instrument's capability instances, in the order the driver enumerates them; a spectrum derived from IQ has its own entry.
    *
-   * @return the capability, or nothing when the instrument offers neither
+   * @return the instances, or why the driver failed
    */
-  [[nodiscard]] std::optional<Spectrum> spectrum() const;
+  [[nodiscard]] std::expected<std::vector<CapabilityInstance>, Error> capabilities() const;
 
   /**
-   * Gets the iq.v1 capability.
+   * Gets a spectrum.v1 instance: the instrument's own, or for instance 0 the engine's spectrum from its first iq.v1, which reads the IQ
+   * stream itself.
    *
-   * @return the capability, or nothing when the instrument does not offer it
+   * @param index the instance's number within spectrum.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
    */
-  [[nodiscard]] std::optional<Iq> iq() const;
+  [[nodiscard]] std::optional<Spectrum> spectrum(std::uint32_t index = 0) const;
 
   /**
-   * Gets the device_settings.v1 capability.
+   * Gets an iq.v1 instance.
    *
-   * @return the capability, or nothing when the instrument does not offer it
+   * @param index the instance's number within iq.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
    */
-  [[nodiscard]] std::optional<DeviceSettings> device_settings() const;
+  [[nodiscard]] std::optional<Iq> iq(std::uint32_t index = 0) const;
 
   /**
-   * Gets the signal_source.v1 capability.
+   * Gets a device_settings.v1 instance.
    *
-   * @return the capability, or nothing when the instrument does not offer it
+   * @param index the instance's number within device_settings.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
    */
-  [[nodiscard]] std::optional<SignalSource> signal_source() const;
+  [[nodiscard]] std::optional<DeviceSettings> device_settings(std::uint32_t index = 0) const;
+
+  /**
+   * Gets a signal_source.v1 instance.
+   *
+   * @param index the instance's number within signal_source.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
+   */
+  [[nodiscard]] std::optional<SignalSource> signal_source(std::uint32_t index = 0) const;
 
   /**
    * Switches every output off; an instrument without outputs has nothing to do.
@@ -391,6 +429,13 @@ public:
 private:
   struct Impl;
   explicit Instrument(std::unique_ptr<Impl> impl) noexcept;
+
+  /**
+   * Tells whether the driver declared a spectrum.v1 instance of its own, one with an unusable table included.
+   *
+   * @return true when the instrument's spectrum is not the derived one
+   */
+  [[nodiscard]] bool has_own_spectrum() const;
 
   std::unique_ptr<Impl> impl;
 };

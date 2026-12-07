@@ -43,39 +43,48 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
 ## Plugins
 
 The interface between the engine and a plugin is C: `sdk/include/rfbench/plugin.h` is all a plugin compiles against,
-and a plugin can be written in C23 or C++26 and built with GCC 14 or newer. A module exports two functions:
+and a plugin can be written in C23 or C++26 and built with GCC 14 or newer. A module exports one function,
+`rfbench_plugin_entry`, which returns the plugin's description (`RfbenchPlugin`). The ABI revision
+`RFBENCH_PLUGIN_ABI_REVISION` (0 until the freeze) is exchanged both ways: the host carries its revision in
+`RfbenchHost.revision`, which the entry point checks first and refuses a host of another one with a logged reason; the
+description carries the plugin's revision in `RfbenchPlugin.revision`, and the engine refuses a plugin of another one.
+The engine's refusal names both revisions and `rfb devices` lists it; a plugin that refuses the host logs the revision
+it was built for.
 
-- `rfbench_plugin_entry_v<N>`, whose name carries the plugin ABI version `RFBENCH_PLUGIN_ABI_VERSION`; it returns the
-  plugin's description (`RfbenchPlugin`). A module built for another version exports another name, so the engine never
-  calls into a module it does not match;
-- `rfbench_plugin_abi_version`, under the same name in every version, so that the engine can say which version a
-  refused module was built for.
+Within a revision, structures only grow at the end, and each carries `struct_size`: the caller sets it to the size it
+was compiled with, and the callee uses only the fields both sizes cover. A change that cannot be made by appending
+raises the revision; until the freeze the revision may change freely and nothing is compatible with an older module.
+The entry point gets a host for logging, so that a plugin that cannot work here (its vendor library is missing) returns
+no description and says why. A driver that asks for isolation loads its vendor library in `open`, never when its module
+loads.
 
-Within a version, structures only grow at the end, and each carries `struct_size`: the caller sets it to the size it was
-compiled with, and the callee uses only the fields both sizes cover, so that an older plugin and a newer engine (or the
-reverse) work together. A change that cannot be made by appending raises the version. The entry point gets a host for
-logging, so that a plugin that cannot work here (its vendor library is missing) returns no description and says why.
-A driver that asks for isolation loads its vendor library in `open`, never when its module loads.
+Rules the header states in full, in short: text is `const char *`, valid until the next call on the instrument, never a
+fixed array; time is `RfbenchTimestamp` (UTC nanoseconds, a femtosecond fraction, the time source); growable arrays of
+structures are arrays of pointers; an enumeration value in a result that the engine does not know becomes the UNKNOWN
+member of that enumeration and is logged once per instrument and field, and a request value the driver does not know is
+refused with `UNSUPPORTED` naming the field.
 
-`RFBENCH_PLUGIN_DEFINE_ENTRY` defines both functions, and `rfbench_add_plugin` in `cmake/plugins.cmake` builds the same
-sources twice:
+`RFBENCH_PLUGIN_DEFINE_ENTRY` defines the entry point (and `RFBENCH_PLUGIN_CHECK_HOST` is its revision check), and
+`rfbench_add_plugin` in `cmake/plugins.cmake` builds the same sources twice:
 
 - a **module** (`rfbench_plugin_<name>.so`, `.dll` on Windows) that the engine loads at run time
   ([plugin search](#plugin-search));
 - a **built-in** plugin (`rfbench_plugin_<name>_builtin`, a static library) whose entry point is named after the
-  plugin (`rfbench_plugin_entry_v1_<name>`). `rfbench_link_builtin_plugins(<program> <name>...)` links it into a
+  plugin (`rfbench_plugin_entry_<name>`). `rfbench_link_builtin_plugins(<program> <name>...)` links it into a
   program, with a generated source that records each entry point before `main`.
 
 The engine calls an entry point only after the module's loader has returned, one at a time and outside the lock that
-guards the plugin list, and checks the description (version, size, name, drivers); it refuses a module that is not loadable, exports another version, is no plugin,
-returns a bad description or a name already taken, and keeps the reason in `plugin_errors()`. `shutdown_plugins()`,
+guards the plugin list, and checks the description (size, revision, name, drivers); it refuses a module that is not loadable, is no plugin, returns
+a description of another revision, a bad description or a name already taken, and keeps the reason in `plugin_errors()`. `shutdown_plugins()`,
 called before `main` returns while every module is still loaded, calls each plugin's `shutdown`, the last added first.
 No function of the interface throws or calls back into the registry.
 
 A plugin contributes any of:
 
 - **drivers**: each has a name, discovers the instruments it can reach and opens one, returning an instrument that
-  lists the capability IDs it offers;
+  lists the capability IDs it offers and enumerates its capability instances — the concrete ports and channels of a
+  class, `{id, index, name, flags}` such as `iq.v1#0 "rx0"` — with `capability_count`, `capability_info` and
+  `capability_ops`; every call on a capability addresses one instance;
 - **SCPI profiles**: data files installed next to the module, which the generic SCPI driver reads (the SoapySDR plugin
   reads its Soapy profiles from next to its own module, which it finds with `dladdr`; the built-in variant has none);
 - **measurements**: host implementations registered by measurement ID, with the capability IDs they need.
@@ -93,7 +102,10 @@ offer several versions, and the engine adapts an older version to the newer one 
 `spectrum.v1` keeps working when `spectrum.v2` appears. Within a version, a capability's function table and settings
 grow only at their end, like every structure. C++ wrappers serve both sides: a driver author implements a C++
 class and the header-only `driver.hpp` fills the C tables (exceptions become `RFBENCH_ERROR_INTERNAL`), and the engine
-calls the capability through the C++ objects of `instrument.hpp` (`Instrument`, `Spectrum`, `Iq`, `DeviceSettings`). Settings go
+calls the capability through the C++ objects of `instrument.hpp` (`Instrument`, `Spectrum`, `Iq`, `DeviceSettings`), which
+address a capability by its class and instance number (`Instrument::capabilities()` lists the instances). The host maps
+an enumeration value of a result that it does not know to the enumeration's UNKNOWN member and logs it once per
+instrument and field. Settings go
 through one call per capability that takes the requested settings, with a bit for each group to change, and returns
 every setting as applied, so that drivers can apply coupled settings in the order the device needs. The header states
 the rules for threads, memory and errors.
@@ -224,8 +236,9 @@ The engine and plugins are built for 64-bit targets; the plugin structures are l
 
 ## Units and time
 
-Frequencies are `double` Hz, levels are `double` in the unit their name says, timestamps are UTC nanoseconds with the
-source of the time recorded.
+Frequencies are `double` Hz, levels are `double` in the unit their name says, times are `RfbenchTimestamp`: UTC
+nanoseconds, a femtosecond fraction of the nanosecond for the rates where a nanosecond is already too coarse, and the
+source of the time (unknown, host clock, instrument clock, GNSS reserved).
 
 ## Platform code
 

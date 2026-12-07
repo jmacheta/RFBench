@@ -52,13 +52,13 @@ struct AttenuationResult {
 
 // What the device settings scenario got back.
 struct SettingsResult {
-  RfbenchValue lna_default;   // read first: the driver sends `lna off`
-  RfbenchValue spur_default;  // read first: the driver sends `spur auto`
-  RfbenchValue battery;       // `vbat`
-  RfbenchValue lna_on;        // set to on
-  RfbenchValue spur_on;       // set to on
-  RfbenchValue lna_restored;  // set to off
-  RfbenchValue spur_restored; // set to auto
+  rfbench::Value lna_default;   // read first: the driver sends `lna off`
+  rfbench::Value spur_default;  // read first: the driver sends `spur auto`
+  rfbench::Value battery;       // `vbat`
+  rfbench::Value lna_on;        // set to on
+  rfbench::Value spur_on;       // set to on
+  rfbench::Value lna_restored;  // set to off
+  rfbench::Value spur_restored; // set to auto
   std::uint64_t generation_start;
   std::uint64_t generation_defaults; // after the first reads
   std::uint64_t generation_changed;  // after the LNA and the spur removal were switched on
@@ -83,11 +83,11 @@ struct SettingsResult {
   auto const spur_default = device->get("tinysa.spur_removal");
   auto const battery = device->get("tinysa.battery_mv");
   auto const defaults = spectrum->settings();
-  auto const lna_on = device->set("tinysa.lna", rfbench::driver::bool_value(true));
-  auto const spur_on = device->set("tinysa.spur_removal", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "on"));
+  auto const lna_on = device->set("tinysa.lna", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = true});
+  auto const spur_on = device->set("tinysa.spur_removal", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "on"});
   auto const changed = spectrum->settings();
-  auto const lna_restored = device->set("tinysa.lna", rfbench::driver::bool_value(false));
-  auto const spur_restored = device->set("tinysa.spur_removal", rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, "auto"));
+  auto const lna_restored = device->set("tinysa.lna", rfbench::Value{.type = RFBENCH_VALUE_BOOL, .boolean = false});
+  auto const spur_restored = device->set("tinysa.spur_removal", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "auto"});
   if(!start.has_value() || !lna_default.has_value() || !spur_default.has_value() || !battery.has_value() || !defaults.has_value() ||
      !lna_on.has_value() || !spur_on.has_value() || !changed.has_value() || !lna_restored.has_value() || !spur_restored.has_value()) {
     return std::nullopt;

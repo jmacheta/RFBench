@@ -20,6 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/driver.hpp"
 #include "rfbench/plugin.h"
 
 // The parts of the SoapySDR driver that need no device: its addresses, its profiles, and the continuous wave tone it plays on its transmitter.
@@ -151,14 +152,15 @@ void tx_tone_fill(std::span<std::complex<float>> samples);
 
 /**
  * Reads the text that SoapySDR's readSetting returns as a value of a type; a text that is no number gives NaN for a number and 0 for an
- * integer.
+ * integer. A text value points into texts, so it is valid until the next call on the instrument.
  *
+ * @param texts the store that keeps the text of a choice or text value
  * @param type the setting's type
  * @param text the text
  *
  * @return the value
  */
-[[nodiscard]] RfbenchValue setting_value(RfbenchValueType type, std::string_view text);
+[[nodiscard]] RfbenchValue setting_value(rfbench::driver::ValueText &texts, RfbenchValueType type, std::string_view text);
 
 inline std::string setting_text(RfbenchValue const &value) {
   switch(value.type) {
@@ -170,12 +172,13 @@ inline std::string setting_text(RfbenchValue const &value) {
     return std::format("{}", value.number);
   case RFBENCH_VALUE_CHOICE:
   case RFBENCH_VALUE_TEXT:
+  case RFBENCH_VALUE_UNKNOWN:
     break;
   }
-  return std::string{value.text, strnlen(value.text, sizeof(value.text))};
+  return value.text == nullptr ? std::string{} : std::string{value.text};
 }
 
-inline RfbenchValue setting_value(RfbenchValueType type, std::string_view text) {
+inline RfbenchValue setting_value(rfbench::driver::ValueText &texts, RfbenchValueType type, std::string_view text) {
   RfbenchValue value{};
   value.struct_size = sizeof(value);
   value.type = type;
@@ -196,7 +199,9 @@ inline RfbenchValue setting_value(RfbenchValueType type, std::string_view text) 
     break;
   case RFBENCH_VALUE_CHOICE:
   case RFBENCH_VALUE_TEXT:
-    std::copy_n(text.data(), std::min(text.size(), sizeof(value.text) - 1), value.text);
+    value.text = texts.store(text);
+    break;
+  case RFBENCH_VALUE_UNKNOWN:
     break;
   }
   return value;
