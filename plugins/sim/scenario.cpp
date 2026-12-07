@@ -1,7 +1,7 @@
 // The scenario-driven simulated instrument: the JSON parser for a scenario, validated as untrusted input, and the instrument it
 // describes. A scenario names the instrument's capability instances, their limits and signals (tones, noise, channels), its device
 // settings and actions, and its faults: timeouts, a disconnect after N calls or N blocks, a bad reply, and a source that applies a
-// different level than asked.
+// different level than asked; until_reopen moves the device's return to a later open of the same address.
 #include "scenario.hpp"
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <numbers>
@@ -189,6 +190,29 @@ struct BadScenario {
 }
 
 /**
+ * Reads a boolean, or a fallback the scenario did not name.
+ *
+ * @param object the scenario's object, keys are erased as they are read
+ * @param key the key
+ * @param path the object's path, for refusals
+ * @param fallback the value when the key is absent
+ *
+ * @return the boolean
+ */
+[[nodiscard]] bool take_flag(nlohmann::json &object, char const *key, std::string path, bool fallback) {
+  auto const found = object.find(key);
+  if(found == object.end()) {
+    return fallback;
+  }
+  if(!found->is_boolean()) {
+    refuse(path + "." + key, "must be a boolean");
+  }
+  bool const value = found->get<bool>();
+  object.erase(found);
+  return value;
+}
+
+/**
  * Reads a string, or a fallback the scenario did not name.
  *
  * @param object the scenario's object, keys are erased as they are read
@@ -293,6 +317,7 @@ struct Faults {
   std::int64_t disconnect_blocks = 0; // the data call after this many delivered blocks answers DISCONNECTED
   std::int64_t bad_reply_call = 0;    // this call answers DEVICE with a corrupt reply
   std::int64_t event_call = 0;        // this call reports a settings change of the first capability instance through the host
+  bool until_reopen = false;          // the faults strike only the first instrument opened at this address; a reopen sees the device back
 };
 
 struct Scenario {
@@ -302,6 +327,7 @@ struct Scenario {
   std::string firmware = "0.0.1";
   std::vector<CapSpec> caps;
   Faults faults;
+  bool faults_live = true; // false when until_reopen and this is not the first open of the address: the faults stay off
 };
 
 /**
@@ -732,6 +758,7 @@ struct Scenario {
       scenario.faults.disconnect_blocks = take_count(faults_object, "disconnect_blocks", "faults", 0);
       scenario.faults.bad_reply_call = take_count(faults_object, "bad_reply_call", "faults", 0);
       scenario.faults.event_call = take_count(faults_object, "event_call", "faults", 0);
+      scenario.faults.until_reopen = take_flag(faults_object, "until_reopen", "faults", false);
       require_read_all(faults_object, "faults");
       root.erase("faults");
     }
@@ -781,6 +808,9 @@ struct Shared {
     }
     ++calls;
     std::int64_t const number = calls;
+    if(!scenario.faults_live) {
+      return {}; // an until_reopen address opened a second time: the device came back and its faults stay off
+    }
     if(scenario.faults.disconnect_calls > 0 && number > scenario.faults.disconnect_calls) {
       disconnected = true;
       return fail(RFBENCH_ERROR_DISCONNECTED, "the simulated device was unplugged");
@@ -2264,6 +2294,16 @@ Outcome<RfbenchInstrument> open(RfbenchHost const &host, std::string_view rest) 
   auto scenario = parse(text);
   if(!scenario.has_value()) {
     return std::unexpected{scenario.error()};
+  }
+  if(scenario->faults.until_reopen) {
+    // An until_reopen address loses its device on the first open and gets it back on a later one: the faults strike only the first
+    // instrument opened at this exact address in this process, so the engine's reopen sees a working device. The counter lives for the
+    // whole process: a scenario test runs once per process (ctest starts a process per test); repeating one inside a single process
+    // (--gtest_repeat) misses the fault from the second round on.
+    static std::mutex seen_mutex;
+    static std::map<std::string, std::uint64_t> opens; // address -> times opened, the reference of until_reopen
+    std::scoped_lock const lock{seen_mutex};
+    scenario->faults_live = ++opens[std::string{rest}] == 1;
   }
   RfbenchInstrument instrument{.self = std::make_unique<ScenarioInstrument>(host, std::move(scenario).value()).release(),
                                .ops = &rfbench::driver::instrument_ops<ScenarioInstrument, RFBENCH_INSTRUMENT_CONCURRENT_READ>};

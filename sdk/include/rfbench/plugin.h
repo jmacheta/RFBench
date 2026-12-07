@@ -99,12 +99,14 @@ enum RfbenchStatus : uint32_t {
   RFBENCH_ERROR_UNSUPPORTED = 2,      /* a setting, value or operation this device does not have */
   RFBENCH_ERROR_TIMEOUT = 3,          /* nothing within the timeout; the operation continues and the call may be repeated */
   RFBENCH_ERROR_ABORTED = 4,          /* abort was called */
-  RFBENCH_ERROR_DISCONNECTED = 5,     /* the device is gone; the instrument only accepts close */
+  RFBENCH_ERROR_DISCONNECTED = 5,     /* the device is gone; every call fails it until the instrument is closed or reopened */
   RFBENCH_ERROR_IN_USE = 6,           /* the device is used by another program */
   RFBENCH_ERROR_DEVICE = 7,           /* the device reported an error, quoted in the message */
   RFBENCH_ERROR_INTERNAL = 8,         /* a fault of the driver */
   RFBENCH_ERROR_BUFFER_TOO_SMALL = 9, /* the result does not fit; the size it needs is filled in, and the result is kept */
   RFBENCH_ERROR_WRONG_MODE = 10,      /* the capability's mode is not active; a configure switches it */
+  RFBENCH_ERROR_WRONG_STATE = 11,     /* the instrument's lifecycle state does not permit this call */
+  RFBENCH_ERROR_BUSY = 12,            /* the instrument is closing right now; the caller may try again once it has closed */
 };
 typedef enum RfbenchStatus RfbenchStatus;
 

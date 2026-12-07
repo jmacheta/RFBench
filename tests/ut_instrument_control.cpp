@@ -27,7 +27,7 @@ using namespace std::chrono_literals;
 using control_test::eventually;
 using control_test::open;
 using control_test::promised;
-using rfbench::InstrumentState;
+using rfbench::LifecycleState;
 using rfbench::driver::fail;
 using rfbench::driver::Result;
 using ResultPointer = std::shared_ptr<rfbench::Result const>;
@@ -36,8 +36,8 @@ constexpr std::array<char const *, 2> probe_capabilities{RFBENCH_SPECTRUM_V1, nu
 constexpr float stale_marker = -999.0F; // the first level of the trace that the stale probe returns with the old generation
 constexpr std::uint32_t probe_points = 11;
 
-// How the probe behaves, by address: probe:plain, probe:blocking, probe:stale, probe:silent, probe:gone, probe:wave.
-enum class Mode : std::uint8_t { plain, blocking, stale, silent, gone, wave }; // wave alternates the levels -10 and -20 dB, plain counts up
+// How the probe behaves, by address: probe:plain, probe:blocking, probe:stale, probe:silent, probe:wave.
+enum class Mode : std::uint8_t { plain, blocking, stale, silent, wave }; // wave alternates the levels -10 and -20 dB, plain counts up
 
 // What the test sees of the probe driver; one probe instrument is open at a time.
 struct Probe {
@@ -115,8 +115,6 @@ public:
     case Mode::silent:
       std::this_thread::sleep_for(std::chrono::nanoseconds{timeout_ns});
       return fail(RFBENCH_ERROR_TIMEOUT, "nothing yet");
-    case Mode::gone:
-      return fail(RFBENCH_ERROR_DISCONNECTED, "unplugged");
     default:
       break;
     }
@@ -180,7 +178,6 @@ RfbenchStatus probe_open(RfbenchHost const *, char const *address, RfbenchInstru
     Mode const mode = name == "probe:blocking" ? Mode::blocking
                       : name == "probe:stale"  ? Mode::stale
                       : name == "probe:silent" ? Mode::silent
-                      : name == "probe:gone"   ? Mode::gone
                       : name == "probe:wave"   ? Mode::wave
                                                : Mode::plain;
     {
@@ -354,7 +351,7 @@ TEST(InstrumentControl, AbortEndsABlockingCallByRepeatingItAndKeepsTheQueue) {
   auto [limits_done, limited] = promised<rfbench::SpectrumLimits>();
   control->limits(2, std::move(limits_done));
   ASSERT_TRUE(eventually([&] { return probe.configures == 1; }));
-  EXPECT_EQ(control->state(), InstrumentState::busy);
+  EXPECT_EQ(control->state(), LifecycleState::busy);
   auto const start = std::chrono::steady_clock::now();
   control->abort();
   auto const result = configured.get();
@@ -388,8 +385,8 @@ TEST(InstrumentControl, AClientAbortsOnlyItsOwnRequests) {
 
 TEST(InstrumentControl, ClosesWhileACallRunsAndAbortsComeFromOtherThreads) {
   for(int round = 0; round < 5; ++round) {
-    std::vector<InstrumentState> states; // the listener runs on the control thread, then on the closing thread
-    auto control = open("probe:blocking", [&](InstrumentState state) { states.push_back(state); });
+    std::vector<LifecycleState> states; // the listener runs on the control thread, then on the closing thread
+    auto control = open("probe:blocking", [&](LifecycleState state) { states.push_back(state); });
     auto [configure_done, configured] = promised<RfbenchSpectrumSettings>();
     control->configure(1, centered(2e9), std::move(configure_done));
     auto [queued_done, queued] = promised<rfbench::SpectrumLimits>();
@@ -411,8 +408,8 @@ TEST(InstrumentControl, ClosesWhileACallRunsAndAbortsComeFromOtherThreads) {
     aborters.clear();
     EXPECT_EQ(configured.get().error().status, RFBENCH_ERROR_ABORTED);
     queued.wait(); // it ran, when the aborters ended the configure before close, or close refused it
-    EXPECT_EQ(control->state(), InstrumentState::closed);
-    EXPECT_EQ(states.back(), InstrumentState::closed);
+    EXPECT_EQ(control->state(), LifecycleState::closed);
+    EXPECT_EQ(states.back(), LifecycleState::closed);
     auto [late_done, late] = promised<rfbench::SpectrumLimits>();
     control->limits(0, std::move(late_done));
     EXPECT_FALSE(late.get().has_value()) << "a closed instrument refuses requests";
@@ -423,7 +420,7 @@ TEST(InstrumentControl, DestructionEndsABlockingSweepAndItsWaiters) {
   auto control = open("probe:blocking");
   auto [waiting_done, waiting] = promised<ResultPointer>();
   control->acquire(0, 10s, std::move(waiting_done));
-  ASSERT_TRUE(eventually([&] { return control->state() == InstrumentState::sweeping; }));
+  ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::streaming; }));
   control.reset();
   EXPECT_EQ(waiting.get().error().status, RFBENCH_ERROR_ABORTED);
 }
@@ -431,9 +428,9 @@ TEST(InstrumentControl, DestructionEndsABlockingSweepAndItsWaiters) {
 TEST(InstrumentControl, SweepingForSubscribersIsNotBusy) {
   auto control = open("sim:spectrum");
   auto const queue = control->add_subscriber(rfbench::Subscriber::Policy::latest);
-  ASSERT_TRUE(eventually([&] { return control->state() == InstrumentState::sweeping; }));
+  ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::streaming; }));
   control->remove_subscriber(queue);
-  EXPECT_TRUE(eventually([&] { return control->state() == InstrumentState::open; }));
+  EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::open; }));
 }
 
 TEST(InstrumentControl, SubscribersGetTheSameTracesUntilTheyUnsubscribe) {
@@ -450,7 +447,7 @@ TEST(InstrumentControl, SubscribersGetTheSameTracesUntilTheyUnsubscribe) {
   control->remove_subscriber(first_queue);
   first.stop();
   std::size_t const first_count = first.count;
-  EXPECT_TRUE(eventually([&] { return control->state() == InstrumentState::open; }));
+  EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::open; }));
   EXPECT_EQ(first.count, first_count);
   EXPECT_EQ(second.count, second_count);
   std::scoped_lock const lock{first.mutex, second.mutex};
@@ -505,28 +502,15 @@ TEST(InstrumentControl, AnAcquireWithoutSubscribersSweepsOnceOrTimesOut) {
   auto [sim_done, sim_trace] = promised<ResultPointer>();
   sim->acquire(0, 5s, std::move(sim_done));
   ASSERT_TRUE(sim_trace.get().has_value());
-  EXPECT_TRUE(eventually([&] { return sim->state() == InstrumentState::open; }));
+  EXPECT_TRUE(eventually([&] { return sim->state() == LifecycleState::open; }));
   auto silent = open("probe:silent");
   auto [silent_done, silent_trace] = promised<ResultPointer>();
   silent->acquire(0, 300ms, std::move(silent_done));
   EXPECT_EQ(silent_trace.get().error().status, RFBENCH_ERROR_TIMEOUT);
 }
 
-TEST(InstrumentControl, ADisconnectedDeviceMarksTheInstrumentAndRefusesRequests) {
-  std::atomic<bool> told = false;
-  auto control = open("probe:gone", [&](InstrumentState state) { told = told || state == InstrumentState::disconnected; });
-  auto [done, acquired] = promised<ResultPointer>();
-  control->acquire(0, 5s, std::move(done));
-  EXPECT_EQ(acquired.get().error().status, RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(control->state(), InstrumentState::disconnected);
-  EXPECT_TRUE(told);
-  auto [configure_done, configured] = promised<RfbenchSpectrumSettings>();
-  control->configure(0, centered(2e9), std::move(configure_done));
-  EXPECT_EQ(configured.get().error().status, RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(probe.configures, 0) << "the driver is not called again";
-  control->close();
-  EXPECT_EQ(control->state(), InstrumentState::closed);
-}
+// The disconnected instrument's refusals and the on_state notification moved to ut_lifecycle: the transition table's disconnected
+// rows and the Engine class scenarios cover them.
 
 TEST(InstrumentControl, DeviceSettingsQueueLikeOtherRequests) {
   auto control = open("sim:spectrum");

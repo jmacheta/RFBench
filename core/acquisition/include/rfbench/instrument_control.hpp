@@ -19,6 +19,7 @@
 
 #include "rfbench/buffer_pool.hpp"
 #include "rfbench/instrument.hpp"
+#include "rfbench/instrument_lifecycle.hpp"
 #include "rfbench/result.hpp"
 #include "rfbench/subscriber.hpp"
 
@@ -47,6 +48,11 @@
 // verified nothing and gets the kill.
 //
 // A read-modify-write of the settings is one request, so that nothing runs between its read and its write.
+//
+// The instrument lives in the lifecycle states of plan §2.6; every user call meets the outcome the transition table of instrument_lifecycle.hpp
+// gives for its (state, call) pair, and no call hangs or throws: a refused call answers at once, with WRONG_STATE in a closed or closing
+// instrument and with DISCONNECTED once the device is gone. Engine is the one place that opens instruments (Opening, and with it IN_USE and
+// BUSY for a held or busy address); close runs through Closing into Closed.
 
 namespace rfbench {
 
@@ -162,26 +168,19 @@ inline constexpr ClientId engine_client = ~ClientId{0};
 // The byte budget of the BufferPool of one instrument: tens of full-size traces, so that slow consumers do not starve the producer.
 inline constexpr std::size_t default_buffer_pool_bytes = 16U << 20U;
 
-enum class InstrumentState : std::uint8_t {
-  open,         // idle
-  busy,         // a blocking driver call runs: open, configure, settings
-  sweeping,     // the instrument sweeps for subscribers or an acquire
-  disconnected, // the device is gone; every request fails with RFBENCH_ERROR_DISCONNECTED
-  closed,
-};
-
 class InstrumentControl {
 public:
   /**
-   * Starts the control thread of an open instrument.
+   * Starts the control thread of an open instrument; it is Opening until the thread has read its settings.
    *
    * @param instrument the instrument; nothing else calls it from now on
-   * @param on_state called with every change of state, nullptr for none
+   * @param on_state called with every change of state on the thread that caused it, never with the instrument's mutex held; it must not
+   *                 call back into this instrument
    * @param on_mode_changed called on the control thread with the capabilities usable after each mode switch, nullptr for none
    * @param arbiter who may change the instrument, ExclusiveControl for nullptr
    * @param buffer_pool_bytes the byte budget of the instrument's BufferPool, default_buffer_pool_bytes for 0
    */
-  explicit InstrumentControl(Instrument instrument, std::move_only_function<void(InstrumentState)> on_state = nullptr,
+  explicit InstrumentControl(Instrument instrument, std::move_only_function<void(LifecycleState)> on_state = nullptr,
                              std::move_only_function<void(std::vector<std::string>)> on_mode_changed = nullptr,
                              std::unique_ptr<ControlArbiter> arbiter = nullptr, std::size_t buffer_pool_bytes = 0);
 
@@ -194,11 +193,11 @@ public:
   ~InstrumentControl();
 
   /**
-   * Tells the state.
+   * Tells the lifecycle state.
    *
    * @return the state now
    */
-  [[nodiscard]] InstrumentState state() const noexcept;
+  [[nodiscard]] LifecycleState state() const noexcept;
 
   /**
    * Asks for control of the instrument. A take fails the queued changes the arbiter no longer allows with not_controller_status, and a take
@@ -207,13 +206,15 @@ public:
    * @param client who asks
    * @param force take it from the current controller when there is one
    *
-   * @return the epoch to stamp changes with, or RFBENCH_ERROR_IN_USE when someone else controls it and force is false
+   * @return the epoch to stamp changes with, RFBENCH_ERROR_IN_USE when someone else controls it and force is false, RFBENCH_ERROR_WRONG_STATE
+   *         when the instrument is closed or closing, or RFBENCH_ERROR_DISCONNECTED when the device is gone
    */
   [[nodiscard]] std::expected<ControlEpoch, Error> take(ClientId client, bool force);
 
   /**
    * Gives control back, as the controller only: the epoch grows, the queued changes that carried it fail with not_controller_status and
-   * every output switches off before a later request runs. Until someone takes control again, any client may change the instrument.
+   * every output switches off before a later request runs. Until someone takes control again, any client may change the instrument. A
+   * release the lifecycle refuses (a closed, closing or disconnected instrument) does nothing.
    *
    * @param client who releases
    */
@@ -361,7 +362,7 @@ public:
    *
    * @param client who asks
    * @param timeout how long to wait; when it passes, done gets RFBENCH_ERROR_TIMEOUT and the sweep that started goes on
-   * @param done gets the result or the error
+   * @param done gets the result, the state refusal (WRONG_STATE or DISCONNECTED) when the lifecycle refuses the call, or the error
    */
   void acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Result const>> done);
 
@@ -373,7 +374,8 @@ public:
    * @param policy the queue's policy, Latest or Lossless
    * @param capacity the results the lossless queue holds before its oldest drops out
    *
-   * @return the subscriber, until it is released, removed or closed
+   * @return the subscriber, until it is released, removed or closed; nullptr when the lifecycle refuses the call (the instrument is
+   *         closed, closing or disconnected)
    */
   [[nodiscard]] std::shared_ptr<Subscriber> add_subscriber(Subscriber::Policy policy, std::size_t capacity = 1);
 
@@ -397,8 +399,8 @@ public:
   void abort(ClientId client);
 
   /**
-   * Refuses new requests, aborts the running call, fails the queued ones, stops the control thread and closes the instrument. Any thread
-   * but the control thread may call it, also while others abort; a second call waits for the first.
+   * Refuses new requests, aborts the running call, fails the queued ones, stops the control thread and closes the instrument, taking it
+   * through Closing to Closed. Any thread but the control thread may call it, also while others abort; a second call waits for the first.
    */
   void close();
 
@@ -435,12 +437,13 @@ private:
   std::optional<SignalSource> source;
   BufferPool pool; // the blocks of the sweeps, one instrument's budget
   bool outputs;    // the instrument has outputs
-  std::move_only_function<void(InstrumentState)> on_state;
+  std::move_only_function<void(LifecycleState)> on_state;
   std::move_only_function<void(std::vector<std::string>)> on_mode_changed;
   std::atomic<double> max_output_level_dbm = default_max_output_level_dbm;
-  std::atomic<InstrumentState> current_state = InstrumentState::open;
-  std::uint64_t generation = 0; // control thread only: the settings generation of the last applied settings
-  bool output_asked = false;    // control thread only: the driver call set_setting or configure_source is about to make asks to switch the output on
+  std::atomic<LifecycleState> current_state = LifecycleState::opening; // the transition table of instrument_lifecycle.hpp governs it
+  std::atomic<bool> device_gone = false; // a driver call said DISCONNECTED: close must not reach the device again, not even for its outputs
+  std::uint64_t generation = 0;          // control thread only: the settings generation of the last applied settings
+  bool output_asked = false; // control thread only: the driver call set_setting or configure_source is about to make asks to switch the output on
   std::chrono::steady_clock::time_point retry_time;        // control thread only: when to sweep again after a failed acquire
   RfbenchTraceMode trace_mode = RFBENCH_TRACE_CLEAR_WRITE; // control thread only, with the members below
   std::uint32_t average_count = default_average_count;
@@ -463,8 +466,11 @@ private:
   bool job_aborted = false;                      // the running request was aborted: it calls the driver no more
   std::once_flag closed;
 
-  std::jthread control; // declared last: the threads stop before the members they use go
+  // aborter first: if control's thread cannot start, the unwind joins the aborter, whose loop takes its stop token; the other order would
+  // unwind into a control thread that nothing can stop (run() ends only on closing) and the join would hang. Both are declared last:
+  // the threads stop before the members they use go.
   std::jthread aborter;
+  std::jthread control;
 
   /**
    * Adds the engine's trace modes to settings, as the instrument has them.
@@ -502,16 +508,17 @@ private:
   void repeat_aborts(std::stop_token const &stop);
 
   /**
-   * Queues a request.
+   * Queues a request, or answers the refusal the transition table gives for the (state, call) pair at once.
    *
    * @param client who asks
+   * @param call the lifecycle kind of this request, for the transition table
    * @param offered the capability the request needs; when the instrument lacks it, done gets RFBENCH_ERROR_UNSUPPORTED
    * @param needs_control true for a request that changes the instrument; submit stamps it with the epoch of its submission
    * @param done gets the result
-   * @param call run on the control thread; it calls the driver through call_driver and returns the result
+   * @param run run on the control thread; it calls the driver through call_driver and returns the result
    */
-  template <class T, class Capability, class Call>
-  void queue(ClientId client, std::optional<Capability> InstrumentControl::*offered, bool needs_control, Done<T> done, Call call);
+  template <class T, class Capability, class Run>
+  void queue(ClientId client, LifecycleCall call, std::optional<Capability> InstrumentControl::*offered, bool needs_control, Done<T> done, Run run);
 
   /**
    * Whether a control request may still reach the driver; the mutex is held.
@@ -573,11 +580,11 @@ private:
    * closing, or the running request is aborted.
    *
    * @param call the driver call, returning a std::expected
-   * @param during the state to report while the call runs
+   * @param during the lifecycle state to report while the call runs
    *
    * @return its result
    */
-  template <class Call> [[nodiscard]] auto call_driver(Call &&call, InstrumentState during = InstrumentState::busy) -> decltype(call());
+  template <class Call> [[nodiscard]] auto call_driver(Call &&call, LifecycleState during = LifecycleState::busy) -> decltype(call());
 
   /**
    * Notes the settings generation of applied settings, or reads them back when a call failed, which may have changed them.
@@ -598,11 +605,21 @@ private:
   void sweep();
 
   /**
-   * Changes the state and tells the listener; a disconnected instrument stays disconnected until it closes.
+   * Changes the lifecycle state and tells the listener; a disconnected instrument leaves that state only for Closing or Closed, and a
+   * closed one for nothing.
    *
    * @param state the new state
    */
-  void set_state(InstrumentState state);
+  void set_state(LifecycleState state);
+
+  /**
+   * The refusal the transition table gives for a call that meets the instrument in its state, for calls that answer without queueing.
+   *
+   * @param call the lifecycle kind of the request
+   *
+   * @return the error, or nothing when the table allows the call
+   */
+  [[nodiscard]] std::optional<Error> lifecycle_refusal(LifecycleCall call) const;
 };
 
 } // namespace rfbench

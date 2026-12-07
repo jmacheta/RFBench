@@ -32,7 +32,7 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
 | `sdk/` | what a plugin author compiles against: `rfbench_plugin_api` (`plugin.h`), `rfbench_sdk` (`driver.hpp`), and the transport library `rfbench_transport` in `sdk/transport/` |
 | `core/dsp/` | `rfbench_dsp`: the spectrum from IQ as pure functions (FFT powers, segment plan, trace detector) |
 | `core/host/` | `rfbench_host`: plugin loading and search, `Instrument`, its capability adapters (incl. the `IqSpectrum` derived from IQ), `Result`, installation, log, version |
-| `core/acquisition/` | `rfbench_acquisition`: `InstrumentControl`, the epoch, the arbiter, safety, `BufferPool`, `Subscriber` |
+| `core/acquisition/` | `rfbench_acquisition`: `InstrumentControl`, `InstrumentLifecycle` and its transition table, `Engine`, the epoch, the arbiter, safety, `BufferPool`, `Subscriber` |
 | `core/analysis/` | `rfbench_analysis`: markers and measurements over results |
 | `core/rfb/` | the engine executable `rfb` |
 | `core/server/` | the frozen API server |
@@ -148,6 +148,27 @@ and marks the next delivered `Result` with `RFBENCH_RESULT_GAP`. `Subscriber` (`
 policies: `latest` holds one result and counts the replaced ones, `lossless(n)` holds n and drops the oldest on overflow, telling
 it with `RFBENCH_RESULT_GAP` on the next delivered result and a skipped counter. Publishing takes the queue's mutex, wakes its
 condition variable and never waits for the reader; there are no lock-free structures.
+
+## Instrument lifecycle
+
+An instrument lives in the states of plan §2.6 — Closed, Opening, Open, Busy, Streaming, Disconnected, Closing — and the transition table of
+`core/acquisition/instrument_lifecycle.hpp` is the single source of their rules: a data table with one rule per (state, call) pair, its outcome and
+the state the call enters. `InstrumentControl` enforces it, so every user call meets a defined outcome and nothing ever hangs or throws across the API:
+a refused call answers at once on its own thread with `RFBENCH_ERROR_WRONG_STATE` (a closed or closing instrument) or `RFBENCH_ERROR_DISCONNECTED` (the
+device is gone); `RFBENCH_ERROR_TIMEOUT` stays an acquire's runtime answer, not a state's. A request that was accepted and that a close then
+overtakes answers `RFBENCH_ERROR_ABORTED`, because closing is the engine aborting everything it had taken. The fire-and-forget calls `abort`,
+`remove_subscriber`, `release` and `close` are allowed in every state and never answer with an error. A driver call that fails `DISCONNECTED` moves
+the instrument to Disconnected, from which only `close` (or an `Engine` reopen) takes it, and once Closing begins nothing pulls the instrument back
+out of it.
+
+`Engine` (`core/acquisition/engine.hpp`) is the one place that opens and closes instruments: it holds each address exactly once, answers a second
+open of a held address — also one still Opening — with `RFBENCH_ERROR_IN_USE` and one whose close is running with `RFBENCH_ERROR_BUSY`, closes
+idempotently, and on shutdown closes its instruments in the reverse order of opening with every output switched off first, which
+`InstrumentControl::close` already does before the driver closes. A disconnect during a sweep, a stream or a configuration leaves the instrument Disconnected and its handle keeps the
+address; `Engine::reopen` closes the dead handle and opens the address again, switching the outputs off on the returned device before any other
+call reaches it. There is no background reconnect: reopening is an explicit call. The sim's scenario fault `until_reopen` moves a device's return
+to a later open of the address, so the whole cycle runs deterministically; the tests are one parameterized case per pair of the table on a gated
+fake driver (`tests/ut_lifecycle.cpp`) and the §2.6 scenarios per capability class through the Engine.
 
 ## Transport library
 

@@ -92,12 +92,18 @@ gtest_discover_tests(rfbench_ut_iq_spectrum)
 add_executable(rfbench_ut_acquisition ut_buffers.cpp ut_instrument_control.cpp)
 target_link_libraries(rfbench_ut_acquisition PRIVATE rfbench_acquisition GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_acquisition sim)
-gtest_discover_tests(rfbench_ut_acquisition)
+gtest_discover_tests(rfbench_ut_acquisition PROPERTIES TIMEOUT 120)
+
+# the lifecycle transition table on a gated fake, and the §2.6 scenarios (open, close, disconnect, reopen, races) through the Engine
+add_executable(rfbench_ut_lifecycle ut_lifecycle.cpp)
+target_link_libraries(rfbench_ut_lifecycle PRIVATE rfbench_acquisition GTest::gtest_main)
+rfbench_link_builtin_plugins(rfbench_ut_lifecycle sim)
+gtest_discover_tests(rfbench_ut_lifecycle PROPERTIES TIMEOUT 120)
 
 add_executable(rfbench_ut_safety ut_safety.cpp)
 target_link_libraries(rfbench_ut_safety PRIVATE rfbench_acquisition GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_safety sim)
-gtest_discover_tests(rfbench_ut_safety)
+gtest_discover_tests(rfbench_ut_safety PROPERTIES TIMEOUT 120)
 
 # the scenario simulator: correct and failing scenarios per capability class through the host, and random settings sequences (plan §5)
 add_executable(rfbench_ut_sim ut_scenarios.cpp ut_sim_properties.cpp)

@@ -28,6 +28,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using control_test::eventually;
+using control_test::inline_address;
 using control_test::promised;
 using rfbench::driver::fail;
 using rfbench::driver::Result;
@@ -51,15 +52,6 @@ struct ScenarioCase {
   std::string_view name;
   std::string_view body;
 };
-
-/**
- * Makes a sim address that carries a scenario as inline JSON.
- *
- * @param body the scenario JSON
- *
- * @return the address
- */
-[[nodiscard]] std::string inline_address(std::string_view body) { return "sim:" + std::string{body}; }
 
 /**
  * Opens an instrument and says that it worked.
@@ -454,7 +446,7 @@ TEST(Scenario, TimeoutsBadRepliesAndDisconnectsComeBackAsStatuses) {
       {"timeout", R"("timeout_calls":2)", RFBENCH_ERROR_TIMEOUT},
       {"bad reply", R"("bad_reply_call":2)", RFBENCH_ERROR_DEVICE},
       {"disconnect by calls", R"("disconnect_calls":1)", RFBENCH_ERROR_DISCONNECTED},
-  }}; // disconnect_blocks is a data-call fault: the mid-stream test below covers it
+  }}; // disconnect_blocks is a data-call fault: the ClassScenarios cases in ut_lifecycle.cpp (the moved mid-stream test) cover it
   for(Case const &test : cases) {
     std::string const body = R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{)" + std::string{test.faults} + "}}";
     auto const instrument = open_instrument(inline_address(body));
@@ -493,19 +485,8 @@ TEST(Scenario, ABadReplyArrivesWithASanitizedMessage) {
   EXPECT_NE(error.message.find('?'), std::string::npos);
 }
 
-TEST(Scenario, ADisconnectMidStreamMarksTheControlledInstrument) {
-  std::string const body = std::string{R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"disconnect_blocks":3}})"};
-  std::atomic<bool> told = false;
-  auto control = control_test::open(inline_address(body),
-                                    [&](rfbench::InstrumentState state) { told = told || state == rfbench::InstrumentState::disconnected; });
-  auto const queue = control->add_subscriber(rfbench::Subscriber::Policy::lossless, 100);
-  EXPECT_TRUE(eventually([&] { return control->state() == rfbench::InstrumentState::disconnected; })) << "the stream died after its third block";
-  EXPECT_TRUE(told);
-  control->remove_subscriber(queue);
-  auto [done, settings] = promised<RfbenchSpectrumSettings>();
-  control->settings(0, std::move(done));
-  EXPECT_EQ(settings.get().error().status, RFBENCH_ERROR_DISCONNECTED);
-}
+// A disconnect mid-stream through the controlled instrument, the DISCONNECTED refusals that follow and the reopen are covered in
+// ut_lifecycle: Classes/ClassScenarios/spectrum and the transition table's disconnected rows.
 
 TEST(Scenario, TheHostEventCarriesTheCapabilityInstance) {
   std::string const body = std::string{R"({"capabilities":[{"class":"waveform.v1"}],"faults":{"event_call":1}})"};

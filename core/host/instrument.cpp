@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -57,9 +58,10 @@ constexpr std::uint32_t highest_trigger_mode = RFBENCH_TRIGGER_MODE_SINGLE;
  * @return the error
  */
 [[nodiscard]] Error make_error(RfbenchStatus status, RfbenchError const &error) {
-  return {.status = status > RFBENCH_ERROR_WRONG_MODE ? RFBENCH_ERROR_INTERNAL : status,
-          .field = error.field,
-          .message = error.message == nullptr ? std::string{} : std::string{error.message}};
+  std::int64_t const raw =
+      static_cast<std::int64_t>(status); // widened first: a C enum's value from a foreign driver can be outside its enumerators, of either sign
+  RfbenchStatus const known = raw < RFBENCH_OK || raw > RFBENCH_ERROR_BUSY ? RFBENCH_ERROR_INTERNAL : status;
+  return {.status = known, .field = error.field, .message = error.message == nullptr ? std::string{} : std::string{error.message}};
 }
 
 /**

@@ -7,6 +7,7 @@
 #include <expected>
 #include <future>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -28,7 +29,7 @@ namespace control_test {
  * @return the instrument
  */
 [[nodiscard]] inline std::unique_ptr<rfbench::InstrumentControl>
-open(std::string_view address, std::move_only_function<void(rfbench::InstrumentState)> on_state = nullptr, std::size_t buffer_pool_bytes = 0) {
+open(std::string_view address, std::move_only_function<void(rfbench::LifecycleState)> on_state = nullptr, std::size_t buffer_pool_bytes = 0) {
   auto instrument = rfbench::Instrument::open(address);
   EXPECT_TRUE(instrument.has_value());
   return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state), nullptr, nullptr, buffer_pool_bytes);
@@ -44,6 +45,15 @@ template <class T> [[nodiscard]] inline std::pair<rfbench::Done<T>, std::future<
   auto future = promise->get_future();
   return {[promise](std::expected<T, rfbench::Error> result) { promise->set_value(std::move(result)); }, std::move(future)};
 }
+
+/**
+ * Makes a sim address that carries a scenario as inline JSON.
+ *
+ * @param body the scenario JSON
+ *
+ * @return the address
+ */
+[[nodiscard]] inline std::string inline_address(std::string_view body) { return "sim:" + std::string{body}; }
 
 /**
  * Waits until a condition holds.
