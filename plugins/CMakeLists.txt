@@ -1,8 +1,8 @@
-rfbench_add_plugin(sim SOURCES sim/sim_plugin.cpp)
+rfbench_add_plugin(sim SOURCES sim/sim_plugin.cpp LIBRARIES fmt::fmt)
 # serial ports, sockets and child processes are implemented for POSIX only
 if (UNIX)
-  rfbench_add_plugin(tinysa SOURCES tinysa/tinysa_plugin.cpp LIBRARIES rfbench_transport)
-  rfbench_add_plugin(librevna SOURCES librevna/librevna_plugin.cpp LIBRARIES rfbench_transport)
+  rfbench_add_plugin(tinysa SOURCES tinysa/tinysa_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
+  rfbench_add_plugin(librevna SOURCES librevna/librevna_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
 endif ()
 
 # the SoapySDR driver, when SoapySDR is installed; it finds its own module with dladdr, and its profiles in soapysdr_profiles next to it
@@ -15,6 +15,7 @@ if (SoapySDR_FOUND AND UNIX)
     LIBRARIES
     SoapySDR
     nlohmann_json::nlohmann_json
+    fmt::fmt
     ${CMAKE_DL_LIBS}
   )
   file(GLOB profiles CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/soapysdr/profiles/*.json)

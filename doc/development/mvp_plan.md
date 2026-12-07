@@ -351,6 +351,8 @@ Strata does not commit. One task at a time (the server has one slot).
 | plots from many devices | the GUI beyond the minimum | every result carries axes and units |
 | a federation of servers | the web API works | a remote instrument as a driver-client of the web API |
 | a DSP pool | control-task latency > 100 ms at full throughput | `rfbench_dsp` is pure functions |
+| SIMD FFTs and a GPU backend (Vulkan compute, the [roadmap's D9](../roadmap.md#open-decisions)) | a measured heavy stage on the CPU | `rfbench_dsp` is pure functions, the CPU is the reference |
+| the `stream[s]` thread reading into pool buffers (§2.3) | multi-channel IQ (S7) | `RFBENCH_INSTRUMENT_CONCURRENT_READ`, `Iq::read` into the `BufferPool`, `Subscriber` |
 | the ABI freeze (revision 1) | the first plugin author outside the repository | the revision exchanged in both directions |
 | LibreCAL (VNA calibration) | after S6 | `device_settings` + `s_parameters` |
 | raising the GCC minimum | the clang tools handle reflection, or a step needs a library from GCC 15+ | — |

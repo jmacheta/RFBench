@@ -13,12 +13,10 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <numbers>
 #include <optional>
 #include <sstream>
 #include <stop_token>
@@ -27,12 +25,14 @@
 #include <thread>
 #include <vector>
 
+#include <fmt/format.h>
+
 // SoapySDR 0.8 includes <ciso646>, which warns since C++20
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcpp"
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Errors.hpp>
-#include <SoapySDR/Formats.hpp>
+#include <SoapySDR/Formats.hpp> // SOAPY_SDR_CF32
 #pragma GCC diagnostic pop
 #include <dlfcn.h>
 
@@ -230,13 +230,13 @@ public:
   [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const;
 
   /**
-   * Returns the table of one instance.
+   * Returns one instance: the instrument as its own instance self, with its table.
    *
    * @param index the instance's number
    *
-   * @return the table, or nullptr for an index the instrument does not have
+   * @return the instance, with both members null for an index the instrument does not have
    */
-  [[nodiscard]] void const *capability_ops(std::uint32_t index) const noexcept;
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
 
   /** Ends a blocking read; a control call ends when SoapySDR returns. */
   void abort() noexcept;
@@ -346,7 +346,7 @@ public:
   void stop();
 
 private:
-  SoapyInstrument(RfbenchHost const *host, SoapySDR::Device *device, std::size_t channel, Arguments arguments);
+  SoapyInstrument(SoapySDR::Device *device, std::size_t channel, Arguments arguments);
 
   /**
    * Lets the control thread take the stream from a read.
@@ -452,7 +452,6 @@ private:
    */
   void report(RfbenchSignalSourceSettings &applied) const;
 
-  RfbenchHost const *host;
   SoapySDR::Device *device;
   std::size_t channel;
   Arguments arguments;
@@ -488,8 +487,8 @@ private:
   std::jthread tx_writer;
 };
 
-SoapyInstrument::SoapyInstrument(RfbenchHost const *host, SoapySDR::Device *device, std::size_t channel, Arguments arguments)
-    : host{host}, device{device}, channel{channel}, arguments{std::move(arguments)} {}
+SoapyInstrument::SoapyInstrument(SoapySDR::Device *device, std::size_t channel, Arguments arguments)
+    : device{device}, channel{channel}, arguments{std::move(arguments)} {}
 
 Outcome<std::unique_ptr<SoapyInstrument>> SoapyInstrument::open(RfbenchHost const *host, std::string_view address) {
   auto parsed = rfbench::soapysdr::parse_address(address);
@@ -507,7 +506,7 @@ Outcome<std::unique_ptr<SoapyInstrument>> SoapyInstrument::open(RfbenchHost cons
   } catch(std::exception const &error) {
     return fail(RFBENCH_ERROR_DEVICE, std::string{"SoapySDR cannot open "} + std::string{address} + ": " + error.what());
   }
-  std::unique_ptr<SoapyInstrument> instrument{new SoapyInstrument{host, device, channel, *std::move(parsed)}};
+  std::unique_ptr<SoapyInstrument> instrument{new SoapyInstrument{device, channel, *std::move(parsed)}};
   try {
     if(channel >= device->getNumChannels(SOAPY_SDR_RX)) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the device has " + std::to_string(device->getNumChannels(SOAPY_SDR_RX)) + " receive channels");
@@ -646,18 +645,20 @@ Result SoapyInstrument::capability_info(std::uint32_t index, RfbenchCapabilityIn
   return {};
 }
 
-void const *SoapyInstrument::capability_ops(std::uint32_t index) const noexcept {
+RfbenchCapability SoapyInstrument::capability_ops(std::uint32_t index) noexcept {
   bool const transceiver = has_transmitter();
   switch(index) {
   case 0:
-    return &rfbench::driver::iq_v1<SoapyInstrument>;
+    return {.self = this, .ops = &rfbench::driver::iq_v1<SoapyInstrument>};
   case 1:
-    return transceiver ? static_cast<void const *>(&rfbench::driver::signal_source_v1<SoapyInstrument>)
-                       : static_cast<void const *>(&rfbench::driver::device_settings_v1<SoapyInstrument>);
+    return {.self = this,
+            .ops = transceiver ? static_cast<void const *>(&rfbench::driver::signal_source_v1<SoapyInstrument>)
+                               : static_cast<void const *>(&rfbench::driver::device_settings_v1<SoapyInstrument>)};
   case 2:
-    return transceiver ? &rfbench::driver::device_settings_v1<SoapyInstrument> : nullptr;
+    return transceiver ? RfbenchCapability{.self = this, .ops = static_cast<void const *>(&rfbench::driver::device_settings_v1<SoapyInstrument>)}
+                       : RfbenchCapability{};
   default:
-    return nullptr;
+    return {};
   }
 }
 
@@ -883,10 +884,10 @@ Result SoapyInstrument::set(std::string_view name, RfbenchValue const &requested
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " has another type");
   }
   if(entry->type == RFBENCH_VALUE_NUMBER && !std::isnan(entry->range.min) && !is_within(entry->range, requested.number)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("{} must lie within {:g} to {:g}", name, entry->range.min, entry->range.max));
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("{} must lie within {:g} to {:g}", name, entry->range.min, entry->range.max));
   }
   if(entry->type == RFBENCH_VALUE_INTEGER && !std::isnan(entry->range.min) && !is_within(entry->range, static_cast<double>(requested.integer))) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("{} must lie within {:g} to {:g}", name, entry->range.min, entry->range.max));
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("{} must lie within {:g} to {:g}", name, entry->range.min, entry->range.max));
   }
   if(entry->type == RFBENCH_VALUE_CHOICE && (requested.text == nullptr || !std::ranges::contains(entry->choices, requested.text))) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " takes one of its choices");
@@ -1260,11 +1261,11 @@ Result SoapyInstrument::configure(RfbenchSignalSourceSettings const &requested, 
   auto const has = [&](RfbenchSignalSourceField field) { return (requested.fields & field) != 0; };
   if(has(RFBENCH_SOURCE_FREQUENCY) && !is_within(tx_frequency_range, requested.frequency_hz)) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
-                std::format("the frequency must lie within {:g} to {:g} Hz", tx_frequency_range.min, tx_frequency_range.max),
+                fmt::format("the frequency must lie within {:g} to {:g} Hz", tx_frequency_range.min, tx_frequency_range.max),
                 RFBENCH_SOURCE_FREQUENCY);
   }
   if(auto const levels = tx_levels(profile, tx_gain_range); has(RFBENCH_SOURCE_LEVEL) && !is_within(*levels, requested.level_dbm)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the level must lie within {:g} to {:g} dBm", levels->min, levels->max),
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the level must lie within {:g} to {:g} dBm", levels->min, levels->max),
                 RFBENCH_SOURCE_LEVEL);
   }
   bool const was_on = tx_on;

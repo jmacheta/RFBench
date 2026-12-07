@@ -1,13 +1,13 @@
 // The engine executable: plugin search, logging and the commands.
 #include <algorithm>
 #include <filesystem>
-#include <format>
-#include <print>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <fmt/format.h>
 
 #ifdef RFBENCH_SERVER
 #include "commands.hpp"
@@ -49,11 +49,11 @@ constexpr std::string_view server_usage = R"(  serve [--port <n>] [--listen <add
  * Prints the usage of the commands that this build has.
  */
 void print_usage() {
-  std::print("{}", usage_head);
+  fmt::print("{}", usage_head);
 #ifdef RFBENCH_SERVER
-  std::print("{}", server_usage);
+  fmt::print("{}", server_usage);
 #endif
-  std::print("{}", devices_usage);
+  fmt::print("{}", devices_usage);
 }
 
 /**
@@ -64,7 +64,7 @@ void print_usage() {
  * @return the exit code 2
  */
 int usage_error(std::string_view message) {
-  std::println(stderr, "rfb: {}\nTry 'rfb --help'.", message);
+  fmt::println(stderr, "rfb: {}\nTry 'rfb --help'.", message);
   return 2;
 }
 
@@ -77,7 +77,7 @@ int list_devices() {
   auto const plugins = rfbench::plugins();
   auto const errors = rfbench::plugin_errors();
   if(plugins.empty() && errors.empty()) {
-    std::println("no plugins");
+    fmt::println("no plugins");
   }
   auto width = [&](auto member) {
     return std::ranges::max(plugins | std::views::transform([&](rfbench::PluginInfo const &plugin) { return (plugin.*member).size(); }), {});
@@ -87,13 +87,13 @@ int list_devices() {
   auto const origin_width = width(&rfbench::PluginInfo::origin);
   for(rfbench::PluginInfo const &plugin : plugins) {
     std::string const drivers = plugin.drivers.empty() ? "-" : std::ranges::to<std::string>(plugin.drivers | std::views::join_with(','));
-    std::println("{:<{}} {:<{}} {:<{}} {}", plugin.name, name_width, plugin.version, version_width, plugin.origin, origin_width, drivers);
+    fmt::println("{:<{}} {:<{}} {:<{}} {}", plugin.name, name_width, plugin.version, version_width, plugin.origin, origin_width, drivers);
   }
   for(std::string const &error : errors) {
-    std::println("refused: {}", error);
+    fmt::println("refused: {}", error);
   }
   for(rfbench::DeviceInfo const &device : rfbench::discover()) {
-    std::println("{}\t{}\t{}\t{}\t{}", device.address, device.vendor, device.model, device.serial, device.label);
+    fmt::println("{}\t{}\t{}\t{}\t{}", device.address, device.vendor, device.model, device.serial, device.label);
   }
   return 0;
 }
@@ -107,33 +107,35 @@ int list_devices() {
  */
 int run(std::span<std::string_view const> args) {
   std::vector<std::filesystem::path> plugin_paths;
-  std::vector<std::string_view> rest; // the command and its own arguments
-  for(std::size_t i = 0; i < args.size(); ++i) {
-    std::string_view const arg = args[i];
+  // the global options stand only before the command; from the first argument that is not one on, everything is the command's own
+  std::size_t first = 0;
+  for(; first < args.size(); ++first) {
+    std::string_view const arg = args[first];
     if(arg == "--help") {
       print_usage();
       return 0;
     }
     if(arg == "--version") {
-      std::println("rfb {}", rfbench::version());
+      fmt::println("rfb {}", rfbench::version());
       return 0;
     }
     if(arg == "--log-level" || arg == "--plugin-path") {
-      if(i + 1 == args.size()) {
-        return usage_error(std::format("{} needs a value", arg));
+      if(first + 1 == args.size()) {
+        return usage_error(fmt::format("{} needs a value", arg));
       }
-      std::string_view const value = args[++i];
+      std::string_view const value = args[++first];
       if(arg == "--plugin-path") {
         plugin_paths.emplace_back(value);
       } else if(auto const level = rfbench::parse_log_level(value); level.has_value()) {
         rfbench::set_log_level(*level);
       } else {
-        return usage_error(std::format("unknown log level '{}'", value));
+        return usage_error(fmt::format("unknown log level '{}'", value));
       }
     } else {
-      rest.push_back(arg);
+      break;
     }
   }
+  std::span<std::string_view const> const rest = args.subspan(first); // the command and its own arguments
   if(rest.empty()) {
     return usage_error("no command");
   }
@@ -153,10 +155,10 @@ int run(std::span<std::string_view const> args) {
   }
 #endif
   if(command != "devices") {
-    return usage_error(command.starts_with('-') ? std::format("unknown option '{}'", command) : std::format("unknown command '{}'", command));
+    return usage_error(command.starts_with('-') ? fmt::format("unknown option '{}'", command) : fmt::format("unknown command '{}'", command));
   }
   if(rest.size() > 1) {
-    return usage_error(std::format("unexpected argument '{}'", rest[1]));
+    return usage_error(fmt::format("unexpected argument '{}'", rest[1]));
   }
   load();
   return list_devices();
@@ -166,7 +168,14 @@ int run(std::span<std::string_view const> args) {
 
 int main(int argc, char **argv) {
   std::vector<std::string_view> const args(argv + 1, argv + argc); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv is a C array
-  int const code = run(args);
+  int code = 1;
+  try { // an escaping bad_alloc or filesystem error ends with a line, not with terminate
+    code = run(args);
+  } catch(std::exception const &error) {
+    fmt::println(stderr, "rfb: {}", error.what());
+  } catch(...) {
+    fmt::println(stderr, "rfb: an unknown error");
+  }
   rfbench::shutdown_plugins();
   return code;
 }

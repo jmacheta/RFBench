@@ -7,6 +7,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # JSON of the session recordings, of the SoapySDR profiles and, with RFBENCH_SERVER=ON, of the API
 CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)
 
+# Formatting of messages: fmt, compiled (one library, hidden in every binary that links it); it makes the format-heavy translation units several times
+# faster to compile than the standard library formatting headers are. The static library is position independent so that plugin modules can link it.
+CPMAddPackage(
+  NAME fmt URL https://github.com/fmtlib/fmt/archive/refs/tags/11.2.0.tar.gz VERSION 11.2.0 SYSTEM YES OPTIONS "FMT_INSTALL OFF"
+                                                                                                               "CMAKE_POSITION_INDEPENDENT_CODE ON"
+)
+
 # the frozen server and its GUI: configured only when RFBENCH_SERVER is ON
 if (RFBENCH_SERVER)
   # WebSocket and HTTP of the API server: Boost.Beast over Boost.Asio, header-only; only Beast and what it needs are configured

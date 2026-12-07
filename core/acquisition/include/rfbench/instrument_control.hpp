@@ -8,7 +8,6 @@
 #include <deque>
 #include <expected>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,13 +26,13 @@
 // queue and run in order; while anybody waits for traces the thread sweeps in short acquire slices and serves the queue between them.
 //
 // The thread takes every trace block from its BufferPool and publishes the trace as an immutable Result that the driver wrote into
-// that block without a further copy; every consumer holds the same shared_ptr and views the same memory. When the pool is exhausted
-// the thread drops the trace — it never waits and never allocates outside the pool — and the next delivered Result carries
-// RFBENCH_RESULT_GAP.
+// that block without a further copy; every consumer holds the same shared_ptr and views the same memory. When the pool cannot give a
+// block — even after it released its free ones for the wanted size — the thread drops the trace, never waits, and the next delivered
+// Result carries RFBENCH_RESULT_GAP.
 //
-// Results come back through callbacks rather than futures, so that an event loop gets them without a thread blocked on a future: a callback
-// posts its result into the loop. A callback runs on the control thread, or on the thread that aborts, closes, takes or releases when that
-// ends a request before it ran; it must not close the instrument.
+// Traces reach consumers only through Subscriber queues, which the sweep fills without waiting for any reader: the control thread runs no
+// consumer code. The done callbacks of queued requests run on the control thread, or on the thread that aborts, closes, takes or releases
+// when that ends a request before it ran; they must not close the instrument.
 //
 // The thread applies the trace modes (max hold, min hold, average) to the traces of every instrument, so that the drivers deliver clear
 // write only; a mode restarts with a change of mode or count and with the settings generation of the traces.
@@ -42,7 +41,10 @@
 // arbiter before the driver: an old epoch or a client that may not configure fails with not_controller_status and does not call the driver.
 //
 // A take or release that changes control raises the epoch, fails the queued changes the arbiter no longer allows and switches every output
-// off before any request of the new epoch runs; reads, acquires and the engine's own outputs_off need no control.
+// off before any request of the new epoch runs; reads, acquires and the engine's own outputs_off need no control. A driver call that ends
+// with the instrument having switched modes also switches every output off before any later call runs, unless the configure or set that
+// switched asked to switch an output on at a guarded level and applied it — that output is what its requester wanted, a failed asked call
+// verified nothing and gets the kill.
 //
 // A read-modify-write of the settings is one request, so that nothing runs between its read and its write.
 
@@ -50,8 +52,6 @@ namespace rfbench {
 
 // Who made a request, so that a client can abort its own: the API server passes its session's ID, the command line 0.
 using ClientId = std::uint64_t;
-
-using SubscriptionId = std::uint64_t;
 
 // A control epoch: it grows with every takeover and release, and a queued change of an older one never reaches the driver.
 using ControlEpoch = std::uint64_t;
@@ -158,9 +158,6 @@ inline constexpr double default_max_output_level_dbm = -10.0;
 
 // The client of the requests that the engine makes itself.
 inline constexpr ClientId engine_client = ~ClientId{0};
-
-// Every subscriber gets the same immutable result; the callback runs on the control thread.
-using ResultCallback = std::move_only_function<void(std::shared_ptr<Result const> const &)>;
 
 // The byte budget of the BufferPool of one instrument: tens of full-size traces, so that slow consumers do not starve the producer.
 inline constexpr std::size_t default_buffer_pool_bytes = 16U << 20U;
@@ -285,8 +282,10 @@ public:
   void get_setting(ClientId client, std::string name, Done<Value> done);
 
   /**
-   * Queues a change of a device setting, which needs control like a configure. A change reads the spectrum settings back, so that traces
-   * taken before it are dropped.
+   * Queues a change of a device setting, which needs control like a configure. A setting flagged RFBENCH_SETTING_OUTPUT goes through the
+   * engine's safety rules like a source configure: switching it on at a level above the maximum output level, or at a level the engine
+   * cannot read, is refused with safety_limit_status, and an applied state above the limit switches the outputs off and fails the same
+   * way. A change reads the spectrum settings back, so that traces taken before it are dropped.
    *
    * @param client who asks
    * @param name the setting's name
@@ -358,22 +357,6 @@ public:
    * @param done gets the result or the error
    */
   void acquire(ClientId client, std::chrono::nanoseconds timeout, Done<std::shared_ptr<Result const>> done);
-
-  /**
-   * Adds a subscriber: while there is one, the instrument sweeps continuously and every subscriber gets every trace.
-   *
-   * @param on_trace called on the control thread with each trace
-   *
-   * @return the subscription
-   */
-  [[nodiscard]] SubscriptionId subscribe(ResultCallback on_trace);
-
-  /**
-   * Removes a subscriber. Once it returns, its callback is not running and is never called again, except when called from the callback.
-   *
-   * @param subscription what subscribe returned
-   */
-  void unsubscribe(SubscriptionId subscription);
 
   /**
    * Adds a result queue: while there is one, the instrument sweeps continuously and every queue gets every trace. The producer
@@ -449,7 +432,8 @@ private:
   std::move_only_function<void(std::vector<std::string>)> on_mode_changed;
   std::atomic<double> max_output_level_dbm = default_max_output_level_dbm;
   std::atomic<InstrumentState> current_state = InstrumentState::open;
-  std::uint64_t generation = 0;                            // control thread only: the settings generation of the last applied settings
+  std::uint64_t generation = 0; // control thread only: the settings generation of the last applied settings
+  bool output_asked = false;    // control thread only: the driver call set_setting or configure_source is about to make asks to switch the output on
   std::chrono::steady_clock::time_point retry_time;        // control thread only: when to sweep again after a failed acquire
   RfbenchTraceMode trace_mode = RFBENCH_TRACE_CLEAR_WRITE; // control thread only, with the members below
   std::uint32_t average_count = default_average_count;
@@ -464,15 +448,12 @@ private:
   bool closing = false;
   std::deque<Job> jobs;
   std::vector<Waiter> waiters;
-  std::map<SubscriptionId, std::shared_ptr<ResultCallback>> subscribers;
   std::vector<std::weak_ptr<Subscriber>> queues; // the result queues that get every sweep; a dropped queue disappears from here
-  SubscriptionId last_subscription = 0;
-  bool delivering = false;                // the control thread calls subscribers
-  std::uint64_t last_call = 0;            // the ID of the last driver call
-  std::uint64_t running_call = 0;         // the ID of the driver call that runs, 0 when none
-  std::uint64_t aborted_call = 0;         // the ID of the last call that abort marked
-  std::optional<ClientId> running_client; // whose request runs, nothing for a sweep
-  bool job_aborted = false;               // the running request was aborted: it calls the driver no more
+  std::uint64_t last_call = 0;                   // the ID of the last driver call
+  std::uint64_t running_call = 0;                // the ID of the driver call that runs, 0 when none
+  std::uint64_t aborted_call = 0;                // the ID of the last call that abort marked
+  std::optional<ClientId> running_client;        // whose request runs, nothing for a sweep
+  bool job_aborted = false;                      // the running request was aborted: it calls the driver no more
   std::once_flag closed;
 
   std::jthread control; // declared last: the threads stop before the members they use go

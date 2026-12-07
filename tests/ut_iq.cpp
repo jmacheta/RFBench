@@ -148,11 +148,12 @@ TEST(Iq, ReadsIntoTheCallersBlockWithoutCopying) {
   ASSERT_TRUE(iq.start().has_value());
   constexpr std::size_t capacity_samples = 64;
   constexpr std::size_t capacity_bytes = capacity_samples * sizeof(std::complex<float>);
-  std::shared_ptr<void> block(::operator new(capacity_bytes), [](void *memory) noexcept { ::operator delete(memory); });
-  void *const memory = block.get();
-  auto const read = iq.read(1s, std::move(block), capacity_bytes);
+  rfbench::ResultBlock block{static_cast<std::byte *>(::operator new(capacity_bytes, std::align_val_t{64})), capacity_bytes,
+                             [](void *, std::byte *memory) noexcept { ::operator delete(memory, std::align_val_t{64}); }};
+  std::byte *const memory = block.data();
+  auto read = iq.read(1s, std::move(block));
   ASSERT_TRUE(read.has_value()) << read.error().message;
-  EXPECT_EQ(read->data.block.get(), memory) << "the consumer sees the samples in the block the driver wrote";
+  EXPECT_EQ(read->data.block.data(), memory) << "the consumer sees the samples in the block the driver wrote";
   EXPECT_GT(read->data.count, 0U);
   EXPECT_EQ(read->data.format, RFBENCH_SAMPLES_CF32);
   EXPECT_EQ(read->header.capability_id, RFBENCH_IQ_V1);
@@ -282,9 +283,11 @@ TEST(Iq, TheDriverTableKeepsToAnOlderBlockSize) {
   RfbenchInstrument handle{};
   RfbenchError error{};
   ASSERT_EQ(sim->driver->open(&host, "sim:iq", &handle, &error), RFBENCH_OK);
-  auto const *const table = static_cast<RfbenchIqV1 const *>(handle.ops->capability_ops(handle.self, 0)); // the sim's rx0 is the IQ instance
+  RfbenchCapability const instance = handle.ops->capability_ops(handle.self, 0); // the sim's rx0 is the IQ instance
+  auto const *const table = static_cast<RfbenchIqV1 const *>(instance.ops);
   ASSERT_NE(table, nullptr);
-  ASSERT_EQ(table->start(handle.self, &error), RFBENCH_OK);
+  ASSERT_NE(instance.self, nullptr);
+  ASSERT_EQ(table->start(instance.self, &error), RFBENCH_OK);
   std::vector<std::complex<float>> samples(64);
   RfbenchIqBlock block{};
   block.struct_size = offsetof(RfbenchIqBlock, full_scale); // an engine that knew the block up to settings_generation
@@ -293,10 +296,10 @@ TEST(Iq, TheDriverTableKeepsToAnOlderBlockSize) {
   block.samples.channels = 1;
   block.samples.format = RFBENCH_SAMPLES_CF32;
   block.full_scale = -1.0;
-  ASSERT_EQ(table->read(handle.self, 1'000'000'000, &block, &error), RFBENCH_OK);
+  ASSERT_EQ(table->read(instance.self, 1'000'000'000, &block, &error), RFBENCH_OK);
   EXPECT_EQ(block.struct_size, offsetof(RfbenchIqBlock, full_scale));
   EXPECT_GT(block.count, 0U);
   EXPECT_EQ(block.full_scale, -1.0);
-  table->stop(handle.self);
+  table->stop(instance.self);
   handle.ops->close(handle.self);
 }

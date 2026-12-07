@@ -4,7 +4,8 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
-#include <print>
+
+#include <fmt/base.h>
 
 namespace rfbench {
 
@@ -25,7 +26,7 @@ void log(RfbenchLogLevel level, std::string_view message) {
   }
   auto const index = static_cast<std::size_t>(level);
   std::scoped_lock const lock{write_mutex};
-  std::println(stderr, "{} {}", level_names[index < level_names.size() ? index : level_names.size() - 1], message);
+  fmt::println(stderr, "{} {}", level_names[index < level_names.size() ? index : level_names.size() - 1], message);
 }
 
 std::optional<RfbenchLogLevel> parse_log_level(std::string_view name) {

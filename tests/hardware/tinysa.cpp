@@ -5,10 +5,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <print>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <fmt/base.h>
 
 #include <gtest/gtest.h>
 
@@ -225,7 +226,7 @@ TEST_F(TinySaHardware, TheStrongestFmStationHasAChannelPowerAboveTheNoiseFloor) 
   auto const peaks = rfbench::find_peaks(*scan, 1, std::nullopt, 6.0);
   ASSERT_FALSE(peaks.empty()) << "no FM station stands 6 dB out of the band";
   double const station_hz = std::round(peaks.front().frequency_hz / 100e3) * 100e3; // FM channels lie on a 100 kHz raster
-  std::println("  the strongest station: {:.1f} MHz", station_hz / 1e6);
+  fmt::println("  the strongest station: {:.1f} MHz", station_hz / 1e6);
   RfbenchSpectrumSettings settings = range(station_hz, 1.5e6, 450);
   settings.rbw_hz = 10e3;
   settings.rbw_auto = false;
@@ -240,7 +241,7 @@ TEST_F(TinySaHardware, TheStrongestFmStationHasAChannelPowerAboveTheNoiseFloor) 
       {.name = "C1", .type = rfbench::MeasurementType::channel_power, .center_hz = station_hz, .bandwidth_hz = 200e3},
       {.name = "O1", .type = rfbench::MeasurementType::obw, .center_hz = station_hz, .bandwidth_hz = 400e3}};
   auto const values = rfbench::evaluate(measurements, *trace, applied->rbw_hz * limits->limits.rbw_enbw_ratio);
-  std::println("  channel power {:.1f} dBm, noise floor {:.1f} dBm in 200 kHz, OBW {:.0f} kHz", values[0].power, values[0].noise_floor,
+  fmt::println("  channel power {:.1f} dBm, noise floor {:.1f} dBm in 200 kHz, OBW {:.0f} kHz", values[0].power, values[0].noise_floor,
                values[1].bandwidth_hz / 1e3);
   EXPECT_FALSE(values[0].is_near_noise_floor);
   EXPECT_GT(values[0].power, -100.0);

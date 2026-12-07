@@ -3,14 +3,12 @@
 // device, or tinysa:replay=<file> for a recorded session. device_settings.v1 has the Ultra's LNA, the spur removal and the battery voltage.
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <format>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -20,6 +18,8 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include "rfbench/driver.hpp"
 #include "rfbench/plugin.h"
@@ -272,7 +272,7 @@ struct State {
  * @return the command without its line end
  */
 [[nodiscard]] std::string scan_command(State const &state) {
-  return std::format("scan {:.0f} {:.0f} {} 2", state.start_hz, state.stop_hz, state.points);
+  return fmt::format("scan {:.0f} {:.0f} {} 2", state.start_hz, state.stop_hz, state.points);
 }
 
 // A device setting of the tinySA: the shell's command, and whether it can read the value back.
@@ -371,13 +371,13 @@ public:
   [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
 
   /**
-   * Returns the table of one instance.
+   * Returns one instance: the instrument as its own instance self, with its table.
    *
    * @param index the instance's number
    *
-   * @return the table, or nullptr for an index the instrument does not have
+   * @return the instance, with both members null for an index the instrument does not have
    */
-  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
 
   /** Ends the call that runs: its reads stop within a few milliseconds. */
   void abort() noexcept;
@@ -785,7 +785,7 @@ Result TinySa::enter(Mode next) {
   if(next == Mode::generator) {
     // the firmware mutes the output on every mode change and starts the generator at its highest level, so the lowest is set first
     for(std::string const &text :
-        {std::string{"mode low output"}, std::format("level {:g}", model->generator_level_dbm.min), std::string{"resume"}}) {
+        {std::string{"mode low output"}, fmt::format("level {:g}", model->generator_level_dbm.min), std::string{"resume"}}) {
       if(Result const sent = send_command(text); !sent.has_value()) {
         return sent;
       }
@@ -864,16 +864,16 @@ Result TinySa::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info)
   return {};
 }
 
-void const *TinySa::capability_ops(std::uint32_t index) noexcept {
+RfbenchCapability TinySa::capability_ops(std::uint32_t index) noexcept {
   switch(index) {
   case 0:
-    return &rfbench::driver::spectrum_v1<TinySa>;
+    return {.self = this, .ops = &rfbench::driver::spectrum_v1<TinySa>};
   case 1:
-    return &rfbench::driver::signal_source_v1<TinySa>;
+    return {.self = this, .ops = &rfbench::driver::signal_source_v1<TinySa>};
   case 2:
-    return &rfbench::driver::device_settings_v1<TinySa>;
+    return {.self = this, .ops = &rfbench::driver::device_settings_v1<TinySa>};
   default:
-    return nullptr;
+    return {};
   }
 }
 
@@ -935,7 +935,7 @@ Result TinySa::apply(RfbenchSpectrumSettings const &requested) {
     // the comparisons are written so that NaN fails them
     if(!(model->frequency_hz.min <= next.start_hz && next.stop_hz <= model->frequency_hz.max && next.stop_hz - next.start_hz >= model->min_span_hz)) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
-                  std::format("the frequency range must lie within {:g} to {:g} Hz, with a span of at least {:g} Hz", model->frequency_hz.min,
+                  fmt::format("the frequency range must lie within {:g} to {:g} Hz, with a span of at least {:g} Hz", model->frequency_hz.min,
                               model->frequency_hz.max, model->min_span_hz),
                   RFBENCH_SPECTRUM_FREQUENCY);
     }
@@ -943,7 +943,7 @@ Result TinySa::apply(RfbenchSpectrumSettings const &requested) {
   if(has(RFBENCH_SPECTRUM_POINTS)) {
     next.points = requested.points;
     if(next.points < 2 || next.points > model->max_points) {
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the points must be 2 to {}", model->max_points), RFBENCH_SPECTRUM_POINTS);
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the points must be 2 to {}", model->max_points), RFBENCH_SPECTRUM_POINTS);
     }
   }
   std::string rbw_command;
@@ -956,7 +956,7 @@ Result TinySa::apply(RfbenchSpectrumSettings const &requested) {
         return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the RBW must be a positive number", RFBENCH_SPECTRUM_RBW);
       }
       double const nearest = *std::ranges::min_element(model->rbw_hz, {}, [&](double value) { return std::abs(std::log(value / requested.rbw_hz)); });
-      rbw_command = std::format("rbw {}", nearest / 1e3); // in kHz
+      rbw_command = fmt::format("rbw {}", nearest / 1e3); // in kHz
     }
   }
   std::string attenuation_command;
@@ -968,7 +968,7 @@ Result TinySa::apply(RfbenchSpectrumSettings const &requested) {
       if(!(attenuation_range_db.min <= requested.attenuation_db && requested.attenuation_db <= attenuation_range_db.max)) {
         return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the attenuation must be 0 to 31 dB", RFBENCH_SPECTRUM_ATTENUATION);
       }
-      attenuation_command = std::format("attenuate {}", std::lround(requested.attenuation_db));
+      attenuation_command = fmt::format("attenuate {}", std::lround(requested.attenuation_db));
     }
   }
   if(Result const entered = enter(Mode::spectrum); !entered.has_value()) {
@@ -1221,11 +1221,11 @@ Result TinySa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSi
   RfbenchRange const &frequency = model->generator_hz;
   RfbenchRange const &level = model->generator_level_dbm;
   if(has(RFBENCH_SOURCE_FREQUENCY) && !(frequency.min <= requested.frequency_hz && requested.frequency_hz <= frequency.max)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the frequency must be {:g} to {:g} Hz", frequency.min, frequency.max),
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the frequency must be {:g} to {:g} Hz", frequency.min, frequency.max),
                 RFBENCH_SOURCE_FREQUENCY);
   }
   if(has(RFBENCH_SOURCE_LEVEL) && !(level.min <= requested.level_dbm && requested.level_dbm <= level.max)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the level must be {:g} to {:g} dBm", level.min, level.max), RFBENCH_SOURCE_LEVEL);
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the level must be {:g} to {:g} dBm", level.min, level.max), RFBENCH_SOURCE_LEVEL);
   }
   Result result = enter(Mode::generator);
   if(result.has_value() && has(RFBENCH_SOURCE_OUTPUT) && !requested.output_on) {
@@ -1235,13 +1235,13 @@ Result TinySa::configure(RfbenchSignalSourceSettings const &requested, RfbenchSi
   // `sweep cw` sets the generator's frequency; `freq` would tune the synthesizer only and pause the sweep
   if(result.has_value() && has(RFBENCH_SOURCE_FREQUENCY)) {
     double const hz = std::round(requested.frequency_hz);
-    result = send_command(std::format("sweep cw {:.0f}", hz));
+    result = send_command(fmt::format("sweep cw {:.0f}", hz));
     source_frequency_hz = result.has_value() ? hz : nan;
     ++generation;
   }
   if(result.has_value() && has(RFBENCH_SOURCE_LEVEL)) {
     double const dbm = std::round(requested.level_dbm * 10.0) / 10.0;
-    result = send_command(std::format("level {:g}", dbm));
+    result = send_command(fmt::format("level {:g}", dbm));
     source_level_dbm = result.has_value() ? dbm : nan;
     ++generation;
   }

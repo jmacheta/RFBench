@@ -282,14 +282,16 @@ inline bool AbortGate::aborted() const noexcept {
   return id != 0 && aborted_id == id;
 }
 
-// An instrument class: identity fills the structure (its strings stay valid until close), capability_count, capability_info and
-// capability_ops enumerate the capability instances (their tables and names stay valid until close), abort may come from any thread.
+// An instrument class: identity fills the structure (its strings stay valid until close), capability_count and capability_info
+// enumerate the capability instances (their names stay valid until close), capability_ops returns an instance's own self with its
+// table (valid until close; both nullptr for an index the instrument does not have), abort may come from any thread. An instance's
+// self is the object whose class implements the capability; the class tables below cast it back.
 template <class T>
 concept Instrument = requires(T &instrument, RfbenchIdentity &identity, RfbenchCapabilityInfo &info, std::uint32_t index) {
   { instrument.identity(identity) } -> std::same_as<Result>;
   { instrument.capability_count() } -> std::same_as<std::uint32_t>;
   { instrument.capability_info(index, info) } -> std::same_as<Result>;
-  { instrument.capability_ops(index) } -> std::same_as<void const *>;
+  { instrument.capability_ops(index) } -> std::same_as<RfbenchCapability>;
   { instrument.abort() } -> std::same_as<void>;
 };
 
@@ -327,11 +329,11 @@ inline constexpr RfbenchInstrumentOps instrument_ops{
         return result;
       });
     },
-    .capability_ops = [](void *self, std::uint32_t index) noexcept -> void const * {
+    .capability_ops = [](void *self, std::uint32_t index) noexcept -> RfbenchCapability {
       try {
         return static_cast<T *>(self)->capability_ops(index);
       } catch(...) {
-        return nullptr;
+        return {};
       }
     },
     .abort =

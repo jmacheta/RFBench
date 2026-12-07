@@ -10,10 +10,11 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <print>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include <fmt/base.h>
 
 #include <gtest/gtest.h>
 
@@ -147,12 +148,12 @@ TEST_F(LibreVnaHardware, SweepsSwitchesModesAndRefusesLevelsOutsideItsRange) {
   auto const instrument = rfbench::Instrument::open(librevna + "?record=" + recording.string());
   ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
   auto const identity = instrument->identity();
-  std::println("{}: {} {} serial {} firmware {} hardware {}", librevna, identity->vendor, identity->model, identity->serial, identity->firmware,
+  fmt::println("{}: {} {} serial {} firmware {} hardware {}", librevna, identity->vendor, identity->model, identity->serial, identity->firmware,
                identity->options);
   auto const spectrum = *instrument->spectrum();
   auto const generator = *instrument->signal_source();
   auto const source_limits = generator.limits();
-  std::println("generator {:.0f}-{:.0f} MHz, {:g} to {:g} dBm", source_limits->frequency_hz.min / 1e6, source_limits->frequency_hz.max / 1e6,
+  fmt::println("generator {:.0f}-{:.0f} MHz, {:g} to {:g} dBm", source_limits->frequency_hz.min / 1e6, source_limits->frequency_hz.max / 1e6,
                source_limits->level_dbm.min, source_limits->level_dbm.max);
   auto const applied = spectrum.configure(around_tone(10e3));
   ASSERT_TRUE(applied.has_value()) << applied.error().message;
@@ -167,7 +168,7 @@ TEST_F(LibreVnaHardware, SweepsSwitchesModesAndRefusesLevelsOutsideItsRange) {
   Peak const peak = peak_of(*trace);
   EXPECT_LT(peak.floor, -60.0);
   EXPECT_GT(peak.floor, -140.0);
-  std::println("spectrum: 1001 points over 2 MHz, RBW 10 kHz, sweep {:.2f} s, floor {:.1f} dBm, peak {:.1f} dBm at {:.4f} MHz",
+  fmt::println("spectrum: 1001 points over 2 MHz, RBW 10 kHz, sweep {:.2f} s, floor {:.1f} dBm, peak {:.1f} dBm at {:.4f} MHz",
                static_cast<double>(trace->end.ns - trace->header.time.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
   // the generator mode, output off: the analyzer refuses until a configure of its own switches back
   auto const generating = generator.configure(source(-40.0, false));
@@ -262,15 +263,15 @@ TEST_F(LibreVnaHardware, TheGeneratorIsSeenByTheLibreSdrAndGoesOffWithItsControl
   control.reset(); // closing the instrument, as the engine does when it stops, switches the output off
   Peak const closed = measure();
 
-  std::println("LibreSDR at {:.0f} dB gain, {:.0f} Hz per point: quiet peak {:.1f} dBFS at {:.4f} MHz, floor {:.1f} dBFS", gained->gain_db,
+  fmt::println("LibreSDR at {:.0f} dB gain, {:.0f} Hz per point: quiet peak {:.1f} dBFS at {:.4f} MHz, floor {:.1f} dBFS", gained->gain_db,
                quiet.step_hz, quiet.level, quiet.frequency_hz / 1e6, quiet.floor);
   for(auto const &[name, peak] : {std::pair{"-40 dBm", tone_40}, std::pair{"-30 dBm", tone_30}, std::pair{"off", off},
                                   std::pair{"-40 dBm again", tone_again}, std::pair{"closed", closed}}) {
-    std::println("generator {}: peak {:.1f} dBFS at {:.6f} MHz ({:+.0f} Hz), floor {:.1f} dBFS", name, peak.level, peak.frequency_hz / 1e6,
+    fmt::println("generator {}: peak {:.1f} dBFS at {:.6f} MHz ({:+.0f} Hz), floor {:.1f} dBFS", name, peak.level, peak.frequency_hz / 1e6,
                  peak.frequency_hz - tone_hz, peak.floor);
   }
   if(antenna.has_value()) {
-    std::println("tinySA on its antenna with the generator at -30 dBm: peak {:.1f} dBm at {:.4f} MHz, floor {:.1f} dBm", antenna->level,
+    fmt::println("tinySA on its antenna with the generator at -30 dBm: peak {:.1f} dBm at {:.4f} MHz, floor {:.1f} dBm", antenna->level,
                  antenna->frequency_hz / 1e6, antenna->floor);
   }
   EXPECT_LE(std::abs(tone_40.frequency_hz - tone_hz), tone_40.step_hz);

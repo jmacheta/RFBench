@@ -1,7 +1,7 @@
 # Tests on the attached instruments: they run only with RFBENCH_HARDWARE=1 and are labelled hardware, so that `ctest -L hardware` selects them and
 # `ctest -LE hardware` leaves them out; the longest runs carry hw_long instead
 add_executable(rfbench_hw_tinysa tinysa.cpp)
-target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_analysis rfbench_transport GTest::gtest_main)
+target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_analysis rfbench_transport fmt::fmt GTest::gtest_main)
 target_include_directories(rfbench_hw_tinysa PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_compile_definitions(rfbench_hw_tinysa PRIVATE RFBENCH_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
 rfbench_link_builtin_plugins(rfbench_hw_tinysa tinysa)
@@ -10,7 +10,7 @@ gtest_discover_tests(rfbench_hw_tinysa PROPERTIES LABELS hardware TIMEOUT 300)
 # the SoapySDR driver's module, with its profiles next to it
 if (TARGET rfbench_plugin_soapysdr)
   add_executable(rfbench_hw_soapysdr soapysdr.cpp)
-  target_link_libraries(rfbench_hw_soapysdr PRIVATE rfbench_acquisition rfbench_analysis GTest::gtest_main)
+  target_link_libraries(rfbench_hw_soapysdr PRIVATE rfbench_acquisition rfbench_analysis fmt::fmt GTest::gtest_main)
   target_compile_definitions(rfbench_hw_soapysdr PRIVATE RFBENCH_SOAPYSDR_PLUGIN_PATH="$<TARGET_FILE:rfbench_plugin_soapysdr>")
   add_dependencies(rfbench_hw_soapysdr rfbench_plugin_soapysdr)
   # the scan from 70 MHz to 6 GHz takes about 9 minutes: it is labelled hw_long only (a label that contains "hardware" would match `ctest -L
@@ -22,7 +22,7 @@ endif ()
 # the LibreVNA driver's module with LibreVNA-GUI, and the LibreSDR and the tinySA that look at its generator
 if (TARGET rfbench_plugin_soapysdr)
   add_executable(rfbench_hw_librevna librevna.cpp)
-  target_link_libraries(rfbench_hw_librevna PRIVATE rfbench_acquisition GTest::gtest_main)
+  target_link_libraries(rfbench_hw_librevna PRIVATE rfbench_acquisition fmt::fmt GTest::gtest_main)
   target_compile_definitions(
     rfbench_hw_librevna
     PRIVATE RFBENCH_LIBREVNA_PLUGIN_PATH="$<TARGET_FILE:rfbench_plugin_librevna>"

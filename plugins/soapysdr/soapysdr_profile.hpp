@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstring>
 #include <expected>
-#include <format>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -17,6 +16,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include <nlohmann/json.hpp>
 
@@ -169,7 +170,7 @@ inline std::string setting_text(RfbenchValue const &value) {
   case RFBENCH_VALUE_INTEGER:
     return std::to_string(value.integer);
   case RFBENCH_VALUE_NUMBER:
-    return std::format("{}", value.number);
+    return fmt::format("{}", value.number);
   case RFBENCH_VALUE_CHOICE:
   case RFBENCH_VALUE_TEXT:
   case RFBENCH_VALUE_UNKNOWN:

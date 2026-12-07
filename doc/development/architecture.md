@@ -10,8 +10,8 @@ The current component plan is the [MVP plan](mvp_plan.md); this document describ
                     │ API: JSON-RPC + binary frames over WebSocket (frozen server)
            ┌────────┴─────────────────────────────┐
            │ rfb (engine)                         │
-           │ instruments, sessions, measurements, │
-           │ DSP pipeline, safety, recording      │
+           │ instruments, capability instances,   │
+           │ measurements, safety, transport      │
            │ built-in and loaded plugins          │
            └──────────────────┬───────────────────┘
                               │ in process
@@ -88,7 +88,8 @@ A plugin contributes any of:
 - **drivers**: each has a name, discovers the instruments it can reach and opens one, returning an instrument that
   lists the capability IDs it offers and enumerates its capability instances — the concrete ports and channels of a
   class, `{id, index, name, flags}` such as `iq.v1#0 "rx0"` — with `capability_count`, `capability_info` and
-  `capability_ops`; every call on a capability addresses one instance;
+  `capability_ops`, which gives the instance's own self with its function table; every call on a capability carries that
+  self, so two instances of one class answer differently;
 - **SCPI profiles**: data files installed next to the module, which the generic SCPI driver reads (the SoapySDR plugin
   reads its Soapy profiles from next to its own module, which it finds with `dladdr`; the built-in variant has none);
 - **measurements**: host implementations registered by measurement ID, with the capability IDs they need.
@@ -118,8 +119,10 @@ the rules for threads, memory and errors.
 
 The memory model of plan §2.2 has zero copies from the driver to the consumer. Per instrument, `InstrumentControl` owns a
 `BufferPool` (`buffer_pool.hpp`) with a fixed byte budget: `try_acquire` never waits, reuses a released block by best fit — a freed
-big block serves a later smaller request — and
-returns nothing when the budget is used up; the pool's state lives on in each block's deleter, so a block may outlive the pool. The
+big block serves a later smaller request — and releases its free blocks to the system until a wanted size that none of them fits
+makes room in the budget, so a changed block size never exhausts the pool for good; it returns nothing when even that does not fit.
+Blocks start on a 64-byte boundary and return to the pool through a release that allocates nothing and cannot throw; the pool's
+state lives on in that release, so a block may outlive the pool. The
 control thread leases a block, hands it to the driver through the capability's `RfbenchBuffer`, and closes the block and the
 sanitized metadata into an immutable `Result` (`result.hpp`) that owns the block and returns it to the pool when the last owner lets
 go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit) plus the
@@ -166,18 +169,17 @@ in a separate process reached over a protocol; that mechanism is not built, and 
 A device takes one command at a time, so each instrument has one **control thread** that owns its commands; drivers
 need no locking of their own for control. Everything else runs in parallel:
 
-- each stream has an **acquisition thread** that reads into a ring of preallocated buffers and is never held up by
-  computation; a driver declares whether its library allows reads while a control call runs (SoapySDR does, the RSA API
-  does not), and the engine serializes the two only when it does not. The SoapySDR driver shares its stream itself: a
-  read holds it for one `readStream` call of at most 10 ms, a control call that changes the stream takes it between two
-  such calls, and the read waits meanwhile in steps of 1 ms that keep to its timeout and abort;
-- the **DSP pipeline** (windowing, FFT, detectors, averaging, stitching, persistence, measurements) runs on a
-  work-stealing thread pool, in parallel across blocks, segments and instruments, with SIMD FFTs; buffers are
-  reference-counted and shared without copies between the pipeline, subscribers and recording;
-- a **GPU backend** (Vulkan compute, [D9](../roadmap.md#open-decisions)) takes the heaviest stages when a GPU is
-  present: persistence and spectrograms at full rate, FFTs with high overlap, many instruments at once. The CPU
-  implementation is the reference, and tests compare the GPU results against it;
-- when the pipeline falls behind, it drops display frames, never data being recorded, and reports what it dropped.
+- a driver declares whether its library allows reads while a control call runs (`RFBENCH_INSTRUMENT_CONCURRENT_READ`:
+  SoapySDR does, the RSA API does not), and the engine serializes the two only when it does not; the read itself runs on
+  the thread that asks for it. A dedicated stream thread that reads into pool buffers is the plan of §2.3 and not built
+  yet. The SoapySDR driver shares its stream itself: a read holds it for one `readStream` call of at most 10 ms, a
+  control call that changes the stream takes it between two such calls, and the read waits meanwhile in steps of 1 ms
+  that keep to its timeout and abort;
+- results are reference-counted (`std::shared_ptr<Result const>`) and shared without copies between the sweep and the
+  subscriber queues;
+- the deferred parallel work — a work-stealing DSP pool, SIMD FFTs and the GPU backend
+  ([D9](../roadmap.md#open-decisions)) — is in the [plan's deferred list](mvp_plan.md#8-deferred-with-a-trigger-and-an-extension-point),
+  with the triggers that bring it back.
 
 Control steps are bounded: waiting for data takes at most 10 ms at a time, a large transfer (a long trace over GPIB or
 USB serial, a binary block from a slow instrument) is read in chunks with queued aborts and changes served between
@@ -192,28 +194,35 @@ settings it was taken with. The throughput targets are in
 [interfaces](../functional/interfaces.md#performance-targets).
 
 `InstrumentControl` (`instrument_control.hpp`) is that control thread for `spectrum.v1`, `signal_source.v1` and
-`device_settings.v1` today. It holds the instrument's maximum output level and checks every source configure against it on
-the control thread, where nothing else can change the source between the check and the call: a level above it, or
-switching the output on at a level above it, fails with the engine's own `safety_limit_status`, and a source that applies
-a level above it with the output on gets its outputs switched off. `outputs_off` queues the driver's `outputs_off` as the
+`device_settings.v1` today. It holds the instrument's maximum output level and runs the fixed safety rules of plan §2.4
+on the control thread, where nothing else can change the instrument between a check and a call, over every source
+configure and over every device setting flagged `RFBENCH_SETTING_OUTPUT`: a level above the limit, NaN included, is
+refused, switching an output on at a level above the limit or at a level the engine cannot read is refused with the
+engine's own `safety_limit_status`, and a device that applied a state over the limit with its output on gets its
+outputs switched off and the request fails the same way — for a device setting the level the engine knows is the
+instrument's signal source's. `outputs_off` queues the driver's `outputs_off` as the
 engine's own request after those queued before, so that a request of the leaving controller cannot switch an output on
-after it. After every driver call it asks the instrument whether the driver reported a mode switch, and then reads the
-identity and hands the capabilities usable now to the server, which ends the subscriptions of a capability that is no
-longer usable. An instrument that has
+after it. After every driver call it asks the instrument whether the driver reported a mode switch; when it did, the
+engine switches every output off first — unless the configure or set that switched modes itself asked to switch an
+output on at a guarded level and applied it, which is the state its requester wants; a failed asked call verified
+nothing and gets the kill — then reads the
+identity and hands the capabilities usable now to the listener the owner gave it. An instrument that has
 `iq.v1` and no `spectrum.v1` gets the engine's `IqSpectrum` (`derived_spectrum.hpp`) from `Instrument`, a `spectrum.v1`
 built with the tables of `driver.hpp`, so that `InstrumentControl`, the server and the GUI handle it as any other
 spectrum. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
 than the segment needs, and computes each segment there with pocketfft (header-only, single-threaded, the frames of a
 segment in one batched call). A retune, which restarts the SoapySDR driver's stream, takes 30 to 135 ms, far longer than the
-computation of a segment, so no thread pool is used yet; the acquisition thread and the DSP pipeline above
-take over once VBW needs them. The trace modes are applied by `InstrumentControl` to the traces of every `spectrum.v1`, on its control
+computation of a segment, so no thread pool is used yet; the stream thread and the DSP pool are on the
+[plan's deferred list](mvp_plan.md#8-deferred-with-a-trigger-and-an-extension-point). The trace modes are applied by `InstrumentControl` to the traces of every `spectrum.v1`, on its control
 thread, because the cost of a fold is far below that of a sweep. Its settings generation is its own: it grows with every change of its
 settings and of the IQ settings by others, its own retunes keep it, and it drops blocks of another IQ generation than
 the one it tuned. A device setting is a request like the others (`describe_settings`,
 `get_setting`, `set_setting`); a change reads the spectrum settings back afterwards, so that the thread knows the new
 settings generation and drops the traces of the old one, and `IqSpectrum` reads the IQ settings back at every configure,
 so that a change of the stream by a device setting starts its own new generation. Requests from any thread
-queue and run in order, and their results come back through callbacks, which an event loop posts to itself. While a
+queue and run in order, and their answers come back through done callbacks, which run on the control thread and which
+an event loop posts to itself; traces reach consumers only through `Subscriber` queues that the reader drains with
+`next(timeout)` on its own thread, so the control thread never runs a consumer's code. While a
 subscriber or a single acquire waits, the thread acquires in slices of 100 ms and serves the queue between them, so a
 configure takes effect before the next trace; it drops a trace of another settings generation than the last applied
 settings and acquires again. Each request carries its client, so a client can abort its own. A second thread repeats
@@ -250,8 +259,9 @@ that needs them and never in the current folder.
 
 ## Logging
 
-The engine and every driver log through the core's logger, each message tagged with its instrument; the log goes to a
-rotated file in the user's log directory. Clients subscribe to log messages through the API by level and instrument.
+The engine and every driver log through the core's logger, each message tagged with its instrument. The log goes to
+stderr, above the level threshold that `rfb --log-level` sets. A log file and log messages over the API return with
+the web API.
 
 ## Targets
 

@@ -24,22 +24,20 @@ void Subscriber::publish(std::shared_ptr<Result const> result) {
   changed.notify_all();
 }
 
-std::shared_ptr<Result const> Subscriber::next(std::chrono::nanoseconds const timeout) {
+Delivery Subscriber::next(std::chrono::nanoseconds const timeout) {
   std::unique_lock lock{mutex};
   if(timeout <= std::chrono::nanoseconds::zero()) {
     if(queue.empty()) {
-      return nullptr;
+      return {};
     }
   } else if(!changed.wait_for(lock, timeout, [this] { return !queue.empty(); })) {
-    return nullptr;
+    return {};
   }
   auto result = std::move(queue.front());
   queue.pop_front();
-  if(gap_pending) {
-    gap_pending = false;
-    result = result->with_gap();
-  }
-  return result;
+  std::uint32_t const flags = gap_pending ? RFBENCH_RESULT_GAP : 0U; // the lost results of this queue, told to this reader only
+  gap_pending = false;
+  return Delivery{.result = std::move(result), .flags = flags};
 }
 
 std::uint64_t Subscriber::skipped() const noexcept {

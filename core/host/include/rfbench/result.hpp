@@ -8,12 +8,14 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 
 #include "rfbench/plugin.h"
 
 // An acquisition result as the consumers hold it: an immutable header, the metadata of the capability that produced it, and strided
-// views of the data block the result owns. The block comes from the instrument's BufferPool and its deleter returns it there; every
-// consumer that receives a std::shared_ptr<Result const> sees the memory the driver wrote, without a copy.
+// views of the data block the result owns. The block usually comes from the instrument's BufferPool and its release returns it there,
+// and a plain allocation the producer owns works the same way; every consumer that receives a std::shared_ptr<Result const> sees the
+// memory the driver wrote, without a copy.
 
 namespace rfbench {
 
@@ -43,6 +45,120 @@ namespace rfbench {
   return 0;
 }
 
+// The sample format a type of sample carries; tells complex from real, so that two formats of the same size never mix up.
+template <class T> struct SampleFormatOf;
+
+template <> struct SampleFormatOf<float> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_F32;
+};
+template <> struct SampleFormatOf<std::int16_t> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_I16;
+};
+template <> struct SampleFormatOf<std::int8_t> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_I8;
+};
+template <> struct SampleFormatOf<std::complex<float>> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_CF32;
+};
+template <> struct SampleFormatOf<std::complex<std::int16_t>> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_CI16;
+};
+template <> struct SampleFormatOf<std::complex<std::int8_t>> {
+  static constexpr RfbenchSampleFormat value = RFBENCH_SAMPLES_CI8;
+};
+
+/**
+ * The sample format a type of sample carries.
+ *
+ * @return the format, RFBENCH_SAMPLES_UNKNOWN for a type the formats do not name
+ */
+template <class T> [[nodiscard]] constexpr RfbenchSampleFormat sample_format_of() noexcept {
+  if constexpr(requires { SampleFormatOf<T>::value; }) {
+    return SampleFormatOf<T>::value;
+  } else {
+    return RFBENCH_SAMPLES_UNKNOWN;
+  }
+}
+
+// An owned block of sample memory: 64-byte aligned so that vectorized consumers never share a cache line, and freed by the function
+// its owner named at construction — for a block of a BufferPool, that function returns it to the pool. The release runs on whatever
+// thread lets go of the last owner: it never allocates and never throws. A raw pointer to the data lives only inside this type and at
+// the C boundary of the ABI; everything else hands blocks around as this type, moved.
+class ResultBlock {
+public:
+  using Release = void (*)(void *context, std::byte *memory) noexcept; // frees the block, which came from 64-byte aligned storage
+
+  /** An empty block that owns nothing. */
+  ResultBlock() noexcept = default;
+
+  /** A block has one owner; copying is not offered. */
+  ResultBlock(ResultBlock const &) = delete;
+  ResultBlock &operator=(ResultBlock const &) = delete;
+
+  /**
+   * Moves the block to the new owner; the old one owns nothing.
+   *
+   * @param other the block to take
+   */
+  ResultBlock(ResultBlock &&other) noexcept;
+
+  /**
+   * Moves the block to the new owner, freeing the one it held; self-move does nothing.
+   *
+   * @param other the block to take
+   *
+   * @return this block
+   */
+  ResultBlock &operator=(ResultBlock &&other) noexcept;
+
+  /**
+   * Takes a block into the caller's ownership.
+   *
+   * @param memory the first byte of the block, nullptr for no block
+   * @param capacity_bytes the size of the block
+   * @param release frees the block; nullptr when memory is nullptr
+   * @param context what release gets
+   */
+  ResultBlock(std::byte *memory, std::size_t capacity_bytes, Release release, void *context = nullptr) noexcept;
+
+  /** Lets go of the block: the last owner's death frees it. */
+  ~ResultBlock();
+
+  /**
+   * The first byte of the block, for the C boundary of the ABI.
+   *
+   * @return the memory, nullptr for no block
+   */
+  [[nodiscard]] std::byte *data() noexcept { return memory; }
+
+  /**
+   * The first byte of the block, for the C boundary of the ABI.
+   *
+   * @return the memory, nullptr for no block
+   */
+  [[nodiscard]] std::byte const *data() const noexcept { return memory; }
+
+  /**
+   * Tells the size of the block.
+   *
+   * @return the bytes
+   */
+  [[nodiscard]] std::size_t capacity() const noexcept { return size; }
+
+  /**
+   * Tells whether the block holds memory.
+   *
+   * @return true when there is a block
+   */
+  [[nodiscard]] explicit operator bool() const noexcept { return memory != nullptr; }
+
+private:
+  std::byte *memory = nullptr;
+  std::size_t size = 0;
+  Release release = nullptr;
+  void *context = nullptr; // the pool's state or whatever else release needs to free the block
+};
+
 // The metadata every result carries.
 struct ResultHeader {
   std::string capability_id;                    // the class ID of the capability that produced the result, "spectrum.v1", "iq.v1"
@@ -53,16 +169,27 @@ struct ResultHeader {
   RfbenchLevelUnit unit = RFBENCH_UNIT_UNKNOWN; // the unit of a trace's levels; UNKNOWN for an IQ result
 };
 
-// An immutable result. Copying a Result copies the header and the view and shares the data block; consumers hold the result as a
+// An immutable result. It owns its data block outright, so it moves and is never copied; consumers hold the result as a
 // std::shared_ptr<Result const> and never change it.
 class Result {
 public:
-  // The data of a result: a block of memory owned by a shared_ptr whose deleter returns it to the BufferPool, and the shape of
-  // its channels. A block that is a plain allocation (the consumer has no pool) works the same way.
+  /** A result with no data and default metadata. */
+  Result() = default;
+
+  /** A result has one owner of its block; moving hands it over. */
+  Result(Result &&) = default;
+  Result &operator=(Result &&) = default;
+
+  /** A result is never copied: its block has one owner. */
+  Result(Result const &) = delete;
+  Result &operator=(Result const &) = delete;
+
+  // The data of a result: the block of memory it owns (a BufferPool block returns itself to its pool when the last Result sharing
+  // this one dies), and the shape of its channels. A block that is a plain allocation (the consumer has no pool) works the same way.
   struct Data {
-    std::shared_ptr<void> block; // owns the memory; empty for a result without data
-    std::uint32_t count = 0;     // the points of a trace, the samples of an IQ block, per channel
-    std::uint32_t channels = 0;  // at least 1 when the block is not empty
+    ResultBlock block;          // owns the memory; empty for a result without data
+    std::uint32_t count = 0;    // the points of a trace, the samples of an IQ block, per channel
+    std::uint32_t channels = 0; // at least 1 when the block is not empty
     RfbenchSampleFormat format = RFBENCH_SAMPLES_F32;
     std::uint64_t channel_stride_bytes = 0; // the distance between the starts of two channels; 0 for a single channel
     double scale = 1.0;                     // of an integer format: a raw sample s carries the value s * scale + offset
@@ -104,7 +231,8 @@ public:
    *
    * @param index the channel's number
    *
-   * @return the samples, empty for an absent channel; the element type must match format(), else the view is empty
+   * @return the samples, empty for an absent channel or a type whose format is not the data's (a complex type never views a real
+   * format and the other way round, even when both take the same bytes)
    */
   template <class T> [[nodiscard]] std::span<T const> channel(std::size_t index = 0) const noexcept;
 
@@ -121,17 +249,11 @@ public:
    * @return the negative peaks, empty when the trace has none
    */
   [[nodiscard]] std::span<float const> negative_levels() const noexcept;
-
-  /**
-   * The same result with RFBENCH_RESULT_GAP in its flags, sharing the data block; a Subscriber marks an overflow this way.
-   *
-   * @return the flagged result
-   */
-  [[nodiscard]] std::shared_ptr<Result const> with_gap() const;
 };
 
 /**
- * Closes a trace the driver wrote into the block into an immutable result; the result owns the block and returns it to its pool.
+ * Closes a trace the driver wrote into the block into an immutable result; the result owns the block and returns it to its pool. Wrap it
+ * in a std::shared_ptr<Result const> to hand it to consumers.
  *
  * @param capability_id the class ID of the capability that produced the trace
  * @param capability_index the instance's number within the class
@@ -141,26 +263,60 @@ public:
  *
  * @return the result
  */
-[[nodiscard]] std::shared_ptr<Result const> make_spectrum_result(std::string capability_id, std::uint32_t capability_index, RfbenchTrace const &trace,
-                                                                 RfbenchSpectrumSettings const &applied, std::shared_ptr<void> block);
+[[nodiscard]] Result make_spectrum_result(std::string capability_id, std::uint32_t capability_index, RfbenchTrace const &trace,
+                                          RfbenchSpectrumSettings const &applied, ResultBlock block);
 
 /**
  * Closes an IQ block the driver wrote into the block into an immutable result; the result owns the memory and returns it to its pool.
+ * Wrap it in a std::shared_ptr<Result const> to hand it to consumers.
  *
  * @param capability_id the class ID of the capability that produced the block
  * @param capability_index the instance's number within the class
  * @param filled what the driver filled, with its samples pointing into memory
- * @param memory the memory the block was written into
+ * @param block the memory the block was written into
  *
  * @return the result
  */
-[[nodiscard]] std::shared_ptr<Result const> make_iq_result(std::string capability_id, std::uint32_t capability_index, RfbenchIqBlock const &filled,
-                                                           std::shared_ptr<void> memory);
+[[nodiscard]] Result make_iq_result(std::string capability_id, std::uint32_t capability_index, RfbenchIqBlock const &filled, ResultBlock block);
 
-inline bool Result::has_data() const noexcept { return data.block != nullptr; }
+inline ResultBlock::ResultBlock(std::byte *block_memory, std::size_t capacity_bytes, Release block_release, void *block_context) noexcept
+    : memory{block_memory}, size{capacity_bytes}, release{block_release}, context{block_context} {}
+
+inline ResultBlock::ResultBlock(ResultBlock &&other) noexcept
+    : memory{other.memory}, size{other.size}, release{other.release}, context{other.context} {
+  other.memory = nullptr;
+  other.size = 0;
+  other.release = nullptr;
+  other.context = nullptr;
+}
+
+inline ResultBlock &ResultBlock::operator=(ResultBlock &&other) noexcept {
+  if(this != &other) {
+    if(memory != nullptr && release != nullptr) {
+      release(context, memory);
+    }
+    memory = other.memory;
+    size = other.size;
+    release = other.release;
+    context = other.context;
+    other.memory = nullptr;
+    other.size = 0;
+    other.release = nullptr;
+    other.context = nullptr;
+  }
+  return *this;
+}
+
+inline ResultBlock::~ResultBlock() {
+  if(memory != nullptr && release != nullptr) {
+    release(context, memory);
+  }
+}
+
+inline bool Result::has_data() const noexcept { return static_cast<bool>(data.block); }
 
 template <class T> inline std::span<T const> Result::channel(std::size_t index) const noexcept {
-  if(sizeof(T) != sample_bytes(data.format)) {
+  if(sample_format_of<T>() != data.format) {
     return {};
   }
   auto const raw = bytes(index);
@@ -168,11 +324,16 @@ template <class T> inline std::span<T const> Result::channel(std::size_t index) 
 }
 
 inline std::span<std::byte const> Result::bytes(std::size_t channel) const noexcept {
-  if(data.block == nullptr || channel >= data.channels) {
+  if(!static_cast<bool>(data.block) || channel >= data.channels) {
     return {};
   }
-  auto const start = static_cast<std::byte const *>(data.block.get()) + (channel == 0 ? 0 : data.channel_stride_bytes * channel);
-  return {start, static_cast<std::size_t>(data.count) * sample_bytes(data.format)};
+  std::size_t const length = static_cast<std::size_t>(data.count) * sample_bytes(data.format);
+  std::size_t const start_offset = channel == 0 ? 0 : static_cast<std::size_t>(data.channel_stride_bytes) * channel;
+  std::size_t const capacity = data.block.capacity();
+  if(start_offset > capacity || length > capacity - start_offset) { // the views never reach past the block the result owns
+    return {};
+  }
+  return {data.block.data() + start_offset, length};
 }
 
 inline std::span<float const> Result::levels() const noexcept { return channel<float>(0); }

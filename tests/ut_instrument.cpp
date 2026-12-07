@@ -41,7 +41,9 @@ public:
     info.flags = RFBENCH_CAPABILITY_ACTIVE;
     return {};
   }
-  static void const *capability_ops(std::uint32_t index) noexcept { return index == 0 ? &rfbench::driver::spectrum_v1<TinyInstrument> : nullptr; }
+  RfbenchCapability capability_ops(std::uint32_t index) noexcept {
+    return index == 0 ? RfbenchCapability{.self = this, .ops = &rfbench::driver::spectrum_v1<TinyInstrument>} : RfbenchCapability{};
+  }
   static void abort() noexcept {}
   static Result limits(RfbenchSpectrumLimits &) { return {}; }
   static Result configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumSettings &) {
@@ -94,11 +96,11 @@ public:
     info.flags = RFBENCH_CAPABILITY_ACTIVE;
     return {};
   }
-  static void const *capability_ops(std::uint32_t index) noexcept {
+  RfbenchCapability capability_ops(std::uint32_t index) noexcept {
     if(index == 0) {
-      return &rfbench::driver::spectrum_v1<BadEnumInstrument>;
+      return {.self = this, .ops = &rfbench::driver::spectrum_v1<BadEnumInstrument>};
     }
-    return index == 1 ? &rfbench::driver::device_settings_v1<BadEnumInstrument> : nullptr;
+    return index == 1 ? RfbenchCapability{.self = this, .ops = &rfbench::driver::device_settings_v1<BadEnumInstrument>} : RfbenchCapability{};
   }
   static void abort() noexcept {}
   static Result limits(RfbenchSpectrumLimits &limits) {
@@ -186,7 +188,7 @@ public:
     info.flags = RFBENCH_CAPABILITY_ACTIVE;
     return {};
   }
-  static void const *capability_ops(std::uint32_t) noexcept { return &rfbench::driver::spectrum_v1<UnnamedInstrument>; }
+  RfbenchCapability capability_ops(std::uint32_t) noexcept { return {.self = this, .ops = &rfbench::driver::spectrum_v1<UnnamedInstrument>}; }
   static void abort() noexcept {}
   static Result limits(RfbenchSpectrumLimits &) { return {}; }
   static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &) { return {}; }
@@ -220,7 +222,7 @@ public:
     info.flags = RFBENCH_CAPABILITY_ACTIVE;
     return {};
   }
-  static void const *capability_ops(std::uint32_t) noexcept { return &rfbench::driver::spectrum_v1<DuplicateInstrument>; }
+  RfbenchCapability capability_ops(std::uint32_t) noexcept { return {.self = this, .ops = &rfbench::driver::spectrum_v1<DuplicateInstrument>}; }
   static void abort() noexcept {}
   static Result limits(RfbenchSpectrumLimits &) { return {}; }
   static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &) { return {}; }
@@ -638,6 +640,43 @@ TEST(Instrument, AddressesCapabilitiesByInstance) {
   EXPECT_TRUE(iq_instrument->iq(0).has_value());
   EXPECT_FALSE(iq_instrument->iq(1).has_value());
   EXPECT_TRUE(iq_instrument->device_settings(0).has_value());
+}
+
+TEST(Instrument, TwoInstancesOfOneClassKeepTheirOwnSettings) {
+  auto const instrument = rfbench::Instrument::open("sim:dual");
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const instances = instrument->capabilities();
+  ASSERT_TRUE(instances.has_value());
+  EXPECT_EQ(instance_names(*instances), (std::vector<std::string>{"signal_source.v1#0 port1", "signal_source.v1#1 port2"}));
+  auto const first = instrument->signal_source(0);
+  auto const second = instrument->signal_source(1);
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(second.has_value());
+  auto request = rfbench::make_source_settings();
+  request.fields = RFBENCH_SOURCE_FREQUENCY | RFBENCH_SOURCE_LEVEL | RFBENCH_SOURCE_OUTPUT;
+  request.frequency_hz = 433e6;
+  request.level_dbm = -20.0;
+  request.output_on = true;
+  auto const applied_first = first->configure(request);
+  ASSERT_TRUE(applied_first.has_value()) << applied_first.error().message;
+  request.frequency_hz = 868e6;
+  request.level_dbm = -50.0;
+  request.output_on = false;
+  auto const applied_second = second->configure(request);
+  ASSERT_TRUE(applied_second.has_value()) << applied_second.error().message;
+  auto const read_first = first->settings();
+  auto const read_second = second->settings();
+  ASSERT_TRUE(read_first.has_value());
+  ASSERT_TRUE(read_second.has_value());
+  EXPECT_EQ(read_first->frequency_hz, 433e6);
+  EXPECT_EQ(read_first->level_dbm, -20.0);
+  EXPECT_TRUE(read_first->output_on);
+  EXPECT_EQ(read_second->frequency_hz, 868e6) << "the second instance answered with its own settings";
+  EXPECT_EQ(read_second->level_dbm, -50.0);
+  EXPECT_FALSE(read_second->output_on);
+  ASSERT_TRUE(instrument->outputs_off().has_value());
+  EXPECT_FALSE(first->settings()->output_on) << "one outputs_off switches both instances";
+  EXPECT_FALSE(second->settings()->output_on);
 }
 
 TEST(Enums, UnknownValuesOfResultsBecomeUnknown) {

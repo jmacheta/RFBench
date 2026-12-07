@@ -39,7 +39,7 @@ target_sources(
           include_private/rfbench_private/library.hpp
 )
 target_compile_features(rfbench_host PUBLIC cxx_std_26)
-target_link_libraries(rfbench_host PUBLIC rfbench_plugin_api rfbench_sdk rfbench_dsp PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(rfbench_host PUBLIC rfbench_plugin_api rfbench_sdk rfbench_dsp PRIVATE ${CMAKE_DL_LIBS} fmt::fmt)
 
 # The plugin and GUI directories of the installation are found from the executable: bindir to libdir and datadir, as relative paths
 set(libdir_from_bindir "/${CMAKE_INSTALL_LIBDIR}")

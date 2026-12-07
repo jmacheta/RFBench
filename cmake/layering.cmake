@@ -167,6 +167,11 @@ foreach (line IN LISTS graph_lines)
   if (NOT source_is_project OR NOT destination_is_project)
     continue()
   endif ()
+  # CMAKE_VERIFY_INTERFACE_HEADER_SETS adds a <target>_verify_interface_header_sets target per library, which includes each of its headers alone; it
+  # is CMake housekeeping, not a dependency of plan §1.
+  if (source MATCHES "_verify_interface_header_sets$")
+    continue()
+  endif ()
   if (NOT "${source}:${destination}" IN_LIST allowed_edges)
     list(APPEND violations "${source} -> ${destination}: not an allowed edge")
     continue()

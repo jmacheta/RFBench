@@ -1,10 +1,10 @@
 add_executable(rfb main.cpp)
 if (RFBENCH_SERVER)
   target_sources(rfb PRIVATE serve.cpp token.cpp)
-  target_link_libraries(rfb PRIVATE rfbench_server)
+  target_link_libraries(rfb PRIVATE rfbench_server fmt::fmt)
   target_compile_definitions(rfb PRIVATE RFBENCH_SERVER)
 else ()
-  target_link_libraries(rfb PRIVATE rfbench_host)
+  target_link_libraries(rfb PRIVATE rfbench_host fmt::fmt)
 endif ()
 # the build tree mirrors the installation: the executable is in bindir, next to libdir
 set_target_properties(rfb PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/$<CONFIG>/${CMAKE_INSTALL_BINDIR})

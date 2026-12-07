@@ -7,14 +7,23 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 #include "rfbench/result.hpp"
 
 // One consumer's queue of results. The producer publishes under the queue's mutex and never waits for the consumer; loss is never
-// silent: a replaced or dropped result grows the skipped counter, and a Lossless queue marks the result delivered after a drop with
-// RFBENCH_RESULT_GAP.
+// silent: a replaced or dropped result grows the skipped counter, and after a lossless queue drops its oldest the next Delivery to
+// that reader carries the GAP delivery flag. The flag belongs to this delivery, not to the shared Result: a loss in one queue says
+// nothing about another's.
 
 namespace rfbench {
+
+// What next hands the reader: the result the producer published, shared with every other consumer, and the flags of this delivery to
+// OR into the header flags — RFBENCH_RESULT_GAP when a result dropped out of the queue before it.
+struct Delivery {
+  std::shared_ptr<Result const> result; // nullptr when nothing arrived within the timeout
+  std::uint32_t flags = 0;              // RfbenchResultFlags of this delivery only
+};
 
 class Subscriber {
 public:
@@ -48,9 +57,9 @@ public:
    *
    * @param timeout how long to wait; 0 polls
    *
-   * @return the result, or nullptr when none arrived within the timeout
+   * @return the result and the flags of this delivery; result is nullptr when none arrived within the timeout
    */
-  [[nodiscard]] std::shared_ptr<Result const> next(std::chrono::nanoseconds timeout);
+  [[nodiscard]] Delivery next(std::chrono::nanoseconds timeout);
 
   /**
    * Tells how many results the queue lost.

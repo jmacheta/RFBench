@@ -68,7 +68,7 @@ struct SpectrumLimits {
 // A trace the driver wrote into the block the caller passed, before it closes into a Result. The members of trace point into block,
 // which the holder may change until it publishes the result.
 struct PooledTrace {
-  std::shared_ptr<void> block;     // the memory the driver wrote, owned by the instrument's BufferPool
+  ResultBlock block;               // the memory the driver wrote, owned by the instrument's BufferPool
   RfbenchTrace trace{};            // what the driver filled, sanitized
   RfbenchSpectrumSettings applied; // the settings the trace was taken with
 };
@@ -177,13 +177,11 @@ public:
    * a Result: the holder may still fold trace modes into it before publishing.
    *
    * @param timeout how long to wait for the trace
-   * @param block the memory to write into, at least two channels of F32 samples
-   * @param capacity_bytes the size of the block
+   * @param block the memory to write into, at least two channels of F32 samples; the result keeps its ownership
    *
-   * @return the trace and what it was taken with, or why the driver failed, with the points needed when the block was too small
+   * @return the trace, its block and what it was taken with, or why the driver failed, with the points needed when the block was too small
    */
-  [[nodiscard]] std::expected<PooledTrace, AcquireFailure> acquire_into(std::chrono::nanoseconds timeout, std::shared_ptr<void> block,
-                                                                        std::size_t capacity_bytes) const;
+  [[nodiscard]] std::expected<PooledTrace, AcquireFailure> acquire_into(std::chrono::nanoseconds timeout, ResultBlock block) const;
 
   /**
    * Takes one trace into a block of its own. The block starts with the points of the last trace (1001 before the first) and grows
@@ -260,15 +258,14 @@ public:
 
   /**
    * Reads the next samples into a block the caller owns and closes the block into a result; the applied format must be
-   * RFBENCH_SAMPLES_CF32. The result shares the block: what the driver wrote is what the result views.
+   * RFBENCH_SAMPLES_CF32. The result owns the block: what the driver wrote is what the result views.
    *
    * @param timeout how long to wait for the first sample
    * @param block the memory to write into
-   * @param capacity_bytes the size of the block
    *
    * @return the result, or why the driver failed
    */
-  [[nodiscard]] std::expected<Result, Error> read(std::chrono::nanoseconds timeout, std::shared_ptr<void> block, std::size_t capacity_bytes) const;
+  [[nodiscard]] std::expected<Result, Error> read(std::chrono::nanoseconds timeout, ResultBlock block) const;
 
   /** Stops streaming. */
   void stop() const noexcept;

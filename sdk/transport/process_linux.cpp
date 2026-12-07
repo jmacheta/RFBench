@@ -1,6 +1,5 @@
 // ChildProcess on Linux: fork and execve, with the parent-death signal so that the program ends with the thread that started it.
 #include <algorithm>
-#include <cerrno>
 #include <csignal>
 #include <string_view>
 #include <thread>

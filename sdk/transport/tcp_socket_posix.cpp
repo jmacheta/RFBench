@@ -4,9 +4,8 @@
 #include <string>
 #include <utility>
 
-#include <fcntl.h>
 #include <netdb.h>
-#include <netinet/in.h>
+#include <netinet/in.h> // IPPROTO_TCP
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>

@@ -7,17 +7,17 @@
 #include <cmath>
 #include <complex>
 #include <cstdlib>
-#include <format>
 #include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <print>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include <gtest/gtest.h>
 
@@ -100,12 +100,12 @@ struct Reading {
   double power = 0.0;
   Clock::time_point const end = Clock::now() + duration;
   while(Clock::now() < end) {
-    auto const memory = pool.try_acquire(block_bytes);
-    if(memory == nullptr) {
+    auto memory = pool.try_acquire(block_bytes);
+    if(!static_cast<bool>(memory)) {
       ADD_FAILURE() << "the pool must hold one block";
       break;
     }
-    auto const block = iq.read(1s, memory, block_bytes);
+    auto const block = iq.read(1s, std::move(memory));
     if(!block.has_value()) {
       ADD_FAILURE() << "read: " << block.error().message;
       break;
@@ -141,9 +141,9 @@ void stamp_reads(rfbench::Iq const &iq, std::atomic<bool> const &done, std::vect
   rfbench::BufferPool pool{1U << 20U};
   constexpr std::size_t block_bytes = (1U << 14U) * sizeof(std::complex<float>);
   while(!done) {
-    auto const memory = pool.try_acquire(block_bytes);
-    ASSERT_TRUE(memory != nullptr) << "the pool must hold one block";
-    auto const block = iq.read(1s, memory, block_bytes);
+    auto memory = pool.try_acquire(block_bytes);
+    ASSERT_TRUE(static_cast<bool>(memory)) << "the pool must hold one block";
+    auto const block = iq.read(1s, std::move(memory));
     if(!block.has_value()) {
       ADD_FAILURE() << "read: " << block.error().message;
       return;
@@ -176,7 +176,7 @@ TEST_F(SoapyHardware, OpensEveryDeviceAndReportsItsLimits) {
               RFBENCH_IQ_FREQUENCY | RFBENCH_IQ_SAMPLE_RATE | RFBENCH_IQ_GAIN);
     EXPECT_LE(limits->frequency_hz.min, center_hz);
     EXPECT_GE(limits->frequency_hz.max, center_hz);
-    std::println("{}: {} {} {} firmware '{}', {:.0f}-{:.0f} MHz, {:.3f}-{:.3f} MS/s, gain {}-{} dB", address, identity->vendor, identity->model,
+    fmt::println("{}: {} {} {} firmware '{}', {:.0f}-{:.0f} MHz, {:.3f}-{:.3f} MS/s, gain {}-{} dB", address, identity->vendor, identity->model,
                  identity->serial, identity->firmware, limits->frequency_hz.min / 1e6, limits->frequency_hz.max / 1e6,
                  limits->sample_rate_hz.min / 1e6, limits->sample_rate_hz.max / 1e6, limits->gain_db.min, limits->gain_db.max);
   }
@@ -203,7 +203,7 @@ TEST_F(SoapyHardware, ListsSetsAndReadsBackTheGainAndTheAntenna) {
         EXPECT_FALSE(descriptor.choices.empty()) << descriptor.name;
       }
     }
-    std::println("{}: {} device settings: {}", address, descriptors->size(), names);
+    fmt::println("{}: {} device settings: {}", address, descriptors->size(), names);
     auto const find = [&](std::string const &name) { return std::ranges::find(*descriptors, name, &rfbench::SettingDescriptor::name); };
     // every setting the device lists reads back, whatever its type
     for(rfbench::SettingDescriptor const &descriptor : *descriptors) {
@@ -223,10 +223,10 @@ TEST_F(SoapyHardware, ListsSetsAndReadsBackTheGainAndTheAntenna) {
     auto const changed = iq.settings();
     EXPECT_NE(changed->settings_generation, generation);
     EXPECT_EQ(changed->gain_db, set->number);
-    std::println("{}: gain {:.1f} dB requested {:.1f}, took {:.1f}", address, before, target, set->number);
+    fmt::println("{}: gain {:.1f} dB requested {:.1f}, took {:.1f}", address, before, target, set->number);
     for(rfbench::SettingDescriptor const &descriptor : *descriptors) {
       if(descriptor.name.starts_with("soapy.gain_") && descriptor.name != "soapy.gain_db" && descriptor.name != "soapy.gain_auto") {
-        std::println("{}: {} = {:.1f} dB", address, descriptor.name, device->get(descriptor.name)->number);
+        fmt::println("{}: {} = {:.1f} dB", address, descriptor.name, device->get(descriptor.name)->number);
       }
     }
     ASSERT_TRUE(device->set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
@@ -252,7 +252,7 @@ TEST_F(SoapyHardware, ListsSetsAndReadsBackTheGainAndTheAntenna) {
       ASSERT_TRUE(retuned.has_value());
       EXPECT_EQ(device->get("soapy.antenna")->text, *other) << "a retune keeps the port that was set";
       ASSERT_TRUE(device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = port}).has_value());
-      std::println("{}: antenna {} -> {} -> {}", address, port, *other, device->get("soapy.antenna")->text);
+      fmt::println("{}: antenna {} -> {} -> {}", address, port, *other, device->get("soapy.antenna")->text);
     }
     EXPECT_FALSE(device->set("soapy.antenna", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "TX1"}).has_value());
   }
@@ -288,7 +288,7 @@ TEST_F(SoapyHardware, AGainChangeWhileReadingRestartsTheStreamAndRaisesTheNoise)
     Reading const loud = read_for(iq, high->settings_generation, 500ms);
     iq.stop();
     ASSERT_TRUE(device.set("soapy.gain_db", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = before}).has_value());
-    std::println("{}: gain {:.1f} -> {:.1f} dB: power {:.1f} -> {:.1f} dBFS ({:+.1f} dB)", address, low->gain_db, high->gain_db, quiet.power_dbfs,
+    fmt::println("{}: gain {:.1f} -> {:.1f} dB: power {:.1f} -> {:.1f} dBFS ({:+.1f} dB)", address, low->gain_db, high->gain_db, quiet.power_dbfs,
                  loud.power_dbfs, loud.power_dbfs - quiet.power_dbfs);
     EXPECT_GT(loud.power_dbfs, quiet.power_dbfs + 3.0);
   }
@@ -313,7 +313,7 @@ TEST_F(SoapyHardware, ReadsASecondAtTheProfileRate) {
     Reading const reading = read_for(iq, applied->settings_generation, 1s);
     iq.stop();
     double const expected = applied->sample_rate_hz * reading.seconds;
-    std::println("{}: {:.3f} MS/s, gain {:.1f} dB: {} samples in {:.3f} s ({:+.2f} %), power at {:.0f} MHz {:.1f} dBFS, {} overflows", address,
+    fmt::println("{}: {:.3f} MS/s, gain {:.1f} dB: {} samples in {:.3f} s ({:+.2f} %), power at {:.0f} MHz {:.1f} dBFS, {} overflows", address,
                  applied->sample_rate_hz / 1e6, applied->gain_db, reading.samples, reading.seconds,
                  100.0 * (static_cast<double>(reading.samples) / expected - 1.0), center_hz / 1e6, reading.power_dbfs, reading.gaps);
     EXPECT_NEAR(static_cast<double>(reading.samples), expected, expected * rate_tolerance);
@@ -352,7 +352,7 @@ TEST_F(SoapyHardware, ConfigureWhileReadingStartsANewGeneration) {
     EXPECT_TRUE(std::ranges::is_sorted(stamps, {}, &std::pair<std::uint64_t, std::uint64_t>::first));
     EXPECT_EQ(stamps.back().first, generations.back());
     EXPECT_TRUE(std::ranges::is_sorted(stamps, {}, &std::pair<std::uint64_t, std::uint64_t>::second));
-    std::println("{}: {} blocks over 3 retunes while reading, the longest configure {:.0f} ms", address, stamps.size(), longest.count());
+    fmt::println("{}: {} blocks over 3 retunes while reading, the longest configure {:.0f} ms", address, stamps.size(), longest.count());
   }
 }
 
@@ -401,7 +401,7 @@ TEST_F(SoapyHardware, AbortAndStopEndABlockingRead) {
     EXPECT_EQ(ended.load(), RFBENCH_ERROR_ABORTED);
     double const configure_ms = std::chrono::duration<double, std::milli>(configured - start).count();
     double const read_end_ms = std::chrono::duration<double, std::milli>(Clock::time_point{Clock::duration{ended_at}} - start).count();
-    std::println("{}: configure {:.0f} ms, the read ended {:.0f} ms after it began", address, configure_ms, read_end_ms);
+    fmt::println("{}: configure {:.0f} ms, the read ended {:.0f} ms after it began", address, configure_ms, read_end_ms);
     EXPECT_LE(read_end_ms, configure_ms + 50.0);
 
     // stop from the control thread ends a read
@@ -440,7 +440,7 @@ TEST_F(SoapyHardware, DiscoveryLeavesAStreamAloneAndADeviceReopens) {
         EXPECT_TRUE(std::ranges::contains(devices, address, &rfbench::DeviceInfo::address)) << "an open device is still listed";
       }
       acquisition.join();
-      std::println("{}: round {}: {} samples in {:.3f} s, {} overflows{}", address, round, reading.samples, reading.seconds, reading.gaps,
+      fmt::println("{}: round {}: {} samples in {:.3f} s, {} overflows{}", address, round, reading.samples, reading.seconds, reading.gaps,
                    round == 0 ? " with a discovery meanwhile" : "");
       EXPECT_GT(reading.samples, 0U);
       // the instrument closes with its stream running
@@ -461,11 +461,19 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
     control.configure(0, request, [&](auto result) { configured.set_value(std::move(result)); });
     auto const applied = configured.get_future().get();
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    // a lossless queue and a reader thread of the test: the control thread never runs the test's code; the delivery flags ride along
+    auto const queue = control.add_subscriber(rfbench::Subscriber::Policy::lossless, 4096);
+    std::atomic<bool> stop = false;
     std::mutex mutex;
-    std::vector<std::shared_ptr<rfbench::Result const>> traces;
-    auto const subscription = control.subscribe([&](std::shared_ptr<rfbench::Result const> const &trace) {
-      std::scoped_lock const lock{mutex};
-      traces.push_back(trace);
+    std::vector<rfbench::Delivery> traces;
+    std::thread reader([&] {
+      while(!stop) {
+        auto const delivery = queue->next(50ms);
+        if(delivery.result != nullptr) {
+          std::scoped_lock const lock{mutex};
+          traces.push_back(delivery);
+        }
+      }
     });
     std::this_thread::sleep_for(1s); // the stream starts
     std::size_t const before = [&] {
@@ -473,26 +481,29 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
       return traces.size();
     }();
     std::this_thread::sleep_for(3s);
-    control.unsubscribe(subscription);
+    stop = true;
+    reader.join();
+    control.remove_subscriber(queue);
     std::size_t const counted = traces.size() - before;
     ASSERT_GT(counted, 0U);
     double const span_hz = applied->span_hz;
     std::size_t gaps = 0;
-    for(auto const &trace : traces) {
-      EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
-      EXPECT_EQ(trace->levels().size(), applied->points);
-      EXPECT_NEAR(trace->start_hz, applied->center_hz - (span_hz / 2), 1.0);
-      EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBFS);
-      EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_RELATIVE);
-      EXPECT_TRUE(std::ranges::all_of(trace->levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
-      gaps += (trace->header.flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
+    for(auto const &delivery : traces) {
+      rfbench::Result const &trace = *delivery.result;
+      EXPECT_EQ(trace.header.settings_generation, applied->settings_generation);
+      EXPECT_EQ(trace.levels().size(), applied->points);
+      EXPECT_NEAR(trace.start_hz, applied->center_hz - (span_hz / 2), 1.0);
+      EXPECT_EQ(trace.header.unit, RFBENCH_UNIT_DBFS);
+      EXPECT_EQ(trace.calibration, RFBENCH_CALIBRATION_RELATIVE);
+      EXPECT_TRUE(std::ranges::all_of(trace.levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
+      gaps += ((trace.header.flags | delivery.flags) & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
     }
     double const per_second = static_cast<double>(counted) / 3.0;
     std::string peaks;
-    for(rfbench::Peak const &peak : rfbench::find_peaks(*traces.back(), 8, std::nullopt, 10.0)) {
-      peaks += std::format(" {:.3f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
+    for(rfbench::Peak const &peak : rfbench::find_peaks(*traces.back().result, 8, std::nullopt, 10.0)) {
+      peaks += fmt::format(" {:.3f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
-    std::println("{}: {:.3f} MHz span, {} points: {:.1f} traces/s, {} with gaps; peaks (dBFS):{}", address, span_hz / 1e6, applied->points,
+    fmt::println("{}: {:.3f} MHz span, {} points: {:.1f} traces/s, {} with gaps; peaks (dBFS):{}", address, span_hz / 1e6, applied->points,
                  per_second, gaps, peaks);
     EXPECT_GE(per_second, 20.0);
     EXPECT_LE(per_second, 35.0);
@@ -510,7 +521,7 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
     auto const source = instrument->signal_source();
     if(!source.has_value()) {
-      std::println("{}: no transmit channel, so no signal source", address);
+      fmt::println("{}: no transmit channel, so no signal source", address);
       continue;
     }
     auto const limits = source->limits();
@@ -523,10 +534,10 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
       request.fields = RFBENCH_SOURCE_LEVEL;
       request.level_dbm = -20.0;
       EXPECT_EQ(source->configure(request).error().status, RFBENCH_ERROR_UNSUPPORTED) << "no profile fact, no level";
-      std::println("{}: the profile names no tx_full_scale_dbm, so the source has only frequency and output", address);
+      fmt::println("{}: the profile names no tx_full_scale_dbm, so the source has only frequency and output", address);
       continue;
     }
-    std::println("{}: source {:.0f}-{:.0f} MHz, {:.1f} to {:.1f} dBm", address, limits->frequency_hz.min / 1e6, limits->frequency_hz.max / 1e6,
+    fmt::println("{}: source {:.0f}-{:.0f} MHz, {:.1f} to {:.1f} dBm", address, limits->frequency_hz.min / 1e6, limits->frequency_hz.max / 1e6,
                  limits->level_dbm.min, limits->level_dbm.max);
     auto const spectrum = instrument->spectrum(); // the loopback: the instrument hears its own transmit channel
     ASSERT_TRUE(spectrum.has_value());
@@ -574,7 +585,7 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     ASSERT_TRUE(instrument->outputs_off().has_value());
     auto const off = spectrum->acquire(60s);
     ASSERT_TRUE(off.has_value()) << off.error().message;
-    std::println("{}: tone {:.1f} dBFS at {:.3f} MHz, {} dBFS on its bin with the output off; wanted {:.1f} dBm", address, tone->levels()[peak],
+    fmt::println("{}: tone {:.1f} dBFS at {:.3f} MHz, {} dBFS on its bin with the output off; wanted {:.1f} dBm", address, tone->levels()[peak],
                  center_hz / 1e6, off->levels()[peak], level_dbm);
     EXPECT_GT(static_cast<double>(tone->levels()[peak]), static_cast<double>(off->levels()[peak]) + 3.0);
     // the instrument closes with the transmitter off; nothing here can put power on the connector afterwards
@@ -639,7 +650,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
   for(std::string const &address : addresses) {
     SCOPED_TRACE(address);
     if(!wanted.empty() && std::ranges::none_of(wanted, [&](std::string const &needle) { return address.contains(needle); })) {
-      std::println("{}: left out by RFBENCH_FM_DEVICES", address);
+      fmt::println("{}: left out by RFBENCH_FM_DEVICES", address);
       continue;
     }
     auto instrument = rfbench::Instrument::open(address);
@@ -650,9 +661,9 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
     }
     std::string shown;
     for(rfbench::Peak const &peak : rfbench::find_peaks(trace, 8, std::nullopt, 3.0)) {
-      shown += std::format(" {:.1f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
+      shown += fmt::format(" {:.1f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
-    std::println("{}: 80-110 MHz in {:.2f} s (samples {:.3f} s); peaks (dBFS):{}", address, seconds,
+    fmt::println("{}: 80-110 MHz in {:.2f} s (samples {:.3f} s); peaks (dBFS):{}", address, seconds,
                  static_cast<double>(trace.end.ns - trace.header.time.ns) / 1e9, shown);
     // a station stands out of its neighborhood (1.5 MHz either side, where the LimeSDR has spurs and steps) within one point of its
     // frequency; the RMS detector over 256 FFTs keeps the noise within about 0.3 dB. The LimeSDR receives the stations 3 to 4 dB above it
@@ -665,13 +676,13 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
       std::vector<float> around(trace.levels().begin() + point - 15, trace.levels().begin() + point + 16);
       float const highest = std::max({around[14], around[15], around[16]});
       std::ranges::nth_element(around, around.begin() + 15);
-      std::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, highest - around[15]);
+      fmt::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, highest - around[15]);
       if(is_lime && station_hz == 104.1e6) {
         continue;
       }
       if(highest - around[15] < 1.0F) {
         ++hidden;
-        std::println("  {:.1f} MHz is hidden", station_hz / 1e6);
+        fmt::println("  {:.1f} MHz is hidden", station_hz / 1e6);
       }
     }
     EXPECT_LE(hidden, is_lime ? 1 : 0) << "stations less than 1 dB above their neighborhood";
@@ -693,9 +704,9 @@ TEST_F(SoapyHardware, ScansFrom70MHzTo6GHz) {
     }
     std::string shown;
     for(rfbench::Peak const &peak : rfbench::find_peaks(trace, 8, std::nullopt, 10.0)) {
-      shown += std::format(" {:.0f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
+      shown += fmt::format(" {:.0f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
-    std::println("{}: 70-{:.0f} MHz, RBW {:.0f} kHz, in {:.1f} s{}; peaks (dBFS):{}", address, stop_hz / 1e6, trace.applied.rbw_hz / 1e3, seconds,
+    fmt::println("{}: 70-{:.0f} MHz, RBW {:.0f} kHz, in {:.1f} s{}; peaks (dBFS):{}", address, stop_hz / 1e6, trace.applied.rbw_hz / 1e3, seconds,
                  (trace.header.flags & RFBENCH_RESULT_GAP) != 0 ? ", samples lost" : "", shown);
     EXPECT_LT(seconds, 900.0) << "segments of half the usable band, so twice the retunes of a plain stitching";
   }
@@ -732,7 +743,7 @@ TEST_F(SoapyHardware, TheSeamsOfAStitchedSpanAreSmall) {
       seams.push_back(std::abs(mean_db(seam) - mean_db(seam - 10)));
     }
     std::ranges::sort(seams);
-    std::println("{}: {} seams in {:.1f} s, the step at a seam: median {:.2f} dB, largest {:.2f} dB", address, seams.size(), seconds,
+    fmt::println("{}: {} seams in {:.1f} s, the step at a seam: median {:.2f} dB, largest {:.2f} dB", address, seams.size(), seconds,
                  seams[seams.size() / 2], seams.back());
     EXPECT_LT(seams[seams.size() / 2], 3.0);
   }

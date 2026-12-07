@@ -1,13 +1,24 @@
 # Style and checks
 
-The tool configurations are the reference: `.clang-format` and `.cmake-format` for layout, `.clangd` for naming and
-clang-tidy (its deny-list and options are deliberate and say why), `.cspell.yml` for spelling (add real project terms
-to its `words` list). CI runs the three checks below; run them before committing. clang-tidy runs in the editor through
-clangd, and the `static_analysis` target runs cppcheck when it is installed.
+The tool configurations are the reference: `.clang-format` and `.cmake-format` for layout, `.clang-tidy` for the
+clang-tidy checks and their options (its deny-list is deliberate and says why; clangd reads the same file), `.clangd`
+for the clangd-only settings, `.cspell.yml` for spelling (add real project terms to its `words` list). CI runs the
+three checks below; run them before committing. The `static_analysis` target runs cppcheck when it is installed.
 
     git ls-files '*.cpp' '*.hpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
     git ls-files '*CMakeLists.txt' '*.cmake' | grep -v CPM.cmake | xargs cmake-format --check
     npx --yes cspell@9.4.0 --no-progress "**/*.{md,c,cpp,hpp,h,cmake,txt,json,yml}"
+
+clang-tidy is not a CTest gate; run it over the files the build compiles, with the frozen server and its command
+sources left out (they do not compile until the web API returns, and tidy needs the file in the compile database —
+on a machine without SoapySDR, drop `plugins/soapysdr/` from the list too):
+
+    git ls-files '*.cpp' '*.c' | grep -vE 'core/server/|serve\.cpp|token\.cpp|ut_server\.cpp|ut_security\.cpp' | xargs clang-tidy -p build/native-linux --quiet
+
+Headers are checked as parts of the translation units that include them; a `NOLINT` in a header, as in `plugin.h`,
+silences a false positive in every one of them. include-cleaner advice computed on a newer libstdc++ can demand or
+drop an include that the minimum GCC needs: keep the include the minimum toolchain needs, not the one the advice
+names.
 
 Rules no tool checks:
 

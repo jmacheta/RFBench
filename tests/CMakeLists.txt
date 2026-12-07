@@ -106,7 +106,7 @@ gtest_discover_tests(rfbench_ut_analysis)
 
 # the SoapySDR driver's addresses and profiles need neither SoapySDR nor a device
 add_executable(rfbench_ut_soapysdr ut_soapysdr.cpp)
-target_link_libraries(rfbench_ut_soapysdr PRIVATE rfbench_plugin_api rfbench_sdk nlohmann_json::nlohmann_json GTest::gtest_main)
+target_link_libraries(rfbench_ut_soapysdr PRIVATE rfbench_plugin_api rfbench_sdk nlohmann_json::nlohmann_json fmt::fmt GTest::gtest_main)
 target_include_directories(rfbench_ut_soapysdr PRIVATE ${PROJECT_SOURCE_DIR}/plugins/soapysdr)
 target_compile_definitions(rfbench_ut_soapysdr PRIVATE RFBENCH_SOAPYSDR_PROFILES="${PROJECT_SOURCE_DIR}/plugins/soapysdr/profiles")
 target_compile_features(rfbench_ut_soapysdr PRIVATE cxx_std_26)
@@ -176,10 +176,14 @@ set(rfb_devices_regex "sim +0.0.1 [^\n]*rfbench_plugin_sim.so[^\n]*\n(soapysdr [
 string(APPEND rfb_devices_regex "refused: [^\n]*rfbench_plugin_not_a_plugin.so: not an RFBench plugin\n")
 string(APPEND rfb_devices_regex "refused: [^\n]*rfbench_plugin_other_abi.so: [^\n]*plugin ABI revision 1, the core is 0[^\n]*")
 string(APPEND rfb_devices_regex "([^ ]| )*sim:spectrum\tRFBench\tSimulated spectrum analyzer\t\t")
-add_test(NAME rfb_devices COMMAND rfb devices --plugin-path ${test_modules_dir})
+add_test(NAME rfb_devices COMMAND rfb --plugin-path ${test_modules_dir} devices)
 set_tests_properties(rfb_devices PROPERTIES ENVIRONMENT "${no_user_plugins}" PASS_REGULAR_EXPRESSION "${rfb_devices_regex}")
 add_test(NAME rfb_unknown_option COMMAND ${CMAKE_COMMAND} -DEXPECTED=2 "-DCOMMAND=$<TARGET_FILE:rfb>;--bogus" -P
                                          ${CMAKE_CURRENT_SOURCE_DIR}/expect_exit_code.cmake
+)
+# global options stand only before the command: --help after it is the command's argument, and the devices command takes none
+add_test(NAME rfb_global_option_after_command COMMAND ${CMAKE_COMMAND} -DEXPECTED=2 "-DCOMMAND=$<TARGET_FILE:rfb>;devices;--help" -P
+                                                      ${CMAKE_CURRENT_SOURCE_DIR}/expect_exit_code.cmake
 )
 
 if (RFBENCH_SERVER)

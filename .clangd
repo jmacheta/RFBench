@@ -1,5 +1,6 @@
 # =============================================================================
-# General ruleset
+# clangd-only settings. The clang-tidy checks and their options live in .clang-tidy, which clangd reads too, so the editor and the
+# command line (see doc/development/style_and_checks.md) work from one configuration.
 # =============================================================================
 CompileFlags:
   Add:
@@ -16,65 +17,6 @@ InlayHints:
 Diagnostics:
   UnusedIncludes: Strict
   MissingIncludes: None
-  ClangTidy:
-    Add: "*"
-    Remove:
-      - abseil-*                                                   # Google Abseil library conventions - we don't use Abseil
-      - altera-*                                                   # FPGA/Altera-specific checks - not applicable to this project
-      - android-*                                                  # Android platform conventions - not applicable to this project
-      - fuchsia-*                                                  # Fuchsia OS style guide - not our coding style
-      - google-*                                                   # Google C++ style guide - not our coding style
-      - llvm*                                                      # LLVM coding style - not our coding style
-      - zircon-*                                                   # Zircon kernel checks - not applicable to this project
-      - cppcoreguidelines-avoid-magic-numbers                      # Alias of readability-magic-numbers
-      - modernize-use-trailing-return-type                         # Not a requirement - use when convenient
-      - misc-non-private-member-variables-in-classes               # We use public/protected data members deliberately (structs, PIMPL)
-      - cppcoreguidelines-non-private-member-variables-in-classes  # We use public/protected data members deliberately (structs, PIMPL)
-      - cppcoreguidelines-owning-memory                            # Would push raw owning pointers toward gsl::owner<T>
-      - cppcoreguidelines-pro-bounds-array-to-pointer-decay        # Would push array access toward gsl::span
-      - cppcoreguidelines-pro-bounds-constant-array-index          # Would push array indexing toward gsl::at
-      - cppcoreguidelines-pro-bounds-pointer-arithmetic            # Would push pointer arithmetic toward gsl::span
-      - hicpp-no-array-decay                                       # Alias of the array-to-pointer-decay check above
-
-    CheckOptions:     
-      readability-magic-numbers.IgnoreBitFieldsWidths: true
-      readability-magic-numbers.IgnoreTypeAliases: true
-      readability-magic-numbers.IgnoreUserDefinedLiterals: true
-      # Powers of two, SI prefixes (k, M, G, m) and the dB factors (10 log10 of a power, 20 log10 of an amplitude) are not magic
-      readability-magic-numbers.IgnoredIntegerValues: "0;1;2;3;4;8;10;16;20;32;64;100;128;255;256;512;1000;1024;2048;4096;8192;16384;32767;32768;65535;65536;1000000;1000000000"
-      readability-magic-numbers.IgnoredFloatingPointValues: "0.0;0.5;1.0;10.0;20.0;100.0;1e-3;1e3;1e6;1e9"
-
-      readability-braces-around-statements.ShortStatementLines: 0
-      readability-function-cognitive-complexity.Threshold: 30
-
-      # Flag only adjacent parameters of the same type
-      bugprone-easily-swappable-parameters.ModelImplicitConversions: false
-
-      readability-implicit-bool-conversion.UseUpperCaseLiteralSuffix: true
-      readability-implicit-bool-conversion.AllowLogicalOperatorConversion: true
-
-      # Identifier naming Rules: lower_case by default. UPPER_CASE reserved for macros. CamelCase for Template parameters.
-      # These are our DEFAULTS, not absolutes - deviating is fine where there's a good reason (e.g.
-      # mirroring an external API's exact names, like a vendor's C API).
-      
-      readability-identifier-length.MinimumVariableNameLength: 3
-      readability-identifier-length.MinimumParameterNameLength: 3
-      readability-identifier-length.MinimumLoopCounterNameLength: 1
-      readability-identifier-length.IgnoredVariableNames: "^(ec|id|ip|ok|it)$"
-      readability-identifier-length.IgnoredParameterNames: "^(ec|id|ip|ok)$"
-
-      readability-identifier-naming.DefaultCase: lower_case
-      readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
-      readability-identifier-naming.EnumConstantCase: UPPER_CASE
-      readability-identifier-naming.ScopedEnumConstantCase: lower_case
-      readability-identifier-naming.EnumCase: CamelCase
-      readability-identifier-naming.ClassCase: CamelCase
-      readability-identifier-naming.StructCase: CamelCase
-      readability-identifier-naming.UnionCase: CamelCase
-      readability-identifier-naming.TemplateParameterCase: CamelCase
-      readability-identifier-naming.TypeAliasCase: CamelCase
-      readability-identifier-naming.TypedefCase: CamelCase
-
 
   # Parser-level diagnostics that fire on files parsed without a matching
   # compile-database entry (e.g. standalone-opened headers), not real errors
@@ -87,7 +29,7 @@ Diagnostics:
 
 ---
 # =============================================================================
-# External dependencies ruleset (C++)
+# External dependencies (C++): styling is not our business there, and the tidy checks of .clang-tidy would only add noise.
 # =============================================================================
 If:
   PathMatch:
@@ -99,7 +41,7 @@ Diagnostics:
       # Skip styling - not our code
       - readability-*
       - modernize-*
-      - cppcoreguidelines-* 
+      - cppcoreguidelines-*
       - hicpp-*
       - misc-*
       - performance-*
@@ -107,16 +49,14 @@ Diagnostics:
 
 ---
 # =============================================================================
-# Tests
+# The frozen server, its tests and the included layout fragments: the server and ut_server do not compile until they are ported back as
+# the web API, and plugin_layout.inc is a fragment of a translation unit, not one of its own.
 # =============================================================================
 If:
   PathMatch:
-    - .*tests/.*
+    - .*/core/server/.*
+    - .*/tests/ut_server.cpp
+    - .*/tests/ut_security.cpp
+    - .*/.*\.inc
 Diagnostics:
-  ClangTidy:
-    Remove:
-      - cert-*                                             # C secure-coding rules - not applicable to test code
-      - readability-magic-numbers                          # Literal expected values are the point of a test
-      - cppcoreguidelines-avoid-non-const-global-variables # Test fixtures are commonly non-const globals
-      - bugprone-easily-swappable-parameters               # Tests routinely call helpers with several same-typed args
-
+  Suppress: '*'

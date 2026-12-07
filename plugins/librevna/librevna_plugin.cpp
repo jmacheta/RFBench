@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -25,6 +24,8 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#include <fmt/format.h>
 
 #include "rfbench/driver.hpp"
 #include "rfbench/plugin.h"
@@ -290,13 +291,13 @@ public:
   [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
 
   /**
-   * Returns the table of one instance.
+   * Returns one instance: the instrument as its own instance self, with its table.
    *
    * @param index the instance's number
    *
-   * @return the table, or nullptr for an index the instrument does not have
+   * @return the instance, with both members null for an index the instrument does not have
    */
-  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
 
   /** Ends the call that runs: its reads and polls stop within 10 ms; a sweep that runs ends by itself. */
   void abort() noexcept { gate.abort(); }
@@ -630,14 +631,14 @@ Result LibreVna::capability_info(std::uint32_t index, RfbenchCapabilityInfo &inf
   return {};
 }
 
-void const *LibreVna::capability_ops(std::uint32_t index) noexcept {
+RfbenchCapability LibreVna::capability_ops(std::uint32_t index) noexcept {
   switch(index) {
   case 0:
-    return &rfbench::driver::spectrum_v1<LibreVna>;
+    return {.self = this, .ops = &rfbench::driver::spectrum_v1<LibreVna>};
   case 1:
-    return &rfbench::driver::signal_source_v1<LibreVna>;
+    return {.self = this, .ops = &rfbench::driver::signal_source_v1<LibreVna>};
   default:
-    return nullptr;
+    return {};
   }
 }
 
@@ -696,11 +697,11 @@ Result LibreVna::configure(RfbenchSpectrumSettings const &requested, RfbenchSpec
   if(has(RFBENCH_SPECTRUM_FREQUENCY) && !(requested.span_hz >= 1e3 && requested.center_hz - requested.span_hz / 2 >= frequency_hz.min &&
                                           requested.center_hz + requested.span_hz / 2 <= frequency_hz.max)) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
-                std::format("the frequency range must lie within {:g} to {:g} Hz, with a span of at least 1 kHz", frequency_hz.min, frequency_hz.max),
+                fmt::format("the frequency range must lie within {:g} to {:g} Hz, with a span of at least 1 kHz", frequency_hz.min, frequency_hz.max),
                 RFBENCH_SPECTRUM_FREQUENCY);
   }
   if(has(RFBENCH_SPECTRUM_RBW) && (requested.rbw_auto || !(rbw_hz.min <= requested.rbw_hz && requested.rbw_hz <= rbw_hz.max))) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the RBW is {:g} to {:g} Hz and has no automatic setting", rbw_hz.min, rbw_hz.max),
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the RBW is {:g} to {:g} Hz and has no automatic setting", rbw_hz.min, rbw_hz.max),
                 RFBENCH_SPECTRUM_RBW);
   }
   auto const name = std::ranges::find(detectors, requested.detector, &std::pair<std::string_view, RfbenchDetector>::second);
@@ -711,12 +712,12 @@ Result LibreVna::configure(RfbenchSpectrumSettings const &requested, RfbenchSpec
   std::vector<std::string> commands;
   if(has(RFBENCH_SPECTRUM_FREQUENCY)) {
     // the GUI keeps its range within the device's, so the center is sent again after a span that moved it
-    commands.push_back(std::format("SA:FREQ:CENT {:.0f}", requested.center_hz));
-    commands.push_back(std::format("SA:FREQ:SPAN {:.0f}", requested.span_hz));
-    commands.push_back(std::format("SA:FREQ:CENT {:.0f}", requested.center_hz));
+    commands.push_back(fmt::format("SA:FREQ:CENT {:.0f}", requested.center_hz));
+    commands.push_back(fmt::format("SA:FREQ:SPAN {:.0f}", requested.span_hz));
+    commands.push_back(fmt::format("SA:FREQ:CENT {:.0f}", requested.center_hz));
   }
   if(has(RFBENCH_SPECTRUM_RBW)) {
-    commands.push_back(std::format("SA:ACQ:RBW {:.0f}", requested.rbw_hz));
+    commands.push_back(fmt::format("SA:ACQ:RBW {:.0f}", requested.rbw_hz));
   }
   if(has(RFBENCH_SPECTRUM_DETECTOR)) {
     commands.push_back("SA:ACQ:DET " + std::string{name->first});
@@ -835,11 +836,11 @@ Result LibreVna::configure(RfbenchSignalSourceSettings const &requested, Rfbench
   auto const has = [&](RfbenchSignalSourceField field) { return (requested.fields & field) != 0; };
   // the comparisons are written so that NaN fails them; the GUI would clamp a value outside the limits instead of refusing it
   if(has(RFBENCH_SOURCE_FREQUENCY) && !(frequency_hz.min < requested.frequency_hz && requested.frequency_hz <= frequency_hz.max)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the frequency must be above {:g} and up to {:g} Hz", frequency_hz.min, frequency_hz.max),
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the frequency must be above {:g} and up to {:g} Hz", frequency_hz.min, frequency_hz.max),
                 RFBENCH_SOURCE_FREQUENCY);
   }
   if(has(RFBENCH_SOURCE_LEVEL) && !(level_dbm.min <= requested.level_dbm && requested.level_dbm <= level_dbm.max)) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("the level must be {:g} to {:g} dBm", level_dbm.min, level_dbm.max),
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the level must be {:g} to {:g} dBm", level_dbm.min, level_dbm.max),
                 RFBENCH_SOURCE_LEVEL);
   }
   bool const switch_on = has(RFBENCH_SOURCE_OUTPUT) && requested.output_on;
@@ -849,11 +850,11 @@ Result LibreVna::configure(RfbenchSignalSourceSettings const &requested, Rfbench
   }
   // GEN:FREQ? answers with 6 significant digits, so the frequency sent is the one reported
   if(result.has_value() && has(RFBENCH_SOURCE_FREQUENCY)) {
-    result = command(std::format("GEN:FREQ {:.0f}", requested.frequency_hz));
+    result = command(fmt::format("GEN:FREQ {:.0f}", requested.frequency_hz));
     source_frequency_hz = result.has_value() ? std::round(requested.frequency_hz) : nan;
   }
   if(result.has_value() && has(RFBENCH_SOURCE_LEVEL)) {
-    result = command(std::format("GEN:LVL {:.2f}", requested.level_dbm));
+    result = command(fmt::format("GEN:LVL {:.2f}", requested.level_dbm));
     source_level_dbm = result.has_value() ? std::round(requested.level_dbm * 100.0) / 100.0 : nan;
   }
   if(result.has_value() && switch_on) {

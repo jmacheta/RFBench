@@ -4,13 +4,25 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <new>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "rfbench/result.hpp"
 
 namespace analysis_test {
+
+/**
+ * Frees a plain block made by block_of, with the alignment it was made with.
+ *
+ * @param context unused
+ * @param memory the block
+ */
+inline void free_block(void *context, std::byte *memory) noexcept {
+  std::ignore = context;
+  ::operator delete(memory, std::align_val_t{64});
+}
 
 /**
  * Makes a block of the bytes of one channel, two when the test writes negative peaks.
@@ -20,9 +32,9 @@ namespace analysis_test {
  *
  * @return the block, which frees itself
  */
-[[nodiscard]] inline std::shared_ptr<void> block_of(std::size_t count, std::uint32_t channels) {
-  auto *const memory = static_cast<float *>(::operator new(count * channels * sizeof(float)));
-  return {memory, [](void *pointer) noexcept { ::operator delete(pointer); }};
+[[nodiscard]] inline rfbench::ResultBlock block_of(std::size_t count, std::uint32_t channels) {
+  std::size_t const bytes = count * channels * sizeof(float);
+  return {static_cast<std::byte *>(::operator new(bytes, std::align_val_t{64})), bytes, &free_block};
 }
 
 /**
@@ -43,7 +55,7 @@ namespace analysis_test {
                 .format = RFBENCH_SAMPLES_F32,
                 .scale = 1.0,
                 .offset = 0.0};
-  auto *const values = static_cast<float *>(trace.data.block.get());
+  auto *const values = reinterpret_cast<float *>(trace.data.block.data());
   for(std::size_t index = 0; index < levels.size(); ++index) {
     values[index] = levels[index];
   }
@@ -70,7 +82,7 @@ namespace analysis_test {
                 .channel_stride_bytes = levels.size() * sizeof(float),
                 .scale = 1.0,
                 .offset = 0.0};
-  auto *const memory = static_cast<float *>(trace.data.block.get());
+  auto *const memory = reinterpret_cast<float *>(trace.data.block.data());
   for(std::size_t index = 0; index < levels.size(); ++index) {
     memory[index] = levels[index];
     memory[levels.size() + index] = negatives[index];
@@ -86,7 +98,7 @@ namespace analysis_test {
  *
  * @return the level
  */
-[[nodiscard]] inline float &level_at(rfbench::Result &trace, std::size_t point) { return static_cast<float *>(trace.data.block.get())[point]; }
+[[nodiscard]] inline float &level_at(rfbench::Result &trace, std::size_t point) { return reinterpret_cast<float *>(trace.data.block.data())[point]; }
 
 /**
  * Tells the negative peak of one point, in the second channel.
@@ -97,7 +109,7 @@ namespace analysis_test {
  * @return the negative peak
  */
 [[nodiscard]] inline float &negative_at(rfbench::Result &trace, std::size_t point) {
-  return static_cast<float *>(trace.data.block.get())[trace.data.channel_stride_bytes / sizeof(float) + point];
+  return reinterpret_cast<float *>(trace.data.block.data())[trace.data.channel_stride_bytes / sizeof(float) + point];
 }
 
 } // namespace analysis_test

@@ -13,4 +13,4 @@ target_sources(
          include/rfbench/subscriber.hpp
 )
 target_compile_features(rfbench_acquisition PUBLIC cxx_std_26)
-target_link_libraries(rfbench_acquisition PUBLIC rfbench_host)
+target_link_libraries(rfbench_acquisition PUBLIC rfbench_host PRIVATE fmt::fmt)

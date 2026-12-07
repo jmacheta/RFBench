@@ -433,16 +433,28 @@ std::optional<Result> apply_math(Result const &trace, Result const *reference, d
   bool const negative = trace.data.channels > 1 && trace.negative_levels().size() == count &&
                         (reference == nullptr || (reference->data.channels > 1 && reference->negative_levels().size() == count));
   std::size_t const channel_bytes = count * sizeof(float);
-  auto block = std::shared_ptr<void>(::operator new(negative ? 2 * channel_bytes : channel_bytes),
-                                     [](void *memory) noexcept { ::operator delete(memory); }); // the math's own memory, there is no pool here
-  Result result = trace;
+  std::size_t const block_bytes = (negative ? 2 : 1) * channel_bytes;
+  ResultBlock block{static_cast<std::byte *>(::operator new(block_bytes, std::align_val_t{64})), block_bytes, [](void *, std::byte *memory) noexcept {
+                      ::operator delete(memory, std::align_val_t{64});
+                    }}; // the math's own memory, there is no pool here
+  Result result; // the math's result carries the header of the trace it started from; Result is move-only, so every metadata field is
+                 // copied by name here — a field added to Result must be added to this list too
+  result.header = trace.header;
+  result.start_hz = trace.start_hz;
+  result.stop_hz = trace.stop_hz;
+  result.level_accuracy_db = trace.level_accuracy_db;
+  result.end = trace.end;
+  result.calibration = trace.calibration;
+  result.applied = trace.applied;
+  result.first_sample = trace.first_sample;
+  result.full_scale = trace.full_scale;
   auto const shift = [&](std::span<float const> source, float *target, std::span<float const> minus) {
     for(std::size_t index = 0; index < source.size(); ++index) {
       double const subtracted = reference == nullptr ? 0.0 : static_cast<double>(minus[index]);
       target[index] = static_cast<float>(static_cast<double>(source[index]) - subtracted + offset_db);
     }
   };
-  auto *const levels = static_cast<float *>(block.get());
+  auto *const levels = reinterpret_cast<float *>(block.data());
   shift(trace.levels(), levels, reference == nullptr ? std::span<float const>{} : reference->levels());
   if(negative) {
     shift(trace.negative_levels(), levels + count, reference == nullptr ? std::span<float const>{} : reference->negative_levels());

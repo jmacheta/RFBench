@@ -1,11 +1,15 @@
 #include "rfbench/instrument_control.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
-#include <format>
+#include <expected>
+#include <optional>
 #include <string>
-#include <tuple>
+#include <string_view>
 #include <utility>
+
+#include <fmt/format.h>
 
 #include "rfbench/driver.hpp"
 #include "rfbench/log.hpp"
@@ -38,10 +42,84 @@ constexpr std::uint32_t max_trace_points = 1U << 24U;                           
  *
  * @param status the status
  * @param message the text for a person
+ * @param field the fields bit the refusal concerns, 0 when none
  *
  * @return the error
  */
-[[nodiscard]] Error make_error(RfbenchStatus status, std::string message) { return {.status = status, .field = 0, .message = std::move(message)}; }
+[[nodiscard]] Error make_error(RfbenchStatus status, std::string message, std::uint64_t field = 0) {
+  return {.status = status, .field = field, .message = std::move(message)};
+}
+
+// The fixed safety rules of plan §2.4 in one place, shared by a source configure and a device setting: a level above the limit — NaN
+// included — is refused, an output may switch on only at a level the engine can read and that is within the limit, and applied state over
+// the limit switches the outputs off. A device setting carries no level of its own: the level the engine knows is the signal source's.
+// The methods run on the control thread, where nothing else can change the instrument between a check and a call.
+class SafetyPolicy {
+public:
+  /**
+   * Makes the policy of an instrument's maximum output level, read fresh in every check.
+   *
+   * @param max_level_dbm the limit
+   */
+  explicit SafetyPolicy(std::atomic<double> const &max_level_dbm) noexcept : max{max_level_dbm} {}
+
+  /**
+   * Tells the limit.
+   *
+   * @return the maximum output level in dBm
+   */
+  [[nodiscard]] double limit() const noexcept { return max; }
+
+  /**
+   * Refuses a requested level above the limit.
+   *
+   * @param level_dbm the requested level
+   * @param field the fields bit to report with the refusal, 0 for a device setting
+   * @param what the thing the level belongs to, for the message
+   *
+   * @return the refusal, or nothing when the level is allowed; NaN is refused too
+   */
+  [[nodiscard]] std::optional<Error> requested_level(double level_dbm, std::uint64_t field, std::string_view what) const {
+    double const limit = max;
+    if(!(level_dbm <= limit)) {
+      return make_error(safety_limit_status, fmt::format("{} {:g} is above the safety limit of {:g} dBm", what, level_dbm, limit), field);
+    }
+    return std::nullopt;
+  }
+
+  /**
+   * Refuses switching an output on at a level that cannot be read or is above the limit.
+   *
+   * @param level the instrument's output level now, or why it cannot be read
+   * @param field the fields bit to report with the refusal, 0 for a device setting
+   * @param what the output being switched, for the message
+   *
+   * @return the refusal, or nothing when the output may switch on
+   */
+  [[nodiscard]] std::optional<Error> switch_on_level(std::expected<double, Error> const &level, std::uint64_t field, std::string_view what) const {
+    double const limit = max;
+    if(!level.has_value()) {
+      return make_error(safety_limit_status, fmt::format("switching {} on needs its level, and it cannot be read: {}", what, level.error().message),
+                        field);
+    }
+    if(!(level.value() <= limit)) {
+      return make_error(safety_limit_status, fmt::format("the level of {:g} dBm is above the safety limit of {:g} dBm", level.value(), limit), field);
+    }
+    return std::nullopt;
+  }
+
+  /**
+   * Tells whether an applied level exceeds the limit.
+   *
+   * @param level_dbm the level as the device has it now
+   *
+   * @return true when it is above the limit or unknown (NaN)
+   */
+  [[nodiscard]] bool applied_exceeds(double level_dbm) const noexcept { return !(level_dbm <= max); }
+
+private:
+  std::atomic<double> const &max;
+};
 
 /**
  * Takes the items of one client out of a list.
@@ -77,6 +155,8 @@ InstrumentControl::~InstrumentControl() { close(); }
 InstrumentState InstrumentControl::state() const noexcept { return current_state; }
 
 template <class Call> auto InstrumentControl::call_driver(Call &&call, InstrumentState during) -> decltype(call()) {
+  bool const asked_output_on = output_asked; // whose own call this is: a configure or set that asked to switch the output on
+  output_asked = false;                      // consumed here, even on a call that never reaches the driver
   if(current_state == InstrumentState::disconnected) {
     return std::unexpected{make_error(RFBENCH_ERROR_DISCONNECTED, "the instrument is disconnected")};
   }
@@ -101,9 +181,19 @@ template <class Call> auto InstrumentControl::call_driver(Call &&call, Instrumen
   if(aborted && result.has_value()) {
     result = std::unexpected{make_error(RFBENCH_ERROR_ABORTED, "aborted")}; // plugin.h: the engine drops a call it aborted
   }
-  if(instrument->take_mode_change() && on_mode_changed != nullptr) {
-    if(auto const identity = instrument->identity(); identity.has_value()) {
-      on_mode_changed(identity->active_capabilities);
+  if(instrument->take_mode_change()) {
+    // plan §2.4: a mode switch takes the outputs with it, before any later call and before the listener runs; only the request that
+    // switched modes, asked for that output at a level the safety policy has just guarded and applied it keeps it — a failed
+    // asked call verified nothing and gets the kill
+    if(outputs && !(asked_output_on && result.has_value())) {
+      if(auto const off = instrument->outputs_off(); !off.has_value()) {
+        log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off at a mode switch failed: " + off.error().message); // no listener here
+      }
+    }
+    if(on_mode_changed != nullptr) {
+      if(auto const identity = instrument->identity(); identity.has_value()) {
+        on_mode_changed(identity->active_capabilities);
+      }
     }
   }
   if(!result.has_value() && result.error().status == RFBENCH_ERROR_DISCONNECTED) {
@@ -242,7 +332,7 @@ void InstrumentControl::run() {
       running_client.reset();
       continue;
     }
-    bool const wanted = can_sweep && (!waiters.empty() || !subscribers.empty() || !queues.empty());
+    bool const wanted = can_sweep && (!waiters.empty() || !queues.empty());
     if(wanted && now >= retry_time) {
       lock.unlock();
       sweep();
@@ -263,9 +353,7 @@ void InstrumentControl::run() {
       wake = std::min(wake, retry_time);
     }
     // a waiting acquire wakes the thread also when it cannot sweep, so that the acquire fails at once
-    auto const has_work = [&] {
-      return closing || !jobs.empty() || (!wanted && (!waiters.empty() || (can_sweep && (!subscribers.empty() || !queues.empty()))));
-    };
+    auto const has_work = [&] { return closing || !jobs.empty() || (!wanted && (!waiters.empty() || (can_sweep && !queues.empty()))); };
     if(wake == std::chrono::steady_clock::time_point::max()) {
       changed.wait(lock, has_work);
     } else {
@@ -286,21 +374,21 @@ void InstrumentControl::repeat_aborts(std::stop_token const &stop) {
 }
 
 std::expected<PooledTrace, Error> InstrumentControl::acquire_round() {
-  std::size_t bytes = trace_block_bytes(last_trace_points != 0 ? last_trace_points : default_trace_points);
+  std::size_t const bytes = trace_block_bytes(last_trace_points != 0 ? last_trace_points : default_trace_points);
   auto block = pool.try_acquire(bytes);
-  if(block == nullptr) {
-    gap_pending = true; // the pool is exhausted: the trace goes to no one and the next one tells with a GAP
+  if(!static_cast<bool>(block)) {
+    gap_pending = true; // the trace goes to no one and the next one tells with a GAP
     retry_time = std::chrono::steady_clock::now() + pool_retry_pause;
     return std::unexpected{make_error(RFBENCH_ERROR_TIMEOUT, "the buffer pool is exhausted")};
   }
-  auto pooled = spectrum->acquire_into(acquire_slice, std::move(block), bytes);
+  auto pooled = spectrum->acquire_into(acquire_slice, std::move(block));
   if(!pooled.has_value() && pooled.error().error.status == RFBENCH_ERROR_BUFFER_TOO_SMALL) {
     std::uint32_t const needed = pooled.error().points_needed;
     if(needed <= max_trace_points) {
       std::size_t const bigger = trace_block_bytes(needed);
-      if(auto grown = pool.try_acquire(bigger); grown != nullptr) {
+      if(auto grown = pool.try_acquire(bigger); static_cast<bool>(grown)) {
         last_trace_points = needed; // the next block is sized for this trace already
-        pooled = spectrum->acquire_into(acquire_slice, std::move(grown), bigger);
+        pooled = spectrum->acquire_into(acquire_slice, std::move(grown));
       } else {
         gap_pending = true;
         retry_time = std::chrono::steady_clock::now() + pool_retry_pause;
@@ -328,21 +416,16 @@ void InstrumentControl::sweep() {
     return;
   }
   std::vector<Waiter> served;
-  std::vector<std::shared_ptr<ResultCallback>> receivers;
   std::vector<std::shared_ptr<Subscriber>> receivers_queues;
   {
     std::scoped_lock const lock{mutex};
     served.swap(waiters);
     if(result.has_value()) {
-      for(auto const &[subscription, on_trace] : subscribers) {
-        receivers.push_back(on_trace);
-      }
       for(auto const &queue : queues) {
         if(auto const alive = queue.lock(); alive != nullptr) {
           receivers_queues.push_back(alive);
         }
       }
-      delivering = true;
     }
   }
   if(!result.has_value()) {
@@ -356,20 +439,14 @@ void InstrumentControl::sweep() {
     return;
   }
   if(gap_pending) {
-    result->trace.flags |= RFBENCH_RESULT_GAP;
+    result->trace.flags |= RFBENCH_RESULT_GAP; // every consumer sees that a trace was dropped before this one
     gap_pending = false;
   }
   last_trace_points = result->trace.points;
-  auto const trace = make_spectrum_result(RFBENCH_SPECTRUM_V1, spectrum->index(), result->trace, result->applied, std::move(result->block));
-  for(auto const &on_trace : receivers) {
-    (*on_trace)(trace);
-  }
+  auto const trace = std::make_shared<Result const>(
+      make_spectrum_result(RFBENCH_SPECTRUM_V1, spectrum->index(), result->trace, result->applied, std::move(result->block)));
   for(auto const &queue : receivers_queues) {
     queue->publish(trace);
-  }
-  {
-    std::scoped_lock const lock{mutex};
-    delivering = false;
   }
   changed.notify_all();
   for(Waiter &waiter : served) {
@@ -568,8 +645,55 @@ void InstrumentControl::get_setting(ClientId client, std::string name, Done<Valu
 }
 
 void InstrumentControl::set_setting(ClientId client, std::string name, Value value, Done<Value> done) {
-  queue(client, &InstrumentControl::device_settings, true, std::move(done), [this, name = std::move(name), value] {
+  queue(client, &InstrumentControl::device_settings, true, std::move(done), [this, name = std::move(name), value]() -> std::expected<Value, Error> {
+    SafetyPolicy const safety{max_output_level_dbm};
+    auto const descriptors = call_driver([this] { return device_settings->describe(); }); // the flags of the name decide whether safety applies
+    if(!descriptors.has_value()) {
+      return std::unexpected{descriptors.error()};
+    }
+    auto const found = std::ranges::find(descriptors.value(), name, &SettingDescriptor::name);
+    bool const is_output = found != descriptors->end() && (found->flags & RFBENCH_SETTING_OUTPUT) != 0;
+    // the level a device setting carries is the instrument's own: the signal source's, which a switch of this instrument shares
+    auto const output_level = [this] -> std::expected<double, Error> {
+      if(!source.has_value()) {
+        return std::unexpected{make_error(RFBENCH_ERROR_UNSUPPORTED, "the instrument has no signal source to read a level from")};
+      }
+      auto const current = call_driver([this] { return source->settings(); });
+      if(!current.has_value()) {
+        return std::unexpected{current.error()};
+      }
+      return current->level_dbm;
+    };
+    // the request and the applied state go through the same rules as a source configure; a value whose on state the engine
+    // cannot tell (choice, text) counts as switching on
+    auto const refuse = [&](RfbenchValueType type, bool on, double number) -> std::optional<Error> {
+      if(type == RFBENCH_VALUE_BOOL) {
+        return on ? safety.switch_on_level(output_level(), 0, name) : std::optional<Error>{};
+      }
+      if(type == RFBENCH_VALUE_NUMBER || type == RFBENCH_VALUE_INTEGER) {
+        return safety.requested_level(number, 0, name);
+      }
+      return safety.switch_on_level(output_level(), 0, name);
+    };
+    if(is_output) {
+      if(auto const refusal =
+             refuse(value.type, value.boolean, value.type == RFBENCH_VALUE_INTEGER ? static_cast<double>(value.integer) : value.number);
+         refusal.has_value()) {
+        return std::unexpected{std::move(*refusal)};
+      }
+    }
+    output_asked = is_output && !(value.type == RFBENCH_VALUE_BOOL && !value.boolean); // an OUTPUT set, which may switch modes, asked for its output
     auto applied = call_driver([&] { return device_settings->set(name, value); });
+    if(is_output && applied.has_value()) {
+      if(auto const refusal = refuse(applied->type, applied->boolean,
+                                     applied->type == RFBENCH_VALUE_INTEGER ? static_cast<double>(applied->integer) : applied->number);
+         refusal.has_value()) {
+        if(auto const off = call_driver([this] { return instrument->outputs_off(); }); !off.has_value()) {
+          log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off after an applied over-limit setting failed: " + off.error().message);
+        }
+        return std::unexpected{std::move(*refusal)};
+      }
+    }
     if(spectrum.has_value()) {
       note_generation(call_driver([this] { return spectrum->settings(); })); // a setting may restart the sweep: later traces carry the new generation
     }
@@ -587,30 +711,32 @@ void InstrumentControl::source_settings(ClientId client, Done<RfbenchSignalSourc
 
 void InstrumentControl::configure_source(ClientId client, RfbenchSignalSourceSettings const &requested, Done<RfbenchSignalSourceSettings> done) {
   queue(client, &InstrumentControl::source, true, std::move(done), [this, requested] -> std::expected<RfbenchSignalSourceSettings, Error> {
-    double const max_dbm = max_output_level_dbm;
+    SafetyPolicy const safety{max_output_level_dbm};
     auto const refuse = [&](std::string const &message) {
       return std::unexpected{Error{.status = safety_limit_status, .field = RFBENCH_SOURCE_LEVEL, .message = message}};
     };
     bool const sets_level = (requested.fields & RFBENCH_SOURCE_LEVEL) != 0;
-    if(sets_level && !(requested.level_dbm <= max_dbm)) { // NaN is refused too
-      return refuse(std::format("level_dbm {:g} is above the safety limit of {:g} dBm", requested.level_dbm, max_dbm));
+    if(sets_level) {
+      if(auto const refusal = safety.requested_level(requested.level_dbm, RFBENCH_SOURCE_LEVEL, "level_dbm"); refusal.has_value()) {
+        return std::unexpected{std::move(*refusal)};
+      }
     }
     if((requested.fields & RFBENCH_SOURCE_OUTPUT) != 0 && requested.output_on && !sets_level) {
       auto const current = call_driver([this] { return source->settings(); });
-      if(!current.has_value()) {
-        return refuse("switching the output on needs level_dbm, since the source's level cannot be read: " + current.error().message);
-      }
-      if(!(current->level_dbm <= max_dbm)) {
-        return refuse(std::format("the source's level of {:g} dBm is above the safety limit of {:g} dBm", current->level_dbm, max_dbm));
+      auto const level = current.has_value() ? std::expected<double, Error>{current->level_dbm} : std::unexpected{current.error()};
+      if(auto const refusal = safety.switch_on_level(level, RFBENCH_SOURCE_LEVEL, "the source's output"); refusal.has_value()) {
+        return std::unexpected{std::move(*refusal)};
       }
     }
+    output_asked =
+        (requested.fields & RFBENCH_SOURCE_OUTPUT) != 0 && requested.output_on; // a mode switch inside this configure keeps its asked output
     auto applied = call_driver([&] { return requested.fields == 0 ? source->settings() : source->configure(requested); });
-    if(applied.has_value() && applied->output_on && !(applied->level_dbm <= max_dbm)) {
+    if(applied.has_value() && applied->output_on && safety.applied_exceeds(applied->level_dbm)) {
       if(auto const off = call_driver([this] { return instrument->outputs_off(); }); !off.has_value()) {
         log(RFBENCH_LOG_WARNING, instrument->address() + ": outputs_off after an applied over-limit level failed: " + off.error().message);
       }
-      return refuse(std::format("the source applied {:g} dBm, above the safety limit of {:g} dBm, so its outputs were switched off",
-                                applied->level_dbm, max_dbm));
+      return refuse(fmt::format("the source applied {:g} dBm, above the safety limit of {:g} dBm, so its outputs were switched off",
+                                applied->level_dbm, safety.limit()));
     }
     return applied;
   });
@@ -647,21 +773,6 @@ void InstrumentControl::acquire(ClientId client, std::chrono::nanoseconds timeou
     }
   }
   done(std::unexpected{make_error(RFBENCH_ERROR_ABORTED, "the instrument is closed")});
-}
-
-SubscriptionId InstrumentControl::subscribe(ResultCallback on_trace) {
-  std::scoped_lock const lock{mutex};
-  subscribers.emplace(++last_subscription, std::make_shared<ResultCallback>(std::move(on_trace)));
-  changed.notify_all();
-  return last_subscription;
-}
-
-void InstrumentControl::unsubscribe(SubscriptionId subscription) {
-  std::unique_lock lock{mutex};
-  subscribers.erase(subscription);
-  if(std::this_thread::get_id() != control.get_id()) {
-    changed.wait(lock, [&] { return !delivering; });
-  }
 }
 
 std::shared_ptr<Subscriber> InstrumentControl::add_subscriber(Subscriber::Policy policy, std::size_t capacity) {

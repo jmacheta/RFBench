@@ -56,6 +56,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* NOLINTBEGIN(modernize-use-using, performance-enum-size, cppcoreguidelines-use-enum-class): this is a C23 header and its typedefs and
+ * fixed-width enum sizes are the ABI; the C++ style checks that want using-declarations or size changes are false positives here. */
 static_assert(sizeof(void *) == 8, "plugins are built for 64-bit targets");
 
 /*
@@ -184,6 +186,16 @@ typedef struct RfbenchCapabilityInfo {
   uint32_t reserved0;
 } RfbenchCapabilityInfo;
 
+/*
+ * One capability instance as a call reaches it: self is the instance's own object and ops its function table
+ * (RfbenchSpectrumV1 for "spectrum.v1", ...); the instance's functions receive that self, never the instrument's. Two instances of one
+ * class share one table and differ in self. Both are nullptr for an instance the instrument does not have.
+ */
+typedef struct RfbenchCapability {
+  void *self;
+  void const *ops;
+} RfbenchCapability;
+
 /* The functions of an open instrument; self is the driver's instrument object. */
 typedef struct RfbenchInstrumentOps {
   uint32_t struct_size;
@@ -195,10 +207,10 @@ typedef struct RfbenchInstrumentOps {
   /** Fills the info of the instance with this number among capability_count; an index at or above the count is RFBENCH_ERROR_INVALID_ARGUMENT. */
   RfbenchStatus (*capability_info)(void *self, uint32_t index, RfbenchCapabilityInfo *info, RfbenchError *error);
   /**
-   * Returns the function table of the instance with this number (RfbenchSpectrumV1 for "spectrum.v1", ...), valid until close, or
-   * nullptr when the index is at or above capability_count.
+   * Returns the instance with this number: its own self and its function table, valid until close; both are nullptr when the index
+   * is at or above capability_count. The instance's self is what the functions of that table take.
    */
-  void const *(*capability_ops)(void *self, uint32_t index);
+  RfbenchCapability (*capability_ops)(void *self, uint32_t index);
   /** Makes the running call return RFBENCH_ERROR_ABORTED as soon as possible; see Threads above. */
   void (*abort)(void *self);
   /** Switches outputs off, releases the device and self; nothing else is called afterwards. */
@@ -703,5 +715,7 @@ typedef RfbenchPlugin const *(*RfbenchPluginEntry)(RfbenchHost const *host);
       return nullptr;                                                                                                                                \
     }                                                                                                                                                \
   } while(false)
+
+/* NOLINTEND(modernize-use-using, performance-enum-size, cppcoreguidelines-use-enum-class) */
 
 #endif

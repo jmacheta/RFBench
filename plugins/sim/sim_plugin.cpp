@@ -1,5 +1,6 @@
 // The simulated instrument: it becomes the spectrum analyzer, IQ source and VNA that tests, demos and agents use without hardware.
-// Today it is a spectrum analyzer (sim:spectrum) and an IQ source (sim:iq), both with a thermal noise floor and a CW tone at 1 GHz.
+// Today it is a spectrum analyzer (sim:spectrum), an IQ source (sim:iq), both with a thermal noise floor and a CW tone at 1 GHz, and
+// the two-source sim:dual, which is not discovered and only serves the tests of capability instances.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -9,17 +10,16 @@
 #include <complex>
 #include <cstdint>
 #include <cstring>
-#include <format>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <numbers>
 #include <random>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <tuple>
+
+#include <fmt/format.h>
 
 #include "rfbench/driver.hpp"
 #include "rfbench/plugin.h"
@@ -32,6 +32,7 @@ using namespace std::chrono_literals;
 
 constexpr std::string_view address = "sim:spectrum";
 constexpr std::string_view iq_address = "sim:iq";
+constexpr std::string_view dual_address = "sim:dual"; // the two-source instrument, for tests; discover leaves it out
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double max_frequency_hz = 6e9;
 constexpr double noise_floor_dbm_at_1khz = -100.0; // per bin, scales with 10 log10 of the RBW
@@ -314,13 +315,13 @@ Result SimSettings::set(std::string_view name, RfbenchValue const &requested, Rf
   case RFBENCH_VALUE_INTEGER:
     next.integer = requested.integer;
     if(!(found->range.min <= static_cast<double>(next.integer) && static_cast<double>(next.integer) <= found->range.max)) {
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("{} must be {:g} to {:g}", name, found->range.min, found->range.max));
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("{} must be {:g} to {:g}", name, found->range.min, found->range.max));
     }
     break;
   case RFBENCH_VALUE_NUMBER:
     next.number = requested.number;
     if(!(found->range.min <= next.number && next.number <= found->range.max)) {
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::format("{} must be {:g} to {:g}", name, found->range.min, found->range.max));
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("{} must be {:g} to {:g}", name, found->range.min, found->range.max));
     }
     break;
   case RFBENCH_VALUE_CHOICE:
@@ -383,13 +384,13 @@ public:
   [[nodiscard]] static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
 
   /**
-   * Returns the table of one instance.
+   * Returns one instance: the instrument as its own instance self, with its table.
    *
    * @param index the instance's number
    *
-   * @return the table, or nullptr for an index the instrument does not have
+   * @return the instance, with both members null for an index the instrument does not have
    */
-  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
 
   /** Does nothing: every call returns at once. */
   static void abort() noexcept {}
@@ -536,16 +537,16 @@ Result SimInstrument::capability_info(std::uint32_t index, RfbenchCapabilityInfo
   return {};
 }
 
-void const *SimInstrument::capability_ops(std::uint32_t index) noexcept {
+RfbenchCapability SimInstrument::capability_ops(std::uint32_t index) noexcept {
   switch(index) {
   case 0:
-    return &rfbench::driver::spectrum_v1<SimInstrument>;
+    return {.self = this, .ops = &rfbench::driver::spectrum_v1<SimInstrument>};
   case 1:
-    return &rfbench::driver::device_settings_v1<SimInstrument>;
+    return {.self = this, .ops = &rfbench::driver::device_settings_v1<SimInstrument>};
   case 2:
-    return &rfbench::driver::signal_source_v1<SimInstrument>;
+    return {.self = this, .ops = &rfbench::driver::signal_source_v1<SimInstrument>};
   default:
-    return nullptr;
+    return {};
   }
 }
 
@@ -743,6 +744,186 @@ Result SimInstrument::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, Rfbe
   return {};
 }
 
+// One signal source of the simulated dual-output instrument: an instance object of its own, so that the two instances of
+// signal_source.v1 share one class table and differ only in the self their functions receive.
+class SimSource {
+public:
+  /**
+   * Fills the limits.
+   *
+   * @param limits the structure to fill
+   *
+   * @return success
+   */
+  [[nodiscard]] static Result limits(RfbenchSignalSourceLimits &limits);
+
+  /**
+   * Applies the requested groups after checking all of them, and reports the settings.
+   *
+   * @param requested the groups to change
+   * @param applied the source's settings now
+   *
+   * @return success, or why the request was refused
+   */
+  Result configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied);
+
+  /**
+   * Tells whether this output is on.
+   *
+   * @return true when on
+   */
+  [[nodiscard]] bool is_output_on() const noexcept { return output_on; }
+
+  /** Switches this output off. */
+  void switch_off() noexcept { output_on = false; }
+
+private:
+  double frequency_hz = 1e9;
+  double level_dbm = -40.0;
+  bool output_on = false;
+
+  /**
+   * Copies the settings.
+   *
+   * @param applied the structure to fill
+   */
+  void report(RfbenchSignalSourceSettings &applied) const;
+};
+
+Result SimSource::limits(RfbenchSignalSourceLimits &limits) {
+  limits.fields = RFBENCH_SOURCE_FREQUENCY | RFBENCH_SOURCE_LEVEL | RFBENCH_SOURCE_OUTPUT;
+  limits.frequency_hz = source_frequency_range;
+  limits.level_dbm = source_level_range;
+  return {};
+}
+
+void SimSource::report(RfbenchSignalSourceSettings &applied) const {
+  applied.fields = RFBENCH_SOURCE_FREQUENCY | RFBENCH_SOURCE_LEVEL | RFBENCH_SOURCE_OUTPUT;
+  applied.frequency_hz = frequency_hz;
+  applied.level_dbm = level_dbm;
+  applied.output_on = output_on;
+}
+
+Result SimSource::configure(RfbenchSignalSourceSettings const &requested, RfbenchSignalSourceSettings &applied) {
+  report(applied);
+  if(std::uint64_t const unknown = requested.fields & ~applied.fields; unknown != 0) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the simulated source does not have this setting", unknown & -unknown);
+  }
+  // the comparisons are written so that NaN fails them
+  if((requested.fields & RFBENCH_SOURCE_FREQUENCY) != 0 &&
+     !(source_frequency_range.min <= requested.frequency_hz && requested.frequency_hz <= source_frequency_range.max)) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the frequency must be 1 MHz to 6 GHz", RFBENCH_SOURCE_FREQUENCY);
+  }
+  if((requested.fields & RFBENCH_SOURCE_LEVEL) != 0 &&
+     !(source_level_range.min <= requested.level_dbm && requested.level_dbm <= source_level_range.max)) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the level must be -100 to 20 dBm", RFBENCH_SOURCE_LEVEL);
+  }
+  if((requested.fields & RFBENCH_SOURCE_FREQUENCY) != 0) {
+    frequency_hz = requested.frequency_hz;
+  }
+  if((requested.fields & RFBENCH_SOURCE_LEVEL) != 0) {
+    level_dbm = requested.level_dbm;
+  }
+  if((requested.fields & RFBENCH_SOURCE_OUTPUT) != 0) {
+    output_on = requested.output_on;
+  }
+  report(applied);
+  return {};
+}
+
+// The simulated dual output: two instances of one class, "port1" and "port2", each a SimSource of its own, so that tests can give
+// the instances different settings and read different answers back. It is not discovered; open "sim:dual" reaches it.
+class SimDual {
+public:
+  /**
+   * Fills the identity.
+   *
+   * @param identity the structure to fill
+   *
+   * @return success
+   */
+  Result identity(RfbenchIdentity &identity) const;
+
+  /**
+   * The capability instances of this instrument.
+   *
+   * @return 2
+   */
+  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 2; }
+
+  /**
+   * Fills the info of one instance; the instance's number within its class is its index.
+   *
+   * @param index the instance's number
+   * @param info the structure to fill
+   *
+   * @return success, or INVALID_ARGUMENT for an index the instrument does not have
+   */
+  [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const;
+
+  /**
+   * Returns one instance: its own SimSource self with the shared class table.
+   *
+   * @param index the instance's number
+   *
+   * @return the instance, with both members null for an index the instrument does not have
+   */
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
+
+  /** Does nothing: every call returns at once. */
+  static void abort() noexcept {}
+
+  /**
+   * Switches both simulated outputs off.
+   *
+   * @return success
+   */
+  Result outputs_off();
+
+private:
+  std::array<SimSource, 2> ports;
+};
+
+constexpr std::array<char const *, 2> dual_capabilities{RFBENCH_SIGNAL_SOURCE_V1, nullptr};
+constexpr std::array<char const *, 2> port_names{"port1", "port2"};
+
+Result SimDual::identity(RfbenchIdentity &identity) const {
+  identity.vendor = "RFBench";
+  identity.model = "Simulated dual output";
+  identity.serial = "0";
+  identity.firmware = "0.0.1";
+  identity.options = "";
+  identity.capabilities = dual_capabilities.data();
+  identity.active_capabilities = dual_capabilities.data();
+  return {};
+}
+
+Result SimDual::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const {
+  if(index >= ports.size()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the simulated dual output has " + std::to_string(ports.size()) + " capability instances");
+  }
+  info.index = index; // the instance's number within signal_source.v1
+  info.id = RFBENCH_SIGNAL_SOURCE_V1;
+  info.name = port_names[index];
+  info.flags = RFBENCH_CAPABILITY_ACTIVE;
+  return {};
+}
+
+RfbenchCapability SimDual::capability_ops(std::uint32_t index) noexcept {
+  if(index >= ports.size()) {
+    return {};
+  }
+  return {.self = &ports[index], .ops = &rfbench::driver::signal_source_v1<SimSource>};
+}
+
+Result SimDual::outputs_off() {
+  for(SimSource &port : ports) {
+    port.switch_off();
+  }
+  ++outputs_off_count;
+  return {};
+}
+
 // The simulated IQ source: the tone at 1 GHz and complex Gaussian noise of the spectrum analyzer's density, produced at the sample rate in
 // real time. A tone outside the sampled band is filtered out. At sim:iq?backlog=<s> the samples reach the reader seconds later, as through a
 // buffered stream. Reads run on another thread than the control calls, so the state is locked.
@@ -782,13 +963,13 @@ public:
   [[nodiscard]] static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
 
   /**
-   * Returns the table of one instance.
+   * Returns one instance: the instrument as its own instance self, with its table.
    *
    * @param index the instance's number
    *
-   * @return the table, or nullptr for an index the instrument does not have
+   * @return the instance, with both members null for an index the instrument does not have
    */
-  [[nodiscard]] static void const *capability_ops(std::uint32_t index) noexcept;
+  [[nodiscard]] RfbenchCapability capability_ops(std::uint32_t index) noexcept;
 
   /** Ends a blocking read; control calls return at once anyway. */
   void abort() noexcept;
@@ -919,14 +1100,14 @@ Result SimIq::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) 
   return {};
 }
 
-void const *SimIq::capability_ops(std::uint32_t index) noexcept {
+RfbenchCapability SimIq::capability_ops(std::uint32_t index) noexcept {
   switch(index) {
   case 0:
-    return &rfbench::driver::iq_v1<SimIq>;
+    return {.self = this, .ops = &rfbench::driver::iq_v1<SimIq>};
   case 1:
-    return &rfbench::driver::device_settings_v1<SimIq>;
+    return {.self = this, .ops = &rfbench::driver::device_settings_v1<SimIq>};
   default:
-    return nullptr;
+    return {};
   }
 }
 
@@ -1137,8 +1318,14 @@ RfbenchStatus open(RfbenchHost const *, char const *name, RfbenchInstrument *ins
       instrument->ops = &rfbench::driver::instrument_ops<SimIq, RFBENCH_INSTRUMENT_CONCURRENT_READ>;
       return {};
     }
+    if(std::string_view const text{name}; text == dual_address) {
+      instrument->self = std::make_unique<SimDual>().release();
+      instrument->ops = &rfbench::driver::instrument_ops<SimDual>;
+      return {};
+    }
     if(name != address) {
-      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the simulated driver has only " + std::string{address} + " and " + std::string{iq_address});
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
+                  "the simulated driver has " + std::string{address} + ", " + std::string{iq_address} + " and " + std::string{dual_address});
     }
     instrument->self = std::make_unique<SimInstrument>().release();
     instrument->ops = &rfbench::driver::instrument_ops<SimInstrument>;
