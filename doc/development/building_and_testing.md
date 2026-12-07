@@ -51,6 +51,14 @@ every SoapySDR device discovered, one at a time, prints the rates, sample counts
 and the effect of a gain change it measured, and skips when there is none. `RFBENCH_RECORD_DIR=<dir>` makes the tinySA test record its attenuation and device settings sessions there, which is
 how `tests/data/tinysa_ultra_attenuation.jsonl` and `tinysa_ultra_settings.jsonl` were made; the other recordings were made by
 opening the device with `?record=<file>` in its address and, for the abort and synchronization sessions, edited from them.
+`rfbench_hw_rsa` runs on the RSA507A and nothing else: it links only the RSA plugin, so that discovery lists only the RSA, and it needs
+`libRSA_API.so` (found in `/usr/local/lib`, or at `RFBENCH_RSA_API_LIBRARY`) with its udev rules. The RF input has an antenna and the tests only
+receive: the tracking generator and the GNSS antenna power are never switched on, and every test closes the analyzer at its end. Run it with
+`RFBENCH_HARDWARE=1 ctest --preset native-linux -L hardware -R Rsa --output-on-failure`; connecting and disconnecting take 4 s each, so the whole set
+takes about two minutes. It checks the FM band (80 to 110 MHz, averaged, preamp on) for stations on the 100 kHz raster, a span of 40 MHz against one of
+100 MHz, IQ at 56 to 3.5 MS/s, the IQ power against the spectrum's, the noise floor against the reference level and the preamp, the state of the
+generator and the antenna power, and closing and opening again. The test of a generator tone through a cable would need `RFBENCH_RF_LOOPBACK=1` and
+does not exist yet.
 `rfbench_hw_librevna` needs LibreVNA-GUI and the LibreVNA, and for its generator test the LibreSDR over USB with the
 LibreVNA's port 1 cabled to its input through 3 dB of attenuation; it never sets the generator above −30 dBm, gives the
 engine's limit of −20 dBm, keeps the LibreSDR's gain at 10 dB and switches the output off at its end, also when it fails.
