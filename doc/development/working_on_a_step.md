@@ -10,6 +10,9 @@ says how to work.
 2. Read the step's scope and verification in the plan. The scope is the whole job: do not add features of later steps.
 3. If the documents contradict each other or leave a decision open that the step needs, stop and report the question
    instead of choosing.
+4. Implement the documents and the task's notes exactly: every file, executable, target and type they name. The only
+   allowed deviation fixes a real problem in them (a bug, a contradiction, an architectural flaw); report it under
+   deviations with the problem it fixes and the evidence. The reviewer verifies it and its effect on later steps.
 
 ## While working
 
@@ -26,7 +29,8 @@ says how to work.
 
 ## Finishing
 
-Run the full verification of the step on all three presets:
+While working, use the `native-linux` preset only. Once, after the last change, run the full verification of the step on
+all three presets:
 
 ```
 cmake --workflow --preset native-linux

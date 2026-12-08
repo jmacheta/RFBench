@@ -9,6 +9,11 @@ depends on it starts. Steps without a dependency between them may run in paralle
 The reviewer (Claude) reviews every step against its documents and verification, then commits it: one commit per step,
 message `P<n>: <what the step delivers>`, body with the verification results.
 
+**Status.** Each step starts with a checkbox line. When a step is committed the reviewer ticks it and adds the commits and a
+one-line summary of what was built and what deviated from the documents. A deviation is allowed only when it fixes a real
+problem; the reviewer checks its effect on later steps before the next step starts. A change of the architecture goes through
+review rounds with a separate agent until the change plan scores at least 95/100, then the documents are updated.
+
 ## Dependencies
 
 ```
@@ -21,6 +26,9 @@ P3 needs only P1b, so it runs in parallel with P2 to P5c. M1 needs P3 and P5c.
 ## Steps
 
 ### P1a — Device SDK: types, interfaces, plugin modules
+
+- [x] Done: 4595149. `sdk/device`: types, interfaces, `parse_address`, `to_device_error`, `PluginLibrary`,
+  `rfbench_add_plugin`; 13 tests, one extra (incomplete addresses). No deviations.
 
 Scope: `sdk/device` headers `device.hpp` and `plugin.hpp`: every type and interface of [device model](device_model.md)
 §1–§7, §9 and §10 (`parse_address`, `to_device_error`, `abi_version`, `RFBENCH_PLUGIN`, `PluginRecord`, `PluginLibrary`,
@@ -37,6 +45,9 @@ Verification:
 
 ### P1b — DeviceRunner
 
+- [x] Done: dcc4164, 2d2fe1e. `clock.hpp`, `runner.hpp`: `DeviceRunner` on two `std::jthread`s; `rfbench_ut_runner`
+  with `tests/fake_device.hpp`, 20 tests, three extra (failed start, disconnected acquire, idle return). No deviations.
+
 Scope: `clock.hpp` and `runner.hpp`: `Clock`, `SteadyClock`, `ManualClock`, `DeviceRunner`, `RunnerEvents` per
 [device model](device_model.md) §8.
 Verification:
@@ -51,11 +62,15 @@ Verification:
 
 ### P2 — Simulated devices (`plugins/sim`)
 
+- [ ] In progress.
+
 Scope: [plugin guide](plugin_guide.md), [doc/plugins/sim.md](plugins/sim.md); creates `plugins/CMakeLists.txt` and adds `add_subdirectory(plugins)` to the root
 `CMakeLists.txt` (P3 adds `tinysa` to the same files if it finishes first).
 Verification: the tests named in sim.md, through `DeviceRunner` with a `ManualClock`; three presets pass.
 
 ### P3 — tinySA plugin (`plugins/tinysa`)
+
+- [ ] Not started.
 
 Scope: [plugin guide](plugin_guide.md), [hardware bench](development/hardware_bench.md),
 [doc/plugins/tinysa.md](plugins/tinysa.md) (adds `tinysa` to `plugins/CMakeLists.txt`, creating it as P2 describes if
@@ -75,6 +90,8 @@ Verification:
 - the schema table in tinysa.md matches the code; three presets pass.
 
 ### P4a — Server core (`server`, no network)
+
+- [ ] Not started.
 
 Scope: [protocol](protocol.md), [sim](plugins/sim.md) (options and actions the tests use); the JSON codec and frame encoder of [device model §11](device_model.md#11-serialization) in `sdk/device`; the
 [core API](server.md#core-api-p4a) of the server: plugin loading from directories, discovery, open/close on the worker
@@ -96,12 +113,16 @@ Verification:
 
 ### P4b — Protocol over WebSocket
 
+- [ ] Not started.
+
 Scope: [server internals](server.md), [protocol](protocol.md): civetweb in `cmake/requirements.cmake`, `HttpServer` with the
 WebSocket endpoint `/ws` on the core API, static files.
 Verification: tests with civetweb's WebSocket client: `AWebSocketClientCompletesHello`, `EveryMethodAnswersOverWebSocket`,
 `AFrameArrivesAsOneBinaryMessage`, `StaticFilesAreServed`; three presets pass.
 
 ### P4c — Command line
+
+- [ ] Not started.
 
 Scope: `rfb devices`, `rfb serve` with the options of [server internals](server.md#command-line), shutdown on SIGINT.
 Verification: tests in `rfbench_ut_server`, with `<rfb>` = `$<TARGET_FILE:rfb>` passed as a compile definition:
@@ -118,12 +139,16 @@ TypeScript + Vite + uPlot). webui.md is updated with the decision.
 
 ### P5a — Web UI skeleton
 
+- [ ] Not started.
+
 Scope: [protocol](protocol.md); build integration of [web UI](webui.md#build) (`add_subdirectory(webui)` in the root `CMakeLists.txt`, `RFBENCH_WEBUI` `OFF` in the asan and tsan presets of
 `CMakePresets.json`), protocol client in TypeScript, Devices screen (discover, open), Device
 screen showing values as a plain list, Refresh.
 Verification: Vitest for the protocol client (encode, decode frames); Playwright: open `sim:analyzer`, see its values.
 
 ### P5b — Device panel
+
+- [ ] Not started.
 
 Scope: the panel rendered from the schema: every parameter type of webui.md, groups, auto switches, actions with prompts and
 progress, outcomes, mode changes, control take/release, read-only watcher mode.
@@ -132,11 +157,15 @@ cancel it, mode change re-renders the panel, a second browser context sees chang
 
 ### P5c — Plots and busy state
 
+- [ ] Not started.
+
 Scope: one uPlot per stream with units and provenance, greyed frames older than the last write, busy countdown.
 Verification: Playwright: change span and see a trace with the new axis; a long sim sweep shows the countdown;
 `rfb devices` lists the tinySA on the bench; manual check on the tinySA with screenshots in the step report; **M1**: the owner tests the tinySA in the web UI.
 
 ### P6 — Layer 2 basics (`measure`)
+
+- [ ] Not started.
 
 Decision gate before it starts: where layer 2 runs (server C++ or browser) and how measurements are presented. The owner
 decides on a written proposal.
