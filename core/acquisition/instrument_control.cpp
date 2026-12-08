@@ -187,8 +187,8 @@ struct ControllerEntry {
  *
  * @return the entries
  */
-[[nodiscard]] std::array<ControllerEntry, 6> const &class_table() {
-  static constexpr std::array<ControllerEntry, 6> const table{{
+[[nodiscard]] std::array<ControllerEntry, 7> const &class_table() {
+  static constexpr std::array<ControllerEntry, 7> const table{{
       ControllerEntry{RFBENCH_SPECTRUM_V1,
                       +[](InstrumentControl &owner, Instrument const &instrument, std::uint32_t index) {
                         if(auto const handle = instrument.spectrum(index); handle.has_value()) {
@@ -215,6 +215,13 @@ struct ControllerEntry {
                       +[](InstrumentControl &owner, Instrument const &instrument, std::uint32_t index) {
                         if(auto const handle = instrument.power_sensor(index); handle.has_value()) {
                           return std::unique_ptr<CapabilityController>{std::make_unique<PowerSensorController>(owner, *handle, index)};
+                        }
+                        return std::unique_ptr<CapabilityController>{};
+                      }},
+      ControllerEntry{RFBENCH_S_PARAMETERS_V1,
+                      +[](InstrumentControl &owner, Instrument const &instrument, std::uint32_t index) {
+                        if(auto const handle = instrument.s_parameters(index); handle.has_value()) {
+                          return std::unique_ptr<CapabilityController>{std::make_unique<SParametersController>(owner, *handle, index)};
                         }
                         return std::unique_ptr<CapabilityController>{};
                       }},
@@ -285,6 +292,10 @@ WaveformController *InstrumentControl::waveform(std::uint32_t index) { return fi
 
 PowerSensorController *InstrumentControl::power_sensor(std::uint32_t index) {
   return find_controller<PowerSensorController>(RFBENCH_POWER_SENSOR_V1, index);
+}
+
+SParametersController *InstrumentControl::s_parameters(std::uint32_t index) {
+  return find_controller<SParametersController>(RFBENCH_S_PARAMETERS_V1, index);
 }
 
 SignalSourceController *InstrumentControl::signal_source(std::uint32_t index) {

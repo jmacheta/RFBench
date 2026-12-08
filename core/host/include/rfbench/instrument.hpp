@@ -181,6 +181,13 @@ struct IqBlock {
 [[nodiscard]] RfbenchPowerSensorSettings make_power_sensor_settings() noexcept;
 
 /**
+ * Makes S-parameter settings that request nothing: struct_size is set, the doubles are NaN, everything else is zero.
+ *
+ * @return the settings
+ */
+[[nodiscard]] RfbenchSParametersSettings make_s_parameters_settings() noexcept;
+
+/**
  * Tells the least block size that holds a waveform record of these settings: the room of every channel is rounded so that the strides
  * derived from it still fit every segment, the way Waveform::acquire_into lays the block out.
  *
@@ -508,6 +515,72 @@ private:
   std::uint32_t instance;         // the instance's number within the class
 };
 
+// The s_parameters.v1 capability of an open instrument, valid like Spectrum.
+class SParameters {
+public:
+  /**
+   * Reads the limits for the current settings.
+   *
+   * @return the limits, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSParametersLimits, Error> limits() const;
+
+  /**
+   * Applies the requested groups. The host does not check the stimulus level against the engine's safety limit: InstrumentControl does.
+   *
+   * @param requested the settings, with the bits of the groups to change in fields
+   *
+   * @return the settings as the instrument has them now, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSParametersSettings, Error> configure(RfbenchSParametersSettings const &requested) const;
+
+  /**
+   * Reads the settings back.
+   *
+   * @return the settings as the instrument has them, or why the driver failed
+   */
+  [[nodiscard]] std::expected<RfbenchSParametersSettings, Error> settings() const;
+
+  /**
+   * Takes one sweep into a block the caller owns and closes it into a result. The block holds the sweep of shape: its points of every
+   * parameter in the CF32 format, one channel per parameter bit.
+   *
+   * @param timeout how long to wait for the sweep
+   * @param shape the applied settings that name the sweep to take: points and parameters
+   * @param block the memory to write into; the result keeps its ownership
+   *
+   * @return the result, or why the driver failed, with the points needed when the block was too small
+   */
+  [[nodiscard]] std::expected<Result, AcquireFailure> acquire_into(std::chrono::nanoseconds timeout, RfbenchSParametersSettings const &shape,
+                                                                   ResultBlock block) const;
+
+  /**
+   * Takes one sweep into a block of its own, sized from the settings the driver answers.
+   *
+   * @param timeout how long to wait for the sweep
+   *
+   * @return the result, or why the driver failed
+   */
+  [[nodiscard]] std::expected<Result, Error> acquire(std::chrono::nanoseconds timeout) const;
+
+  /**
+   * Tells the instance's number within s_parameters.v1 this handle reads.
+   *
+   * @return the index
+   */
+  [[nodiscard]] std::uint32_t index() const noexcept;
+
+private:
+  friend class Instrument;
+  SParameters(void *self, RfbenchSParametersV1 const *table, std::shared_ptr<EnumLog> enums, std::string address, std::uint32_t index) noexcept;
+
+  void *self;
+  RfbenchSParametersV1 const *table;
+  std::shared_ptr<EnumLog> enums; // the unknown enumeration values logged for this instrument
+  std::string address;            // the instrument's address, the prefix of the log line
+  std::uint32_t instance;         // the instance's number within the class
+};
+
 // The device_settings.v1 capability of an open instrument, valid like Spectrum. The values its get and set return own their text.
 class DeviceSettings {
 public:
@@ -642,6 +715,15 @@ public:
    * @return the capability, or nothing when the instrument has no such instance
    */
   [[nodiscard]] std::optional<PowerSensor> power_sensor(std::uint32_t index = 0) const;
+
+  /**
+   * Gets an s_parameters.v1 instance.
+   *
+   * @param index the instance's number within s_parameters.v1
+   *
+   * @return the capability, or nothing when the instrument has no such instance
+   */
+  [[nodiscard]] std::optional<SParameters> s_parameters(std::uint32_t index = 0) const;
 
   /**
    * Switches every output off; an instrument without outputs has nothing to do.

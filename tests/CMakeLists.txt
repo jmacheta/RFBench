@@ -100,7 +100,7 @@ target_link_libraries(rfbench_ut_lifecycle PRIVATE rfbench_acquisition GTest::gt
 rfbench_link_builtin_plugins(rfbench_ut_lifecycle sim)
 gtest_discover_tests(rfbench_ut_lifecycle PROPERTIES TIMEOUT 120)
 
-add_executable(rfbench_ut_safety ut_safety.cpp)
+add_executable(rfbench_ut_safety ut_safety.cpp ut_s_parameters_safety.cpp)
 target_link_libraries(rfbench_ut_safety PRIVATE rfbench_acquisition GTest::gtest_main)
 rfbench_link_builtin_plugins(rfbench_ut_safety sim)
 gtest_discover_tests(rfbench_ut_safety PROPERTIES TIMEOUT 120)

@@ -1,6 +1,8 @@
 // Property tests on the scenario simulator, of plan §5: random settings sequences whose invariants must hold every step —
 // applied values within the reported limits, the settings generation never going back, outputs off after a release, and the
 // BufferPool empty again once every result is let go. The seed is logged; a failing run is repeatable with RFBENCH_SEED.
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -262,6 +264,72 @@ TEST(SimProperties, RandomWaveformAndSensorSequencesKeepTheInvariants) {
         EXPECT_EQ(reading->header.unit, applied->unit);
         EXPECT_GE(reading->header.settings_generation, last_sensor_generation);
       }
+    }
+  }
+}
+
+TEST(SimProperties, RandomSParametersSequencesKeepTheInvariants) {
+  std::mt19937_64 random{make_seed()};
+  auto const instrument = rfbench::Instrument::open(R"(sim:{"capabilities":[{"class":"s_parameters.v1"}]})");
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const vna = instrument->s_parameters();
+  ASSERT_TRUE(vna.has_value());
+  auto const limits = vna->limits();
+  ASSERT_TRUE(limits.has_value());
+  constexpr std::array<std::uint32_t, 4> bits{RFBENCH_S_PARAMETER(1, 1), RFBENCH_S_PARAMETER(2, 1), RFBENCH_S_PARAMETER(1, 2),
+                                              RFBENCH_S_PARAMETER(2, 2)};
+
+  std::uint64_t last_generation = 0;
+  for(std::size_t step = 0; step < sequences; ++step) {
+    std::uniform_real_distribution<double> frequency{limits->frequency_hz.min, limits->frequency_hz.max};
+    std::uniform_real_distribution<double> level{limits->stimulus_level_dbm.min, limits->stimulus_level_dbm.max};
+    std::uniform_int_distribution<std::uint32_t> points{static_cast<std::uint32_t>(limits->points.min), 401U}; // a small sweep per step
+    std::uniform_int_distribution<std::uint32_t> mask{1U, 15U};
+    std::uniform_int_distribution<int> small{0, 3};
+    auto request = rfbench::make_s_parameters_settings();
+    request.fields =
+        RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_STIMULUS_LEVEL | RFBENCH_S_PARAMETERS_PARAMETERS;
+    double const first = frequency(random);
+    double const second = frequency(random);
+    request.start_hz = std::min(first, second);
+    request.stop_hz = std::max(first, second) + 1.0; // a range of at least one hertz that may reach one hertz past the limit
+    request.stop_hz = std::min(request.stop_hz, limits->frequency_hz.max);
+    if(request.start_hz >= request.stop_hz) {
+      request.start_hz = request.stop_hz - 1e6;
+    }
+    request.points = points(random);
+    request.stimulus_level_dbm = level(random);
+    request.parameters = 0;
+    for(std::size_t index = 0; index < bits.size(); ++index) {
+      if((mask(random) >> index & 1U) != 0) {
+        request.parameters |= bits[index];
+      }
+    }
+    if(request.parameters == 0) {
+      request.parameters = bits[0];
+    }
+    auto const applied = vna->configure(request);
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    EXPECT_GE(applied->start_hz, limits->frequency_hz.min);
+    EXPECT_LE(applied->stop_hz, limits->frequency_hz.max);
+    EXPECT_LT(applied->start_hz, applied->stop_hz);
+    EXPECT_GE(static_cast<double>(applied->points), limits->points.min);
+    EXPECT_LE(static_cast<double>(applied->points), limits->points.max);
+    EXPECT_GE(applied->stimulus_level_dbm, limits->stimulus_level_dbm.min);
+    EXPECT_LE(applied->stimulus_level_dbm, limits->stimulus_level_dbm.max);
+    EXPECT_EQ(applied->parameters & ~limits->parameters, 0U);
+    EXPECT_GE(applied->settings_generation, last_generation);
+    last_generation = applied->settings_generation;
+    if(small(random) == 0) {
+      auto const sweep = vna->acquire(5s);
+      ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+      EXPECT_EQ(sweep->data.count, applied->points);
+      EXPECT_EQ(sweep->s_parameters()->parameters, applied->parameters);
+      EXPECT_EQ(sweep->data.channels, static_cast<std::uint32_t>(std::popcount(applied->parameters)));
+      for(std::uint32_t const bit : bits) {
+        EXPECT_EQ(sweep->s_parameter(bit).size(), (applied->parameters & bit) != 0 ? applied->points : 0U);
+      }
+      EXPECT_EQ(sweep->header.settings_generation, last_generation);
     }
   }
 }

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -83,6 +84,8 @@ constexpr std::uint32_t max_trace_points = 1U << 24U;                           
 std::expected<void, Error> CapabilityController::switch_outputs_off() {
   return call_driver([this] { return core.instrument->outputs_off(); });
 }
+
+std::expected<void, Error> CapabilityController::switch_outputs_off_in_round() { return core.instrument->outputs_off(); }
 
 // ---- the streaming base: queues, acquires, delivery and the scheduler hooks ----
 
@@ -729,6 +732,98 @@ void PowerSensorController::configure(ClientId client, RfbenchPowerSensorSetting
 
 } // namespace rfbench
 namespace rfbench {
+
+// ---- s_parameters.v1 ----
+
+SParametersController::SParametersController(InstrumentControl &owner, SParameters capability, std::uint32_t index)
+    : StreamingController{owner, RFBENCH_S_PARAMETERS_V1, index}, handle{capability} {}
+
+Error SParametersController::refuse_applied_level(double level_dbm, bool in_round) {
+  if(auto const off = in_round ? switch_outputs_off_in_round() : switch_outputs_off(); !off.has_value()) {
+    log(RFBENCH_LOG_WARNING, address() + ": outputs_off after an over-limit stimulus level failed: " + off.error().message);
+  }
+  cached.reset(); // the outputs-off may have left the VNA mode: the next round reads and checks the settings again
+  return make_error(safety_limit_status,
+                    fmt::format("the stimulus level is {:g} dBm, above the safety limit of {:g} dBm or unreadable, so the outputs were switched off",
+                                level_dbm, safety().limit()),
+                    RFBENCH_S_PARAMETERS_STIMULUS_LEVEL);
+}
+
+std::expected<Result, Error> SParametersController::round() {
+  if(!cached.has_value()) {
+    extend_watchdog(default_call_budget); // the settings read is a call of its own, with a call's budget, not the round's slice
+    auto const read = handle->settings();
+    if(!read.has_value()) {
+      return std::unexpected{read.error()};
+    }
+    cached = *read;
+  }
+  // the limit may have been lowered since the configure, and the settings read above may have entered the VNA mode at an old level
+  if(safety().applied_exceeds(cached->stimulus_level_dbm)) {
+    return std::unexpected{refuse_applied_level(cached->stimulus_level_dbm, true)};
+  }
+  std::size_t const bytes =
+      static_cast<std::size_t>(cached->points) * sizeof(std::complex<float>) * static_cast<std::size_t>(std::popcount(cached->parameters));
+  if(bytes == 0) {
+    cached.reset();
+    return std::unexpected{make_error(RFBENCH_ERROR_INTERNAL, "the S-parameter settings name no sweep to take")};
+  }
+  auto block = pool().try_acquire(bytes);
+  if(!static_cast<bool>(block)) {
+    gap_pending = true; // the sweep goes to no one and the next one tells with a GAP
+    retry_time = later(pool_retry_pause);
+    return std::unexpected{pass_round()};
+  }
+  auto taken = handle->acquire_into(acquire_slice, *cached, std::move(block));
+  if(!taken.has_value()) {
+    if(taken.error().error.status == RFBENCH_ERROR_TIMEOUT) {
+      return std::unexpected{pass_round()}; // the sweep is not complete yet: the next slice continues
+    }
+    if(taken.error().error.status == RFBENCH_ERROR_BUFFER_TOO_SMALL) {
+      cached.reset(); // the settings moved on since the cache; the next round sizes the block from the fresh ones
+      return std::unexpected{pass_round()};
+    }
+    return std::unexpected{std::move(taken.error().error)};
+  }
+  double const taken_level = taken->s_parameters()->applied.stimulus_level_dbm;
+  if(safety().applied_exceeds(taken_level)) {
+    return std::unexpected{refuse_applied_level(taken_level, true)}; // the sweep is dropped with its block
+  }
+  if(taken->header.settings_generation != cached->settings_generation) {
+    cached.reset(); // the settings may have changed without a configure; the next round reloads them
+    return std::unexpected{pass_round()};
+  }
+  return std::move(*taken);
+}
+
+void SParametersController::limits(ClientId client, Done<RfbenchSParametersLimits> done) {
+  queue_job(client, LifecycleCall::read, false, std::move(done), [this] { return call_driver([this] { return handle->limits(); }); });
+}
+
+void SParametersController::settings(ClientId client, Done<RfbenchSParametersSettings> done) {
+  queue_job(client, LifecycleCall::read, false, std::move(done), [this] { return call_driver([this] { return handle->settings(); }); });
+}
+
+void SParametersController::configure(ClientId client, RfbenchSParametersSettings const &requested, Done<RfbenchSParametersSettings> done) {
+  queue_job(client, LifecycleCall::configure, true, std::move(done), [this, requested]() -> std::expected<RfbenchSParametersSettings, Error> {
+    if((requested.fields & RFBENCH_S_PARAMETERS_STIMULUS_LEVEL) != 0) {
+      if(auto const refusal = safety().requested_level(requested.stimulus_level_dbm, RFBENCH_S_PARAMETERS_STIMULUS_LEVEL, "stimulus_level_dbm");
+         refusal.has_value()) {
+        return std::unexpected{std::move(*refusal)};
+      }
+    }
+    note_output_requested(); // a configure may enter the VNA mode, which starts the stimulus: that mode switch is not an unrequested one
+    auto applied = call_driver([&] { return handle->configure(requested); });
+    cached.reset(); // the sweep may have changed shape; the next round reads it
+    if(!applied.has_value()) {
+      return applied;
+    }
+    if(safety().applied_exceeds(applied->stimulus_level_dbm)) {
+      return std::unexpected{refuse_applied_level(applied->stimulus_level_dbm, false)};
+    }
+    return applied;
+  });
+}
 
 // ---- signal_source.v1 ----
 

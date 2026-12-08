@@ -99,8 +99,10 @@ MODE_CHANGED and swaps the capability's ACTIVE flags to their other mode (`mode_
 `until_reopen` strikes only the first instrument opened at the address, a capability's `active` says whether the mode
 starts it active, `delay_ns` makes a capability slow and
 `gap_every` flags every Nth block, an IQ capability with `trigger_every` marks every Nth sample of its blocks with a
-trigger, and a source with `applied_level_offset_db` applies a level above what it was asked
-for. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
+trigger, and a source or `s_parameters.v1` instance with `applied_level_offset_db` applies a level above what it was asked
+for. An `s_parameters.v1` instance is a two-port DUT whose S21 and S12 are an attenuator of `loss_db` with a linear phase of
+`dut_delay_s` and whose S11 and S22 are a real reflection of `return_loss_db`; it also takes `frequency_hz` (default
+1 MHz to 6 GHz), `points`, `if_bandwidth_hz`, `level_dbm` (the stimulus, default −40 to 0 dBm) and `averaging_count`. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
 key. The built-in `sim:scenario` carries one instance of every class: a spectrum analyzer with a tone at 1 GHz, a
 two-channel scope, a power sensor, a signal source and device settings with the actions `zero`, `autoset` and
 `force_trigger`.
@@ -125,6 +127,13 @@ and `acquire` waits for the trigger and delivers the record with its time axis (
 timestamp per segment. Settings of `power_sensor.v1`: the frequency (for which the sensor applies its cal factor), the
 averaging count and the unit (`dBm` or `W`). A reading is one value with a timestamp, flags, unit and calibration state;
 zeroing and calibrating are actions run through the instrument's device settings.
+
+Settings of `s_parameters.v1`: the start and stop frequency, the points, the IF bandwidth, the stimulus level, the parameters
+(a bit mask, `RFBENCH_S_PARAMETER(receive, drive)` for S<receive><drive>) and the average count. A sweep holds one CF32 channel
+per parameter, with its start and stop frequency, reference impedance and calibration state, and the result gives the complex
+values of one parameter by its bit. The stimulus puts power on a connector, so the engine holds it to the instrument's maximum
+output level like a source level: a request above it is refused, an applied level above it switches the outputs off and fails
+the configure, an acquire at such a level is refused, and the outputs-off rules of the `signal_source` apply to it too.
 
 A setting or operation the model has no field for is a **device setting** in the device's own namespace. Among them the
 device also lists its **actions** (type `action`, `RFBENCH_VALUE_ACTION`): operations with no value that run like
