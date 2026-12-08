@@ -1,15 +1,18 @@
-# The device model: types, interfaces, addresses and the plugin module loader. The server and every plugin link it.
+# The device model: types, interfaces, addresses, the plugin module loader and the DeviceRunner. The server and every plugin
+# link it.
 add_library(rfbench_device STATIC)
 target_sources(
   rfbench_device
-  PRIVATE device.cpp plugin.cpp
+  PRIVATE device.cpp plugin.cpp clock.cpp runner.cpp
   PUBLIC FILE_SET
          HEADERS
          BASE_DIRS
          include
          FILES
+         include/rfbench/device/clock.hpp
          include/rfbench/device/device.hpp
          include/rfbench/device/plugin.hpp
+         include/rfbench/device/runner.hpp
 )
 target_compile_features(rfbench_device PUBLIC cxx_std_26)
 target_link_libraries(rfbench_device PUBLIC rfbench_transport PRIVATE ${CMAKE_DL_LIBS})
