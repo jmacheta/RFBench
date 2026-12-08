@@ -850,6 +850,90 @@ typedef struct RfbenchPowerSensorV1 {
   RfbenchStatus (*read)(void *self, int64_t timeout_ns, RfbenchPowerReading *reading, RfbenchPowerSensorSettings *applied, RfbenchError *error);
 } RfbenchPowerSensorV1;
 
+/* ---- s_parameters.v1: complex S-parameters over a frequency sweep (a VNA) ---- */
+
+#define RFBENCH_S_PARAMETERS_V1 "s_parameters.v1"
+
+/* The bit of S<receive><drive> in a parameter mask, for ports 1 to 4: S21, port 1 driving and port 2 receiving, is RFBENCH_S_PARAMETER(2, 1). */
+#define RFBENCH_S_PARAMETER(receive, drive) (1U << ((((unsigned)(receive)) - 1U) * 4U + (((unsigned)(drive)) - 1U)))
+
+enum RfbenchSParametersField : uint64_t {
+  RFBENCH_S_PARAMETERS_FREQUENCY = 1ULL << 0U, /* start_hz and stop_hz */
+  RFBENCH_S_PARAMETERS_POINTS = 1ULL << 1U,
+  RFBENCH_S_PARAMETERS_IF_BANDWIDTH = 1ULL << 2U,
+  /* stimulus_level_dbm: what a driving port puts on its connector while a sweep runs; the engine's safety limit applies */
+  RFBENCH_S_PARAMETERS_STIMULUS_LEVEL = 1ULL << 3U,
+  RFBENCH_S_PARAMETERS_PARAMETERS = 1ULL << 4U, /* parameters */
+  RFBENCH_S_PARAMETERS_AVERAGING = 1ULL << 5U,  /* average_count */
+};
+typedef enum RfbenchSParametersField RfbenchSParametersField;
+
+typedef struct RfbenchSParametersSettings {
+  uint32_t struct_size;
+  uint32_t points; /* points per parameter, equally spaced from start_hz to stop_hz */
+  uint64_t fields; /* RfbenchSParametersField bits */
+  double start_hz;
+  double stop_hz;
+  double if_bandwidth_hz;
+  double stimulus_level_dbm;
+  uint32_t parameters;          /* the RFBENCH_S_PARAMETER bits one sweep measures, at least one */
+  uint32_t average_count;       /* sweeps averaged into one result, at least 1 */
+  uint64_t settings_generation; /* in applied settings only: the current settings generation */
+} RfbenchSParametersSettings;
+
+typedef struct RfbenchSParametersLimits {
+  uint32_t struct_size;
+  uint32_t ports;      /* the instance's test ports, 1 to 4 */
+  uint64_t fields;     /* the RfbenchSParametersField bits the device can set */
+  uint32_t parameters; /* the RFBENCH_S_PARAMETER bits it can measure */
+  uint32_t reserved0;
+  RfbenchRange frequency_hz;
+  RfbenchRange points;
+  RfbenchRange if_bandwidth_hz;
+  RfbenchRange stimulus_level_dbm;
+  RfbenchRange average_count;
+  double reference_impedance_ohm; /* the impedance the parameters are normalized to */
+} RfbenchSParametersLimits;
+
+typedef struct RfbenchSParametersSweep {
+  uint32_t struct_size;
+  uint32_t points;     /* points written per parameter; the points needed with BUFFER_TOO_SMALL */
+  uint32_t parameters; /* the RFBENCH_S_PARAMETER bits the data holds */
+  uint32_t flags;      /* RfbenchResultFlags */
+  /* The engine's buffer, of the CF32 format: channel c holds the parameter of the c-th lowest bit of parameters, as linear complex
+   * values, one per point. The engine sets data, capacity_bytes, channel_stride_bytes and the format from the applied settings and the
+   * driver leaves them; the driver sets channels to the parameters it wrote. */
+  RfbenchBuffer data;
+  double start_hz;
+  double stop_hz;
+  double reference_impedance_ohm;
+  RfbenchTimestamp start; /* the time the sweep started */
+  RfbenchTimestamp end;   /* the time just after its last point */
+  RfbenchCalibration calibration; /* INSTRUMENT for the device's factory correction, USER for a calibration the user made on it */
+  uint32_t reserved0;
+  uint64_t settings_generation; /* the settings generation the sweep was taken in */
+} RfbenchSParametersSweep;
+
+typedef struct RfbenchSParametersV1 {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  /** Fills the limits for the current settings, in any mode. */
+  RfbenchStatus (*limits)(void *self, RfbenchSParametersLimits *limits, RfbenchError *error);
+  /**
+   * Applies the requested groups (see Settings above); the engine has checked the stimulus level against its safety limits. A configure
+   * that enters the VNA mode starts its stimulus at the applied level, which the engine checks as well.
+   */
+  RfbenchStatus (*configure)(void *self, RfbenchSParametersSettings const *requested, RfbenchSParametersSettings *applied, RfbenchError *error);
+  /**
+   * Delivers one sweep not delivered before, taken entirely in the current settings generation (average_count sweeps averaged), and
+   * the settings it was taken with. It returns RFBENCH_ERROR_TIMEOUT when the sweep is not complete after timeout_ns, and the next call
+   * continues it; it returns RFBENCH_ERROR_BUFFER_TOO_SMALL with points set when the buffer holds less than the sweep's parameters ×
+   * points, and the next call delivers that sweep.
+   */
+  RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchSParametersSweep *sweep, RfbenchSParametersSettings *applied,
+                           RfbenchError *error);
+} RfbenchSParametersV1;
+
 /* ---- device_settings.v1: settings outside the capabilities, described by the device ---- */
 
 #define RFBENCH_DEVICE_SETTINGS_V1 "device_settings.v1"
