@@ -1,0 +1,304 @@
+// The FSH driver on an attached R&S FSH, with RFBENCH_HARDWARE=1: over USB, where it is discovered, and over the LAN at RFBENCH_FSH_HOST when
+// that is set. Its RF input sees only the tracking generator's port through an attenuator, and the generator stays off in the spectrum
+// analyzer mode, so the levels checked are the input's own noise, which follows the RBW and the attenuation. RFBENCH_RECORD_DIR=<dir> also
+// records the session of the settings test there, the replay tests/data/fsh_spectrum.jsonl. Each test prints what it measured.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <expected>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <fmt/base.h>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/instrument.hpp"
+#include "rfbench/plugins.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+
+// The connection a test runs over: "usb" for the FSH discovered on USB, "lan" for the one at RFBENCH_FSH_HOST.
+class FshHardware : public testing::TestWithParam<std::string> {
+protected:
+  void SetUp() override {
+    char const *const enabled = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment
+    if(enabled == nullptr || std::string{enabled} != "1") {
+      GTEST_SKIP() << "set RFBENCH_HARDWARE=1 to run the tests on the FSH";
+    }
+    if(GetParam() == "lan") {
+      char const *const host = std::getenv("RFBENCH_FSH_HOST"); // NOLINT(concurrency-mt-unsafe): as above
+      if(host == nullptr) {
+        GTEST_SKIP() << "set RFBENCH_FSH_HOST=<address> to run the tests on the FSH over the LAN";
+      }
+      address = std::string{"fsh:"} + host;
+      return;
+    }
+    for(rfbench::DeviceInfo const &device : rfbench::discover()) {
+      if(device.driver == "fsh") {
+        address = device.address;
+      }
+    }
+    if(address.empty()) {
+      GTEST_SKIP() << "no FSH was discovered on USB";
+    }
+  }
+
+  std::string address;
+};
+
+/**
+ * Makes a request for a sweep with the RMS detector and the given RBW, attenuation and preamplifier.
+ *
+ * @param rbw_hz the RBW
+ * @param attenuation_db the attenuation
+ *
+ * @return the request
+ */
+[[nodiscard]] RfbenchSpectrumSettings noise(double rbw_hz, double attenuation_db) {
+  RfbenchSpectrumSettings settings = rfbench::make_spectrum_settings();
+  settings.center_hz = 1e9;
+  settings.span_hz = 10e6;
+  settings.rbw_hz = rbw_hz;
+  settings.vbw_hz = 1e3;
+  settings.detector = RFBENCH_DETECTOR_RMS;
+  settings.trace_mode = RFBENCH_TRACE_CLEAR_WRITE;
+  settings.average_count = 1;
+  settings.reference_level_dbm = -40;
+  settings.attenuation_db = attenuation_db;
+  settings.preamp = false;
+  settings.sweep_time_auto = true;
+  settings.fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM_RBW | RFBENCH_SPECTRUM_VBW | RFBENCH_SPECTRUM_DETECTOR |
+                    RFBENCH_SPECTRUM_TRACE_MODE | RFBENCH_SPECTRUM_REFERENCE_LEVEL | RFBENCH_SPECTRUM_ATTENUATION | RFBENCH_SPECTRUM_PREAMP |
+                    RFBENCH_SPECTRUM_SWEEP_TIME;
+  return settings;
+}
+
+/**
+ * Tells the median level of a trace.
+ *
+ * @param trace the trace
+ *
+ * @return its median in dBm
+ */
+[[nodiscard]] double median(rfbench::Result const &trace) {
+  std::vector<float> sorted(trace.levels().begin(), trace.levels().end());
+  if(sorted.empty()) {
+    return std::nan("");
+  }
+  std::ranges::sort(sorted);
+  return sorted[sorted.size() / 2];
+}
+
+/**
+ * Takes one trace with the given settings.
+ *
+ * @param spectrum the analyzer
+ * @param settings the request
+ *
+ * @return the median level of the trace
+ */
+[[nodiscard]] double floor_with(rfbench::Spectrum const &spectrum, RfbenchSpectrumSettings const &settings) {
+  auto const applied = spectrum.configure(settings);
+  EXPECT_TRUE(applied.has_value()) << applied.error().message;
+  auto const trace = spectrum.acquire(30s);
+  EXPECT_TRUE(trace.has_value()) << trace.error().message;
+  return trace.has_value() ? median(*trace) : std::nan("");
+}
+
+} // namespace
+
+TEST_P(FshHardware, IdentifiesItselfAndItsOptions) {
+  auto const instrument = rfbench::Instrument::open(address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const identity = instrument->identity();
+  ASSERT_TRUE(identity.has_value());
+  fmt::println("{}: {} {} serial {} firmware {} options {}", GetParam(), identity->vendor, identity->model, identity->serial, identity->firmware,
+               identity->options);
+  EXPECT_EQ(identity->vendor, "Rohde & Schwarz");
+  EXPECT_TRUE(identity->model.starts_with("FSH"));
+  EXPECT_FALSE(identity->serial.empty());
+  EXPECT_EQ(identity->capabilities, std::vector<std::string>{"spectrum.v1"});
+  auto const limits = instrument->spectrum()->limits();
+  ASSERT_TRUE(limits.has_value());
+  EXPECT_EQ(limits->limits.points.max, 631.0);
+}
+
+TEST_P(FshHardware, AppliesEverySettingAndReadsItBack) {
+  char const *const folder = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment
+  bool const record = folder != nullptr && GetParam() == "usb";
+  auto const instrument = rfbench::Instrument::open(record ? address + "?record=" + folder + "/fsh_spectrum.jsonl" : address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const spectrum = *instrument->spectrum();
+  RfbenchSpectrumSettings settings = noise(30e3, 10);
+  settings.center_hz = 433.92e6;
+  settings.span_hz = 2e6;
+  settings.vbw_hz = 10e3;
+  settings.detector = RFBENCH_DETECTOR_PEAK;
+  settings.trace_mode = RFBENCH_TRACE_AVERAGE;
+  settings.average_count = 4;
+  settings.reference_level_dbm = -30;
+  settings.reference_level_offset_db = 0;
+  settings.input_impedance_ohm = 50;
+  settings.frequency_reference = RFBENCH_REFERENCE_INTERNAL;
+  settings.points = 631;
+  settings.fields |= RFBENCH_SPECTRUM_REFERENCE_LEVEL_OFFSET | RFBENCH_SPECTRUM_INPUT_IMPEDANCE | RFBENCH_SPECTRUM_FREQUENCY_REFERENCE |
+                     RFBENCH_SPECTRUM_POINTS | RFBENCH_SPECTRUM_TRIGGER;
+  settings.trigger.position = 0;
+  auto const applied = spectrum.configure(settings);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_EQ(applied->center_hz, 433.92e6);
+  EXPECT_EQ(applied->span_hz, 2e6);
+  EXPECT_EQ(applied->rbw_hz, 30e3);
+  EXPECT_FALSE(applied->rbw_auto);
+  EXPECT_EQ(applied->vbw_hz, 10e3);
+  EXPECT_EQ(applied->detector, RFBENCH_DETECTOR_PEAK);
+  EXPECT_EQ(applied->trace_mode, RFBENCH_TRACE_AVERAGE);
+  EXPECT_EQ(applied->average_count, 4U);
+  EXPECT_EQ(applied->reference_level_dbm, -30.0);
+  EXPECT_EQ(applied->attenuation_db, 10.0);
+  EXPECT_FALSE(applied->attenuation_auto);
+  EXPECT_FALSE(applied->preamp);
+  EXPECT_EQ(applied->input_impedance_ohm, 50.0);
+  EXPECT_EQ(applied->trigger.mode, RFBENCH_TRIGGER_MODE_AUTO);
+  auto const trace = spectrum.acquire(30s);
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  EXPECT_EQ(trace->levels().size(), 631U);
+  EXPECT_EQ(trace->spectrum()->start_hz, 432.92e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 434.92e6);
+  EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
+  EXPECT_EQ(trace->header.flags & RFBENCH_RESULT_OVERLOAD, 0U);
+  fmt::println("{}: average of 4 sweeps in {:.2f} s, median {:.1f} dBm", GetParam(),
+               static_cast<double>(trace->spectrum()->end.ns - trace->header.time.ns) / 1e9, median(*trace));
+  // the refusals change nothing
+  for(auto const &[field, change] : std::vector<std::pair<std::uint64_t, void (*)(RfbenchSpectrumSettings &)>>{
+          {RFBENCH_SPECTRUM_FREQUENCY, [](RfbenchSpectrumSettings &request) { request.center_hz = 25e9; }},
+          {RFBENCH_SPECTRUM_RBW, [](RfbenchSpectrumSettings &request) { request.rbw_hz = 7e3; }},
+          {RFBENCH_SPECTRUM_ATTENUATION, [](RfbenchSpectrumSettings &request) { request.attenuation_db = 7; }},
+          {RFBENCH_SPECTRUM_POINTS, [](RfbenchSpectrumSettings &request) { request.points = 1001; }},
+      }) {
+    RfbenchSpectrumSettings refused = settings;
+    change(refused);
+    auto const result = spectrum.configure(refused);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().field, field) << result.error().message;
+  }
+  auto const after = spectrum.settings();
+  ASSERT_TRUE(after.has_value());
+  EXPECT_EQ(after->center_hz, 433.92e6);
+  EXPECT_EQ(after->rbw_hz, 30e3);
+  EXPECT_EQ(after->settings_generation, applied->settings_generation);
+  RfbenchSpectrumSettings automatic = rfbench::make_spectrum_settings();
+  automatic.rbw_auto = automatic.vbw_auto = automatic.attenuation_auto = true;
+  automatic.trace_mode = RFBENCH_TRACE_CLEAR_WRITE;
+  automatic.average_count = 1;
+  automatic.fields = RFBENCH_SPECTRUM_RBW | RFBENCH_SPECTRUM_VBW | RFBENCH_SPECTRUM_ATTENUATION | RFBENCH_SPECTRUM_TRACE_MODE;
+  auto const coupled = spectrum.configure(automatic);
+  ASSERT_TRUE(coupled.has_value()) << coupled.error().message;
+  EXPECT_TRUE(coupled->rbw_auto);
+  EXPECT_TRUE(coupled->vbw_auto);
+  EXPECT_TRUE(coupled->attenuation_auto);
+  EXPECT_GT(coupled->settings_generation, applied->settings_generation);
+}
+
+TEST_P(FshHardware, TheNoiseFloorFollowsTheRbwAndTheAttenuation) {
+  auto const instrument = rfbench::Instrument::open(address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const spectrum = *instrument->spectrum();
+  double const narrow = floor_with(spectrum, noise(10e3, 0));
+  double const wide = floor_with(spectrum, noise(1e6, 0));
+  double const attenuated = floor_with(spectrum, noise(10e3, 20));
+  RfbenchSpectrumSettings amplified = noise(10e3, 0);
+  amplified.preamp = true;
+  double const preamp = floor_with(spectrum, amplified);
+  fmt::println("{}: noise at 1 GHz, RMS: RBW 10 kHz {:.1f} dBm, 1 MHz {:.1f} dBm, 10 kHz with 20 dB attenuation {:.1f} dBm, with the preamplifier "
+               "{:.1f} dBm",
+               GetParam(), narrow, wide, attenuated, preamp);
+  EXPECT_NEAR(wide - narrow, 20.0, 3.0); // 10 log(1 MHz / 10 kHz), with the narrow and the wide filters' noise bandwidths differing
+  EXPECT_NEAR(attenuated - narrow, 20.0, 3.0);
+  EXPECT_LT(preamp, narrow - 5.0);
+  EXPECT_LT(narrow, -100.0); // the displayed average noise level of the FSH at 10 kHz is near -120 dBm
+}
+
+TEST_P(FshHardware, AZeroSpanTraceSpansItsSweepTime) {
+  auto const instrument = rfbench::Instrument::open(address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const spectrum = *instrument->spectrum();
+  RfbenchSpectrumSettings settings = noise(100e3, 10);
+  settings.span_hz = 0;
+  settings.sweep_time_s = 0.5;
+  settings.sweep_time_auto = false;
+  auto const applied = spectrum.configure(settings);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_EQ(applied->span_hz, 0.0);
+  EXPECT_EQ(applied->sweep_time_s, 0.5);
+  auto const trace = spectrum.acquire(30s);
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  double const took_s = static_cast<double>(trace->spectrum()->end.ns - trace->header.time.ns) / 1e9;
+  fmt::println("{}: a zero span sweep of 0.5 s took {:.3f} s", GetParam(), took_s);
+  EXPECT_EQ(trace->spectrum()->start_hz, 1e9);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 1e9);
+  EXPECT_GE(took_s, 0.5);
+  EXPECT_LT(took_s, 3.0);
+}
+
+TEST_P(FshHardware, AbortEndsALongSweepAndTheNextTraceComes) {
+  auto const instrument = rfbench::Instrument::open(address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const spectrum = *instrument->spectrum();
+  RfbenchSpectrumSettings slow = noise(100e3, 10);
+  slow.sweep_time_s = 5;
+  slow.sweep_time_auto = false;
+  ASSERT_TRUE(spectrum.configure(slow).has_value());
+  std::atomic<bool> done = false;
+  std::expected<rfbench::Result, rfbench::Error> trace = std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
+  std::thread sweep{[&] {
+    trace = spectrum.acquire(30s);
+    done = true;
+  }};
+  std::this_thread::sleep_for(500ms);
+  auto const aborted_at = std::chrono::steady_clock::now();
+  while(!done) {
+    instrument->abort(); // ignored until the call runs
+    std::this_thread::sleep_for(10ms);
+  }
+  sweep.join();
+  EXPECT_LT(std::chrono::steady_clock::now() - aborted_at, 1s);
+  ASSERT_FALSE(trace.has_value());
+  EXPECT_EQ(trace.error().status, RFBENCH_ERROR_ABORTED);
+  auto const again = spectrum.acquire(30s); // waits for the end of the abandoned sweep and delivers it
+  ASSERT_TRUE(again.has_value()) << again.error().message;
+  EXPECT_EQ(again->levels().size(), 631U);
+}
+
+TEST_P(FshHardware, AnExternalTriggerThatNeverComesTimesOutAndFreeRunReturns) {
+  auto const instrument = rfbench::Instrument::open(address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const spectrum = *instrument->spectrum();
+  RfbenchSpectrumSettings settings = noise(100e3, 10);
+  settings.trigger.source = RFBENCH_TRIGGER_SOURCE_EXTERNAL;
+  settings.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
+  settings.trigger.slope = RFBENCH_SLOPE_FALLING;
+  settings.fields |= RFBENCH_SPECTRUM_TRIGGER;
+  auto const armed = spectrum.configure(settings);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
+  EXPECT_EQ(armed->trigger.source, RFBENCH_TRIGGER_SOURCE_EXTERNAL);
+  EXPECT_EQ(armed->trigger.slope, RFBENCH_SLOPE_FALLING);
+  auto const waiting = spectrum.acquire(2s);
+  ASSERT_FALSE(waiting.has_value());
+  EXPECT_EQ(waiting.error().status, RFBENCH_ERROR_TIMEOUT);
+  settings.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+  settings.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
+  settings.fields = RFBENCH_SPECTRUM_TRIGGER;
+  ASSERT_TRUE(spectrum.configure(settings).has_value());
+  auto const trace = spectrum.acquire(30s);
+  EXPECT_TRUE(trace.has_value()) << trace.error().message;
+}
+
+INSTANTIATE_TEST_SUITE_P(Connections, FshHardware, testing::Values("usb", "lan"), [](auto const &info) { return info.param; });

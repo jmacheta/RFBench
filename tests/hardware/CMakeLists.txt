@@ -40,3 +40,11 @@ if (TARGET rfbench_plugin_rsa_builtin)
   rfbench_link_builtin_plugins(rfbench_hw_rsa rsa)
   gtest_discover_tests(rfbench_hw_rsa PROPERTIES LABELS hardware TIMEOUT 300)
 endif ()
+
+# the FSH driver, built in: the FSH discovered on USB, and the one at RFBENCH_FSH_HOST on the LAN
+if (TARGET rfbench_plugin_fsh_builtin)
+  add_executable(rfbench_hw_fsh fsh.cpp)
+  target_link_libraries(rfbench_hw_fsh PRIVATE fmt::fmt GTest::gtest_main)
+  rfbench_link_builtin_plugins(rfbench_hw_fsh fsh)
+  gtest_discover_tests(rfbench_hw_fsh PROPERTIES LABELS hardware TIMEOUT 300)
+endif ()

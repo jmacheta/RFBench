@@ -1,0 +1,29 @@
+{"rfbench_serial_recording": 1}
+{"t": 0.001, "dir": "tx", "data": "*IDN?\n"}
+{"t": 0.002, "dir": "rx", "data": "Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t": 0.003, "dir": "tx", "data": "*OPT?\n"}
+{"t": 0.004, "dir": "rx", "data": "K40,K42,K43,K15,K16\n"}
+{"t": 0.005, "dir": "tx", "data": "*CLS\n"}
+{"t": 0.006, "dir": "tx", "data": "INST?\n"}
+{"t": 0.007, "dir": "rx", "data": "SAN\n"}
+{"t": 0.008, "dir": "tx", "data": "INIT:CONT OFF\n"}
+{"t": 0.009, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.01, "dir": "rx", "data": "0,\"No error\"\n"}
+{"t": 0.011, "dir": "tx", "data": "FORM ASC\n"}
+{"t": 0.012, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.013, "dir": "rx", "data": "0,\"No error\"\n"}
+{"t": 0.014, "dir": "tx", "data": "UNIT:POW DBM\n"}
+{"t": 0.015, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.016, "dir": "rx", "data": "0,\"No error\"\n"}
+{"t": 0.017, "dir": "tx", "data": "FREQ:MODE SWE\n"}
+{"t": 0.018, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.019, "dir": "rx", "data": "0,\"No error\"\n"}
+{"t": 0.02, "dir": "tx", "data": "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n"}
+{"t": 0.021, "dir": "rx", "data": "101000000.000000;2000000.000000;30000.000000;1;30000.000000;1;POS;WRIT;1;-10.7;0.000000;10.000000;1;0;0.020000;1;IMM;POS;50.000000;INT\n"}
+{"t": 0.022, "dir": "tx", "data": "FREQ:SPAN 2000000.000\n"}
+{"t": 0.023, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.024, "dir": "rx", "data": "-222,\"Data out of range;Span[0] out of range.\"\n"}
+{"t": 0.025, "dir": "tx", "data": "SYST:ERR?\n"}
+{"t": 0.026, "dir": "rx", "data": "0,\"No error\"\n"}
+{"t": 0.027, "dir": "tx", "data": "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n"}
+{"t": 0.028, "dir": "rx", "data": "101000000.000000;2000000.000000;30000.000000;1;30000.000000;1;POS;WRIT;1;-10.7;0.000000;10.000000;1;0;0.020000;1;IMM;POS;50.000000;INT\n"}

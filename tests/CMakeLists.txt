@@ -152,6 +152,12 @@ if (UNIX)
   rfbench_link_builtin_plugins(rfbench_ut_tinysa tinysa)
   gtest_discover_tests(rfbench_ut_tinysa)
 
+  add_executable(rfbench_ut_fsh ut_fsh.cpp)
+  target_link_libraries(rfbench_ut_fsh PRIVATE GTest::gtest_main)
+  target_compile_definitions(rfbench_ut_fsh PRIVATE RFBENCH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+  rfbench_link_builtin_plugins(rfbench_ut_fsh fsh)
+  gtest_discover_tests(rfbench_ut_fsh)
+
   add_executable(rfbench_ut_librevna ut_librevna.cpp)
   target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_acquisition GTest::gtest_main)
   target_compile_definitions(rfbench_ut_librevna PRIVATE RFBENCH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
@@ -175,7 +181,7 @@ foreach (target IN ITEMS rfbench_ut_dynamic_plugins rfbench_ut_builtin_plugins)
 endforeach ()
 
 # a module exports its entry points and nothing of what it links statically
-foreach (plugin IN ITEMS sim tinysa librevna rsa soapysdr)
+foreach (plugin IN ITEMS sim tinysa librevna fsh rsa soapysdr)
   if (TARGET rfbench_plugin_${plugin})
     add_test(NAME rfb_plugin_exports_${plugin} COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DMODULE=$<TARGET_FILE:rfbench_plugin_${plugin}> -P
                                                        ${CMAKE_CURRENT_SOURCE_DIR}/expect_only_entry_symbols.cmake
