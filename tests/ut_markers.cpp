@@ -104,8 +104,8 @@ TEST(Peaks, TiesKeepTheLowerFrequencyFirst) {
 
 TEST(Peaks, FrequenciesFollowTheSpan) {
   Result trace = trace_of({0, 0, 10, 0, 0});
-  trace.start_hz = 100e6;
-  trace.stop_hz = 104e6;
+  trace.spectrum()->start_hz = 100e6;
+  trace.spectrum()->stop_hz = 104e6;
   EXPECT_EQ(peaks(trace)[0].frequency_hz, 102e6);
 }
 

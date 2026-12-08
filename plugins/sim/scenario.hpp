@@ -16,6 +16,18 @@ namespace rfbench::sim {
 // How often the engine switched simulated outputs off in this process, counted by every sim instrument; sim.outputs_off_count reads it.
 inline std::atomic<std::int64_t> outputs_off_count = 0;
 
+// How often a scenario IQ stream was stopped in this process, close and the mode's pause among them; a test counts it to see a stream
+// the mode left unpolled go.
+inline std::atomic<std::int64_t> iq_stop_count = 0;
+
+// The release token a scenario's `hang_calls` fault blocks on: a blocked call waits until it changes. A test calls release_hangs() to let
+// a call the engine abandoned return, so the process ends cleanly under the sanitizers. The token is shared because the builtin plugin and
+// its test link the same inline definition.
+inline std::atomic<std::int64_t> hang_release_token = 0;
+
+/** Lets every driver call parked by a scenario's hang fault return; a test calls this to release a call the engine gave up on. */
+inline void release_hangs() { ++hang_release_token; }
+
 /**
  * Tells whether the part of a sim address after "sim:" describes a scenario: inline JSON, a file path, or a built-in scenario name.
  *

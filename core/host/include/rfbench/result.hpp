@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 #include "rfbench/plugin.h"
@@ -169,15 +170,83 @@ struct WaveformChannelInfo {
   double offset = 0.0;
 };
 
-// The metadata every result carries.
+// The metadata every result carries, whatever its class.
 struct ResultHeader {
-  std::string capability_id;                    // the class ID of the capability that produced the result, "spectrum.v1", "iq.v1"
-  std::uint32_t capability_index = 0;           // the instance's number within its class
-  std::uint64_t settings_generation = 0;        // the settings generation the data was taken in
-  RfbenchTimestamp time{};                      // the time of the first point or sample, with its source
-  std::uint32_t flags = 0;                      // RfbenchResultFlags
-  RfbenchLevelUnit unit = RFBENCH_UNIT_UNKNOWN; // the unit of a trace's levels; UNKNOWN for an IQ result
+  std::string capability_id;                                       // the class ID of the capability that produced the result, "spectrum.v1", "iq.v1"
+  std::uint32_t capability_index = 0;                              // the instance's number within its class
+  std::uint64_t settings_generation = 0;                           // the settings generation the data was taken in
+  RfbenchTimestamp time{};                                         // the time of the first point or sample, with its source
+  std::uint32_t flags = 0;                                         // RfbenchResultFlags
+  RfbenchLevelUnit unit = RFBENCH_UNIT_UNKNOWN;                    // the unit of a trace's levels; UNKNOWN for an IQ result
+  RfbenchCalibration calibration = RFBENCH_CALIBRATION_INSTRUMENT; // the calibration state the data came from
 };
+
+// The metadata of a spectrum.v1 trace.
+struct SpectrumMeta {
+  double start_hz = 0.0;
+  double stop_hz = 0.0;
+  double level_accuracy_db = std::numeric_limits<double>::quiet_NaN();
+  RfbenchTimestamp end{};            // the time just after the last point
+  RfbenchSpectrumSettings applied{}; // the settings the trace was taken with
+};
+
+// The metadata of an iq.v1 block. Channel c's 0 dBFS is full_scales[c]; full_scale repeats full_scales.front().
+// trigger_samples are the indices within the block of the samples the driver's triggers fired on (RFBENCH_MAX_IQ_TRIGGERS at
+// most, ascending, each below the block's count): the import keeps the longest prefix of the driver's list that satisfies this.
+struct IqMeta {
+  std::uint64_t first_sample = 0;
+  double full_scale = std::numeric_limits<double>::quiet_NaN();
+  double level_accuracy_db = std::numeric_limits<double>::quiet_NaN();
+  std::vector<double> full_scales;
+  std::vector<std::uint64_t> trigger_samples;
+};
+
+// The metadata of a waveform.v1 record. Channel c of segment s of the data starts at the channel's first byte plus
+// segment_stride_bytes × s; segment_times, segment_flags and waveform_channels carry one entry per channel or segment.
+struct WaveformMeta {
+  double x_origin_s = 0.0;    // seconds from a segment's first sample to its trigger, negative for a pre-trigger
+  double x_increment_s = 0.0; // seconds between two samples of one channel
+  std::uint32_t segments = 0;
+  std::uint64_t segment_stride_bytes = 0;
+  std::vector<WaveformChannelInfo> waveform_channels;
+  std::vector<std::uint32_t> waveform_channel_of_position; // the instrument input behind each position of the block
+  std::vector<std::uint32_t> segment_flags;                // RfbenchResultFlags per segment, RFBENCH_RESULT_NOT_TRIGGERED among them
+  std::vector<RfbenchTimestamp> segment_times;
+};
+
+// The reading of a power_sensor.v1 result, in the header's unit; it has no data block.
+struct PowerMeta {
+  double value = std::numeric_limits<double>::quiet_NaN();
+  double accuracy_db = std::numeric_limits<double>::quiet_NaN();
+};
+
+// The metadata group of the class that produced a result. A Result carries exactly one of these, so adding a capability class
+// adds its group without growing the results of the other classes.
+using ResultMeta = std::variant<SpectrumMeta, IqMeta, WaveformMeta, PowerMeta>;
+
+/**
+ * Copies a driver's trigger positions of an IQ block, an untrusted input: at most RFBENCH_MAX_IQ_TRIGGERS of them, each below the
+ * block's sample count and above the previous one; the copy stops at the first entry that fails, so the result carries only a
+ * list the ABI promises.
+ *
+ * @param filled the block the driver filled
+ *
+ * @return the indices within the block, empty when it carries none
+ */
+[[nodiscard]] inline std::vector<std::uint64_t> import_trigger_samples(RfbenchIqBlock const &filled) {
+  std::vector<std::uint64_t> positions;
+  if(filled.trigger_samples == nullptr) {
+    return positions;
+  }
+  for(std::uint32_t index = 0; index < std::min<std::uint32_t>(filled.trigger_count, RFBENCH_MAX_IQ_TRIGGERS); ++index) {
+    std::uint64_t const position = filled.trigger_samples[index];
+    if(position >= filled.count || (!positions.empty() && position <= positions.back())) {
+      break;
+    }
+    positions.push_back(position);
+  }
+  return positions;
+}
 
 // An immutable result. It owns its data block outright, so it moves and is never copied; consumers hold the result as a
 // std::shared_ptr<Result const> and never change it.
@@ -207,31 +276,68 @@ public:
   };
 
   ResultHeader header;
-  // The metadata of spectrum.v1; zero for another kind.
-  double start_hz = 0.0;
-  double stop_hz = 0.0;
-  double level_accuracy_db = std::numeric_limits<double>::quiet_NaN();
-  RfbenchTimestamp end{}; // the time just after the last point
-  RfbenchCalibration calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-  RfbenchSpectrumSettings applied{}; // the settings the trace was taken with; struct_size is 0 for another kind
-  // The metadata of iq.v1; zero for another kind.
-  std::uint64_t first_sample = 0;
-  double full_scale = std::numeric_limits<double>::quiet_NaN(); // of channel 0, or of every channel when full_scales has one entry
-  std::vector<double> full_scales;                              // one entry per data channel: the raw sample magnitude of 0 dBFS
-  // The metadata of waveform.v1; zero for another kind. Channel c of segment s of the data starts at the channel's first
-  // byte plus s * segment_stride_bytes; segment_times and waveform_channels carry one entry per channel and segment.
-  double x_origin_s = 0.0;    // seconds from a segment's first sample to its trigger, negative for a pre-trigger
-  double x_increment_s = 0.0; // seconds between two samples of one channel
-  std::uint32_t segments = 0;
-  std::uint64_t segment_stride_bytes = 0;
-  std::vector<WaveformChannelInfo> waveform_channels;
-  std::vector<std::uint32_t> waveform_channel_of_position; // the instrument input behind each position of the block
-  std::vector<std::uint32_t> segment_flags;                // RfbenchResultFlags bits per segment, RFBENCH_RESULT_NOT_TRIGGERED among them
-  std::vector<RfbenchTimestamp> segment_times;
-  // The reading of power_sensor.v1, in the header's unit; NaN for another kind. The result has no data block.
-  double power_value = std::numeric_limits<double>::quiet_NaN();
+  // The metadata of the class the result came from, and only that group; a consumer reads it by class through spectrum(), iq(),
+  // waveform() or power(), which answer nullptr for a result of another class. The producers (the make_*_result functions below
+  // and the math) set it to their class's group.
+  ResultMeta meta;
 
   Data data;
+
+  /**
+   * The spectrum metadata of a spectrum result.
+   *
+   * @return the metadata, nullptr when this result is not a spectrum.v1 one
+   */
+  [[nodiscard]] SpectrumMeta const *spectrum() const noexcept { return std::get_if<SpectrumMeta>(&meta); }
+
+  /**
+   * The spectrum metadata of a spectrum result, writable for a producer still filling it.
+   *
+   * @return the metadata, nullptr when this result is not a spectrum.v1 one
+   */
+  [[nodiscard]] SpectrumMeta *spectrum() noexcept { return std::get_if<SpectrumMeta>(&meta); }
+
+  /**
+   * The IQ metadata of an IQ result.
+   *
+   * @return the metadata, nullptr when this result is not an iq.v1 one
+   */
+  [[nodiscard]] IqMeta const *iq() const noexcept { return std::get_if<IqMeta>(&meta); }
+
+  /**
+   * The IQ metadata of an IQ result, writable for a producer still filling it.
+   *
+   * @return the metadata, nullptr when this result is not an iq.v1 one
+   */
+  [[nodiscard]] IqMeta *iq() noexcept { return std::get_if<IqMeta>(&meta); }
+
+  /**
+   * The waveform metadata of a waveform result.
+   *
+   * @return the metadata, nullptr when this result is not a waveform.v1 one
+   */
+  [[nodiscard]] WaveformMeta const *waveform() const noexcept { return std::get_if<WaveformMeta>(&meta); }
+
+  /**
+   * The waveform metadata of a waveform result, writable for a producer still filling it.
+   *
+   * @return the metadata, nullptr when this result is not a waveform.v1 one
+   */
+  [[nodiscard]] WaveformMeta *waveform() noexcept { return std::get_if<WaveformMeta>(&meta); }
+
+  /**
+   * The reading metadata of a power-sensor result.
+   *
+   * @return the metadata, nullptr when this result is not a power_sensor.v1 one
+   */
+  [[nodiscard]] PowerMeta const *power() const noexcept { return std::get_if<PowerMeta>(&meta); }
+
+  /**
+   * The reading metadata of a power-sensor result, writable for a producer still filling it.
+   *
+   * @return the metadata, nullptr when this result is not a power_sensor.v1 one
+   */
+  [[nodiscard]] PowerMeta *power() noexcept { return std::get_if<PowerMeta>(&meta); }
 
   /**
    * Tells whether the result carries data.
@@ -402,12 +508,13 @@ template <class T> inline std::span<T const> Result::channel(std::size_t index, 
 inline std::span<std::byte const> Result::bytes(std::size_t channel) const noexcept { return bytes(channel, 0); }
 
 inline std::span<std::byte const> Result::bytes(std::size_t channel, std::size_t segment) const noexcept {
-  if(!static_cast<bool>(data.block) || channel >= data.channels || (segment > 0 && segment >= segments)) {
+  auto const *const shape = waveform(); // the segment stride belongs to the class that has segments
+  if(!static_cast<bool>(data.block) || channel >= data.channels || (segment > 0 && (shape == nullptr || segment >= shape->segments))) {
     return {};
   }
   std::size_t const length = static_cast<std::size_t>(data.count) * sample_bytes(data.format);
-  std::size_t const start_offset =
-      (channel == 0 ? 0 : static_cast<std::size_t>(data.channel_stride_bytes) * channel) + segment_stride_bytes * segment;
+  std::size_t const start_offset = (channel == 0 ? 0 : static_cast<std::size_t>(data.channel_stride_bytes) * channel) +
+                                   (shape == nullptr ? 0 : shape->segment_stride_bytes) * segment;
   std::size_t const capacity = data.block.capacity();
   if(start_offset > capacity || length > capacity - start_offset) { // the views never reach past the block the result owns
     return {};

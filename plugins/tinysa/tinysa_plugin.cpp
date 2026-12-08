@@ -902,7 +902,7 @@ Result TinySa::limits(RfbenchSpectrumLimits &limits) const {
   limits.attenuation_db = attenuation_range_db;
   limits.attenuation_step_db = attenuation_step_db;
   limits.trace_modes = 1U << RFBENCH_TRACE_CLEAR_WRITE;
-  limits.triggers = 1U << RFBENCH_TRIGGER_FREE_RUN;
+  limits.triggers = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL; // free-running sweep; its only source is its own input
   limits.frequency_references = 1U << RFBENCH_REFERENCE_INTERNAL;
   return {};
 }

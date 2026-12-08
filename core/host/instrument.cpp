@@ -40,7 +40,8 @@ constexpr std::size_t outputs_off_size = offsetof(RfbenchInstrumentOps, outputs_
 // The highest enumeration value of each kind that this core knows; a result above it becomes the UNKNOWN member.
 constexpr std::uint32_t highest_detector = RFBENCH_DETECTOR_AUTO_PEAK;
 constexpr std::uint32_t highest_trace_mode = RFBENCH_TRACE_AVERAGE;
-constexpr std::uint32_t highest_trigger = RFBENCH_TRIGGER_IF_POWER;
+constexpr std::uint32_t highest_trigger_source = RFBENCH_TRIGGER_SOURCE_SOFTWARE;
+constexpr std::uint32_t highest_trigger_type = RFBENCH_TRIGGER_TYPE_EDGE;
 constexpr std::uint32_t highest_frequency_reference = RFBENCH_REFERENCE_GNSS;
 constexpr std::uint32_t highest_level_unit = RFBENCH_UNIT_W;
 constexpr std::uint32_t highest_calibration = RFBENCH_CALIBRATION_RELATIVE;
@@ -90,40 +91,6 @@ constexpr std::uint32_t highest_trigger_mode = RFBENCH_TRIGGER_MODE_SINGLE;
   }
   out = a * b;
   return true;
-}
-
-/**
- * Tells the least block size that holds a waveform record: the room of every channel is rounded so that the strides derived from
- * it still fit every segment, the way Waveform::acquire_into lays the block out. A driver's applied settings are untrusted input:
- * the products are checked, and an overflow is no usable record.
- *
- * @param shape the applied settings naming the record
- * @param bytes_per_sample the bytes of one sample of the format
- *
- * @return the bytes, 0 when the settings name no usable record
- */
-[[nodiscard]] std::size_t record_bytes(RfbenchWaveformSettings const &shape, std::size_t bytes_per_sample) {
-  if(shape.channel_count == 0 || shape.segments == 0 || shape.record_samples == 0 || bytes_per_sample == 0) {
-    return 0;
-  }
-  std::size_t segment_bytes = 0;
-  if(!ckd_mul(static_cast<std::size_t>(shape.record_samples), bytes_per_sample, segment_bytes) ||
-     segment_bytes > std::numeric_limits<std::size_t>::max() - 7U) {
-    return 0;
-  }
-  segment_bytes = (segment_bytes + 7U) & ~static_cast<std::size_t>(7U); // every segment's room is rounded to 8 bytes, like the engine's strides
-  std::size_t per_channel = 0;
-  if(!ckd_mul(shape.segments, segment_bytes, per_channel)) {
-    return 0;
-  }
-  if(shape.channel_count == 1) {
-    return per_channel;
-  }
-  std::size_t all = 0;
-  if(!ckd_mul(shape.channel_count, per_channel, all)) {
-    return 0;
-  }
-  return all;
 }
 
 /**
@@ -220,21 +187,6 @@ template <class E>
 }
 
 /**
- * Sanitizes the enumeration members of applied spectrum settings.
- *
- * @param applied the settings a driver filled
- * @param enums the instrument's enum log
- * @param address the instrument's address
- */
-void sanitize_spectrum_settings(RfbenchSpectrumSettings &applied, EnumLog &enums, std::string_view address) {
-  applied.detector = sanitize(applied.detector, highest_detector, RFBENCH_DETECTOR_UNKNOWN, enums, address, "spectrum.applied.detector");
-  applied.trace_mode = sanitize(applied.trace_mode, highest_trace_mode, RFBENCH_TRACE_UNKNOWN, enums, address, "spectrum.applied.trace_mode");
-  applied.trigger = sanitize(applied.trigger, highest_trigger, RFBENCH_TRIGGER_UNKNOWN, enums, address, "spectrum.applied.trigger");
-  applied.frequency_reference = sanitize(applied.frequency_reference, highest_frequency_reference, RFBENCH_REFERENCE_UNKNOWN, enums, address,
-                                         "spectrum.applied.frequency_reference");
-}
-
-/**
  * Sanitizes the time source of a timestamp in place.
  *
  * @param time the timestamp a driver filled
@@ -244,6 +196,38 @@ void sanitize_spectrum_settings(RfbenchSpectrumSettings &applied, EnumLog &enums
  */
 void sanitize_timestamp_source(RfbenchTimestamp &time, EnumLog &enums, std::string_view address, std::string_view field) {
   time.source = sanitize(time.source, highest_time_source, RFBENCH_TIME_UNKNOWN, enums, address, field);
+}
+
+/**
+ * Sanitizes the enumeration members of a common RfbenchTrigger in place.
+ *
+ * @param trigger the trigger a driver filled
+ * @param enums the instrument's enum log
+ * @param address the instrument's address
+ * @param field the name of the field, for the log
+ */
+void sanitize_trigger(RfbenchTrigger &trigger, EnumLog &enums, std::string_view address, std::string_view field) {
+  auto const member = [&](std::string_view name) { return std::string{field} + "." + std::string{name}; };
+  trigger.source = sanitize(trigger.source, highest_trigger_source, RFBENCH_TRIGGER_SOURCE_UNKNOWN, enums, address, member("source"));
+  trigger.type = sanitize(trigger.type, highest_trigger_type, RFBENCH_TRIGGER_TYPE_UNKNOWN, enums, address, member("type"));
+  trigger.slope = sanitize(trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, enums, address, member("slope"));
+  trigger.mode = sanitize(trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, enums, address, member("mode"));
+  sanitize_timestamp_source(trigger.time, enums, address, member("time.source"));
+}
+
+/**
+ * Sanitizes the enumeration members of applied spectrum settings.
+ *
+ * @param applied the settings a driver filled
+ * @param enums the instrument's enum log
+ * @param address the instrument's address
+ */
+void sanitize_spectrum_settings(RfbenchSpectrumSettings &applied, EnumLog &enums, std::string_view address) {
+  applied.detector = sanitize(applied.detector, highest_detector, RFBENCH_DETECTOR_UNKNOWN, enums, address, "spectrum.applied.detector");
+  applied.trace_mode = sanitize(applied.trace_mode, highest_trace_mode, RFBENCH_TRACE_UNKNOWN, enums, address, "spectrum.applied.trace_mode");
+  sanitize_trigger(applied.trigger, enums, address, "spectrum.applied.trigger");
+  applied.frequency_reference = sanitize(applied.frequency_reference, highest_frequency_reference, RFBENCH_REFERENCE_UNKNOWN, enums, address,
+                                         "spectrum.applied.frequency_reference");
 }
 
 /**
@@ -333,6 +317,40 @@ struct CapabilityEntry {
 
 } // namespace
 
+/**
+ * Tells the least block size that holds a waveform record: the room of every channel is rounded so that the strides derived from
+ * it still fit every segment, the way Waveform::acquire_into lays the block out. A driver's applied settings are untrusted input:
+ * the products are checked, and an overflow is no usable record.
+ *
+ * @param shape the applied settings naming the record
+ * @param bytes_per_sample the bytes of one sample of the format
+ *
+ * @return the bytes, 0 when the settings name no usable record
+ */
+std::size_t waveform_record_bytes(RfbenchWaveformSettings const &shape, std::size_t bytes_per_sample) {
+  if(shape.channel_count == 0 || shape.segments == 0 || shape.record_samples == 0 || bytes_per_sample == 0) {
+    return 0;
+  }
+  std::size_t segment_bytes = 0;
+  if(!ckd_mul(static_cast<std::size_t>(shape.record_samples), bytes_per_sample, segment_bytes) ||
+     segment_bytes > std::numeric_limits<std::size_t>::max() - 7U) {
+    return 0;
+  }
+  segment_bytes = (segment_bytes + 7U) & ~static_cast<std::size_t>(7U); // every segment's room is rounded to 8 bytes, like the engine's strides
+  std::size_t per_channel = 0;
+  if(!ckd_mul(shape.segments, segment_bytes, per_channel)) {
+    return 0;
+  }
+  if(shape.channel_count == 1) {
+    return per_channel;
+  }
+  std::size_t all = 0;
+  if(!ckd_mul(shape.channel_count, per_channel, all)) {
+    return 0;
+  }
+  return all;
+}
+
 std::vector<DeviceInfo> discover() {
   std::vector<DeviceInfo> devices;
   for(DriverInfo const &driver : drivers()) {
@@ -370,7 +388,10 @@ RfbenchSpectrumSettings make_spectrum_settings() noexcept {
   settings.struct_size = sizeof(RfbenchSpectrumSettings);
   settings.center_hz = settings.span_hz = settings.rbw_hz = settings.vbw_hz = nan;
   settings.reference_level_dbm = settings.reference_level_offset_db = settings.attenuation_db = settings.sweep_time_s = nan;
-  settings.trigger_level_dbm = settings.input_impedance_ohm = settings.external_reference_hz = nan;
+  settings.input_impedance_ohm = settings.external_reference_hz = nan;
+  settings.trigger.struct_size = sizeof(RfbenchTrigger);
+  settings.trigger.level = settings.trigger.holdoff_s = settings.trigger.period_s = nan;
+  settings.trigger.position = 0.5;
   return settings;
 }
 
@@ -393,8 +414,8 @@ RfbenchWaveformSettings make_waveform_settings() noexcept {
   RfbenchWaveformSettings settings{};
   settings.struct_size = sizeof(RfbenchWaveformSettings);
   settings.sample_rate_hz = nan;
-  settings.trigger.struct_size = sizeof(RfbenchWaveformTrigger);
-  settings.trigger.level = settings.trigger.holdoff_s = nan;
+  settings.trigger.struct_size = sizeof(RfbenchTrigger);
+  settings.trigger.level = settings.trigger.holdoff_s = settings.trigger.period_s = nan;
   settings.trigger.position = 0.5;
   return settings;
 }
@@ -581,7 +602,8 @@ std::expected<IqBlock, Error> Iq::read(std::chrono::nanoseconds timeout, std::sp
                  .full_scale = first_full_scale,
                  .level_accuracy_db = raw.level_accuracy_db,
                  .time = raw.time,
-                 .calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration")};
+                 .calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "iq.block.calibration"),
+                 .trigger_samples = import_trigger_samples(raw)};
 }
 
 std::expected<Result, Error> Iq::read(std::chrono::nanoseconds timeout, ResultBlock block) const {
@@ -655,9 +677,7 @@ std::expected<WaveformSettings, Error> Waveform::configure(RfbenchWaveformSettin
     return std::unexpected{result.error()};
   }
   applied.format = sanitize(applied.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "waveform.applied.format");
-  applied.trigger.slope = sanitize(applied.trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, *enums, address, "waveform.applied.slope");
-  applied.trigger.mode =
-      sanitize(applied.trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, *enums, address, "waveform.applied.trigger_mode");
+  sanitize_trigger(applied.trigger, *enums, address, "waveform.applied.trigger");
   if(applied.channel_count > 64U) { // the ABI bounds it to the popcount of the 64-bit mask; a driver above it is broken or hostile
     return std::unexpected{internal_error("the driver applied more waveform channels than the mask can name")};
   }
@@ -683,7 +703,7 @@ std::expected<PooledRecord, Error> Waveform::acquire_into(std::chrono::nanosecon
   }
   RfbenchWaveformSettings const &shape = wanted->settings;
   std::size_t const bytes_per_sample = sample_bytes(shape.format);
-  std::size_t const needed = record_bytes(shape, bytes_per_sample);
+  std::size_t const needed = waveform_record_bytes(shape, bytes_per_sample);
   if(needed == 0) {
     return std::unexpected{internal_error("the waveform settings name no record to take")};
   }
@@ -748,10 +768,7 @@ std::expected<PooledRecord, Error> Waveform::acquire_into(std::chrono::nanosecon
   }
   pooled.applied.settings.format =
       sanitize(pooled.applied.settings.format, highest_sample_format, RFBENCH_SAMPLES_UNKNOWN, *enums, address, "waveform.applied.format");
-  pooled.applied.settings.trigger.slope =
-      sanitize(pooled.applied.settings.trigger.slope, highest_slope, RFBENCH_SLOPE_UNKNOWN, *enums, address, "waveform.applied.slope");
-  pooled.applied.settings.trigger.mode = sanitize(pooled.applied.settings.trigger.mode, highest_trigger_mode, RFBENCH_TRIGGER_MODE_UNKNOWN, *enums,
-                                                  address, "waveform.applied.trigger_mode");
+  sanitize_trigger(pooled.applied.settings.trigger, *enums, address, "waveform.applied.trigger");
   for(std::uint32_t segment = 0; segment < raw.segments; ++segment) { // the driver's times are copied out while they stay valid
     RfbenchTimestamp const time = raw.segment_times == nullptr ? RfbenchTimestamp{} : raw.segment_times[segment];
     RfbenchTimestamp sanitized = time;
@@ -773,7 +790,7 @@ std::expected<Result, Error> Waveform::acquire(std::chrono::nanoseconds timeout)
       if(failure.status == RFBENCH_ERROR_BUFFER_TOO_SMALL && attempt == 0) {
         auto const wanted = settings();
         if(wanted.has_value()) {
-          std::size_t const needed = record_bytes(wanted->settings, sample_bytes(wanted->settings.format));
+          std::size_t const needed = waveform_record_bytes(wanted->settings, sample_bytes(wanted->settings.format));
           if(needed > capacity_bytes && needed <= max_record_bytes) {
             capacity_bytes = needed;
             continue;
@@ -1148,7 +1165,11 @@ std::expected<std::vector<CapabilityInstance>, Error> Instrument::capabilities()
     instances.push_back({.id = copy(info.id), .index = info.index, .name = copy(info.name), .flags = info.flags});
   }
   if(impl->derived != nullptr && !has_own_spectrum()) {
-    instances.push_back({.id = RFBENCH_SPECTRUM_V1, .index = 0, .name = "spectrum from IQ", .flags = RFBENCH_CAPABILITY_ACTIVE});
+    auto const iq = std::ranges::find_if(instances, [](CapabilityInstance const &entry) { return entry.id == RFBENCH_IQ_V1; });
+    instances.push_back({.id = RFBENCH_SPECTRUM_V1, // the derived spectrum is the IQ stream, so its instance
+                         .index = 0,                // carries that instance's flags
+                         .name = "spectrum from IQ",
+                         .flags = iq != instances.end() ? iq->flags : RFBENCH_CAPABILITY_ACTIVE});
   }
   return instances;
 }

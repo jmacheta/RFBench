@@ -317,6 +317,6 @@ TEST(Iq, TheResultPrefersThePerChannelScalesAndNamesChannelOne) {
   block.full_scale = 1.0; // the scalar disagrees with channel 0 on purpose: the per-channel array wins
   block.channels_info = info;
   auto const result = rfbench::make_iq_result("iq.v1", 0, block, rfbench::ResultBlock{});
-  EXPECT_EQ(result.full_scales, (std::vector<double>{2.0, 0.5}));
-  EXPECT_DOUBLE_EQ(result.full_scale, 2.0) << "the block scalar is channel 0's scale, not the driver's leftover";
+  EXPECT_EQ(result.iq()->full_scales, (std::vector<double>{2.0, 0.5}));
+  EXPECT_DOUBLE_EQ(result.iq()->full_scale, 2.0) << "the block scalar is channel 0's scale, not the driver's leftover";
 }

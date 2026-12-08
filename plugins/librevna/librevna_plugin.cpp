@@ -663,7 +663,7 @@ Result LibreVna::limits(RfbenchSpectrumLimits &limits) const {
     limits.detectors |= 1U << value;
   }
   limits.trace_modes = 1U << RFBENCH_TRACE_CLEAR_WRITE;
-  limits.triggers = 1U << RFBENCH_TRIGGER_FREE_RUN;
+  limits.triggers = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL; // free-running sweep; its only source is its own input
   limits.frequency_references = 1U << RFBENCH_REFERENCE_INTERNAL;
   limits.unit = RFBENCH_UNIT_DBM;
   return {};

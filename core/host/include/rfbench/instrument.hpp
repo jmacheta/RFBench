@@ -134,6 +134,7 @@ struct IqBlock {
   double level_accuracy_db;          // NaN when unknown
   RfbenchTimestamp time;             // the time of the first sample
   RfbenchCalibration calibration;
+  std::vector<std::uint64_t> trigger_samples; // the checked trigger positions of the block, the same list the Result carries
 };
 
 /**
@@ -178,6 +179,17 @@ struct IqBlock {
  * @return the settings
  */
 [[nodiscard]] RfbenchPowerSensorSettings make_power_sensor_settings() noexcept;
+
+/**
+ * Tells the least block size that holds a waveform record of these settings: the room of every channel is rounded so that the strides
+ * derived from it still fit every segment, the way Waveform::acquire_into lays the block out.
+ *
+ * @param shape the applied settings naming the record
+ * @param bytes_per_sample the bytes of one sample of the format
+ *
+ * @return the bytes, 0 when the settings name no usable record
+ */
+[[nodiscard]] std::size_t waveform_record_bytes(RfbenchWaveformSettings const &shape, std::size_t bytes_per_sample);
 
 // Records which unknown enumeration values of an instrument were already logged; one per instrument, shared with its capability handles.
 struct EnumLog {
@@ -669,16 +681,16 @@ public:
   /** Makes the call that runs on the instrument return RFBENCH_ERROR_ABORTED; unlike every other function it may be called from another thread. */
   void abort() const noexcept;
 
-private:
-  struct Impl;
-  explicit Instrument(std::unique_ptr<Impl> impl) noexcept;
-
   /**
    * Tells whether the driver declared a spectrum.v1 instance of its own, one with an unusable table included.
    *
    * @return true when the instrument's spectrum is not the derived one
    */
   [[nodiscard]] bool has_own_spectrum() const;
+
+private:
+  struct Impl;
+  explicit Instrument(std::unique_ptr<Impl> impl) noexcept;
 
   std::unique_ptr<Impl> impl;
 };

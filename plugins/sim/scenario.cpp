@@ -285,6 +285,7 @@ struct Action {
 struct CapSpec {
   std::string id;
   std::string name;
+  bool active = true;                                // whether this instance is usable in the current mode; a mode switch flips it
   std::int64_t delay_ns = 0;                         // every call to this capability sleeps this long before it answers
   std::int64_t gap_every = 0;                        // every data block with this number since open carries a gap, 0 for none
   RfbenchRange frequency_hz{.min = 0.0, .max = 6e9}; // what the capability can tune to or measure
@@ -307,18 +308,24 @@ struct CapSpec {
   double reading_dbm = -20.0;                            // power sensor's fixed level
   double cal_factor_db_per_ghz = 0.0;                    // power sensor's cal factor slope over frequency
   double backlog_s = 0.0;                                // IQ: how long a produced sample waits before it can be read
+  std::int64_t trigger_every = 0;                        // IQ: a trigger fires at every sample index that is a multiple of this, 0 for none
   double applied_level_offset_db = 0.0;                  // source: how much above the ask it applies
   std::vector<Setting> settings;                         // device_settings
   std::vector<Action> actions;                           // device_settings
 };
 
 struct Faults {
-  std::int64_t timeout_calls = 0;     // this many capability calls answer TIMEOUT first
-  std::int64_t disconnect_calls = 0;  // the call after this many answers DISCONNECTED, and so does every later one
-  std::int64_t disconnect_blocks = 0; // the data call after this many delivered blocks answers DISCONNECTED
-  std::int64_t bad_reply_call = 0;    // this call answers DEVICE with a corrupt reply
-  std::int64_t event_call = 0;        // this call reports a settings change of the first capability instance through the host
-  bool until_reopen = false;          // the faults strike only the first instrument opened at this address; a reopen sees the device back
+  std::int64_t timeout_calls = 0;         // this many capability calls answer TIMEOUT first
+  std::int64_t disconnect_calls = 0;      // the call after this many answers DISCONNECTED, and so does every later one
+  std::int64_t disconnect_blocks = 0;     // the data call after this many delivered blocks answers DISCONNECTED
+  std::int64_t bad_reply_call = 0;        // this call answers DEVICE with a corrupt reply
+  std::int64_t event_call = 0;            // this call reports a settings change of the first capability instance through the host
+  std::int64_t hang_calls = 0;            // this many data calls block until the test releases them, ignoring abort: they exercise the watchdog
+  std::int64_t hang_control_calls = 0;    // the first this many non-data calls block until the test releases them: a call that hangs the
+                                          // engine mid-request, for the watchdog's Hung and the answer the running caller must get
+  std::int64_t mode_switch_call = 0;      // this call raises RFBENCH_EVENT_MODE_CHANGED and swaps the active capabilities to their other mode
+  std::int64_t mode_switch_back_call = 0; // this later call swaps them back, so one scenario shows the pause and the resume
+  bool until_reopen = false;              // the faults strike only the first instrument opened at this address; a reopen sees the device back
 };
 
 struct Scenario {
@@ -528,6 +535,7 @@ struct Scenario {
     refuse(path + ".class", "names no capability this simulator has");
   }
   cap.name = take_string(object, "name", path, cap.id.substr(0, cap.id.find('.')));
+  cap.active = take_flag(object, "active", path, true); // usable in the current mode; a mode switch flips it
   cap.delay_ns = take_count(object, "delay_ns", path, 0);
   if(cap.delay_ns > 10'000'000'000) {
     refuse(path + ".delay_ns", "asks for more than ten seconds"); // a longer sleep is a hung device, not a slow one
@@ -583,6 +591,7 @@ struct Scenario {
     if(!(0.0 <= cap.backlog_s && cap.backlog_s <= 1.0)) {
       refuse(path + ".backlog_s", "must be 0 to 1 second");
     }
+    cap.trigger_every = take_count(object, "trigger_every", path, 0); // 0, the default, means the blocks carry no triggers
     auto const found_tones = object.find("tones");
     if(found_tones != object.end()) {
       cap.tones = parse_tones(*found_tones, path + ".tones");
@@ -771,6 +780,10 @@ struct Scenario {
       scenario.faults.disconnect_blocks = take_count(faults_object, "disconnect_blocks", "faults", 0);
       scenario.faults.bad_reply_call = take_count(faults_object, "bad_reply_call", "faults", 0);
       scenario.faults.event_call = take_count(faults_object, "event_call", "faults", 0);
+      scenario.faults.hang_calls = take_count(faults_object, "hang_calls", "faults", 0);
+      scenario.faults.hang_control_calls = take_count(faults_object, "hang_control_calls", "faults", 0);
+      scenario.faults.mode_switch_call = take_count(faults_object, "mode_switch_call", "faults", 0);
+      scenario.faults.mode_switch_back_call = take_count(faults_object, "mode_switch_back_call", "faults", 0);
       scenario.faults.until_reopen = take_flag(faults_object, "until_reopen", "faults", false);
       require_read_all(faults_object, "faults");
       root.erase("faults");
@@ -795,9 +808,12 @@ struct Shared {
   std::mutex mutex;
   std::atomic<std::int64_t> abort_seq = 0; // raised by abort(); a blocking read ends when it notices the change
   std::uint64_t generation = 1;
-  std::int64_t calls = 0;    // capability calls since open, the reference of the call-counting faults
-  std::int64_t blocks = 0;   // data blocks delivered since open, the reference of disconnect_blocks
-  bool disconnected = false; // a fault parked the device; every later call says it is gone
+  std::int64_t calls = 0;              // capability calls since open, the reference of the call-counting faults
+  std::int64_t blocks = 0;             // data blocks delivered since open, the reference of disconnect_blocks
+  std::int64_t hangs_used = 0;         // data calls already parked by hang_calls, so the release frees only the intended ones
+  std::int64_t control_hangs_used = 0; // non-data calls already parked by hang_control_calls
+  bool disconnected = false;           // a fault parked the device; every later call says it is gone
+  bool mode_toggled = false;           // a mode_switch_call flipped the active capabilities to their other mode
   std::mt19937_64 random{12345};
   double zero_offset_db = 0.0; // the power sensor's zero: subtracted from every reading
   double sensor_raw_dbm = 0.0; // the sensor's last reading before the zero, what a zero action stores
@@ -824,6 +840,16 @@ struct Shared {
     if(!scenario.faults_live) {
       return {}; // an until_reopen address opened a second time: the device came back and its faults stay off
     }
+    if(!data && control_hangs_used < scenario.faults.hang_control_calls) {
+      // A control call parked for the hang fault, ignoring abort: nothing but release_hangs frees it, so the watchdog moves the
+      // instrument to Hung around it. The park holds the instrument mutex, which keeps the instrument's other calls waiting too —
+      // the engine issues one call at a time and its abort is an atomic count, so nothing else needs the mutex while it is held.
+      ++control_hangs_used;
+      auto const token = hang_release_token.load();
+      while(hang_release_token.load() == token) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+      }
+    }
     if(scenario.faults.disconnect_calls > 0 && number > scenario.faults.disconnect_calls) {
       disconnected = true;
       return fail(RFBENCH_ERROR_DISCONNECTED, "the simulated device was unplugged");
@@ -837,6 +863,11 @@ struct Shared {
     if(number == scenario.faults.event_call) {
       ++generation; // the ABI grows the generation with every settings-changed event
       host.event(host.context, RFBENCH_EVENT_SETTINGS_CHANGED, scenario.caps.front().id.c_str(), 0, "the device changed its own settings");
+    }
+    if(number == scenario.faults.mode_switch_call || (number == scenario.faults.mode_switch_back_call && mode_toggled)) {
+      mode_toggled = !mode_toggled; // the two modes exclude each other's capabilities; the engine re-reads which are active
+      ++generation;
+      host.event(host.context, RFBENCH_EVENT_MODE_CHANGED, nullptr, 0, "the simulated device switched modes");
     }
     if(data && scenario.faults.disconnect_blocks > 0 && blocks >= scenario.faults.disconnect_blocks) {
       disconnected = true;
@@ -856,6 +887,33 @@ struct Shared {
       std::this_thread::sleep_for(std::chrono::nanoseconds{cap.delay_ns});
     }
   }
+
+  /**
+   * Parks a data call for the hang fault, ignoring abort: it waits until a test releases it. Runs before the mutex, so the parked call
+   * never blocks the instrument's other calls and the engine's watchdog can move the instrument to Hung around it.
+   */
+  void hang_data() {
+    if(!scenario.faults_live || scenario.faults.hang_calls <= 0) {
+      return;
+    }
+    if(hangs_used >= scenario.faults.hang_calls) {
+      return;
+    }
+    ++hangs_used;
+    auto const token = hang_release_token.load();
+    while(hang_release_token.load() == token) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+  }
+
+  /**
+   * Tells whether a capability is usable in the instrument's current mode: its declared active flag, flipped by a mode switch.
+   *
+   * @param cap the capability
+   *
+   * @return true when its mode is active now
+   */
+  [[nodiscard]] bool active_for(CapSpec const &cap) const { return cap.active != mode_toggled; }
 
   /**
    * Counts one delivered data block and says the flags it carries. The mutex is held.
@@ -916,6 +974,7 @@ public:
     settings.rbw_hz = cap.rbw_hz.back();
     settings.detector = RFBENCH_DETECTOR_PEAK;
     settings.fields = supported_fields;
+    settings.trigger.struct_size = sizeof(settings.trigger); // source CHANNEL, mode AUTO: the sweep runs free
   }
 
   Result limits(RfbenchSpectrumLimits &limits) const;
@@ -969,7 +1028,7 @@ Result ScnSpectrum::limits(RfbenchSpectrumLimits &limits) const {
   limits.rbw_enbw_ratio = 1.065; // of a Gaussian filter
   limits.detectors = detectors;
   limits.trace_modes = 1U << RFBENCH_TRACE_CLEAR_WRITE;
-  limits.triggers = 1U << RFBENCH_TRIGGER_FREE_RUN;
+  limits.triggers = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL; // the sweep runs free; the only source it could arm on is its own input
   limits.frequency_references = 1U << RFBENCH_REFERENCE_INTERNAL;
   limits.unit = RFBENCH_UNIT_DBM;
   return {};
@@ -985,7 +1044,7 @@ void ScnSpectrum::report(RfbenchSpectrumSettings &applied) const {
   applied.detector = settings.detector;
   applied.trace_mode = RFBENCH_TRACE_CLEAR_WRITE;
   applied.reference_level_dbm = settings.reference_level_dbm;
-  applied.trigger = RFBENCH_TRIGGER_FREE_RUN;
+  applied.trigger = settings.trigger; // the scenario spectrum sweeps free: the trigger stays AUTO on its own input
   applied.frequency_reference = RFBENCH_REFERENCE_INTERNAL;
   applied.settings_generation = shared.generation;
 }
@@ -1078,7 +1137,8 @@ double ScnSpectrum::level_dbm(double frequency_hz, std::mt19937_64 &random) cons
 }
 
 Result ScnSpectrum::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
-  shared.wait(cap); // the delay sleeps before the lock: it must not block the instrument's other calls
+  shared.hang_data(); // a hang fault parks here, ignoring abort, until the test releases it
+  shared.wait(cap);   // the delay sleeps before the lock: it must not block the instrument's other calls
   std::scoped_lock const lock{shared.mutex};
   if(Result const checked = shared.check(true); !checked.has_value()) {
     return checked;
@@ -1139,12 +1199,34 @@ private:
   CapSpec const &cap;
   RfbenchIqSettings settings{}; // every field is set here or in the constructor; no byte stays uninitialized
   bool running = false;
-  std::uint64_t next_sample = 0;    // the index of the next sample to deliver
-  std::uint64_t segment_sample = 0; // the index of the first sample of the current settings
-  Clock::time_point segment_start;  // when that sample was taken
+  std::uint64_t next_sample = 0;                // the index of the next sample to deliver
+  std::uint64_t segment_sample = 0;             // the index of the first sample of the current settings
+  Clock::time_point segment_start;              // when that sample was taken
+  std::vector<std::uint64_t> trigger_positions; // the trigger positions of the block being filled, valid until the next read
 
   /** Starts a new segment of samples now; the unread samples of the old settings are dropped. */
   void restart_segment();
+
+  /**
+   * Fills the block's trigger list: with a trigger period set, a trigger fired at every sample index that is its multiple, so the
+   * positions within this block are ascending and below its count, as the ABI asks; without one, the block carries none.
+   *
+   * @param block the block being filled
+   * @param first the index of the block's first sample
+   * @param count the samples of the block
+   */
+  void fill_triggers(RfbenchIqBlock &block, std::uint64_t first, std::uint64_t count) {
+    trigger_positions.clear();
+    if(cap.trigger_every > 0) {
+      auto const period = static_cast<std::uint64_t>(cap.trigger_every);
+      for(std::uint64_t sample = (first + period - 1) / period * period; sample < first + count && trigger_positions.size() < RFBENCH_MAX_IQ_TRIGGERS;
+          sample += period) {
+        trigger_positions.push_back(sample - first);
+      }
+    }
+    block.trigger_samples = trigger_positions.empty() ? nullptr : trigger_positions.data();
+    block.trigger_count = static_cast<std::uint32_t>(trigger_positions.size());
+  }
 
   /**
    * Copies the settings the instrument has.
@@ -1244,10 +1326,14 @@ Result ScnIq::start() {
 
 void ScnIq::stop() {
   std::scoped_lock const lock{shared.mutex};
+  if(running) {
+    ++iq_stop_count; // a test counts stops to see the engine stop a stream its mode left unpolled
+  }
   running = false;
 }
 
 Result ScnIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
+  shared.hang_data(); // a hang fault parks here, ignoring abort, until the test releases it
   shared.wait(cap);
   std::int64_t const abort_seen = shared.abort_seq; // an abort while this read waits ends it; one before it started changes nothing
   {
@@ -1309,7 +1395,8 @@ Result ScnIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {
                       .fs = 0,
                       .source = RFBENCH_TIME_HOST};
         block.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
-        block.flags |= shared.delivered(cap); // the scenario's own gap fault adds to a gap the late reader already saw
+        block.flags |= shared.delivered(cap);     // the scenario's own gap fault adds to a gap the late reader already saw
+        fill_triggers(block, next_sample, count); // the scenario's trigger positions, if its IQ instance reports them
         next_sample += count;
         return {};
       }
@@ -1442,6 +1529,7 @@ Result ScnScope::limits(RfbenchWaveformLimits &limits) const {
   limits.formats = 1U << RFBENCH_SAMPLES_F32;
   limits.slopes = 1U << RFBENCH_SLOPE_RISING | 1U << RFBENCH_SLOPE_FALLING | 1U << RFBENCH_SLOPE_EITHER;
   limits.trigger_modes = 1U << RFBENCH_TRIGGER_MODE_AUTO | 1U << RFBENCH_TRIGGER_MODE_NORMAL | 1U << RFBENCH_TRIGGER_MODE_SINGLE;
+  limits.trigger_sources = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL;
   limits.sample_rate_hz = cap.sample_rate_hz;
   limits.record_samples = cap.record_samples;
   limits.segments = cap.segments;
@@ -1478,7 +1566,7 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
     if(static_cast<std::uint32_t>(std::popcount(mask)) != requested.channel_count) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the channel count is not the number of enabled channels", RFBENCH_WAVEFORM_CHANNELS);
     }
-    std::uint32_t const source_after = has(RFBENCH_WAVEFORM_TRIGGER) ? requested.trigger.source : settings.trigger.source;
+    std::uint32_t const source_after = has(RFBENCH_WAVEFORM_TRIGGER) ? requested.trigger.source_index : settings.trigger.source_index;
     if(source_after >= requested.channel_count) { // shrinking below the trigger's source would leave the applied trigger illegal
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the trigger source would not be a channel of the record", RFBENCH_WAVEFORM_CHANNELS);
     }
@@ -1516,8 +1604,14 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
     return fail(RFBENCH_ERROR_UNSUPPORTED, "the format is F32", RFBENCH_WAVEFORM_FORMAT);
   }
   if(has(RFBENCH_WAVEFORM_TRIGGER)) {
-    RfbenchWaveformTrigger const trigger = requested.trigger;
-    if(trigger.source >= next.channel_count) {
+    RfbenchTrigger const trigger = requested.trigger;
+    if(trigger.source != RFBENCH_TRIGGER_SOURCE_CHANNEL) {
+      return fail(RFBENCH_ERROR_UNSUPPORTED, "the scenario scope triggers on a channel only", RFBENCH_WAVEFORM_TRIGGER);
+    }
+    if(trigger.type != RFBENCH_TRIGGER_TYPE_EDGE) {
+      return fail(RFBENCH_ERROR_UNSUPPORTED, "the scenario scope triggers on an edge", RFBENCH_WAVEFORM_TRIGGER);
+    }
+    if(trigger.source_index >= next.channel_count) {
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the trigger source is not a channel of this instance", RFBENCH_WAVEFORM_TRIGGER);
     }
     if(trigger.slope > RFBENCH_SLOPE_EITHER) {
@@ -1569,15 +1663,19 @@ Result ScnScope::configure(RfbenchWaveformSettings const &requested, RfbenchWave
 }
 
 bool ScnScope::autoset() {
-  std::size_t const input = inputs[settings.trigger.source]; // the trigger sits on its own source, which need not be the first input
-  RfbenchWaveformTrigger const wanted = {.struct_size = sizeof(settings.trigger),
-                                         .source = settings.trigger.source,
-                                         .slope = settings.trigger.slope,
-                                         .mode = RFBENCH_TRIGGER_MODE_AUTO,
-                                         .level = std::clamp(channels[input].offset + channels[input].scale * cap.channels[input].amplitude / 2.0,
-                                                             cap.trigger_level.min, cap.trigger_level.max),
-                                         .holdoff_s = settings.trigger.holdoff_s,
-                                         .position = std::clamp(0.5, cap.position.min, cap.position.max)};
+  std::size_t const input = inputs[settings.trigger.source_index]; // the trigger sits on its own source, which need not be the first input
+  RfbenchTrigger const wanted = {.struct_size = sizeof(settings.trigger),
+                                 .source = RFBENCH_TRIGGER_SOURCE_CHANNEL,
+                                 .type = RFBENCH_TRIGGER_TYPE_EDGE,
+                                 .source_index = settings.trigger.source_index,
+                                 .slope = settings.trigger.slope,
+                                 .mode = RFBENCH_TRIGGER_MODE_AUTO,
+                                 .time = {},
+                                 .level = std::clamp(channels[input].offset + channels[input].scale * cap.channels[input].amplitude / 2.0,
+                                                     cap.trigger_level.min, cap.trigger_level.max),
+                                 .position = std::clamp(0.5, cap.position.min, cap.position.max),
+                                 .holdoff_s = settings.trigger.holdoff_s,
+                                 .period_s = 0.0};
   bool const changed = std::memcmp(&wanted, &settings.trigger, sizeof(wanted)) != 0;
   settings.trigger = wanted;
   armed = true;
@@ -1606,8 +1704,8 @@ std::optional<std::int64_t> ScnScope::find_trigger(std::int64_t from) const {
     return std::nullopt; // a trigger armed by an action alone never crosses a level
   }
   auto shown = [&](std::int64_t sample) {
-    RfbenchWaveformChannel const &source = channels[inputs[settings.trigger.source]]; // the trigger reads the position's input, scaled
-    return value(settings.trigger.source, sample) * source.scale + source.offset;
+    RfbenchWaveformChannel const &source = channels[inputs[settings.trigger.source_index]]; // the trigger reads the position's input, scaled
+    return value(settings.trigger.source_index, sample) * source.scale + source.offset;
   };
   std::int64_t const below = std::max<std::int64_t>(from, 1);
   std::int64_t const until = below + std::max<std::int64_t>(4 * static_cast<std::int64_t>(settings.record_samples), 10000);
@@ -1625,7 +1723,8 @@ std::optional<std::int64_t> ScnScope::find_trigger(std::int64_t from) const {
 }
 
 Result ScnScope::acquire(std::int64_t timeout_ns, RfbenchWaveformBlock &block, RfbenchWaveformSettings &applied) {
-  shared.wait(cap); // the delay sleeps before the lock: it must not block the instrument's other calls
+  shared.hang_data(); // a hang fault parks here, ignoring abort, until the test releases it
+  shared.wait(cap);   // the delay sleeps before the lock: it must not block the instrument's other calls
   std::scoped_lock const lock{shared.mutex};
   if(Result const checked = shared.check(true); !checked.has_value()) {
     return checked;
@@ -1822,7 +1921,8 @@ double ScnSensor::raw_dbm(double frequency_hz, std::mt19937_64 &random) const {
 }
 
 Result ScnSensor::read(std::int64_t timeout_ns, RfbenchPowerReading &reading, RfbenchPowerSensorSettings &applied) {
-  shared.wait(cap); // the delay sleeps before the lock: it must not block the instrument's other calls
+  shared.hang_data(); // a hang fault parks here, ignoring abort, until the test releases it
+  shared.wait(cap);   // the delay sleeps before the lock: it must not block the instrument's other calls
   std::scoped_lock const lock{shared.mutex};
   if(Result const checked = shared.check(true); !checked.has_value()) {
     return checked;
@@ -2226,7 +2326,14 @@ public:
     identity.firmware = shared.scenario.firmware.c_str();
     identity.options = "";
     identity.capabilities = id_list.data();
-    identity.active_capabilities = id_list.data();
+    active_list.clear(); // the classes usable in the current mode; the engine re-reads identity after a mode switch, all on the control thread
+    for(CapSpec const &cap : shared.scenario.caps) {
+      if(shared.active_for(cap) && std::ranges::none_of(active_list, [&](char const *id) { return std::string_view{id} == cap.id; })) {
+        active_list.push_back(cap.id.c_str());
+      }
+    }
+    active_list.push_back(nullptr);
+    identity.active_capabilities = active_list.data();
     return {};
   }
 
@@ -2253,7 +2360,7 @@ public:
     info.index = static_cast<std::uint32_t>(std::ranges::count(shared.scenario.caps | std::views::take(index), cap.id, &CapSpec::id));
     info.id = cap.id.c_str();
     info.name = cap.name.c_str();
-    info.flags = RFBENCH_CAPABILITY_ACTIVE; // a scenario instrument has no modes
+    info.flags = shared.active_for(cap) ? RFBENCH_CAPABILITY_ACTIVE : 0U; // usable in the current mode only
     return {};
   }
 
@@ -2294,6 +2401,7 @@ private:
   Shared shared;
   std::vector<std::unique_ptr<InstanceBase>> instances; // capability_ops' index is their position
   std::vector<char const *> id_list;                    // the distinct class IDs the instrument offers, ending with nullptr
+  mutable std::vector<char const *> active_list;        // those usable in the current mode, rebuilt by identity(), ending with nullptr
 };
 
 // The built-in scenario sim:scenario: every capability class at once, no faults.

@@ -96,7 +96,7 @@ void stamp_reads(rfbench::Iq const &iq, std::atomic<bool> const &done, std::vect
       ADD_FAILURE() << "read: " << block.error().message;
       return;
     }
-    stamps.emplace_back(block->header.settings_generation, block->first_sample);
+    stamps.emplace_back(block->header.settings_generation, block->iq()->first_sample);
   }
 }
 
@@ -406,11 +406,11 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
     request.fields = RFBENCH_SPECTRUM_FREQUENCY;
     request.center_hz = center_hz;
     std::promise<std::expected<RfbenchSpectrumSettings, rfbench::Error>> configured;
-    control.configure(0, request, [&](auto result) { configured.set_value(std::move(result)); });
+    control.spectrum()->configure(0, request, [&](auto result) { configured.set_value(std::move(result)); });
     auto const applied = configured.get_future().get();
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     // a lossless queue and a reader thread of the test: the control thread never runs the test's code; the delivery flags ride along
-    auto const queue = control.add_subscriber(rfbench::Subscriber::Policy::lossless, 4096);
+    auto const queue = control.spectrum()->add_subscriber(rfbench::Subscriber::Policy::lossless, 4096);
     std::atomic<bool> stop = false;
     std::mutex mutex;
     std::vector<rfbench::Delivery> traces;
@@ -431,7 +431,7 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
     std::this_thread::sleep_for(3s);
     stop = true;
     reader.join();
-    control.remove_subscriber(queue);
+    control.spectrum()->remove_subscriber(queue);
     std::size_t const counted = traces.size() - before;
     ASSERT_GT(counted, 0U);
     double const span_hz = applied->span_hz;
@@ -440,9 +440,9 @@ TEST_F(SoapyHardware, TheSpectrumFromIqStreamsAboutThirtyTracesASecond) {
       rfbench::Result const &trace = *delivery.result;
       EXPECT_EQ(trace.header.settings_generation, applied->settings_generation);
       EXPECT_EQ(trace.levels().size(), applied->points);
-      EXPECT_NEAR(trace.start_hz, applied->center_hz - (span_hz / 2), 1.0);
+      EXPECT_NEAR(trace.spectrum()->start_hz, applied->center_hz - (span_hz / 2), 1.0);
       EXPECT_EQ(trace.header.unit, RFBENCH_UNIT_DBFS);
-      EXPECT_EQ(trace.calibration, RFBENCH_CALIBRATION_RELATIVE);
+      EXPECT_EQ(trace.header.calibration, RFBENCH_CALIBRATION_RELATIVE);
       EXPECT_TRUE(std::ranges::all_of(trace.levels(), [](float level) { return std::isfinite(level) && level < 10.0F; }));
       gaps += ((trace.header.flags | delivery.flags) & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
     }
@@ -512,8 +512,9 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     auto const tone = spectrum->acquire(60s);
     ASSERT_TRUE(tone.has_value()) << tone.error().message;
     auto const peak = static_cast<std::size_t>(std::ranges::max_element(tone->levels()) - tone->levels().begin());
-    double const step_hz = (tone->stop_hz - tone->start_hz) / static_cast<double>(tone->levels().size() - 1);
-    EXPECT_NEAR(tone->start_hz + static_cast<double>(peak) * step_hz, center_hz, 1.5 * step_hz) << "the tone is at its frequency, not on the LO";
+    double const step_hz = (tone->spectrum()->stop_hz - tone->spectrum()->start_hz) / static_cast<double>(tone->levels().size() - 1);
+    EXPECT_NEAR(tone->spectrum()->start_hz + static_cast<double>(peak) * step_hz, center_hz, 1.5 * step_hz)
+        << "the tone is at its frequency, not on the LO";
 
     // the frequency set while the output is off reaches the device when it comes back on, and the tone moves with it
     ASSERT_TRUE(instrument->outputs_off().has_value());
@@ -529,7 +530,7 @@ TEST_F(SoapyHardware, TheTransmitterPlaysItsToneIntoTheLoopback) {
     auto const moved = spectrum->acquire(60s);
     ASSERT_TRUE(moved.has_value()) << moved.error().message;
     auto const moved_peak = static_cast<std::size_t>(std::ranges::max_element(moved->levels()) - moved->levels().begin());
-    EXPECT_NEAR(moved->start_hz + static_cast<double>(moved_peak) * step_hz, center_hz + 1e6, 1.5 * step_hz);
+    EXPECT_NEAR(moved->spectrum()->start_hz + static_cast<double>(moved_peak) * step_hz, center_hz + 1e6, 1.5 * step_hz);
     ASSERT_TRUE(instrument->outputs_off().has_value());
     auto const off = spectrum->acquire(60s);
     ASSERT_TRUE(off.has_value()) << off.error().message;
@@ -572,7 +573,7 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
       shown += fmt::format(" {:.1f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
     fmt::println("{}: 80-110 MHz in {:.2f} s (samples {:.3f} s); peaks (dBFS):{}", address, seconds,
-                 static_cast<double>(trace.end.ns - trace.header.time.ns) / 1e9, shown);
+                 static_cast<double>(trace.spectrum()->end.ns - trace.header.time.ns) / 1e9, shown);
     // a station stands out of its neighborhood (1.5 MHz either side, where the LimeSDR has spurs and steps) within one point of its
     // frequency; the RMS detector over 256 FFTs keeps the noise within about 0.3 dB. The LimeSDR receives the stations 3 to 4 dB above it
     // and 104.1 MHz at most 2 dB, often within its own spurs, so it is not checked there and one more station may stay hidden; the LibreSDR
@@ -580,7 +581,8 @@ TEST_F(SoapyHardware, AWideSpanShowsTheFmStationsAtTheirFrequencies) {
     bool const is_lime = address.contains("driver=lime");
     int hidden = 0;
     for(double const station_hz : stations_hz) {
-      float const excess_db = rfbench::hardware::station_excess_db(trace.levels(), trace.start_hz, trace.stop_hz, station_hz, 100e3);
+      float const excess_db =
+          rfbench::hardware::station_excess_db(trace.levels(), trace.spectrum()->start_hz, trace.spectrum()->stop_hz, station_hz, 100e3);
       fmt::println("  {:.1f} MHz: {:.1f} dB above its neighborhood", station_hz / 1e6, excess_db);
       if(is_lime && station_hz == 104.1e6) {
         continue;
@@ -611,8 +613,8 @@ TEST_F(SoapyHardware, ScansFrom70MHzTo6GHz) {
     for(rfbench::Peak const &peak : rfbench::find_peaks(trace, 8, std::nullopt, 10.0)) {
       shown += fmt::format(" {:.0f} MHz {:.1f}", peak.frequency_hz / 1e6, peak.level);
     }
-    fmt::println("{}: 70-{:.0f} MHz, RBW {:.0f} kHz, in {:.1f} s{}; peaks (dBFS):{}", address, stop_hz / 1e6, trace.applied.rbw_hz / 1e3, seconds,
-                 (trace.header.flags & RFBENCH_RESULT_GAP) != 0 ? ", samples lost" : "", shown);
+    fmt::println("{}: 70-{:.0f} MHz, RBW {:.0f} kHz, in {:.1f} s{}; peaks (dBFS):{}", address, stop_hz / 1e6, trace.spectrum()->applied.rbw_hz / 1e3,
+                 seconds, (trace.header.flags & RFBENCH_RESULT_GAP) != 0 ? ", samples lost" : "", shown);
     EXPECT_LT(seconds, 900.0) << "segments of half the usable band, so twice the retunes of a plain stitching";
   }
 }
@@ -632,9 +634,10 @@ TEST_F(SoapyHardware, TheSeamsOfAStitchedSpanAreSmall) {
     if(trace.levels().empty()) {
       continue;
     }
-    double const step_hz = (trace.stop_hz - trace.start_hz) / (points - 1);
-    std::vector<rfbench::Segment> const segments = rfbench::plan_segments(
-        trace.start_hz, trace.stop_hz, limits->usable_bandwidth_fraction * settings->sample_rate_hz, 0.0, limits->frequency_hz);
+    double const step_hz = (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) / (points - 1);
+    std::vector<rfbench::Segment> const segments =
+        rfbench::plan_segments(trace.spectrum()->start_hz, trace.spectrum()->stop_hz, limits->usable_bandwidth_fraction * settings->sample_rate_hz,
+                               0.0, limits->frequency_hz);
     auto const mean_db = [&](std::ptrdiff_t first) {
       double power = 0.0;
       for(std::ptrdiff_t index = first; index < first + 10; ++index) {
@@ -644,7 +647,7 @@ TEST_F(SoapyHardware, TheSeamsOfAStitchedSpanAreSmall) {
     };
     std::vector<double> seams;
     for(std::size_t index = 0; index + 1 < segments.size(); ++index) {
-      auto const seam = static_cast<std::ptrdiff_t>(std::lround((segments[index].high_hz - trace.start_hz) / step_hz));
+      auto const seam = static_cast<std::ptrdiff_t>(std::lround((segments[index].high_hz - trace.spectrum()->start_hz) / step_hz));
       seams.push_back(std::abs(mean_db(seam) - mean_db(seam - 10)));
     }
     std::ranges::sort(seams);

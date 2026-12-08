@@ -20,7 +20,8 @@
 namespace control_test {
 
 /**
- * Opens an instrument and starts its control thread.
+ * Opens an instrument and starts its control thread. The control is shared so a hung instrument can pin itself for its abandoned
+ * thread, exactly as the Engine's controls do.
  *
  * @param address the address
  * @param on_state the state listener
@@ -28,11 +29,11 @@ namespace control_test {
  *
  * @return the instrument
  */
-[[nodiscard]] inline std::unique_ptr<rfbench::InstrumentControl>
+[[nodiscard]] inline std::shared_ptr<rfbench::InstrumentControl>
 open(std::string_view address, std::move_only_function<void(rfbench::LifecycleState)> on_state = nullptr, std::size_t buffer_pool_bytes = 0) {
   auto instrument = rfbench::Instrument::open(address);
   EXPECT_TRUE(instrument.has_value());
-  return std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state), nullptr, nullptr, buffer_pool_bytes);
+  return std::make_shared<rfbench::InstrumentControl>(std::move(instrument).value(), std::move(on_state), nullptr, nullptr, buffer_pool_bytes);
 }
 
 /**
@@ -59,11 +60,12 @@ template <class T> [[nodiscard]] inline std::pair<rfbench::Done<T>, std::future<
  * Waits until a condition holds.
  *
  * @param condition the condition
+ * @param budget how long to wait, 5 s by default
  *
- * @return whether it held within 5 s
+ * @return whether it held within the budget
  */
-template <class Condition> [[nodiscard]] inline bool eventually(Condition condition) {
-  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+template <class Condition> [[nodiscard]] inline bool eventually(Condition condition, std::chrono::nanoseconds budget = std::chrono::seconds{5}) {
+  auto const deadline = std::chrono::steady_clock::now() + budget;
   while(!condition()) {
     if(std::chrono::steady_clock::now() > deadline) {
       return false;

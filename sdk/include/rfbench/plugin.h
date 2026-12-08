@@ -219,7 +219,10 @@ typedef struct RfbenchInstrumentOps {
    * is at or above capability_count. The instance's self is what the functions of that table take.
    */
   RfbenchCapability (*capability_ops)(void *self, uint32_t index);
-  /** Makes the running call return RFBENCH_ERROR_ABORTED as soon as possible; see Threads above. */
+  /**
+   * Makes the running call return RFBENCH_ERROR_ABORTED as soon as possible; see Threads above. It must not block: the engine calls it
+   * from its own thread while another waits on the driver, and a blocking abort would stall the engine behind it.
+   */
   void (*abort)(void *self);
   /** Switches outputs off, releases the device and self; nothing else is called afterwards. */
   void (*close)(void *self);
@@ -311,6 +314,73 @@ enum RfbenchFrequencyReference : uint32_t {
 };
 typedef enum RfbenchFrequencyReference RfbenchFrequencyReference;
 
+/* ---- Common trigger ---- */
+
+enum RfbenchTriggerSource : uint32_t {
+  RFBENCH_TRIGGER_SOURCE_CHANNEL = 0,  /* a channel of the instance: source_index numbers it */
+  RFBENCH_TRIGGER_SOURCE_EXTERNAL = 1, /* an external trigger input: source_index numbers the input */
+  RFBENCH_TRIGGER_SOURCE_IF_POWER = 2, /* the power of the signal at the IF or at the input, against level in dBm */
+  RFBENCH_TRIGGER_SOURCE_VIDEO = 3,    /* the detected video of a sweep, against level in the trace's unit */
+  RFBENCH_TRIGGER_SOURCE_LINE = 4,     /* the mains */
+  RFBENCH_TRIGGER_SOURCE_TIME = 5,     /* a schedule: the first trigger at time, repeating every period_s */
+  RFBENCH_TRIGGER_SOURCE_SOFTWARE = 6, /* an action forces it */
+  RFBENCH_TRIGGER_SOURCE_UNKNOWN = 7,  /* the driver returned a source it does not know */
+};
+typedef enum RfbenchTriggerSource RfbenchTriggerSource;
+
+enum RfbenchTriggerType : uint32_t {
+  RFBENCH_TRIGGER_TYPE_EDGE = 0,        /* the only type any device implements today */
+  RFBENCH_TRIGGER_TYPE_PULSE_WIDTH = 1, /* reserved: a device that does not have it refuses a request naming it with UNSUPPORTED */
+  RFBENCH_TRIGGER_TYPE_RUNT = 2,        /* reserved, same rule */
+  RFBENCH_TRIGGER_TYPE_WINDOW = 3,      /* reserved, same rule */
+  RFBENCH_TRIGGER_TYPE_TIMEOUT = 4,     /* reserved, same rule */
+  RFBENCH_TRIGGER_TYPE_PATTERN = 5,     /* reserved, same rule */
+  RFBENCH_TRIGGER_TYPE_UNKNOWN = 6,     /* the driver returned a type it does not know */
+};
+typedef enum RfbenchTriggerType RfbenchTriggerType;
+
+enum RfbenchWaveformSlope : uint32_t {
+  RFBENCH_SLOPE_RISING = 0,
+  RFBENCH_SLOPE_FALLING = 1,
+  RFBENCH_SLOPE_EITHER = 2,
+  RFBENCH_SLOPE_UNKNOWN = 3, /* the driver returned a slope it does not know */
+};
+typedef enum RfbenchWaveformSlope RfbenchWaveformSlope;
+
+enum RfbenchTriggerMode : uint32_t {
+  RFBENCH_TRIGGER_MODE_AUTO = 0,    /* take the record at holdoff also when the trigger never comes; a sweep's free run */
+  RFBENCH_TRIGGER_MODE_NORMAL = 1,  /* acquire waits for the trigger */
+  RFBENCH_TRIGGER_MODE_SINGLE = 2,  /* like normal, and one acquire disarms until arm again */
+  RFBENCH_TRIGGER_MODE_UNKNOWN = 3, /* the driver returned a mode it does not know */
+};
+typedef enum RfbenchTriggerMode RfbenchTriggerMode;
+
+/*
+ * One trigger: the common request of spectrum.v1, waveform.v1 and the block mode of iq.v1. level is in the source's unit: the
+ * source channel's for CHANNEL, dBm for IF_POWER, the trace's unit for VIDEO, V for EXTERNAL; NaN when the trigger is armed by an
+ * action alone. position is the part of the record before the trigger point; a value below 0 or above 1, within the limits, asks
+ * for a delay past the trigger. holdoff_s is the shortest time between two triggers, NaN for none. time and period_s serve
+ * SOURCE_TIME only: the first trigger and its repeat, period_s NaN for one. type and slope name what does not exist yet: keep
+ * them at their first member. A source or type the device does not have makes a request that changes it fail UNSUPPORTED naming
+ * the field; the capability's limits say which sources it has as a mask of 1 << RfbenchTriggerSource.
+ */
+typedef struct RfbenchTrigger {
+  uint32_t struct_size;
+  RfbenchTriggerSource source;
+  RfbenchTriggerType type;
+  uint32_t source_index; /* the channel or external input the source names */
+  RfbenchWaveformSlope slope;
+  RfbenchTriggerMode mode;
+  RfbenchTimestamp time; /* SOURCE_TIME: the first trigger */
+  double level;
+  double position;
+  double holdoff_s;
+  double period_s; /* SOURCE_TIME: the repeat, NaN for one */
+} RfbenchTrigger;
+
+/* The most trigger positions one iq.v1 block can report; the engine copies at most this many of a driver's list. */
+#define RFBENCH_MAX_IQ_TRIGGERS 100
+
 /* The sample formats of an RfbenchBuffer: complex and real, floating and integer. */
 enum RfbenchSampleFormat : uint32_t {
   RFBENCH_SAMPLES_CF32 = 0,    /* interleaved float I, Q; 8 bytes per sample */
@@ -369,15 +439,6 @@ enum RfbenchTraceMode : uint32_t {
 };
 typedef enum RfbenchTraceMode RfbenchTraceMode;
 
-enum RfbenchTrigger : uint32_t {
-  RFBENCH_TRIGGER_FREE_RUN = 0,
-  RFBENCH_TRIGGER_VIDEO = 1,
-  RFBENCH_TRIGGER_EXTERNAL = 2,
-  RFBENCH_TRIGGER_IF_POWER = 3,
-  RFBENCH_TRIGGER_UNKNOWN = 4, /* the driver returned a trigger it does not know */
-};
-typedef enum RfbenchTrigger RfbenchTrigger;
-
 /* One bit per group of RfbenchSpectrumSettings: in a request the groups to change, in applied settings the groups the device has. */
 enum RfbenchSpectrumField : uint64_t {
   RFBENCH_SPECTRUM_FREQUENCY = 1ULL << 0U, /* center_hz and span_hz */
@@ -391,7 +452,7 @@ enum RfbenchSpectrumField : uint64_t {
   RFBENCH_SPECTRUM_ATTENUATION = 1ULL << 8U, /* attenuation_db and attenuation_auto */
   RFBENCH_SPECTRUM_PREAMP = 1ULL << 9U,
   RFBENCH_SPECTRUM_SWEEP_TIME = 1ULL << 10U, /* sweep_time_s and sweep_time_auto */
-  RFBENCH_SPECTRUM_TRIGGER = 1ULL << 11U,    /* trigger and trigger_level_dbm */
+  RFBENCH_SPECTRUM_TRIGGER = 1ULL << 11U,    /* trigger, the common RfbenchTrigger */
   RFBENCH_SPECTRUM_INPUT_IMPEDANCE = 1ULL << 12U,
   RFBENCH_SPECTRUM_FREQUENCY_REFERENCE = 1ULL << 13U, /* frequency_reference and external_reference_hz */
 };
@@ -409,20 +470,19 @@ typedef struct RfbenchSpectrumSettings {
   double reference_level_offset_db; /* external gain or loss added to every level */
   double attenuation_db;
   double sweep_time_s;
-  double trigger_level_dbm; /* for video and IF power triggers */
   double input_impedance_ohm;
   double external_reference_hz;
   RfbenchDetector detector;
   RfbenchTraceMode trace_mode;
   uint32_t average_count;
-  RfbenchTrigger trigger;
   RfbenchFrequencyReference frequency_reference;
   bool rbw_auto;
   bool vbw_auto;
   bool attenuation_auto;
   bool sweep_time_auto;
   bool preamp;
-  uint8_t reserved0[7];
+  uint8_t reserved0[3];
+  RfbenchTrigger trigger;       /* the sweep's trigger; a free-running sweep keeps mode AUTO and no other field */
   uint64_t settings_generation; /* in applied settings only: the current settings generation */
 } RfbenchSpectrumSettings;
 
@@ -442,7 +502,7 @@ typedef struct RfbenchSpectrumLimits {
   double const *rbw_values;      /* the RBWs it has when they are discrete, ascending, valid until the next limits call; else nullptr */
   uint32_t detectors;            /* bit 1 << RfbenchDetector for each detector it has */
   uint32_t trace_modes;          /* bit 1 << RfbenchTraceMode for each mode it has */
-  uint32_t triggers;             /* bit 1 << RfbenchTrigger for each trigger it has */
+  uint32_t triggers;             /* bit 1 << RfbenchTriggerSource for each source it has */
   uint32_t frequency_references; /* bit 1 << RfbenchFrequencyReference for each reference it has */
   RfbenchRange sweep_time_s;
   RfbenchRange average_count;
@@ -559,6 +619,11 @@ typedef struct RfbenchIqBlock {
   uint32_t reserved1;
   /* exactly samples.channels entries, the number the host reads, valid until the driver's next call; nullptr when every channel shares full_scale. */
   RfbenchIqChannel const *const *channels_info;
+  /* trigger_count entries, the index within this block of the sample each trigger fired on, ascending, valid until the driver's
+   * next call; the engine copies at most RFBENCH_MAX_IQ_TRIGGERS of them into the result. nullptr and 0 when the block carries none. */
+  uint64_t const *trigger_samples;
+  uint32_t trigger_count;
+  uint32_t reserved2;
 } RfbenchIqBlock;
 
 typedef struct RfbenchIqV1 {
@@ -624,21 +689,8 @@ typedef struct RfbenchSignalSourceV1 {
 
 #define RFBENCH_WAVEFORM_V1 "waveform.v1"
 
-enum RfbenchWaveformSlope : uint32_t {
-  RFBENCH_SLOPE_RISING = 0,
-  RFBENCH_SLOPE_FALLING = 1,
-  RFBENCH_SLOPE_EITHER = 2,
-  RFBENCH_SLOPE_UNKNOWN = 3, /* the driver returned a slope it does not know */
-};
-typedef enum RfbenchWaveformSlope RfbenchWaveformSlope;
-
-enum RfbenchTriggerMode : uint32_t {
-  RFBENCH_TRIGGER_MODE_AUTO = 0,    /* take the record at holdoff also when the trigger never comes */
-  RFBENCH_TRIGGER_MODE_NORMAL = 1,  /* acquire waits for the trigger */
-  RFBENCH_TRIGGER_MODE_SINGLE = 2,  /* like normal, and one acquire disarms until arm again */
-  RFBENCH_TRIGGER_MODE_UNKNOWN = 3, /* the driver returned a mode it does not know */
-};
-typedef enum RfbenchTriggerMode RfbenchTriggerMode;
+/* The waveform trigger is the common RfbenchTrigger (see Common trigger above): its source is normally a channel, with
+ * source_index the channel's number below channel_count. */
 
 /* One input channel of a waveform instance and how its samples become values: value = raw * scale + offset, in unit.
  * scale and offset are 1 and 0 for a float format that already carries the unit; they are the probe attenuation and the
@@ -651,18 +703,6 @@ typedef struct RfbenchWaveformChannel {
   double scale;
   double offset;
 } RfbenchWaveformChannel;
-
-/* The trigger of a waveform instance: the record is taken around the moment the source channel crosses level with the
- * slope; position is the part of the record before that moment. */
-typedef struct RfbenchWaveformTrigger {
-  uint32_t struct_size;
-  uint32_t source; /* the channel that triggers, below channel_count */
-  RfbenchWaveformSlope slope;
-  RfbenchTriggerMode mode;
-  double level;     /* in the unit of the source channel; NaN when the trigger is only armed by an action */
-  double holdoff_s; /* the shortest time between two triggers; NaN when none */
-  double position;  /* 0 to 1: the part of the record before the trigger point */
-} RfbenchWaveformTrigger;
 
 enum RfbenchWaveformField : uint64_t {
   RFBENCH_WAVEFORM_CHANNELS = 1ULL << 0U,    /* channel_count and channels */
@@ -688,18 +728,18 @@ typedef struct RfbenchWaveformSettings {
   /* With CHANNELS in a request: channel_count entries, the ones to change; an entry left nullptr stays as it is.
    * In applied: the driver's array of channel_count entries, valid until the next call on this instrument. */
   RfbenchWaveformChannel const *const *channels;
-  RfbenchWaveformTrigger trigger;
+  RfbenchTrigger trigger;       /* the record's trigger, the common structure; the source is usually a channel */
   uint64_t settings_generation; /* in applied settings only: the current settings generation */
 } RfbenchWaveformSettings;
 
 typedef struct RfbenchWaveformLimits {
   uint32_t struct_size;
-  uint32_t channels;      /* the input channels the instance has, at least 1 */
-  uint64_t fields;        /* the RfbenchWaveformField bits the device can set */
-  uint32_t formats;       /* bit 1 << RfbenchSampleFormat for each format it delivers */
-  uint32_t slopes;        /* bit 1 << RfbenchWaveformSlope for each slope it has */
-  uint32_t trigger_modes; /* bit 1 << RfbenchTriggerMode for each mode it has */
-  uint32_t reserved0;
+  uint32_t channels;        /* the input channels the instance has, at least 1 */
+  uint64_t fields;          /* the RfbenchWaveformField bits the device can set */
+  uint32_t formats;         /* bit 1 << RfbenchSampleFormat for each format it delivers */
+  uint32_t slopes;          /* bit 1 << RfbenchWaveformSlope for each slope it has */
+  uint32_t trigger_modes;   /* bit 1 << RfbenchTriggerMode for each mode it has */
+  uint32_t trigger_sources; /* bit 1 << RfbenchTriggerSource for each source it has */
   RfbenchRange sample_rate_hz;
   RfbenchRange record_samples;
   RfbenchRange segments;

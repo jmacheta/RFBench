@@ -42,7 +42,7 @@ TEST(ChannelPower, AFlatNoiseFloorIntegratesToItsDensityTimesTheBandwidth) {
 
 TEST(ChannelPower, IsTheSameWithAnotherPointSpacing) {
   Result coarse = flat(101, -100);
-  coarse.stop_hz = 1000; // 10 Hz between points
+  coarse.spectrum()->stop_hz = 1000; // 10 Hz between points
   EXPECT_NEAR(*rfbench::band_power(coarse, 500, 200, enbw_hz), -110 + 10 * std::log10(200.0), 1e-6);
 }
 
@@ -198,8 +198,8 @@ TEST(TraceMath, SubtractsAReferenceInDbAndAddsAnOffset) {
   EXPECT_EQ(rfbench::apply_math(trace, nullptr, -10)->levels()[2], -30);
   EXPECT_FALSE(rfbench::apply_math(flat(6, -40), &reference, 0).has_value()); // other points
   Result shifted = flat(5, -40);
-  shifted.start_hz = 1;
-  shifted.stop_hz = 5;
+  shifted.spectrum()->start_hz = 1;
+  shifted.spectrum()->stop_hz = 5;
   EXPECT_FALSE(rfbench::apply_math(shifted, &reference, 0).has_value()); // other frequencies
 }
 

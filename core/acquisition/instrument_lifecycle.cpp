@@ -8,13 +8,13 @@ namespace rfbench {
 namespace {
 
 // The number of lifecycle states and of call kinds, the width and height of the table.
-constexpr std::size_t state_count = 7;
+constexpr std::size_t state_count = 8;
 constexpr std::size_t call_count = 12;
 
 // The lifecycle states, in the order the table lists them.
 constexpr std::array<LifecycleState, state_count> states{LifecycleState::closed, LifecycleState::opening,   LifecycleState::open,
                                                          LifecycleState::busy,   LifecycleState::streaming, LifecycleState::disconnected,
-                                                         LifecycleState::closing};
+                                                         LifecycleState::hung,   LifecycleState::closing};
 
 // The table as data: the outcome of every call kind in every state (the arrays are indexed by the order of states above),
 // and the state a permitted call enters. RFBENCH_ERROR_IN_USE is opening an address another opener holds, also one whose own open is
@@ -28,37 +28,48 @@ struct CallRow {
 };
 
 // NOLINTBEGIN(modernize-use-designated-initializers): the rows are the transition table as a grid; writing them positionally keeps each
-// call's seven outcomes in one aligned row, which is the point of the table.
+// call's per-state outcomes in one aligned row, which is the point of the table. The columns are the order of `states` above:
+// closed, opening, open, busy, streaming, disconnected, hung, closing. Hung behaves like Disconnected for every call but one (§3.6 pt 3):
+// the device is unreachable, the engine only refuses calls and lets close through without waiting for the abandoned control thread.
+// Reopen is refused on Hung: its open would reach the library that is stuck in the leaked call, and a stuck open would hang the engine;
+// Hung is final for the instrument object and clearing it takes a process restart, or the driver isolation of the plan's later step.
 constexpr std::array<CallRow, call_count> rows{{
     {LifecycleCall::open,
-     {RFBENCH_OK, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_BUSY},
+     {RFBENCH_OK, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE, RFBENCH_ERROR_IN_USE,
+      RFBENCH_ERROR_BUSY},
      LifecycleState::opening},
     {LifecycleCall::reopen,
      {RFBENCH_ERROR_WRONG_STATE, RFBENCH_ERROR_WRONG_STATE, RFBENCH_ERROR_WRONG_STATE, RFBENCH_ERROR_WRONG_STATE, RFBENCH_ERROR_WRONG_STATE,
-      RFBENCH_OK, RFBENCH_ERROR_BUSY},
+      RFBENCH_OK, RFBENCH_ERROR_WRONG_STATE, RFBENCH_ERROR_BUSY},
      LifecycleState::opening},
     {LifecycleCall::read,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
     {LifecycleCall::configure,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
     {LifecycleCall::acquire,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
     {LifecycleCall::subscribe,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
-    {LifecycleCall::unsubscribe, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
+    {LifecycleCall::unsubscribe, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
     {LifecycleCall::outputs_off,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
     {LifecycleCall::take,
-     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_WRONG_STATE},
+     {RFBENCH_ERROR_WRONG_STATE, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_ERROR_DISCONNECTED, RFBENCH_ERROR_DISCONNECTED,
+      RFBENCH_ERROR_WRONG_STATE},
      std::nullopt},
-    {LifecycleCall::release, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
-    {LifecycleCall::abort, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
-    {LifecycleCall::close, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, LifecycleState::closing},
+    {LifecycleCall::release, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
+    {LifecycleCall::abort, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, std::nullopt},
+    {LifecycleCall::close, {RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK, RFBENCH_OK}, LifecycleState::closing},
 }};
 // NOLINTEND(modernize-use-designated-initializers)
 
@@ -124,6 +135,8 @@ std::string_view to_string(LifecycleState state) noexcept {
     return "streaming";
   case LifecycleState::disconnected:
     return "disconnected";
+  case LifecycleState::hung:
+    return "hung";
   case LifecycleState::closing:
     return "closing";
   }

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -110,7 +111,7 @@ public:
   static Result configure(RfbenchSpectrumSettings const &, RfbenchSpectrumSettings &applied) {
     applied.detector = static_cast<RfbenchDetector>(77);
     applied.trace_mode = static_cast<RfbenchTraceMode>(77);
-    applied.trigger = static_cast<RfbenchTrigger>(77);
+    applied.trigger.source = static_cast<RfbenchTriggerSource>(77); // an unknown source, mapped to SOURCE_UNKNOWN by the host
     applied.frequency_reference = static_cast<RfbenchFrequencyReference>(77);
     return {};
   }
@@ -497,14 +498,15 @@ TEST(Spectrum, AcquiresTheToneAtOneGigahertz) {
   ASSERT_EQ(first->levels().size(), 101U);
   auto const peak = std::ranges::max_element(first->levels());
   auto const index = static_cast<double>(peak - first->levels().begin());
-  EXPECT_NEAR(first->start_hz + index * (first->stop_hz - first->start_hz) / 100, 1e9, first->applied.rbw_hz);
+  EXPECT_NEAR(first->spectrum()->start_hz + index * (first->spectrum()->stop_hz - first->spectrum()->start_hz) / 100, 1e9,
+              first->spectrum()->applied.rbw_hz);
   EXPECT_NEAR(*peak, -30.0F, 1.0F);
   EXPECT_EQ(first->header.unit, RFBENCH_UNIT_DBM);
-  EXPECT_EQ(first->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
+  EXPECT_EQ(first->header.calibration, RFBENCH_CALIBRATION_INSTRUMENT);
   EXPECT_EQ(first->header.time.source, RFBENCH_TIME_HOST);
-  EXPECT_EQ(first->level_accuracy_db, 1.0);
-  EXPECT_LE(first->header.time.ns, first->end.ns);
-  EXPECT_EQ(first->applied.points, 101U);
+  EXPECT_EQ(first->spectrum()->level_accuracy_db, 1.0);
+  EXPECT_LE(first->header.time.ns, first->spectrum()->end.ns);
+  EXPECT_EQ(first->spectrum()->applied.points, 101U);
   EXPECT_EQ(first->header.capability_id, RFBENCH_SPECTRUM_V1);
   EXPECT_EQ(first->header.capability_index, 0U);
   auto const second = spectrum.acquire(std::chrono::seconds{1});
@@ -532,7 +534,7 @@ TEST(Spectrum, CountsTheGenerationsOfItsSettings) {
   EXPECT_EQ(spectrum.settings()->settings_generation, 2U) << "a refused request changes nothing";
   auto const first = spectrum.acquire(std::chrono::seconds{1});
   EXPECT_EQ(first->header.settings_generation, 2U);
-  EXPECT_EQ(first->applied.settings_generation, 2U);
+  EXPECT_EQ(first->spectrum()->applied.settings_generation, 2U);
   RfbenchSpectrumSettings request = rfbench::make_spectrum_settings();
   request.rbw_hz = 1e6;
   request.rbw_auto = false;
@@ -564,7 +566,7 @@ TEST(Spectrum, AcquireRetriesOnceWithALargerBuffer) {
   ASSERT_TRUE(trace.has_value());
   ASSERT_EQ(trace->levels().size(), tiny_points);
   EXPECT_EQ(trace->levels().back(), static_cast<float>(tiny_points - 1));
-  EXPECT_TRUE(std::isnan(trace->level_accuracy_db));
+  EXPECT_TRUE(std::isnan(trace->spectrum()->level_accuracy_db));
 }
 
 TEST(Driver, DiscoverFailureIsLogged) { EXPECT_EQ(rfbench::discover().size(), 3U) << "the sim's and the old driver's, not the failing one's"; }
@@ -690,14 +692,14 @@ TEST(Enums, UnknownValuesOfResultsBecomeUnknown) {
   ASSERT_TRUE(applied.has_value());
   EXPECT_EQ(applied->detector, RFBENCH_DETECTOR_UNKNOWN);
   EXPECT_EQ(applied->trace_mode, RFBENCH_TRACE_UNKNOWN);
-  EXPECT_EQ(applied->trigger, RFBENCH_TRIGGER_UNKNOWN);
+  EXPECT_EQ(applied->trigger.source, RFBENCH_TRIGGER_SOURCE_UNKNOWN);
   EXPECT_EQ(applied->frequency_reference, RFBENCH_REFERENCE_UNKNOWN);
   auto const trace = spectrum.acquire(std::chrono::seconds{1});
   ASSERT_TRUE(trace.has_value());
   EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_UNKNOWN);
-  EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_UNKNOWN);
+  EXPECT_EQ(trace->header.calibration, RFBENCH_CALIBRATION_UNKNOWN);
   EXPECT_EQ(trace->header.time.source, RFBENCH_TIME_UNKNOWN);
-  EXPECT_EQ(trace->end.source, RFBENCH_TIME_UNKNOWN);
+  EXPECT_EQ(trace->spectrum()->end.source, RFBENCH_TIME_UNKNOWN);
   auto const settings = *instrument->device_settings();
   auto const descriptors = settings.describe();
   ASSERT_TRUE(descriptors.has_value());
@@ -724,4 +726,35 @@ TEST(Driver, StructuresAreCopiedWithinBothSizes) {
   EXPECT_EQ(caller.points, 8U);
   EXPECT_TRUE(std::isnan(caller.rbw_hz));
   EXPECT_EQ(caller.struct_size, offsetof(RfbenchSpectrumSettings, rbw_hz));
+}
+
+// A driver's trigger list is untrusted input: the import keeps the longest head that holds the ABI's promise — at most
+// RFBENCH_MAX_IQ_TRIGGERS entries, each below the block's count and above the one before it (review of S5c, finding 11).
+TEST(IqTriggers, TheImportKeepsOnlyTheHeadOfTheListThatHoldsItsPromise) {
+  std::vector<std::uint64_t> const long_ascending = [] {
+    std::vector<std::uint64_t> positions(150);
+    std::iota(positions.begin(), positions.end(), 0U);
+    return positions;
+  }();
+  std::vector<std::uint64_t> const first_hundred = [] {
+    std::vector<std::uint64_t> positions(100);
+    std::iota(positions.begin(), positions.end(), 0U);
+    return positions;
+  }();
+  std::array<std::pair<std::vector<std::uint64_t>, std::vector<std::uint64_t>>, 6> const rows{{
+      {{}, {}},                        // the block carries none
+      {{5}, {5}},                      // one honest entry
+      {{5, 3}, {5}},                   // the copy stops at the first entry that is not above its predecessor
+      {{2, 1000}, {2}},                // ... or names no sample of a 1000-sample block (indices go to 999)
+      {{7, 7, 9}, {7}},                // a repeat is not ascending either
+      {long_ascending, first_hundred}, // the ABI ceiling: the first RFBENCH_MAX_IQ_TRIGGERS of them
+  }};
+  for(auto const &[given, kept] : rows) {
+    RfbenchIqBlock raw{};
+    raw.struct_size = sizeof(raw);
+    raw.count = 1000;
+    raw.trigger_samples = given.empty() ? nullptr : given.data();
+    raw.trigger_count = static_cast<std::uint32_t>(given.size());
+    EXPECT_EQ(rfbench::import_trigger_samples(raw), kept) << "given " << given.size() << " positions";
+  }
 }

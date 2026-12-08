@@ -184,7 +184,8 @@ TEST_F(RsaHardware, TheFmBandShowsStationsOnTheRaster) {
   std::string shown;
   int stations = 0;
   auto const excess_at = [&](double frequency_hz) {
-    return static_cast<double>(rfbench::hardware::station_excess_db(averaged, first.start_hz, first.stop_hz, frequency_hz, raster_hz));
+    return static_cast<double>(
+        rfbench::hardware::station_excess_db(averaged, first.spectrum()->start_hz, first.spectrum()->stop_hz, frequency_hz, raster_hz));
   };
   for(double frequency_hz = 82e6; frequency_hz <= 108e6 + 1; frequency_hz += raster_hz) {
     double const excess_db = excess_at(frequency_hz);
@@ -205,11 +206,11 @@ TEST_F(RsaHardware, ASpanOf40MHzIsOneAcquisitionAndAWiderOneTakesTheLibrarySecon
   auto const [narrow, narrow_seconds] = sweep(*instrument->spectrum(), 78e6, 118e6, 801, 300e3, RFBENCH_DETECTOR_PEAK);
   auto const [wide, wide_seconds] = sweep(*instrument->spectrum(), 48e6, 148e6, 801, 300e3, RFBENCH_DETECTOR_PEAK);
   ASSERT_FALSE(narrow.levels().empty() || wide.levels().empty());
-  fmt::println("40 MHz: {:.3f} s, 100 MHz: {:.3f} s, the second one from {:.1f} to {:.1f} MHz", narrow_seconds, wide_seconds, wide.start_hz / 1e6,
-               wide.stop_hz / 1e6);
+  fmt::println("40 MHz: {:.3f} s, 100 MHz: {:.3f} s, the second one from {:.1f} to {:.1f} MHz", narrow_seconds, wide_seconds,
+               wide.spectrum()->start_hz / 1e6, wide.spectrum()->stop_hz / 1e6);
   EXPECT_LT(narrow_seconds, 1.0);
-  EXPECT_EQ(wide.start_hz, 48e6);
-  EXPECT_EQ(wide.stop_hz, 148e6);
+  EXPECT_EQ(wide.spectrum()->start_hz, 48e6);
+  EXPECT_EQ(wide.spectrum()->stop_hz, 148e6);
 }
 
 TEST_F(RsaHardware, StreamsIqAtSeveralRatesWithoutGaps) {
@@ -273,7 +274,7 @@ TEST_F(RsaHardware, TheIqPowerAgreesWithTheNativeSpectrum) {
     ASSERT_TRUE(static_cast<bool>(memory));
     auto const result = iq.read(1s, std::move(memory));
     ASSERT_TRUE(result.has_value()) << result.error().message;
-    full_scale = result->full_scale;
+    full_scale = result->iq()->full_scale;
     for(std::complex<float> const sample : result->channel<std::complex<float>>(0)) {
       power += std::norm(sample);
     }
@@ -343,7 +344,7 @@ TEST_F(RsaHardware, ReadsTheStateOfTheAnalyzer) {
   auto const trace = instrument->spectrum()->acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   fmt::println("{};{} frequency_reference={}; the trace is calibration {} (0 instrument, 2 relative)", address, shown, reference->text,
-               static_cast<int>(trace->calibration));
+               static_cast<int>(trace->header.calibration));
   EXPECT_EQ(settings.get("rsa.over_temperature")->boolean, false);
 }
 
@@ -356,6 +357,7 @@ TEST_F(RsaHardware, ClosesAndReopens) {
     EXPECT_FALSE(trace->levels().empty());
     auto const devices = rfbench::discover();
     EXPECT_TRUE(std::ranges::contains(devices, address, &rfbench::DeviceInfo::address)) << "an open analyzer is still listed";
-    fmt::println("round {}: {} points, {:.1f} MHz to {:.1f} MHz", round, trace->levels().size(), trace->start_hz / 1e6, trace->stop_hz / 1e6);
+    fmt::println("round {}: {} points, {:.1f} MHz to {:.1f} MHz", round, trace->levels().size(), trace->spectrum()->start_hz / 1e6,
+                 trace->spectrum()->stop_hz / 1e6);
   }
 }

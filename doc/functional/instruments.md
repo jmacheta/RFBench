@@ -58,14 +58,15 @@ Settings of the `spectrum` capability:
 | `reference_level_dbm` | top of the display and the level the input range is set for |
 | `attenuation_db`, `preamp` | RF attenuator (with `auto`) and preamplifier |
 | `sweep_time_s` | with `auto` |
-| `trigger` | `free_run`, `video` (level), `external`, `if_power` (level); `frequency_mask` where the device offers it (not in `spectrum.v1`) |
+| `trigger` | the common trigger, its source one of `channel`, `external`, `if_power` (level), `video` (level), `line`, `time`, `software` (`frequency_mask` where a device offers it is not in `spectrum.v1`) |
 | `sweep` | `continuous` (a subscription in the API) or `single` (an acquisition), which returns its trace when it is complete |
 | `reference_level_offset_db` | external gain or loss (a preamplifier, an attenuator, a cable) added to every level |
 | `input_impedance_ohm` | 50 or 75, where the instrument has both; the dBµV conversion uses it |
 | `frequency_reference` | `internal`, `external` (with its frequency) or `gnss`, where the instrument offers them |
 
 Settings of the `iq` capability: `center_hz`, `sample_rate_hz`, `bandwidth_hz`, `reference_level_dbm` or `gain_db`,
-`trigger` and a block length (both not in `iq.v1`, which streams continuously), `frequency_reference`. On an SDR, `reference_level_dbm` is the
+`trigger` and a block length (the block mode asking both is not built yet — `iq.v1` streams continuously today),
+`frequency_reference`. On an SDR, `reference_level_dbm` is the
 input level that reaches full scale: the driver chooses the gain stages for it and reports the total `gain_db` it set,
 which is the key of the device's calibration table; setting `gain_db` instead sets the total gain, and the reference
 level follows from it. The individual gain stages are device settings. One instrument is one receive channel, named in
@@ -91,8 +92,14 @@ capability instances with their limits and signals — spectrum tones and noise,
 their sines, a sensor's reading and cal factor, a source's ranges, device settings and actions — and its faults:
 `timeout_calls` answers TIMEOUT for the first N capability calls, `disconnect_calls` unplugs the device after N calls,
 `disconnect_blocks` does it after N delivered data blocks, `bad_reply_call` answers one call with a corrupt reply,
-`event_call` reports a settings change of a capability instance through the host, `delay_ns` makes a capability slow and
-`gap_every` flags every Nth block, and a source with `applied_level_offset_db` applies a level above what it was asked
+`event_call` reports a settings change of a capability instance through the host, `hang_calls` parks the first N data
+calls in the driver ignoring abort until the test releases them (the watchdog's Hung), `hang_control_calls` parks the
+first N settings or configure calls the same way, `mode_switch_call` raises
+MODE_CHANGED and swaps the capability's ACTIVE flags to their other mode (`mode_switch_back_call` swaps them back),
+`until_reopen` strikes only the first instrument opened at the address, a capability's `active` says whether the mode
+starts it active, `delay_ns` makes a capability slow and
+`gap_every` flags every Nth block, an IQ capability with `trigger_every` marks every Nth sample of its blocks with a
+trigger, and a source with `applied_level_offset_db` applies a level above what it was asked
 for. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
 key. The built-in `sim:scenario` carries one instance of every class: a spectrum analyzer with a tone at 1 GHz, a
 two-channel scope, a power sensor, a signal source and device settings with the actions `zero`, `autoset` and
@@ -107,9 +114,13 @@ Settings of the `waveform` capability (in `waveform.v1`, implemented in the simu
 the sample rate of all channels at once, the record length in samples per channel and segment, the segment count
 (FastFrame), the sample format, and the per-channel state — name, unit, `scale` and `offset`, the value of a raw sample
 being `raw * scale + offset` — with its own entry per channel; one array of channel descriptions travels with the settings
-and with every record. The trigger names its source channel, slope (`rising`, `falling`, `either`), level in the source
-channel's unit, holdoff, position (the part of the record before the trigger point, 0 to 1) and mode: `auto` takes a
-forced record when the trigger does not come, `normal` waits, `single` waits and disarms until armed again. `arm` arms,
+and with every record. The trigger is the common `RfbenchTrigger` of the instrument model — shared by `spectrum.v1`,
+`waveform.v1` and the block mode of `iq.v1` — naming its source (with the source's index: a channel's number), slope
+(`rising`, `falling`, `either`), level in the source's unit, holdoff, position (the part of the record before the trigger
+point: inside 0 to 1 it is that part, outside it — and within the limits — it is the delay after the trigger) and mode:
+`auto` takes a forced record when the trigger does not come, `normal` waits, `single` waits and disarms until armed
+again; a `time` trigger carries its time and period. In the block mode of `iq.v1` (not built yet) the same trigger arms
+blocks and the result carries a bounded list of the samples it fired on. `arm` arms,
 and `acquire` waits for the trigger and delivers the record with its time axis (`x_origin_s`, `x_increment_s`) and one
 timestamp per segment. Settings of `power_sensor.v1`: the frequency (for which the sensor applies its cal factor), the
 averaging count and the unit (`dBm` or `W`). A reading is one value with a timestamp, flags, unit and calibration state;

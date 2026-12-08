@@ -65,8 +65,9 @@ struct Reading {
     auto const samples = block->channel<std::complex<float>>(0);
     EXPECT_EQ(block->header.settings_generation, generation);
     reading.gaps += (block->header.flags & RFBENCH_RESULT_GAP) != 0 ? 1U : 0U;
-    reading.contiguous = reading.contiguous && (!first.has_value() || block->first_sample == next || (block->header.flags & RFBENCH_RESULT_GAP) != 0);
-    next = block->first_sample + block->data.count;
+    reading.contiguous =
+        reading.contiguous && (!first.has_value() || block->iq()->first_sample == next || (block->header.flags & RFBENCH_RESULT_GAP) != 0);
+    next = block->iq()->first_sample + block->data.count;
     for(std::size_t index = 0; index < samples.size(); ++index) {
       power += std::norm(samples[index]);
     }

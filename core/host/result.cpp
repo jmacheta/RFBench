@@ -17,13 +17,10 @@ Result make_spectrum_result(std::string capability_id, std::uint32_t capability_
                    .settings_generation = trace.settings_generation,
                    .time = trace.start,
                    .flags = trace.flags,
-                   .unit = trace.unit};
-  result.start_hz = trace.start_hz;
-  result.stop_hz = trace.stop_hz;
-  result.level_accuracy_db = trace.level_accuracy_db;
-  result.end = trace.end;
-  result.calibration = trace.calibration;
-  result.applied = applied;
+                   .unit = trace.unit,
+                   .calibration = trace.calibration};
+  result.meta = SpectrumMeta{
+      .start_hz = trace.start_hz, .stop_hz = trace.stop_hz, .level_accuracy_db = trace.level_accuracy_db, .end = trace.end, .applied = applied};
   result.data = {.block = std::move(block),
                  .count = trace.points,
                  .channels = trace.levels.channels,
@@ -41,18 +38,21 @@ Result make_iq_result(std::string capability_id, std::uint32_t capability_index,
                    .settings_generation = filled.settings_generation,
                    .time = filled.time,
                    .flags = filled.flags,
-                   .unit = RFBENCH_UNIT_UNKNOWN};
-  result.calibration = filled.calibration;
-  result.level_accuracy_db = filled.level_accuracy_db;
-  result.first_sample = filled.first_sample;
+                   .unit = RFBENCH_UNIT_UNKNOWN,
+                   .calibration = filled.calibration};
+  IqMeta iq;
+  iq.first_sample = filled.first_sample;
+  iq.level_accuracy_db = filled.level_accuracy_db;
   for(std::uint32_t channel = 0; channel < filled.samples.channels; ++channel) { // the driver's per-channel scales, copied while they stay valid
     if(filled.channels_info != nullptr && filled.channels_info[channel] != nullptr) {
-      result.full_scales.push_back(rfbench::driver::import_struct(*filled.channels_info[channel]).full_scale);
+      iq.full_scales.push_back(rfbench::driver::import_struct(*filled.channels_info[channel]).full_scale);
     } else {
-      result.full_scales.push_back(filled.full_scale);
+      iq.full_scales.push_back(filled.full_scale);
     }
   }
-  result.full_scale = result.full_scales.empty() ? filled.full_scale : result.full_scales.front(); // the block scalar is channel 0's scale
+  iq.full_scale = iq.full_scales.empty() ? filled.full_scale : iq.full_scales.front(); // the block scalar is channel 0's
+  iq.trigger_samples = import_trigger_samples(filled);                                 // the driver's list, checked as untrusted input
+  result.meta = std::move(iq);
   result.data = {.block = std::move(block),
                  .count = filled.count,
                  .channels = filled.samples.channels,
@@ -73,14 +73,14 @@ Result make_waveform_result(std::string capability_id, std::uint32_t capability_
                    .time = segment_times.empty() ? RfbenchTimestamp{} : segment_times.front(),
                    .flags = filled.flags,
                    .unit = RFBENCH_UNIT_UNKNOWN};
-  result.x_origin_s = filled.x_origin_s;
-  result.x_increment_s = filled.x_increment_s;
-  result.segments = filled.segments;
-  result.segment_stride_bytes = filled.segment_stride_bytes;
-  result.waveform_channels = std::move(channels);
-  result.waveform_channel_of_position = std::move(channel_of_position);
-  result.segment_flags = std::move(segment_flags);
-  result.segment_times = std::move(segment_times);
+  result.meta = WaveformMeta{.x_origin_s = filled.x_origin_s,
+                             .x_increment_s = filled.x_increment_s,
+                             .segments = filled.segments,
+                             .segment_stride_bytes = filled.segment_stride_bytes,
+                             .waveform_channels = std::move(channels),
+                             .waveform_channel_of_position = std::move(channel_of_position),
+                             .segment_flags = std::move(segment_flags),
+                             .segment_times = std::move(segment_times)};
   result.data = {.block = std::move(block),
                  .count = filled.samples,
                  .channels = filled.channels,
@@ -98,10 +98,9 @@ Result make_power_result(std::string capability_id, std::uint32_t capability_ind
                    .settings_generation = reading.settings_generation,
                    .time = reading.time,
                    .flags = reading.flags,
-                   .unit = reading.unit};
-  result.calibration = reading.calibration;
-  result.level_accuracy_db = reading.accuracy_db;
-  result.power_value = reading.value;
+                   .unit = reading.unit,
+                   .calibration = reading.calibration};
+  result.meta = PowerMeta{.value = reading.value, .accuracy_db = reading.accuracy_db};
   return result;
 }
 

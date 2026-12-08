@@ -108,13 +108,13 @@ TEST_F(IqSpectrumTest, ATraceShowsTheToneAtItsFrequencyAndLevel) {
   auto const trace = spectrum->acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   ASSERT_EQ(trace->levels().size(), 1001U);
-  EXPECT_EQ(trace->start_hz, 999.65e6);
-  EXPECT_EQ(trace->stop_hz, 1000.15e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, 999.65e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 1000.15e6);
   EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBFS);
-  EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_RELATIVE);
+  EXPECT_EQ(trace->header.calibration, RFBENCH_CALIBRATION_RELATIVE);
   EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
   EXPECT_EQ(trace->header.flags, 0U);
-  EXPECT_GT(trace->end.ns, trace->header.time.ns);
+  EXPECT_GT(trace->spectrum()->end.ns, trace->header.time.ns);
   EXPECT_TRUE(trace->negative_levels().empty());
   EXPECT_EQ(std::ranges::max_element(trace->levels()) - trace->levels().begin(), 700);
   EXPECT_NEAR(trace->levels()[700], -30.0, 0.5);
@@ -138,10 +138,11 @@ TEST_F(IqSpectrumTest, AWideSpanRaisesTheRateAndStaysOneSegmentBesideDc) {
   auto const trace = spectrum->acquire(10s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   ASSERT_EQ(trace->levels().size(), 1001U);
-  EXPECT_EQ(trace->start_hz, 993e6);
-  EXPECT_EQ(trace->stop_hz, 1013e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, 993e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 1013e6);
   EXPECT_EQ(trace->header.flags, 0U);
-  EXPECT_GT(trace->end.ns - trace->header.time.ns, 10'000'000) << "the samples of the trace span more than a tenth of a second at the raised rate";
+  EXPECT_GT(trace->spectrum()->end.ns - trace->header.time.ns, 10'000'000)
+      << "the samples of the trace span more than a tenth of a second at the raised rate";
   EXPECT_EQ(std::ranges::max_element(trace->levels()) - trace->levels().begin(), 350);
   EXPECT_NEAR(trace->levels()[350], -30.0, 1.6); // up to the scalloping loss below
   std::vector<float> sorted(trace->levels().begin(), trace->levels().end());
@@ -205,7 +206,7 @@ TEST_F(IqSpectrumTest, PointsAndRbwAreTakenAsRequestedAndStartANewGeneration) {
   auto const trace = spectrum->acquire(5s);
   ASSERT_TRUE(trace.has_value());
   EXPECT_EQ(trace->levels().size(), 1000U);
-  EXPECT_NEAR(trace->applied.rbw_hz, 1.44 * rate_hz / static_cast<double>(std::lround(1.44 * rate_hz / 1.1e3)), 1e-9);
+  EXPECT_NEAR(trace->spectrum()->applied.rbw_hz, 1.44 * rate_hz / static_cast<double>(std::lround(1.44 * rate_hz / 1.1e3)), 1e-9);
 }
 
 TEST_F(IqSpectrumTest, AutoPeakDeliversTheNegativePeaksToo) {
@@ -333,8 +334,8 @@ TEST_F(BufferedIqSpectrumTest, ATraceAfterAPauseUsesOnlySamplesTakenAfterTheCall
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   auto const call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(call.time_since_epoch()).count();
   EXPECT_GE(trace->header.time.ns, call_ns) << "the trace drained the backlog and begins with a sample taken after the call";
-  EXPECT_GT(trace->end.ns, trace->header.time.ns);
-  EXPECT_LE(trace->end.ns - trace->header.time.ns, 150'000'000) << "the trace is no longer than a stretch of live samples";
+  EXPECT_GT(trace->spectrum()->end.ns, trace->header.time.ns);
+  EXPECT_LE(trace->spectrum()->end.ns - trace->header.time.ns, 150'000'000) << "the trace is no longer than a stretch of live samples";
   EXPECT_EQ(std::ranges::max_element(trace->levels()) - trace->levels().begin(), 500);
 }
 

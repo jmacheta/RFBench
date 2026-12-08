@@ -22,6 +22,8 @@ enum class LifecycleState : std::uint8_t {
   busy,         // a driver call of a request runs
   streaming,    // the instrument sweeps for subscribers or an acquire
   disconnected, // the device is gone; the handle lives and only close and abort have an effect
+  hung,         // a driver call did not return within its watchdog limit; the device is unreachable like Disconnected, the control thread is
+                // abandoned and the driver instance leaked, so close and exit do not wait for it and its outputs cannot be switched off
   closing,      // close runs: outputs off, threads joined, the driver closing
 };
 

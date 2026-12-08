@@ -28,7 +28,9 @@ constexpr double slack = 1e-9;               // of a point, for frequencies that
  *
  * @return the step
  */
-[[nodiscard]] double step_of(Result const &trace) { return (trace.stop_hz - trace.start_hz) / static_cast<double>(trace.levels().size() - 1); }
+[[nodiscard]] double step_of(Result const &trace) {
+  return (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) / static_cast<double>(trace.levels().size() - 1);
+}
 
 /**
  * Turns a level into power.
@@ -65,12 +67,12 @@ struct Band {
  */
 [[nodiscard]] std::expected<Band, std::string> band_of(Result const &trace, double center_hz, double bandwidth_hz) {
   std::size_t const count = trace.levels().size();
-  if(count < 2 || !(trace.stop_hz > trace.start_hz)) {
+  if(count < 2 || !(trace.spectrum()->stop_hz > trace.spectrum()->start_hz)) {
     return std::unexpected{"the trace has fewer than two points"};
   }
   double const step = step_of(trace);
-  double const low = (center_hz - bandwidth_hz / 2 - trace.start_hz) / step;
-  double const high = (center_hz + bandwidth_hz / 2 - trace.start_hz) / step;
+  double const low = (center_hz - bandwidth_hz / 2 - trace.spectrum()->start_hz) / step;
+  double const high = (center_hz + bandwidth_hz / 2 - trace.spectrum()->start_hz) / step;
   double const last_point = static_cast<double>(count - 1);
   if(low < -0.5 - slack || high > last_point + 0.5 + slack) {
     return std::unexpected{"the band leaves the trace's span"};
@@ -125,7 +127,7 @@ void occupied_bandwidth(Measurement const &measurement, Result const &trace, dou
   }
   auto const [first, last] = *band;
   double const step = step_of(trace);
-  auto const frequency = [&](std::size_t index) { return trace.start_hz + step * static_cast<double>(index); };
+  auto const frequency = [&](std::size_t index) { return trace.spectrum()->start_hz + step * static_cast<double>(index); };
   double total = 0;
   for(std::size_t index = first; index <= last; ++index) {
     total += power_of(trace.levels()[index]);
@@ -203,7 +205,7 @@ void signal_to_noise(Measurement const &measurement, Result const &trace, double
   value.signal_hz = measurement.center_hz;
   if(std::isnan(value.signal_hz)) {
     auto const highest = std::ranges::max_element(trace.levels());
-    value.signal_hz = trace.start_hz + step * static_cast<double>(highest - trace.levels().begin());
+    value.signal_hz = trace.spectrum()->start_hz + step * static_cast<double>(highest - trace.levels().begin());
   }
   bool const has_band = !std::isnan(measurement.bandwidth_hz);
   if(has_band) {
@@ -390,7 +392,7 @@ std::vector<LimitValue> evaluate(std::vector<LimitLine> const &lines, Result con
     bool was_failing = false;
     bool is_recording = false; // the run of failing points has its span in failures
     for(std::size_t index = 0; index < count; ++index) {
-      double const frequency_hz = trace.start_hz + step * static_cast<double>(index);
+      double const frequency_hz = trace.spectrum()->start_hz + step * static_cast<double>(index);
       std::optional<double> const limit = limit_at(line, frequency_hz);
       bool is_failing = false;
       if(limit.has_value()) {
@@ -424,8 +426,8 @@ std::optional<Result> apply_math(Result const &trace, Result const *reference, d
   std::size_t const count = trace.levels().size();
   if(reference != nullptr) {
     double const tolerance = count < 2 ? slack : step_of(trace) * 1e-6;
-    if(reference->levels().size() != count || std::abs(reference->start_hz - trace.start_hz) > tolerance ||
-       std::abs(reference->stop_hz - trace.stop_hz) > tolerance) {
+    if(reference->levels().size() != count || std::abs(reference->spectrum()->start_hz - trace.spectrum()->start_hz) > tolerance ||
+       std::abs(reference->spectrum()->stop_hz - trace.spectrum()->stop_hz) > tolerance) {
       return std::nullopt;
     }
   }
@@ -437,17 +439,10 @@ std::optional<Result> apply_math(Result const &trace, Result const *reference, d
   ResultBlock block{static_cast<std::byte *>(::operator new(block_bytes, std::align_val_t{64})), block_bytes, [](void *, std::byte *memory) noexcept {
                       ::operator delete(memory, std::align_val_t{64});
                     }}; // the math's own memory, there is no pool here
-  Result result; // the math's result carries the header of the trace it started from; Result is move-only, so every metadata field is
-                 // copied by name here — a field added to Result must be added to this list too
+  Result result; // the math's result carries the metadata of the trace it started from; the class's group is copied whole, so a field
+                 // added to a class's metadata needs no change here
   result.header = trace.header;
-  result.start_hz = trace.start_hz;
-  result.stop_hz = trace.stop_hz;
-  result.level_accuracy_db = trace.level_accuracy_db;
-  result.end = trace.end;
-  result.calibration = trace.calibration;
-  result.applied = trace.applied;
-  result.first_sample = trace.first_sample;
-  result.full_scale = trace.full_scale;
+  result.meta = trace.meta;
   auto const shift = [&](std::span<float const> source, float *target, std::span<float const> minus) {
     for(std::size_t index = 0; index < source.size(); ++index) {
       double const subtracted = reference == nullptr ? 0.0 : static_cast<double>(minus[index]);

@@ -104,15 +104,15 @@ TEST(TinySa, ReadsTheSettingsFromTheDeviceAndAcquiresATrace) {
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   ASSERT_EQ(trace->levels().size(), 51U);
-  EXPECT_EQ(trace->start_hz, 75e6);
-  EXPECT_EQ(trace->stop_hz, 125e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, 75e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 125e6);
   EXPECT_EQ(trace->header.settings_generation, 2U);
-  EXPECT_EQ(trace->applied.settings_generation, 2U);
+  EXPECT_EQ(trace->spectrum()->applied.settings_generation, 2U);
   EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
-  EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
+  EXPECT_EQ(trace->header.calibration, RFBENCH_CALIBRATION_INSTRUMENT);
   EXPECT_EQ(trace->header.time.source, RFBENCH_TIME_HOST);
-  EXPECT_TRUE(std::isnan(trace->level_accuracy_db));
-  EXPECT_LE(trace->header.time.ns, trace->end.ns);
+  EXPECT_TRUE(std::isnan(trace->spectrum()->level_accuracy_db));
+  EXPECT_LE(trace->header.time.ns, trace->spectrum()->end.ns);
   auto const [lowest, highest] = std::ranges::minmax_element(trace->levels());
   EXPECT_GT(*lowest, -120.0F);
   EXPECT_LT(*highest, -20.0F);
@@ -134,7 +134,7 @@ TEST(TinySa, RoundsTheRbwToTheDevicesSetAndReadsItBack) {
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value());
   EXPECT_EQ(trace->levels().size(), 101U);
-  EXPECT_EQ(trace->applied.rbw_hz, 30e3);
+  EXPECT_EQ(trace->spectrum()->applied.rbw_hz, 30e3);
 }
 
 TEST(TinySa, AutomaticSettingsAreReadBackAfterTheTrace) {
@@ -149,7 +149,7 @@ TEST(TinySa, AutomaticSettingsAreReadBackAfterTheTrace) {
   EXPECT_TRUE(result->automatic.rbw_auto);
   EXPECT_TRUE(result->automatic.attenuation_auto);
   EXPECT_EQ(result->trace.levels().size(), 41U);
-  EXPECT_TRUE(result->trace.applied.rbw_auto);
+  EXPECT_TRUE(result->trace.spectrum()->applied.rbw_auto);
   EXPECT_GT(result->trace.header.settings_generation, 1U);
   EXPECT_EQ(result->read_again.settings_generation, result->trace.header.settings_generation);
 }
@@ -339,7 +339,7 @@ TEST(TinySa, AFailedReadbackStillCountsTheChangeAndKeepsTheSettingsThatApply) {
   auto const trace = spectrum.acquire(5s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   EXPECT_EQ(trace->header.settings_generation, 3U);
-  EXPECT_EQ(trace->applied.settings_generation, 3U);
+  EXPECT_EQ(trace->spectrum()->applied.settings_generation, 3U);
 }
 
 TEST(TinySa, ADeviceThatDisappearsMidScanIsDisconnectedAndStaysSo) {

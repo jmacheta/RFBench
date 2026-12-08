@@ -57,9 +57,11 @@ public:
   void close(std::string_view address);
 
   /**
-   * Reopens the address of a disconnected instrument: it closes the dead handle and opens the address again with the instrument's BufferPool
-   * budget, so the instrument that comes back has its outputs off before any other call reaches it. Only a disconnected instrument may be
-   * reopened; any other state answers RFBENCH_ERROR_WRONG_STATE, an address whose close runs now RFBENCH_ERROR_BUSY.
+   * Reopens the address of a disconnected instrument: it closes the dead handle and opens the address again with the instrument's
+   * BufferPool budget, so the instrument that comes back has its outputs off before any other call reaches it. Hung cannot be reopened —
+   * its library is stuck in the leaked call and a fresh open would wait behind it, so Hung is final for the instrument object and only a
+   * process restart, or driver isolation, clears the address. Any other state answers RFBENCH_ERROR_WRONG_STATE, an address whose close
+   * runs now RFBENCH_ERROR_BUSY.
    *
    * @param address the address of a disconnected instrument
    *

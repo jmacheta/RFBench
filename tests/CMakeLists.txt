@@ -108,6 +108,7 @@ gtest_discover_tests(rfbench_ut_safety PROPERTIES TIMEOUT 120)
 # the scenario simulator: correct and failing scenarios per capability class through the host, and random settings sequences (plan §5)
 add_executable(rfbench_ut_sim ut_scenarios.cpp ut_sim_properties.cpp)
 target_link_libraries(rfbench_ut_sim PRIVATE rfbench_acquisition GTest::gtest_main)
+target_include_directories(rfbench_ut_sim PRIVATE ${PROJECT_SOURCE_DIR}/plugins/sim)
 rfbench_link_builtin_plugins(rfbench_ut_sim sim)
 gtest_discover_tests(rfbench_ut_sim PROPERTIES TIMEOUT 120)
 

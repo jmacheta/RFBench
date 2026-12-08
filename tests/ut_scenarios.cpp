@@ -3,12 +3,14 @@
 // actions and file and inline addresses of scenarios.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <span>
@@ -21,9 +23,11 @@
 
 #include "control_test_support.hpp"
 #include "rfbench/driver.hpp"
+#include "rfbench/engine.hpp"
 #include "rfbench/instrument.hpp"
 #include "rfbench/instrument_control.hpp"
 #include "rfbench/plugins.hpp"
+#include "scenario.hpp" // the sim's release token: a test releases the call its engine abandoned
 
 namespace {
 
@@ -94,7 +98,7 @@ TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
     ASSERT_TRUE(trace.has_value()) << trace.error().message;
     EXPECT_EQ(trace->header.capability_id, RFBENCH_SPECTRUM_V1);
     EXPECT_EQ(trace->header.capability_index, 0U);
-    EXPECT_EQ(trace->levels().size(), trace->applied.points);
+    EXPECT_EQ(trace->levels().size(), trace->spectrum()->applied.points);
   } else if(id == RFBENCH_IQ_V1) {
     auto const iq = instrument.iq();
     ASSERT_TRUE(iq.has_value());
@@ -117,16 +121,17 @@ TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
     ASSERT_TRUE(record.has_value()) << record.error().message;
     EXPECT_EQ(record->header.capability_id, RFBENCH_WAVEFORM_V1);
     EXPECT_EQ(record->header.capability_index, 0U);
-    EXPECT_EQ(record->segments, 1U);
-    EXPECT_EQ(record->waveform_channels.size(), applied->settings.channel_count);
-    ASSERT_GE(record->waveform_channels.size(), 2U);
-    EXPECT_EQ(record->waveform_channels[1].unit, "V");
-    EXPECT_DOUBLE_EQ(record->waveform_channels[1].scale, 0.5);
-    EXPECT_DOUBLE_EQ(record->x_increment_s, 1.0 / applied->settings.sample_rate_hz);
+    EXPECT_EQ(record->waveform()->segments, 1U);
+    EXPECT_EQ(record->waveform()->waveform_channels.size(), applied->settings.channel_count);
+    ASSERT_GE(record->waveform()->waveform_channels.size(), 2U);
+    EXPECT_EQ(record->waveform()->waveform_channels[1].unit, "V");
+    EXPECT_DOUBLE_EQ(record->waveform()->waveform_channels[1].scale, 0.5);
+    EXPECT_DOUBLE_EQ(record->waveform()->x_increment_s, 1.0 / applied->settings.sample_rate_hz);
     // the default trigger position is 0.5: half of the record precedes the trigger point
-    EXPECT_DOUBLE_EQ(record->x_origin_s, -0.5 * static_cast<double>(applied->settings.record_samples) * record->x_increment_s);
-    ASSERT_FALSE(record->segment_times.empty());
-    EXPECT_EQ(record->segment_times.front().source, RFBENCH_TIME_HOST);
+    EXPECT_DOUBLE_EQ(record->waveform()->x_origin_s,
+                     -0.5 * static_cast<double>(applied->settings.record_samples) * record->waveform()->x_increment_s);
+    ASSERT_FALSE(record->waveform()->segment_times.empty());
+    EXPECT_EQ(record->waveform()->segment_times.front().source, RFBENCH_TIME_HOST);
     auto const channel = record->channel<float>(0);
     ASSERT_FALSE(channel.empty());
     EXPECT_LT(std::ranges::max_element(channel, {}, [](float value) { return std::abs(value); })[0], 3.0F); // CH1: a two-volt sine
@@ -138,7 +143,7 @@ TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
     ASSERT_TRUE(reading.has_value()) << reading.error().message;
     EXPECT_EQ(reading->header.capability_id, RFBENCH_POWER_SENSOR_V1);
     EXPECT_FALSE(reading->has_data()); // a scalar reading carries no block
-    EXPECT_NEAR(reading->power_value, -25.0, 1.0) << "the reading, with the cal factor of its frequency";
+    EXPECT_NEAR(reading->power()->value, -25.0, 1.0) << "the reading, with the cal factor of its frequency";
   } else if(id == RFBENCH_SIGNAL_SOURCE_V1) {
     auto const source = instrument.signal_source();
     ASSERT_TRUE(source.has_value());
@@ -205,7 +210,8 @@ TEST(Scenario, TheScopeRefusesOutOfRangeAndUnarmedSingle) {
   request = rfbench::make_waveform_settings();
   request.fields = RFBENCH_WAVEFORM_TRIGGER;
   request.trigger.mode = RFBENCH_TRIGGER_MODE_SINGLE;
-  request.trigger.source = 0;
+  request.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+  request.trigger.source_index = 0;
   request.trigger.slope = RFBENCH_SLOPE_RISING;
   request.trigger.level = 1.0;
   request.trigger.holdoff_s = 0.0;
@@ -227,7 +233,8 @@ TEST(Scenario, TheScopeWaitsForTheTriggerInNormalMode) {
   auto request = rfbench::make_waveform_settings();
   request.fields = RFBENCH_WAVEFORM_TRIGGER;
   request.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
-  request.trigger.source = 0;
+  request.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+  request.trigger.source_index = 0;
   request.trigger.slope = RFBENCH_SLOPE_RISING;
   request.trigger.level = 100.0; // above the one-volt amplitude: the crossing never comes
   request.trigger.holdoff_s = 0.0;
@@ -250,16 +257,16 @@ TEST(Scenario, TheScopeDeliversSegmentsWithTheirTimes) {
   ASSERT_TRUE(scope.configure(request).has_value());
   auto const record = scope.acquire(5s);
   ASSERT_TRUE(record.has_value()) << record.error().message;
-  ASSERT_EQ(record->segments, 3U);
-  ASSERT_EQ(record->segment_times.size(), 3U);
-  for(std::size_t segment = 1; segment < record->segment_times.size(); ++segment) {
-    EXPECT_GE(record->segment_times[segment].ns, record->segment_times[segment - 1].ns) << "the triggers come in order";
+  ASSERT_EQ(record->waveform()->segments, 3U);
+  ASSERT_EQ(record->waveform()->segment_times.size(), 3U);
+  for(std::size_t segment = 1; segment < record->waveform()->segment_times.size(); ++segment) {
+    EXPECT_GE(record->waveform()->segment_times[segment].ns, record->waveform()->segment_times[segment - 1].ns) << "the triggers come in order";
   }
   auto const first = record->channel<float>(0, 0);
   auto const second = record->channel<float>(0, 1);
   ASSERT_FALSE(first.empty());
   ASSERT_FALSE(second.empty());
-  EXPECT_GT(record->segment_times[1].ns, record->segment_times[0].ns) << "the segments have separate trigger moments";
+  EXPECT_GT(record->waveform()->segment_times[1].ns, record->waveform()->segment_times[0].ns) << "the segments have separate trigger moments";
   float max_difference = 0.0F; // a periodic signal triggers at the same phase, so the records repeat to the last bit of the sine
   for(std::size_t sample = 0; sample < first.size(); ++sample) {
     max_difference = std::max(max_difference, std::abs(first[sample] - second[sample]));
@@ -281,11 +288,11 @@ TEST(Scenario, TheScopeAcquiresTheEnabledInputs) {
   EXPECT_EQ(applied->settings.enabled_channels, 0b10U);
   auto const record = scope.acquire(5s);
   ASSERT_TRUE(record.has_value()) << record.error().message;
-  ASSERT_EQ(record->waveform_channels.size(), 1U);
-  EXPECT_EQ(record->waveform_channels[0].name, "CH2") << "the one position holds the enabled input, not the first one";
-  EXPECT_EQ(record->waveform_channel_of_position, (std::vector<std::uint32_t>{1U})) << "the block maps its position to input 1";
+  ASSERT_EQ(record->waveform()->waveform_channels.size(), 1U);
+  EXPECT_EQ(record->waveform()->waveform_channels[0].name, "CH2") << "the one position holds the enabled input, not the first one";
+  EXPECT_EQ(record->waveform()->waveform_channel_of_position, (std::vector<std::uint32_t>{1U})) << "the block maps its position to input 1";
   EXPECT_DOUBLE_EQ(record->data.scale, 1.0) << "a waveform scales per channel; the block scale stays 1";
-  EXPECT_DOUBLE_EQ(record->waveform_channels[0].scale, 0.5);
+  EXPECT_DOUBLE_EQ(record->waveform()->waveform_channels[0].scale, 0.5);
   float peak = 0.0F;
   for(float const sample : record->channel<float>(0, 0)) { // the samples must be CH2's four-volt sine, not CH1's two-volt one
     peak = std::max(peak, std::abs(sample));
@@ -318,15 +325,15 @@ TEST(Scenario, AnAutoSegmentTakenWithoutACrossingSaysSo) {
   ASSERT_TRUE(scope.configure(untriggered).has_value());
   auto const forced = scope.acquire(5s);
   ASSERT_TRUE(forced.has_value()) << forced.error().message;
-  ASSERT_EQ(forced->segment_flags.size(), 1U);
-  EXPECT_NE(forced->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U) << "the segment came without a trigger";
+  ASSERT_EQ(forced->waveform()->segment_flags.size(), 1U);
+  EXPECT_NE(forced->waveform()->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U) << "the segment came without a trigger";
   auto triggered = untriggered;
   triggered.trigger.level = 1.0; // the CH1 sine crosses one volt: the record is triggered
   ASSERT_TRUE(scope.configure(triggered).has_value());
   auto const real = scope.acquire(5s);
   ASSERT_TRUE(real.has_value()) << real.error().message;
-  ASSERT_EQ(real->segment_flags.size(), 1U);
-  EXPECT_EQ(real->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U);
+  ASSERT_EQ(real->waveform()->segment_flags.size(), 1U);
+  EXPECT_EQ(real->waveform()->segment_flags[0] & RFBENCH_RESULT_NOT_TRIGGERED, 0U);
 }
 
 TEST(Scenario, TheHostKeepsChannelSlotsForMissingDescriptions) {
@@ -334,12 +341,12 @@ TEST(Scenario, TheHostKeepsChannelSlotsForMissingDescriptions) {
   auto const scope = *instrument.waveform();
   auto const record = scope.acquire(5s);
   ASSERT_TRUE(record.has_value()) << record.error().message;
-  ASSERT_EQ(record->waveform_channels.size(), 2U) << "the missing description keeps its slot";
-  EXPECT_TRUE(record->waveform_channels[0].name.empty());
-  EXPECT_DOUBLE_EQ(record->waveform_channels[0].scale, 1.0);
-  EXPECT_EQ(record->waveform_channels[1].name, "CH9");
-  EXPECT_EQ(record->waveform_channel_of_position, (std::vector<std::uint32_t>{5U, 1U}));
-  EXPECT_EQ(record->segment_flags, (std::vector<std::uint32_t>{RFBENCH_RESULT_NOT_TRIGGERED}));
+  ASSERT_EQ(record->waveform()->waveform_channels.size(), 2U) << "the missing description keeps its slot";
+  EXPECT_TRUE(record->waveform()->waveform_channels[0].name.empty());
+  EXPECT_DOUBLE_EQ(record->waveform()->waveform_channels[0].scale, 1.0);
+  EXPECT_EQ(record->waveform()->waveform_channels[1].name, "CH9");
+  EXPECT_EQ(record->waveform()->waveform_channel_of_position, (std::vector<std::uint32_t>{5U, 1U}));
+  EXPECT_EQ(record->waveform()->segment_flags, (std::vector<std::uint32_t>{RFBENCH_RESULT_NOT_TRIGGERED}));
 }
 
 TEST(Scenario, TheIqResultCarriesOneFullScalePerChannel) {
@@ -350,8 +357,8 @@ TEST(Scenario, TheIqResultCarriesOneFullScalePerChannel) {
   auto const result = iq.read(5s, rfbench::ResultBlock{reinterpret_cast<std::byte *>(samples.data()), samples.size() * sizeof(std::complex<float>),
                                                        [](void *, std::byte *) noexcept {}});
   ASSERT_TRUE(result.has_value()) << result.error().message;
-  EXPECT_EQ(result->full_scales, (std::vector<double>{1.0})) << "one entry per channel; the scenario stream has one";
-  EXPECT_DOUBLE_EQ(result->full_scales[0], result->full_scale);
+  EXPECT_EQ(result->iq()->full_scales, (std::vector<double>{1.0})) << "one entry per channel; the scenario stream has one";
+  EXPECT_DOUBLE_EQ(result->iq()->full_scales[0], result->iq()->full_scale);
 }
 
 TEST(Scenario, TheSourceSettingsCarryTheGeneration) {
@@ -390,7 +397,7 @@ TEST(Scenario, TheScopeCarriesPerChannelScaleAndOffset) {
   EXPECT_DOUBLE_EQ(changed->channels[0].scale, 1.0) << "the left-out channel stayed";
   auto const record = scope.acquire(5s);
   ASSERT_TRUE(record.has_value());
-  EXPECT_DOUBLE_EQ(record->waveform_channels[1].scale, 0.25);
+  EXPECT_DOUBLE_EQ(record->waveform()->waveform_channels[1].scale, 0.25);
   float peak = 0.0F; // the buffer carries the raw sine: the shown value is the sample times this scale plus this offset
   for(float const sample : record->channel<float>(1, 0)) {
     peak = std::max(peak, std::abs(sample));
@@ -412,15 +419,15 @@ TEST(Scenario, TheSensorReadsInDbmAndWattsAndTheZeroShiftsIt) {
   ASSERT_TRUE(applied.has_value()) << applied.error().message;
   auto const before = sensor.read(5s);
   ASSERT_TRUE(before.has_value()) << before.error().message;
-  EXPECT_NEAR(before->power_value, -25.0 + 0.02, 0.1) << "the reading with the cal factor at 1 GHz";
+  EXPECT_NEAR(before->power()->value, -25.0 + 0.02, 0.1) << "the reading with the cal factor at 1 GHz";
   EXPECT_EQ(before->header.unit, RFBENCH_UNIT_DBM);
   auto const generation = sensor.settings()->settings_generation;
   ASSERT_TRUE(instrument.device_settings()->run("zero").has_value());
   auto const after = sensor.read(5s);
   ASSERT_TRUE(after.has_value()) << after.error().message;
-  EXPECT_NEAR(after->power_value, 0.0, 0.1) << "the zero subtracted the level it saw";
+  EXPECT_NEAR(after->power()->value, 0.0, 0.1) << "the zero subtracted the level it saw";
   EXPECT_GT(sensor.settings()->settings_generation, generation) << "the zero starts a new settings generation";
-  EXPECT_NEAR(sensor.settings()->zero_offset_db, before->power_value, 0.1);
+  EXPECT_NEAR(sensor.settings()->zero_offset_db, before->power()->value, 0.1);
   request = rfbench::make_power_sensor_settings();
   request.fields = RFBENCH_POWER_UNIT;
   request.unit = RFBENCH_UNIT_W;
@@ -428,7 +435,7 @@ TEST(Scenario, TheSensorReadsInDbmAndWattsAndTheZeroShiftsIt) {
   auto const watts = sensor.read(5s);
   ASSERT_TRUE(watts.has_value()) << watts.error().message;
   EXPECT_EQ(watts->header.unit, RFBENCH_UNIT_W);
-  EXPECT_NEAR(watts->power_value, std::pow(10.0, after->power_value / 10.0) / 1000.0, 5e-4);
+  EXPECT_NEAR(watts->power()->value, std::pow(10.0, after->power()->value / 10.0) / 1000.0, 5e-4);
 }
 
 TEST(Scenario, TheSensorRefusesWhatItDoesNotHave) {
@@ -467,7 +474,7 @@ TEST(Scenario, ActionsAreDescribedRunAndNeverSet) {
   request.fields = RFBENCH_POWER_AVERAGING;
   request.averaging_count = 16;
   ASSERT_TRUE(sensor.configure(request).has_value());
-  EXPECT_NEAR(sensor.read(5s)->power_value, 0.0, 0.1);
+  EXPECT_NEAR(sensor.read(5s)->power()->value, 0.0, 0.1);
 }
 
 TEST(Scenario, AnInstrumentWithoutActionsRefusesRun) {
@@ -499,7 +506,8 @@ TEST(Scenario, AutosetAndForceTriggerActOnTheScope) {
   auto request = rfbench::make_waveform_settings();
   request.fields = RFBENCH_WAVEFORM_TRIGGER;
   request.trigger.mode = RFBENCH_TRIGGER_MODE_NORMAL;
-  request.trigger.source = 0;
+  request.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+  request.trigger.source_index = 0;
   request.trigger.slope = RFBENCH_SLOPE_RISING;
   request.trigger.level = 100.0; // unreachable: NORMAL will wait
   request.trigger.holdoff_s = 0.0;
@@ -529,12 +537,12 @@ TEST(Scenario, AnOutputThatAppliesAboveTheAskGetsSwitchedOff) {
   request.level_dbm = -30.0;
   request.output_on = true;
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, request, std::move(done));
+  control->signal_source()->configure(0, request, std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value()) << "it applied -5 dBm, over the engine's -10 dBm default";
   EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
   auto [read_done, read] = promised<RfbenchSignalSourceSettings>();
-  control->source_settings(0, std::move(read_done));
+  control->signal_source()->settings(0, std::move(read_done));
   EXPECT_FALSE(read.get()->output_on) << "the engine switched the output off";
 }
 
@@ -804,14 +812,15 @@ TEST(Scenario, TheScopeAcquiresTheChannelsItWasTold) {
   EXPECT_EQ(applied->settings.channel_count, 1U);
   auto const record = scope.acquire(5s);
   ASSERT_TRUE(record.has_value()) << record.error().message;
-  EXPECT_EQ(record->waveform_channels.size(), 1U) << "only the channel the settings select came";
+  EXPECT_EQ(record->waveform()->waveform_channels.size(), 1U) << "only the channel the settings select came";
   EXPECT_FALSE(record->channel<float>(0, 0).empty());
   auto trigger = rfbench::make_waveform_settings(); // two channels again, triggering on the second
   trigger.fields = RFBENCH_WAVEFORM_CHANNELS | RFBENCH_WAVEFORM_TRIGGER;
   RfbenchWaveformChannel const *const both[] = {nullptr, nullptr};
   trigger.channels = both;
   trigger.channel_count = 2;
-  trigger.trigger.source = 1;
+  trigger.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+  trigger.trigger.source_index = 1;
   trigger.trigger.slope = RFBENCH_SLOPE_RISING;
   trigger.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO;
   trigger.trigger.level = 1.0;
@@ -993,4 +1002,312 @@ TEST(Scenario, AHostRefusesADriverThatFilledPastTheBuffer) {
   auto const record = scope.acquire(5s);
   ASSERT_FALSE(record.has_value());
   EXPECT_EQ(record.error().status, RFBENCH_ERROR_INTERNAL);
+}
+
+// ---- the capability controllers through the scenario simulator ----
+
+namespace {
+
+// One instrument with every capability class, for the controller and subscriber test.
+constexpr char const *all_classes_scenario =
+    R"({"capabilities":[
+  {"class":"spectrum.v1","rbw_hz":[1e3,10e3,100e3,1e6],"tones":[{"frequency_hz":2e9,"level_dbm":-40}]},
+  {"class":"iq.v1","frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]},
+  {"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":2}]},
+  {"class":"power_sensor.v1","frequency_hz":[1e6,26.5e9],"reading_dbm":-25,"cal_factor_db_per_ghz":0.02,"averaging_count":[1,16]},
+  {"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]},
+  {"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number","unit":"dB","range":[0,10],"value":2}]}]})";
+
+/**
+ * Waits for one acquire of a controller to deliver a result.
+ *
+ * @tparam Controller the controller type, deduced from the pointer
+ * @param controller the instance's controller
+ * @param timeout how long the acquire may wait
+ *
+ * @return RFBENCH_OK when the acquire delivered, or the status it failed with
+ */
+template <class Controller> [[nodiscard]] RfbenchStatus acquire_once(Controller *controller, std::chrono::nanoseconds timeout) {
+  auto [done, result] = promised<std::shared_ptr<rfbench::Result const>>();
+  controller->acquire(0, timeout, std::move(done));
+  auto const outcome = result.get();
+  return outcome.has_value() ? RFBENCH_OK : outcome.error().status;
+}
+
+} // namespace
+
+// Every class of one instrument is reached through its controller and streams to its subscriber: acquires deliver, queues deliver,
+// the instance lookup names what the instrument lacks, and the control-only classes answer their calls.
+TEST(ScenarioControllers, EveryClassStreamsThroughItsControllerAndSubscriber) {
+  auto control = control_test::open(inline_address(all_classes_scenario));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  ASSERT_NE(control->spectrum(0), nullptr);
+  ASSERT_NE(control->iq(0), nullptr);
+  ASSERT_NE(control->waveform(0), nullptr);
+  ASSERT_NE(control->power_sensor(0), nullptr);
+  ASSERT_NE(control->signal_source(0), nullptr);
+  ASSERT_NE(control->device_settings(0), nullptr);
+  EXPECT_EQ(control->spectrum(1), nullptr) << "one instance per class: the second lookup names nothing";
+  EXPECT_EQ(control->iq(1), nullptr);
+  EXPECT_EQ(control->waveform(1), nullptr);
+  EXPECT_EQ(control->power_sensor(1), nullptr);
+
+  auto const spectrum_queue = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  auto const iq_queue = control->iq()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  auto const waveform_queue = control->waveform()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  auto const power_queue = control->power_sensor()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  ASSERT_NE(spectrum_queue, nullptr);
+  ASSERT_NE(iq_queue, nullptr);
+  ASSERT_NE(waveform_queue, nullptr);
+  ASSERT_NE(power_queue, nullptr);
+
+  EXPECT_EQ(acquire_once(control->spectrum(), 5s), RFBENCH_OK);
+  EXPECT_EQ(acquire_once(control->iq(), 5s), RFBENCH_OK);
+  EXPECT_EQ(acquire_once(control->waveform(), 5s), RFBENCH_OK);
+  EXPECT_EQ(acquire_once(control->power_sensor(), 5s), RFBENCH_OK);
+
+  auto const trace = spectrum_queue->next(5s);
+  ASSERT_TRUE(trace.result != nullptr) << "the spectrum subscriber got nothing";
+  EXPECT_EQ(trace.result->header.capability_id, RFBENCH_SPECTRUM_V1);
+  auto const iq_block = iq_queue->next(5s);
+  ASSERT_TRUE(iq_block.result != nullptr) << "the IQ subscriber got nothing";
+  EXPECT_EQ(iq_block.result->header.capability_id, RFBENCH_IQ_V1);
+  auto const record = waveform_queue->next(5s);
+  ASSERT_TRUE(record.result != nullptr) << "the waveform subscriber got nothing";
+  EXPECT_EQ(record.result->header.capability_id, RFBENCH_WAVEFORM_V1);
+  auto const reading = power_queue->next(5s);
+  ASSERT_TRUE(reading.result != nullptr) << "the power subscriber got nothing";
+  EXPECT_EQ(reading.result->header.capability_id, RFBENCH_POWER_SENSOR_V1);
+  EXPECT_FALSE(reading.result->has_data()) << "a scalar reading carries no block";
+
+  auto [settings_done, settings] = promised<RfbenchSignalSourceSettings>();
+  control->signal_source()->settings(0, std::move(settings_done));
+  EXPECT_TRUE(settings.get().has_value());
+  auto [describe_done, described] = promised<std::vector<rfbench::SettingDescriptor>>();
+  control->device_settings()->describe(0, std::move(describe_done));
+  auto const list = described.get();
+  ASSERT_TRUE(list.has_value());
+  EXPECT_EQ(list->front().name, "sim.knob");
+
+  control->close();
+}
+
+// The sim's hang fault parks a data call past the watchdog: the engine moves the instrument to Hung, and the close and the shutdown
+// return within limits without waiting for the abandoned thread. The test releases the parked call before the process ends.
+TEST(ScenarioHang, AHungDriverCannotHangTheEngineOrTheClose) {
+  constexpr char const *hung_scenario =
+      R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e3,10e3],"tones":[{"frequency_hz":2e9,"level_dbm":-40}]}],)"
+      R"("faults":{"hang_calls":1}})";
+  rfbench::Engine engine;
+  auto const address = inline_address(hung_scenario);
+  auto opened = engine.open(address);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  auto control = std::move(opened).value();
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+
+  auto [done, waiter] = promised<std::shared_ptr<rfbench::Result const>>();
+  control->spectrum()->acquire(0, 30s, std::move(done)); // the acquire parks in the driver, ignoring abort
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::hung; }, 10s))
+      << "the watchdog did not call the parked acquire hung";
+  auto const gone = waiter.get();
+  ASSERT_FALSE(gone.has_value());
+  EXPECT_EQ(gone.error().status, RFBENCH_ERROR_DISCONNECTED) << "a waiting acquire is failed when the instrument hangs";
+
+  auto const close_started = std::chrono::steady_clock::now();
+  engine.close(address); // close must not wait for the abandoned thread nor reach the stuck library
+  auto const close_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - close_started).count();
+  EXPECT_LT(close_ms, 2000) << "close waited for the hung instrument";
+  EXPECT_EQ(engine.state(address), rfbench::LifecycleState::closed);
+
+  auto const shutdown_started = std::chrono::steady_clock::now();
+  engine.shutdown();
+  auto const shutdown_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - shutdown_started).count();
+  EXPECT_LT(shutdown_ms, 2000) << "the engine waited for the hung instrument at shutdown";
+
+  rfbench::sim::release_hangs(); // let the abandoned call return, so the process ends with no thread parked in the driver
+}
+
+// The race the watchdog shares with close: close arrives while the parked call still runs and before the watchdog has spoken. It
+// waits for the call's outcome — at most the watchdog limit — and then takes the Hung path, so it still returns within limits.
+TEST(ScenarioHang, CloseRacingTheWatchdogReturnsWithinLimits) {
+  constexpr char const *hung_scenario =
+      R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e3,10e3],"tones":[{"frequency_hz":2e9,"level_dbm":-40}]}],)"
+      R"("faults":{"hang_calls":1}})";
+  rfbench::Engine engine;
+  auto const address = inline_address(hung_scenario);
+  auto opened = engine.open(address);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  auto control = std::move(opened).value();
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+
+  auto [done, waiter] = promised<std::shared_ptr<rfbench::Result const>>();
+  control->spectrum()->acquire(0, 30s, std::move(done));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::streaming; }))
+      << "the acquire never reached the parked driver call";
+  auto const close_started = std::chrono::steady_clock::now();
+  engine.close(address); // close now waits for the watchdog's verdict, never for the call itself
+  auto const close_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - close_started).count();
+  EXPECT_LT(close_ms, 5000) << "close waited for a call that never returns";
+  EXPECT_EQ(engine.state(address), rfbench::LifecycleState::closed);
+  auto const gone = waiter.get();
+  ASSERT_FALSE(gone.has_value());
+  EXPECT_TRUE(gone.error().status == RFBENCH_ERROR_DISCONNECTED || gone.error().status == RFBENCH_ERROR_ABORTED);
+  engine.shutdown();
+  rfbench::sim::release_hangs();
+}
+
+// A mode switch pauses a class: its acquires fail at once with WRONG_MODE, its subscriber stays silent without the engine polling it,
+// the class the mode switched on streams, and a subscriber that stayed attached resumes on the switch back.
+TEST(ScenarioMode, AnInactiveClassPausesAndTheOtherClassTakesOver) {
+  constexpr char const *mode_scenario =
+      R"({"capabilities":[
+    {"class":"spectrum.v1","rbw_hz":[1e3,10e3,100e3,1e6],"tones":[{"frequency_hz":2e9,"level_dbm":-40}]},
+    {"class":"iq.v1","active":false,"frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]}],
+    "faults":{"mode_switch_call":3,"mode_switch_back_call":8}})";
+  auto control = control_test::open(inline_address(mode_scenario));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  ASSERT_NE(control->spectrum(), nullptr);
+  ASSERT_NE(control->iq(), nullptr);
+
+  // capability call 2: the spectrum sweeps normally before the mode switches; call 3 switches the modes
+  EXPECT_EQ(acquire_once(control->spectrum(), 5s), RFBENCH_OK);
+  ASSERT_TRUE(eventually([&] { return acquire_once(control->spectrum(), 5s) == RFBENCH_ERROR_WRONG_MODE; }, 10s))
+      << "the paused spectrum never answered WRONG_MODE";
+  auto const refused_started = std::chrono::steady_clock::now();
+  EXPECT_EQ(acquire_once(control->spectrum(), 5s), RFBENCH_ERROR_WRONG_MODE);
+  auto const refused_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - refused_started).count();
+  EXPECT_LT(refused_ms, 250) << "an inactive class is polled, not refused at once";
+
+  auto const paused_queue = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest); // allowed while paused
+  ASSERT_NE(paused_queue, nullptr);
+  EXPECT_EQ(paused_queue->next(300ms).result, nullptr) << "a paused class streams to its subscriber";
+
+  // the class the mode switched on streams: calls 5 to 7 (settings, start, read). Its reads keep reaching the driver until call 8
+  // switches the modes back — the paused class cannot make that call itself.
+  auto const stops_before = rfbench::sim::iq_stop_count.load(); // the switch back must stop the iq stream the mode leaves unpolled
+  ASSERT_TRUE(eventually([&] { return acquire_once(control->iq(), 5s) == RFBENCH_OK; }, 15s)) << "the iq.v1 the mode switched on stays silent";
+  bool resumed = false;
+  for(int round = 0; round < 6 && !resumed; ++round) {
+    auto const iq_status = acquire_once(control->iq(), 5s);
+    EXPECT_TRUE(iq_status == RFBENCH_OK || iq_status == RFBENCH_ERROR_WRONG_MODE) << "iq.v1 failed the mode it was switched into";
+    resumed = acquire_once(control->spectrum(), 5s) == RFBENCH_OK;
+  }
+  ASSERT_TRUE(resumed) << "the spectrum never came back";
+  EXPECT_TRUE(eventually([&] { return paused_queue->next(1s).result != nullptr; }, 5s)) << "the paused subscriber never resumed on its own";
+  EXPECT_TRUE(eventually([&] { return rfbench::sim::iq_stop_count.load() > stops_before; }, 5s))
+      << "the iq stream the mode left inactive was never stopped";
+  control->close();
+}
+
+// The refusal of an acquire on an inactive instance is answered off the core lock: its callback may re-enter the control
+// (independent review of S5c, finding 2).
+TEST(ScenarioPause, TheRefusedAcquireOfAnInactiveClassAnswersOffTheCoreLock) {
+  constexpr char const *paused_iq =
+      R"({"capabilities":[{"class":"spectrum.v1","rbw_hz":[1e3,10e3],"tones":[{"frequency_hz":2e9,"level_dbm":-40}]},
+        {"class":"iq.v1","active":false,"frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]}]})";
+  auto control = control_test::open(inline_address(paused_iq));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  std::promise<void> callback_returned;
+  auto returned = callback_returned.get_future();
+  std::atomic<int> refused{0};
+  control->iq()->acquire(0, 5s, [&](std::expected<std::shared_ptr<rfbench::Result const>, rfbench::Error> outcome) {
+    (void)control->epoch(); // re-enter the control from the callback: it must find the core lock free
+    refused = outcome.has_value() ? 0 : static_cast<int>(outcome.error().status);
+    callback_returned.set_value();
+  });
+  ASSERT_EQ(returned.wait_for(5s), std::future_status::ready) << "the acquire callback never got past its re-entry";
+  EXPECT_EQ(refused.load(), static_cast<int>(RFBENCH_ERROR_WRONG_MODE));
+  control->close();
+}
+
+// The driver's ACTIVE flag gates every instance on its own: the inactive instance's acquire fails with WRONG_MODE while its
+// active sibling streams (independent review of S5c, finding 10).
+TEST(ScenarioPause, TheActiveFlagGatesEveryInstanceOnItsOwn) {
+  constexpr char const *two_iq =
+      R"({"capabilities":[{"class":"iq.v1","frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]},
+        {"class":"iq.v1","active":false,"frequency_hz":[0,2e6],"tones":[{"frequency_hz":2e6,"level_dbm":-30}]}]})";
+  auto control = control_test::open(inline_address(two_iq));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  ASSERT_NE(control->iq(1), nullptr) << "the driver's second iq instance has no controller";
+  EXPECT_EQ(acquire_once(control->iq(1), 200ms), RFBENCH_ERROR_WRONG_MODE) << "the inactive instance is polled, not refused";
+  EXPECT_EQ(acquire_once(control->iq(0), 5s), RFBENCH_OK) << "the active sibling may not stream";
+  control->close();
+}
+
+// A hung control call answers the caller that waits: the hang verdict covers the request already running, not only the queued
+// ones and the waiting acquires, and the driver's late answer reaches that caller no more (review §3.6 pt 2, S5c finding 4).
+TEST(ScenarioHang, AHungControlCallAnswersItsCaller) {
+  constexpr char const *hanging_source =
+      R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}],"faults":{"hang_control_calls":1}})";
+  auto control = control_test::open(inline_address(hanging_source)); // shared: a hung control must pin itself
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  auto [done, settings] = promised<RfbenchSignalSourceSettings>();
+  control->signal_source()->settings(0, std::move(done)); // parks in the driver; only release_hangs frees it
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::hung; }, 30s)) << "the parked settings call was never called hung";
+  auto const refused = settings.get(); // the running request's caller is answered when the call is called hung...
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_DISCONNECTED) << "the hung instrument never answered the caller of the running request";
+  rfbench::sim::release_hangs(); // ...and the driver's late answer must not reach the caller again: a second promise value would throw
+  control->close();
+}
+
+// The sim's IQ blocks carry trigger positions and the result keeps them: every position names a sample of its block, in
+// ascending order (independent review of S5c, finding 11).
+TEST(Scenario, TheIqBlocksCarryTheirTriggerPositionsToTheSubscribers) {
+  constexpr char const *triggered_iq =
+      R"({"capabilities":[{"class":"iq.v1","frequency_hz":[0,2e6],"trigger_every":200,"tones":[{"frequency_hz":1e6,"level_dbm":-20}]}]})";
+  auto control = control_test::open(inline_address(triggered_iq));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  auto const queue = control->iq()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  ASSERT_NE(queue, nullptr);
+  std::shared_ptr<rfbench::Result const> block;
+  ASSERT_TRUE(eventually(
+      [&] {
+        auto const delivery = queue->next(500ms); // a block too narrow for its first trigger rightly carries none: keep reading
+        block = delivery.result;
+        return block != nullptr && block->iq() != nullptr && !block->iq()->trigger_samples.empty();
+      },
+      10s))
+      << "the driver's trigger positions never reached a subscriber's result";
+  auto const &positions = block->iq()->trigger_samples;
+  for(std::size_t index = 0; index < positions.size(); ++index) {
+    EXPECT_LT(positions[index], block->data.count) << "position " << index << " names no sample of its block";
+    if(index > 0) {
+      EXPECT_GT(positions[index], positions[index - 1]) << "the positions are not ascending at " << index;
+    }
+  }
+  control->iq()->remove_subscriber(queue);
+  control->close();
+}
+
+// The direct host read of an IQ block carries the trigger positions too, not the pool path alone (independent review of S5c,
+// finding 11).
+TEST(Scenario, TheIqDirectReadCarriesTheTriggerPositions) {
+  constexpr char const *triggered_iq =
+      R"({"capabilities":[{"class":"iq.v1","frequency_hz":[0,2e6],"trigger_every":200,"tones":[{"frequency_hz":1e6,"level_dbm":-20}]}]})";
+  auto const instrument = open_instrument(inline_address(triggered_iq));
+  auto const iq = *instrument.iq();
+  ASSERT_TRUE(iq.start().has_value());
+  std::vector<std::complex<float>> samples(4096);
+  std::vector<std::uint64_t> positions;
+  std::uint64_t count = 0;
+  ASSERT_TRUE(eventually(
+      [&] {
+        auto const read = iq.read(500ms, std::span{samples});
+        if(!read.has_value() || read->count < 400) {
+          return false;
+        }
+        positions = read->trigger_samples;
+        count = read->count;
+        return !positions.empty();
+      },
+      10s))
+      << "the direct read never carried a trigger";
+  for(std::size_t index = 0; index < positions.size(); ++index) {
+    EXPECT_LT(positions[index], count);
+    if(index > 0) {
+      EXPECT_GT(positions[index], positions[index - 1]);
+    }
+  }
+  iq.stop();
 }

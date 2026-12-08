@@ -182,7 +182,9 @@ std::expected<std::shared_ptr<InstrumentControl>, Error> Engine::reopen(std::str
     }
     auto const outcome = lifecycle_rule(visible(found->second), LifecycleCall::reopen).outcome;
     if(outcome != RFBENCH_OK) {
-      return std::unexpected{make_error(outcome, "the instrument at " + std::string{address} + " is not disconnected")};
+      // Hung is final for the instrument object (table §2.6): its library is stuck in the leaked call, and a fresh open of the address
+      // would wait behind it, so the engine never reaches it; a process restart, or driver isolation, clears the address.
+      return std::unexpected{make_error(outcome, "only a disconnected instrument reopens, the one at " + std::string{address} + " is not")};
     }
     dead = found->second.control;
     pool_bytes = found->second.pool_bytes; // the reopen keeps the budget the address was opened with

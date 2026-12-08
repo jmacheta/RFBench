@@ -88,8 +88,8 @@ TEST_F(TinySaHardware, SweepsWithPlausibleLevels) {
   auto const trace = spectrum.acquire(60s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   ASSERT_EQ(trace->levels().size(), 51U);
-  EXPECT_EQ(trace->start_hz, 75e6);
-  EXPECT_EQ(trace->stop_hz, 125e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, 75e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 125e6);
   auto const [lowest, highest] = std::ranges::minmax_element(trace->levels());
   EXPECT_GT(*lowest, -140.0F) << "noise floor";
   EXPECT_LT(*highest, 0.0F) << "no input signal is that strong";

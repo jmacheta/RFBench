@@ -11,6 +11,7 @@
 #include "rfbench/instrument.hpp"
 
 // Markers and peaks on a trace. Levels are in the trace's unit, which is logarithmic; a value that cannot be known is NaN.
+// Every function takes a spectrum.v1 result and reads its spectrum metadata; a result of another class dereferences null.
 
 namespace rfbench {
 

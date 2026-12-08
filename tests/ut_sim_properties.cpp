@@ -95,7 +95,7 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
       request.center_hz = center_hz;
       request.span_hz = std::min({span_hz, 2.0 * center_hz, 2.0 * (limits->limits.frequency_hz.max - center_hz)});
       auto [done, applied] = promised<RfbenchSpectrumSettings>();
-      control->configure(changer, request, std::move(done));
+      control->spectrum()->configure(changer, request, std::move(done));
       auto const result = wait_ok(applied, "configure");
       EXPECT_GE(result.span_hz, 1.0);
       EXPECT_GE(result.center_hz - result.span_hz / 2, limits->limits.frequency_hz.min);
@@ -113,7 +113,7 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
       request.fields = RFBENCH_SPECTRUM_REFERENCE_LEVEL;
       request.reference_level_dbm = reference(random);
       auto [done, applied] = promised<RfbenchSpectrumSettings>();
-      control->configure(changer, request, std::move(done));
+      control->spectrum()->configure(changer, request, std::move(done));
       auto const result = wait_ok(applied, "reference level");
       EXPECT_GE(result.reference_level_dbm, limits->limits.reference_level_dbm.min);
       EXPECT_LE(result.reference_level_dbm, limits->limits.reference_level_dbm.max);
@@ -130,7 +130,7 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
       std::uint64_t const taker = client(random);
       auto const epoch = control->take(taker, false);
       auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-      control->configure_source(epoch.has_value() ? taker : changer, request, std::move(done));
+      control->signal_source()->configure(epoch.has_value() ? taker : changer, request, std::move(done));
       if(epoch.has_value()) {
         owner = taker; // from now on the changes go as this client
       }
@@ -142,10 +142,10 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
     case 3: { // a device setting change reads back as the value it took
       std::string const wanted = "seed " + std::to_string(step);
       auto [done, applied] = promised<rfbench::Value>();
-      control->set_setting(changer, "sim.note", rfbench::Value{.type = RFBENCH_VALUE_TEXT, .text = wanted}, std::move(done));
+      control->device_settings()->set(changer, "sim.note", rfbench::Value{.type = RFBENCH_VALUE_TEXT, .text = wanted}, std::move(done));
       EXPECT_TRUE(applied.get().has_value());
       auto [read_done, read] = promised<rfbench::Value>();
-      control->get_setting(changer, "sim.note", std::move(read_done));
+      control->device_settings()->get(changer, "sim.note", std::move(read_done));
       auto const value = read.get();
       ASSERT_TRUE(value.has_value()) << value.error().message;
       EXPECT_EQ(value->text, wanted) << "the setting says what it was set to";
@@ -153,7 +153,7 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
     }
     default: { // a trace from the pool: the generation it reports is at least the last one seen
       auto [done, trace] = promised<std::shared_ptr<rfbench::Result const>>();
-      control->acquire(changer, 5s, std::move(done));
+      control->spectrum()->acquire(changer, 5s, std::move(done));
       auto const result = trace.get();
       if(result.has_value()) {
         EXPECT_GE((*result)->header.settings_generation, last_generation);
@@ -171,11 +171,11 @@ TEST(SimProperties, RandomSpectrumSourceAndSettingSequencesKeepTheInvariants) {
   on_request.level_dbm = -30.0;
   on_request.output_on = true;
   auto [on_done, on] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, on_request, std::move(on_done));
+  control->signal_source()->configure(1, on_request, std::move(on_done));
   ASSERT_TRUE(on.get().has_value());
   control->release(1);
   auto [off_done, state] = promised<RfbenchSignalSourceSettings>();
-  control->source_settings(2, std::move(off_done));
+  control->signal_source()->settings(2, std::move(off_done));
   EXPECT_FALSE(wait_ok(state, "after release").output_on) << "the release switched the output off";
   EXPECT_EQ(control->pool_leased_bytes(), 0U) << "every block is back in the pool";
   control.reset();
@@ -210,7 +210,8 @@ TEST(SimProperties, RandomWaveformAndSensorSequencesKeepTheInvariants) {
       request.sample_rate_hz = rate(random);
       request.record_samples = std::min<std::uint64_t>(record(random), 20000); // a small pool: the sequences must not exhaust memory
       request.segments = std::min<std::uint32_t>(segments(random), 4U);
-      request.trigger.source = 0;
+      request.trigger.source = RFBENCH_TRIGGER_SOURCE_CHANNEL;
+      request.trigger.source_index = 0;
       request.trigger.slope = RFBENCH_SLOPE_RISING;
       request.trigger.mode = RFBENCH_TRIGGER_MODE_AUTO; // a mode that always delivers, so every step is checked
       request.trigger.level = small(random) == 0 ? std::numeric_limits<double>::quiet_NaN() : 1.0;
@@ -232,9 +233,9 @@ TEST(SimProperties, RandomWaveformAndSensorSequencesKeepTheInvariants) {
         auto const record_result = scope->acquire(5s);
         ASSERT_TRUE(record_result.has_value()) << record_result.error().message;
         EXPECT_EQ(static_cast<std::uint64_t>(record_result->data.count), applied->settings.record_samples);
-        EXPECT_EQ(record_result->segments, applied->settings.segments);
-        EXPECT_EQ(record_result->waveform_channels.size(), applied->settings.channel_count);
-        EXPECT_DOUBLE_EQ(record_result->x_increment_s, 1.0 / applied->settings.sample_rate_hz);
+        EXPECT_EQ(record_result->waveform()->segments, applied->settings.segments);
+        EXPECT_EQ(record_result->waveform()->waveform_channels.size(), applied->settings.channel_count);
+        EXPECT_DOUBLE_EQ(record_result->waveform()->x_increment_s, 1.0 / applied->settings.sample_rate_hz);
         EXPECT_GE(record_result->header.settings_generation, last_scope_generation);
       }
     } else {
@@ -257,7 +258,7 @@ TEST(SimProperties, RandomWaveformAndSensorSequencesKeepTheInvariants) {
       if(small(random) == 0) {
         auto const reading = sensor->read(5s);
         ASSERT_TRUE(reading.has_value()) << reading.error().message;
-        EXPECT_TRUE(std::isfinite(reading->power_value));
+        EXPECT_TRUE(std::isfinite(reading->power()->value));
         EXPECT_EQ(reading->header.unit, applied->unit);
         EXPECT_GE(reading->header.settings_generation, last_sensor_generation);
       }

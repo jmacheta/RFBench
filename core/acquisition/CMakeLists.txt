@@ -2,7 +2,7 @@
 add_library(rfbench_acquisition STATIC)
 target_sources(
   rfbench_acquisition
-  PRIVATE instrument_control.cpp instrument_lifecycle.cpp engine.cpp buffer_pool.cpp subscriber.cpp
+  PRIVATE instrument_control.cpp capability_controllers.cpp instrument_lifecycle.cpp engine.cpp buffer_pool.cpp subscriber.cpp
   PUBLIC FILE_SET
          HEADERS
          BASE_DIRS

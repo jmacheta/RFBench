@@ -69,10 +69,10 @@ TEST(LibreVna, SweepsAndSwitchesBetweenTheAnalyzerAndTheGenerator) {
   auto const trace = spectrum.acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   EXPECT_EQ(trace->levels().size(), 1001U);
-  EXPECT_EQ(trace->start_hz, tone_hz - 1e6);
-  EXPECT_EQ(trace->stop_hz, tone_hz + 1e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, tone_hz - 1e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, tone_hz + 1e6);
   EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
-  EXPECT_EQ(trace->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
+  EXPECT_EQ(trace->header.calibration, RFBENCH_CALIBRATION_INSTRUMENT);
   EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
   EXPECT_LT(trace->levels()[500], -60.0F);
   auto const generating = generator.configure(source(-40.0, false));
@@ -102,9 +102,10 @@ TEST(LibreVna, TheGeneratorStaysUnderTheEnginesLimitAndGoesOff) {
   rfbench::InstrumentControl control{*std::move(instrument), nullptr,
                                      [&mode](std::vector<std::string> capabilities) { mode.set_value(std::move(capabilities)); }};
   control.set_max_output_level(-20.0);
-  auto const refused = wait<RfbenchSignalSourceSettings>([&](auto done) { control.configure_source(0, source(-10.0, true), std::move(done)); });
+  auto const refused =
+      wait<RfbenchSignalSourceSettings>([&](auto done) { control.signal_source()->configure(0, source(-10.0, true), std::move(done)); });
   EXPECT_EQ(refused.error().status, rfbench::safety_limit_status) << "refused before the driver sees it";
-  auto const on = wait<RfbenchSignalSourceSettings>([&](auto done) { control.configure_source(0, source(-30.0, true), std::move(done)); });
+  auto const on = wait<RfbenchSignalSourceSettings>([&](auto done) { control.signal_source()->configure(0, source(-30.0, true), std::move(done)); });
   ASSERT_TRUE(on.has_value()) << on.error().message;
   EXPECT_TRUE(on->output_on);
   EXPECT_EQ(on->level_dbm, -30.0);

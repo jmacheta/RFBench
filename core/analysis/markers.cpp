@@ -29,9 +29,9 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
  * @return its frequency
  */
 [[nodiscard]] double frequency_at(Result const &trace, std::size_t index) {
-  return trace.levels().size() < 2
-             ? trace.start_hz
-             : trace.start_hz + (trace.stop_hz - trace.start_hz) * static_cast<double>(index) / static_cast<double>(trace.levels().size() - 1);
+  return trace.levels().size() < 2 ? trace.spectrum()->start_hz
+                                   : trace.spectrum()->start_hz + (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) *
+                                                                      static_cast<double>(index) / static_cast<double>(trace.levels().size() - 1);
 }
 
 /**
@@ -48,9 +48,12 @@ constexpr std::ptrdiff_t noise_radius = 2; // points on each side of a noise mar
     return std::nullopt;
   }
   if(count == 1) {
-    return std::abs(frequency_hz - trace.start_hz) <= (trace.stop_hz - trace.start_hz) / 2 ? std::optional<std::size_t>{0} : std::nullopt;
+    return std::abs(frequency_hz - trace.spectrum()->start_hz) <= (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) / 2
+               ? std::optional<std::size_t>{0}
+               : std::nullopt;
   }
-  double const index = std::round((frequency_hz - trace.start_hz) / (trace.stop_hz - trace.start_hz) * static_cast<double>(count - 1));
+  double const index = std::round((frequency_hz - trace.spectrum()->start_hz) / (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) *
+                                  static_cast<double>(count - 1));
   return index < 0 || index > static_cast<double>(count - 1) ? std::nullopt : std::optional{static_cast<std::size_t>(index)};
 }
 

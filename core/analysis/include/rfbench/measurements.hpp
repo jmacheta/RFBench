@@ -11,7 +11,8 @@
 #include "rfbench/instrument.hpp"
 
 // Measurements, limit lines and trace math on a trace. Levels are in the trace's unit, which is logarithmic; powers are integrated with
-// the trace's equivalent noise bandwidth (ENBW). A value that cannot be known is NaN.
+// the trace's equivalent noise bandwidth (ENBW). A value that cannot be known is NaN. Every function takes a spectrum.v1 result and
+// reads its spectrum metadata; a result of another class dereferences null.
 
 namespace rfbench {
 

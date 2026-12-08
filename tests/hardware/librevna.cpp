@@ -117,10 +117,10 @@ struct Peak {
 [[nodiscard]] Peak peak_of(rfbench::Result const &trace) {
   auto const levels = trace.levels();
   auto const highest = std::ranges::max_element(levels);
-  double const step_hz = (trace.stop_hz - trace.start_hz) / static_cast<double>(levels.size() - 1);
+  double const step_hz = (trace.spectrum()->stop_hz - trace.spectrum()->start_hz) / static_cast<double>(levels.size() - 1);
   std::vector<float> sorted(levels.begin(), levels.end());
   std::ranges::sort(sorted);
-  return {.frequency_hz = trace.start_hz + step_hz * static_cast<double>(highest - levels.begin()),
+  return {.frequency_hz = trace.spectrum()->start_hz + step_hz * static_cast<double>(highest - levels.begin()),
           .level = *highest,
           .floor = sorted[sorted.size() / 2],
           .step_hz = step_hz};
@@ -162,14 +162,14 @@ TEST_F(LibreVnaHardware, SweepsSwitchesModesAndRefusesLevelsOutsideItsRange) {
   auto const trace = spectrum.acquire(30s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   EXPECT_EQ(trace->levels().size(), 1001U);
-  EXPECT_EQ(trace->start_hz, tone_hz - span_hz / 2);
-  EXPECT_EQ(trace->stop_hz, tone_hz + span_hz / 2);
+  EXPECT_EQ(trace->spectrum()->start_hz, tone_hz - span_hz / 2);
+  EXPECT_EQ(trace->spectrum()->stop_hz, tone_hz + span_hz / 2);
   EXPECT_EQ(trace->header.settings_generation, applied->settings_generation);
   Peak const peak = peak_of(*trace);
   EXPECT_LT(peak.floor, -60.0);
   EXPECT_GT(peak.floor, -140.0);
   fmt::println("spectrum: 1001 points over 2 MHz, RBW 10 kHz, sweep {:.2f} s, floor {:.1f} dBm, peak {:.1f} dBm at {:.4f} MHz",
-               static_cast<double>(trace->end.ns - trace->header.time.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
+               static_cast<double>(trace->spectrum()->end.ns - trace->header.time.ns) / 1e9, peak.floor, peak.level, peak.frequency_hz / 1e6);
   // the generator mode, output off: the analyzer refuses until a configure of its own switches back
   auto const generating = generator.configure(source(-40.0, false));
   ASSERT_TRUE(generating.has_value()) << generating.error().message;
@@ -231,14 +231,18 @@ TEST_F(LibreVnaHardware, TheGeneratorIsSeenByTheLibreSdrAndGoesOffWithItsControl
       }
     }
   } const outputs_off{control};
-  EXPECT_EQ(wait<RfbenchSignalSourceSettings>([&](auto done) { control->configure_source(0, source(-10.0, true), std::move(done)); }).error().status,
+  EXPECT_EQ(wait<RfbenchSignalSourceSettings>([&](auto done) { control->signal_source()->configure(0, source(-10.0, true), std::move(done)); })
+                .error()
+                .status,
             rfbench::safety_limit_status)
       << "above the engine's limit";
-  auto const at_40 = wait<RfbenchSignalSourceSettings>([&](auto done) { control->configure_source(0, source(-40.0, true), std::move(done)); });
+  auto const at_40 =
+      wait<RfbenchSignalSourceSettings>([&](auto done) { control->signal_source()->configure(0, source(-40.0, true), std::move(done)); });
   ASSERT_TRUE(at_40.has_value()) << at_40.error().message;
   ASSERT_TRUE(at_40->output_on);
   Peak const tone_40 = measure();
-  auto const at_30 = wait<RfbenchSignalSourceSettings>([&](auto done) { control->configure_source(0, source(-30.0, true), std::move(done)); });
+  auto const at_30 =
+      wait<RfbenchSignalSourceSettings>([&](auto done) { control->signal_source()->configure(0, source(-30.0, true), std::move(done)); });
   ASSERT_TRUE(at_30.has_value()) << at_30.error().message;
   Peak const tone_30 = measure();
   std::optional<Peak> antenna;
@@ -257,7 +261,8 @@ TEST_F(LibreVnaHardware, TheGeneratorIsSeenByTheLibreSdrAndGoesOffWithItsControl
   }
   ASSERT_TRUE(wait<void>([&](auto done) { control->outputs_off(std::move(done)); }).has_value());
   Peak const off = measure();
-  auto const again = wait<RfbenchSignalSourceSettings>([&](auto done) { control->configure_source(0, source(-40.0, true), std::move(done)); });
+  auto const again =
+      wait<RfbenchSignalSourceSettings>([&](auto done) { control->signal_source()->configure(0, source(-40.0, true), std::move(done)); });
   ASSERT_TRUE(again.has_value()) << again.error().message;
   Peak const tone_again = measure();
   control.reset(); // closing the instrument, as the engine does when it stops, switches the output off

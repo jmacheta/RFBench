@@ -1053,7 +1053,7 @@ Result Rsa::limits(RfbenchSpectrumLimits &limits) const {
   }
   limits.detectors |= 1U << RFBENCH_DETECTOR_AUTO_PEAK;
   limits.trace_modes = 1U << RFBENCH_TRACE_CLEAR_WRITE;
-  limits.triggers = 1U << RFBENCH_TRIGGER_FREE_RUN;
+  limits.triggers = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL; // free-running trace; the RSA does not arm on a trigger yet (plan §2.1)
   limits.frequency_references = 1U << RFBENCH_REFERENCE_INTERNAL;
   limits.unit = RFBENCH_UNIT_DBM;
   return {};

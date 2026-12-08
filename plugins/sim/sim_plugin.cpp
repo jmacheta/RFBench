@@ -64,13 +64,11 @@ constexpr RfbenchSpectrumSettings initial{.struct_size = sizeof(RfbenchSpectrumS
                                           .reference_level_offset_db = nan,
                                           .attenuation_db = nan,
                                           .sweep_time_s = nan,
-                                          .trigger_level_dbm = nan,
                                           .input_impedance_ohm = nan,
                                           .external_reference_hz = nan,
                                           .detector = RFBENCH_DETECTOR_PEAK,
                                           .trace_mode = RFBENCH_TRACE_CLEAR_WRITE,
                                           .average_count = 0,
-                                          .trigger = RFBENCH_TRIGGER_FREE_RUN,
                                           .frequency_reference = RFBENCH_REFERENCE_INTERNAL,
                                           .rbw_auto = true,
                                           .vbw_auto = false,
@@ -78,6 +76,13 @@ constexpr RfbenchSpectrumSettings initial{.struct_size = sizeof(RfbenchSpectrumS
                                           .sweep_time_auto = false,
                                           .preamp = false,
                                           .reserved0 = {},
+                                          .trigger =
+                                              RfbenchTrigger{.struct_size = sizeof(RfbenchTrigger), // free-running sweep: AUTO on its own input
+                                                             .source = RFBENCH_TRIGGER_SOURCE_CHANNEL,
+                                                             .type = RFBENCH_TRIGGER_TYPE_EDGE,
+                                                             .level = nan,
+                                                             .holdoff_s = nan,
+                                                             .period_s = nan},
                                           .settings_generation = 1};
 
 constexpr std::array<char const *, 3> iq_capabilities{RFBENCH_IQ_V1, RFBENCH_DEVICE_SETTINGS_V1, nullptr};
@@ -573,7 +578,7 @@ Result SimInstrument::limits(RfbenchSpectrumLimits &limits) const {
   limits.rbw_values = rbw_values.data();
   limits.detectors = detectors;
   limits.trace_modes = 1U << RFBENCH_TRACE_CLEAR_WRITE;
-  limits.triggers = 1U << RFBENCH_TRIGGER_FREE_RUN;
+  limits.triggers = 1U << RFBENCH_TRIGGER_SOURCE_CHANNEL; // free-running sweep; its only source is its own input
   limits.frequency_references = 1U << RFBENCH_REFERENCE_INTERNAL;
   return {};
 }

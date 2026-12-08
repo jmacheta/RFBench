@@ -330,7 +330,7 @@ constexpr RfbenchPlugin fake_plugin{.struct_size = sizeof(RfbenchPlugin),
  */
 [[nodiscard]] std::int64_t sim_outputs_off(InstrumentControl &control) {
   auto [done, value] = promised<rfbench::Value>();
-  control.get_setting(0, "sim.outputs_off_count", std::move(done));
+  control.device_settings()->get(0, "sim.outputs_off_count", std::move(done));
   auto const read = value.get();
   EXPECT_TRUE(read.has_value()) << read.error().message;
   return read.has_value() ? read->integer : 0;
@@ -344,7 +344,7 @@ constexpr RfbenchPlugin fake_plugin{.struct_size = sizeof(RfbenchPlugin),
  */
 void switch_sim_output_on(InstrumentControl &control, ClientId client) {
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control.configure_source(client, source(-30.0, true), std::move(done));
+  control.signal_source()->configure(client, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_TRUE(result.has_value()) << result.error().message;
 }
@@ -357,13 +357,13 @@ class SafetyLimitRefusal : public ::testing::TestWithParam<double> {};
 TEST_P(SafetyLimitRefusal, RefusesSwitchingTheOutputOnAboveTheLimit) {
   auto control = open("sim:spectrum");
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, source(GetParam(), true), std::move(done));
+  control->signal_source()->configure(0, source(GetParam(), true), std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
   EXPECT_EQ(result.error().field, RFBENCH_SOURCE_LEVEL);
   auto [read_done, read] = promised<rfbench::Value>();
-  control->get_setting(0, "sim.output_on", std::move(read_done));
+  control->device_settings()->get(0, "sim.output_on", std::move(read_done));
   EXPECT_FALSE(read.get()->boolean) << "the driver never saw the change";
 }
 
@@ -376,7 +376,7 @@ TEST(Safety, RefusesSwitchingTheOutputOnAtAnUnreadableLevel) {
   request.fields = RFBENCH_SOURCE_OUTPUT;
   request.output_on = true;
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, request, std::move(done));
+  control->signal_source()->configure(0, request, std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
@@ -386,7 +386,7 @@ TEST(Safety, RefusesSwitchingTheOutputOnAtAnUnreadableLevel) {
 TEST(Safety, AnAppliedLevelAboveTheLimitSwitchesTheOutputOffAndFails) {
   auto control = open("safety:over");
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(0, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, rfbench::safety_limit_status);
@@ -406,7 +406,7 @@ TEST(Safety, AnAppliedLevelAboveTheLimitSwitchesTheOutputOffAndFails) {
  */
 [[nodiscard]] std::expected<rfbench::Value, rfbench::Error> set_via_control(InstrumentControl &control, std::string name, rfbench::Value value) {
   auto [done, applied] = promised<rfbench::Value>();
-  control.set_setting(0, std::move(name), std::move(value), std::move(done));
+  control.device_settings()->set(0, std::move(name), std::move(value), std::move(done));
   return applied.get();
 }
 
@@ -466,7 +466,7 @@ TEST(Safety, AnUnflaggedSettingChangesAtAnUnreadableLevel) {
 TEST(Safety, OutputsGoOffAtAModeSwitch) {
   auto control = open("safety:plain");
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(0, source(-30.0, true), std::move(done));
   ASSERT_TRUE(applied.get().has_value());
   ASSERT_TRUE(fake.output_on.load());
   int const before = fake.outputs_off_calls;
@@ -474,14 +474,14 @@ TEST(Safety, OutputsGoOffAtAModeSwitch) {
   EXPECT_TRUE(switched.has_value()) << switched.error().message;
   EXPECT_GT(fake.outputs_off_calls, before) << "the engine switched the outputs off when the driver reported the mode switch";
   auto [check_done, state] = promised<RfbenchSignalSourceSettings>();
-  control->source_settings(0, std::move(check_done));
+  control->signal_source()->settings(0, std::move(check_done));
   EXPECT_FALSE(state.get()->output_on);
 }
 
 TEST(Safety, AConfigureThatSwitchesModesAndSwitchesTheOutputOnKeepsItOn) {
   auto control = open("safety:modes");
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(0, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_TRUE(result.has_value()) << result.error().message;
   EXPECT_TRUE(fake.output_on) << "the mode switch of the configure that asked the output on at a safe level keeps it";
@@ -491,7 +491,7 @@ TEST(Safety, AConfigureThatSwitchesModesAndSwitchesTheOutputOnKeepsItOn) {
 TEST(Safety, AFailedAskForTheOutputAtAModeSwitchStillSwitchesTheOutputsOff) {
   auto control = open("safety:modefail");
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(0, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(0, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, RFBENCH_ERROR_DEVICE);
@@ -511,7 +511,7 @@ TEST(Safety, OnlyTheControllerMayChangeTheInstrument) {
   auto control = open("safety:plain");
   ASSERT_TRUE(control->take(1, false).has_value());
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(2, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(2, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, rfbench::not_controller_status);
@@ -539,7 +539,7 @@ TEST(Safety, ReleaseLeavesTheInstrumentToTheNextClient) {
   ASSERT_TRUE(control->take(1, false).has_value());
   control->release(1);
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(2, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(2, source(-30.0, true), std::move(done));
   auto const result = applied.get();
   ASSERT_TRUE(result.has_value()) << result.error().message;
   EXPECT_EQ(fake.source_configures, 1);
@@ -567,7 +567,7 @@ TEST(Safety, OutputsGoOffAtClose) {
   auto control = open("safety:plain");
   ASSERT_TRUE(control->take(1, false).has_value());
   auto [done, applied] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, source(-30.0, true), std::move(done));
+  control->signal_source()->configure(1, source(-30.0, true), std::move(done));
   ASSERT_TRUE(applied.get().has_value());
   ASSERT_TRUE(fake.output_on.load()) << "the output is on before close";
   control.reset();
@@ -578,11 +578,11 @@ TEST(Safety, AReleaseFailsAQueuedChangeWithoutTouchingTheDriver) {
   auto control = open("safety:gate");
   ASSERT_TRUE(control->take(1, false).has_value());
   auto [first_done, first] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, source(-30.0, true), std::move(first_done)); // it blocks in the driver
+  control->signal_source()->configure(1, source(-30.0, true), std::move(first_done)); // it blocks in the driver
   ASSERT_TRUE(eventually([&] { return fake.in_gate.load(); }));
   auto [second_done, second] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, source(-40.0, false), std::move(second_done)); // it queues behind the blocked change
-  control->release(1);                                                        // it raises the epoch under the queued change
+  control->signal_source()->configure(1, source(-40.0, false), std::move(second_done)); // it queues behind the blocked change
+  control->release(1);                                                                  // it raises the epoch under the queued change
   fake.gate_open = true;
   EXPECT_TRUE(first.get().has_value());
   auto const queued = second.get();
@@ -596,10 +596,10 @@ TEST(Safety, AForcedTakeoverFailsAQueuedChangeWithoutTouchingTheDriver) {
   auto const old_epoch = control->take(1, false);
   ASSERT_TRUE(old_epoch.has_value()) << old_epoch.error().message;
   auto [first_done, first] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, source(-30.0, true), std::move(first_done)); // it blocks in the driver
+  control->signal_source()->configure(1, source(-30.0, true), std::move(first_done)); // it blocks in the driver
   ASSERT_TRUE(eventually([&] { return fake.in_gate.load(); }));
   auto [second_done, second] = promised<RfbenchSignalSourceSettings>();
-  control->configure_source(1, source(-40.0, false), std::move(second_done)); // it queues behind the blocked change
+  control->signal_source()->configure(1, source(-40.0, false), std::move(second_done)); // it queues behind the blocked change
   auto const taken = control->take(2, true);
   ASSERT_TRUE(taken.has_value()) << taken.error().message;
   fake.gate_open = true;
@@ -610,7 +610,7 @@ TEST(Safety, AForcedTakeoverFailsAQueuedChangeWithoutTouchingTheDriver) {
   EXPECT_EQ(queued.error().status, rfbench::not_controller_status) << "the old controller's queued change never runs";
   EXPECT_EQ(fake.source_configures, 1) << "the refused change never reaches the driver";
   auto [check_done, check] = promised<RfbenchSignalSourceSettings>();
-  control->source_settings(2, std::move(check_done)); // it queues behind the outputs-off of the takeover, so its answer shows the end state
+  control->signal_source()->settings(2, std::move(check_done)); // it queues behind the outputs-off of the takeover, so its answer shows the end state
   auto const state = check.get();
   ASSERT_TRUE(state.has_value()) << state.error().message;
   EXPECT_GE(fake.outputs_off_calls, 1);

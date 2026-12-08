@@ -48,7 +48,7 @@ inline void free_block(void *context, std::byte *memory) noexcept {
   rfbench::Result trace;
   trace.header.capability_id = RFBENCH_SPECTRUM_V1;
   trace.header.unit = RFBENCH_UNIT_DBM;
-  trace.stop_hz = static_cast<double>(levels.size() == 0 ? 0 : levels.size() - 1);
+  trace.spectrum()->stop_hz = static_cast<double>(levels.size() == 0 ? 0 : levels.size() - 1);
   trace.data = {.block = block_of(levels.size(), 1),
                 .count = static_cast<std::uint32_t>(levels.size()),
                 .channels = 1,
@@ -74,7 +74,7 @@ inline void free_block(void *context, std::byte *memory) noexcept {
   rfbench::Result trace;
   trace.header.capability_id = RFBENCH_SPECTRUM_V1;
   trace.header.unit = RFBENCH_UNIT_DBM;
-  trace.stop_hz = static_cast<double>(levels.size() == 0 ? 0 : levels.size() - 1);
+  trace.spectrum()->stop_hz = static_cast<double>(levels.size() == 0 ? 0 : levels.size() - 1);
   trace.data = {.block = block_of(levels.size(), 2),
                 .count = static_cast<std::uint32_t>(levels.size()),
                 .channels = 2,

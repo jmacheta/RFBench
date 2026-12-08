@@ -723,12 +723,12 @@ TEST_F(Rsa, ATraceIsInDbmFromTheLibrarysStartToItsStop) {
   auto const trace = spectrum.acquire(1s);
   ASSERT_TRUE(trace.has_value()) << trace.error().message;
   EXPECT_EQ(trace->levels().size(), 801U);
-  EXPECT_EQ(trace->start_hz, 88e6);
-  EXPECT_EQ(trace->stop_hz, 108e6);
+  EXPECT_EQ(trace->spectrum()->start_hz, 88e6);
+  EXPECT_EQ(trace->spectrum()->stop_hz, 108e6);
   EXPECT_EQ(trace->header.unit, RFBENCH_UNIT_DBM);
   EXPECT_FLOAT_EQ(trace->levels()[0], -50.0F);
   EXPECT_EQ(trace->negative_levels().size(), 0U);
-  EXPECT_LT(trace->header.time.ns, trace->end.ns);
+  EXPECT_LT(trace->header.time.ns, trace->spectrum()->end.ns);
 }
 
 TEST_F(Rsa, AutoPeakDeliversThePeaksAndTheNegativePeaks) {
@@ -772,9 +772,9 @@ TEST_F(Rsa, TheCalibrationSaysWhetherAnAlignmentIsNeeded) {
   auto const instrument = open();
   auto const spectrum = *instrument.spectrum();
   fake.alignment_needed = true;
-  EXPECT_EQ(spectrum.acquire(1s)->calibration, RFBENCH_CALIBRATION_RELATIVE);
+  EXPECT_EQ(spectrum.acquire(1s)->header.calibration, RFBENCH_CALIBRATION_RELATIVE);
   fake.alignment_needed = false;
-  EXPECT_EQ(spectrum.acquire(1s)->calibration, RFBENCH_CALIBRATION_INSTRUMENT);
+  EXPECT_EQ(spectrum.acquire(1s)->header.calibration, RFBENCH_CALIBRATION_INSTRUMENT);
 }
 
 TEST_F(Rsa, TheTimeSourceIsTheLibrarysReferenceTime) {

@@ -42,7 +42,7 @@ constexpr std::uint32_t fake_points = 11;
 
 // How a life: instrument behaves, chosen by the address. Each is one lever a test pulls to park the instrument in a state, to
 // make a driver call hang so a race becomes deterministic, or to make a call of the device fail.
-enum class Mode : std::uint8_t { plain, slow_settings, slow_configure, gone, slow_open, slow_close, refuse_outputs };
+enum class Mode : std::uint8_t { plain, slow_settings, slow_configure, gone, slow_open, slow_close, refuse_outputs, hang };
 
 // One blocking lever: while armed, a matching driver call parks here until the test disarms it or the call is aborted.
 class Gate {
@@ -75,6 +75,19 @@ public:
     std::scoped_lock const lock{mutex};
     return inside > 0;
   }
+  // Waits while armed and ignores abort: the driver call never returns until the test disarms it, so the engine's watchdog calls it hung.
+  void wait_blocking() {
+    std::unique_lock lock{mutex};
+    if(!armed) {
+      return;
+    }
+    ++inside;
+    cv.notify_all();
+    while(armed) {
+      cv.wait_for(lock, 1ms);
+    }
+    --inside;
+  }
 
 private:
   std::mutex mutex;
@@ -89,6 +102,7 @@ struct Fake {
   Gate configure;             // blocks a real configure (configure with fields)
   Gate open_gate;             // blocks the driver open
   Gate close_gate;            // blocks the driver close
+  Gate hang;                  // blocks an acquire forever, ignoring abort: the watchdog moves the instrument to Hung
   std::atomic<int> calls = 0; // capability calls the driver saw, so a test can check a refused call never reaches it
   std::mutex log_mutex;
   std::vector<std::string> log; // driver-side events in order, for the close/shutdown order checks
@@ -128,6 +142,9 @@ void log_event(std::string event) {
   if(address == "life:refuse_outputs") {
     return Mode::refuse_outputs;
   }
+  if(address == "life:hang") {
+    return Mode::hang;
+  }
   return Mode::plain;
 }
 
@@ -139,6 +156,7 @@ void disarm_all() {
   fake.configure.disarm();
   fake.open_gate.disarm();
   fake.close_gate.disarm();
+  fake.hang.disarm();
 }
 
 constexpr std::array<char const *, 2> life_capabilities{RFBENCH_SPECTRUM_V1, nullptr};
@@ -219,6 +237,9 @@ public:
     rfbench::driver::AbortGate::Call const call{gate};
     if(gone()) {
       return fail(RFBENCH_ERROR_DISCONNECTED, "gone");
+    }
+    if(mode == Mode::hang) {
+      fake.hang.wait_blocking(); // the call never returns until the test disarms it: the engine's watchdog moves it to Hung
     }
     report(applied);
     std::this_thread::sleep_for(1ms);
@@ -352,6 +373,8 @@ template <class T> [[nodiscard]] std::pair<rfbench::Done<T>, std::shared_ptr<Acc
     return "life:slow_configure";
   case LifecycleState::disconnected:
     return "life:gone";
+  case LifecycleState::hung:
+    return "life:hang";
   case LifecycleState::closing:
     return "life:slow_close";
   case LifecycleState::closed:
@@ -411,22 +434,29 @@ std::shared_ptr<rfbench::InstrumentControl> open_to_open(rfbench::Engine &engine
     request.center_hz = 2e9;
     request.span_hz = 2e6;
     request.fields = RFBENCH_SPECTRUM_FREQUENCY;
-    control->configure(1, request, [](auto const &) {}); // a real configure that blocks: the instrument is Busy
+    control->spectrum()->configure(1, request, [](auto const &) {}); // a real configure that blocks: the instrument is Busy
     EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::busy; }));
     return control;
   }
   case LifecycleState::streaming: {
     auto control = open_to_open(engine, address);
-    keep = control->add_subscriber(rfbench::Subscriber::Policy::latest); // held for the whole case: it keeps the instrument sweeping
+    keep = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest); // held for the whole case: it keeps the instrument sweeping
     EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::streaming; }));
     return control;
   }
   case LifecycleState::disconnected: {
     auto control = open_to_open(engine, address); // the initial settings read is the gone driver's one allowed call
     auto [gone_done, gone] = promised<rfbench::SpectrumLimits>();
-    control->limits(0, std::move(gone_done)); // the next call says gone: the instrument becomes Disconnected
+    control->spectrum()->limits(0, std::move(gone_done)); // the next call says gone: the instrument becomes Disconnected
     EXPECT_FALSE(gone.get().has_value());
     EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::disconnected; }));
+    return control;
+  }
+  case LifecycleState::hung: {
+    auto control = open_to_open(engine, address); // the settings read of a hang instrument is not the blocking call; only the acquire is
+    fake.hang.arm();
+    keep = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest); // the sweep's acquire parks forever: the watchdog calls it hung
+    EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::hung; })) << "the watchdog did not move the instrument to Hung";
     return control;
   }
   }
@@ -465,17 +495,17 @@ std::shared_ptr<rfbench::InstrumentControl> open_to_open(rfbench::Engine &engine
   }
   case LifecycleCall::read: {
     auto [done, flag] = observe_done<rfbench::SpectrumLimits>();
-    control->limits(0, std::move(done));
+    control->spectrum()->limits(0, std::move(done));
     return refused(*flag);
   }
   case LifecycleCall::configure: {
     auto [done, flag] = observe_done<RfbenchSpectrumSettings>();
-    control->configure(0, rfbench::make_spectrum_settings(), std::move(done));
+    control->spectrum()->configure(0, rfbench::make_spectrum_settings(), std::move(done));
     return refused(*flag);
   }
   case LifecycleCall::acquire: {
     auto [done, flag] = observe_done<ResultPointer>();
-    control->acquire(0, 5s, std::move(done));
+    control->spectrum()->acquire(0, 5s, std::move(done));
     return refused(*flag);
   }
   case LifecycleCall::outputs_off: {
@@ -486,7 +516,7 @@ std::shared_ptr<rfbench::InstrumentControl> open_to_open(rfbench::Engine &engine
   case LifecycleCall::subscribe: // handled in check_rule: a refusal is a null pointer, it carries no status to compare
     return std::nullopt;
   case LifecycleCall::unsubscribe:
-    control->remove_subscriber(nullptr); // cleanup, never refused
+    control->spectrum()->remove_subscriber(nullptr); // cleanup, never refused
     return std::nullopt;
   case LifecycleCall::take: {
     auto taken = control->take(1, false);
@@ -559,13 +589,15 @@ std::shared_ptr<rfbench::InstrumentControl> open_to_open(rfbench::Engine &engine
 }
 
 /**
- * One capability class of the sim and the control-level call that exercises it, for the §2.6 scenario table. The scenario faults use
+ * One capability class of the sim and the controller-level calls that exercise it, for the §2.6 scenario table. The scenario faults use
  * until_reopen, so the second open of the address — the Engine's reopen — meets the device after it came back.
  */
 struct ClassScenario {
   std::string_view name;
-  std::string body;                                                      // the scenario JSON, with its disconnect fault
-  std::function<RfbenchStatus(rfbench::InstrumentControl &)> class_call; // one control call of this class
+  std::string body;                                                        // the scenario JSON, with its disconnect fault
+  std::function<RfbenchStatus(rfbench::InstrumentControl &)> class_call;   // one acquire or configure of the instance's controller
+  std::function<RfbenchStatus(rfbench::InstrumentControl &)> refused_read; // a read of the same controller, for the refusal checks
+  std::function<std::shared_ptr<rfbench::Subscriber>(rfbench::InstrumentControl &)> subscribe; // nullptr for a class that does not stream
 };
 
 inline std::string last_error_message; // the message behind the last run_status failure, for the failure text
@@ -640,10 +672,10 @@ void check_rule(LifecycleRule const &rule) {
   }
 
   if(rule.call == LifecycleCall::subscribe) { // the only call whose refusal is observable as a null pointer, not a status
-    auto subscriber = control->add_subscriber(rfbench::Subscriber::Policy::latest);
+    auto subscriber = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest);
     EXPECT_EQ(subscriber != nullptr, rule.outcome == RFBENCH_OK) << to_string(rule.from) << "+" << to_string(rule.call);
     if(subscriber != nullptr) {
-      control->remove_subscriber(subscriber);
+      control->spectrum()->remove_subscriber(subscriber);
     }
     return; // Cleaner tears the case down
   }
@@ -675,7 +707,7 @@ TEST(InstrumentLifecycle, TableCoversEveryStateAndCall) {
                 rule.outcome == RFBENCH_ERROR_BUSY || rule.outcome == RFBENCH_ERROR_IN_USE)
         << "an outcome outside the plan §2.6 vocabulary at " << to_string(rule.from) << "+" << to_string(rule.call);
   }
-  EXPECT_EQ(pairs.size(), 7U * 12U) << "every state meets every call once";
+  EXPECT_EQ(pairs.size(), 8U * 12U) << "every state meets every call once";
 }
 
 // A parameterized test over the transition table: one case per (state, call) pair.
@@ -707,23 +739,25 @@ TEST(InstrumentLifecycle, DisconnectNotifiesTheListenerAndRefusedCallsNeverReach
   auto instrument = rfbench::Instrument::open("life:gone");
   ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
   int const id = fake.next_id.load(); // the gone instrument, the only one this test made
-  auto control = std::make_unique<rfbench::InstrumentControl>(std::move(instrument).value(),
+  auto control = std::make_shared<rfbench::InstrumentControl>(std::move(instrument).value(),
                                                               [&](LifecycleState state) { told = told || state == LifecycleState::disconnected; });
   ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::open; })); // the initial settings read is gone's one allowed call
 
   auto [first_done, first] = promised<rfbench::SpectrumLimits>();
-  control->limits(0, std::move(first_done));
+  control->spectrum()->limits(0, std::move(first_done));
   EXPECT_FALSE(first.get().has_value());
   EXPECT_EQ(control->state(), LifecycleState::disconnected);
   EXPECT_TRUE(told) << "the listener saw Disconnected";
 
   int const calls_before = fake.calls.load();
-  EXPECT_EQ(run_status<rfbench::SpectrumLimits>([&control](auto done) { control->limits(0, std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(run_status<RfbenchSpectrumSettings>([&control](auto done) { control->configure(0, rfbench::make_spectrum_settings(), std::move(done)); }),
+  EXPECT_EQ(run_status<rfbench::SpectrumLimits>([&control](auto done) { control->spectrum()->limits(0, std::move(done)); }),
             RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(run_status<ResultPointer>([&control](auto done) { control->acquire(0, 2s, std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
+  EXPECT_EQ(run_status<RfbenchSpectrumSettings>(
+                [&control](auto done) { control->spectrum()->configure(0, rfbench::make_spectrum_settings(), std::move(done)); }),
+            RFBENCH_ERROR_DISCONNECTED);
+  EXPECT_EQ(run_status<ResultPointer>([&control](auto done) { control->spectrum()->acquire(0, 2s, std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
   EXPECT_EQ(run_status<void>([&control](auto done) { control->outputs_off(std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(control->add_subscriber(rfbench::Subscriber::Policy::latest), nullptr);
+  EXPECT_EQ(control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest), nullptr);
   auto const taken = control->take(1, false);
   ASSERT_FALSE(taken.has_value());
   EXPECT_EQ(taken.error().status, RFBENCH_ERROR_DISCONNECTED);
@@ -877,7 +911,7 @@ TEST(EngineLifecycle, ReopenSwitchesTheOutputsOffBeforeAnyOtherCall) {
   rfbench::Engine engine;
   auto control = open_to_open(engine, "life:gone"); // the initial settings read is the gone driver's one allowed call
   auto [done, gone] = promised<rfbench::SpectrumLimits>();
-  control->limits(0, std::move(done));
+  control->spectrum()->limits(0, std::move(done));
   EXPECT_FALSE(gone.get().has_value());
   ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::disconnected; }));
 
@@ -899,7 +933,7 @@ TEST(EngineLifecycle, ReopenRefusedWhenTheFreshDeviceCannotSwitchItsOutputsOff) 
   rfbench::Engine engine;
   auto control = open_to_open(engine, "life:refuse_outputs"); // the initial settings read is this device's one allowed call
   auto [done, gone] = promised<rfbench::SpectrumLimits>();
-  control->limits(0, std::move(done));
+  control->spectrum()->limits(0, std::move(done));
   EXPECT_FALSE(gone.get().has_value());
   ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::disconnected; }));
 
@@ -929,7 +963,7 @@ TEST(EngineLifecycle, CloseDuringReopenClosesTheInstrumentTheReopenBrought) {
   rfbench::Engine engine;
   auto control = open_to_open(engine, "life:gone");
   auto [first_done, first] = promised<rfbench::SpectrumLimits>();
-  control->limits(0, std::move(first_done));
+  control->spectrum()->limits(0, std::move(first_done));
   ASSERT_FALSE(first.get().has_value());
   ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::disconnected; }));
 
@@ -959,29 +993,45 @@ namespace {
 std::array<ClassScenario, 5> const class_scenarios{{
     {"spectrum", R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
      [](rfbench::InstrumentControl &control) {
-       return run_status<ResultPointer>([&control](auto done) { control.acquire(0, 5s, std::move(done)); });
-     }},
+       return run_status<ResultPointer>([&control](auto done) { control.spectrum()->acquire(0, 5s, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) {
+       return run_status<rfbench::SpectrumLimits>([&control](auto done) { control.spectrum()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) { return control.spectrum()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
     {"iq", R"({"capabilities":[{"class":"iq.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
      [](rfbench::InstrumentControl &control) {
-       return run_status<ResultPointer>([&control](auto done) { control.acquire(0, 5s, std::move(done)); });
-     }},
+       return run_status<ResultPointer>([&control](auto done) { control.iq()->acquire(0, 5s, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) {
+       return run_status<RfbenchIqLimits>([&control](auto done) { control.iq()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) { return control.iq()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
     {"signal_source", R"({"capabilities":[{"class":"signal_source.v1"}],"faults":{"disconnect_calls":1,"until_reopen":true}})",
      [](rfbench::InstrumentControl &control) {
        return run_status<RfbenchSignalSourceSettings>(
-           [&control](auto done) { control.configure_source(0, rfbench::make_source_settings(), std::move(done)); });
-     }},
-    {"waveform",
-     R"({"capabilities":[{"class":"waveform.v1"},{"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number"}]}],
-        "faults":{"disconnect_calls":1,"until_reopen":true}})",
+           [&control](auto done) { control.signal_source()->configure(0, rfbench::make_source_settings(), std::move(done)); });
+     },
      [](rfbench::InstrumentControl &control) {
-       return run_status<rfbench::Value>([&control](auto done) { control.get_setting(0, "sim.knob", std::move(done)); });
-     }},
-    {"power_sensor",
-     R"({"capabilities":[{"class":"power_sensor.v1"},{"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number"}]}],
-        "faults":{"disconnect_calls":1,"until_reopen":true}})",
+       return run_status<RfbenchSignalSourceLimits>([&control](auto done) { control.signal_source()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &) { return std::shared_ptr<rfbench::Subscriber>{}; }},
+    {"waveform", R"({"capabilities":[{"class":"waveform.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
      [](rfbench::InstrumentControl &control) {
-       return run_status<rfbench::Value>([&control](auto done) { control.get_setting(0, "sim.knob", std::move(done)); });
-     }},
+       return run_status<ResultPointer>([&control](auto done) { control.waveform()->acquire(0, 5s, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) {
+       return run_status<RfbenchWaveformLimits>([&control](auto done) { control.waveform()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) { return control.waveform()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
+    {"power_sensor", R"({"capabilities":[{"class":"power_sensor.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
+     [](rfbench::InstrumentControl &control) {
+       return run_status<ResultPointer>([&control](auto done) { control.power_sensor()->acquire(0, 5s, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) {
+       return run_status<RfbenchPowerSensorLimits>([&control](auto done) { control.power_sensor()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) { return control.power_sensor()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
 }};
 
 } // namespace
@@ -1010,22 +1060,27 @@ TEST_P(ClassScenarios, DisconnectAndReopenThroughTheEngine) {
   auto control = std::move(opened).value();
   ASSERT_TRUE(eventually([&] { return control->state() == LifecycleState::open; }));
 
+  // The class streams through its controller and its subscriber: the queue gets a result just like the acquire does. A null
+  // subscription is a class that carries no stream (the source).
+  auto const subscription = test.subscribe(*control);
   // The class call works while the device is present; a mid-sweep fault may already strike within the first acquire.
   RfbenchStatus status = test.class_call(*control);
   EXPECT_TRUE(status == RFBENCH_OK || status == RFBENCH_ERROR_DISCONNECTED) << test.name << ": " << last_error_message;
+  if(subscription != nullptr && status == RFBENCH_OK) {
+    EXPECT_TRUE(subscription->next(5s).result != nullptr) << test.name << ": the subscriber got no result";
+  }
   for(int tries = 0; status == RFBENCH_OK && tries < 20; ++tries) {
     status = test.class_call(*control); // the scenario fault strikes within a bounded number of calls
   }
   ASSERT_EQ(status, RFBENCH_ERROR_DISCONNECTED) << test.name;
   EXPECT_TRUE(eventually([&] { return control->state() == LifecycleState::disconnected; }));
 
-  EXPECT_EQ(run_status<rfbench::SpectrumLimits>([&control](auto done) { control->limits(0, std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(run_status<ResultPointer>([&control](auto done) { control->acquire(0, 2s, std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
+  EXPECT_EQ(test.refused_read(*control), RFBENCH_ERROR_DISCONNECTED) << test.name << ": a read of the gone device answers at once";
   EXPECT_EQ(run_status<void>([&control](auto done) { control->outputs_off(std::move(done)); }), RFBENCH_ERROR_DISCONNECTED);
   auto const taken = control->take(1, false);
   ASSERT_FALSE(taken.has_value());
   EXPECT_EQ(taken.error().status, RFBENCH_ERROR_DISCONNECTED);
-  EXPECT_EQ(control->add_subscriber(rfbench::Subscriber::Policy::latest), nullptr);
+  EXPECT_EQ(test.subscribe(*control), nullptr) << test.name << ": a gone device refuses a new subscription";
   ASSERT_FALSE(engine.open(address).has_value());
   EXPECT_EQ(engine.open(address).error().status, RFBENCH_ERROR_IN_USE) << "the dead handle still holds the address";
 

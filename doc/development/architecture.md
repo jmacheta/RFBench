@@ -138,8 +138,10 @@ Blocks start on a 64-byte boundary and return to the pool through a release that
 state lives on in that release, so a block may outlive the pool. The
 control thread leases a block, hands it to the driver through the capability's `RfbenchBuffer`, and closes the block and the
 sanitized metadata into an immutable `Result` (`result.hpp`) that owns the block and returns it to the pool when the last owner lets
-go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit) plus the
-capability's metadata and `std::span` views of the channels — a channel is a strided view, and the AUTO_PEAK trace keeps its
+go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit,
+calibration state) plus the metadata of the class that produced it — one small group per class (`spectrum`, `iq`,
+`waveform`, `power`), not one fat struct, so a new class adds its group without growing every result — and `std::span`
+views of the channels; a channel is a strided view, and the AUTO_PEAK trace keeps its
 negative peaks in channel 1. A waveform record adds the segment dimension (channel c of segment s starts at the channel's bytes
 plus `segment_stride_bytes` × s, with the per-channel descriptions and the trigger time of every segment as owned copies) and a
 power reading closes as a `Result` with no data block at all. Subscribers and waiting acquires get the same `std::shared_ptr<Result const>`, so the address the
@@ -154,7 +156,7 @@ condition variable and never waits for the reader; there are no lock-free struct
 
 ## Instrument lifecycle
 
-An instrument lives in the states of plan §2.6 — Closed, Opening, Open, Busy, Streaming, Disconnected, Closing — and the transition table of
+An instrument lives in the states of plan §2.6 — Closed, Opening, Open, Busy, Streaming, Disconnected, Hung, Closing — and the transition table of
 `core/acquisition/instrument_lifecycle.hpp` is the single source of their rules: a data table with one rule per (state, call) pair, its outcome and
 the state the call enters. `InstrumentControl` enforces it, so every user call meets a defined outcome and nothing ever hangs or throws across the API:
 a refused call answers at once on its own thread with `RFBENCH_ERROR_WRONG_STATE` (a closed or closing instrument) or `RFBENCH_ERROR_DISCONNECTED` (the
@@ -164,12 +166,37 @@ overtakes answers `RFBENCH_ERROR_ABORTED`, because closing is the engine abortin
 the instrument to Disconnected, from which only `close` (or an `Engine` reopen) takes it, and once Closing begins nothing pulls the instrument back
 out of it.
 
+A driver call that never returns is the failure review §3.6 feared, and the watchdog answers it: a call that runs past ten times
+the timeout it carries, with a floor of 1 s, moves the instrument to Hung. Every driver call is given the budget of what it does, so no
+healthy path trips it: a round is timed with the acquire slice, and the calls a round still contains — a stream start, a settings read,
+a second acquire after the block grew, a derived spectrum's retune — widen the running call's deadline to their own budget first. The
+watchdog watches one call ID at a time, so the end of a call and the start of the next cannot hand the hung verdict to a fresh call. It
+declares Hung, answers the caller of the request that hung (the driver returning late from that call finds the request answered and
+delivers nothing, so no caller is ever left hanging — and no answer is ever doubled), and fails every waiting acquire and queued request
+as if the device were gone, and abandons the control thread where it stands: the driver instance is leaked on
+purpose and the `InstrumentControl` pins itself, so the parked thread keeps valid memory if the call ever returns. Nothing may
+reach the stuck library again — outputs cannot be switched off and that is logged as an error, not hidden — and `close` of a Hung
+instrument returns at once without joining the abandoned thread — it detaches it, so even the process exit does not wait — taking
+the state to Closed so the `Engine` frees the address. Only a control no `shared_ptr` owns cannot pin itself, and its `close` waits
+for the abandoned call to return rather than free memory that thread may still write: a driver stuck forever then keeps the destructor
+waiting, which is the truth of a stuck library without process isolation, and better than a use-after-free. Close that races the watchdog
+waits for the call's outcome, never longer than the watchdog limit, and takes the Hung path if the call crosses it. The watchdog measures
+the calls made through the engine's
+driver-call wrapper — the sweeps, the acquires and every settings call; the few engine-internal calls that run outside a wrapper
+(the mode-switch kill, the outputs-off and stream stops at close) sit outside its reach, and a driver that hangs in one of those
+waits for the process isolation of the plan's later step. Isolating hung drivers in a child process is that step (before S8b),
+not built; the sim's scenario faults `hang_calls` and `hang_control_calls` park a data call and a settings call until the test
+releases them, which is how `tests/ut_scenarios.cpp` proves close and shutdown return within limits and the hung request's caller
+is answered.
+
 `Engine` (`core/acquisition/engine.hpp`) is the one place that opens and closes instruments: it holds each address exactly once, answers a second
 open of a held address — also one still Opening — with `RFBENCH_ERROR_IN_USE` and one whose close is running with `RFBENCH_ERROR_BUSY`, closes
 idempotently, and on shutdown closes its instruments in the reverse order of opening with every output switched off first, which
 `InstrumentControl::close` already does before the driver closes. A disconnect during a sweep, a stream or a configuration leaves the instrument Disconnected and its handle keeps the
 address; `Engine::reopen` closes the dead handle and opens the address again, switching the outputs off on the returned device before any other
-call reaches it. There is no background reconnect: reopening is an explicit call. The sim's scenario fault `until_reopen` moves a device's return
+call reaches it. A Hung instrument cannot be reopened — its library is stuck in the leaked call and a fresh open would wait behind it — so
+Hung is final for that instrument object and only a process restart, or driver isolation, clears its address. There is no background reconnect:
+reopening is an explicit call. The sim's scenario fault `until_reopen` moves a device's return
 to a later open of the address, so the whole cycle runs deterministically; the tests are one parameterized case per pair of the table on a gated
 fake driver (`tests/ut_lifecycle.cpp`) and the §2.6 scenarios per capability class through the Engine.
 
@@ -224,15 +251,46 @@ USB serial, a binary block from a slow instrument) is read in chunks with queued
 them, a sweep's completion is polled (status byte, event register) or signalled (service request) instead of waited for
 with `*OPC?`, and an abort travels on the protocol's out-of-band channel (the HiSLIP asynchronous channel, the VXI-11
 abort channel, the USBTMC control endpoint); a raw socket or a serial port gets the instrument's abort command between
-steps. A blocking driver call (connecting to an RSA, restarting its stream after a setting change, a SCPI reply that has
+steps. The driver's `abort` itself must not block (plugin.h): the engine repeats it every 10 ms on a thread that holds the
+instrument's lock, and a blocking abort would stall the whole engine behind it. A blocking driver call (connecting to an RSA, restarting its stream after a setting change, a SCPI reply that has
 not started) keeps the control thread for its own duration; the instrument reports itself `busy` meanwhile (`sweeping` while it only sweeps), and queued
 requests run afterwards. A driver restarts its acquisition itself when a setting needs it (every setting on the RSA, and on an
 SDR through the SoapySDR driver, since a SoapySDR module does not say which samples follow a retune), drops the samples taken before the change, and marks each block with the generation of the
 settings it was taken with. The throughput targets are in
 [interfaces](../functional/interfaces.md#performance-targets).
 
-`InstrumentControl` (`instrument_control.hpp`) is that control thread for `spectrum.v1`, `signal_source.v1` and
-`device_settings.v1` today. It holds the instrument's maximum output level and runs the fixed safety rules of plan §2.4
+`InstrumentControl` (`instrument_control.hpp`) is that control thread and the core of an open instrument: the request
+queue, the epoch and arbiter, the lifecycle, the watchdog, the safety limit and the `BufferPool`. Around it stand the
+capability controllers, one class per capability and one controller per instance the driver declares
+(`capability_controllers.cpp`): `SpectrumController`, `IqController`, `WaveformController` and `PowerSensorController`
+stream results from the pool to their `Subscriber` queues and waiting acquires — every class reaches consumers the way
+traces always did — and `SignalSourceController` and `DeviceSettingsController` queue their calls. A consumer addresses a
+class by instance through `control->spectrum(i)`, `iq(i)`, `waveform(i)`, `power_sensor(i)`, `signal_source(i)` or
+`device_settings(i)`; the answer is nullptr when the instrument has no such instance, and a controller lives as long as
+the core, also after close, so a refused call still answers with the state's error.
+
+Adding a capability class means writing its controller and naming it in the core: a row of the registration table, a
+forward declaration and a typed accessor per instance in `instrument_control`; the control thread, the queue, the epoch,
+the lifecycle, the watchdog and the safety limit themselves do
+not change. A controller needs: the class ID it serves and its host capability handle (the core takes the handle back at
+close and the controller answers by state from then on); lifecycle-and-epoch-gated queueing of the class's calls through
+the core's queue and driver-call wrapper; and, if it streams, one `round()` that takes one result from the driver inside
+the wrapper (its watchdog budget, abortable), an `active()` gate on the class's and the instance's ACTIVE flags, and the release of its
+handles. Work one class's call owes another — a device setting reads the signal source's level for the safety rules, and reloads the
+spectrum's generation after a change — goes through the core's accessors; the core is the one place that names every class, and it also
+knows which instrument has a native spectrum. The core's scheduler round-robins the streaming controllers: while anybody waits for a class's results, its
+controller gets a slice of at most 100 ms, then the queue and the other classes are served again, so a long sweep never
+holds the thread from a configure or from another class; a stream in its retry pause is slept through, not spun on. A class or instance
+whose ACTIVE flag is off is not polled: its subscribers
+are paused, its acquires fail at once with `RFBENCH_ERROR_WRONG_MODE` (review §3.6 pt 1), and a driver stream it leaves running is
+stopped; a mode switch that turns it
+back on resumes the subscriptions that stayed attached, on a freshly started stream. A round passes silently — nobody is failed — when a slice did not
+finish, when the pool has no free block (the next delivered result then carries `RFBENCH_RESULT_GAP`), or when the result
+came in a stale settings generation; each controller watches its class's generation and reloads its settings on a
+mismatch. A result carries the metadata group of its own class only (the variant in `result.hpp`), read through the
+`spectrum()`, `iq()`, `waveform()` and `power()` accessors, so a new class adds its group without growing the other results.
+
+The core holds the instrument's maximum output level and runs the fixed safety rules of plan §2.4
 on the control thread, where nothing else can change the instrument between a check and a call, over every source
 configure and over every device setting flagged `RFBENCH_SETTING_OUTPUT`: a level above the limit, NaN included, is
 refused, switching an output on at a level above the limit or at a level the engine cannot read is refused with the
@@ -244,28 +302,30 @@ after it. After every driver call it asks the instrument whether the driver repo
 engine switches every output off first — unless the configure or set that switched modes itself asked to switch an
 output on at a guarded level and applied it, which is the state its requester wants; a failed asked call verified
 nothing and gets the kill — then reads the
-identity and hands the capabilities usable now to the listener the owner gave it. An instrument that has
+identity, tells the controllers which classes are active now, and hands the capabilities usable now to the listener the
+owner gave it. An instrument that has
 `iq.v1` and no `spectrum.v1` gets the engine's `IqSpectrum` (`derived_spectrum.hpp`) from `Instrument`, a `spectrum.v1`
-built with the tables of `driver.hpp`, so that `InstrumentControl`, the server and the GUI handle it as any other
-spectrum. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
+built with the tables of `driver.hpp`, so that the controllers, the server and the GUI handle it as any other
+spectrum; its streaming is gated by `iq.v1`'s ACTIVE flag, since it is the IQ stream. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
 than the segment needs, and computes each segment there with pocketfft (header-only, single-threaded, the frames of a
 segment in one batched call). A retune, which restarts the SoapySDR driver's stream, takes 30 to 135 ms, far longer than the
 computation of a segment, so no thread pool is used yet; the stream thread and the DSP pool are on the
-[plan's deferred list](mvp_plan.md#8-deferred-with-a-trigger-and-an-extension-point). The trace modes are applied by `InstrumentControl` to the traces of every `spectrum.v1`, on its control
+[plan's deferred list](mvp_plan.md#8-deferred-with-a-trigger-and-an-extension-point). The trace modes are applied by the
+spectrum controller to the traces of every `spectrum.v1`, on the control
 thread, because the cost of a fold is far below that of a sweep. Its settings generation is its own: it grows with every change of its
 settings and of the IQ settings by others, its own retunes keep it, and it drops blocks of another IQ generation than
-the one it tuned. A device setting is a request like the others (`describe_settings`,
-`get_setting`, `set_setting`); a change reads the spectrum settings back afterwards, so that the thread knows the new
+the one it tuned. A device setting is a request like the others (`describe`, `get`, `set`);
+a change reads the spectrum settings back afterwards, so that the thread knows the new
 settings generation and drops the traces of the old one, and `IqSpectrum` reads the IQ settings back at every configure,
 so that a change of the stream by a device setting starts its own new generation. Requests from any thread
 queue and run in order, and their answers come back through done callbacks, which run on the control thread and which
-an event loop posts to itself; traces reach consumers only through `Subscriber` queues that the reader drains with
-`next(timeout)` on its own thread, so the control thread never runs a consumer's code. While a
-subscriber or a single acquire waits, the thread acquires in slices of 100 ms and serves the queue between them, so a
-configure takes effect before the next trace; it drops a trace of another settings generation than the last applied
-settings and acquires again. Each request carries its client, so a client can abort its own. A second thread repeats
-the driver's abort every 10 ms until the aborted call returns. Closing refuses new requests, aborts the running call,
-joins both threads, switches every output off and then closes the driver.
+an event loop posts to itself; results reach consumers only through `Subscriber` queues that the reader drains with
+`next(timeout)` on its own thread, so the control thread never runs a consumer's code. Each request carries its client,
+so a client can abort its own, and an abort fails the waiting acquires of every class. A second thread repeats
+the driver's abort every 10 ms until the aborted call returns. A third thread is the watchdog: a driver call that runs
+past ten times the timeout it carries (never below 1 s) moves the instrument to Hung — see
+[instrument lifecycle](#instrument-lifecycle). Closing refuses new requests, aborts the running call, joins the threads,
+switches every output off, stops a running IQ stream and then closes the driver (plan §2.3's order).
 
 Every request that changes the instrument is stamped with the control epoch of its submission and checked against the
 `ControlArbiter` on the control thread before it touches the driver: a request of an old epoch, or from a client that may
