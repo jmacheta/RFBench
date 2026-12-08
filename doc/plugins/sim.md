@@ -3,14 +3,32 @@
 The simulated devices stand in for hardware in unit tests of the server and the web UI, and in CI. They behave like real
 instruments in everything the server and the UI must handle: long sweeps, busy periods, mode changes, coerced values.
 
+## Discovery and address
+
+`discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`, `in_use` when it is in
+`DiscoveryContext::open`). Address options:
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `speed` | time runs this many times faster than the clock: a 60 s sweep takes 60 / speed s | 1 |
+| `seed` | seed of the random source | 1 |
+| `disconnect_after` | after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
+| `fail_open` | 1: the first `read` returns `Error{Code::io_error}` | 0 |
+
+Unit tests construct the device with `std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock,
+SimOptions const &options)` from `plugins/sim/sim_device.hpp`, where `struct SimOptions { std::uint64_t seed = 1; double
+speed = 1; std::uint64_t disconnect_after = 0; bool fail_open = false; };` holds the options above. `Driver::open` fills it
+from the address and calls it with the driver's member `device::SteadyClock clock` (the driver outlives its devices).
+
 ## Device `sim:analyzer`
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag |
 | --- | --- | --- | --- | --- | --- |
-| `mode` | choice | `analyzer`, `generator` | rw | yes | |
+| `mode` | choice | `analyzer`, `generator`, `iq` | rw | yes | `device.mode` |
 | `sweep.start`, `sweep.stop` | real, Hz | 0–6 GHz | rw | yes | `spectrum.start`, `spectrum.stop` |
-| `sweep.center`, `sweep.span` | real, Hz | | rw | yes | `spectrum.center`, `spectrum.span` |
+| `sweep.center`, `sweep.span` | real, Hz | 0–6 GHz | rw | yes | `spectrum.center`, `spectrum.span` |
 | `sweep.points` | integer | 11–10001 | rw | yes | `spectrum.points` |
+| `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` |
 | `rbw`, `rbw.auto` | real, Hz (allowed 1-3-10 steps 10 Hz–3 MHz); boolean | | rw | yes | `spectrum.rbw` |
 | `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
 | `trace_mode` | choice | `clear_write`, `max_hold`, `average` | rw | yes | `spectrum.trace_mode` |
@@ -20,13 +38,52 @@ instruments in everything the server and the UI must handle: long sweeps, busy p
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | generator mode only | rw | no | `generator.*` |
 | action `self_test` | long running, cancellable, 5 s, progress | | | | |
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
-| stream `trace[1]` | trace, dBm vs Hz | analyzer mode only | | | |
+| `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
+| `trace[2].enabled` | boolean | default false; adds channel `trace[2]` (detector `sample`) | rw | yes | |
+| stream `spectrum` | trace, channels `trace[1]` and, when enabled, `trace[2]`; dBm vs Hz | analyzer mode only | | | |
+| `iq.center` | real, Hz | 0–6 GHz | rw | yes | |
+| `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | |
+| `iq.overflow_every` | integer | 0–1000 blocks, 0 = never | rw | no | |
+| stream `rx` | iq, channel `rx[1]`, 4096 samples per block | iq mode only | | | |
 
 Behavior:
-- Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to the range; a wide span with a narrow RBW gives minutes. During a
-  sweep the device is deaf: `acquire` calls `busy_until` with the sweep end and does not return early (like the tinySA).
-- RBW requests are coerced to the nearest allowed value; `rbw.auto` sets RBW = span / 500 coerced.
-- A trace is noise at `noise_floor` (detector-dependent spread) plus the tone; the provenance carries every `shapes_data`
-  value; the settings sequence increments on every change of those.
-- Changing `mode` changes the schema (§6.2 of the device model).
-- The clock and the random source are injectable so that tests run without real waiting.
+
+- Defaults after open: analyzer mode, 88–108 MHz, 1001 points, RBW auto, detector `peak`, trace mode `clear_write`, sweep
+  time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off.
+- Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
+  600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
+- Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace_mode`, `sweep_time`, `sweep_time.auto`,
+  `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `noise_floor`, `enbw_ratio`, `self_test`.
+- RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
+  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`.
+- A sweep lasts `max(sweep_time / speed, 10 ms)` on the clock (timed waits, device model §8). `acquire` calls
+  `busy_until(start + that duration)` only when the duration exceeds 2 s, like the tinySA. IQ blocks are not scaled by
+  `speed`: they come at the real sample rate (4096 samples at 1 MS/s = 4.1 ms). On `pause` or
+  `idle` it returns at once and the sweep stays pending; the next `acquire` waits for its end and delivers it. On `close`
+  it returns at once. `read`, `run` and a write that changes no `shapes_data` value wait for the end of a pending sweep, like
+  a deaf device, and keep its frame for the next `acquire`. A write that changes a `shapes_data` value drops the pending sweep at once and calls `not_busy` (the
+  simulator can abort). It follows the busy rule of device model §4.5: `not_busy` when the output of a sweep that called `busy_until` is delivered,
+  unless the next sweep calls `busy_until` at once.
+- Trace value at frequency f, in dBm: noise floor + detector offset + Gaussian noise, power-summed with the tone.
+  - noise floor = −174 + 10·log10(RBW · 1.065) + 10 dB (noise figure), also reported as `noise_floor`;
+  - detector: `peak` +5 dB offset, σ 1 dB; `sample` −2.51 dB offset, σ 5.6 dB; `rms` 0 dB, σ 0.5 dB;
+  - tone: Gaussian filter shape, level `tone.level` − 3.01·((f − tone.frequency) / (RBW / 2))² dB.
+- `trace_mode` `max_hold` and `average` (power, 10 sweeps) are done inside the simulator, so frames are already held.
+- `tone.*` are not `shapes_data`: they change the simulated signal, not the measurement settings, so they do not increment
+  the settings sequence.
+- `device_sweep_count` counts sweeps since open; `enbw_ratio` 1.065 is a read-only parameter tagged `spectrum.enbw_ratio`.
+- Changing `mode` or `trace[2].enabled` sets `schema_changed`. In generator mode `acquire` has no stream and returns at once.
+- In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
+  within ± rate / 2) plus noise at −60 dBFS; `x` continues across blocks (§6.3 of the device model). Every
+  `iq.overflow_every`-th block skips one block of time and sets `gap`.
+- `continuous` false: `acquire` delivers the armed sweep, otherwise returns at once.
+- `self_test` takes 5 s / `speed`, reports progress every tenth of that, and returns `result` (type `text`) `pass` (declared in `Action::results`);
+  `single_sweep` arms one sweep.
+
+Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
+`ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`, `ASimWriteAbortsAPendingSweep`,
+`ASimSelfTestCanBeCancelled`, `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`,
+`ASimIqOverflowSetsGap`, `ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
+`ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimBusyEndsWhenTheSweepEnds`,
+`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`.

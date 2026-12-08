@@ -10,7 +10,7 @@ It has two layers:
 
 ```
  web UI ──WebSocket──┐
-                     ├── server: device manager · control token · layer 2 processing · protocol
+                     ├── server: device manager · control token · protocol
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
@@ -23,11 +23,11 @@ It has two layers:
 | Directory | Component | Depends on | Document |
 | --- | --- | --- | --- |
 | `sdk/transport` | byte streams: serial, TCP, SCPI, USB enumeration, child processes, session recording and replay | — | [plugin guide](plugin_guide.md#transport) |
-| `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | — | [device model](device_model.md) |
+| `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | `sdk/transport` (USB enumeration) | [device model](device_model.md) |
 | `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
-| `server` | device manager, control token, protocol, `rfb` command line | `sdk/device` | [protocol](protocol.md) |
+| `server` | device manager, control token, protocol, `rfb` command line | `sdk/device`, civetweb | [protocol](protocol.md), [server internals](server.md) |
 | `webui` | browser application | the protocol only | [web UI](webui.md) |
-| `measure` | layer 2: trace processing, markers, measurements | `sdk/device` types | [measurement](measurement.md) |
+| `measure` | layer 2: trace processing, markers, measurements; server or browser is decided in P6 | decided in P6 | [measurement](measurement.md) |
 
 Components meet only at the interfaces in these documents. A plugin never includes server code; the web UI never sees a
 plugin. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.
@@ -37,7 +37,7 @@ plugin. An agent working on one plugin reads the device model, the plugin guide 
 - A plugin is a shared library with a `Driver`. The server loads every plugin it finds, asks each to `discover` devices, and
   opens a device on request.
 - Each open device has a `DeviceRunner`: one thread that makes every call into the plugin, a command queue, and an acquire
-  loop that runs while a client watches a stream.
+  loop that runs while a client watches the device.
 - Long operations are normal. A sweep of minutes is a state ("busy until 12:04:31"), never an error. A device is reported
   unresponsive only when it stays silent well past the end the plugin announced.
 - The core applies no limits of its own: whatever the device can be set to, a write attempts. The device protects itself.
@@ -64,7 +64,8 @@ resolution, given their provenance. Everything that shapes the data inside the d
 
 ## Discovery and addresses
 
-An address is `<plugin>:<locator>`, e.g. `tinysa:/dev/ttyACM1`, `fsh:192.168.11.117`. Discovery runs on request, per plugin,
+An address is `<plugin>:<locator>[?options]`, e.g. `tinysa:/dev/ttyACM1`, `fsh:192.168.11.117`, `sim:analyzer?seed=1`
+([device model §1](device_model.md#1-identifiers-and-addresses)). Discovery runs on request, per plugin,
 asynchronously with a time limit, and never touches a device that is open. Serial ports are opened only after their USB
 identity matches the plugin, and always exclusively (`TIOCEXCL`).
 
@@ -73,9 +74,13 @@ identity matches the plugin, and always exclusively (`TIOCEXCL`).
 One client holds the control token of a device and may write and run actions. Other clients receive the schema, values and
 frames and may not change anything. A token is released when its client disconnects.
 
+Settings changed on the device's own panel are seen when values are read: when watching starts, after every write, when a
+plugin notices a change by itself, and on "Refresh" ([device model §4.3](device_model.md#43-changes-made-outside-rfbench)).
+
 ## Later stages
 
-- **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device and speaks the protocol to
-  the server; used for vendor libraries (Tektronix RSA). Plugin code does not change.
+- **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open
+  and device there, and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow
+  one connection per process. Plugin code does not change.
 - **Relay**: a plugin `remote` presents the devices of another RFBench server as local ones.
 - **Windows** builds.

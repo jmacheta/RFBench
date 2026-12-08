@@ -13,8 +13,7 @@ says how to work.
 
 ## While working
 
-- Change files only inside the step's component directory, its document, `plugins/CMakeLists.txt` or the root
-  `CMakeLists.txt` when the step adds a component. Changes elsewhere need a reason in the report.
+- Change files only inside the step's component directory, its document, and the files the step's scope names. Changes elsewhere need a reason in the report.
 - Never read or copy code from `attic/` into the build. Device facts from `attic/` may be used; say in the report which.
 - Build and run the component's tests after every meaningful change: `cmake --build --preset native-linux-debug`, then
   `ctest --preset native-linux -R <suite>`.

@@ -8,7 +8,8 @@ documented in `doc/plugins/<name>.md`. Read [the device model](device_model.md) 
 ```
 plugins/<name>/
   CMakeLists.txt          rfbench_add_plugin(<name> SOURCES ...) and the tests
-  <name>_plugin.cpp       Driver, Device, RFBENCH_PLUGIN(...)
+  <name>_device.hpp/.cpp  the Device, the Driver class and open_<name>(...), used by the module and by the tests
+  <name>_plugin.cpp       only RFBENCH_PLUGIN(<Name>Driver)
   *.cpp / *.hpp           more sources when the plugin grows past ~1500 lines
   tests/
     ut_<name>.cpp         unit tests on recorded sessions (replay), no hardware
@@ -19,6 +20,12 @@ doc/plugins/<name>.md     the device: identity, connection, schema table, quirks
 
 `plugins/CMakeLists.txt` lists the plugin directories; a plugin is added there and nowhere else.
 
+Test executables compile every source of the plugin except `<name>_plugin.cpp` into themselves (a `MODULE` library cannot
+be linked). The device is reached through a function that takes what a test must inject, for example
+`Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
+device::Progress &progress)`: `Driver::open` opens the `SerialPort`, wraps it with `record` when asked and calls it; tests
+pass `transport::replay(file)`.
+
 ## Steps
 
 1. **Device facts.** Write `doc/plugins/<name>.md` sections 1–3 first ([template](plugins/TEMPLATE.md)): identity and
@@ -26,27 +33,30 @@ doc/plugins/<name>.md     the device: identity, connection, schema table, quirks
    `SYST:HELP:HEAD?`); never send commands from the document's "never send" list.
 2. **Schema.** List every function of the device in the schema table of the document: id, type, unit, range, access,
    `shapes_data`, tag, the command that reads it and the one that sets it. Mark what is not implemented yet with `—`.
-3. **Driver.** `discover` from the `DiscoveryContext` without opening anything that does not match; `open` brings the device
-   into a known state and reads all values.
-4. **Device.** `schema`, `read`, `write` (with read-back and `changed`), `run`, `acquire` (frames with provenance and the
-   settings sequence, `busy_until` while the device is deaf).
+3. **Driver.** `discover` from the `DiscoveryContext` without opening anything that does not match; `open` parses the address
+   with `parse_address`, wraps the stream with `record` when the `record` option is given, brings the device into a known
+   state and reads all values.
+4. **Device.** `schema`, `read`, `write` (with read-back and `changed`), `run`, `acquire` (one frame per sweep or block with
+   all its channels, provenance and the settings sequence; `busy_until` while the device is deaf; status values with
+   `changed`).
 5. **Tests.** Record sessions on the device (`?record=<file>` in the address) and replay them in unit tests; write hardware
    tests for what replay cannot show (timing, real levels). Follow [the hardware bench rules](development/hardware_bench.md).
 6. **Coverage.** Keep the schema table of the document in step with the code.
 
 ## Transport
 
-`rfbench_transport` gives a plugin byte streams with timeouts and an abort flag:
+`rfbench_transport` gives a plugin byte streams with timeouts. Every call returns `std::expected<T, transport::Error>`;
+`transport::Status` maps to `device::Code` as in [device model §4.6](device_model.md#46-errors-and-lost-devices).
 
 | Header (`rfbench/transport/`) | Use |
 | --- | --- |
-| `stream.hpp` | `Stream`: write, read with timeout, read until a delimiter; the base of all transports |
+| `stream.hpp` | `Stream`: `write(data)`, `read_until(delimiter, timeout)`, `discard_input()`; the base of all transports |
 | `serial_port.hpp` | `SerialPort::open(path, baud)`, exclusive |
 | `tcp_socket.hpp` | `TcpSocket::connect(host, port, timeout)` |
-| `scpi.hpp` | `Scpi` over a stream: command, query, binary block (`#4...`), error queue (`SYST:ERR?`), late reply handling |
-| `usb_serial.hpp` | Linux: USB serial devices with VID, PID, serial, manufacturer, product and tty path, from sysfs |
+| `scpi.hpp` | `Scpi` over a stream: `write`, `command`, `query`, `check_errors` (error queue or `*ESR?`), `poll` for completion, `read_reply`; a late reply to an abandoned query is discarded; its `is_aborted` callback ends a wait early; binary blocks (`#4...`) are not supported yet (P7 adds them) |
+| `usb_serial.hpp` | Linux: `list_usb_serial_ports()` and `list_usb_devices()` from sysfs; discovery gets both in `DiscoveryContext` |
 | `process.hpp` | `ChildProcess`: start a helper program, stop it |
-| recording (in `stream.hpp`) | wrap a stream to record every exchange to JSONL, or replay a recording as a stream |
+| recording (in `stream.hpp`) | `record(stream, file)` wraps a stream and writes every exchange to JSONL; `replay(file)` returns a stream that plays it back |
 
 ## Rules
 

@@ -5,19 +5,32 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Stack
 
-- Svelte 5 with TypeScript, built by Vite into static files; CMake runs the build when it finds Node.js ≥ 22 and copies the
-  output into the build tree, where `rfb serve` finds it.
+- Svelte 5 with TypeScript, built by Vite into static files (owner decision pending before P5a, see [plan](plan.md)).
 - Plots: uPlot (canvas, fast for traces of tens of thousands of points).
 - Tests: Vitest for units, Playwright with headless Chromium for end-to-end tests against `rfb serve` and the sim plugin.
+
+## Build
+
+- `webui/package.json` and `webui/package-lock.json` are committed; dependencies are installed with `npm ci`.
+- `option(RFBENCH_WEBUI "Build the web UI with Node.js" ON)`; the asan and tsan presets set it `OFF`, and then only the
+  placeholder is copied and no `webui` tests are added.
+- `webui/CMakeLists.txt`: when `RFBENCH_WEBUI` is on and `find_program(npm)` succeeds and `node --version` is ≥ 22, a custom target `rfbench_webui`
+  (part of `ALL`) runs `npm ci` (only when `package-lock.json` is newer than `node_modules/.package-lock.json`) and
+  `npm run build` with output in `${CMAKE_BINARY_DIR}/$<CONFIG>/webui`. Without Node it copies `webui/placeholder/index.html`
+  there instead (a page saying the UI was built without Node.js) and prints a CMake warning.
+- Vitest runs as CTest test `rfbench_webui_unit` (label `webui`). Playwright runs as `rfbench_webui_e2e` (label `webui_e2e`)
+  only when `npx playwright --version` succeeds; browsers are installed once by hand with `npx playwright install chromium`.
+  CTest passes the path of `rfb` in the environment variable `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`); Playwright's `webServer`
+  starts `$RFBENCH_RFB serve --port 18080 --webui <build webui dir>`, which loads the sim plugin from `rfb`'s `plugins/`.
 
 ## Screens
 
 - **Devices**: the result of discovery and the open devices; open a device; shows who controls each.
 - **Device**: the device panel and its plots side by side.
   - The panel is built from the schema: one section per group (nested by `parent`), in schema order.
-  - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `range` exists, a slider
-    (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table` editable table;
-    arrays and bytes read-only views. A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
+  - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
+    (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
+    read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
     read-only while auto is on. `read` access: read-only display.
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value from the response, and a
     `coerced` or `rejected` outcome is shown beside it.
@@ -25,6 +38,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     button when `cancellable`.
   - A busy device shows "busy until hh:mm:ss" and a countdown; writes made meanwhile are shown as pending.
   - Without the control token the panel is read-only and offers "Take control".
-- **Plots**: one plot per stream: x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with its unit, the trace, and the
+  - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
+- **Plots**: one plot per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
+  formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
+  with the channel unit, and the
   provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives.

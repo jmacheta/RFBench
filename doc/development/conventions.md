@@ -2,7 +2,7 @@
 
 ## Code
 
-- C++26 (GCC 14), no compiler extensions. Errors as `std::expected<T, Error>`; exceptions only inside a component, never
+- C++26 (builds with GCC 14 and newer), no compiler extensions. Errors as `std::expected<T, Error>`; exceptions only inside a component, never
   across a plugin boundary.
 - Names: `snake_case` for functions, variables and files; `PascalCase` for types; `kConstants` are not used, constants are
   `snake_case` `constexpr`.
@@ -30,5 +30,6 @@ not spend time on them; they keep code readable and consistent with the surround
 
 ## Commits
 
-- One commit per verified step, message `P<n>: <what the step delivers>`, body with the verification results.
+- One commit per verified step, made by the reviewer: message `P<n>: <what the step delivers>`, body with the verification
+  results.
 - No co-author or tool attribution lines.
