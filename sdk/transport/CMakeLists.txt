@@ -25,3 +25,9 @@ target_link_libraries(rfbench_transport PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(
   rfbench_transport PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
 )
+
+if (RFBENCH_TESTS AND UNIX)
+  add_executable(rfbench_ut_transport tests/ut_transport.cpp)
+  target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)
+  gtest_discover_tests(rfbench_ut_transport)
+endif ()

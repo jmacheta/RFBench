@@ -1,17 +1,18 @@
 # AGENTS.md
 
-Instructions for AI coding agents. Read [README.md](README.md) and [doc/vision.md](doc/vision.md) first, then the
-document for your task.
+Instructions for AI coding agents. This file is a table of contents; the documents hold the rules.
 
 | Task | Read |
 | --- | --- |
-| What the product does | [doc/functional/](doc/README.md#functional-specification) |
-| The plan you are implementing | [doc/development/mvp_plan.md](doc/development/mvp_plan.md) |
-| Changing the code | [doc/development/architecture.md](doc/development/architecture.md) |
+| Any task: what RFBench is and how it is built | [README.md](README.md), [doc/architecture.md](doc/architecture.md) |
+| Implementing a step of the plan | [doc/plan.md](doc/plan.md), [doc/development/working_on_a_step.md](doc/development/working_on_a_step.md) |
+| Device model, plugin interface, SDK | [doc/device_model.md](doc/device_model.md) |
+| Writing or changing a device plugin | [doc/plugin_guide.md](doc/plugin_guide.md), `doc/plugins/<plugin>.md` ([template](doc/plugins/TEMPLATE.md)) |
+| Server and its protocol | [doc/protocol.md](doc/protocol.md) |
+| Web UI | [doc/webui.md](doc/webui.md) |
+| Measurement layer (markers, trace processing) | [doc/measurement.md](doc/measurement.md) |
 | Building and testing | [doc/development/building_and_testing.md](doc/development/building_and_testing.md) |
-| Before committing: checks, comments, documents | [doc/development/style_and_checks.md](doc/development/style_and_checks.md) |
-| What comes next, open decisions | [doc/roadmap.md](doc/roadmap.md) |
+| Hardware tests, the instruments and their rules | [doc/development/hardware_bench.md](doc/development/hardware_bench.md) |
+| Code, comments, tests, commits | [doc/development/conventions.md](doc/development/conventions.md) |
 
-The JSON-RPC server, the web GUI and the `rfb serve` and `rfb token` commands are frozen: they build only with
-`RFBENCH_SERVER=ON` and take no changes; they do not follow the ABI work and do not compile until they are ported back as
-the web API.
+`attic/` holds the previous implementation as reference for device facts only; see [attic/README.md](attic/README.md).

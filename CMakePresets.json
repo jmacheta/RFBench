@@ -25,7 +25,7 @@
         {
             "name": "native-linux",
             "displayName": "Linux native",
-            "description": "Native Linux build: the core, the plugins and the unit tests",
+            "description": "Native Linux build: the SDK, the plugins, the server and the unit tests",
             "inherits": "common",
             "cacheVariables": {
                 "CMAKE_CXX_COMPILER": "g++",
@@ -57,16 +57,6 @@
                 "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread",
                 "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=thread"
             }
-        },
-        {
-            "name": "x86_64-w64-mingw32",
-            "displayName": "Windows x86_64 (cross, MinGW-w64)",
-            "description": "Cross-compile for Windows, without the tests",
-            "inherits": "common",
-            "toolchainFile": "${sourceDir}/cmake/toolchain-x86_64-w64-mingw32.cmake",
-            "cacheVariables": {
-                "RFBENCH_TESTS": "OFF"
-            }
         }
     ],
     "buildPresets": [
@@ -93,12 +83,6 @@
             "displayName": "all [Debug]",
             "configurePreset": "native-linux-tsan",
             "configuration": "Debug"
-        },
-        {
-            "name": "x86_64-w64-mingw32-release",
-            "displayName": "all [Release]",
-            "configurePreset": "x86_64-w64-mingw32",
-            "configuration": "Release"
         }
     ],
     "testPresets": [

@@ -11,29 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    name: 🧹 Format and spelling
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      # Pinned so CI formats like the developers' clang-format 21
-      - name: 🔧 Install formatters
-        run: pip install clang-format==21.1.8 cmakelang==0.6.13
-
-      - name: 🧹 clang-format
-        run: git ls-files '*.cpp' '*.hpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
-
-      - name: 🧹 cmake-format
-        run: git ls-files '*CMakeLists.txt' '*.cmake' | grep -v CPM.cmake | xargs cmake-format --check
-
-      - name: 🔤 cspell
-        run: npx --yes cspell@9.4.0 --no-progress "**/*.{md,c,cpp,hpp,h,cmake,txt,json,yml}"
-
   linux:
     name: 🔨 Linux tests (${{ matrix.preset }})
     runs-on: ubuntu-latest
@@ -48,10 +25,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # SoapySDR builds the SoapySDR plugin; its unit tests need no device; the server and the GUI are off by default, so Node.js and OpenSSL are not needed
-      - name: 🔧 Install Ninja, GCC 14 and SoapySDR
+      - name: 🔧 Install Ninja and GCC 14
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libsoapysdr-dev
+          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
 

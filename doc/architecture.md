@@ -1,0 +1,81 @@
+# Architecture
+
+RFBench controls RF measurement instruments (spectrum analyzers, SDRs, VNAs, generators) from a web UI and over the network.
+It has two layers:
+
+- **Layer 1, control.** Every device is reachable with all its functions, as if the user sat at it. A plugin per device
+  family describes the device ([device model](device_model.md)); the server lets one client control it and others watch.
+- **Layer 2, measurement and presentation.** Plots, markers, trace processing, measurements and the web UI work on the data
+  layer 1 delivers. Layer 2 is shared by all devices; it finds what it needs through semantic tags.
+
+```
+ web UI ──WebSocket──┐
+                     ├── server: device manager · control token · layer 2 processing · protocol
+ other server ───────┘          │ (in-process C++ interface, one thread per device)
+   (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
+                                ├── plugin fsh     ── TCP SCPI   ── R&S FSH
+                                ├── plugin soapysdr ── SoapySDR  ── SDRs
+                                └── plugin sim     (simulated devices, tests)
+```
+
+## Components
+
+| Directory | Component | Depends on | Document |
+| --- | --- | --- | --- |
+| `sdk/transport` | byte streams: serial, TCP, SCPI, USB enumeration, child processes, session recording and replay | — | [plugin guide](plugin_guide.md#transport) |
+| `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | — | [device model](device_model.md) |
+| `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
+| `server` | device manager, control token, protocol, `rfb` command line | `sdk/device` | [protocol](protocol.md) |
+| `webui` | browser application | the protocol only | [web UI](webui.md) |
+| `measure` | layer 2: trace processing, markers, measurements | `sdk/device` types | [measurement](measurement.md) |
+
+Components meet only at the interfaces in these documents. A plugin never includes server code; the web UI never sees a
+plugin. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.
+
+## Layer 1: control
+
+- A plugin is a shared library with a `Driver`. The server loads every plugin it finds, asks each to `discover` devices, and
+  opens a device on request.
+- Each open device has a `DeviceRunner`: one thread that makes every call into the plugin, a command queue, and an acquire
+  loop that runs while a client watches a stream.
+- Long operations are normal. A sweep of minutes is a state ("busy until 12:04:31"), never an error. A device is reported
+  unresponsive only when it stays silent well past the end the plugin announced.
+- The core applies no limits of its own: whatever the device can be set to, a write attempts. The device protects itself.
+  Rules of the test bench (levels on receiver inputs, outputs off after tests) live in the test code
+  ([hardware bench](development/hardware_bench.md)).
+
+## Layer 2: measurement
+
+A function belongs to layer 2 exactly when it can be computed correctly from the frames layer 2 receives, at their rate and
+resolution, given their provenance. Everything that shapes the data inside the device is a device parameter.
+
+| Kind | Examples | Where |
+| --- | --- | --- |
+| Shapes the data | RBW, VBW, detector, averaging domain, points, sweep time, attenuation, reference level, VNA error correction, IFBW | device parameter; its value travels with every frame |
+| Computed from data | markers, trace averaging and hold, limit lines, channel power, OBW, VNA formats (log magnitude, phase, group delay, SWR, Smith), spectrum and waterfall from IQ | layer 2 |
+| Device results | frequency counter, native ACP, phase noise marker | device action or read-only parameter, shown by layer 2 |
+
+- Markers live in layer 2 and are not mirrored on the device. The device's own markers stay reachable in its panel.
+- Trace averaging in layer 2 is done in power (dBm → mW → mean → dBm). Max/min hold in layer 2 checks the device sweep counter
+  and marks a held trace incomplete when sweeps were missed; the user can switch the hold to the device instead. Layer 2 never
+  holds or averages on top of a device hold or average unless asked, and then labels it.
+- A measurement is a function from frames and its parameters to a result and warnings. It never changes device settings by
+  itself; it may suggest settings that the user applies.
+
+## Discovery and addresses
+
+An address is `<plugin>:<locator>`, e.g. `tinysa:/dev/ttyACM1`, `fsh:192.168.11.117`. Discovery runs on request, per plugin,
+asynchronously with a time limit, and never touches a device that is open. Serial ports are opened only after their USB
+identity matches the plugin, and always exclusively (`TIOCEXCL`).
+
+## Control and watching
+
+One client holds the control token of a device and may write and run actions. Other clients receive the schema, values and
+frames and may not change anything. A token is released when its client disconnects.
+
+## Later stages
+
+- **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device and speaks the protocol to
+  the server; used for vendor libraries (Tektronix RSA). Plugin code does not change.
+- **Relay**: a plugin `remote` presents the devices of another RFBench server as local ones.
+- **Windows** builds.
