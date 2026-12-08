@@ -1,0 +1,29 @@
+# rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>]): a plugin module rfbench_plugin_<name>.so, linked to the
+# device and transport libraries and exportable only through its entry point. See doc/server.md#files-at-run-time.
+function(rfbench_add_plugin name)
+  cmake_parse_arguments(ARG "" "OUTPUT_DIRECTORY" "SOURCES" ${ARGN})
+  if (ARG_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "rfbench_add_plugin(${name}): unknown arguments: ${ARG_UNPARSED_ARGUMENTS}")
+  endif ()
+  if (NOT ARG_SOURCES)
+    message(FATAL_ERROR "rfbench_add_plugin(${name}): SOURCES are required")
+  endif ()
+  if (DEFINED ARG_OUTPUT_DIRECTORY AND ARG_OUTPUT_DIRECTORY STREQUAL "")
+    message(FATAL_ERROR "rfbench_add_plugin(${name}): OUTPUT_DIRECTORY must not be empty (an empty one is the shared plugins dir)")
+  endif ()
+  if (NOT ARG_OUTPUT_DIRECTORY)
+    set(ARG_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/plugins")
+  endif ()
+  add_library(rfbench_plugin_${name} MODULE ${ARG_SOURCES})
+  target_link_libraries(rfbench_plugin_${name} PRIVATE rfbench_device rfbench_transport)
+  # plugin modules export only their entry points
+  set_target_properties(
+    rfbench_plugin_${name}
+    PROPERTIES PREFIX ""
+               C_VISIBILITY_PRESET hidden
+               CXX_VISIBILITY_PRESET hidden
+               VISIBILITY_INLINES_HIDDEN ON
+               LIBRARY_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}"
+               RUNTIME_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}"
+  )
+endfunction()
