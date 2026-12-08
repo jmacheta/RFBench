@@ -28,6 +28,9 @@
 {"t":6.662412,"dir":"tx","data":"*CLS\n"}
 {"t":6.662448,"dir":"tx","data":"SYST:ERR?\n"}
 {"t":6.783391,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":6.783401,"dir":"tx","data":"SOUR:TG:POW -40\n"}
+{"t":6.783411,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":6.783421,"dir":"rx","data":"0,\"No error\"\n"}
 {"t":6.783525,"dir":"tx","data":"INIT:CONT OFF\n"}
 {"t":6.783553,"dir":"tx","data":"SYST:ERR?\n"}
 {"t":7.3412,"dir":"rx","data":"0,\"No error\"\n"}

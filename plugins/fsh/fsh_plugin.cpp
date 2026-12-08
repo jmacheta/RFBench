@@ -45,7 +45,8 @@ constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_address = "172.16.10.10"; // the FSH's own address on its USB network
 constexpr std::uint16_t scpi_port = 5555;
 constexpr std::chrono::milliseconds connect_time = 3s;
-constexpr std::chrono::milliseconds mode_switch_time = 40s;  // INST SAN after the network analyzer takes about 15 s
+constexpr std::chrono::milliseconds mode_switch_time = 18s;  // INST SAN after the network analyzer takes about 15 s; the engine's watchdog 20 s
+constexpr std::chrono::milliseconds mode_poll_time = 1s;     // for the answer to one INST? while the FSH switches
 constexpr std::chrono::milliseconds poll_interval = 20ms;    // between two *ESR? while a sweep runs
 constexpr std::chrono::milliseconds late_reply_time = 300ms; // a reply to an abandoned query arrives within it, 631 points included
 constexpr std::uint32_t sweep_points = 631;
@@ -59,6 +60,7 @@ constexpr std::uint64_t spectrum_fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_S
 constexpr std::array<char const *, 3> all_capabilities{RFBENCH_SPECTRUM_V1, RFBENCH_S_PARAMETERS_V1, nullptr};
 constexpr std::array<char const *, 2> spectrum_mode{RFBENCH_SPECTRUM_V1, nullptr};
 constexpr std::array<char const *, 2> vna_mode{RFBENCH_S_PARAMETERS_V1, nullptr};
+constexpr std::array<char const *, 1> no_mode{nullptr};
 constexpr std::uint64_t vna_fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_IF_BANDWIDTH |
                                      RFBENCH_S_PARAMETERS_STIMULUS_LEVEL | RFBENCH_S_PARAMETERS_PARAMETERS | RFBENCH_S_PARAMETERS_AVERAGING;
 // The FSH's VSWR bridge is on port 2, the tracking generator's: it measures the transmission into port 1 and the reflection at port 2.
@@ -272,7 +274,7 @@ struct VnaState {
 };
 
 // The FSH's operating modes the driver uses.
-enum class Mode : std::uint8_t { spectrum, vna };
+enum class Mode : std::uint8_t { spectrum, vna, unknown }; // unknown: a switch failed half way and the generator may run
 
 // An open FSH.
 class Fsh {
@@ -463,6 +465,15 @@ private:
   [[nodiscard]] Result command(std::string_view text);
 
   /**
+   * Turns a failure of the transport into the driver's and remembers that an abandoned command or query may still get its reply.
+   *
+   * @param error what the transport reported
+   *
+   * @return the failure
+   */
+  [[nodiscard]] std::unexpected<rfbench::driver::Failure> lost(transport::Error const &error);
+
+  /**
    * Sends a query.
    *
    * @param text the query
@@ -602,16 +613,10 @@ Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> strea
   if(!mode.has_value()) {
     return std::unexpected{mode.error()};
   }
-  // any other mode may run the tracking generator; leaving the network analyzer sets the generator's level to its lowest first
-  if(*mode == "NAN") {
-    self.mode = Mode::vna;
-    if(auto const off = self.outputs_off(); !off.has_value()) {
-      return std::unexpected{off.error()};
-    }
-  } else if(*mode != "SAN") {
-    if(auto const entered = self.enter("SAN"); !entered.has_value()) {
-      return std::unexpected{entered.error()};
-    }
+  // any other mode may run the tracking generator
+  self.mode = *mode == "SAN" ? Mode::spectrum : *mode == "NAN" ? Mode::vna : Mode::unknown;
+  if(auto const off = self.outputs_off(); !off.has_value()) {
+    return std::unexpected{off.error()};
   }
   for(char const *text : {"INIT:CONT OFF", "FORM ASC", "UNIT:POW DBM", "FREQ:MODE SWE"}) {
     if(auto const sent = self.command(text); !sent.has_value()) {
@@ -624,10 +629,17 @@ Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> strea
   return instrument;
 }
 
+std::unexpected<rfbench::driver::Failure> Fsh::lost(transport::Error const &error) {
+  if(error.status == transport::Status::aborted || error.status == transport::Status::timeout) {
+    late_until = std::chrono::steady_clock::now() + late_reply_time;
+  }
+  return from_transport(error);
+}
+
 Result Fsh::command(std::string_view text) {
   auto const sent = scpi.command(text);
   if(!sent.has_value()) {
-    return from_transport(sent.error());
+    return lost(sent.error());
   }
   return {};
 }
@@ -635,10 +647,7 @@ Result Fsh::command(std::string_view text) {
 Outcome<std::string> Fsh::query(std::string_view text) {
   auto reply = scpi.query(text);
   if(!reply.has_value()) {
-    if(reply.error().status == transport::Status::aborted || reply.error().status == transport::Status::timeout) {
-      late_until = std::chrono::steady_clock::now() + late_reply_time;
-    }
-    return from_transport(reply.error());
+    return lost(reply.error());
   }
   return std::move(*reply);
 }
@@ -669,23 +678,33 @@ Result Fsh::read_state() {
 
 Result Fsh::enter(std::string_view name) {
   if(auto const sent = scpi.write("INST " + std::string{name}); !sent.has_value()) {
-    return from_transport(sent.error());
+    return lost(sent.error());
   }
-  // the FSH answers nothing while it switches and queues -286 for a query it got meanwhile; such a query is asked again
+  // The FSH answers nothing while it switches and queues -286 for each query it gets meanwhile: INST? is asked every second, and the
+  // answer to an earlier one that comes late is the same answer.
   auto const deadline = std::chrono::steady_clock::now() + mode_switch_time;
   while(true) {
-    auto const reply = scpi.query("INST?");
-    if(reply.has_value() && *reply == name) {
-      return command("*CLS"); // the queries that went unanswered may have left errors
+    if(auto const sent = scpi.write("INST?"); !sent.has_value()) {
+      return lost(sent.error());
     }
-    if(!reply.has_value() && (reply.error().status == transport::Status::aborted || reply.error().status == transport::Status::disconnected)) {
-      return from_transport(reply.error());
+    auto const reply = scpi.read_reply(mode_poll_time);
+    if(!reply.has_value() && reply.error().status != transport::Status::timeout) {
+      return lost(reply.error());
+    }
+    late_until = std::chrono::steady_clock::now() + late_reply_time; // another INST? may still be answered
+    if(reply.has_value() && *reply == name) {
+      if(auto const settled = settle(); !settled.has_value()) {
+        return settled;
+      }
+      return command("*CLS"); // the queries that went unanswered left errors
     }
     if(std::chrono::steady_clock::now() >= deadline) {
       return fail(RFBENCH_ERROR_TIMEOUT, "the FSH did not enter the mode " + std::string{name} + " in time");
     }
-    if(gate.aborted()) {
-      return fail(RFBENCH_ERROR_ABORTED, "aborted");
+    if(reply.has_value()) { // still the old mode
+      if(auto const settled = settle(); !settled.has_value()) {
+        return settled;
+      }
     }
   }
 }
@@ -704,7 +723,7 @@ Result Fsh::wait_complete(std::chrono::milliseconds timeout) {
     auto const bits = static_cast<std::uint32_t>(*status);
     if((bits & 0x3CU) != 0) { // query, device, execution or command error
       if(auto const checked = scpi.check_errors(); !checked.has_value()) {
-        return from_transport(checked.error());
+        return lost(checked.error());
       }
       return fail(RFBENCH_ERROR_DEVICE, "the FSH reports an error in its event status (" + *reply + ")");
     }
@@ -725,12 +744,12 @@ Result Fsh::wait_complete(std::chrono::milliseconds timeout) {
 }
 
 Result Fsh::stop_sweep() {
+  ready.reset(); // a sweep read half way or not delivered belongs to the settings that end now
+  vna_sweep.reset();
   if(!sweep_start_ns.has_value()) {
     return {};
   }
   sweep_start_ns.reset();
-  ready.reset();
-  vna_sweep.reset();
   if(auto const sent = command("ABOR"); !sent.has_value()) {
     return sent;
   }
@@ -744,7 +763,7 @@ Result Fsh::identity(RfbenchIdentity &identity) const {
   identity.firmware = firmware.c_str();
   identity.options = options.c_str();
   identity.capabilities = has_vna ? all_capabilities.data() : spectrum_mode.data();
-  identity.active_capabilities = mode == Mode::spectrum ? spectrum_mode.data() : vna_mode.data();
+  identity.active_capabilities = mode == Mode::spectrum ? spectrum_mode.data() : mode == Mode::vna ? vna_mode.data() : no_mode.data();
   return {};
 }
 
@@ -777,15 +796,18 @@ Result Fsh::switch_mode(Mode next) {
   if(next == mode) {
     return {};
   }
-  if(mode == Mode::vna) {
-    if(auto const lowest = command(fmt::format("SOUR:TG:POW {:.0f}", lowest_stimulus_dbm)); !lowest.has_value()) {
-      return lowest;
-    }
+  if(auto const settled = settle(); !settled.has_value()) {
+    return settled;
   }
+  Mode const previous = std::exchange(mode, Mode::unknown); // until the FSH answers in the new mode
   sweep_start_ns.reset();
   ready.reset();
   vna_sweep.reset();
   ++generation;
+  if(previous != Mode::spectrum) {
+    // the generator's lowest level before leaving; a failure here (the FSH outside its network analyzer refuses it) stops no switch
+    std::ignore = command(fmt::format("SOUR:TG:POW {:.0f}", lowest_stimulus_dbm));
+  }
   if(auto const entered = enter(next == Mode::spectrum ? "SAN" : "NAN"); !entered.has_value()) {
     return entered;
   }
@@ -795,13 +817,18 @@ Result Fsh::switch_mode(Mode next) {
                 next == Mode::spectrum ? "spectrum analyzer" : "network analyzer");
   }
   // the known state of the mode: single sweeps, traces in ASCII; the network analyzer measures vectors as magnitude and phase
-  std::vector<char const *> setup{"INIT:CONT OFF", "FORM ASC"};
+  // the generator runs at the level the FSH kept from before until the lowest level is set first
+  std::vector<std::string> setup;
+  if(next == Mode::vna) {
+    setup.push_back(fmt::format("SOUR:TG:POW {:.0f}", lowest_stimulus_dbm));
+  }
+  setup.insert(setup.end(), {"INIT:CONT OFF", "FORM ASC"});
   if(next == Mode::vna) {
     setup.insert(setup.end(), {"MEAS:MODE VECT", "MEAS:FORM MPH"});
   } else {
     setup.insert(setup.end(), {"UNIT:POW DBM", "FREQ:MODE SWE"});
   }
-  for(char const *text : setup) {
+  for(std::string const &text : setup) {
     if(auto const sent = command(text); !sent.has_value()) {
       return sent;
     }
@@ -882,7 +909,7 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
   }
   if(requested.fields == 0) {
     if(mode != Mode::spectrum) {
-      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a network analyzer now");
+      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is no spectrum analyzer now");
     }
     return {};
   }
@@ -1077,7 +1104,7 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
     return settled;
   }
   if(mode != Mode::spectrum) {
-    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a network analyzer now");
+    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is no spectrum analyzer now");
   }
   if(!ready.has_value()) {
     auto const sweep = run_sweep(timeout_ns);
@@ -1166,7 +1193,7 @@ Result Fsh::configure(RfbenchSParametersSettings const &requested, RfbenchSParam
   }
   if(requested.fields == 0) {
     if(mode != Mode::vna) {
-      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a spectrum analyzer now");
+      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is no network analyzer now");
     }
     return {};
   }
@@ -1197,7 +1224,11 @@ Result Fsh::configure(RfbenchSParametersSettings const &requested, RfbenchSParam
   if(has(RFBENCH_S_PARAMETERS_AVERAGING) && !(requested.average_count >= 1 && requested.average_count <= 999)) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the average is over 1 to 999 sweeps", RFBENCH_S_PARAMETERS_AVERAGING);
   }
-  std::vector<std::string> commands;
+  Result result = stop_sweep();
+  if(result.has_value()) {
+    result = switch_mode(Mode::vna);
+  }
+  std::vector<std::string> commands;             // built in the network analyzer, whose stop frequency orders the frequency commands
   if(has(RFBENCH_S_PARAMETERS_STIMULUS_LEVEL)) { // first, so that a lower level holds before anything else is swept
     commands.push_back(fmt::format("SOUR:TG:POW {:.0f}", requested.stimulus_level_dbm));
   }
@@ -1215,10 +1246,6 @@ Result Fsh::configure(RfbenchSParametersSettings const &requested, RfbenchSParam
   if(has(RFBENCH_S_PARAMETERS_AVERAGING)) {
     commands.emplace_back(requested.average_count > 1 ? "DISP:TRAC:MODE AVER" : "DISP:TRAC:MODE WRIT");
     commands.push_back(fmt::format("SWE:COUN {}", requested.average_count));
-  }
-  Result result = stop_sweep();
-  if(result.has_value()) {
-    result = switch_mode(Mode::vna);
   }
   for(std::string const &text : commands) {
     if(!result.has_value()) {
@@ -1249,7 +1276,7 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchSParametersSweep &sweep, Rfb
     return settled;
   }
   if(mode != Mode::vna) {
-    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a spectrum analyzer now");
+    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is no network analyzer now");
   }
   auto const deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds{timeout_ns};
   if(!vna_sweep.has_value()) {

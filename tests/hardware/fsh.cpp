@@ -440,6 +440,35 @@ TEST_P(FshHardware, TheVnaMeasuresTheThroughOfThePadAndLeavesTheGeneratorOff) {
   EXPECT_EQ(mode_of(address), "SAN");
 }
 
+// A configure aborted while the analyzer enters its network analyzer leaves the mode unknown, and closing still leaves the generator off.
+TEST_P(FshHardware, AConfigureAbortedInTheModeSwitchClosesWithTheGeneratorOff) {
+  {
+    auto const instrument = rfbench::Instrument::open(address);
+    ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+    auto const vna = instrument->s_parameters();
+    if(!vna.has_value()) {
+      GTEST_SKIP() << "the FSH has no vector network analyzer (K42)";
+    }
+    std::atomic<bool> done = false;
+    std::expected<RfbenchSParametersSettings, rfbench::Error> applied =
+        std::unexpected{rfbench::Error{.status = RFBENCH_OK, .field = 0, .message = ""}};
+    std::thread configure{[&] {
+      applied = vna->configure(through(-30.0));
+      done = true;
+    }};
+    std::this_thread::sleep_for(1500ms); // INST NAN takes about 5 s
+    while(!done) {
+      instrument->abort();
+      std::this_thread::sleep_for(10ms);
+    }
+    configure.join();
+    ASSERT_FALSE(applied.has_value());
+    EXPECT_EQ(applied.error().status, RFBENCH_ERROR_ABORTED);
+    EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{});
+  }
+  EXPECT_EQ(mode_of(address), "SAN");
+}
+
 // With the engine's output limit at -25 dBm, a stimulus of -20 dBm never reaches the analyzer and -30 dBm sweeps; closing the engine leaves
 // the analyzer in the spectrum analyzer mode, without its generator.
 TEST_P(FshHardware, TheEngineRefusesAStimulusAboveItsLimitAndClosesWithTheGeneratorOff) {

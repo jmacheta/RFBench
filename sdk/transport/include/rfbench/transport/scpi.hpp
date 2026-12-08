@@ -84,11 +84,6 @@ public:
   [[nodiscard]] Result<void> poll(std::string_view query, std::string_view expected, std::chrono::milliseconds timeout,
                                   std::chrono::milliseconds interval);
 
-private:
-  std::unique_ptr<Stream> stream;
-  ScpiDialect dialect;
-  std::function<bool()> is_aborted;
-
   /**
    * Reads one reply in short slices.
    *
@@ -97,6 +92,11 @@ private:
    * @return the reply without its terminator, or why there is none
    */
   [[nodiscard]] Result<std::string> read_reply(std::chrono::milliseconds timeout);
+
+private:
+  std::unique_ptr<Stream> stream;
+  ScpiDialect dialect;
+  std::function<bool()> is_aborted;
 };
 
 } // namespace rfbench::transport

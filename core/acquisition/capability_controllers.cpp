@@ -85,7 +85,10 @@ std::expected<void, Error> CapabilityController::switch_outputs_off() {
   return call_driver([this] { return core.instrument->outputs_off(); });
 }
 
-std::expected<void, Error> CapabilityController::switch_outputs_off_in_round() { return core.instrument->outputs_off(); }
+std::expected<void, Error> CapabilityController::switch_outputs_off_in_round() {
+  extend_watchdog(default_call_budget); // switching off may leave a mode, a call of its own and not the round's slice
+  return core.instrument->outputs_off();
+}
 
 // ---- the streaming base: queues, acquires, delivery and the scheduler hooks ----
 
