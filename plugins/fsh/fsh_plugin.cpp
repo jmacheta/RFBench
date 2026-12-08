@@ -1,15 +1,21 @@
 // The R&S FSH4/8/13/20 driver: SCPI over a TCP connection to port 5555, on the LAN or over USB, where the FSH is a network device (RNDIS) at
-// 172.16.10.10. The spectrum analyzer mode is spectrum.v1. An address is fsh:<host>[:<port>][?record=<file>], or fsh:replay=<file> for a
-// recorded session.
+// 172.16.10.10. The spectrum analyzer mode is spectrum.v1 and the network analyzer mode, with the vector option K42, s_parameters.v1; the two
+// modes exclude each other, and the tracking generator runs only in the network analyzer. An address is fsh:<host>[:<port>][?record=<file>],
+// or fsh:replay=<file> for a recorded session.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -39,8 +45,8 @@ constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_address = "172.16.10.10"; // the FSH's own address on its USB network
 constexpr std::uint16_t scpi_port = 5555;
 constexpr std::chrono::milliseconds connect_time = 3s;
-constexpr std::chrono::milliseconds mode_switch_time = 40s; // INST SAN after the network analyzer takes about 15 s
-constexpr std::chrono::milliseconds poll_interval = 20ms;   // between two *ESR? while a sweep runs
+constexpr std::chrono::milliseconds mode_switch_time = 40s;  // INST SAN after the network analyzer takes about 15 s
+constexpr std::chrono::milliseconds poll_interval = 20ms;    // between two *ESR? while a sweep runs
 constexpr std::chrono::milliseconds late_reply_time = 300ms; // a reply to an abandoned query arrives within it, 631 points included
 constexpr std::uint32_t sweep_points = 631;
 constexpr std::uint32_t uncal_bit = 1U << 10U;   // STAT:QUES: a measurement runs unaligned (UNCAL)
@@ -50,7 +56,19 @@ constexpr std::uint64_t spectrum_fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_S
                                           RFBENCH_SPECTRUM_REFERENCE_LEVEL_OFFSET | RFBENCH_SPECTRUM_ATTENUATION | RFBENCH_SPECTRUM_PREAMP |
                                           RFBENCH_SPECTRUM_SWEEP_TIME | RFBENCH_SPECTRUM_TRIGGER | RFBENCH_SPECTRUM_INPUT_IMPEDANCE |
                                           RFBENCH_SPECTRUM_FREQUENCY_REFERENCE;
-constexpr std::array<char const *, 2> capabilities{RFBENCH_SPECTRUM_V1, nullptr};
+constexpr std::array<char const *, 3> all_capabilities{RFBENCH_SPECTRUM_V1, RFBENCH_S_PARAMETERS_V1, nullptr};
+constexpr std::array<char const *, 2> spectrum_mode{RFBENCH_SPECTRUM_V1, nullptr};
+constexpr std::array<char const *, 2> vna_mode{RFBENCH_S_PARAMETERS_V1, nullptr};
+constexpr std::uint64_t vna_fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_IF_BANDWIDTH |
+                                     RFBENCH_S_PARAMETERS_STIMULUS_LEVEL | RFBENCH_S_PARAMETERS_PARAMETERS | RFBENCH_S_PARAMETERS_AVERAGING;
+// The FSH's VSWR bridge is on port 2, the tracking generator's: it measures the transmission into port 1 and the reflection at port 2.
+constexpr std::uint32_t s12 = RFBENCH_S_PARAMETER(1, 2);
+constexpr std::uint32_t s22 = RFBENCH_S_PARAMETER(2, 2);
+constexpr std::array<std::pair<std::uint32_t, std::string_view>, 2> vna_parameters{{{s12, "S12"}, {s22, "S22"}}}; // ascending bits
+constexpr std::array<double, 13> if_bandwidth_values{10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6};
+constexpr double vna_min_hz = 100e3;
+constexpr double vna_max_hz = 8e9; // the tracking generator's highest frequency
+constexpr double lowest_stimulus_dbm = -40;
 constexpr std::array<double, 16> rbw_values{1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6};
 constexpr std::array<double, 14> vbw_values{1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6};
 constexpr std::array<std::uint32_t, 1> points_values{sweep_points};
@@ -242,6 +260,20 @@ std::optional<State> State::read(std::string_view reply) {
                .external_reference = parts[19] == "EXT"};
 }
 
+// The network analyzer's settings as the FSH reports them, and the parameters the driver measures.
+struct VnaState {
+  double start_hz = nan;
+  double stop_hz = nan;
+  double if_bandwidth_hz = nan;
+  double stimulus_dbm = nan;
+  std::uint32_t average_count = 1;
+  bool user_calibrated = false; // CAL:MODE? 1: a calibration the user made, else the factory's
+  std::uint32_t parameters = s12;
+};
+
+// The FSH's operating modes the driver uses.
+enum class Mode : std::uint8_t { spectrum, vna };
+
 // An open FSH.
 class Fsh {
 public:
@@ -250,17 +282,20 @@ public:
    * generator is off, in single sweeps, and reads the settings.
    *
    * @param stream the connection to the FSH's SCPI port
+   * @param host the engine's services
    *
    * @return the instrument, or why the device cannot be used
    */
-  [[nodiscard]] static Outcome<std::unique_ptr<Fsh>> make(std::unique_ptr<transport::Stream> stream);
+  [[nodiscard]] static Outcome<std::unique_ptr<Fsh>> make(std::unique_ptr<transport::Stream> stream, RfbenchHost const *host);
 
-  explicit Fsh(std::unique_ptr<transport::Stream> stream);
+  Fsh(std::unique_ptr<transport::Stream> stream, RfbenchHost const *host);
   Fsh(Fsh const &) = delete;
   Fsh &operator=(Fsh const &) = delete;
   Fsh(Fsh &&) = delete;
   Fsh &operator=(Fsh &&) = delete;
-  ~Fsh() = default;
+
+  /** Switches the tracking generator off, leaving the network analyzer. */
+  ~Fsh();
 
   /**
    * Fills the identity.
@@ -272,21 +307,21 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * The capability instances of this instrument.
+   * The capability instances of this instrument: the analyzer, and the network analyzer with the option K42.
    *
-   * @return 1
+   * @return 1 or 2
    */
-  [[nodiscard]] static std::uint32_t capability_count() noexcept { return 1; }
+  [[nodiscard]] std::uint32_t capability_count() const noexcept { return has_vna ? 2 : 1; }
 
   /**
-   * Fills the info of one instance.
+   * Fills the info of one instance; each is active in its own mode only.
    *
    * @param index the instance's number
    * @param info the structure to fill
    *
    * @return success, or INVALID_ARGUMENT for an index the instrument does not have
    */
-  [[nodiscard]] static Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info);
+  [[nodiscard]] Result capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const;
 
   /**
    * Returns one instance: the instrument as its own instance self, with its table.
@@ -299,6 +334,14 @@ public:
 
   /** Ends the call that runs: its reads and polls stop within 10 ms; a sweep that runs ends by itself. */
   void abort() noexcept { gate.abort(); }
+
+  /**
+   * Switches the tracking generator off: it leaves the network analyzer for the spectrum analyzer, with the generator's level set to its
+   * lowest first, so that the next entry starts there.
+   *
+   * @return success, or the failure
+   */
+  Result outputs_off();
 
   /**
    * Fills the spectrum limits.
@@ -331,6 +374,37 @@ public:
    */
   Result acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied);
 
+  /**
+   * Fills the network analyzer's limits.
+   *
+   * @param limits the structure to fill
+   *
+   * @return success
+   */
+  Result limits(RfbenchSParametersLimits &limits) const;
+
+  /**
+   * Applies the requested network analyzer groups, entering its mode, and reads the settings back.
+   *
+   * @param requested the groups to change
+   * @param applied the settings of the instrument now
+   *
+   * @return success, WRONG_MODE for a read in the spectrum analyzer mode, or why the request was refused
+   */
+  Result configure(RfbenchSParametersSettings const &requested, RfbenchSParametersSettings &applied);
+
+  /**
+   * Measures the parameters one after the other, one single measurement each, as magnitude and phase, and delivers them together. A
+   * timeout leaves the measurement running, and the next call continues it.
+   *
+   * @param timeout_ns the time allowed
+   * @param sweep the sweep to fill
+   * @param applied the settings of the sweep
+   *
+   * @return success, TIMEOUT, ABORTED, WRONG_MODE in the spectrum analyzer mode, or BUFFER_TOO_SMALL with the points needed
+   */
+  Result acquire(std::int64_t timeout_ns, RfbenchSParametersSweep &sweep, RfbenchSParametersSettings &applied);
+
 private:
   transport::Scpi scpi;
   rfbench::driver::AbortGate gate;
@@ -339,7 +413,11 @@ private:
   std::string firmware;
   std::string options;
   double max_frequency_hz = nan;
+  RfbenchHost const *host;
+  bool has_vna = false;
+  Mode mode = Mode::spectrum;
   State state;
+  VnaState vna;
   std::uint64_t generation = 1;
   std::optional<std::int64_t> sweep_start_ns; // a measurement was started and its trace is not read yet
 
@@ -351,6 +429,26 @@ private:
     std::int64_t end_ns;
   };
   std::optional<Ready> ready;
+
+  // The parameters of a network analyzer sweep measured so far; complete once done holds every parameter.
+  struct VnaSweep {
+    std::vector<std::complex<float>> values; // the parameters in ascending bits, 631 points each
+    std::uint32_t done;
+    std::uint32_t flags;
+    bool selected;                // the next parameter is selected
+    bool measured;                // its measurement is complete and its status read
+    std::vector<float> magnitude; // its magnitude trace, read before the phase trace
+    std::int64_t start_ns;
+    std::int64_t end_ns;
+  };
+  std::optional<VnaSweep> vna_sweep;
+
+  // One finished single measurement.
+  struct Sweep {
+    std::uint32_t flags;
+    std::int64_t start_ns;
+    std::int64_t end_ns;
+  };
   std::optional<std::chrono::steady_clock::time_point> late_until; // a query was abandoned and its reply may still come until then
 
   using Call = rfbench::driver::AbortGate::Call;
@@ -413,13 +511,46 @@ private:
   [[nodiscard]] Result stop_sweep();
 
   /**
-   * Starts a measurement unless one runs, waits for it and reads its trace and status.
+   * Starts a single measurement unless one runs, waits for it and reads its status.
    *
    * @param timeout_ns the time allowed
    *
-   * @return the trace, or TIMEOUT and ABORTED with the measurement left running, or the failure
+   * @return its times and flags, or TIMEOUT and ABORTED with the measurement left running, or the failure
    */
-  [[nodiscard]] Outcome<Ready> measure(std::int64_t timeout_ns);
+  [[nodiscard]] Outcome<Sweep> run_sweep(std::int64_t timeout_ns);
+
+  /**
+   * Reads a trace of 631 values.
+   *
+   * @param name TRACE1 or TRACE2
+   *
+   * @return the values, or the failure
+   */
+  [[nodiscard]] Outcome<std::vector<float>> read_trace(std::string_view name);
+
+  /**
+   * Reads the network analyzer's settings and calibration state.
+   *
+   * @return success, or the failure
+   */
+  [[nodiscard]] Result read_vna();
+
+  /**
+   * Switches modes and sets the new one up: the generator's level goes to its lowest before the network analyzer is left, and the engine
+   * hears of the switch.
+   *
+   * @param next the mode to enter
+   *
+   * @return success, or the failure
+   */
+  [[nodiscard]] Result switch_mode(Mode next);
+
+  /**
+   * Copies the network analyzer's settings to a structure.
+   *
+   * @param applied the structure to fill
+   */
+  void report(RfbenchSParametersSettings &applied) const;
 
   /**
    * Copies the settings to a structure.
@@ -429,12 +560,19 @@ private:
   void report(RfbenchSpectrumSettings &applied) const;
 };
 
-Fsh::Fsh(std::unique_ptr<transport::Stream> stream)
-    : scpi{std::move(stream), {.terminator = "\n", .error_query = "SYST:ERR?", .errors = transport::ScpiErrors::queue, .timeout = 5s},
-           [this] { return gate.aborted(); }} {}
+Fsh::Fsh(std::unique_ptr<transport::Stream> stream, RfbenchHost const *host)
+    : scpi{std::move(stream),
+           {.terminator = "\n", .error_query = "SYST:ERR?", .errors = transport::ScpiErrors::queue, .timeout = 5s},
+           [this] { return gate.aborted(); }},
+      host{host} {}
 
-Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> stream) {
-  auto instrument = std::make_unique<Fsh>(std::move(stream));
+Fsh::~Fsh() {
+  Call const call{gate};
+  std::ignore = outputs_off(); // an FSH that is gone has nothing to switch off
+}
+
+Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> stream, RfbenchHost const *host) {
+  auto instrument = std::make_unique<Fsh>(std::move(stream), host);
   Fsh &self = *instrument;
   Call const call{self.gate};
   auto const identity = self.query("*IDN?");
@@ -456,6 +594,7 @@ Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> strea
     return std::unexpected{installed.error()};
   }
   self.options = *installed;
+  self.has_vna = std::ranges::contains(split(self.options, ','), std::string_view{"K42"});
   if(auto const cleared = self.scpi.write("*CLS"); !cleared.has_value()) {
     return from_transport(cleared.error());
   }
@@ -463,7 +602,13 @@ Outcome<std::unique_ptr<Fsh>> Fsh::make(std::unique_ptr<transport::Stream> strea
   if(!mode.has_value()) {
     return std::unexpected{mode.error()};
   }
-  if(*mode != "SAN") { // any other mode may run the tracking generator
+  // any other mode may run the tracking generator; leaving the network analyzer sets the generator's level to its lowest first
+  if(*mode == "NAN") {
+    self.mode = Mode::vna;
+    if(auto const off = self.outputs_off(); !off.has_value()) {
+      return std::unexpected{off.error()};
+    }
+  } else if(*mode != "SAN") {
     if(auto const entered = self.enter("SAN"); !entered.has_value()) {
       return std::unexpected{entered.error()};
     }
@@ -526,14 +671,14 @@ Result Fsh::enter(std::string_view name) {
   if(auto const sent = scpi.write("INST " + std::string{name}); !sent.has_value()) {
     return from_transport(sent.error());
   }
-  // the FSH answers nothing while it switches; a query that times out is asked again
+  // the FSH answers nothing while it switches and queues -286 for a query it got meanwhile; such a query is asked again
   auto const deadline = std::chrono::steady_clock::now() + mode_switch_time;
   while(true) {
     auto const reply = scpi.query("INST?");
     if(reply.has_value() && *reply == name) {
-      return command("*CLS"); // the queries that timed out may have left errors
+      return command("*CLS"); // the queries that went unanswered may have left errors
     }
-    if(!reply.has_value() && reply.error().status != transport::Status::timeout) {
+    if(!reply.has_value() && (reply.error().status == transport::Status::aborted || reply.error().status == transport::Status::disconnected)) {
       return from_transport(reply.error());
     }
     if(std::chrono::steady_clock::now() >= deadline) {
@@ -585,6 +730,7 @@ Result Fsh::stop_sweep() {
   }
   sweep_start_ns.reset();
   ready.reset();
+  vna_sweep.reset();
   if(auto const sent = command("ABOR"); !sent.has_value()) {
     return sent;
   }
@@ -597,27 +743,70 @@ Result Fsh::identity(RfbenchIdentity &identity) const {
   identity.serial = serial.c_str();
   identity.firmware = firmware.c_str();
   identity.options = options.c_str();
-  identity.capabilities = capabilities.data();
-  identity.active_capabilities = capabilities.data();
+  identity.capabilities = has_vna ? all_capabilities.data() : spectrum_mode.data();
+  identity.active_capabilities = mode == Mode::spectrum ? spectrum_mode.data() : vna_mode.data();
   return {};
 }
 
-Result Fsh::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) {
-  if(index != 0) {
-    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the FSH has 1 capability instance");
+Result Fsh::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) const {
+  if(index >= capability_count()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the FSH has {} capability instances", capability_count()));
   }
+  Mode const own = index == 0 ? Mode::spectrum : Mode::vna;
   info.index = 0;
-  info.id = RFBENCH_SPECTRUM_V1;
-  info.name = "analyzer";
-  info.flags = RFBENCH_CAPABILITY_ACTIVE;
+  info.id = own == Mode::spectrum ? RFBENCH_SPECTRUM_V1 : RFBENCH_S_PARAMETERS_V1;
+  info.name = own == Mode::spectrum ? "analyzer" : "vna";
+  info.flags = mode == own ? RFBENCH_CAPABILITY_ACTIVE : 0U;
   return {};
 }
 
 RfbenchCapability Fsh::capability_ops(std::uint32_t index) noexcept {
-  if(index != 0) {
+  switch(index < capability_count() ? index : 2U) {
+  case 0:
+    return {.self = this, .ops = &rfbench::driver::spectrum_v1<Fsh>};
+  case 1:
+    return {.self = this, .ops = &rfbench::driver::s_parameters_v1<Fsh>};
+  default:
     return {};
   }
-  return {.self = this, .ops = &rfbench::driver::spectrum_v1<Fsh>};
+}
+
+Result Fsh::outputs_off() { return switch_mode(Mode::spectrum); }
+
+Result Fsh::switch_mode(Mode next) {
+  if(next == mode) {
+    return {};
+  }
+  if(mode == Mode::vna) {
+    if(auto const lowest = command(fmt::format("SOUR:TG:POW {:.0f}", lowest_stimulus_dbm)); !lowest.has_value()) {
+      return lowest;
+    }
+  }
+  sweep_start_ns.reset();
+  ready.reset();
+  vna_sweep.reset();
+  ++generation;
+  if(auto const entered = enter(next == Mode::spectrum ? "SAN" : "NAN"); !entered.has_value()) {
+    return entered;
+  }
+  mode = next;
+  if(host != nullptr && host->event != nullptr) {
+    host->event(host->context, RFBENCH_EVENT_MODE_CHANGED, next == Mode::spectrum ? RFBENCH_SPECTRUM_V1 : RFBENCH_S_PARAMETERS_V1, 0,
+                next == Mode::spectrum ? "spectrum analyzer" : "network analyzer");
+  }
+  // the known state of the mode: single sweeps, traces in ASCII; the network analyzer measures vectors as magnitude and phase
+  std::vector<char const *> setup{"INIT:CONT OFF", "FORM ASC"};
+  if(next == Mode::vna) {
+    setup.insert(setup.end(), {"MEAS:MODE VECT", "MEAS:FORM MPH"});
+  } else {
+    setup.insert(setup.end(), {"UNIT:POW DBM", "FREQ:MODE SWE"});
+  }
+  for(char const *text : setup) {
+    if(auto const sent = command(text); !sent.has_value()) {
+      return sent;
+    }
+  }
+  return next == Mode::spectrum ? read_state() : read_vna();
 }
 
 Result Fsh::limits(RfbenchSpectrumLimits &limits) const {
@@ -692,6 +881,9 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
     return settled;
   }
   if(requested.fields == 0) {
+    if(mode != Mode::spectrum) {
+      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a network analyzer now");
+    }
     return {};
   }
   if(std::uint64_t const unknown = requested.fields & ~spectrum_fields; unknown != 0) {
@@ -700,9 +892,9 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
   auto const has = [&](RfbenchSpectrumField field) { return (requested.fields & field) != 0; };
   auto const one_of = [](auto const &values, double value) { return std::ranges::find(values, value) != values.end(); };
   // the comparisons are written so that NaN fails them; the FSH would round or clamp a value outside its steps instead of refusing it
-  if(has(RFBENCH_SPECTRUM_FREQUENCY) &&
-     !(requested.span_hz >= 0 && requested.center_hz - requested.span_hz / 2 >= 0 && requested.center_hz + requested.span_hz / 2 <= max_frequency_hz &&
-       requested.center_hz >= 9e3 && (requested.span_hz == 0 || requested.span_hz >= 10))) {
+  if(has(RFBENCH_SPECTRUM_FREQUENCY) && !(requested.span_hz >= 0 && requested.center_hz - requested.span_hz / 2 >= 0 &&
+                                          requested.center_hz + requested.span_hz / 2 <= max_frequency_hz && requested.center_hz >= 9e3 &&
+                                          (requested.span_hz == 0 || requested.span_hz >= 10))) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT,
                 fmt::format("the frequency range must lie within 0 to {:g} Hz with a center of at least 9 kHz, and the span be 0 or at least 10 Hz",
                             max_frequency_hz),
@@ -751,8 +943,8 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the input impedance is 50 or 75 ohm (75 with a matching pad)", RFBENCH_SPECTRUM_INPUT_IMPEDANCE);
   }
   bool const external_reference = requested.frequency_reference == RFBENCH_REFERENCE_EXTERNAL;
-  if(has(RFBENCH_SPECTRUM_FREQUENCY_REFERENCE) &&
-     !(requested.frequency_reference == RFBENCH_REFERENCE_INTERNAL || (external_reference && requested.external_reference_hz == external_reference_hz))) {
+  if(has(RFBENCH_SPECTRUM_FREQUENCY_REFERENCE) && !(requested.frequency_reference == RFBENCH_REFERENCE_INTERNAL ||
+                                                    (external_reference && requested.external_reference_hz == external_reference_hz))) {
     return fail(RFBENCH_ERROR_UNSUPPORTED, "the frequency reference is internal or an external 10 MHz", RFBENCH_SPECTRUM_FREQUENCY_REFERENCE);
   }
   std::vector<std::string> commands;
@@ -805,6 +997,9 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
     commands.push_back(external_reference ? "ROSC:SOUR EXT" : "ROSC:SOUR INT");
   }
   Result result = stop_sweep();
+  if(result.has_value()) {
+    result = switch_mode(Mode::spectrum);
+  }
   for(std::string const &text : commands) {
     if(!result.has_value()) {
       break;
@@ -819,7 +1014,7 @@ Result Fsh::configure(RfbenchSpectrumSettings const &requested, RfbenchSpectrumS
   return result;
 }
 
-Outcome<Fsh::Ready> Fsh::measure(std::int64_t timeout_ns) {
+Outcome<Fsh::Sweep> Fsh::run_sweep(std::int64_t timeout_ns) {
   if(!sweep_start_ns.has_value()) {
     // *CLS clears the event status and the questionable registers, so that what they hold afterwards belongs to this measurement
     if(auto const sent = scpi.write("*CLS;:INIT;*OPC"); !sent.has_value()) {
@@ -834,12 +1029,8 @@ Outcome<Fsh::Ready> Fsh::measure(std::int64_t timeout_ns) {
     }
     return std::unexpected{done.error()};
   }
-  Ready read{.levels = {}, .flags = 0, .start_ns = *sweep_start_ns, .end_ns = now_ns()};
+  Sweep sweep{.flags = 0, .start_ns = *sweep_start_ns, .end_ns = now_ns()};
   sweep_start_ns.reset();
-  auto const data = query("TRAC:DATA? TRACE1");
-  if(!data.has_value()) {
-    return std::unexpected{data.error()};
-  }
   auto const status = query("STAT:QUES?;:STAT:QUES:POW?");
   if(!status.has_value()) {
     return std::unexpected{status.error()};
@@ -850,20 +1041,30 @@ Outcome<Fsh::Ready> Fsh::measure(std::int64_t timeout_ns) {
   if(!questionable.has_value() || !power.has_value()) {
     return fail(RFBENCH_ERROR_DEVICE, "the FSH answers '" + *status + "' to its status registers");
   }
-  read.flags = ((static_cast<std::uint32_t>(*questionable) & uncal_bit) != 0 ? RFBENCH_RESULT_UNCALIBRATED : 0U) |
-               ((static_cast<std::uint32_t>(*power) & overload_bit) != 0 ? RFBENCH_RESULT_OVERLOAD : 0U);
+  sweep.flags = ((static_cast<std::uint32_t>(*questionable) & uncal_bit) != 0 ? RFBENCH_RESULT_UNCALIBRATED : 0U) |
+                ((static_cast<std::uint32_t>(*power) & overload_bit) != 0 ? RFBENCH_RESULT_OVERLOAD : 0U);
+  return sweep;
+}
+
+Outcome<std::vector<float>> Fsh::read_trace(std::string_view name) {
+  auto const data = query("TRAC:DATA? " + std::string{name});
+  if(!data.has_value()) {
+    return std::unexpected{data.error()};
+  }
   auto const values = split(*data, ',');
   if(values.size() != sweep_points) {
-    return fail(RFBENCH_ERROR_DEVICE, fmt::format("the FSH's trace has {} points instead of {}", values.size(), sweep_points));
+    return fail(RFBENCH_ERROR_DEVICE, fmt::format("the FSH's {} has {} points instead of {}", name, values.size(), sweep_points));
   }
+  std::vector<float> levels;
+  levels.reserve(values.size());
   for(std::string_view const text : values) {
     auto const level = parse_number(text);
     if(!level.has_value()) {
-      return fail(RFBENCH_ERROR_DEVICE, "the FSH's trace has a point that is no number");
+      return fail(RFBENCH_ERROR_DEVICE, "the FSH's " + std::string{name} + " has a point that is no number");
     }
-    read.levels.push_back(static_cast<float>(*level));
+    levels.push_back(static_cast<float>(*level));
   }
-  return read;
+  return levels;
 }
 
 Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied) {
@@ -875,12 +1076,19 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
   if(auto const settled = settle(); !settled.has_value()) {
     return settled;
   }
+  if(mode != Mode::spectrum) {
+    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a network analyzer now");
+  }
   if(!ready.has_value()) {
-    auto read = measure(timeout_ns);
-    if(!read.has_value()) {
-      return std::unexpected{read.error()};
+    auto const sweep = run_sweep(timeout_ns);
+    if(!sweep.has_value()) {
+      return std::unexpected{sweep.error()};
     }
-    ready = std::move(*read);
+    auto levels = read_trace("TRACE1");
+    if(!levels.has_value()) {
+      return std::unexpected{levels.error()};
+    }
+    ready = Ready{.levels = *std::move(levels), .flags = sweep->flags, .start_ns = sweep->start_ns, .end_ns = sweep->end_ns};
   }
   trace.points = sweep_points;
   if(rfbench::driver::buffer_capacity(trace.levels, sizeof(float)) < trace.points) {
@@ -901,21 +1109,261 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
   return {};
 }
 
+Result Fsh::read_vna() {
+  // CAL:STAT? answers only after a sweep in the current settings: the acquire reads it
+  auto const reply = query("FREQ:STAR?;:FREQ:STOP?;:BAND?;:SOUR:TG:POW?;:SWE:COUN?;:DISP:TRAC:MODE?;:CAL:MODE?");
+  if(!reply.has_value()) {
+    return std::unexpected{reply.error()};
+  }
+  auto const parts = split(*reply, ';');
+  std::array<double, 5> numbers{};
+  for(std::size_t index = 0; index < numbers.size() && parts.size() == 7; ++index) {
+    auto const value = parse_number(parts[index]);
+    numbers[index] = value.value_or(nan);
+  }
+  if(parts.size() != 7 || std::ranges::any_of(numbers, [](double value) { return std::isnan(value); }) || (parts[6] != "0" && parts[6] != "1")) {
+    return fail(RFBENCH_ERROR_DEVICE, "the FSH's network analyzer settings are not what the driver asks for: '" + *reply + "'");
+  }
+  vna.start_hz = numbers[0];
+  vna.stop_hz = numbers[1];
+  vna.if_bandwidth_hz = numbers[2];
+  vna.stimulus_dbm = numbers[3];
+  vna.average_count = parts[5] == "AVER" ? static_cast<std::uint32_t>(std::max(1.0, numbers[4])) : 1U;
+  vna.user_calibrated = parts[6] == "1";
+  return {};
+}
+
+Result Fsh::limits(RfbenchSParametersLimits &limits) const {
+  limits.ports = 2;
+  limits.fields = vna_fields;
+  limits.parameters = s12 | s22;
+  limits.frequency_hz = {.min = vna_min_hz, .max = std::min(vna_max_hz, max_frequency_hz)};
+  limits.points = {.min = sweep_points, .max = sweep_points};
+  limits.if_bandwidth_hz = {.min = if_bandwidth_values.front(), .max = if_bandwidth_values.back()};
+  limits.stimulus_level_dbm = {.min = lowest_stimulus_dbm, .max = 0};
+  limits.average_count = {.min = 1, .max = 999};
+  limits.reference_impedance_ohm = 50;
+  return {};
+}
+
+void Fsh::report(RfbenchSParametersSettings &applied) const {
+  applied.fields = vna_fields;
+  applied.start_hz = vna.start_hz;
+  applied.stop_hz = vna.stop_hz;
+  applied.points = sweep_points;
+  applied.if_bandwidth_hz = vna.if_bandwidth_hz;
+  applied.stimulus_level_dbm = vna.stimulus_dbm;
+  applied.parameters = vna.parameters;
+  applied.average_count = vna.average_count;
+  applied.settings_generation = generation;
+}
+
+Result Fsh::configure(RfbenchSParametersSettings const &requested, RfbenchSParametersSettings &applied) {
+  Call const call{gate};
+  report(applied);
+  if(auto const settled = settle(); !settled.has_value()) {
+    return settled;
+  }
+  if(requested.fields == 0) {
+    if(mode != Mode::vna) {
+      return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a spectrum analyzer now");
+    }
+    return {};
+  }
+  if(std::uint64_t const unknown = requested.fields & ~vna_fields; unknown != 0) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the FSH's network analyzer does not have this setting", unknown & -unknown);
+  }
+  auto const has = [&](RfbenchSParametersField field) { return (requested.fields & field) != 0; };
+  double const top_hz = std::min(vna_max_hz, max_frequency_hz);
+  // the comparisons are written so that NaN fails them; the FSH would round a value between its steps instead of refusing it
+  if(has(RFBENCH_S_PARAMETERS_FREQUENCY) &&
+     !(requested.start_hz >= vna_min_hz && requested.start_hz < requested.stop_hz && requested.stop_hz <= top_hz)) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the sweep must rise within {:g} to {:g} Hz", vna_min_hz, top_hz),
+                RFBENCH_S_PARAMETERS_FREQUENCY);
+  }
+  if(has(RFBENCH_S_PARAMETERS_POINTS) && requested.points != sweep_points) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the FSH sweeps 631 points", RFBENCH_S_PARAMETERS_POINTS);
+  }
+  if(has(RFBENCH_S_PARAMETERS_IF_BANDWIDTH) && std::ranges::find(if_bandwidth_values, requested.if_bandwidth_hz) == if_bandwidth_values.end()) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the IF bandwidth is 10 Hz to 3 MHz in 1-3 steps, or 200 kHz", RFBENCH_S_PARAMETERS_IF_BANDWIDTH);
+  }
+  if(has(RFBENCH_S_PARAMETERS_STIMULUS_LEVEL) && !(requested.stimulus_level_dbm >= lowest_stimulus_dbm && requested.stimulus_level_dbm <= 0 &&
+                                                   std::round(requested.stimulus_level_dbm) == requested.stimulus_level_dbm)) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the stimulus level is -40 to 0 dBm in 1 dB steps", RFBENCH_S_PARAMETERS_STIMULUS_LEVEL);
+  }
+  if(has(RFBENCH_S_PARAMETERS_PARAMETERS) && (requested.parameters == 0 || (requested.parameters & ~(s12 | s22)) != 0)) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the FSH measures S12 (port 2 into port 1) and S22", RFBENCH_S_PARAMETERS_PARAMETERS);
+  }
+  if(has(RFBENCH_S_PARAMETERS_AVERAGING) && !(requested.average_count >= 1 && requested.average_count <= 999)) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the average is over 1 to 999 sweeps", RFBENCH_S_PARAMETERS_AVERAGING);
+  }
+  std::vector<std::string> commands;
+  if(has(RFBENCH_S_PARAMETERS_STIMULUS_LEVEL)) { // first, so that a lower level holds before anything else is swept
+    commands.push_back(fmt::format("SOUR:TG:POW {:.0f}", requested.stimulus_level_dbm));
+  }
+  if(has(RFBENCH_S_PARAMETERS_FREQUENCY)) {
+    // the start first when the sweep moves up, the stop first when it moves down, so that start stays below stop
+    bool const up = requested.start_hz >= vna.stop_hz;
+    std::string const start = fmt::format("FREQ:STAR {:.0f}", requested.start_hz);
+    std::string const stop = fmt::format("FREQ:STOP {:.0f}", requested.stop_hz);
+    commands.push_back(up ? stop : start);
+    commands.push_back(up ? start : stop);
+  }
+  if(has(RFBENCH_S_PARAMETERS_IF_BANDWIDTH)) {
+    commands.push_back(fmt::format("BAND {:.0f}", requested.if_bandwidth_hz));
+  }
+  if(has(RFBENCH_S_PARAMETERS_AVERAGING)) {
+    commands.emplace_back(requested.average_count > 1 ? "DISP:TRAC:MODE AVER" : "DISP:TRAC:MODE WRIT");
+    commands.push_back(fmt::format("SWE:COUN {}", requested.average_count));
+  }
+  Result result = stop_sweep();
+  if(result.has_value()) {
+    result = switch_mode(Mode::vna);
+  }
+  for(std::string const &text : commands) {
+    if(!result.has_value()) {
+      break;
+    }
+    result = command(text);
+  }
+  if(result.has_value() && has(RFBENCH_S_PARAMETERS_PARAMETERS)) {
+    vna.parameters = requested.parameters;
+  }
+  ++generation;
+  if(mode == Mode::vna) {
+    if(auto const read = read_vna(); result.has_value() && !read.has_value()) {
+      result = read;
+    }
+  }
+  report(applied);
+  return result;
+}
+
+Result Fsh::acquire(std::int64_t timeout_ns, RfbenchSParametersSweep &sweep, RfbenchSParametersSettings &applied) {
+  Call const call{gate};
+  report(applied);
+  if(timeout_ns < 0) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative");
+  }
+  if(auto const settled = settle(); !settled.has_value()) {
+    return settled;
+  }
+  if(mode != Mode::vna) {
+    return fail(RFBENCH_ERROR_WRONG_MODE, "the FSH is a spectrum analyzer now");
+  }
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds{timeout_ns};
+  if(!vna_sweep.has_value()) {
+    vna_sweep =
+        VnaSweep{.values = {}, .done = 0, .flags = 0, .selected = false, .measured = false, .magnitude = {}, .start_ns = now_ns(), .end_ns = 0};
+  }
+  // Each step is resumable and the deadline is checked between them, so that a call returns soon after its timeout: a sweep of two
+  // parameters takes several engine slices, and selecting a parameter or reading a trace alone takes a quarter to half a second.
+  bool first_step = true;
+  auto const late = [&] {
+    bool const stop = !first_step && std::chrono::steady_clock::now() >= deadline;
+    first_step = false;
+    return stop;
+  };
+  for(auto const &[bit, name] : vna_parameters) {
+    if((vna.parameters & bit) == 0 || (vna_sweep->done & bit) != 0) {
+      continue;
+    }
+    if(!vna_sweep->selected) {
+      if(late()) {
+        return fail(RFBENCH_ERROR_TIMEOUT, "the sweep is not complete yet");
+      }
+      if(auto const selected = command("MEAS:FUNC:SEL " + std::string{name}); !selected.has_value()) {
+        return selected;
+      }
+      vna_sweep->selected = true;
+    }
+    if(!vna_sweep->measured) {
+      if(late()) {
+        return fail(RFBENCH_ERROR_TIMEOUT, "the sweep is not complete yet");
+      }
+      auto const left =
+          std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - std::chrono::steady_clock::now()).count());
+      auto const measured = run_sweep(left);
+      if(!measured.has_value()) {
+        return std::unexpected{measured.error()};
+      }
+      auto const calibration = query("CAL:STAT?"); // APPR: the calibration is interpolated for these settings
+      if(!calibration.has_value()) {
+        return std::unexpected{calibration.error()};
+      }
+      vna_sweep->flags |= measured->flags | (*calibration == "NORM" ? 0U : RFBENCH_RESULT_UNCALIBRATED);
+      vna_sweep->end_ns = measured->end_ns;
+      vna_sweep->measured = true;
+    }
+    if(vna_sweep->magnitude.empty()) {
+      if(late()) {
+        return fail(RFBENCH_ERROR_TIMEOUT, "the sweep is not complete yet");
+      }
+      auto magnitude = read_trace("TRACE1");
+      if(!magnitude.has_value()) {
+        return std::unexpected{magnitude.error()};
+      }
+      vna_sweep->magnitude = std::move(*magnitude);
+    }
+    if(late()) {
+      return fail(RFBENCH_ERROR_TIMEOUT, "the sweep is not complete yet");
+    }
+    auto const phase = read_trace("TRACE2");
+    if(!phase.has_value()) {
+      return std::unexpected{phase.error()};
+    }
+    for(std::size_t point = 0; point < sweep_points; ++point) { // dB and degrees into a linear complex value
+      double const radians = static_cast<double>((*phase)[point]) * std::numbers::pi / 180.0;
+      vna_sweep->values.push_back(std::polar(static_cast<float>(std::pow(10.0, vna_sweep->magnitude[point] / 20.0)), static_cast<float>(radians)));
+    }
+    vna_sweep->done |= bit;
+    vna_sweep->selected = false;
+    vna_sweep->measured = false;
+    vna_sweep->magnitude.clear();
+  }
+  auto const count = static_cast<std::uint32_t>(std::popcount(vna.parameters));
+  sweep.points = sweep_points;
+  sweep.parameters = vna.parameters;
+  std::uint64_t const stride = sweep.data.channel_stride_bytes != 0 ? sweep.data.channel_stride_bytes : sizeof(std::complex<float>) * sweep_points;
+  if(sweep.data.format != RFBENCH_SAMPLES_CF32 || stride < sizeof(std::complex<float>) * sweep_points ||
+     sweep.data.capacity_bytes < stride * (count - 1) + sizeof(std::complex<float>) * sweep_points) {
+    return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, fmt::format("the sweep has {} parameters of 631 points", count));
+  }
+  auto *const bytes = static_cast<std::byte *>(sweep.data.data);
+  for(std::uint32_t channel = 0; channel < count; ++channel) {
+    std::ranges::copy(std::span{vna_sweep->values}.subspan(std::size_t{channel} * sweep_points, sweep_points),
+                      reinterpret_cast<std::complex<float> *>(
+                          bytes + stride * channel)); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): CF32 is std::complex<float>
+  }
+  sweep.data.channels = count;
+  sweep.flags = vna_sweep->flags;
+  sweep.start_hz = vna.start_hz;
+  sweep.stop_hz = vna.stop_hz;
+  sweep.reference_impedance_ohm = 50;
+  sweep.start = {.ns = vna_sweep->start_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
+  sweep.end = {.ns = vna_sweep->end_ns, .fs = 0, .source = RFBENCH_TIME_HOST};
+  sweep.calibration = vna.user_calibrated ? RFBENCH_CALIBRATION_USER : RFBENCH_CALIBRATION_INSTRUMENT;
+  sweep.settings_generation = generation;
+  vna_sweep.reset();
+  return {};
+}
+
 /**
  * Opens the instrument at an address.
  *
+ * @param host the engine's services
  * @param address "fsh:<host>[:<port>][?record=<file>]" or "fsh:replay=<file>"
  *
  * @return the instrument, or why it cannot be opened
  */
-[[nodiscard]] Outcome<std::unique_ptr<Fsh>> open_address(std::string_view address) {
+[[nodiscard]] Outcome<std::unique_ptr<Fsh>> open_address(RfbenchHost const *host, std::string_view address) {
   address.remove_prefix(std::min(address.find(':') + 1, address.size()));
   if(address.starts_with("replay=")) {
     auto stream = transport::replay(std::string{address.substr(7)});
     if(!stream.has_value()) {
       return from_transport(stream.error());
     }
-    return Fsh::make(std::move(*stream));
+    return Fsh::make(std::move(*stream), host);
   }
   auto const question = address.find('?');
   std::string_view const location = address.substr(0, question);
@@ -927,7 +1375,7 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
     }
   }
   auto const colon = location.find(':');
-  std::string const host{location.substr(0, colon)};
+  std::string const name{location.substr(0, colon)};
   std::uint16_t port = scpi_port;
   if(colon != std::string_view::npos) {
     std::string_view const digits = location.substr(colon + 1);
@@ -936,10 +1384,10 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
       return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the port in '" + std::string{location} + "' is no number from 0 to 65535");
     }
   }
-  if(host.empty()) {
+  if(name.empty()) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the address names no host: fsh:<host>[:<port>]");
   }
-  auto connected = transport::TcpSocket::connect(host, port, connect_time);
+  auto connected = transport::TcpSocket::connect(name, port, connect_time);
   if(!connected.has_value()) {
     return from_transport(connected.error());
   }
@@ -951,7 +1399,7 @@ Result Fsh::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
     }
     stream = std::move(*recorder);
   }
-  return Fsh::make(std::move(stream));
+  return Fsh::make(std::move(stream), host);
 }
 
 RfbenchStatus discover(RfbenchHost const *, RfbenchDeviceFound found, void *context, RfbenchError *error) noexcept {
@@ -976,9 +1424,9 @@ RfbenchStatus discover(RfbenchHost const *, RfbenchDeviceFound found, void *cont
   });
 }
 
-RfbenchStatus open(RfbenchHost const *, char const *address, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
+RfbenchStatus open(RfbenchHost const *host, char const *address, RfbenchInstrument *instrument, RfbenchError *error) noexcept {
   return rfbench::driver::guard(error, [&]() -> Result {
-    auto opened = open_address(address);
+    auto opened = open_address(host, address);
     if(!opened.has_value()) {
       return std::unexpected{opened.error()};
     }

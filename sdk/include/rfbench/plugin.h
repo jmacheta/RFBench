@@ -907,8 +907,8 @@ typedef struct RfbenchSParametersSweep {
   double start_hz;
   double stop_hz;
   double reference_impedance_ohm;
-  RfbenchTimestamp start; /* the time the sweep started */
-  RfbenchTimestamp end;   /* the time just after its last point */
+  RfbenchTimestamp start;         /* the time the sweep started */
+  RfbenchTimestamp end;           /* the time just after its last point */
   RfbenchCalibration calibration; /* INSTRUMENT for the device's factory correction, USER for a calibration the user made on it */
   uint32_t reserved0;
   uint64_t settings_generation; /* the settings generation the sweep was taken in */
@@ -930,8 +930,7 @@ typedef struct RfbenchSParametersV1 {
    * continues it; it returns RFBENCH_ERROR_BUFFER_TOO_SMALL with points set when the buffer holds less than the sweep's parameters ×
    * points, and the next call delivers that sweep.
    */
-  RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchSParametersSweep *sweep, RfbenchSParametersSettings *applied,
-                           RfbenchError *error);
+  RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchSParametersSweep *sweep, RfbenchSParametersSettings *applied, RfbenchError *error);
 } RfbenchSParametersV1;
 
 /* ---- device_settings.v1: settings outside the capabilities, described by the device ---- */

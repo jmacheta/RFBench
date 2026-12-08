@@ -127,8 +127,10 @@ set(allowed_edges
     "rfbench_hw_librevna:rfbench_plugin_librevna"
     "rfbench_hw_librevna:rfbench_plugin_soapysdr"
     "rfbench_hw_librevna:rfbench_plugin_tinysa"
+    "rfbench_hw_fsh:rfbench_acquisition"
     "rfbench_hw_fsh:rfbench_host"
     "rfbench_hw_fsh:rfbench_plugin_fsh_builtin"
+    "rfbench_hw_fsh:rfbench_transport"
 )
 
 # The rank of a target: the table above, then the plugin and test rules; -1 for a target the lists do not know. name out-rank

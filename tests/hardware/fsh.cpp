@@ -1,13 +1,20 @@
 // The FSH driver on an attached R&S FSH, with RFBENCH_HARDWARE=1: over USB, where it is discovered, and over the LAN at RFBENCH_FSH_HOST when
 // that is set. Its RF input sees only the tracking generator's port through an attenuator, and the generator stays off in the spectrum
 // analyzer mode, so the levels checked are the input's own noise, which follows the RBW and the attenuation. RFBENCH_RECORD_DIR=<dir> also
-// records the session of the settings test there, the replay tests/data/fsh_spectrum.jsonl. Each test prints what it measured.
+// records the sessions of the settings test and the VNA test there, the replays tests/data/fsh_spectrum.jsonl and fsh_vna.jsonl. Each test prints
+// what it measured.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <expected>
+#include <future>
+#include <memory>
+#include <numbers>
+#include <ranges>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -18,7 +25,10 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/instrument.hpp"
+#include "rfbench/instrument_control.hpp"
 #include "rfbench/plugins.hpp"
+#include "rfbench/transport/scpi.hpp"
+#include "rfbench/transport/tcp_socket.hpp"
 
 namespace {
 
@@ -112,6 +122,78 @@ protected:
   return trace.has_value() ? median(*trace) : std::nan("");
 }
 
+/**
+ * Makes a request for a vector sweep of S12 and S22 from 100 MHz to 3 GHz at the given stimulus level.
+ *
+ * @param stimulus_dbm the tracking generator's level
+ *
+ * @return the request
+ */
+[[nodiscard]] RfbenchSParametersSettings through(double stimulus_dbm) {
+  RfbenchSParametersSettings settings = rfbench::make_s_parameters_settings();
+  settings.start_hz = 100e6;
+  settings.stop_hz = 3e9;
+  settings.if_bandwidth_hz = 10e3;
+  settings.stimulus_level_dbm = stimulus_dbm;
+  settings.parameters = RFBENCH_S_PARAMETER(1, 2) | RFBENCH_S_PARAMETER(2, 2);
+  settings.average_count = 1;
+  settings.fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_IF_BANDWIDTH | RFBENCH_S_PARAMETERS_STIMULUS_LEVEL |
+                    RFBENCH_S_PARAMETERS_PARAMETERS | RFBENCH_S_PARAMETERS_AVERAGING;
+  return settings;
+}
+
+/**
+ * Tells the mean magnitude of a parameter in dB.
+ *
+ * @param values the parameter's points
+ *
+ * @return the mean of 20 log10 |S|
+ */
+[[nodiscard]] double mean_db(std::span<std::complex<float> const> values) {
+  double sum = 0.0;
+  for(std::complex<float> const value : values) {
+    sum += 20.0 * std::log10(std::abs(value));
+  }
+  return values.empty() ? std::nan("") : sum / static_cast<double>(values.size());
+}
+
+/**
+ * Asks the FSH at an address which mode it is in, over a connection of its own.
+ *
+ * @param address the driver's address, fsh:<host>
+ *
+ * @return the reply to INST?, or an empty string when there was none
+ */
+[[nodiscard]] std::string mode_of(std::string const &address) {
+  auto connected = rfbench::transport::TcpSocket::connect(address.substr(4), 5555, 5000ms);
+  if(!connected.has_value()) {
+    return {};
+  }
+  rfbench::transport::Scpi scpi{std::make_unique<rfbench::transport::TcpSocket>(std::move(*connected)),
+                                {.terminator = "\n", .error_query = "SYST:ERR?", .errors = rfbench::transport::ScpiErrors::queue, .timeout = 5s},
+                                [] { return false; }};
+  auto const mode = scpi.query("INST?");
+  return mode.has_value() ? *mode : std::string{};
+}
+
+/**
+ * Waits for the answer of an engine call.
+ *
+ * @param start starts the call with the function that takes its answer
+ *
+ * @return the answer
+ */
+template <class T, class Start> [[nodiscard]] std::expected<T, rfbench::Error> wait_for_result(Start start) {
+  std::promise<std::expected<T, rfbench::Error>> promise;
+  auto future = promise.get_future();
+  start([&promise](std::expected<T, rfbench::Error> result) { promise.set_value(std::move(result)); });
+  if(future.wait_for(90s) != std::future_status::ready) {
+    ADD_FAILURE() << "no answer in 90 s";
+    std::abort();
+  }
+  return future.get();
+}
+
 } // namespace
 
 TEST_P(FshHardware, IdentifiesItselfAndItsOptions) {
@@ -124,7 +206,10 @@ TEST_P(FshHardware, IdentifiesItselfAndItsOptions) {
   EXPECT_EQ(identity->vendor, "Rohde & Schwarz");
   EXPECT_TRUE(identity->model.starts_with("FSH"));
   EXPECT_FALSE(identity->serial.empty());
-  EXPECT_EQ(identity->capabilities, std::vector<std::string>{"spectrum.v1"});
+  bool const vector_option = identity->options.find("K42") != std::string::npos;
+  auto const expected = vector_option ? std::vector<std::string>{"spectrum.v1", "s_parameters.v1"} : std::vector<std::string>{"spectrum.v1"};
+  EXPECT_EQ(identity->capabilities, expected);
+  EXPECT_EQ(identity->active_capabilities, std::vector<std::string>{"spectrum.v1"});
   auto const limits = instrument->spectrum()->limits();
   ASSERT_TRUE(limits.has_value());
   EXPECT_EQ(limits->limits.points.max, 631.0);
@@ -299,6 +384,89 @@ TEST_P(FshHardware, AnExternalTriggerThatNeverComesTimesOutAndFreeRunReturns) {
   ASSERT_TRUE(spectrum.configure(settings).has_value());
   auto const trace = spectrum.acquire(30s);
   EXPECT_TRUE(trace.has_value()) << trace.error().message;
+}
+
+// The tracking generator drives port 2, and port 1 measures it through the 10 dB attenuator: S12 is the attenuator's loss and phase at any
+// stimulus level, S22 is a passive reflection, and the analyzer leaves the generator off when it goes back to
+// the spectrum analyzer mode.
+TEST_P(FshHardware, TheVnaMeasuresTheThroughOfThePadAndLeavesTheGeneratorOff) {
+  {
+    char const *const folder = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment
+    bool const record = folder != nullptr && GetParam() == "usb";
+    auto const instrument = rfbench::Instrument::open(record ? address + "?record=" + folder + "/fsh_vna.jsonl" : address);
+    ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+    auto const vna = instrument->s_parameters();
+    if(!vna.has_value()) {
+      GTEST_SKIP() << "the FSH has no vector network analyzer (K42)";
+    }
+    auto const limits = vna->limits();
+    ASSERT_TRUE(limits.has_value()) << limits.error().message;
+    EXPECT_EQ(limits->parameters, RFBENCH_S_PARAMETER(1, 2) | RFBENCH_S_PARAMETER(2, 2));
+    EXPECT_EQ(limits->stimulus_level_dbm.max, 0.0);
+    auto const applied = vna->configure(through(-20.0));
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    EXPECT_EQ(applied->stimulus_level_dbm, -20.0);
+    EXPECT_EQ(applied->if_bandwidth_hz, 10e3);
+    EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{"s_parameters.v1"});
+    auto const sweep = vna->acquire(60s);
+    ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+    auto const s12 = sweep->s_parameter(RFBENCH_S_PARAMETER(1, 2));
+    auto const s22 = sweep->s_parameter(RFBENCH_S_PARAMETER(2, 2));
+    ASSERT_EQ(s12.size(), 631U);
+    ASSERT_EQ(s22.size(), 631U);
+    EXPECT_DOUBLE_EQ(sweep->s_parameters()->start_hz, 100e6);
+    EXPECT_DOUBLE_EQ(sweep->s_parameters()->stop_hz, 3e9);
+    double const loss = mean_db(s12);
+    double const reflection = std::ranges::max(s22 | std::views::transform([](std::complex<float> value) { return std::abs(value); }));
+    fmt::println("{}: S12 {:.2f} dB, |S22| at most {:.3f}", GetParam(), loss, reflection);
+    EXPECT_NEAR(loss, -10.0, 1.5);
+    EXPECT_LT(reflection, 1.1); // passive, within the factory calibration's error
+    std::vector<std::complex<float>> const first(s12.begin(), s12.end());
+    auto const quieter = vna->configure(through(-30.0));
+    ASSERT_TRUE(quieter.has_value()) << quieter.error().message;
+    auto const again = vna->acquire(60s);
+    ASSERT_TRUE(again.has_value()) << again.error().message;
+    auto const s12_quieter = again->s_parameter(RFBENCH_S_PARAMETER(1, 2));
+    ASSERT_EQ(s12_quieter.size(), first.size());
+    double const quieter_loss = mean_db(s12_quieter);
+    double phase_change = 0.0; // the largest phase difference of a point between the two levels, in degrees
+    for(std::size_t i = 0; i < first.size(); ++i) {
+      phase_change = std::max(phase_change, std::abs(std::arg(s12_quieter[i] / first[i])) * 180.0 / std::numbers::pi);
+    }
+    fmt::println("{}: S12 at -30 dBm {:.2f} dB, phase within {:.1f} deg of -20 dBm", GetParam(), quieter_loss, phase_change);
+    EXPECT_NEAR(quieter_loss, loss, 0.5);
+    EXPECT_LT(phase_change, 10.0);
+  }
+  EXPECT_EQ(mode_of(address), "SAN");
+}
+
+// With the engine's output limit at -25 dBm, a stimulus of -20 dBm never reaches the analyzer and -30 dBm sweeps; closing the engine leaves
+// the analyzer in the spectrum analyzer mode, without its generator.
+TEST_P(FshHardware, TheEngineRefusesAStimulusAboveItsLimitAndClosesWithTheGeneratorOff) {
+  {
+    auto opened = rfbench::Instrument::open(address);
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    if(!opened->s_parameters().has_value()) {
+      GTEST_SKIP() << "the FSH has no vector network analyzer (K42)";
+    }
+    auto control = std::make_unique<rfbench::InstrumentControl>(*std::move(opened));
+    control->set_max_output_level(-25.0);
+    auto const refused =
+        wait_for_result<RfbenchSParametersSettings>([&](auto done) { control->s_parameters()->configure(0, through(-20.0), std::move(done)); });
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().status, rfbench::safety_limit_status);
+    EXPECT_EQ(mode_of(address), "SAN");
+    auto const applied =
+        wait_for_result<RfbenchSParametersSettings>([&](auto done) { control->s_parameters()->configure(0, through(-30.0), std::move(done)); });
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    auto const sweep =
+        wait_for_result<std::shared_ptr<rfbench::Result const>>([&](auto done) { control->s_parameters()->acquire(0, 60s, std::move(done)); });
+    ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+    double const loss = mean_db((*sweep)->s_parameter(RFBENCH_S_PARAMETER(1, 2)));
+    fmt::println("{}: S12 through the engine at -30 dBm {:.2f} dB", GetParam(), loss);
+    EXPECT_NEAR(loss, -10.0, 1.5);
+  }
+  EXPECT_EQ(mode_of(address), "SAN");
 }
 
 INSTANTIATE_TEST_SUITE_P(Connections, FshHardware, testing::Values("usb", "lan"), [](auto const &info) { return info.param; });
