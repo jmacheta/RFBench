@@ -452,8 +452,10 @@ stops; that switch takes about 15 s. A session is recorded at `fsh:<host>?record
   automatic), a free-running sweep or the external trigger's rising or falling edge, 50 or 75 Ω, and the internal or an
   external 10 MHz reference. A value between the FSH's steps is refused rather than rounded. A trace is one single
   measurement, of the sweep count's sweeps in the hold and average modes, started with `*OPC` and polled through `*ESR?`;
-  the trace of the auto peak detector holds its positive peaks only. The FSH's UNCAL and IF overload indications become the
+  the trace of the auto peak detector holds its positive peaks only. The FSH's UNCAL, questionable temperature and IF overload indications become the
   trace's `uncalibrated` and `overload` flags; levels are dBm with the instrument's calibration.
+- `device_settings.v1`, in every mode: `fsh.power_source` (`mains` or `battery`) and `fsh.battery_percent`, NaN when the
+  FSH reports no level, as on its power supply; both are read-only.
 - `s_parameters.v1`, with the vector network analyzer option K42: S12 (the tracking generator on port 2 into the RF input,
   port 1) and S22 (the reflection at port 2), the only parameters the FSH measures, over 631 points from 100 kHz to 8 GHz
   (the model's range below that), the IF bandwidth (10 Hz to 3 MHz in 1-3 steps and 200 kHz), the stimulus level (−40 to

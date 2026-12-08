@@ -207,9 +207,10 @@ TEST_P(FshHardware, IdentifiesItselfAndItsOptions) {
   EXPECT_TRUE(identity->model.starts_with("FSH"));
   EXPECT_FALSE(identity->serial.empty());
   bool const vector_option = identity->options.find("K42") != std::string::npos;
-  auto const expected = vector_option ? std::vector<std::string>{"spectrum.v1", "s_parameters.v1"} : std::vector<std::string>{"spectrum.v1"};
+  auto const expected = vector_option ? std::vector<std::string>{"spectrum.v1", "device_settings.v1", "s_parameters.v1"}
+                                      : std::vector<std::string>{"spectrum.v1", "device_settings.v1"};
   EXPECT_EQ(identity->capabilities, expected);
-  EXPECT_EQ(identity->active_capabilities, std::vector<std::string>{"spectrum.v1"});
+  EXPECT_EQ(identity->active_capabilities, (std::vector<std::string>{"spectrum.v1", "device_settings.v1"}));
   auto const limits = instrument->spectrum()->limits();
   ASSERT_TRUE(limits.has_value());
   EXPECT_EQ(limits->limits.points.max, 631.0);
@@ -389,6 +390,29 @@ TEST_P(FshHardware, AnExternalTriggerThatNeverComesTimesOutAndFreeRunReturns) {
 // The tracking generator drives port 2, and port 1 measures it through the 10 dB attenuator: S12 is the attenuator's loss and phase at any
 // stimulus level, S22 is a passive reflection, and the analyzer leaves the generator off when it goes back to
 // the spectrum analyzer mode.
+TEST_P(FshHardware, ReadsItsPowerSourceAndBatteryAndRefusesToSetThem) {
+  char const *const folder = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment
+  bool const record = folder != nullptr && GetParam() == "lan";
+  auto const instrument = rfbench::Instrument::open(record ? address + "?record=" + folder + "/fsh_settings.jsonl" : address);
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const settings = instrument->device_settings();
+  ASSERT_TRUE(settings.has_value());
+  auto const descriptors = settings->describe();
+  ASSERT_TRUE(descriptors.has_value()) << descriptors.error().message;
+  ASSERT_EQ(descriptors->size(), 2U);
+  EXPECT_EQ((*descriptors)[0].choices, (std::vector<std::string>{"mains", "battery"}));
+  auto const source = settings->get("fsh.power_source");
+  ASSERT_TRUE(source.has_value()) << source.error().message;
+  auto const battery = settings->get("fsh.battery_percent");
+  ASSERT_TRUE(battery.has_value()) << battery.error().message;
+  fmt::println("{}: powered by {}, battery {} %", GetParam(), source->text, battery->number);
+  EXPECT_TRUE(source->text == "mains" || source->text == "battery") << source->text;
+  EXPECT_TRUE(std::isnan(battery->number) || (battery->number >= 0 && battery->number <= 100)) << battery->number;
+  auto const refused = settings->set("fsh.battery_percent", rfbench::Value{.type = RFBENCH_VALUE_NUMBER, .number = 50});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+}
+
 TEST_P(FshHardware, TheVnaMeasuresTheThroughOfThePadAndLeavesTheGeneratorOff) {
   {
     char const *const folder = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment
@@ -407,7 +431,8 @@ TEST_P(FshHardware, TheVnaMeasuresTheThroughOfThePadAndLeavesTheGeneratorOff) {
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     EXPECT_EQ(applied->stimulus_level_dbm, -20.0);
     EXPECT_EQ(applied->if_bandwidth_hz, 10e3);
-    EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{"s_parameters.v1"});
+    EXPECT_EQ(instrument->identity()->active_capabilities, (std::vector<std::string>{"s_parameters.v1", "device_settings.v1"}));
+    EXPECT_TRUE(instrument->device_settings()->get("fsh.battery_percent").has_value()); // the settings answer in this mode too
     auto const sweep = vna->acquire(60s);
     ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
     auto const s12 = sweep->s_parameter(RFBENCH_S_PARAMETER(1, 2));
@@ -464,7 +489,7 @@ TEST_P(FshHardware, AConfigureAbortedInTheModeSwitchClosesWithTheGeneratorOff) {
     configure.join();
     ASSERT_FALSE(applied.has_value());
     EXPECT_EQ(applied.error().status, RFBENCH_ERROR_ABORTED);
-    EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{});
+    EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{"device_settings.v1"});
   }
   EXPECT_EQ(mode_of(address), "SAN");
 }

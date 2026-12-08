@@ -1,6 +1,7 @@
 // The R&S FSH4/8/13/20 driver: SCPI over a TCP connection to port 5555, on the LAN or over USB, where the FSH is a network device (RNDIS) at
 // 172.16.10.10. The spectrum analyzer mode is spectrum.v1 and the network analyzer mode, with the vector option K42, s_parameters.v1; the two
-// modes exclude each other, and the tracking generator runs only in the network analyzer. An address is fsh:<host>[:<port>][?record=<file>],
+// modes exclude each other, and the tracking generator runs only in the network analyzer. device_settings.v1 has the power source and the
+// battery level. An address is fsh:<host>[:<port>][?record=<file>],
 // or fsh:replay=<file> for a recorded session.
 #include <algorithm>
 #include <array>
@@ -50,17 +51,21 @@ constexpr std::chrono::milliseconds mode_poll_time = 1s;     // for the answer t
 constexpr std::chrono::milliseconds poll_interval = 20ms;    // between two *ESR? while a sweep runs
 constexpr std::chrono::milliseconds late_reply_time = 300ms; // a reply to an abandoned query arrives within it, 631 points included
 constexpr std::uint32_t sweep_points = 631;
-constexpr std::uint32_t uncal_bit = 1U << 10U;   // STAT:QUES: a measurement runs unaligned (UNCAL)
-constexpr std::uint32_t overload_bit = 1U << 2U; // STAT:QUES:POW: the IF is overloaded (IFOVL)
+constexpr std::uint32_t uncal_bit = 1U << 10U;      // STAT:QUES: a measurement runs unaligned (UNCAL)
+constexpr std::uint32_t temperature_bit = 1U << 4U; // STAT:QUES: the temperature is outside the specifications
+constexpr std::uint32_t overload_bit = 1U << 2U;    // STAT:QUES:POW: the IF is overloaded (IFOVL)
 constexpr std::uint64_t spectrum_fields = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM_POINTS | RFBENCH_SPECTRUM_RBW | RFBENCH_SPECTRUM_VBW |
                                           RFBENCH_SPECTRUM_DETECTOR | RFBENCH_SPECTRUM_TRACE_MODE | RFBENCH_SPECTRUM_REFERENCE_LEVEL |
                                           RFBENCH_SPECTRUM_REFERENCE_LEVEL_OFFSET | RFBENCH_SPECTRUM_ATTENUATION | RFBENCH_SPECTRUM_PREAMP |
                                           RFBENCH_SPECTRUM_SWEEP_TIME | RFBENCH_SPECTRUM_TRIGGER | RFBENCH_SPECTRUM_INPUT_IMPEDANCE |
                                           RFBENCH_SPECTRUM_FREQUENCY_REFERENCE;
-constexpr std::array<char const *, 3> all_capabilities{RFBENCH_SPECTRUM_V1, RFBENCH_S_PARAMETERS_V1, nullptr};
-constexpr std::array<char const *, 2> spectrum_mode{RFBENCH_SPECTRUM_V1, nullptr};
-constexpr std::array<char const *, 2> vna_mode{RFBENCH_S_PARAMETERS_V1, nullptr};
-constexpr std::array<char const *, 1> no_mode{nullptr};
+constexpr std::array<char const *, 4> all_capabilities{RFBENCH_SPECTRUM_V1, RFBENCH_DEVICE_SETTINGS_V1, RFBENCH_S_PARAMETERS_V1, nullptr};
+constexpr std::array<char const *, 3> spectrum_mode{RFBENCH_SPECTRUM_V1, RFBENCH_DEVICE_SETTINGS_V1, nullptr};
+constexpr std::array<char const *, 3> vna_mode{RFBENCH_S_PARAMETERS_V1, RFBENCH_DEVICE_SETTINGS_V1, nullptr};
+constexpr std::array<char const *, 2> no_mode{RFBENCH_DEVICE_SETTINGS_V1, nullptr};
+constexpr std::array<char const *, 3> power_sources{"mains", "battery", nullptr}; // SYST:POW:SOUR? ADAP and BATT
+constexpr std::string_view power_source_setting = "fsh.power_source";
+constexpr std::string_view battery_setting = "fsh.battery_percent";
 constexpr std::uint64_t vna_fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_IF_BANDWIDTH |
                                      RFBENCH_S_PARAMETERS_STIMULUS_LEVEL | RFBENCH_S_PARAMETERS_PARAMETERS | RFBENCH_S_PARAMETERS_AVERAGING;
 // The FSH's VSWR bridge is on port 2, the tracking generator's: it measures the transmission into port 1 and the reflection at port 2.
@@ -309,14 +314,14 @@ public:
   Result identity(RfbenchIdentity &identity) const;
 
   /**
-   * The capability instances of this instrument: the analyzer, and the network analyzer with the option K42.
+   * The capability instances of this instrument: the analyzer, the device settings, and the network analyzer with the option K42.
    *
-   * @return 1 or 2
+   * @return 2 or 3
    */
-  [[nodiscard]] std::uint32_t capability_count() const noexcept { return has_vna ? 2 : 1; }
+  [[nodiscard]] std::uint32_t capability_count() const noexcept { return has_vna ? 3 : 2; }
 
   /**
-   * Fills the info of one instance; each is active in its own mode only.
+   * Fills the info of one instance; the analyzers are active in their own mode only, the device settings in every mode.
    *
    * @param index the instance's number
    * @param info the structure to fill
@@ -344,6 +349,37 @@ public:
    * @return success, or the failure
    */
   Result outputs_off();
+
+  /**
+   * Describes one device setting: the power source and the battery level, both read-only.
+   *
+   * @param index the setting's number
+   * @param descriptor the structure to fill, or nullptr
+   *
+   * @return the number of settings
+   */
+  [[nodiscard]] static std::uint32_t describe(std::uint32_t index, RfbenchSettingDescriptor *descriptor) noexcept;
+
+  /**
+   * Reads one device setting from the FSH.
+   *
+   * @param name the setting's name
+   * @param value its value
+   *
+   * @return success, UNSUPPORTED for a name the FSH does not have, or the failure
+   */
+  [[nodiscard]] Result get(std::string_view name, RfbenchValue &value);
+
+  /**
+   * Refuses every change: the FSH's device settings are read-only.
+   *
+   * @param name the setting's name
+   * @param requested the value asked for
+   * @param applied left as it is
+   *
+   * @return UNSUPPORTED for a name the FSH does not have, INVALID_ARGUMENT otherwise
+   */
+  [[nodiscard]] Result set(std::string_view name, RfbenchValue const &requested, RfbenchValue &applied);
 
   /**
    * Fills the spectrum limits.
@@ -771,23 +807,79 @@ Result Fsh::capability_info(std::uint32_t index, RfbenchCapabilityInfo &info) co
   if(index >= capability_count()) {
     return fail(RFBENCH_ERROR_INVALID_ARGUMENT, fmt::format("the FSH has {} capability instances", capability_count()));
   }
-  Mode const own = index == 0 ? Mode::spectrum : Mode::vna;
   info.index = 0;
-  info.id = own == Mode::spectrum ? RFBENCH_SPECTRUM_V1 : RFBENCH_S_PARAMETERS_V1;
-  info.name = own == Mode::spectrum ? "analyzer" : "vna";
-  info.flags = mode == own ? RFBENCH_CAPABILITY_ACTIVE : 0U;
+  info.id = std::array{RFBENCH_SPECTRUM_V1, RFBENCH_DEVICE_SETTINGS_V1, RFBENCH_S_PARAMETERS_V1}.at(index);
+  info.name = std::array{"analyzer", "settings", "vna"}.at(index);
+  info.flags = index == 1 || mode == (index == 0 ? Mode::spectrum : Mode::vna) ? RFBENCH_CAPABILITY_ACTIVE : 0U;
   return {};
 }
 
 RfbenchCapability Fsh::capability_ops(std::uint32_t index) noexcept {
-  switch(index < capability_count() ? index : 2U) {
+  switch(index < capability_count() ? index : 3U) {
   case 0:
     return {.self = this, .ops = &rfbench::driver::spectrum_v1<Fsh>};
   case 1:
+    return {.self = this, .ops = &rfbench::driver::device_settings_v1<Fsh>};
+  case 2:
     return {.self = this, .ops = &rfbench::driver::s_parameters_v1<Fsh>};
   default:
     return {};
   }
+}
+
+std::uint32_t Fsh::describe(std::uint32_t index, RfbenchSettingDescriptor *descriptor) noexcept {
+  if(descriptor != nullptr && index < 2) {
+    bool const source = index == 0;
+    descriptor->type = source ? RFBENCH_VALUE_CHOICE : RFBENCH_VALUE_NUMBER;
+    descriptor->name = source ? power_source_setting.data() : battery_setting.data();
+    descriptor->label = source ? "Power source" : "Battery";
+    descriptor->help = source ? "What powers the FSH: its power supply or its battery."
+                              : "The battery's remaining charge; NaN when the FSH reports none, as on its power supply.";
+    descriptor->unit = source ? "" : "%";
+    descriptor->range = source ? RfbenchRange{.min = nan, .max = nan} : RfbenchRange{.min = 0, .max = 100};
+    descriptor->choices = source ? power_sources.data() : nullptr;
+    descriptor->flags = RFBENCH_SETTING_READ_ONLY;
+  }
+  return 2;
+}
+
+Result Fsh::get(std::string_view name, RfbenchValue &value) {
+  Call const call{gate};
+  if(name != power_source_setting && name != battery_setting) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the FSH has no setting " + std::string{name});
+  }
+  if(auto const settled = settle(); !settled.has_value()) {
+    return settled;
+  }
+  if(name == power_source_setting) {
+    auto const reply = query("SYST:POW:SOUR?");
+    if(!reply.has_value()) {
+      return std::unexpected{reply.error()};
+    }
+    if(*reply != "ADAP" && *reply != "BATT") {
+      return fail(RFBENCH_ERROR_DEVICE, "the FSH answers '" + *reply + "' to SYST:POW:SOUR?");
+    }
+    value = rfbench::driver::text_value(RFBENCH_VALUE_CHOICE, power_sources[*reply == "ADAP" ? 0 : 1]);
+    return {};
+  }
+  auto const reply = query("SYST:POW:STAT?");
+  if(!reply.has_value()) {
+    return std::unexpected{reply.error()};
+  }
+  auto const percent = parse_number(*reply);
+  bool const none = percent.has_value() && *percent > 9.9e37; // SCPI's not-a-number, 9.91e37
+  if(!percent.has_value() || !(none || (*percent >= 0 && *percent <= 100))) {
+    return fail(RFBENCH_ERROR_DEVICE, "the FSH answers '" + *reply + "' to SYST:POW:STAT?");
+  }
+  value = rfbench::driver::number_value(none ? nan : *percent);
+  return {};
+}
+
+Result Fsh::set(std::string_view name, RfbenchValue const & /*requested*/, RfbenchValue & /*applied*/) {
+  if(name != power_source_setting && name != battery_setting) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the FSH has no setting " + std::string{name});
+  }
+  return fail(RFBENCH_ERROR_INVALID_ARGUMENT, std::string{name} + " is read-only");
 }
 
 Result Fsh::outputs_off() { return switch_mode(Mode::spectrum); }
@@ -1068,7 +1160,7 @@ Outcome<Fsh::Sweep> Fsh::run_sweep(std::int64_t timeout_ns) {
   if(!questionable.has_value() || !power.has_value()) {
     return fail(RFBENCH_ERROR_DEVICE, "the FSH answers '" + *status + "' to its status registers");
   }
-  sweep.flags = ((static_cast<std::uint32_t>(*questionable) & uncal_bit) != 0 ? RFBENCH_RESULT_UNCALIBRATED : 0U) |
+  sweep.flags = ((static_cast<std::uint32_t>(*questionable) & (uncal_bit | temperature_bit)) != 0 ? RFBENCH_RESULT_UNCALIBRATED : 0U) |
                 ((static_cast<std::uint32_t>(*power) & overload_bit) != 0 ? RFBENCH_RESULT_OVERLOAD : 0U);
   return sweep;
 }

@@ -1,5 +1,5 @@
-// The FSH driver on recorded SCPI sessions: the settings and a trace of the FSH20, two vector network analyzer sweeps, the refusals before
-// any command, an instrument that is no FSH, an FSH found in another mode, and an error the FSH reports.
+// The FSH driver on recorded SCPI sessions: the settings and a trace of the FSH20, its device settings, two vector network analyzer sweeps, the
+// refusals before any command, an instrument that is no FSH, an FSH found in another mode, and an error the FSH reports.
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -82,7 +82,7 @@ TEST(Fsh, AppliesTheSettingsAndDeliversATrace) {
   EXPECT_EQ(identity->serial, "120655/030");
   EXPECT_EQ(identity->firmware, "V3.50");
   EXPECT_EQ(identity->options, "K40,K42,K43,K15,K16");
-  EXPECT_EQ(identity->active_capabilities, std::vector<std::string>{"spectrum.v1"});
+  EXPECT_EQ(identity->active_capabilities, (std::vector<std::string>{"spectrum.v1", "device_settings.v1"}));
   auto const spectrum = *instrument->spectrum();
   auto const limits = spectrum.limits();
   ASSERT_TRUE(limits.has_value());
@@ -216,7 +216,7 @@ TEST(Fsh, MeasuresS12AndS22InTheNetworkAnalyzerMode) {
   EXPECT_EQ(applied->stimulus_level_dbm, -20.0);
   EXPECT_EQ(applied->points, 631U);
   EXPECT_EQ(applied->parameters, RFBENCH_S_PARAMETER(1, 2) | RFBENCH_S_PARAMETER(2, 2));
-  EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{"s_parameters.v1"});
+  EXPECT_EQ(instrument->identity()->active_capabilities, (std::vector<std::string>{"s_parameters.v1", "device_settings.v1"}));
   EXPECT_EQ(instrument->spectrum()->acquire(std::chrono::seconds{1}).error().status, RFBENCH_ERROR_WRONG_MODE);
   auto const sweep = vna->acquire(std::chrono::seconds{60});
   ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
@@ -260,7 +260,7 @@ TEST_P(FshVnaRefusal, NamesTheFieldAndSendsNothing) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().status, GetParam().status) << result.error().message;
   EXPECT_EQ(result.error().field, GetParam().field) << result.error().message;
-  EXPECT_EQ(instrument->identity()->active_capabilities, std::vector<std::string>{"spectrum.v1"});
+  EXPECT_EQ(instrument->identity()->active_capabilities, (std::vector<std::string>{"spectrum.v1", "device_settings.v1"}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Settings, FshVnaRefusal,
@@ -298,6 +298,24 @@ INSTANTIATE_TEST_SUITE_P(Settings, FshVnaRefusal,
                                                     RFBENCH_ERROR_UNSUPPORTED, 1ULL << 40U}),
                          [](auto const &info) { return std::string{info.param.name}; });
 
+TEST(Fsh, ReadsItsPowerSourceAndABatteryLevelItDoesNotReport) {
+  auto const instrument = rfbench::Instrument::open(replay("fsh_settings.jsonl")); // on its power supply: SYST:POW:STAT? is 9.91e37
+  ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
+  auto const settings = *instrument->device_settings();
+  auto const descriptors = settings.describe();
+  ASSERT_TRUE(descriptors.has_value());
+  ASSERT_EQ(descriptors->size(), 2U);
+  EXPECT_EQ((*descriptors)[1].name, "fsh.battery_percent");
+  EXPECT_NE((*descriptors)[1].flags & RFBENCH_SETTING_READ_ONLY, 0U);
+  EXPECT_EQ(settings.get("fsh.power_source")->text, "mains");
+  auto const battery = settings.get("fsh.battery_percent");
+  ASSERT_TRUE(battery.has_value()) << battery.error().message;
+  EXPECT_TRUE(std::isnan(battery->number));
+  EXPECT_EQ(settings.set("fsh.power_source", rfbench::Value{.type = RFBENCH_VALUE_CHOICE, .text = "battery"}).error().status,
+            RFBENCH_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(settings.get("fsh.brightness").error().status, RFBENCH_ERROR_UNSUPPORTED);
+}
+
 TEST(Fsh, RefusesAnInstrumentThatIsNoFsh) {
   auto const instrument = rfbench::Instrument::open(replay("fsh_not_an_fsh.jsonl"));
   ASSERT_FALSE(instrument.has_value());
@@ -310,8 +328,8 @@ TEST(Fsh, LeavesAnotherModeForTheSpectrumAnalyzerAtOpen) {
   auto const instrument = rfbench::Instrument::open(replay("fsh_open_in_network_mode.jsonl"));
   ASSERT_TRUE(instrument.has_value()) << instrument.error().message;
   auto const identity = instrument->identity();
-  EXPECT_EQ(identity->capabilities, (std::vector<std::string>{"spectrum.v1", "s_parameters.v1"}));
-  EXPECT_EQ(identity->active_capabilities, std::vector<std::string>{"spectrum.v1"});
+  EXPECT_EQ(identity->capabilities, (std::vector<std::string>{"spectrum.v1", "device_settings.v1", "s_parameters.v1"}));
+  EXPECT_EQ(identity->active_capabilities, (std::vector<std::string>{"spectrum.v1", "device_settings.v1"}));
   EXPECT_EQ(instrument->spectrum()->settings()->center_hz, 1e9);
 }
 
