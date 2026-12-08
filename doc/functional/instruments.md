@@ -99,8 +99,10 @@ MODE_CHANGED and swaps the capability's ACTIVE flags to their other mode (`mode_
 `until_reopen` strikes only the first instrument opened at the address, a capability's `active` says whether the mode
 starts it active, `delay_ns` makes a capability slow and
 `gap_every` flags every Nth block, an IQ capability with `trigger_every` marks every Nth sample of its blocks with a
-trigger, and a source with `applied_level_offset_db` applies a level above what it was asked
-for. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
+trigger, and a source or `s_parameters.v1` instance with `applied_level_offset_db` applies a level above what it was asked
+for. An `s_parameters.v1` instance is a two-port DUT whose S21 and S12 are an attenuator of `loss_db` with a linear phase of
+`dut_delay_s` and whose S11 and S22 are a real reflection of `return_loss_db`; it also takes `frequency_hz` (default
+1 MHz to 6 GHz), `points`, `if_bandwidth_hz`, `level_dbm` (the stimulus, default −40 to 0 dBm) and `averaging_count`. The parser validates everything as untrusted input: an unknown key or a bad value refuses the open and names the
 key. The built-in `sim:scenario` carries one instance of every class: a spectrum analyzer with a tone at 1 GHz, a
 two-channel scope, a power sensor, a signal source and device settings with the actions `zero`, `autoset` and
 `force_trigger`.
@@ -125,6 +127,13 @@ and `acquire` waits for the trigger and delivers the record with its time axis (
 timestamp per segment. Settings of `power_sensor.v1`: the frequency (for which the sensor applies its cal factor), the
 averaging count and the unit (`dBm` or `W`). A reading is one value with a timestamp, flags, unit and calibration state;
 zeroing and calibrating are actions run through the instrument's device settings.
+
+Settings of `s_parameters.v1`: the start and stop frequency, the points, the IF bandwidth, the stimulus level, the parameters
+(a bit mask, `RFBENCH_S_PARAMETER(receive, drive)` for S<receive><drive>) and the average count. A sweep holds one CF32 channel
+per parameter, with its start and stop frequency, reference impedance and calibration state, and the result gives the complex
+values of one parameter by its bit. The stimulus puts power on a connector, so the engine holds it to the instrument's maximum
+output level like a source level: a request above it is refused, an applied level above it switches the outputs off and fails
+the configure, an acquire at such a level is refused, and the outputs-off rules of the `signal_source` apply to it too.
 
 A setting or operation the model has no field for is a **device setting** in the device's own namespace. Among them the
 device also lists its **actions** (type `action`, `RFBENCH_VALUE_ACTION`): operations with no value that run like
@@ -275,7 +284,7 @@ gone. A hand-written `quiet` line makes one read find nothing, as a scan that is
 
 | Class | Examples | Connection | Capabilities |
 | --- | --- | --- | --- |
-| Swept spectrum analyzer | Keysight X-Series, R&S FSV/FSW/FPL/FPC/FSH, Siglent SSA/SVA, Rigol RSA/DSA, Anritsu | SCPI over LAN (raw socket, VXI-11, HiSLIP), USBTMC, GPIB | `spectrum`, `native_measurement`, often `iq`, `tracking_generator`; FSH, Siglent SVA and FieldFox also `s_parameters` |
+| Swept spectrum analyzer | Keysight X-Series, R&S FSV/FSW/FPL/FPC/FSH, Siglent SSA/SVA, Rigol RSA/DSA, Anritsu | SCPI over LAN (raw socket, VXI-11, HiSLIP), USBTMC, GPIB | `spectrum`, `native_measurement`, often `iq`, `tracking_generator`; FSH, Siglent SVA and FieldFox also `s_parameters`; the `fsh` driver has `spectrum` |
 | USB real-time analyzer | Tektronix RSA306/500A/600A, Signal Hound BB60/SM200 | vendor library | `iq`, `spectrum` (native: the vendor's DPX and spectrum functions; the `rsa` driver has the spectrum functions, DPX is to come), `tracking_generator` (RSA with option) |
 | Low-cost analyzer | tinySA, tinySA Ultra | USB serial shell | `spectrum`, `signal_source` |
 | SDR | RTL-SDR, HackRF, Airspy, USRP, LimeSDR, PlutoSDR and LibreSDR, SDRplay; any SoapySDR device | SoapySDR | `iq`; `signal_source` and `tracking_generator` with TX |
@@ -425,6 +434,37 @@ comes back.
   LibreVNA 1 Rev.B), which the driver refuses outside instead of letting the GUI clamp it. The output goes on after the
   frequency and the level are set; the applied frequency is the one sent, rounded to 1 Hz, since the GUI reads it back with
   6 digits only, and the applied level is the one sent, rounded to 0.01 dB.
+
+## FSH
+
+The `fsh` driver serves the R&S FSH4, FSH8, FSH13 and FSH20 over SCPI on TCP port 5555, as `fsh:<host>[:<port>]`, on the
+LAN or over USB, where the FSH is a network device (RNDIS) at 172.16.10.10. Discovery lists an FSH on USB (vendor
+0aad); one on the LAN is opened by its address. Opening checks `*IDN?`, reads the installed options with `*OPT?` into
+the identity, and enters the spectrum analyzer mode in single sweeps, so a tracking generator left running by another mode
+stops; that switch takes about 15 s. A session is recorded at `fsh:<host>?record=<file>` and replayed at
+`fsh:replay=<file>`.
+
+- `spectrum.v1`: every setting the analyzer has: center and span (0 for the time domain, else 10 Hz up to the model's
+  range, 20 GHz on the FSH20), 631 points, the RBW (1 Hz to 3 MHz in 1-3 steps, 200 kHz and 5 MHz) and the VBW (1 Hz to
+  3 MHz in 1-3 steps), each also automatic, the detectors auto peak, peak, negative peak, sample and RMS, clear write, max
+  hold, min hold and average over 1 to 999 sweeps, the reference level (−120 to 30 dBm) and its offset, the attenuation
+  (0 to 40 dB in 5 dB steps, or coupled to the reference level), the preamplifier, the sweep time (69 ms to 1000 s, or
+  automatic), a free-running sweep or the external trigger's rising or falling edge, 50 or 75 Ω, and the internal or an
+  external 10 MHz reference. A value between the FSH's steps is refused rather than rounded. A trace is one single
+  measurement, of the sweep count's sweeps in the hold and average modes, started with `*OPC` and polled through `*ESR?`;
+  the trace of the auto peak detector holds its positive peaks only. The FSH's UNCAL, questionable temperature and IF overload indications become the
+  trace's `uncalibrated` and `overload` flags; levels are dBm with the instrument's calibration.
+- `device_settings.v1`, in every mode: `fsh.power_source` (`mains` or `battery`) and `fsh.battery_percent`, NaN when the
+  FSH reports no level, as on its power supply; both are read-only.
+- `s_parameters.v1`, with the vector network analyzer option K42: S12 (the tracking generator on port 2 into the RF input,
+  port 1) and S22 (the reflection at port 2), the only parameters the FSH measures, over 631 points from 100 kHz to 8 GHz
+  (the model's range below that), the IF bandwidth (10 Hz to 3 MHz in 1-3 steps and 200 kHz), the stimulus level (−40 to
+  0 dBm in 1 dB steps, under the engine's output limit) and the average over 1 to 999 sweeps. A configure enters the
+  network analyzer mode (about 5 s) with the generator at −40 dBm until its own level is set, and a `spectrum.v1` configure, `outputs_off` and the close leave it with the generator
+  at −40 dBm (about 15 s); there is no CW output, so the FSH offers no `signal_source.v1`. A sweep measures the parameters
+  one after the other, as magnitude and phase, into complex values; its phase is the FSH's, relative to the reference plane
+  of its calibration. The calibration is the user's when the FSH has one, else the factory's, and a sweep the FSH
+  reports as interpolated or uncalibrated (`CAL:STAT?` other than NORM) is `uncalibrated`.
 
 ## RSA
 

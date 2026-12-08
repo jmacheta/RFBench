@@ -47,6 +47,12 @@ set(allowed_edges
     "rfbench_plugin_librevna_builtin:rfbench_plugin_api"
     "rfbench_plugin_librevna_builtin:rfbench_sdk"
     "rfbench_plugin_librevna_builtin:rfbench_transport"
+    "rfbench_plugin_fsh:rfbench_plugin_api"
+    "rfbench_plugin_fsh:rfbench_sdk"
+    "rfbench_plugin_fsh:rfbench_transport"
+    "rfbench_plugin_fsh_builtin:rfbench_plugin_api"
+    "rfbench_plugin_fsh_builtin:rfbench_sdk"
+    "rfbench_plugin_fsh_builtin:rfbench_transport"
     "rfbench_plugin_rsa:rfbench_plugin_api"
     "rfbench_plugin_rsa:rfbench_sdk"
     "rfbench_plugin_rsa_builtin:rfbench_plugin_api"
@@ -98,6 +104,8 @@ set(allowed_edges
     "rfbench_ut_librevna:rfbench_acquisition"
     "rfbench_ut_librevna:rfbench_host"
     "rfbench_ut_librevna:rfbench_plugin_librevna_builtin"
+    "rfbench_ut_fsh:rfbench_host"
+    "rfbench_ut_fsh:rfbench_plugin_fsh_builtin"
     "rfbench_ut_rsa:rfbench_host"
     "rfbench_ut_rsa:rfbench_plugin_rsa_builtin"
     "rfbench_ut_server:rfbench_server"
@@ -119,6 +127,10 @@ set(allowed_edges
     "rfbench_hw_librevna:rfbench_plugin_librevna"
     "rfbench_hw_librevna:rfbench_plugin_soapysdr"
     "rfbench_hw_librevna:rfbench_plugin_tinysa"
+    "rfbench_hw_fsh:rfbench_acquisition"
+    "rfbench_hw_fsh:rfbench_host"
+    "rfbench_hw_fsh:rfbench_plugin_fsh_builtin"
+    "rfbench_hw_fsh:rfbench_transport"
 )
 
 # The rank of a target: the table above, then the plugin and test rules; -1 for a target the lists do not know. name out-rank

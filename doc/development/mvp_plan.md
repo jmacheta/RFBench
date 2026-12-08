@@ -259,9 +259,10 @@ In the MVP only the data model, a flag in the result and a test that an uncalibr
 
 | Device | Capability in the MVP | What is missing today |
 | --- | --- | --- |
-| sim | all classes, driven by a scenario (S5) | scenarios, formats, many channels, error injection, `waveform` and `power_sensor`, `s_parameters` |
+| sim | all classes, driven by a scenario (S5) | scenarios, formats, many channels, error injection, `waveform` and `power_sensor` |
 | tinySA Ultra | `spectrum`, `signal_source` (generator mode), `device_settings` | the full device-settings list; the generator on hardware only with a load on the port (an antenna today, so the output tests are off) |
 | LibreVNA | `spectrum` (SA), `signal_source` (generator), `s_parameters` (VNA), `device_settings` | `s_parameters.v1` (K4), device settings |
+| R&S FSH20 (LAN and USB) | `spectrum`, `s_parameters` (VNA, option K42), `device_settings` | — |
 | LimeSDR-USB | `iq` × 2 coherent channels, `signal_source` (TX), derived `spectrum` | two channels in one block (K5); TX only with an RF loopback over a cable |
 | LibreSDR / Pluto (USB and IP) | `iq` (1 channel through SoapyPlutoSDR), `signal_source` (TX), derived `spectrum` | the full Soapy settings list; TX only with an RF loopback over a cable |
 

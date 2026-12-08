@@ -990,7 +990,7 @@ TEST(EngineLifecycle, CloseDuringReopenClosesTheInstrumentTheReopenBrought) {
 
 namespace {
 
-std::array<ClassScenario, 5> const class_scenarios{{
+std::array<ClassScenario, 6> const class_scenarios{{
     {"spectrum", R"({"capabilities":[{"class":"spectrum.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
      [](rfbench::InstrumentControl &control) {
        return run_status<ResultPointer>([&control](auto done) { control.spectrum()->acquire(0, 5s, std::move(done)); });
@@ -1032,6 +1032,14 @@ std::array<ClassScenario, 5> const class_scenarios{{
        return run_status<RfbenchPowerSensorLimits>([&control](auto done) { control.power_sensor()->limits(0, std::move(done)); });
      },
      [](rfbench::InstrumentControl &control) { return control.power_sensor()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
+    {"s_parameters", R"({"capabilities":[{"class":"s_parameters.v1"}],"faults":{"disconnect_blocks":2,"until_reopen":true}})",
+     [](rfbench::InstrumentControl &control) {
+       return run_status<ResultPointer>([&control](auto done) { control.s_parameters()->acquire(0, 5s, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) {
+       return run_status<RfbenchSParametersLimits>([&control](auto done) { control.s_parameters()->limits(0, std::move(done)); });
+     },
+     [](rfbench::InstrumentControl &control) { return control.s_parameters()->add_subscriber(rfbench::Subscriber::Policy::latest); }},
 }};
 
 } // namespace

@@ -28,10 +28,10 @@
 // queue, the epoch and arbiter, the lifecycle, the watchdog and the safety limit. Requests from any thread queue and run in order; while
 // anybody waits for results the thread round-robins the capability controllers in short slices and serves the queue between them.
 //
-// One controller per capability class and instance: the spectrum, IQ, waveform and power-sensor controllers stream results from the
-// instrument's BufferPool to their Subscriber queues and waiting acquires, and the signal-source and device-settings controllers only
-// queue their calls. A class is reached by instance through spectrum(), iq(), waveform(), power_sensor(), signal_source() or
-// device_settings(); the answer is nullptr when the instrument has no such instance.
+// One controller per capability class and instance: the spectrum, IQ, waveform, power-sensor and s-parameters controllers stream results
+// from the instrument's BufferPool to their Subscriber queues and waiting acquires, and the signal-source and device-settings controllers
+// only queue their calls. A class is reached by instance through spectrum(), iq(), waveform(), power_sensor(), s_parameters(),
+// signal_source() or device_settings(); the answer is nullptr when the instrument has no such instance.
 //
 // Results reach consumers only through Subscriber queues, which a controller fills without waiting for any reader: the control thread
 // runs no consumer code. The done callbacks of queued requests run on the control thread, on the watchdog thread when a hang answers
@@ -281,6 +281,7 @@ class SpectrumController;
 class IqController;
 class WaveformController;
 class PowerSensorController;
+class SParametersController;
 class SignalSourceController;
 class DeviceSettingsController;
 
@@ -409,6 +410,14 @@ protected:
    * @return nothing, or why the driver failed
    */
   [[nodiscard]] std::expected<void, Error> switch_outputs_off();
+
+  /**
+   * Switches every output of the instrument off from inside a round, which already runs in the driver-call wrapper that nesting
+   * another call would confuse; the host call is direct.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] std::expected<void, Error> switch_outputs_off_in_round();
 
   /**
    * The instrument's address, for log lines; empty once close took the instrument back.
@@ -917,6 +926,67 @@ private:
   bool generation_known = false; // control thread only: the generation was read or applied
 };
 
+// s_parameters.v1: the sweep stream of a VNA, whose stimulus puts power on a connector while sweeps run. The controller holds the
+// stimulus level to the engine's maximum output level like a source level: a configure that requests a level above it is refused before
+// the driver, an applied level above it (or unreadable) switches every output off and fails the configure, and an acquire whose
+// applied level is above it is refused the same way. Sweeps come from the instrument's BufferPool sized from the applied settings.
+class SParametersController final : public StreamingController {
+public:
+  /**
+   * Makes the controller of one s-parameters instance.
+   *
+   * @param owner the instrument core whose thread runs it
+   * @param handle the capability, valid while the instrument is open
+   * @param index the instance number within s_parameters.v1
+   */
+  SParametersController(InstrumentControl &owner, SParameters handle, std::uint32_t index);
+
+  /**
+   * Queues a read of the limits.
+   *
+   * @param client who asks
+   * @param done gets the limits or the error
+   */
+  void limits(ClientId client, Done<RfbenchSParametersLimits> done);
+
+  /**
+   * Queues a read of the settings.
+   *
+   * @param client who asks
+   * @param done gets the settings as the instrument has them, or the error
+   */
+  void settings(ClientId client, Done<RfbenchSParametersSettings> done);
+
+  /**
+   * Queues a configure under the maximum output level. It needs control like any change.
+   *
+   * @param client who asks
+   * @param requested the settings, with the bits of the groups to change in fields
+   * @param done gets the applied settings or the error
+   */
+  void configure(ClientId client, RfbenchSParametersSettings const &requested, Done<RfbenchSParametersSettings> done);
+
+private:
+  friend class InstrumentControl;
+
+  void release_handles() noexcept override { handle.reset(); }
+  [[nodiscard]] bool active() const override { return class_active() && instance_active; }
+  std::expected<Result, Error> round() override;
+
+  /**
+   * Switches the outputs off after an applied stimulus level the policy refuses and makes the refusal; it runs inside a round or a job.
+   *
+   * @param level_dbm the applied level
+   * @param in_round true inside a round, where the driver call is direct
+   *
+   * @return the refusal with safety_limit_status
+   */
+  [[nodiscard]] Error refuse_applied_level(double level_dbm, bool in_round);
+
+  std::optional<SParameters> handle;
+  std::optional<RfbenchSParametersSettings> cached; // control thread only: the applied settings the next sweep is sized and checked from
+};
+
 // signal_source.v1: the CW output. Its configure enforces the engine's maximum output level: a requested level above it, or switching
 // the output on at a level above it or unreadable, is refused with safety_limit_status, and an applied state above it switches every
 // output off and fails the request the same way.
@@ -1150,6 +1220,15 @@ public:
    * @return the controller until this core dies, or nullptr when the instrument has no such instance
    */
   [[nodiscard]] PowerSensorController *power_sensor(std::uint32_t index = 0);
+
+  /**
+   * Tells the controller of an s-parameters instance.
+   *
+   * @param index the instance number within s_parameters.v1
+   *
+   * @return the controller until this core dies, or nullptr when the instrument has no such instance
+   */
+  [[nodiscard]] SParametersController *s_parameters(std::uint32_t index = 0);
 
   /**
    * Tells the controller of a signal-source instance.

@@ -118,10 +118,11 @@ offer several versions, and the engine adapts an older version to the newer one 
 grow only at their end, like every structure. C++ wrappers serve both sides: a driver author implements a C++
 class and the header-only `driver.hpp` fills the C tables (exceptions become `RFBENCH_ERROR_INTERNAL`), and the engine
 calls the capability through the C++ objects of `instrument.hpp` (`Instrument`, `Spectrum`, `Iq`, `SignalSource`,
-`Waveform`, `PowerSensor`, `DeviceSettings`), which address a capability by its class and instance number
+`Waveform`, `PowerSensor`, `SParameters`, `DeviceSettings`), which address a capability by its class and instance number
 (`Instrument::capabilities()` lists the instances). `waveform.v1` (an oscilloscope's triggered multi-channel record with
 per-channel scale and offset, a time axis and segments with their timestamps) and `power_sensor.v1` (an absolute reading
-at a frequency) are the ABI of plan §2.1's new classes, implemented in the simulator until hardware arrives. The host maps
+at a frequency) are the ABI of plan §2.1's new classes, implemented in the simulator until hardware arrives; `s_parameters.v1` (a
+VNA's complex S-parameters over a frequency sweep, one CF32 channel per parameter) follows the same way. The host maps
 an enumeration value of a result that it does not know to the enumeration's UNKNOWN member and logs it once per
 instrument and field. Settings go
 through one call per capability that takes the requested settings, with a bit for each group to change, and returns
@@ -270,10 +271,10 @@ before the first acquire after open and after every configure or settings read, 
 `InstrumentControl` (`instrument_control.hpp`) is that control thread and the core of an open instrument: the request
 queue, the epoch and arbiter, the lifecycle, the watchdog, the safety limit and the `BufferPool`. Around it stand the
 capability controllers, one class per capability and one controller per instance the driver declares
-(`capability_controllers.cpp`): `SpectrumController`, `IqController`, `WaveformController` and `PowerSensorController`
-stream results from the pool to their `Subscriber` queues and waiting acquires — every class reaches consumers the way
-traces always did — and `SignalSourceController` and `DeviceSettingsController` queue their calls. A consumer addresses a
-class by instance through `control->spectrum(i)`, `iq(i)`, `waveform(i)`, `power_sensor(i)`, `signal_source(i)` or
+(`capability_controllers.cpp`): `SpectrumController`, `IqController`, `WaveformController`, `PowerSensorController` and
+`SParametersController` stream results from the pool to their `Subscriber` queues and waiting acquires — every class reaches consumers the way
+traces always did — and `SignalSourceController` and `DeviceSettingsController` queue their calls; the stimulus of `SParametersController` is held to the maximum output level like a source level. A consumer
+addresses a class by instance through `control->spectrum(i)`, `iq(i)`, `waveform(i)`, `power_sensor(i)`, `s_parameters(i)`, `signal_source(i)` or
 `device_settings(i)`; the answer is nullptr when the instrument has no such instance, and a controller lives as long as
 the core, also after close, so a refused call still answers with the state's error.
 

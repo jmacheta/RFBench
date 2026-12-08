@@ -33,11 +33,14 @@ ignoreRegExpList:
  - /-D[A-Z]+/g # ignore compiler define flags
 
 words:
+- abor
 - aclr
 - adalm
+- adap
 - airspy
 - altera
 - anritsu
+- appr
 - argmax
 - argn
 - asan
@@ -49,6 +52,7 @@ words:
 - buildsystems
 - ccdf
 - cispr
+- coun
 - cppcheck
 - ctest
 - cxxflags
@@ -89,6 +93,7 @@ words:
 - ibuffovflow
 - ifdef
 - ifndef
+- ifovl
 - inlines
 - iqdata
 - iqinfo
@@ -115,7 +120,9 @@ words:
 - lnaw
 - localappdata
 - maxf
+- maxh
 - maxrbw
+- minh
 - minrbw
 - msvc
 - multiarch
@@ -143,12 +150,17 @@ words:
 - retunes
 - rfbench
 - rigol
+- rlev
+- rndis
+- rohde
+- rosc
 - rosenfell
 - rtld
 - rtlsdr
 - rtsas
 - rtsrc
 - scanraw
+- schwarz
 - scpi
 - sdrangel
 - sdrplay
@@ -176,6 +188,7 @@ words:
 - usbtmc
 - usrp
 - vbat
+- vect
 - vrms
 - vswr
 - wideband

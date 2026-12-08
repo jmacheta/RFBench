@@ -1,6 +1,7 @@
 #ifndef RFBENCH_RESULT_HPP
 #define RFBENCH_RESULT_HPP
 
+#include <bit>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -220,9 +221,20 @@ struct PowerMeta {
   double accuracy_db = std::numeric_limits<double>::quiet_NaN();
 };
 
+// The metadata of an s_parameters.v1 sweep. The data is CF32, one channel per set bit of parameters, in the order of the bits, one
+// complex value per point.
+struct SParametersMeta {
+  double start_hz = 0.0;
+  double stop_hz = 0.0;
+  double reference_impedance_ohm = std::numeric_limits<double>::quiet_NaN();
+  std::uint32_t parameters = 0;         // the RFBENCH_S_PARAMETER bits the data holds
+  RfbenchTimestamp end{};               // the time just after the last point
+  RfbenchSParametersSettings applied{}; // the settings the sweep was taken with
+};
+
 // The metadata group of the class that produced a result; a Result carries exactly one of these. The variant is as large as its
 // largest group: a new class grows every result only when its group is the largest yet.
-using ResultMeta = std::variant<SpectrumMeta, IqMeta, WaveformMeta, PowerMeta>;
+using ResultMeta = std::variant<SpectrumMeta, IqMeta, WaveformMeta, PowerMeta, SParametersMeta>;
 
 /**
  * Copies a driver's trigger positions of an IQ block, an untrusted input: at most RFBENCH_MAX_IQ_TRIGGERS of them, each below the
@@ -338,6 +350,29 @@ public:
    * @return the metadata, nullptr when this result is not a power_sensor.v1 one
    */
   [[nodiscard]] PowerMeta *power() noexcept { return std::get_if<PowerMeta>(&meta); }
+
+  /**
+   * The sweep metadata of an s-parameters result.
+   *
+   * @return the metadata, nullptr when this result is not an s_parameters.v1 one
+   */
+  [[nodiscard]] SParametersMeta const *s_parameters() const noexcept { return std::get_if<SParametersMeta>(&meta); }
+
+  /**
+   * The sweep metadata of an s-parameters result, writable for a producer still filling it.
+   *
+   * @return the metadata, nullptr when this result is not an s_parameters.v1 one
+   */
+  [[nodiscard]] SParametersMeta *s_parameters() noexcept { return std::get_if<SParametersMeta>(&meta); }
+
+  /**
+   * The complex values of one parameter of an s-parameters result.
+   *
+   * @param parameter the parameter's RFBENCH_S_PARAMETER bit, S21 being RFBENCH_S_PARAMETER(2, 1)
+   *
+   * @return one value per point, empty when the result holds no such parameter
+   */
+  [[nodiscard]] std::span<std::complex<float> const> s_parameter(std::uint32_t parameter) const noexcept;
 
   /**
    * Tells whether the result carries data.
@@ -459,6 +494,21 @@ public:
  */
 [[nodiscard]] Result make_power_result(std::string capability_id, std::uint32_t capability_index, RfbenchPowerReading const &reading);
 
+/**
+ * Closes an S-parameter sweep the driver wrote into the block into an immutable result; the result owns the block and returns it to its
+ * pool.
+ *
+ * @param capability_id the class ID of the capability that produced the sweep
+ * @param capability_index the instance's number within the class
+ * @param filled what the driver filled, with its data pointing into block
+ * @param applied the settings the sweep was taken with
+ * @param block the memory the sweep was written into
+ *
+ * @return the result
+ */
+[[nodiscard]] Result make_s_parameters_result(std::string capability_id, std::uint32_t capability_index, RfbenchSParametersSweep const &filled,
+                                              RfbenchSParametersSettings const &applied, ResultBlock block);
+
 inline ResultBlock::ResultBlock(std::byte *block_memory, std::size_t capacity_bytes, Release block_release, void *block_context) noexcept
     : memory{block_memory}, size{capacity_bytes}, release{block_release}, context{block_context} {}
 
@@ -520,6 +570,14 @@ inline std::span<std::byte const> Result::bytes(std::size_t channel, std::size_t
     return {};
   }
   return {data.block.data() + start_offset, length};
+}
+
+inline std::span<std::complex<float> const> Result::s_parameter(std::uint32_t parameter) const noexcept {
+  auto const *const sweep = s_parameters();
+  if(sweep == nullptr || std::popcount(parameter) != 1 || (sweep->parameters & parameter) == 0) {
+    return {};
+  }
+  return channel<std::complex<float>>(static_cast<std::size_t>(std::popcount(sweep->parameters & (parameter - 1U))));
 }
 
 inline std::span<float const> Result::levels() const noexcept { return channel<float>(0); }

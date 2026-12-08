@@ -14,6 +14,7 @@ set_source_files_properties(sim/sim_plugin.cpp PROPERTIES COMPILE_OPTIONS "$<$<C
 if (UNIX)
   rfbench_add_plugin(tinysa SOURCES tinysa/tinysa_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
   rfbench_add_plugin(librevna SOURCES librevna/librevna_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
+  rfbench_add_plugin(fsh SOURCES fsh/fsh_plugin.cpp LIBRARIES rfbench_transport fmt::fmt)
 endif ()
 
 # the RSA driver opens the vendor library at run time with dlopen; it needs no vendor header or library to build

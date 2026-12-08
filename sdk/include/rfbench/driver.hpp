@@ -621,6 +621,51 @@ inline constexpr RfbenchPowerSensorV1 power_sensor_v1{
     },
 };
 
+// A class that offers s_parameters.v1.
+template <class T>
+concept SParametersCapability = requires(T &vna, RfbenchSParametersLimits &limits, RfbenchSParametersSettings const &requested,
+                                         RfbenchSParametersSettings &applied, RfbenchSParametersSweep &sweep, std::int64_t timeout_ns) {
+  { vna.limits(limits) } -> std::same_as<Result>;
+  { vna.configure(requested, applied) } -> std::same_as<Result>;
+  { vna.acquire(timeout_ns, sweep, applied) } -> std::same_as<Result>;
+};
+
+// The s_parameters.v1 table of a class, in the same way as spectrum_v1.
+template <SParametersCapability T>
+inline constexpr RfbenchSParametersV1 s_parameters_v1{
+    .struct_size = sizeof(RfbenchSParametersV1),
+    .reserved0 = 0,
+    .limits = [](void *self, RfbenchSParametersLimits *limits, RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchSParametersLimits local = import_struct(*limits);
+        Result result = static_cast<T *>(self)->limits(local);
+        export_struct(local, *limits);
+        return result;
+      });
+    },
+    .configure = [](void *self, RfbenchSParametersSettings const *requested, RfbenchSParametersSettings *applied,
+                    RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchSParametersSettings const local_requested = import_struct(*requested);
+        RfbenchSParametersSettings local_applied = import_struct(*applied);
+        Result result = static_cast<T *>(self)->configure(local_requested, local_applied);
+        export_struct(local_applied, *applied);
+        return result;
+      });
+    },
+    .acquire = [](void *self, std::int64_t timeout_ns, RfbenchSParametersSweep *sweep, RfbenchSParametersSettings *applied,
+                  RfbenchError *error) noexcept -> RfbenchStatus {
+      return guard(error, [&]() -> Result {
+        RfbenchSParametersSweep local_sweep = import_struct(*sweep);
+        RfbenchSParametersSettings local_applied = import_struct(*applied);
+        Result result = static_cast<T *>(self)->acquire(timeout_ns, local_sweep, local_applied);
+        export_struct(local_sweep, *sweep);
+        export_struct(local_applied, *applied);
+        return result;
+      });
+    },
+};
+
 // The texts a driver returns in the values of one call, kept until the next call on the instrument; the tables below clear the member
 // named value_text of a settings class before every get and set.
 class ValueText {

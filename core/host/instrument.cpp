@@ -24,7 +24,8 @@ namespace {
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr RfbenchRange nan_range{.min = nan, .max = nan};
 constexpr std::uint32_t default_points = 1001;
-constexpr std::uint32_t max_points = 1U << 24U; // what a driver may ask for with BUFFER_TOO_SMALL
+constexpr std::size_t max_sweep_bytes = static_cast<std::size_t>(1U) << 30U; // the largest sweep the engine takes into a block of its own
+constexpr std::uint32_t max_points = 1U << 24U;                              // what a driver may ask for with BUFFER_TOO_SMALL
 
 // The fields of the C tables this core calls: a table's struct_size must cover them.
 constexpr std::size_t known_ops_size = offsetof(RfbenchInstrumentOps, close) + sizeof(RfbenchInstrumentOps::close);
@@ -36,6 +37,7 @@ constexpr std::size_t known_settings_size = offsetof(RfbenchDeviceSettingsV1, se
 constexpr std::size_t known_source_size = offsetof(RfbenchSignalSourceV1, configure) + sizeof(RfbenchSignalSourceV1::configure);
 constexpr std::size_t known_waveform_size = offsetof(RfbenchWaveformV1, acquire) + sizeof(RfbenchWaveformV1::acquire);
 constexpr std::size_t known_power_size = offsetof(RfbenchPowerSensorV1, read) + sizeof(RfbenchPowerSensorV1::read);
+constexpr std::size_t known_s_parameters_size = offsetof(RfbenchSParametersV1, acquire) + sizeof(RfbenchSParametersV1::acquire);
 constexpr std::size_t device_run_size = offsetof(RfbenchDeviceSettingsV1, run) + sizeof(RfbenchDeviceSettingsV1::run);
 constexpr std::size_t outputs_off_size = offsetof(RfbenchInstrumentOps, outputs_off) + sizeof(RfbenchInstrumentOps::outputs_off);
 
@@ -426,6 +428,13 @@ RfbenchPowerSensorSettings make_power_sensor_settings() noexcept {
   RfbenchPowerSensorSettings settings{};
   settings.struct_size = sizeof(RfbenchPowerSensorSettings);
   settings.frequency_hz = nan;
+  return settings;
+}
+
+RfbenchSParametersSettings make_s_parameters_settings() noexcept {
+  RfbenchSParametersSettings settings{};
+  settings.struct_size = sizeof(RfbenchSParametersSettings);
+  settings.start_hz = settings.stop_hz = settings.if_bandwidth_hz = settings.stimulus_level_dbm = nan;
   return settings;
 }
 
@@ -867,6 +876,110 @@ std::expected<Result, Error> PowerSensor::read(std::chrono::nanoseconds timeout)
   return make_power_result(RFBENCH_POWER_SENSOR_V1, instance, reading);
 }
 
+SParameters::SParameters(void *self, RfbenchSParametersV1 const *table, std::shared_ptr<EnumLog> enums, std::string address,
+                         std::uint32_t index) noexcept
+    : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)}, instance{index} {}
+
+std::uint32_t SParameters::index() const noexcept { return instance; }
+
+std::expected<RfbenchSParametersLimits, Error> SParameters::limits() const {
+  RfbenchSParametersLimits limits{};
+  limits.struct_size = sizeof(limits);
+  limits.frequency_hz = limits.points = limits.if_bandwidth_hz = limits.stimulus_level_dbm = limits.average_count = nan_range;
+  limits.reference_impedance_ohm = nan;
+  auto const result = checked([&](RfbenchError *error) { return table->limits(self, &limits, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  if(limits.ports < 1U || limits.ports > 4U) { // the ABI bounds the test ports to 1 to 4
+    return std::unexpected{internal_error("the driver reported a number of test ports outside 1 to 4")};
+  }
+  return limits;
+}
+
+std::expected<RfbenchSParametersSettings, Error> SParameters::configure(RfbenchSParametersSettings const &requested) const {
+  RfbenchSParametersSettings applied = make_s_parameters_settings();
+  auto const result = checked([&](RfbenchError *error) { return table->configure(self, &requested, &applied, error); });
+  if(!result.has_value()) {
+    return std::unexpected{result.error()};
+  }
+  return applied;
+}
+
+std::expected<RfbenchSParametersSettings, Error> SParameters::settings() const { return configure(make_s_parameters_settings()); }
+
+std::expected<Result, AcquireFailure> SParameters::acquire_into(std::chrono::nanoseconds timeout, RfbenchSParametersSettings const &shape,
+                                                                ResultBlock block) const {
+  constexpr std::size_t value_bytes = sizeof(std::complex<float>);
+  std::size_t const channels = static_cast<std::size_t>(std::popcount(shape.parameters));
+  std::size_t stride = 0;
+  std::size_t needed = 0;
+  if(shape.points == 0 || channels == 0 || !ckd_mul(shape.points, value_bytes, stride) || !ckd_mul(stride, channels, needed)) {
+    return std::unexpected{AcquireFailure{.error = internal_error("the S-parameter settings name no sweep to take"), .points_needed = 0}};
+  }
+  std::size_t const capacity_bytes = block.capacity();
+  if(capacity_bytes < needed) {
+    return std::unexpected{AcquireFailure{
+        .error = {.status = RFBENCH_ERROR_BUFFER_TOO_SMALL, .field = 0, .message = "the sweep needs " + std::to_string(needed) + " bytes"},
+        .points_needed = shape.points}};
+  }
+  RfbenchSParametersSweep raw{};
+  raw.struct_size = sizeof(raw);
+  raw.data.data = block.data();
+  raw.data.capacity_bytes = capacity_bytes;
+  raw.data.channels = static_cast<std::uint32_t>(channels);
+  raw.data.format = RFBENCH_SAMPLES_CF32;
+  raw.data.channel_stride_bytes = channels == 1 ? 0 : stride;
+  raw.data.scale = 1.0;
+  raw.data.offset = 0.0;
+  raw.start_hz = raw.stop_hz = raw.reference_impedance_ohm = nan;
+  RfbenchSParametersSettings applied = make_s_parameters_settings();
+  RfbenchError error{};
+  RfbenchStatus const status = table->acquire(self, timeout.count(), &raw, &applied, &error);
+  if(status != RFBENCH_OK) {
+    return std::unexpected{
+        AcquireFailure{.error = make_error(status, error), .points_needed = status == RFBENCH_ERROR_BUFFER_TOO_SMALL ? raw.points : 0U}};
+  }
+  bool const shape_kept = raw.data.data == block.data() && raw.data.capacity_bytes == capacity_bytes && raw.data.format == RFBENCH_SAMPLES_CF32 &&
+                          raw.data.channel_stride_bytes == (channels == 1 ? 0 : stride);
+  // the driver delivers some of the parameters of the shape and at most its points; a sweep of other settings is out of the block's layout
+  if(!shape_kept || raw.points == 0 || raw.points > shape.points || raw.parameters == 0 || (raw.parameters & ~shape.parameters) != 0 ||
+     raw.data.channels != static_cast<std::uint32_t>(std::popcount(raw.parameters))) {
+    return std::unexpected{AcquireFailure{.error = internal_error("the driver filled the sweep past the shape of its buffer"), .points_needed = 0}};
+  }
+  // a driver that delivers fewer parameters than the shape leaves the channel numbers of the shape's layout: only the full set is laid out
+  if(raw.parameters != shape.parameters) {
+    return std::unexpected{
+        AcquireFailure{.error = internal_error("the driver delivered other parameters than the settings name"), .points_needed = 0}};
+  }
+  sanitize_timestamp_source(raw.start, *enums, address, "s_parameters.sweep.start.source");
+  sanitize_timestamp_source(raw.end, *enums, address, "s_parameters.sweep.end.source");
+  raw.calibration = sanitize(raw.calibration, highest_calibration, RFBENCH_CALIBRATION_UNKNOWN, *enums, address, "s_parameters.sweep.calibration");
+  return make_s_parameters_result(RFBENCH_S_PARAMETERS_V1, instance, raw, applied, std::move(block));
+}
+
+std::expected<Result, Error> SParameters::acquire(std::chrono::nanoseconds timeout) const {
+  for(int attempt = 0;; ++attempt) {
+    auto const shape = settings();
+    if(!shape.has_value()) {
+      return std::unexpected{shape.error()};
+    }
+    std::size_t needed = 0;
+    if(!ckd_mul(shape->points, sizeof(std::complex<float>) * static_cast<std::size_t>(std::popcount(shape->parameters)), needed) || needed == 0 ||
+       needed > max_sweep_bytes) {
+      return std::unexpected{internal_error("the S-parameter settings name no sweep the engine can take")};
+    }
+    auto taken = acquire_into(timeout, *shape, own_block(needed));
+    if(!taken.has_value()) {
+      if(taken.error().error.status == RFBENCH_ERROR_BUFFER_TOO_SMALL && attempt == 0) {
+        continue; // the settings moved on since they were read: the sweep is sized from the fresh ones
+      }
+      return std::unexpected{std::move(taken.error().error)};
+    }
+    return std::move(*taken);
+  }
+}
+
 SignalSource::SignalSource(void *self, RfbenchSignalSourceV1 const *table, std::shared_ptr<EnumLog> enums, std::string address) noexcept
     : self{self}, table{table}, enums{std::move(enums)}, address{std::move(address)} {}
 
@@ -1242,6 +1355,14 @@ std::optional<PowerSensor> Instrument::power_sensor(std::uint32_t index) const {
     return std::nullopt;
   } else {
     return PowerSensor{entry->self, static_cast<RfbenchPowerSensorV1 const *>(entry->table), impl->enums, impl->context.prefix, index};
+  }
+}
+
+std::optional<SParameters> Instrument::s_parameters(std::uint32_t index) const {
+  if(CapabilityEntry const *const entry = impl->instance(RFBENCH_S_PARAMETERS_V1, index, known_s_parameters_size); entry == nullptr) {
+    return std::nullopt;
+  } else {
+    return SParameters{entry->self, static_cast<RfbenchSParametersV1 const *>(entry->table), impl->enums, impl->context.prefix, index};
   }
 }
 

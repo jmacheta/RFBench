@@ -82,6 +82,7 @@ Result<std::string> Scpi::query(std::string_view query) {
 Result<void> Scpi::check_errors() {
   std::optional<Error> first; // of the queue; the rest of it is read away
   for(int count = 0; count < most_errors; ++count) {
+    stream->discard_input(); // a late reply to an abandoned query is no error
     if(auto const written = write(dialect.error_query); !written.has_value()) {
       return written;
     }

@@ -13,6 +13,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,6 +48,7 @@ constexpr char const *waveform_scenario = R"({"capabilities":[{"class":"waveform
               {"name":"CH2","unit":"V","scale":0.5,"offset":1,"frequency_hz":500,"amplitude":4}]}]})";
 constexpr char const *sensor_scenario = R"({"capabilities":[{"class":"power_sensor.v1","frequency_hz":[1e6,26.5e9],
   "reading_dbm":-25,"cal_factor_db_per_ghz":0.02,"averaging_count":[1,16]}]})";
+constexpr char const *vna_scenario = R"({"capabilities":[{"class":"s_parameters.v1","loss_db":6,"dut_delay_s":1e-9,"return_loss_db":30}]})";
 constexpr char const *source_scenario = R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}]})";
 constexpr char const *settings_scenario = R"({"capabilities":[{"class":"device_settings.v1",
   "settings":[{"name":"sim.knob","type":"number","unit":"dB","range":[0,10],"value":2}],
@@ -144,6 +146,18 @@ TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
     EXPECT_EQ(reading->header.capability_id, RFBENCH_POWER_SENSOR_V1);
     EXPECT_FALSE(reading->has_data()); // a scalar reading carries no block
     EXPECT_NEAR(reading->power()->value, -25.0, 1.0) << "the reading, with the cal factor of its frequency";
+  } else if(id == RFBENCH_S_PARAMETERS_V1) {
+    auto const vna = instrument.s_parameters();
+    ASSERT_TRUE(vna.has_value());
+    auto const limits = vna->limits();
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(limits->ports, 2U);
+    auto const sweep = vna->acquire(5s);
+    ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+    EXPECT_EQ(sweep->header.capability_id, RFBENCH_S_PARAMETERS_V1);
+    EXPECT_EQ(sweep->header.capability_index, 0U);
+    EXPECT_EQ(sweep->s_parameters()->parameters, limits->parameters);
+    EXPECT_EQ(sweep->s_parameter(RFBENCH_S_PARAMETER(2, 1)).size(), sweep->s_parameters()->applied.points);
   } else if(id == RFBENCH_SIGNAL_SOURCE_V1) {
     auto const source = instrument.signal_source();
     ASSERT_TRUE(source.has_value());
@@ -165,10 +179,10 @@ TEST_P(ScenarioCorrect, AnswersLimitsAndData) {
   }
 }
 
-constexpr std::array<ScenarioCase, 6> correct_cases{
-    ScenarioCase{"spectrum", spectrum_scenario},    ScenarioCase{"iq", iq_scenario},
-    ScenarioCase{"waveform", waveform_scenario},    ScenarioCase{"power_sensor", sensor_scenario},
-    ScenarioCase{"signal_source", source_scenario}, ScenarioCase{"device_settings", settings_scenario}};
+constexpr std::array<ScenarioCase, 7> correct_cases{ScenarioCase{"spectrum", spectrum_scenario},       ScenarioCase{"iq", iq_scenario},
+                                                    ScenarioCase{"waveform", waveform_scenario},       ScenarioCase{"power_sensor", sensor_scenario},
+                                                    ScenarioCase{"s_parameters", vna_scenario},        ScenarioCase{"signal_source", source_scenario},
+                                                    ScenarioCase{"device_settings", settings_scenario}};
 
 INSTANTIATE_TEST_SUITE_P(Classes, ScenarioCorrect, ::testing::ValuesIn(correct_cases), [](auto const &info) { return std::string{info.param.name}; });
 
@@ -454,6 +468,83 @@ TEST(Scenario, TheSensorRefusesWhatItDoesNotHave) {
   EXPECT_EQ(unknown.error().field, 1ULL << 40U);
 }
 
+TEST(Scenario, TheVnaSweepsAnAttenuatorWithADelayAndASmallReflection) {
+  auto const instrument = open_instrument(inline_address(R"({"capabilities":[
+    {"class":"s_parameters.v1","loss_db":6,"dut_delay_s":1e-9,"return_loss_db":30}]})"));
+  auto const vna = *instrument.s_parameters();
+  auto request = rfbench::make_s_parameters_settings();
+  request.fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_PARAMETERS;
+  request.start_hz = 1e8;
+  request.stop_hz = 1e9;
+  request.points = 91;
+  request.parameters = RFBENCH_S_PARAMETER(1, 1) | RFBENCH_S_PARAMETER(2, 1) | RFBENCH_S_PARAMETER(1, 2);
+  auto const applied = vna.configure(request);
+  ASSERT_TRUE(applied.has_value()) << applied.error().message;
+  EXPECT_EQ(applied->points, 91U);
+  auto const sweep = vna.acquire(5s);
+  ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+  auto const *const meta = sweep->s_parameters();
+  ASSERT_NE(meta, nullptr);
+  EXPECT_DOUBLE_EQ(meta->start_hz, 1e8);
+  EXPECT_DOUBLE_EQ(meta->stop_hz, 1e9);
+  EXPECT_DOUBLE_EQ(meta->reference_impedance_ohm, 50.0);
+  EXPECT_EQ(meta->parameters, request.parameters);
+  EXPECT_GE(meta->end.ns, sweep->header.time.ns);
+  EXPECT_EQ(sweep->data.channels, 3U);
+  auto const s21 = sweep->s_parameter(RFBENCH_S_PARAMETER(2, 1));
+  auto const s12 = sweep->s_parameter(RFBENCH_S_PARAMETER(1, 2));
+  auto const s11 = sweep->s_parameter(RFBENCH_S_PARAMETER(1, 1));
+  ASSERT_EQ(s21.size(), 91U);
+  ASSERT_EQ(s12.size(), 91U);
+  ASSERT_EQ(s11.size(), 91U);
+  EXPECT_TRUE(sweep->s_parameter(RFBENCH_S_PARAMETER(2, 2)).empty()) << "a parameter the sweep does not hold";
+  EXPECT_TRUE(sweep->s_parameter(RFBENCH_S_PARAMETER(2, 1) | RFBENCH_S_PARAMETER(1, 2)).empty()) << "two bits name no parameter";
+  EXPECT_TRUE(sweep->channel<float>(0).empty()) << "the data is complex";
+  for(std::size_t point = 0; point < s21.size(); ++point) {
+    double const frequency_hz = 1e8 + 1e7 * static_cast<double>(point);
+    EXPECT_NEAR(std::abs(s21[point]), std::pow(10.0, -6.0 / 20.0), 1e-5);
+    EXPECT_NEAR(std::arg(s21[point]), std::remainder(-2.0 * std::numbers::pi * frequency_hz * 1e-9, 2.0 * std::numbers::pi), 1e-3);
+    EXPECT_EQ(s21[point], s12[point]);
+    EXPECT_NEAR(20.0 * std::log10(std::abs(s11[point])), -30.0, 1e-4);
+  }
+}
+
+TEST(Scenario, TheVnaRefusesWhatItDoesNotHave) {
+  auto const instrument = open_instrument(inline_address(vna_scenario));
+  auto const vna = *instrument.s_parameters();
+  struct Case {
+    std::uint64_t field;
+    double start_hz;
+    double stop_hz;
+    std::uint32_t points;
+    std::uint32_t parameters;
+    double level_dbm;
+  };
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  for(Case const &test :
+      {Case{RFBENCH_S_PARAMETERS_FREQUENCY, 1e9, 1e8, 201, 1, -20.0}, Case{RFBENCH_S_PARAMETERS_FREQUENCY, 1e3, 1e9, 201, 1, -20.0},
+       Case{RFBENCH_S_PARAMETERS_POINTS, 1e8, 1e9, 3, 1, -20.0}, Case{RFBENCH_S_PARAMETERS_PARAMETERS, 1e8, 1e9, 201, 0, -20.0},
+       Case{RFBENCH_S_PARAMETERS_PARAMETERS, 1e8, 1e9, 201, RFBENCH_S_PARAMETER(3, 1), -20.0},
+       Case{RFBENCH_S_PARAMETERS_STIMULUS_LEVEL, 1e8, 1e9, 201, 1, 10.0}, Case{RFBENCH_S_PARAMETERS_STIMULUS_LEVEL, 1e8, 1e9, 201, 1, nan}}) {
+    auto request = rfbench::make_s_parameters_settings();
+    request.fields = test.field;
+    request.start_hz = test.start_hz;
+    request.stop_hz = test.stop_hz;
+    request.points = test.points;
+    request.parameters = test.parameters;
+    request.stimulus_level_dbm = test.level_dbm;
+    auto const refused = vna.configure(request);
+    ASSERT_FALSE(refused.has_value()) << test.field;
+    EXPECT_EQ(refused.error().status, RFBENCH_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(refused.error().field, test.field);
+  }
+  auto request = rfbench::make_s_parameters_settings();
+  request.fields = 1ULL << 40U;
+  auto const unknown = vna.configure(request);
+  EXPECT_EQ(unknown.error().status, RFBENCH_ERROR_UNSUPPORTED);
+  EXPECT_EQ(unknown.error().field, 1ULL << 40U);
+}
+
 TEST(Scenario, ActionsAreDescribedRunAndNeverSet) {
   auto const instrument = open_instrument(inline_address(R"({"capabilities":[
     {"class":"power_sensor.v1","reading_dbm":-30,"averaging_count":[1,16]},
@@ -616,7 +707,7 @@ TEST(Scenario, ScenariosRefuseKeysAndValuesThatAreNotTheirs) {
     std::string_view body;
     std::string_view names; // the text the refusal must name
   };
-  constexpr std::array<Case, 20> cases{{
+  constexpr std::array<Case, 24> cases{{
       {R"({"capabilities":[{"class":"spectrum.v1"}],"extra":1})", "extra"},
       {R"({"capabilities":[{"class":"nope.v1"}]})", "class"},
       {R"({"capabilities":[{"class":"spectrum.v1","points":[11]}]})", "points"},
@@ -637,6 +728,10 @@ TEST(Scenario, ScenariosRefuseKeysAndValuesThatAreNotTheirs) {
       {R"({"capabilities":[{"class":"waveform.v1","segments":[1,1e9]}]})", "segments"},
       {R"({"capabilities":[{"class":"power_sensor.v1","averaging_count":[1,1e9]}]})", "averaging_count"},
       {R"({"capabilities":[{"class":"power_sensor.v1","level_dbm":[-60,20],"reading_dbm":-200}]})", "reading_dbm"},
+      {R"({"capabilities":[{"class":"s_parameters.v1","points":[1,100]}]})", "points"},
+      {R"({"capabilities":[{"class":"s_parameters.v1","points":[2,1e9]}]})", "points"},
+      {R"({"capabilities":[{"class":"s_parameters.v1","averaging_count":[0,4]}]})", "averaging_count"},
+      {R"({"capabilities":[{"class":"s_parameters.v1","loss_db":"a lot"}]})", "loss_db"},
   }};
   for(Case const &test : cases) {
     auto const opened = rfbench::Instrument::open(inline_address(test.body));
@@ -1015,6 +1110,7 @@ constexpr char const *all_classes_scenario =
   {"class":"iq.v1","frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]},
   {"class":"waveform.v1","sample_rate_hz":[1e5,1e8],"channels":[{"name":"CH1","unit":"V","scale":1,"offset":0,"frequency_hz":1e3,"amplitude":2}]},
   {"class":"power_sensor.v1","frequency_hz":[1e6,26.5e9],"reading_dbm":-25,"cal_factor_db_per_ghz":0.02,"averaging_count":[1,16]},
+  {"class":"s_parameters.v1"},
   {"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]},
   {"class":"device_settings.v1","settings":[{"name":"sim.knob","type":"number","unit":"dB","range":[0,10],"value":2}]}]})";
 
@@ -1045,8 +1141,10 @@ TEST(ScenarioControllers, EveryClassStreamsThroughItsControllerAndSubscriber) {
   ASSERT_NE(control->iq(0), nullptr);
   ASSERT_NE(control->waveform(0), nullptr);
   ASSERT_NE(control->power_sensor(0), nullptr);
+  ASSERT_NE(control->s_parameters(0), nullptr);
   ASSERT_NE(control->signal_source(0), nullptr);
   ASSERT_NE(control->device_settings(0), nullptr);
+  EXPECT_EQ(control->s_parameters(1), nullptr);
   EXPECT_EQ(control->spectrum(1), nullptr) << "one instance per class: the second lookup names nothing";
   EXPECT_EQ(control->iq(1), nullptr);
   EXPECT_EQ(control->waveform(1), nullptr);
@@ -1060,7 +1158,10 @@ TEST(ScenarioControllers, EveryClassStreamsThroughItsControllerAndSubscriber) {
   ASSERT_NE(iq_queue, nullptr);
   ASSERT_NE(waveform_queue, nullptr);
   ASSERT_NE(power_queue, nullptr);
+  auto const vna_queue = control->s_parameters()->add_subscriber(rfbench::Subscriber::Policy::latest);
+  ASSERT_NE(vna_queue, nullptr);
 
+  EXPECT_EQ(acquire_once(control->s_parameters(), 5s), RFBENCH_OK);
   EXPECT_EQ(acquire_once(control->spectrum(), 5s), RFBENCH_OK);
   EXPECT_EQ(acquire_once(control->iq(), 5s), RFBENCH_OK);
   EXPECT_EQ(acquire_once(control->waveform(), 5s), RFBENCH_OK);
@@ -1079,6 +1180,11 @@ TEST(ScenarioControllers, EveryClassStreamsThroughItsControllerAndSubscriber) {
   ASSERT_TRUE(reading.result != nullptr) << "the power subscriber got nothing";
   EXPECT_EQ(reading.result->header.capability_id, RFBENCH_POWER_SENSOR_V1);
   EXPECT_FALSE(reading.result->has_data()) << "a scalar reading carries no block";
+  auto const sweep = vna_queue->next(5s);
+  ASSERT_TRUE(sweep.result != nullptr) << "the S-parameter subscriber got nothing";
+  EXPECT_EQ(sweep.result->header.capability_id, RFBENCH_S_PARAMETERS_V1);
+  ASSERT_NE(sweep.result->s_parameters(), nullptr);
+  EXPECT_EQ(sweep.result->s_parameter(RFBENCH_S_PARAMETER(2, 1)).size(), sweep.result->s_parameters()->applied.points);
 
   auto [settings_done, settings] = promised<RfbenchSignalSourceSettings>();
   control->signal_source()->settings(0, std::move(settings_done));

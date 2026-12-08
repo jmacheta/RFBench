@@ -309,7 +309,11 @@ struct CapSpec {
   double cal_factor_db_per_ghz = 0.0;                    // power sensor's cal factor slope over frequency
   double backlog_s = 0.0;                                // IQ: how long a produced sample waits before it can be read
   std::int64_t trigger_every = 0;                        // IQ: a trigger fires at every sample index that is a multiple of this, 0 for none
-  double applied_level_offset_db = 0.0;                  // source: how much above the ask it applies
+  double applied_level_offset_db = 0.0;                  // source and s-parameters: how much above the ask it applies
+  RfbenchRange if_bandwidth_hz{.min = 1.0, .max = 1e6};  // s-parameters
+  double loss_db = 10.0;                                 // s-parameters: the attenuation of S21 and S12
+  double dut_delay_s = 1e-9;                             // s-parameters: the delay of S21 and S12
+  double return_loss_db = 30.0;                          // s-parameters: the return loss of S11 and S22
   std::vector<Setting> settings;                         // device_settings
   std::vector<Action> actions;                           // device_settings
 };
@@ -531,7 +535,7 @@ struct Scenario {
   CapSpec cap;
   cap.id = take_string(object, "class", path, "");
   if(cap.id != RFBENCH_SPECTRUM_V1 && cap.id != RFBENCH_IQ_V1 && cap.id != RFBENCH_WAVEFORM_V1 && cap.id != RFBENCH_POWER_SENSOR_V1 &&
-     cap.id != RFBENCH_SIGNAL_SOURCE_V1 && cap.id != RFBENCH_DEVICE_SETTINGS_V1) {
+     cap.id != RFBENCH_S_PARAMETERS_V1 && cap.id != RFBENCH_SIGNAL_SOURCE_V1 && cap.id != RFBENCH_DEVICE_SETTINGS_V1) {
     refuse(path + ".class", "names no capability this simulator has");
   }
   cap.name = take_string(object, "name", path, cap.id.substr(0, cap.id.find('.')));
@@ -541,6 +545,10 @@ struct Scenario {
     refuse(path + ".delay_ns", "asks for more than ten seconds"); // a longer sleep is a hung device, not a slow one
   }
   cap.gap_every = take_count(object, "gap_every", path, 0);
+  if(cap.id == RFBENCH_S_PARAMETERS_V1) {
+    cap.frequency_hz = {.min = 1e6, .max = 6e9}; // a VNA's defaults: 1 MHz to 6 GHz, stimulus -40 to 0 dBm
+    cap.level_dbm = {.min = -40.0, .max = 0.0};
+  }
   cap.frequency_hz = take_range(object, "frequency_hz", path, cap.frequency_hz);
   cap.sample_rate_hz = take_range(object, "sample_rate_hz", path, cap.sample_rate_hz);
   if(cap.sample_rate_hz.min <= 0.0) {
@@ -643,6 +651,21 @@ struct Scenario {
     }
     cap.cal_factor_db_per_ghz = take_number(object, "cal_factor_db_per_ghz", path, cap.cal_factor_db_per_ghz);
     cap.accuracy_db = take_number(object, "accuracy_db", path, cap.accuracy_db);
+  } else if(cap.id == RFBENCH_S_PARAMETERS_V1) {
+    cap.points = take_range(object, "points", path, cap.points);
+    if(cap.points.min < 2.0 || cap.points.max > 1.0e6) {
+      refuse(path + ".points", "must lie within 2 to 1e6 points"); // the driver sizes sweeps from the maximum
+    }
+    cap.if_bandwidth_hz = take_range(object, "if_bandwidth_hz", path, cap.if_bandwidth_hz);
+    cap.level_dbm = take_range(object, "level_dbm", path, cap.level_dbm);
+    cap.averaging_count = take_range(object, "averaging_count", path, cap.averaging_count);
+    if(cap.averaging_count.min < 1.0 || cap.averaging_count.max > 1.0e6) {
+      refuse(path + ".averaging_count", "must lie within 1 to 1e6 sweeps");
+    }
+    cap.loss_db = take_number(object, "loss_db", path, cap.loss_db);
+    cap.dut_delay_s = take_number(object, "dut_delay_s", path, cap.dut_delay_s);
+    cap.return_loss_db = take_number(object, "return_loss_db", path, cap.return_loss_db);
+    cap.applied_level_offset_db = take_number(object, "applied_level_offset_db", path, cap.applied_level_offset_db);
   } else if(cap.id == RFBENCH_SIGNAL_SOURCE_V1) {
     cap.level_dbm = take_range(object, "level_dbm", path, cap.level_dbm);
     cap.applied_level_offset_db = take_number(object, "applied_level_offset_db", path, cap.applied_level_offset_db);
@@ -1948,6 +1971,175 @@ Result ScnSensor::read(std::int64_t timeout_ns, RfbenchPowerReading &reading, Rf
   return {};
 }
 
+// The s-parameters instance: a two-port DUT whose S21 and S12 are an attenuator of loss_db with a linear phase of dut_delay_s and whose
+// S11 and S22 are a real reflection of return_loss_db. The stimulus level is stored with applied_level_offset_db added — the fault that
+// tests the engine's output safety — and it stays across outputs_off, as a device's level does when it enters the VNA mode again.
+class ScnVna final : public InstanceBase {
+public:
+  static constexpr std::uint32_t all_parameters =
+      RFBENCH_S_PARAMETER(1, 1) | RFBENCH_S_PARAMETER(2, 1) | RFBENCH_S_PARAMETER(1, 2) | RFBENCH_S_PARAMETER(2, 2);
+  static constexpr std::uint64_t all_fields = RFBENCH_S_PARAMETERS_FREQUENCY | RFBENCH_S_PARAMETERS_POINTS | RFBENCH_S_PARAMETERS_IF_BANDWIDTH |
+                                              RFBENCH_S_PARAMETERS_STIMULUS_LEVEL | RFBENCH_S_PARAMETERS_PARAMETERS | RFBENCH_S_PARAMETERS_AVERAGING;
+
+  ScnVna(Shared &shared, CapSpec const &cap) : shared{shared}, cap{cap} {
+    settings.struct_size = sizeof(settings);
+    settings.points = static_cast<std::uint32_t>(std::clamp(201.0, cap.points.min, cap.points.max));
+    settings.fields = all_fields;
+    settings.start_hz = cap.frequency_hz.min;
+    settings.stop_hz = cap.frequency_hz.max;
+    settings.if_bandwidth_hz = std::clamp(1e3, cap.if_bandwidth_hz.min, cap.if_bandwidth_hz.max);
+    settings.stimulus_level_dbm = std::clamp(-20.0, cap.level_dbm.min, cap.level_dbm.max);
+    settings.parameters = all_parameters;
+    settings.average_count = 1;
+  }
+
+  Result limits(RfbenchSParametersLimits &limits) const;
+  Result configure(RfbenchSParametersSettings const &requested, RfbenchSParametersSettings &applied);
+  Result acquire(std::int64_t timeout_ns, RfbenchSParametersSweep &sweep, RfbenchSParametersSettings &applied);
+
+  [[nodiscard]] RfbenchCapability ops() noexcept override { return {.self = this, .ops = &rfbench::driver::s_parameters_v1<ScnVna>}; }
+
+private:
+  Shared &shared;
+  CapSpec const &cap;
+  RfbenchSParametersSettings settings{}; // every field set here or in the constructor
+
+  /**
+   * Copies the settings the instrument has.
+   *
+   * @param applied the structure to fill
+   */
+  void report(RfbenchSParametersSettings &applied) const {
+    applied = settings;
+    applied.settings_generation = shared.generation;
+  }
+};
+
+Result ScnVna::limits(RfbenchSParametersLimits &limits) const {
+  shared.wait(cap); // the delay sleeps before the lock: it must not block the instrument's other calls
+  std::scoped_lock const lock{shared.mutex};
+  if(Result const checked = shared.check(false); !checked.has_value()) {
+    return checked;
+  }
+  limits.ports = 2;
+  limits.fields = all_fields;
+  limits.parameters = all_parameters;
+  limits.frequency_hz = cap.frequency_hz;
+  limits.points = cap.points;
+  limits.if_bandwidth_hz = cap.if_bandwidth_hz;
+  limits.stimulus_level_dbm = cap.level_dbm;
+  limits.average_count = cap.averaging_count;
+  limits.reference_impedance_ohm = 50.0;
+  return {};
+}
+
+Result ScnVna::configure(RfbenchSParametersSettings const &requested, RfbenchSParametersSettings &applied) {
+  shared.wait(cap); // the delay sleeps before the lock: it must not block the instrument's other calls
+  std::scoped_lock const lock{shared.mutex};
+  if(Result const checked = shared.check(false); !checked.has_value()) {
+    return checked;
+  }
+  report(applied);
+  if(std::uint64_t const unknown = requested.fields & ~all_fields; unknown != 0) {
+    return fail(RFBENCH_ERROR_UNSUPPORTED, "the scenario VNA does not have this setting", unknown & -unknown);
+  }
+  RfbenchSParametersSettings next = settings;
+  // the comparisons are written so that NaN fails them
+  if((requested.fields & RFBENCH_S_PARAMETERS_FREQUENCY) != 0) {
+    next.start_hz = requested.start_hz;
+    next.stop_hz = requested.stop_hz;
+    if(!(cap.frequency_hz.min <= next.start_hz && next.start_hz < next.stop_hz && next.stop_hz <= cap.frequency_hz.max)) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the frequency range is empty or out of range", RFBENCH_S_PARAMETERS_FREQUENCY);
+    }
+  }
+  if((requested.fields & RFBENCH_S_PARAMETERS_POINTS) != 0) {
+    next.points = requested.points;
+    if(!(cap.points.min <= static_cast<double>(next.points) && static_cast<double>(next.points) <= cap.points.max)) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the number of points is out of range", RFBENCH_S_PARAMETERS_POINTS);
+    }
+  }
+  if((requested.fields & RFBENCH_S_PARAMETERS_IF_BANDWIDTH) != 0) {
+    next.if_bandwidth_hz = requested.if_bandwidth_hz;
+    if(!(cap.if_bandwidth_hz.min <= next.if_bandwidth_hz && next.if_bandwidth_hz <= cap.if_bandwidth_hz.max)) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the IF bandwidth is out of range", RFBENCH_S_PARAMETERS_IF_BANDWIDTH);
+    }
+  }
+  if((requested.fields & RFBENCH_S_PARAMETERS_STIMULUS_LEVEL) != 0) {
+    if(!(cap.level_dbm.min <= requested.stimulus_level_dbm && requested.stimulus_level_dbm <= cap.level_dbm.max)) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the stimulus level is out of range", RFBENCH_S_PARAMETERS_STIMULUS_LEVEL);
+    }
+    next.stimulus_level_dbm = requested.stimulus_level_dbm + cap.applied_level_offset_db; // the fault: it applies above the ask
+  }
+  if((requested.fields & RFBENCH_S_PARAMETERS_PARAMETERS) != 0) {
+    next.parameters = requested.parameters;
+    if(next.parameters == 0 || (next.parameters & ~all_parameters) != 0) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the parameters are none or not among S11, S21, S12 and S22", RFBENCH_S_PARAMETERS_PARAMETERS);
+    }
+  }
+  if((requested.fields & RFBENCH_S_PARAMETERS_AVERAGING) != 0) {
+    next.average_count = requested.average_count;
+    if(!(cap.averaging_count.min <= static_cast<double>(next.average_count) && static_cast<double>(next.average_count) <= cap.averaging_count.max)) {
+      return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the average count is out of range", RFBENCH_S_PARAMETERS_AVERAGING);
+    }
+  }
+  if(std::memcmp(&next, &settings, sizeof(next)) != 0) {
+    settings = next;
+    ++shared.generation;
+  }
+  report(applied);
+  return {};
+}
+
+Result ScnVna::acquire(std::int64_t timeout_ns, RfbenchSParametersSweep &sweep, RfbenchSParametersSettings &applied) {
+  shared.hang_data(); // a hang fault parks here, ignoring abort, until the test releases it
+  shared.wait(cap);   // the delay sleeps before the lock: it must not block the instrument's other calls
+  std::scoped_lock const lock{shared.mutex};
+  if(Result const checked = shared.check(true); !checked.has_value()) {
+    return checked;
+  }
+  report(applied);
+  if(timeout_ns < 0) {
+    return fail(RFBENCH_ERROR_INVALID_ARGUMENT, "the timeout is negative");
+  }
+  std::uint32_t const channels = static_cast<std::uint32_t>(std::popcount(settings.parameters));
+  std::uint64_t const stride = static_cast<std::uint64_t>(settings.points) * sizeof(std::complex<float>);
+  if(sweep.data.capacity_bytes < stride * channels) {
+    sweep.points = settings.points; // the points the sweep needs
+    return fail(RFBENCH_ERROR_BUFFER_TOO_SMALL, "the sweep needs " + std::to_string(stride * channels) + " bytes");
+  }
+  sweep.start = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
+  double const step = (settings.stop_hz - settings.start_hz) / (settings.points - 1U);
+  double const transmission = std::pow(10.0, -cap.loss_db / 20.0);
+  double const reflection = std::pow(10.0, -cap.return_loss_db / 20.0);
+  auto *const base = static_cast<std::byte *>(sweep.data.data);
+  std::uint32_t channel = 0;
+  for(std::uint32_t bit = 0; bit < 32; ++bit) {
+    if((settings.parameters & (1U << bit)) == 0) {
+      continue;
+    }
+    bool const is_reflection = (1U << bit) == RFBENCH_S_PARAMETER(1, 1) || (1U << bit) == RFBENCH_S_PARAMETER(2, 2);
+    auto *const values = reinterpret_cast<std::complex<float> *>(base + channel * (channels == 1 ? 0 : stride));
+    for(std::uint32_t point = 0; point < settings.points; ++point) {
+      double const frequency_hz = settings.start_hz + step * point;
+      values[point] = is_reflection ? std::complex<float>{static_cast<float>(reflection), 0.0F}
+                                    : std::complex<float>{std::polar(static_cast<float>(transmission),
+                                                                     static_cast<float>(-2.0 * std::numbers::pi * frequency_hz * cap.dut_delay_s))};
+    }
+    ++channel;
+  }
+  sweep.points = settings.points;
+  sweep.parameters = settings.parameters;
+  sweep.flags = shared.delivered(cap);
+  sweep.data.channels = channels;
+  sweep.start_hz = settings.start_hz;
+  sweep.stop_hz = settings.stop_hz;
+  sweep.reference_impedance_ohm = 50.0;
+  sweep.end = {.ns = now_ns(), .fs = 0, .source = RFBENCH_TIME_HOST};
+  sweep.calibration = RFBENCH_CALIBRATION_INSTRUMENT;
+  sweep.settings_generation = shared.generation;
+  return {};
+}
+
 // The signal source instance: a stored frequency and level and an output switch that puts nothing anywhere. With
 // applied_level_offset_db it applies a level above what it was asked for — the fault that tests the engine's output safety.
 class ScnSource final : public InstanceBase {
@@ -2295,6 +2487,8 @@ public:
         instances.push_back(std::make_unique<ScnScope>(shared, cap));
       } else if(cap.id == RFBENCH_POWER_SENSOR_V1) {
         instances.push_back(std::make_unique<ScnSensor>(shared, cap));
+      } else if(cap.id == RFBENCH_S_PARAMETERS_V1) {
+        instances.push_back(std::make_unique<ScnVna>(shared, cap));
       } else if(cap.id == RFBENCH_SIGNAL_SOURCE_V1) {
         instances.push_back(std::make_unique<ScnSource>(shared, cap));
       } else {
