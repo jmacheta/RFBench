@@ -454,6 +454,15 @@ stops; that switch takes about 15 s. A session is recorded at `fsh:<host>?record
   measurement, of the sweep count's sweeps in the hold and average modes, started with `*OPC` and polled through `*ESR?`;
   the trace of the auto peak detector holds its positive peaks only. The FSH's UNCAL and IF overload indications become the
   trace's `uncalibrated` and `overload` flags; levels are dBm with the instrument's calibration.
+- `s_parameters.v1`, with the vector network analyzer option K42: S12 (the tracking generator on port 2 into the RF input,
+  port 1) and S22 (the reflection at port 2), the only parameters the FSH measures, over 631 points from 100 kHz to 8 GHz
+  (the model's range below that), the IF bandwidth (10 Hz to 3 MHz in 1-3 steps and 200 kHz), the stimulus level (−40 to
+  0 dBm in 1 dB steps, under the engine's output limit) and the average over 1 to 999 sweeps. A configure enters the
+  network analyzer mode (about 5 s), and a `spectrum.v1` configure, `outputs_off` and the close leave it with the generator
+  at −40 dBm (about 15 s); there is no CW output, so the FSH offers no `signal_source.v1`. A sweep measures the parameters
+  one after the other, as magnitude and phase, into complex values; its phase is the FSH's, relative to the reference plane
+  of its calibration. The calibration is the user's when the FSH has one, else the factory's, and a sweep the FSH
+  reports as interpolated or uncalibrated (`CAL:STAT?` other than NORM) is `uncalibrated`.
 
 ## RSA
 
