@@ -62,8 +62,8 @@ public:
   void start() {
     // The watchdog first: the runner thread may halt (and join) it as early as its start failure, and must then see a
     // fully assigned thread object.
-    watchdog_ = std::thread([this] { watchdog_loop(); });
-    runner_ = std::thread([this] { run(); });
+    watchdog_ = std::jthread([this] { watchdog_loop(); });
+    runner_ = std::jthread([this] { run(); });
   }
 
   void close() {
@@ -699,8 +699,8 @@ private:
   std::uint64_t settings_sequence_ = 1;
   std::map<Id, std::uint64_t> stream_sequences_;
 
-  std::thread runner_;
-  std::thread watchdog_;
+  std::jthread runner_;
+  std::jthread watchdog_;
 };
 
 DeviceRunner::DeviceRunner(std::shared_ptr<PluginLibrary> library,

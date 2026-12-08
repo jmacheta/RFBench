@@ -15,7 +15,8 @@ target_sources(
          include/rfbench/device/runner.hpp
 )
 target_compile_features(rfbench_device PUBLIC cxx_std_26)
-target_link_libraries(rfbench_device PUBLIC rfbench_transport PRIVATE ${CMAKE_DL_LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(rfbench_device PUBLIC rfbench_transport PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 # plugin modules link it, and export only their entry points
 set_target_properties(
   rfbench_device PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
