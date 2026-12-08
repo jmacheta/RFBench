@@ -140,7 +140,8 @@ control thread leases a block, hands it to the driver through the capability's `
 sanitized metadata into an immutable `Result` (`result.hpp`) that owns the block and returns it to the pool when the last owner lets
 go. The `Result` is a `ResultHeader` (capability instance, settings generation, timestamp with its source, flags, unit,
 calibration state) plus the metadata of the class that produced it — one small group per class (`spectrum`, `iq`,
-`waveform`, `power`), not one fat struct, so a new class adds its group without growing every result — and `std::span`
+`waveform`, `power`), not one fat struct; the variant is as large as its largest group, so a new class grows the results of
+every class only when its group is the largest yet — and `std::span`
 views of the channels; a channel is a strided view, and the AUTO_PEAK trace keeps its
 negative peaks in channel 1. A waveform record adds the segment dimension (channel c of segment s starts at the channel's bytes
 plus `segment_stride_bytes` × s, with the per-channel descriptions and the trigger time of every segment as owned copies) and a
@@ -170,11 +171,16 @@ A driver call that never returns is the failure review §3.6 feared, and the wat
 the timeout it carries, with a floor of 1 s, moves the instrument to Hung. Every driver call is given the budget of what it does, so no
 healthy path trips it: a round is timed with the acquire slice, and the calls a round still contains — a stream start, a settings read,
 a second acquire after the block grew, a derived spectrum's retune — widen the running call's deadline to their own budget first. The
-watchdog watches one call ID at a time, so the end of a call and the start of the next cannot hand the hung verdict to a fresh call. It
-declares Hung, answers the caller of the request that hung (the driver returning late from that call finds the request answered and
-delivers nothing, so no caller is ever left hanging — and no answer is ever doubled), and fails every waiting acquire and queued request
-as if the device were gone, and abandons the control thread where it stands: the driver instance is leaked on
-purpose and the `InstrumentControl` pins itself, so the parked thread keeps valid memory if the call ever returns. Nothing may
+watchdog watches one call ID and its deadline at a time, so the end of a call, the start of the next, or a deadline its own round
+extended in the watchdog's gap cancels the verdict. It declares Hung, answers the caller of the request that hung, and fails every
+waiting acquire and queued request as if the device were gone, and abandons the control thread where it stands: a driver that returns
+late from a hung call delivers nothing more — its request is answered (no caller is ever left hanging, and no answer is ever doubled),
+and the wrapper runs no aftermath at all: no mode-switch outputs-off, no identity or capabilities re-read, no publish to a subscriber
+after close; the wrapper touches the leaked library no more, and any driver call the late round still makes inside its own call belongs
+to the call that hung — outside the watchdog's and the aborter's reach like it. The driver instance is leaked on
+purpose and the `InstrumentControl` pins itself, so the parked thread keeps valid memory if the call ever returns; a `close` that
+a hang answer's callback makes from the watchdog thread returns at once: it cannot join itself, and waiting for a close another
+thread runs there would stop that close from joining the watchdog. Nothing may
 reach the stuck library again — outputs cannot be switched off and that is logged as an error, not hidden — and `close` of a Hung
 instrument returns at once without joining the abandoned thread — it detaches it, so even the process exit does not wait — taking
 the state to Closed so the `Engine` frees the address. Only a control no `shared_ptr` owns cannot pin itself, and its `close` waits
@@ -256,7 +262,9 @@ instrument's lock, and a blocking abort would stall the whole engine behind it. 
 not started) keeps the control thread for its own duration; the instrument reports itself `busy` meanwhile (`sweeping` while it only sweeps), and queued
 requests run afterwards. A driver restarts its acquisition itself when a setting needs it (every setting on the RSA, and on an
 SDR through the SoapySDR driver, since a SoapySDR module does not say which samples follow a retune), drops the samples taken before the change, and marks each block with the generation of the
-settings it was taken with. The throughput targets are in
+settings it was taken with. A spectrum driver whose start inside acquire is longer than a healthy acquire slice (the RSA enables
+the spectrum and runs the device) declares a `start` in its `spectrum.v1` table: the engine calls it, with a call's own budget,
+before the first acquire after open and after every configure or settings read, which may all have halted the sweep (plugin.h). The throughput targets are in
 [interfaces](../functional/interfaces.md#performance-targets).
 
 `InstrumentControl` (`instrument_control.hpp`) is that control thread and the core of an open instrument: the request
@@ -288,7 +296,7 @@ back on resumes the subscriptions that stayed attached, on a freshly started str
 finish, when the pool has no free block (the next delivered result then carries `RFBENCH_RESULT_GAP`), or when the result
 came in a stale settings generation; each controller watches its class's generation and reloads its settings on a
 mismatch. A result carries the metadata group of its own class only (the variant in `result.hpp`), read through the
-`spectrum()`, `iq()`, `waveform()` and `power()` accessors, so a new class adds its group without growing the other results.
+`spectrum()`, `iq()`, `waveform()` and `power()` accessors; the variant is as large as its largest group.
 
 The core holds the instrument's maximum output level and runs the fixed safety rules of plan §2.4
 on the control thread, where nothing else can change the instrument between a check and a call, over every source
@@ -306,7 +314,8 @@ identity, tells the controllers which classes are active now, and hands the capa
 owner gave it. An instrument that has
 `iq.v1` and no `spectrum.v1` gets the engine's `IqSpectrum` (`derived_spectrum.hpp`) from `Instrument`, a `spectrum.v1`
 built with the tables of `driver.hpp`, so that the controllers, the server and the GUI handle it as any other
-spectrum; its streaming is gated by `iq.v1`'s ACTIVE flag, since it is the IQ stream. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
+spectrum; its streaming is gated by `iq.v1`'s ACTIVE flag, since it is the IQ stream, and a mode switch that leaves it unpolled stops
+that stream through the table's optional `stop`, so no class keeps a driver stream running that nothing polls. It retunes segment by segment and reads the samples in `acquire`, on the control thread, in reads no longer
 than the segment needs, and computes each segment there with pocketfft (header-only, single-threaded, the frames of a
 segment in one batched call). A retune, which restarts the SoapySDR driver's stream, takes 30 to 135 ms, far longer than the
 computation of a segment, so no thread pool is used yet; the stream thread and the DSP pool are on the

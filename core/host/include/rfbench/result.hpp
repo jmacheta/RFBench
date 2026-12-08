@@ -220,8 +220,8 @@ struct PowerMeta {
   double accuracy_db = std::numeric_limits<double>::quiet_NaN();
 };
 
-// The metadata group of the class that produced a result. A Result carries exactly one of these, so adding a capability class
-// adds its group without growing the results of the other classes.
+// The metadata group of the class that produced a result; a Result carries exactly one of these. The variant is as large as its
+// largest group: a new class grows every result only when its group is the largest yet.
 using ResultMeta = std::variant<SpectrumMeta, IqMeta, WaveformMeta, PowerMeta>;
 
 /**

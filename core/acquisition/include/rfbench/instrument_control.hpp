@@ -34,8 +34,10 @@
 // device_settings(); the answer is nullptr when the instrument has no such instance.
 //
 // Results reach consumers only through Subscriber queues, which a controller fills without waiting for any reader: the control thread
-// runs no consumer code. The done callbacks of queued requests run on the control thread, or on the thread that aborts, closes, takes or
-// releases when that ends a request before it ran; they must not close the instrument.
+// runs no consumer code. The done callbacks of queued requests run on the control thread, on the watchdog thread when a hang answers
+// them, or on the thread that aborts, closes, takes or releases when that ends a request before it ran; a callback must not close the
+// instrument from the control thread, and a close that reaches from the watchdog thread returns at once, without joining itself and
+// without waiting for a close another thread runs (that one joins the watchdog).
 //
 // Every request that changes the instrument carries its client and the epoch of its submission, and the thread checks it against the
 // arbiter before the driver: an old epoch or a client that may not configure fails with not_controller_status and does not call the driver.
@@ -495,6 +497,21 @@ protected:
   virtual std::expected<Result, Error> round() = 0;
 
   /**
+   * Whether the scheduler must wrap a driver call of its own around this instance's start: a driver whose round starts something
+   * long-running (a spectrum sweep) gets a call's budget for the start that way, and the round keeps its slice's watchdog floor.
+   *
+   * @return true when start_sweep must run before the next round
+   */
+  [[nodiscard]] virtual bool start_pending() const noexcept { return false; }
+
+  /**
+   * Starts what the next round needs, run by the scheduler in a driver-call wrapper of its own, on the control thread.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] virtual std::expected<void, Error> start_sweep() { return {}; }
+
+  /**
    * Whether the instrument mode leaves this class active; the scheduler pauses an inactive class instead of polling it.
    *
    * @return true when the instance may stream now
@@ -588,7 +605,9 @@ private:
 
 // spectrum.v1: the trace sweep. The controller applies the engine's trace modes (max hold, min hold, average) to the traces of every
 // instrument, so that the drivers deliver clear write only; a mode restarts with a change of mode or count and with the settings
-// generation of the traces. An instance the engine derives from an IQ stream is gated by iq.v1's ACTIVE flag instead of spectrum.v1's.
+// generation of the traces. An instance the engine derives from an IQ stream is gated by iq.v1's ACTIVE flag instead of spectrum.v1's,
+// and a mode switch that leaves it unpolled stops the IQ stream its acquire started. A native driver that declares a start of its own
+// gets it in a wrapped call, with a call's budget, before the first round after open, a configure or a settings read.
 class SpectrumController final : public StreamingController {
 public:
   /**
@@ -658,6 +677,10 @@ private:
   [[nodiscard]] bool active() const override;
   std::expected<Result, Error> round() override;
   void load_at_open() override;
+  [[nodiscard]] bool stream_running() const noexcept override { return !native && derived_running; }
+  void pause_stream() override;
+  [[nodiscard]] bool start_pending() const noexcept override;
+  [[nodiscard]] std::expected<void, Error> start_sweep() override;
 
   // The sweeps folded into one trace.
   struct Accumulator {
@@ -670,6 +693,10 @@ private:
 
   std::optional<Spectrum> handle;
   bool native;                                             // the driver's own spectrum, not the engine's derived one
+  bool sweep_starting = true;                              // control thread only: a settings read or configure may have halted the native
+                                                           // sweep, so the next round begins with the driver's start call of its own
+  bool derived_running = false;                            // control thread only: a derived round may run the IQ stream its acquire
+                                                           // started, until a mode switch pauses it
   std::uint64_t generation = 0;                            // control thread only: the settings generation of the last applied settings
   std::uint32_t last_trace_points = 0;                     // control thread only: the points of the last trace, the size of the next block
   RfbenchTraceMode trace_mode = RFBENCH_TRACE_CLEAR_WRITE; // control thread only, with the members below
@@ -1045,6 +1072,15 @@ public:
   [[nodiscard]] std::uint64_t scheduler_passes() const noexcept { return scheduler_passes_counter; }
 
   /**
+   * Installs the test seam of the watchdog's gap: the hook runs on the watchdog thread, once per pass, between that thread releasing
+   * the lock over a call whose deadline has passed and declare_hung taking it again, so a test can stand in for the thread that races
+   * the verdict. Nothing but a test sets it; the empty hook is the production state.
+   *
+   * @param hook the callback, empty for none
+   */
+  void set_watchdog_gap_hook(std::move_only_function<void()> hook);
+
+  /**
    * Tells whether the driver declares a spectrum of its own: false when the engine derives the instrument's spectrum from its IQ stream.
    *
    * @return true when spectrum.v1 is the driver's
@@ -1181,7 +1217,9 @@ public:
 
   /**
    * Refuses new requests, aborts the running call, fails the queued ones, stops the control thread and closes the instrument, taking it
-   * through Closing to Closed. Any thread but the control thread may call it, also while others abort; a second call waits for the first.
+   * through Closing to Closed. Any thread but the control thread may call it, also while others abort; a second call from a caller that
+   * is not the watchdog waits for the first. A call from the watchdog thread, where the hang verdict answers callers, returns without
+   * waiting at all: it must not join itself, and waiting for a close another thread runs would stop that close from joining it.
    * A Hung instrument closes without waiting for its abandoned thread and without reaching the driver again — only a control no shared_ptr
    * owns cannot pin itself for its abandoned thread, and its close waits for the abandoned call to return instead (see ~InstrumentControl).
    */
@@ -1226,8 +1264,10 @@ private:
   std::optional<ClientId> running_client;                         // whose request runs, nothing for a stream round
   std::move_only_function<void(Error)> running_fail;              // the running request's caller, for the hang path to answer
   bool job_aborted = false;                                       // the running request was aborted: it calls the driver no more
-  std::once_flag closed;
-  std::int64_t call_deadline_ns = 0;     // under the mutex: when the running driver call has run long enough to be called hung, 0 when none
+  bool close_started = false;        // under the mutex: some close runs or has run the body; the first caller to set it owns the body
+  bool close_finished = false;       // under the mutex, with close_started: the body ended; a waiting second close wakes on it
+  std::int64_t call_deadline_ns = 0; // under the mutex: when the running driver call has run long enough to be called hung, 0 when none
+  std::shared_ptr<std::move_only_function<void()>> gap_hook; // under the mutex: the watchdog gap's test seam, empty in production
   std::atomic<bool> hung = false;        // a driver call passed its watchdog limit; the control thread is abandoned and this object is pinned in
                                          // the hang keeper, so its memory stays valid for the thread and the instrument is never really closed
   std::atomic<bool> hung_pinned = false; // declare_hung pinned this object; without it close cannot free it while its thread is parked
@@ -1242,12 +1282,16 @@ private:
 
   // aborter first: if control's thread cannot start, the unwind joins the aborter, whose loop takes its stop token; the other order would
   // unwind into a control thread that nothing can stop (run() ends only on closing) and the join would hang. watchdog next: it watches the
-  // running call's deadline and is the one that declares the instrument hung. control last: it is the thread the watchdog may abandon — on
-  // Hung close detaches it, and the hang keeper keeps this object from ever being destroyed, so the parked thread keeps valid memory for
-  // its whole life. All are declared last: the threads stop before the members they use go.
+  // running call's deadline and is the one that declares the instrument hung; its stop source is an explicit member because close may
+  // reach it from the watchdog's own thread and must be able to let go of it (detach) instead of joining it. control last: it is the
+  // thread the watchdog may abandon — on Hung close detaches it, and the hang keeper keeps this object from ever being destroyed, so the
+  // parked thread keeps valid memory for its whole life. All are declared last: the threads stop before the members they use go.
   std::jthread aborter;
-  std::jthread watchdog;
+  std::stop_source watchdog_stop;
+  std::thread watchdog;
   std::thread control;
+  std::atomic<std::thread::id> watchdog_id; // set by the watchdog thread itself at its start: close recognizes that thread without touching the
+                                            // thread object, which join and detach would move at the same time
 
   /**
    * Makes the controllers of the capability instances the instrument has: index 0 of every class whose host handle exists. The
@@ -1385,7 +1429,8 @@ private:
   /**
    * The watchdog thread: when a driver call runs past the limit its timeout gives (plan §2.6, review §3.6 pt 3), it moves the instrument
    * to Hung, answers the running request and the waiters and the queue, and abandons the control thread and the driver instance. It
-   * watches one call ID at a time, so that the end of a call and the start of the next cannot hand the hung verdict to a fresh call.
+   * watches one call ID and deadline at a time: the end of a call, the start of the next, or a deadline its round extended cancels the
+   * verdict. The gap between the unlock and the verdict runs the test seam hook, when a test installed one.
    *
    * @param stop set by close after the control thread ended
    */
@@ -1400,14 +1445,16 @@ private:
   void extend_watchdog(std::chrono::nanoseconds budget);
 
   /**
-   * Moves the instrument to Hung, when the call the watchdog watched is still the call that runs: refuses every later call as
-   * Disconnected, answers the caller of the running request, fails the waiting acquires of every class and the queued requests, stops
-   * the aborter from reaching the unreachable library, pins this object so the abandoned control thread keeps valid memory, and logs an
-   * error. It marks the state under the held lock and runs the callbacks outside it.
+   * Moves the instrument to Hung, when the call the watchdog watched is still the call that runs with the very deadline it was watched
+   * with: refuses every later call as Disconnected, answers the caller of the running request, fails the waiting acquires of every class
+   * and the queued requests, stops the aborter from reaching the unreachable library, pins this object so the abandoned control thread
+   * keeps valid memory, and logs an error. A call that ended, a fresh call, or a deadline its round extended in the gap cancels the
+   * verdict. It marks the state under the held lock and runs the callbacks outside it.
    *
    * @param hung_call the ID of the call whose expired deadline declared the hang
+   * @param hung_deadline_ns the deadline the watchdog watched that call against; changed, the verdict passes
    */
-  void declare_hung(std::uint64_t hung_call);
+  void declare_hung(std::uint64_t hung_call, std::int64_t hung_deadline_ns);
 
   /**
    * Tells the streaming controller whose round is next, round-robin from the cursor over the classes that want to stream and may; the
@@ -1556,6 +1603,9 @@ template <class Call> auto InstrumentControl::call_driver(Call &&call, Lifecycle
     aborted = aborted_call == call_id;
   }
   changed.notify_all();
+  if(hung) {
+    return result; // the call returned late from a hung instrument: its caller was answered by the verdict, the driver is leaked and its
+  } // outputs_off, identity and capabilities stay untouched, as does the state — Closed is close's answer to give, not this thread's
   if(aborted && result.has_value()) {
     result =
         std::unexpected{Error{.status = RFBENCH_ERROR_ABORTED, .field = 0, .message = "aborted"}}; // plugin.h: the engine drops a call it aborted

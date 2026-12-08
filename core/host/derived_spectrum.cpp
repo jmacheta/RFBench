@@ -66,9 +66,12 @@ constexpr std::uint64_t settable = RFBENCH_SPECTRUM_FREQUENCY | RFBENCH_SPECTRUM
 
 IqSpectrum::IqSpectrum(Iq iq) : iq{iq}, buffer(read_size) {}
 
-IqSpectrum::~IqSpectrum() {
+IqSpectrum::~IqSpectrum() { stop_spectrum(); }
+
+void IqSpectrum::stop_spectrum() {
   if(streaming) {
     iq.stop();
+    streaming = false;
   }
 }
 

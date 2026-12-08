@@ -137,6 +137,9 @@ void StreamingController::acquire(ClientId client, std::chrono::nanoseconds time
 }
 
 void StreamingController::deliver(Result &&result) {
+  if(core.hung) {
+    return; // a round that returned late from a hung instrument delivers nothing: the verdict already answered every wait and queue
+  }
   if(gap_pending) {
     result.header.flags |= RFBENCH_RESULT_GAP; // every consumer sees that a result was dropped before this one
     gap_pending = false;
@@ -255,6 +258,17 @@ std::optional<std::chrono::steady_clock::time_point> StreamingController::next_w
 }
 
 void StreamingController::tick() {
+  if(start_pending()) { // a start that needs more room than a slice runs in a wrapped call of its own, so the round keeps its floor
+    if(auto const started = core.call_driver([this] { return start_sweep(); }, LifecycleState::streaming, default_call_budget);
+       !started.has_value()) {
+      if(started.error().status != RFBENCH_ERROR_ABORTED) {
+        log(RFBENCH_LOG_WARNING, address() + ": " + class_name + " stream start failed: " + started.error().message);
+        retry_time = later(failed_round_pause);
+      }
+      fail_waiters(started.error()); // like a failed round: nobody waits through a start that the driver refused
+      return;
+    }
+  }
   auto outcome = core.call_driver([this] { return round(); }, LifecycleState::streaming, acquire_slice);
   if(!outcome.has_value()) { // the round or the wrapper failed; TIMEOUT means the round passed this slice
     if(outcome.error().status == RFBENCH_ERROR_TIMEOUT) {
@@ -294,12 +308,33 @@ void SpectrumController::load_at_open() {
                   LifecycleState::opening); // the Opening state of the lifecycle
 }
 
+bool SpectrumController::start_pending() const noexcept { return native && sweep_starting && handle.has_value() && handle->has_start(); }
+
+std::expected<void, Error> SpectrumController::start_sweep() {
+  auto const on = handle->start();
+  if(on.has_value()) {
+    sweep_starting = false; // the next start comes with the next configure or settings read that may halt the sweep
+  }
+  return on;
+}
+
+void SpectrumController::pause_stream() {
+  if(handle.has_value()) {
+    std::ignore = call_driver([this] {
+      handle->stop(); // the IQ stream this instance's acquires started; stopping a stopped stream does nothing
+      return std::expected<void, Error>{};
+    });
+  }
+  derived_running = false; // the next active round starts a fresh stream
+}
+
 void SpectrumController::note_generation(std::expected<RfbenchSpectrumSettings, Error> const &applied, LifecycleState during) {
   if(applied.has_value()) {
     generation = applied->settings_generation;
   } else if(auto const read = call_driver([this] { return handle->settings(); }, during); read.has_value()) {
     generation = read->settings_generation; // a failed call may have changed settings too
   }
+  sweep_starting = true; // a settings read, and a configure that reached the driver, may have halted the sweep behind the engine's back
 }
 
 void SpectrumController::reload_generation() {
@@ -399,9 +434,10 @@ std::expected<PooledTrace, Error> SpectrumController::acquire_round() {
 std::expected<Result, Error> SpectrumController::round() {
   if(!native) {
     // the derived spectrum's acquire starts the IQ stream and retunes segments inside this round: those driver calls are the work of
-    // the round and get the budget of a call, not the one slice the round is timed with. A native instrument's first acquire starts
-    // its sweep within the slice, bounded by the round's watchdog like the sweep itself.
+    // the round and get the budget of a call, not the one slice the round is timed with. A native driver whose start needs that room
+    // declares it and gets a wrapped call of its own before the round, through start_pending and start_sweep.
     extend_watchdog(default_call_budget);
+    derived_running = true; // the round may start the IQ stream inside acquire, so a pause must stop it until a later round runs it again
   }
   auto pooled = acquire_round();
   if(!pooled.has_value()) {
@@ -417,6 +453,7 @@ std::expected<Result, Error> SpectrumController::round() {
     if(auto const read = handle->settings(); read.has_value()) {
       generation = read->settings_generation; // the settings may have changed without a configure
     }
+    sweep_starting = true; // a settings read may halt the sweep at the driver: the next round begins with its start call
     return std::unexpected{pass_round()};
   }
   apply_trace_mode(*pooled);

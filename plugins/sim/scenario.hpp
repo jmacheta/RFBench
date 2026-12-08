@@ -20,6 +20,10 @@ inline std::atomic<std::int64_t> outputs_off_count = 0;
 // the mode left unpolled go.
 inline std::atomic<std::int64_t> iq_stop_count = 0;
 
+// Whether the process's scenario IQ stream runs at the moment, set by its start and cleared by its stop; a test reads it to tell a stream
+// the engine stopped from a stop that was only the derived spectrum restarting its stream.
+inline std::atomic<bool> iq_stream_running = false;
+
 // The release token a scenario's `hang_calls` fault blocks on: a blocked call waits until it changes. A test calls release_hangs() to let
 // a call the engine abandoned return, so the process ends cleanly under the sanitizers. The token is shared because the builtin plugin and
 // its test link the same inline definition.

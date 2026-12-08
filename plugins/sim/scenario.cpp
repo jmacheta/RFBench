@@ -1318,6 +1318,7 @@ Result ScnIq::start() {
   }
   if(!running) {
     running = true;
+    iq_stream_running = true;
     next_sample = 0;
     restart_segment();
   }
@@ -1330,6 +1331,7 @@ void ScnIq::stop() {
     ++iq_stop_count; // a test counts stops to see the engine stop a stream its mode left unpolled
   }
   running = false;
+  iq_stream_running = false;
 }
 
 Result ScnIq::read(std::int64_t timeout_ns, RfbenchIqBlock &block) {

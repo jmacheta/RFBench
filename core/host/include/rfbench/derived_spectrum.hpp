@@ -68,6 +68,12 @@ public:
    */
   [[nodiscard]] driver::Result acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectrumSettings &applied);
 
+  /**
+   * Stops the IQ stream an acquire started; stopping a stream that does not run does nothing. The engine calls it when a mode
+   * switch leaves this spectrum unpolled, so an inactive class keeps no stream running.
+   */
+  void stop_spectrum();
+
 private:
   // What the settings and the device's sample rate make of a sweep.
   struct Plan {

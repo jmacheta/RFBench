@@ -29,6 +29,8 @@ constexpr std::uint32_t max_points = 1U << 24U; // what a driver may ask for wit
 // The fields of the C tables this core calls: a table's struct_size must cover them.
 constexpr std::size_t known_ops_size = offsetof(RfbenchInstrumentOps, close) + sizeof(RfbenchInstrumentOps::close);
 constexpr std::size_t known_spectrum_size = offsetof(RfbenchSpectrumV1, acquire) + sizeof(RfbenchSpectrumV1::acquire);
+constexpr std::size_t spectrum_start_size = offsetof(RfbenchSpectrumV1, start) + sizeof(RfbenchSpectrumV1::start);
+constexpr std::size_t spectrum_stop_size = offsetof(RfbenchSpectrumV1, stop) + sizeof(RfbenchSpectrumV1::stop);
 constexpr std::size_t known_iq_size = offsetof(RfbenchIqV1, stop) + sizeof(RfbenchIqV1::stop);
 constexpr std::size_t known_settings_size = offsetof(RfbenchDeviceSettingsV1, set) + sizeof(RfbenchDeviceSettingsV1::set);
 constexpr std::size_t known_source_size = offsetof(RfbenchSignalSourceV1, configure) + sizeof(RfbenchSignalSourceV1::configure);
@@ -466,6 +468,21 @@ std::expected<RfbenchSpectrumSettings, Error> Spectrum::configure(RfbenchSpectru
 }
 
 std::expected<RfbenchSpectrumSettings, Error> Spectrum::settings() const { return configure(make_spectrum_settings()); }
+
+bool Spectrum::has_start() const noexcept { return table->struct_size >= spectrum_start_size && table->start != nullptr; }
+
+std::expected<void, Error> Spectrum::start() const {
+  if(!has_start()) {
+    return {}; // a driver that starts its sweep inside acquire has no start to call
+  }
+  return checked([&](RfbenchError *error) { return table->start(self, error); });
+}
+
+void Spectrum::stop() const noexcept {
+  if(table->struct_size >= spectrum_stop_size && table->stop != nullptr) {
+    table->stop(self);
+  }
+}
 
 std::expected<PooledTrace, AcquireFailure> Spectrum::acquire_into(std::chrono::nanoseconds timeout, ResultBlock block) const {
   using driver::buffer_capacity;

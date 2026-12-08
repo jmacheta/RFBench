@@ -86,8 +86,20 @@ InstrumentControl::InstrumentControl(Instrument instrument, std::move_only_funct
       native_spectrum{this->instrument->has_own_spectrum()}, on_state{std::move(on_state)}, on_mode_changed{std::move(on_mode_changed)} {
   build_controllers(); // before the threads: run() and the accessors see the full index-0 table from their first moment
   aborter = std::jthread{[this](std::stop_token const &stop) { repeat_aborts(stop); }}; // first of the threads: see the member note in the header
-  watchdog = std::jthread{[this](std::stop_token const &stop) { watch_for_hang(stop); }};
-  control = std::thread{[this] { run(); }};
+  watchdog = std::thread{[this] {
+    watchdog_id = std::this_thread::get_id(); // before any wait: close must be able to recognize this thread from its first moment
+    watch_for_hang(watchdog_stop.get_token());
+  }};
+  try {
+    control = std::thread{[this] { run(); }};
+  } catch(...) { // a control that cannot start must not unwind through a joinable std::thread: stop the watchdog, join it, and rethrow
+    watchdog_stop.request_stop();
+    changed.notify_all();
+    if(watchdog.joinable()) {
+      watchdog.join();
+    }
+    throw;
+  }
 }
 
 InstrumentControl::~InstrumentControl() { close(); }
@@ -623,16 +635,26 @@ void InstrumentControl::watch_for_hang(std::stop_token const &stop) {
       continue; // the call returned, another began, the round extended its room, or we are closing: re-evaluate
     }
     if(std::chrono::steady_clock::now() >= deadline) {
-      lock.unlock();              // declare_hung re-checks this call ID under the lock again: a call that ended in the gap, or its successor,
-      declare_hung(watched_call); // cannot be hung by this verdict; the callbacks run off the lock either way
+      auto hook = gap_hook; // under the lock: the test seam standing in the gap that opens now
+      lock.unlock();        // declare_hung re-checks this call ID and this deadline under the lock again: a call that ended in the gap,
+      if(hook != nullptr) { // its successor, or a deadline its round extended cannot be hung by this verdict
+        (*hook)();          // the callbacks run off the lock either way
+      }
+      declare_hung(watched_call, watched_deadline_ns);
       lock.lock();
     }
   }
 }
 
-void InstrumentControl::declare_hung(std::uint64_t hung_call) {
-  // Mark Hung only when the watched call is still the running one: a call that ended in the watchdog's unlocked gap, and whatever
-  // began after it, cannot be hung by a verdict about the old call. Stop the aborter (the library is out of reach, repeating abort is
+void InstrumentControl::set_watchdog_gap_hook(std::move_only_function<void()> hook) {
+  std::scoped_lock const lock{mutex};
+  gap_hook = hook ? std::make_shared<std::move_only_function<void()>>(std::move(hook)) : nullptr;
+}
+
+void InstrumentControl::declare_hung(std::uint64_t hung_call, std::int64_t hung_deadline_ns) {
+  // Mark Hung only when the watched call is still the running one with the very deadline it was watched against: a call that ended in
+  // the watchdog's unlocked gap, whatever began after it, or a round that extended the deadline in the gap cannot be hung by a verdict
+  // about the old call. Stop the aborter (the library is out of reach, repeating abort is
   // pointless), and take everything that waits out of the queue. Then, outside the lock, pin this object (its control thread is stuck
   // in the driver and may touch these members if the call ever returns, so the memory must never be freed), answer the running
   // request's caller, tell the listener, and fail the taken requests. The instrument is deliberately never closed — the leak is the
@@ -643,8 +665,8 @@ void InstrumentControl::declare_hung(std::uint64_t hung_call) {
   std::string where;
   {
     std::scoped_lock const lock{mutex};
-    if(running_call != hung_call || hung) { // the watched call returned, or another thread already hung us, before this lock
-      return;
+    if(running_call != hung_call || call_deadline_ns != hung_deadline_ns || hung) { // the watched call returned, moved on, or bought
+      return; // itself more room with a fresh extension, or another thread already hung us, before this lock
     }
     hung = true;
     running_call = 0;
@@ -712,7 +734,18 @@ void InstrumentControl::abort(ClientId client) {
 }
 
 void InstrumentControl::close() {
-  std::call_once(closed, [this] {
+  {
+    std::unique_lock lock{mutex};
+    if(close_started) {
+      if(std::this_thread::get_id() == watchdog_id) { // the hang answer's callback runs on that thread
+        return; // the running close joins the watchdog thread: this thread waiting for that close would stop its join forever
+      }
+      changed.wait(lock, [this] { return close_finished; }); // a second close waits out the whole body of the one that runs
+      return;
+    }
+    close_started = true; // this call owns the body; whoever comes next waits for it to finish, or lets go if it runs on the watchdog
+  }
+  auto const run_close = [this] {
     std::deque<Job> refused;
     std::vector<StreamingController::Waiter> waiting;
     {
@@ -742,8 +775,12 @@ void InstrumentControl::close() {
       // control thread and do not reach the unreachable library: its outputs stay on, and that is reported, not hidden.
       aborter.request_stop();
       aborter.join();
-      watchdog.request_stop();
-      watchdog.join();
+      watchdog_stop.request_stop();
+      if(watchdog.get_id() == std::this_thread::get_id()) { // a callback of the hang verdict closes on the watchdog thread: it cannot
+        watchdog.detach(); // wait for itself, and it must not end unjoined — its loop ends at once on the stop it just got
+      } else {
+        watchdog.join();
+      }
       if(!hung_pinned) {
         // declare_hung could not pin this object (no shared owner — see ~InstrumentControl), so nothing may free the memory while the
         // abandoned thread can still wake and write it: wait for the parked call to return and let the thread end instead of detaching
@@ -767,7 +804,7 @@ void InstrumentControl::close() {
     } // (the mode-switch kill) waits here until process isolation — see architecture.md
     aborter.request_stop();
     aborter.join();
-    watchdog.request_stop();
+    watchdog_stop.request_stop();
     watchdog.join();
     if(outputs && !device_gone) { // plan §2.3: every output goes off first, before the driver closes the instrument (review §3.6 pt 3)
       if(auto const off = instrument->outputs_off(); !off.has_value()) {
@@ -784,7 +821,19 @@ void InstrumentControl::close() {
     }
     instrument.reset();
     set_state(LifecycleState::closed); // any state may reach Closed
-  });
+  };
+  // A thrown callback must not strand the closes waiting on close_finished, so the owner ends its turn on every way out.
+  struct close_turn {
+    InstrumentControl &core;
+    ~close_turn() {
+      {
+        std::scoped_lock const lock{core.mutex}; // the waiting closes wake when the body has truly ended, on every way it ended
+        core.close_finished = true;
+      }
+      core.changed.notify_all();
+    }
+  } const turn{*this};
+  run_close();
 }
 
 } // namespace rfbench

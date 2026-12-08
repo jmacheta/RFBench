@@ -807,6 +807,22 @@ TEST_F(Rsa, ConfiguringTheIqStreamSwitchesTheMode) {
   EXPECT_EQ(instrument.iq()->start().error().status, RFBENCH_ERROR_WRONG_MODE);
 }
 
+TEST_F(Rsa, TheSpectrumStartRunsTheDeviceOnceAndFollowsTheMode) {
+  auto const instrument = open();
+  ASSERT_TRUE(instrument.spectrum()->has_start()) << "the RSA gives the engine a sweep start to time as a call of its own";
+  ASSERT_TRUE(instrument.spectrum()->start().has_value());
+  EXPECT_TRUE(called("SPECTRUM_SetEnable(true)"));
+  EXPECT_TRUE(called("DEVICE_Run"));
+  auto const calls_before = fake.calls.size();
+  ASSERT_TRUE(instrument.spectrum()->start().has_value()) << "starting the sweep that runs";
+  EXPECT_EQ(fake.calls.size(), calls_before) << "the second start reached the library again";
+  ASSERT_TRUE(instrument.iq()->configure(request_iq()).has_value()); // the switch to IQ halts the sweep
+  EXPECT_EQ(instrument.spectrum()->start().error().status, RFBENCH_ERROR_WRONG_MODE) << "the spectrum start asked in the IQ mode";
+  ASSERT_TRUE(instrument.spectrum()->configure(request_spectrum()).has_value()); // the mode is back, the sweep still halted
+  ASSERT_TRUE(instrument.spectrum()->start().has_value());
+  EXPECT_EQ(std::ranges::count(fake.calls, std::string{"DEVICE_Run"}), 2) << "the start ran the device once per halt, not once ever";
+}
+
 TEST_F(Rsa, AModeSwitchStopsTheStreamBeforeTheSpectrumRuns) {
   auto const instrument = open();
   ASSERT_TRUE(instrument.iq()->configure(request_iq()).has_value());

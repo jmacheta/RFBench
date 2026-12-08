@@ -235,6 +235,26 @@ public:
   [[nodiscard]] std::expected<PooledTrace, AcquireFailure> acquire_into(std::chrono::nanoseconds timeout, ResultBlock block) const;
 
   /**
+   * Tells whether this driver starts its sweep in a call of its own: one whose healthy start outlives an acquire slice.
+   *
+   * @return true when the table has a start
+   */
+  [[nodiscard]] bool has_start() const noexcept;
+
+  /**
+   * Starts the sweep, as a call of its own for the room its start needs; starting a running sweep does nothing.
+   *
+   * @return nothing, or why the driver failed
+   */
+  [[nodiscard]] std::expected<void, Error> start() const;
+
+  /**
+   * Stops the driver stream this instance started in its acquire; stopping a stream that does not run, or a driver that has none,
+   * does nothing.
+   */
+  void stop() const noexcept;
+
+  /**
    * Takes one trace into a block of its own. The block starts with the points of the last trace (1001 before the first) and grows
    * once when the driver says it is too small.
    *

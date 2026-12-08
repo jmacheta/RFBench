@@ -370,8 +370,21 @@ concept SpectrumCapability = requires(T &spectrum, RfbenchSpectrumLimits &limits
   { spectrum.acquire(timeout_ns, trace, applied) } -> std::same_as<Result>;
 };
 
+// A spectrum whose acquire starts a sweep that needs more room at its start than an engine acquire slice. The methods are named
+// apart from iq.v1's start and stop because one class may serve both capabilities, as the RSA does.
+template <class T>
+concept SpectrumHasStart = requires(T &spectrum) {
+  { spectrum.start_spectrum() } -> std::same_as<Result>;
+};
+
+// A spectrum that started a driver stream of its own inside acquire; stop_spectrum gives it back.
+template <class T>
+concept SpectrumHasStop = requires(T &spectrum) {
+  { spectrum.stop_spectrum() } -> std::same_as<void>;
+};
+
 // The spectrum.v1 table of a class. Each function sees the structures in the driver's own layout, and its changes are copied back also when it
-// fails.
+// fails. start and stop are nullptr for a class without them.
 template <SpectrumCapability T>
 inline constexpr RfbenchSpectrumV1 spectrum_v1{
     .struct_size = sizeof(RfbenchSpectrumV1),
@@ -405,6 +418,27 @@ inline constexpr RfbenchSpectrumV1 spectrum_v1{
         return result;
       });
     },
+    .start = []() -> decltype(RfbenchSpectrumV1::start) {
+      if constexpr(SpectrumHasStart<T>) {
+        return [](void *self, RfbenchError *error) noexcept -> RfbenchStatus {
+          return guard(error, [&] { return static_cast<T *>(self)->start_spectrum(); });
+        };
+      } else {
+        return nullptr;
+      }
+    }(),
+    .stop = []() -> decltype(RfbenchSpectrumV1::stop) {
+      if constexpr(SpectrumHasStop<T>) {
+        return [](void *self) noexcept {
+          try {
+            static_cast<T *>(self)->stop_spectrum();
+          } catch(...) { // a C caller must not see an exception, and stop has no way to report one
+          }
+        };
+      } else {
+        return nullptr;
+      }
+    }(),
 };
 
 // A class that offers iq.v1; stop never fails.

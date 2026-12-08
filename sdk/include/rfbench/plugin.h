@@ -547,6 +547,20 @@ typedef struct RfbenchSpectrumV1 {
    * without negative peaks sets channels to 1.
    */
   RfbenchStatus (*acquire)(void *self, int64_t timeout_ns, RfbenchTrace *trace, RfbenchSpectrumSettings *applied, RfbenchError *error);
+  /**
+   * Starts the sweep; starting a running sweep does nothing. Only a driver whose acquire starts a sweep whose healthy start outlives
+   * an engine acquire slice has it: the engine then calls start as a call of its own, timed with a call's budget, before the first
+   * acquire after open and after every configure or settings read (any of which may have stopped the sweep). A driver that stops the
+   * sweep elsewhere restarts it inside acquire, and acquire therefore starts a stopped sweep in every case. nullptr when acquire
+   * starts the sweep itself and needs no more room for it.
+   */
+  RfbenchStatus (*start)(void *self, RfbenchError *error);
+  /**
+   * Stops a spectrum's stream when the engine's mode switch leaves the class unpolled; stopping a stream that does not run does
+   * nothing. The engine sets it for the spectrum it derives from an IQ stream, whose acquire starts that stream; a native driver
+   * whose sweep the instrument's mode halts on its own leaves it nullptr.
+   */
+  void (*stop)(void *self);
 } RfbenchSpectrumV1;
 
 /* ---- iq.v1: complex samples at a center frequency ---- */

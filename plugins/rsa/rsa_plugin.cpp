@@ -410,6 +410,14 @@ public:
   Result start();
 
   /**
+   * Starts the spectrum sweep: the engine's call of its own for the sweep start, with the time a call gets. Starting a running
+   * sweep does nothing.
+   *
+   * @return success, WRONG_MODE in the IQ mode, or why the library refuses to run
+   */
+  Result start_spectrum();
+
+  /**
    * Reads the next samples: the blocks of the library are whole, so a block is handed out in as many reads as the buffer needs.
    *
    * @param timeout_ns how long to wait for the first sample
@@ -540,6 +548,14 @@ private:
    * @return success, or why it does not start
    */
   [[nodiscard]] Result start_stream();
+
+  /**
+   * Enables the spectrum and runs the device; starting a running sweep does nothing. acquire calls it too, for a sweep the
+   * engine did not start in a call of its own.
+   *
+   * @return success, or why the library refuses to run
+   */
+  [[nodiscard]] Result start_sweep();
 
   /**
    * Switches to a mode: stops what runs, leaves the spectrum measurement, and tells the engine.
@@ -927,6 +943,20 @@ Result Rsa::start_stream() {
   return {};
 }
 
+Result Rsa::start_sweep() {
+  if(spectrum_running) {
+    return {};
+  }
+  if(Result const enabled = check(api.SPECTRUM_SetEnable(true), "SPECTRUM_SetEnable"); !enabled.has_value()) {
+    return enabled;
+  }
+  if(Result const run = check(api.DEVICE_Run(), "DEVICE_Run"); !run.has_value()) {
+    return run;
+  }
+  spectrum_running = true;
+  return {};
+}
+
 Result Rsa::enter(Mode next) {
   if(next == mode) {
     return {};
@@ -1208,14 +1238,9 @@ Result Rsa::acquire(std::int64_t timeout_ns, RfbenchTrace &trace, RfbenchSpectru
     held.clear(); // the settings changed while the trace was held: its samples no longer describe an acquisition of these points
   }
   if(held.empty()) {
-    if(!spectrum_running) {
-      if(Result const enabled = check(api.SPECTRUM_SetEnable(true), "SPECTRUM_SetEnable"); !enabled.has_value()) {
-        return enabled;
-      }
-      if(Result const run = check(api.DEVICE_Run(), "DEVICE_Run"); !run.has_value()) {
-        return run;
-      }
-      spectrum_running = true;
+    if(Result const sweep = start_sweep();
+       !sweep.has_value()) { // the engine's own start call ran ahead of this as a rule; starting again does nothing
+      return sweep;
     }
     if(!pending) {
       if(Result const started = check(api.SPECTRUM_AcquireTrace(), "SPECTRUM_AcquireTrace"); !started.has_value()) {
@@ -1415,6 +1440,14 @@ Result Rsa::start() {
   next_sample = 0;
   next_ticks = 0;
   return start_stream();
+}
+
+Result Rsa::start_spectrum() {
+  rfbench::driver::AbortGate::Call const call{gate};
+  if(mode != Mode::spectrum) {
+    return fail(RFBENCH_ERROR_WRONG_MODE, "the RSA streams IQ now");
+  }
+  return start_sweep();
 }
 
 void Rsa::stop() {

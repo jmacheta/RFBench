@@ -1199,6 +1199,29 @@ TEST(ScenarioMode, AnInactiveClassPausesAndTheOtherClassTakesOver) {
   control->close();
 }
 
+// The spectrum derived from IQ starts its IQ stream inside its acquire, without the iq.v1 controller ever starting it: a mode
+// switch that leaves that class inactive must stop the stream the derived spectrum runs, through the spectrum table's stop
+// (second independent review of S5c, finding 2).
+TEST(ScenarioMode, AModeSwitchStopsTheStreamOfTheDerivedSpectrum) {
+  constexpr char const *derived_iq =
+      R"({"capabilities":[{"class":"iq.v1","frequency_hz":[0,2e6],"tones":[{"frequency_hz":1e6,"level_dbm":-20}]},
+        {"class":"iq.v1","active":false,"frequency_hz":[0,2e6],"tones":[{"frequency_hz":2e6,"level_dbm":-30}]}],
+        "faults":{"mode_switch_call":8}})";
+  auto control = control_test::open(inline_address(derived_iq));
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  ASSERT_NE(control->spectrum(), nullptr) << "the instrument with only iq.v1 has no derived spectrum";
+  std::ignore = acquire_once(control->spectrum(), 5s); // the first traces run and start the IQ stream; the switch comes mid-stream,
+                                                       // and whether this trace still finished is not what the test waits for
+  ASSERT_TRUE(eventually([&] { return acquire_once(control->spectrum(), 5s) == RFBENCH_ERROR_WRONG_MODE; }, 10s))
+      << "the derived spectrum never answered WRONG_MODE for its inactive iq.v1";
+  EXPECT_TRUE(eventually([&] { return !rfbench::sim::iq_stream_running.load(); }, 5s)) // the stream's state, not a stop count: the derived
+      << "the mode switch left the derived spectrum's IQ stream running";              // spectrum restarts its stream, which also stops it
+  // Stay stopped across the idle-restart window: a stream a concurrent round only stopped to restart it (200 ms) would run again here.
+  EXPECT_FALSE(eventually([&] { return rfbench::sim::iq_stream_running.load(); }, 300ms))
+      << "the derived spectrum's IQ stream came back after the mode switch stopped it";
+  control->close();
+}
+
 // The refusal of an acquire on an inactive instance is answered off the core lock: its callback may re-enter the control
 // (independent review of S5c, finding 2).
 TEST(ScenarioPause, TheRefusedAcquireOfAnInactiveClassAnswersOffTheCoreLock) {
@@ -1235,20 +1258,93 @@ TEST(ScenarioPause, TheActiveFlagGatesEveryInstanceOnItsOwn) {
 }
 
 // A hung control call answers the caller that waits: the hang verdict covers the request already running, not only the queued
-// ones and the waiting acquires, and the driver's late answer reaches that caller no more (review §3.6 pt 2, S5c finding 4).
-TEST(ScenarioHang, AHungControlCallAnswersItsCaller) {
+// ones and the waiting acquires, and the driver's late answer reaches that caller no more — the answer is counted, and the waits
+// are bounded, so both a missing and a doubled answer show (review §3.6 pt 2, S5c finding 4, second review finding 4).
+TEST(ScenarioHang, AHungControlCallAnswersItsCallerOnce) {
   constexpr char const *hanging_source =
       R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}],"faults":{"hang_control_calls":1}})";
   auto control = control_test::open(inline_address(hanging_source)); // shared: a hung control must pin itself
   ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
-  auto [done, settings] = promised<RfbenchSignalSourceSettings>();
-  control->signal_source()->settings(0, std::move(done)); // parks in the driver; only release_hangs frees it
+  std::atomic<int> answers = 0;
+  std::atomic<RfbenchStatus> first_status = RFBENCH_OK;
+  std::promise<void> answered;
+  auto first = answered.get_future();
+  control->signal_source()->settings(0, [&](std::expected<RfbenchSignalSourceSettings, rfbench::Error> outcome) {
+    if(++answers == 1) {
+      first_status = outcome.has_value() ? RFBENCH_OK : outcome.error().status;
+      answered.set_value();
+    }
+  }); // parks in the driver; only release_hangs frees it
   ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::hung; }, 30s)) << "the parked settings call was never called hung";
-  auto const refused = settings.get(); // the running request's caller is answered when the call is called hung...
-  ASSERT_FALSE(refused.has_value());
-  EXPECT_EQ(refused.error().status, RFBENCH_ERROR_DISCONNECTED) << "the hung instrument never answered the caller of the running request";
-  rfbench::sim::release_hangs(); // ...and the driver's late answer must not reach the caller again: a second promise value would throw
+  ASSERT_EQ(first.wait_for(10s), std::future_status::ready) << "the hung instrument never answered the caller of the running request";
+  EXPECT_EQ(first_status.load(), RFBENCH_ERROR_DISCONNECTED) << "the hung instrument answered the caller of the running request wrongly";
+  rfbench::sim::release_hangs(); // the driver's late answer must find the request answered and deliver nothing
+  EXPECT_FALSE(eventually([&] { return answers.load() > 1; }, 2s)) << "the late driver answer reached the caller a second time";
+  EXPECT_EQ(answers.load(), 1);
   control->close();
+}
+
+// declare_hung answers the caller of the hung call on the watchdog thread; a callback that closes the instrument from there must
+// not make that thread wait for itself (second independent review of S5c, finding 5).
+TEST(ScenarioHang, CloseFromTheWatchdogsHungCallbackCompletes) {
+  constexpr char const *hanging_source =
+      R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}],"faults":{"hang_control_calls":1}})";
+  auto control = control_test::open(inline_address(hanging_source)); // shared: a hung control must pin itself
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  std::weak_ptr<rfbench::InstrumentControl> weak = control;
+  std::promise<rfbench::LifecycleState> answered; // the state the hang answer found, read before the close can move it on
+  auto seen = answered.get_future();
+  std::promise<void> closed_back;
+  auto closed = closed_back.get_future();
+  control->signal_source()->settings(0, [weak, &answered, &closed_back](std::expected<RfbenchSignalSourceSettings, rfbench::Error>) {
+    if(auto const core = weak.lock(); core != nullptr) {
+      answered.set_value(core->state());
+      core->close(); // on the watchdog thread, inside the hang answer: it may not join its own thread
+      closed_back.set_value();
+    }
+  });
+  ASSERT_EQ(seen.wait_for(30s), std::future_status::ready) << "the parked settings call was never answered";
+  EXPECT_EQ(seen.get(), rfbench::LifecycleState::hung) << "the caller was not answered on the watchdog's hung verdict";
+  ASSERT_EQ(closed.wait_for(10s), std::future_status::ready) << "close from the watchdog thread never completed";
+  EXPECT_EQ(control->state(), rfbench::LifecycleState::closed);
+  rfbench::sim::release_hangs(); // the abandoned call returns; its late aftermath must not touch the closed instrument
+  auto [late_done, late] = promised<RfbenchSignalSourceSettings>();
+  control->signal_source()->settings(0, std::move(late_done)); // a closed instrument refuses, and the caller's thread is fine
+  EXPECT_EQ(late.get().error().status, RFBENCH_ERROR_WRONG_STATE);
+}
+
+// The two closes of a hung instrument — the one already running on a test thread and the one the hang answer's callback makes on the
+// watchdog thread — must not wait for each other: the running one joins the watchdog, so the watchdog's answer must not stop in its
+// close (third review of S5c, finding 1).
+TEST(ScenarioHang, ARunningCloseAndTheWatchdogsCloseDoNotWaitForEachOther) {
+  constexpr char const *hanging_source =
+      R"({"capabilities":[{"class":"signal_source.v1","frequency_hz":[1e6,6e9],"level_dbm":[-100,20]}],"faults":{"hang_control_calls":1}})";
+  auto control = control_test::open(inline_address(hanging_source)); // shared: a hung control must pin itself
+  ASSERT_TRUE(eventually([&] { return control->state() == rfbench::LifecycleState::open; }));
+  std::weak_ptr<rfbench::InstrumentControl> weak = control;
+  auto watchdog_closed = std::make_shared<std::atomic<bool>>(false);
+  // Close only on the hang answer (DISCONNECTED), which the watchdog thread delivers; a refusal or abort comes from the thread that
+  // ends the request, and a callback must not re-enter close there. The flag says the verdict — and so the watchdog's close — really ran.
+  control->signal_source()->settings(0, [weak, watchdog_closed](std::expected<RfbenchSignalSourceSettings, rfbench::Error> outcome) {
+    if(!outcome.has_value() && outcome.error().status == RFBENCH_ERROR_DISCONNECTED) {
+      if(auto const core = weak.lock(); core != nullptr) {
+        core->close(); // on the watchdog thread, inside the running close: it must return at once
+        watchdog_closed->store(true);
+      }
+    }
+  }); // parks in the driver; the watchdog calls it hung at twenty seconds, ten times the call budget
+  std::this_thread::sleep_for(std::chrono::milliseconds{300}); // let the control thread reach the parked call before the close below, so
+                                                               // the settings job is running when it starts, not refused in its queue
+  auto close_done = std::make_shared<std::promise<void>>();    // a detached thread with a shared promise: if the two closes deadlocked,
+  auto done = close_done->get_future();                        // the test reports it and the process still exits, without a dangling capture
+  std::thread([control, close_done] {
+    control->close(); // wins the close far before the verdict
+    close_done->set_value();
+  }).detach();
+  EXPECT_EQ(done.wait_for(60s), std::future_status::ready) << "the running close and the watchdog's close waited for each other";
+  EXPECT_TRUE(watchdog_closed->load()) << "the verdict never came, so the watchdog's close never ran: the test verified nothing";
+  EXPECT_EQ(control->state(), rfbench::LifecycleState::closed);
+  rfbench::sim::release_hangs(); // the abandoned call returns; its late aftermath must not touch the closed instrument
 }
 
 // The sim's IQ blocks carry trigger positions and the result keeps them: every position names a sample of its block, in

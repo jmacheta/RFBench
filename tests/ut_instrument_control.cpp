@@ -38,9 +38,12 @@ constexpr float stale_marker = -999.0F; // the first level of the trace that the
 constexpr std::uint32_t probe_points = 11;
 
 // How the probe behaves, by address: probe:plain, probe:blocking, probe:slow_config, probe:stale, probe:silent, probe:wave,
-// probe:failing, probe:parking.
-enum class Mode : std::uint8_t { plain, blocking, slow_config, stale, silent, wave, failing, parking }; // wave alternates -10 and -20 dB, plain
-// counts up; failing answers every acquire with DEVICE; parking holds the first acquire and the first configure until the test releases them
+// probe:failing, probe:parking, probe:slow_start, probe:overrun.
+enum class Mode : std::uint8_t { plain, blocking, slow_config, stale, silent, wave, failing, parking, slow_start, overrun };
+// wave alternates -10 and -20 dB, plain counts up; failing answers every acquire with DEVICE; parking holds the first acquire and
+// the first configure until the test releases them; slow_start holds its sweep start, and its acquire too while no start ran, like
+// a driver whose sweep start is slow; overrun holds its first acquire, then answers a stale trace and holds the settings read-back
+// of that round, until the test releases each
 
 // What the test sees of the probe driver; one probe instrument is open at a time.
 struct Probe {
@@ -53,10 +56,15 @@ struct Probe {
   std::atomic<int> device_failures = 0;            // acquires the failing probe answered with DEVICE
   std::atomic<std::int64_t> acquire_parked_at = 0; // the steady clock nanoseconds the parking probe's last acquire reached the driver
   std::atomic<int> configure_parks = 0;            // configures the parking probe has entered its hold with
-  std::mutex park_mutex;                           // guards the two release flags, with park_cv
+  std::atomic<int> starts = 0;                     // sweep starts the slow_start probe has entered its hold with
+  std::atomic<int> acquires = 0;                   // acquires the overrun probe has taken since open
+  std::atomic<int> settings_parks = 0;             // settings reads the overrun probe has entered its hold with
+  std::mutex park_mutex;                           // guards the release flags, with park_cv
   std::condition_variable park_cv;
   std::atomic<bool> release_acquire = false;   // set by the test: held acquires answer and later ones answer at once
   std::atomic<bool> release_configure = false; // set by the test: the held configure answers
+  std::atomic<bool> release_start = false;     // set by the test: the held sweep start answers
+  std::atomic<bool> release_settings = false;  // set by the test: the held settings read answers
 };
 
 Probe probe;
@@ -64,7 +72,7 @@ Probe probe;
 // A spectrum driver whose behavior the address picks. Blocking calls ignore the first abort and end with the second.
 class ProbeInstrument {
 public:
-  explicit ProbeInstrument(Mode mode) : mode{mode} {}
+  explicit ProbeInstrument(Mode mode) : mode{mode}, stale{mode == Mode::overrun} {}
 
   static Result identity(RfbenchIdentity &identity) {
     identity.capabilities = probe_capabilities.data();
@@ -117,7 +125,20 @@ public:
       ++generation;
       stale = mode == Mode::stale;
     }
+    if(mode == Mode::overrun && requested.fields == 0 && probe.release_acquire && probe.settings_parks == 0) {
+      ++probe.settings_parks; // the settings read-back of the overrun round's stale trace: hold it while its call still runs
+      hold(probe.release_settings);
+    }
     report(applied);
+    return {};
+  }
+
+  Result start_spectrum() {
+    rfbench::driver::AbortGate::Call const call{gate};
+    if(mode == Mode::slow_start) { // the sweep start the engine should time with a call's own budget, not the round's floor
+      ++probe.starts;
+      hold(probe.release_start);
+    }
     return {};
   }
 
@@ -133,6 +154,17 @@ public:
       probe.acquire_parked_at = std::chrono::steady_clock::now().time_since_epoch().count();
       hold(probe.release_acquire);
       return fail(RFBENCH_ERROR_DEVICE, "the parked acquire went away");
+    case Mode::slow_start:
+      if(probe.starts == 0) { // a driver that starts the sweep inside acquire, for the engine that asks no start of its own
+        hold(probe.release_start);
+      }
+      break; // the trace of the started sweep follows
+    case Mode::overrun:
+      if(++probe.acquires == 1) { // this round will outlive the watchdog floor of its slice
+        probe.acquire_parked_at = std::chrono::steady_clock::now().time_since_epoch().count();
+        hold(probe.release_acquire);
+      }
+      break; // the trace follows; the first one carries the old generation, so the round reads the settings back
     case Mode::blocking:
       return block();
     case Mode::silent:
@@ -223,6 +255,8 @@ RfbenchStatus probe_open(RfbenchHost const *, char const *address, RfbenchInstru
                       : name == "probe:wave"        ? Mode::wave
                       : name == "probe:failing"     ? Mode::failing
                       : name == "probe:parking"     ? Mode::parking
+                      : name == "probe:slow_start"  ? Mode::slow_start
+                      : name == "probe:overrun"     ? Mode::overrun
                                                     : Mode::plain;
     {
       std::scoped_lock const lock{probe.mutex};
@@ -235,8 +269,13 @@ RfbenchStatus probe_open(RfbenchHost const *, char const *address, RfbenchInstru
     probe.device_failures = 0;
     probe.acquire_parked_at = 0;
     probe.configure_parks = 0;
+    probe.starts = 0;
+    probe.acquires = 0;
+    probe.settings_parks = 0;
     probe.release_acquire = false;
     probe.release_configure = false;
+    probe.release_start = false;
+    probe.release_settings = false;
     instrument->self = std::make_unique<ProbeInstrument>(mode).release();
     instrument->ops = &rfbench::driver::instrument_ops<ProbeInstrument>;
     return {};
@@ -848,23 +887,104 @@ TEST(InstrumentControl, AnAcquireArrivingInAFailedRoundPauseIsAnswered) {
   control->close();
 }
 
-// The hang verdict belongs to the watched call alone: a round that ends just before its deadline, and a fresh request still
-// running when the deadline passes — the verdict must not land on the fresh call (independent review of S5c, finding 6).
+// The hang verdict belongs to the watched call alone. The seam hook stands in the watchdog's gap — the gap is where the verdict
+// races the round ending and the queued configure taking its place — so the race is not a guess of the sleep's timing: when the
+// hook returns, a fresh call runs with the old call's deadline long passed, and only the watched call's ID can save it
+// (independent review of S5c finding 6, second review finding 3).
 TEST(InstrumentControl, AVerdictOnAnEndedCallMissesTheCallThatFollowedIt) {
   auto control = open("probe:parking");
   auto const queue = control->spectrum()->add_subscriber(rfbench::Subscriber::Policy::lossless, 8);
   ASSERT_TRUE(eventually([&] { return probe.acquire_parked_at.load() != 0; })) << "the round never reached the held acquire";
-  auto const parked_at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{probe.acquire_parked_at.load()}};
   auto [done, applied] = promised<RfbenchSpectrumSettings>(); // the round is watched with the watchdog floor, one second
   control->spectrum()->configure(0, centered(2e9), std::move(done));
-  std::this_thread::sleep_until(parked_at + std::chrono::milliseconds{600}); // the round ends far before its one-second deadline
-  release_probe_call(probe.release_acquire);
-  ASSERT_TRUE(eventually([&] { return probe.configure_parks.load() > 0; })) << "the queued configure never reached the driver";
-  std::this_thread::sleep_until(parked_at + std::chrono::milliseconds{1200}); // the round's deadline has passed while the configure is in flight
+  std::promise<void> gap_walked;
+  auto walked = gap_walked.get_future();
+  bool configure_running = false;
+  bool hook_walked = false;            // a vetoed verdict re-arms the loop: the seam runs on the watchdog thread once, its second pass would throw
+  control->set_watchdog_gap_hook([&] { // the watchdog's thread, once the parked round's deadline has passed
+    if(hook_walked) {
+      return;
+    }
+    hook_walked = true;
+    release_probe_call(probe.release_acquire);                                             // the watched round returns...
+    configure_running = eventually([&] { return probe.configure_parks.load() > 0; }, 10s); // ...and its successor reaches the driver
+    gap_walked.set_value(); // the verdict comes after this hook, with the successor still running
+  });
+  ASSERT_EQ(walked.wait_for(30s), std::future_status::ready) << "the watchdog never reached the gap of the expired round";
+  EXPECT_TRUE(configure_running) << "the queued configure never reached the driver";
   EXPECT_NE(control->state(), LifecycleState::hung) << "the verdict on the ended round landed on the configure that followed it";
   release_probe_call(probe.release_configure);
   auto const outcome = applied.get();
   EXPECT_TRUE(outcome.has_value()) << "the configure that should have completed was answered by a hang instead";
+  control->set_watchdog_gap_hook(nullptr);
   control->spectrum()->remove_subscriber(queue);
+  control->close();
+}
+
+// The other verdict race: in the gap the round bought itself a fresh deadline with extend_watchdog and still runs. The verdict
+// belongs to the deadline it watched, not only to the call ID, or an extending round would hang the instrument (second
+// independent review of S5c, finding 6).
+TEST(InstrumentControl, AVerdictOnAnExpiredDeadlineMissesACallThatBoughtMoreRoom) {
+  auto control = open("probe:overrun");
+  auto [done, acquired] = promised<ResultPointer>();
+  control->spectrum()->acquire(0, 30s, std::move(done)); // the round parks in the acquire, past the floor of its slice
+  ASSERT_TRUE(eventually([&] { return probe.acquire_parked_at.load() != 0; })) << "the round never reached the held acquire";
+  std::promise<void> gap_walked;
+  auto walked = gap_walked.get_future();
+  bool settings_running = false;
+  bool hook_walked = false; // as above: the seam runs once, a second pass of this hook would throw on the watchdog thread
+  control->set_watchdog_gap_hook([&] {
+    if(hook_walked) {
+      return;
+    }
+    hook_walked = true;
+    release_probe_call(probe.release_acquire); // the round returns a stale trace and extends its deadline for the settings
+    settings_running = eventually([&] { return probe.settings_parks.load() > 0; }, 10s); // read-back it makes inside the same call
+    gap_walked.set_value();
+  });
+  ASSERT_EQ(walked.wait_for(30s), std::future_status::ready) << "the watchdog never reached the gap of the expired round";
+  EXPECT_TRUE(settings_running) << "the round never reached its settings read-back";
+  EXPECT_NE(control->state(), LifecycleState::hung) << "the verdict landed on a call whose deadline its round had extended";
+  release_probe_call(probe.release_settings);
+  auto const trace = acquired.get(); // the round passes, the next one delivers the fresh trace to the waiting acquire
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  EXPECT_NE(control->state(), LifecycleState::hung);
+  control->set_watchdog_gap_hook(nullptr);
+  control->close();
+}
+
+// A driver whose sweep start is slow declares a start in its table: the engine runs it as a wrapped call of its own, measured
+// with a call's budget, so a start that outlives the watchdog floor does not hang a healthy instrument, and the configure that
+// halts the sweep asks for a fresh start before the next round (second independent review of S5c, finding 1).
+TEST(InstrumentControl, ASlowSweepStartGetsItsOwnCallBudget) {
+  auto control = open("probe:slow_start");
+  auto [done, acquired] = promised<ResultPointer>();
+  control->spectrum()->acquire(0, 30s, std::move(done)); // the round begins with the driver's start, which the test holds
+  ASSERT_TRUE(eventually([&] { return probe.starts.load() > 0; })) << "the round never began with the driver's start call";
+  auto const started_at = std::chrono::steady_clock::now();
+  EXPECT_TRUE(eventually([&] { return std::chrono::steady_clock::now() >= started_at + 1200ms; }, 2s)) << "the clock stopped";
+  EXPECT_NE(control->state(), LifecycleState::hung) << "the watchdog floor hung a start timed with its own call budget";
+  release_probe_call(probe.release_start);
+  auto const trace = acquired.get();
+  ASSERT_TRUE(trace.has_value()) << trace.error().message;
+  control->close();
+}
+
+// A driver that halted its sweep — in a configure or a settings read, which is every real halt of a driver that declares a
+// start — gets a fresh start call before the engine's next round (second independent review of S5c, finding 1).
+TEST(InstrumentControl, ASettingsChangeAsksTheDriverForAFreshSweepStart) {
+  auto control = open("probe:slow_start");
+  auto [done, acquired] = promised<ResultPointer>();
+  control->spectrum()->acquire(0, 30s, std::move(done));
+  ASSERT_TRUE(eventually([&] { return probe.starts.load() > 0; })) << "the round never began with the driver's start call";
+  release_probe_call(probe.release_start); // this start, and every start after it, answers at once
+  ASSERT_TRUE(acquired.get().has_value());
+  auto [cdone, configured] = promised<RfbenchSpectrumSettings>();
+  control->spectrum()->configure(0, centered(2e9), std::move(cdone));
+  ASSERT_TRUE(configured.get().has_value());
+  auto [a2, second] = promised<ResultPointer>(); // the next round must begin with a fresh start call again
+  control->spectrum()->acquire(0, 30s, std::move(a2));
+  ASSERT_TRUE(second.get().has_value());
+  EXPECT_GE(probe.starts.load(), 2) << "the configure did not ask the driver to start the sweep again";
   control->close();
 }
