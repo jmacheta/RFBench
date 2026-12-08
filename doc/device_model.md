@@ -440,7 +440,8 @@ Rules:
   + 10 s, and `nullopt` at its first pass after the call returned or sent a heartbeat. A call whose last `busy_until` was
   `time_point::max()` is never reported. The runner does not kill threads.
 - `acquire` returning without a stop: on success it is called again after 1 s (timed wait); on `disconnected` the runner closes the device and emits
-  `closed(error)`; on another error it logs it with `Host::log` and calls again after 1 s, doubling to at most 10 s while errors repeat.
+  `closed(error)`; on another error it logs it with `Host::log` (except an error returned after `close()` was requested) and calls again after
+  1 s, doubling to at most 10 s while errors repeat.
 - `close()` requests `StopReason::close`, cancels queued commands with `Error{Code::cancelled}`, waits for the running call to
   return, destroys the `Device`, emits `closed(nullopt)` unless `closed(error)` was already emitted, and ends the thread.
 

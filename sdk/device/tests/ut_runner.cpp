@@ -525,4 +525,23 @@ TEST(DeviceRunner, ADisconnectedAcquireClosesTheRunner) {
   EXPECT_LE(h.rec->count("acquire"), 2);                   // it is not called again after the close
 }
 
+TEST(DeviceRunner, AnAcquireCancelledByCloseIsNotLogged) {
+  Harness h;
+  h.dev->acquire_fn = [rec = h.rec](Sink &sink) -> Result<void> {
+    while (sink.stop_requested() != StopReason::close) {
+      std::this_thread::sleep_for(1ms);
+    }
+    rec->add(Entry{.kind = "stop", .text = "close"});
+    return std::unexpected(Error{Code::cancelled, "closed during the sweep", ""});
+  };
+
+  h.start();
+  h.runner->watch();
+  ASSERT_TRUE(h.rec->wait_for([&] { return h.rec->count("acquire") >= 1; }));
+  h.runner->close();
+  EXPECT_EQ(h.rec->count("stop"), 1U);
+  EXPECT_EQ(h.rec->count("log"), 0U); // §4.1 asks for Error{cancelled} on close; it is no failure
+  EXPECT_EQ(h.rec->last("closed")->text, "requested");
+}
+
 } // namespace

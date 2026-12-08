@@ -525,7 +525,7 @@ private:
         disconnected = true;
         disconnect_error = result.error();
         fatal_ = true;
-      } else {
+      } else if (!closing_) { // the error of an acquire that close() stopped is no failure (§8)
         error_log = "acquire failed: " + result.error().message;
         acquire_deadline_ = clock_.now() + acquire_backoff_;
         acquire_backoff_ = std::min(acquire_backoff_ * 2, std::chrono::nanoseconds{retry_max});
