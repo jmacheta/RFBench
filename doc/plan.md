@@ -62,7 +62,9 @@ Verification:
 
 ### P2 — Simulated devices (`plugins/sim`)
 
-- [ ] In progress.
+- [x] Done: 415cdb6, this commit. `plugins/sim`: static library `rfbench_sim`, module `plugin.cpp`, `sim:analyzer` in three
+  modes; 27 tests in suite `Sim`, 12 extra. Deviations: the runner no longer logs an acquire error after `close()`
+  (§4.1 asks for `Error{cancelled}` there); plugin_guide.md now describes the static library layout.
 
 Scope: [plugin guide](plugin_guide.md), [doc/plugins/sim.md](plugins/sim.md); creates `plugins/CMakeLists.txt` and adds `add_subdirectory(plugins)` to the root
 `CMakeLists.txt` (P3 adds `tinysa` to the same files if it finishes first).

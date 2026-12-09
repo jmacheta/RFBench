@@ -1,0 +1,1010 @@
+// The sim plugin of doc/plugins/sim.md, driven through a DeviceRunner with a ManualClock: coerced values, long sweeps and
+// their busy states, mode and schema changes, frames with provenance, pauses, aborts, cancel, disconnect and close.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <future>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/device/clock.hpp"
+#include "rfbench/device/plugin.hpp"
+#include "rfbench/device/runner.hpp"
+
+#include "sim_device.hpp"
+
+namespace {
+
+using namespace rfbench::device;
+using namespace rfbench::plugins::sim;
+using steady_time = std::chrono::steady_clock::time_point;
+using namespace std::chrono_literals;
+
+// One recorded runner event or done callback, in arrival order.
+struct Entry {
+  std::string kind;                 // schema, values, frame, busy, unresponsive, progress, closed, log, done
+  std::uint64_t number = 0;         // settings sequence, frame sequence, operation id
+  std::optional<steady_time> time;  // busy until, unresponsive since
+  std::string text;                 // label, stream id, note, code name or "requested"
+  Values values;                    // the values of a values event, or the fraction of a progress event
+  std::shared_ptr<Frame const> frame;
+  std::optional<Schema> schema;
+  std::thread::id thread = std::this_thread::get_id();
+};
+
+// The test's RunnerEvents and Host; the recursive mutex lets a wait predicate read the log freely.
+class Recorder final : public RunnerEvents, public Host {
+public:
+  void schema(Schema schema, Values values, std::uint64_t settings_sequence) override {
+    add(Entry{.kind = "schema",
+              .number = settings_sequence,
+              .text = schema.device_label,
+              .values = std::move(values),
+              .schema = std::move(schema)});
+  }
+
+  void values(Values values, std::uint64_t settings_sequence) override {
+    add(Entry{.kind = "values", .number = settings_sequence, .values = std::move(values)});
+  }
+
+  void frame(std::shared_ptr<Frame const> frame) override {
+    add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream, .frame = std::move(frame)});
+  }
+
+  void busy(std::optional<steady_time> until, std::string note) override {
+    add(Entry{.kind = "busy", .time = until, .text = std::move(note)});
+  }
+
+  void unresponsive(std::optional<steady_time> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
+
+  void progress(OperationId operation, double fraction, std::string note) override {
+    add(Entry{.kind = "progress", .number = operation, .text = std::move(note), .values = {{Id{"f"}, Value{fraction}}}});
+  }
+
+  void closed(std::optional<Error> reason) override {
+    add(Entry{.kind = "closed", .text = reason ? code_name(reason->code) : std::string{"requested"}});
+  }
+
+  void log(Level level, std::string message) override {
+    add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
+  }
+
+  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
+
+  void add(Entry entry) {
+    std::lock_guard lock{mutex_};
+    entries_.push_back(std::move(entry));
+    cv_.notify_all();
+  }
+
+  [[nodiscard]] std::size_t count(std::string_view kind) {
+    std::lock_guard lock{mutex_};
+    std::size_t n = 0;
+    for (auto const &entry : entries_) {
+      n += entry.kind == kind;
+    }
+    return n;
+  }
+
+  // The last entry of the kind, or nullopt.
+  [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
+    std::lock_guard lock{mutex_};
+    for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+      if (it->kind == kind) {
+        return *it;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The entries of the kind, in arrival order.
+  [[nodiscard]] std::vector<Entry> of(std::string_view kind) {
+    std::lock_guard lock{mutex_};
+    std::vector<Entry> found;
+    for (auto const &entry : entries_) {
+      if (entry.kind == kind) {
+        found.push_back(entry);
+      }
+    }
+    return found;
+  }
+
+  // The index in the whole log of the n-th entry of the kind, or the log size when there are fewer.
+  [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
+    std::lock_guard lock{mutex_};
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].kind == kind && occurrence-- == 0) {
+        return i;
+      }
+    }
+    return entries_.size();
+  }
+
+  template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 5000ms) {
+    std::unique_lock lock{mutex_};
+    return cv_.wait_for(lock, timeout, [&] { return predicate(); });
+  }
+
+  [[nodiscard]] static char const *code_name(Code code) {
+    switch (code) {
+    case Code::invalid_argument:
+      return "invalid_argument";
+    case Code::unsupported:
+      return "unsupported";
+    case Code::busy:
+      return "busy";
+    case Code::timeout:
+      return "timeout";
+    case Code::cancelled:
+      return "cancelled";
+    case Code::device_error:
+      return "device_error";
+    case Code::disconnected:
+      return "disconnected";
+    case Code::io_error:
+      return "io_error";
+    }
+    return "?";
+  }
+
+private:
+  mutable std::recursive_mutex mutex_;
+  std::condition_variable_any cv_;
+  std::vector<Entry> entries_;
+};
+
+// A Host that logs into the Recorder.
+class HostProxy final : public Host {
+public:
+  explicit HostProxy(Recorder &recorder) : recorder_(recorder) {}
+  void log(Level level, std::string message) override { recorder_.log(level, std::move(message)); }
+  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
+
+private:
+  Recorder &recorder_;
+};
+
+// The device under test with its runner, recorder and turning clock. One fixture: every test is Sim.<name>.
+class Sim : public ::testing::Test {
+protected:
+  explicit Sim(SimOptions options = {})
+    : runner_(std::make_unique<DeviceRunner>(
+          nullptr, make_sim_analyzer(clock_, options), std::make_unique<HostProxy>(recorder_), recorder_, clock_)) {
+    // An ASSERT here would return a value from the constructor; the first wait in the test body catches a missing schema.
+    EXPECT_TRUE(recorder_.wait_for([&] { return recorder_.count("schema") >= 1; })); // the runner read the schema on start
+  }
+
+  // Waits for n frames, turning the clock every 50 ms; false when they do not arrive within 5 s.
+  bool collect_frames(std::size_t want) {
+    for (std::size_t pass = 0; pass < 20; ++pass) {
+      if (recorder_.wait_for([&] { return recorder_.count("frame") >= want; }, 300ms)) {
+        return true;
+      }
+      clock_.advance(50ms);
+    }
+    return recorder_.count("frame") >= want;
+  }
+
+  // Turns the clock by sim_step, with real_pause of real time in between, until the predicate holds; for waits longer
+  // than one collect_frames window.
+  template <class Predicate>
+  bool advance_until(Predicate &&predicate, std::chrono::milliseconds sim_total,
+                     std::chrono::milliseconds sim_step = 200ms, std::chrono::milliseconds real_pause = 10ms) {
+    for (std::chrono::milliseconds turned{0}; turned < sim_total; turned += sim_step) {
+      if (recorder_.wait_for(predicate, real_pause)) {
+        return true;
+      }
+      clock_.advance(sim_step);
+    }
+    return recorder_.wait_for(predicate, 2000ms);
+  }
+
+  [[nodiscard]] std::vector<Entry> frames() { return recorder_.of("frame"); }
+
+  ManualClock clock_;
+  Recorder recorder_;
+  std::unique_ptr<DeviceRunner> runner_;
+};
+
+// A queued command whose done callback fulfills a promise; the shared state outlives a timed-out test call.
+template <class T> class Call {
+public:
+  explicit Call(std::move_only_function<void(std::function<void(std::expected<T, Error>)>)> post) {
+    auto promise = std::make_shared<std::promise<std::expected<T, Error>>>();
+    future_ = promise->get_future();
+    post([promise](std::expected<T, Error> result) {
+      try {
+        promise->set_value(std::move(result));
+      } catch (std::future_error const &) { // already fulfilled: the second callback is a bug we do not chase here
+      }
+    });
+  }
+
+  // The result when the call finished within the timeout, nullopt when it is still running.
+  [[nodiscard]] std::optional<std::expected<T, Error>> finish(std::chrono::milliseconds timeout = 5000ms) {
+    if (future_.wait_for(timeout) == std::future_status::timeout) {
+      return std::nullopt;
+    }
+    return future_.get();
+  }
+
+private:
+  std::future<std::expected<T, Error>> future_;
+};
+
+Call<WriteReport> post_write(DeviceRunner &runner, Values changes) {
+  return Call<WriteReport>{[&](auto done) {
+    runner.write(std::move(changes),
+                 [done = std::move(done)](Result<WriteReport> result) mutable { done(std::move(result)); });
+  }};
+}
+
+Call<Values> post_read(DeviceRunner &runner, std::vector<Id> ids) {
+  return Call<Values>{[&](auto done) {
+    runner.read(std::move(ids), [done = std::move(done)](Result<Values> result) mutable { done(std::move(result)); });
+  }};
+}
+
+Call<Values> post_run(DeviceRunner &runner, Id action, Values arguments) {
+  return Call<Values>{[&](auto done) {
+    runner.run(std::move(action), std::move(arguments),
+               [done = std::move(done)](Result<Values> result) mutable { done(std::move(result)); });
+  }};
+}
+
+// True when a finished call succeeded; fails the test naming what was attempted.
+template <class T>
+bool post_ok(std::optional<std::expected<T, Error>> const &outcome, char const *what) {
+  if (!outcome.has_value()) {
+    ADD_FAILURE() << what << ": the call did not finish";
+    return false;
+  }
+  if (!outcome->has_value()) {
+    ADD_FAILURE() << what << ": " << outcome->error().message;
+    return false;
+  }
+  return true;
+}
+
+// The value of id in values, nullopt when absent.
+std::optional<Value> value_of(Values const &values, std::string_view id) {
+  for (auto const &[entry_id, value] : values) {
+    if (entry_id == id) {
+      return value;
+    }
+  }
+  return std::nullopt;
+}
+
+double real_value(Value const &value) {
+  if (auto const *d = std::get_if<double>(&value)) {
+    return *d;
+  }
+  if (auto const *i = std::get_if<std::int64_t>(&value)) {
+    return static_cast<double>(*i);
+  }
+  ADD_FAILURE() << "value is not a number";
+  return std::nan("");
+}
+
+std::string const &string_value(Value const &value) {
+  if (auto const *s = std::get_if<std::string>(&value)) {
+    return *s;
+  }
+  ADD_FAILURE() << "value is not a string";
+  static std::string const empty;
+  return empty;
+}
+
+bool bool_value(Value const &value) {
+  if (auto const *b = std::get_if<bool>(&value)) {
+    return *b;
+  }
+  ADD_FAILURE() << "value is not a boolean";
+  return false;
+}
+
+std::optional<std::string> id_in(Schema const &schema, std::string_view id) {
+  for (auto const &p : schema.parameters) {
+    if (p.id == id) {
+      return p.id;
+    }
+  }
+  return std::nullopt;
+}
+
+Grid grid_of(Frame const &frame) {
+  if (auto const *grid = std::get_if<Grid>(&frame.x.points)) {
+    return *grid;
+  }
+  ADD_FAILURE() << "x is not a grid";
+  return {};
+}
+
+std::vector<float> const &real_channel(Frame const &frame, std::size_t index) {
+  auto const *reals = std::get_if<std::vector<float>>(&frame.channels.at(index).data);
+  if (!reals) {
+    ADD_FAILURE() << "channel is not real data";
+    static std::vector<float> const empty;
+    return empty;
+  }
+  return *reals;
+}
+
+TEST_F(Sim, ASimAnalyzerCoercesRbwToTheNearestAllowedValue) {
+  // Each case: a request and the ladder value the simulator must take (sim.md, nearest on a log scale).
+  struct RbwCase {
+    double wanted;
+    double expected;
+  };
+  static constexpr RbwCase cases[] = {{4000, 3000}, {6000, 10000}, {700, 1000}, {2000, 3000}, {1, 10}, {1e9, 3e6}};
+  for (std::size_t index = 0; index < std::size(cases); ++index) {
+    SCOPED_TRACE("request " + std::to_string(cases[index].wanted));
+    auto write = post_write(*runner_, {{Id{"rbw"}, Value{cases[index].wanted}}});
+    auto const result = write.finish();
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result->has_value());
+    ASSERT_EQ((*result)->results.size(), 1u);
+    EXPECT_EQ((*result)->results[0].outcome, Outcome::coerced);
+    EXPECT_DOUBLE_EQ(real_value((*result)->results[0].value), cases[index].expected);
+    EXPECT_EQ((*result)->settings_sequence, index + 2); // every shaping change moves the sequence once (§6.1)
+    if (index == 0) {                                   // only the first write also flips the auto switch
+      auto const changed_auto = value_of((*result)->changed, "rbw.auto");
+      ASSERT_TRUE(changed_auto.has_value());
+      EXPECT_FALSE(bool_value(*changed_auto)); // a written RBW turns the auto switch off (sim.md)
+    }
+    auto read = post_read(*runner_, {Id{"rbw"}});
+    auto const back = read.finish();
+    ASSERT_TRUE(back.has_value() && back->has_value());
+    ASSERT_EQ(back->value().size(), 1u);
+    EXPECT_DOUBLE_EQ(real_value(back->value()[0].second), cases[index].expected); // read back from the device
+  }
+  auto auto_read = post_read(*runner_, {Id{"rbw.auto"}});
+  auto const auto_back = auto_read.finish();
+  ASSERT_TRUE(auto_back.has_value() && auto_back->has_value());
+  ASSERT_EQ(auto_back->value().size(), 1u);
+  EXPECT_FALSE(bool_value(auto_back->value()[0].second)); // a written RBW turns the auto switch off (sim.md)
+}
+
+TEST_F(Sim, ASimSweepOfTenMinutesIsBusyUntilItsEnd) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{600.0}}}); // continuous: the watch arms the first sweep
+  ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("busy") >= 1; }));
+  auto const busy = recorder_.last("busy");
+  ASSERT_TRUE(busy->time.has_value());
+  EXPECT_EQ(*busy->time - clock_.now(), std::chrono::seconds(600)); // busy until the announced end, to the simulated second
+  clock_.advance(599s);
+  std::this_thread::sleep_for(100ms);
+  EXPECT_EQ(recorder_.count("frame"), 0u);
+  clock_.advance(2s); // past the announced end
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 1; }));
+  auto const &frame = *recorder_.last("frame")->frame;
+  EXPECT_EQ(frame.sequence, 1u);
+  EXPECT_EQ(frame.settings_sequence, 2u);
+  ASSERT_TRUE(frame.device_sweep_count.has_value());
+  EXPECT_EQ(*frame.device_sweep_count, 1u);
+  auto const grid = grid_of(frame);
+  EXPECT_DOUBLE_EQ(grid.start, 88e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 108e6);
+  EXPECT_EQ(grid.count, 1001u);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  ASSERT_EQ(frame.channels.size(), 1u);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBm");
+  EXPECT_EQ(real_channel(frame, 0).size(), 1001u);
+  // The continuous device announces the next ten-minute sweep's end instead of flickering through not_busy (sim.md).
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value() && *busy->time > clock_.now();
+      }));
+  EXPECT_EQ(*recorder_.last("busy")->time - clock_.now(), std::chrono::seconds(600));
+  for (auto const &busy : recorder_.of("busy")) {
+    EXPECT_TRUE(busy.time.has_value()) << "busy flickered between two long sweeps (§4.5)";
+  }
+}
+
+TEST_F(Sim, ASimBusyEndsWhenTheSweepEnds) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}, {Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));
+  runner_->watch();
+  auto arm = post_run(*runner_, "single_sweep", {}); // the stopped device sweeps only when armed (sim.md)
+  ASSERT_TRUE(post_ok(arm.finish(), "arm one sweep"));
+  // The exact second the sweep starts depends on when the runner's acquire consumes the arm, so the test asserts the
+  // shape of the busy period: announced for a future end, and gone once the frame arrives.
+  ASSERT_TRUE(advance_until(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value();
+      },
+      std::chrono::seconds{6}));
+  EXPECT_GT(*recorder_.last("busy")->time, clock_.now()); // busy until the sweep's end, which has not come
+  ASSERT_TRUE(advance_until([&] { return recorder_.count("frame") >= 1; }, std::chrono::seconds{10}));
+  // Wait for the clear announcement rather than read it synchronously: it follows the frame in the same acquire step.
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && !busy->time.has_value();
+      }));
+  EXPECT_FALSE(recorder_.last("busy")->time.has_value()); // the delivered sweep clears the busy state (§4.5)
+  EXPECT_GT(recorder_.index_of("busy", recorder_.count("busy") - 1), recorder_.index_of("frame", 0)); // clear follows delivery
+  EXPECT_EQ(recorder_.count("frame"), 1u);
+}
+
+TEST_F(Sim, ASimModeChangeChangesTheSchema) {
+  auto write = post_write(*runner_, {{Id{"mode"}, Value{std::string{"generator"}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  EXPECT_TRUE((*result)->schema_changed);
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("schema") >= 2; }));
+  auto const generator_schema = *recorder_.of("schema")[1].schema;
+  EXPECT_TRUE(generator_schema.streams.empty()); // the generator has no stream (sim.md)
+  EXPECT_TRUE(id_in(generator_schema, "generator.frequency").has_value());
+  EXPECT_FALSE(id_in(generator_schema, "sweep.start").has_value());
+  EXPECT_LT(recorder_.index_of("schema", 1), recorder_.index_of("values", 0)); // the schema event comes before the values (§8)
+  auto write_iq = post_write(*runner_, {{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(post_ok(write_iq.finish(), "change to iq"));
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("schema") >= 3; }));
+  auto const iq_schema = *recorder_.of("schema")[2].schema;
+  ASSERT_EQ(iq_schema.streams.size(), 1u);
+  EXPECT_EQ(iq_schema.streams[0].id, "rx");
+  EXPECT_EQ(iq_schema.streams[0].kind, StreamKind::iq);
+  ASSERT_EQ(iq_schema.streams[0].channels.size(), 1u);
+  EXPECT_EQ(iq_schema.streams[0].channels[0], "rx[1]");
+  EXPECT_TRUE(id_in(iq_schema, "iq.center").has_value());
+  EXPECT_FALSE(id_in(iq_schema, "generator.frequency").has_value());
+}
+
+TEST_F(Sim, ASimFrameCarriesProvenanceAndSequence) {
+  runner_->watch();
+  ASSERT_TRUE(collect_frames(2));
+  auto const first = *frames()[0].frame;
+  EXPECT_EQ(first.stream, "spectrum");
+  EXPECT_EQ(first.sequence, 1u); // the runner numbers frames per stream (§8)
+  EXPECT_EQ(first.settings_sequence, 1u);
+  ASSERT_TRUE(first.device_sweep_count.has_value());
+  EXPECT_EQ(*first.device_sweep_count, 1u);
+  for (char const *id : {"mode",     "sweep.start", "sweep.stop",      "sweep.center", "sweep.span",
+                         "sweep.points", "rbw",       "rbw.auto",        "detector",     "trace_mode",
+                         "sweep_time", "sweep_time.auto", "trace[2].enabled"}) {
+    EXPECT_TRUE(value_of(first.provenance, id).has_value()) << "provenance lacks " << id;
+  }
+  EXPECT_DOUBLE_EQ(real_value(*value_of(first.provenance, "sweep.start")), 88e6);
+  EXPECT_DOUBLE_EQ(real_value(*value_of(first.provenance, "rbw")), 30e3); // auto: 20 MHz span / 500, coerced to the ladder
+  EXPECT_EQ(string_value(*value_of(first.provenance, "detector")), "peak");
+  EXPECT_EQ(std::get<std::int64_t>(*value_of(first.provenance, "sweep.points")), 1001);
+  auto const second = *frames()[1].frame;
+  EXPECT_EQ(second.sequence, 2u);
+  EXPECT_EQ(second.settings_sequence, 1u);
+  EXPECT_EQ(*second.device_sweep_count, 2u);
+  auto write = post_write(*runner_, {{Id{"sweep.start"}, Value{80e6}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  EXPECT_EQ((*result)->settings_sequence, 2u);
+  auto const center = value_of((*result)->changed, "sweep.center");
+  ASSERT_TRUE(center.has_value());
+  EXPECT_DOUBLE_EQ(real_value(*center), 94e6); // the side effect of moving the window edge (sim.md)
+  ASSERT_TRUE(collect_frames(3));
+  auto const third = *frames()[2].frame;
+  EXPECT_EQ(third.settings_sequence, 2u); // the frame carries the sequence its sweep started under (§6.1)
+  EXPECT_DOUBLE_EQ(grid_of(third).start, 80e6);
+  EXPECT_DOUBLE_EQ(real_value(*value_of(third.provenance, "sweep.center")), 94e6);
+}
+
+TEST_F(Sim, ASimWriteAbortsAPendingSweep) {
+  auto setup = post_write(*runner_, {{Id{"sweep_time"}, Value{600.0}}});
+  ASSERT_TRUE(post_ok(setup.finish(), "set the sweep time"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("busy") >= 1; }));
+  auto write = post_write(*runner_, {{Id{"sweep.start"}, Value{100e6}}});
+  // The clock stands still: only aborting the pending 600 s sweep can finish this write in real time.
+  auto const result = write.finish(2000ms);
+  ASSERT_TRUE(result.has_value() && result->has_value()) << "the write waited for the pending sweep instead of aborting it";
+  EXPECT_EQ((*result)->settings_sequence, 3u); // 2: the setup write moved the sequence, 3: this write moves it again
+  ASSERT_EQ((*result)->results.size(), 1u);
+  EXPECT_EQ((*result)->results[0].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(real_value(*value_of((*result)->changed, "sweep.start")), 100e6);
+  EXPECT_EQ(recorder_.count("frame"), 0u); // the aborted sweep delivers nothing (sim.md)
+  // The write that dropped the sweep must itself clear the busy state (§4.5): a not_busy event, not just a re-arm.
+  // One snapshot taken after the write's done: the clear is emitted before done runs (device model §8).
+  auto const busy_events = recorder_.of("busy");
+  bool const cleared = std::any_of(busy_events.begin(), busy_events.end(),
+                                   [](Entry const &busy) { return !busy.time.has_value(); });
+  EXPECT_TRUE(cleared) << "the write that aborted the sweep left the busy state set";
+  EXPECT_GE(recorder_.count("busy"), 2u); // armed before the write, armed again after it with the new settings
+}
+
+TEST_F(Sim, ASimWriteRejectsNonFiniteValues) {
+  double const inf = std::numeric_limits<double>::infinity();
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+  auto write = post_write(*runner_, {{Id{"sweep.start"}, Value{nan}},     // real path
+                                     {Id{"sweep.points"}, Value{inf}},    // integer path (a double that is not finite)
+                                     {Id{"rbw"}, Value{inf}},             // real with coercion
+                                     {Id{"tone.level"}, Value{-inf}}});   // real, unbounded
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  ASSERT_EQ((*result)->results.size(), 4u);
+  for (auto const &entry : (*result)->results) {
+    EXPECT_EQ(entry.outcome, Outcome::rejected) << entry.id;
+  }
+  EXPECT_EQ((*result)->changed.size(), 0u); // nothing was applied
+  EXPECT_EQ((*result)->settings_sequence, 1u);
+}
+
+TEST_F(Sim, ASimArmedSweepDoesNotSurviveAModeChange) {
+  auto stop = post_write(*runner_, {{Id{"continuous"}, Value{false}}}); // only an arm makes a sweep
+  ASSERT_TRUE(post_ok(stop.finish(), "stop the analyzer"));
+  auto arm = post_run(*runner_, "single_sweep", {});
+  ASSERT_TRUE(post_ok(arm.finish(), "arm one sweep"));
+  auto to_gen = post_write(*runner_, {{Id{"mode"}, Value{std::string{"generator"}}}}); // the arm is for the analyzer
+  ASSERT_TRUE(post_ok(to_gen.finish(), "switch to generator"));
+  auto to_an = post_write(*runner_, {{Id{"mode"}, Value{std::string{"analyzer"}}}});
+  ASSERT_TRUE(post_ok(to_an.finish(), "switch back to analyzer"));
+  runner_->watch();
+  // Keep turning the clock: a leaked arm would fire a phantom sweep whenever acquire next runs; a cleared arm never does.
+  bool const swept = advance_until([&] { return recorder_.count("frame") >= 1; }, std::chrono::seconds{5});
+  EXPECT_FALSE(swept) << "the armed sweep survived the round trip through generator mode (sim.md)";
+}
+
+// A Progress that never stops, for calling the device and the driver without a runner.
+class NullProgress final : public Progress {
+public:
+  void report(double, std::string_view) override {}
+  void busy_until(std::chrono::steady_clock::time_point, std::string_view) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return StopReason::none; }
+};
+
+// A Host that drops everything, for Driver::open in the driver tests.
+class NullHost final : public Host {
+public:
+  void log(Level, std::string) override {}
+  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
+};
+
+TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
+  SimDriver driver;
+  EXPECT_EQ(driver.name(), "sim");
+  DiscoveryContext context;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0].address, "sim:analyzer");
+  EXPECT_EQ(found[0].label, "Simulated analyzer");
+  EXPECT_EQ(found[0].serial, "sim-1");
+  EXPECT_FALSE(found[0].in_use);
+  context.open = {std::string{"sim:analyzer?speed=5"}}; // the address is open with options: still the same device
+  auto const again = driver.discover(context);
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_TRUE(again[0].in_use);
+}
+
+TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
+  SimDriver driver;
+  NullHost host;
+  NullProgress progress;
+  EXPECT_TRUE(driver.open("sim:analyzer", host, progress).has_value());
+  EXPECT_TRUE(driver.open("sim:analyzer?speed=1000&seed=3&disconnect_after=5&fail_open=1", host, progress).has_value());
+  auto const reject = [&](std::string_view address) {
+    auto const result = driver.open(address, host, progress);
+    ASSERT_FALSE(result.has_value()) << address;
+    EXPECT_EQ(result.error().code, Code::invalid_argument) << address;
+  };
+  reject("sim:not_the_analyzer");
+  reject("sim:analyzer?speed=abc");
+  reject("sim:analyzer?speed=0");
+  reject("sim:analyzer?fail_open=2");
+  reject("sim:analyzer?seed=x");
+  reject("sim:analyzer?disconnect_after=x");
+  reject("sim:analyzer?sped=1000"); // a typo in an option name is refused, not ignored
+}
+
+TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
+  SimDriver driver;
+  NullHost host;
+  NullProgress progress;
+  auto const device = driver.open("sim:analyzer?fail_open=1", host, progress);
+  ASSERT_TRUE(device.has_value());
+  auto const first = (*device)->read({}, progress);
+  ASSERT_FALSE(first.has_value());
+  EXPECT_EQ(first.error().code, Code::io_error);
+  auto const second = (*device)->read({}, progress);
+  EXPECT_TRUE(second.has_value()); // only the first read fails (sim.md)
+  EXPECT_EQ(second->size(), 18u);   // the analyzer's readable values
+}
+
+// A Sink that asks for idle as its frame is delivered: exercises a stop arriving between one sweep's delivery and
+// the next one's arm, when no pending sweep is left to justify the busy state.
+class StopOnFirstFrameSink final : public Sink {
+public:
+  void report(double, std::string_view) override {}
+  void busy_until(std::chrono::steady_clock::time_point until, std::string_view) override {
+    ++busy_events_;
+    last_until_ = until;
+  }
+  void not_busy() override {
+    ++busy_events_;
+    last_until_ = std::nullopt;
+  }
+  [[nodiscard]] StopReason stop_requested() const override { return stop_; }
+  void frame(Frame) override { stop_ = StopReason::idle; }
+  void changed(Values, std::uint64_t) override {}
+  void schema_changed() override {}
+
+  [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> last_until() const { return last_until_; }
+  [[nodiscard]] int busy_events() const { return busy_events_; }
+
+private:
+  StopReason stop_ = StopReason::none;
+  std::optional<std::chrono::steady_clock::time_point> last_until_;
+  int busy_events_ = 0;
+};
+
+TEST_F(Sim, ASimAcquireEndsItsBusyStateWhenAStopArrivesWithNoSweepPending) {
+  ManualClock clock;
+  auto device = make_sim_analyzer(clock, SimOptions{});
+  NullProgress progress;
+  auto written = device->write({{Id{"sweep_time"}, Value{600.0}}}, progress); // continuous: acquire will re-arm
+  ASSERT_TRUE(written.has_value());
+  StopOnFirstFrameSink sink;
+  std::thread advancer([&] {
+    std::this_thread::sleep_for(30ms);
+    clock.advance(700s); // past the announced end; the delivery then asks for idle
+  });
+  auto const acquired = device->acquire(sink);
+  advancer.join();
+  ASSERT_TRUE(acquired.has_value());
+  EXPECT_EQ(sink.busy_events(), 2);            // announced at the arm, cleared at the return (§4.5)
+  EXPECT_FALSE(sink.last_until().has_value()); // it does not return busy over a device with no pending sweep
+}
+
+TEST_F(Sim, ASimAutoSweepTimeFollowsSpanAndRbw) {
+  auto const start_values = recorder_.of("schema")[0].values;
+  EXPECT_NEAR(real_value(*value_of(start_values, "sweep_time")), 2.0 * 20e6 / (30e3 * 30e3), 1e-9); // the default window
+
+  auto write = post_write(*runner_, {{Id{"continuous"}, Value{false}}, {Id{"rbw"}, Value{1000.0}},
+                                     {Id{"sweep.start"}, Value{0.0}}, {Id{"sweep.stop"}, Value{1e6}}});
+  ASSERT_TRUE(post_ok(write.finish(), "fix 1 kHz RBW over a 1 MHz span"));
+  auto read = post_read(*runner_, {Id{"sweep_time"}});
+  auto const value = read.finish();
+  ASSERT_TRUE(value.has_value() && value->has_value());
+  EXPECT_NEAR(real_value(value->value()[0].second), 2.0, 1e-9); // 2 * 1e6 / 1000^2 = 2 s (sim.md)
+
+  auto widen = post_write(*runner_, {{Id{"sweep.stop"}, Value{1e9}}}); // 1 GHz span at RBW 1 kHz wants 2000 s
+  ASSERT_TRUE(post_ok(widen.finish(), "widen the span to 1 GHz"));
+  auto read2 = post_read(*runner_, {Id{"sweep_time"}});
+  auto const value2 = read2.finish();
+  ASSERT_TRUE(value2.has_value() && value2->has_value());
+  EXPECT_NEAR(real_value(value2->value()[0].second), 600.0, 1e-9); // ... and is clamped to 600 s (sim.md)
+}
+
+TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {
+  // Center 6 GHz with the default 20 MHz span would put stop at 6.01 GHz, past the tuning range; the write clamps and
+  // says so with outcome coerced and the effective center (§4.2: value is what the device has now).
+  auto write = post_write(*runner_, {{Id{"sweep.center"}, Value{6e9}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  ASSERT_EQ((*result)->results.size(), 1u);
+  EXPECT_EQ((*result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*result)->results[0].value), 5.995e9); // stop clamped to 6 GHz, so the center moved to 5.995 GHz
+  auto const back_center = value_of((*result)->changed, "sweep.center");
+  ASSERT_TRUE(back_center.has_value());
+  EXPECT_DOUBLE_EQ(real_value(*back_center), 5.995e9);
+  auto within = post_write(*runner_, {{Id{"sweep.center"}, Value{1e9}}}); // a center that needs no clamping is applied
+  auto const applied = within.finish();
+  ASSERT_TRUE(applied.has_value() && applied->has_value());
+  EXPECT_EQ((*applied)->results[0].outcome, Outcome::applied);
+}
+
+TEST_F(Sim, ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep) {
+  auto setup = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}});
+  ASSERT_TRUE(post_ok(setup.finish(), "set a three-second sweep"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value();
+      }));
+  clock_.advance(1s); // the sweep is halfway through
+  // detector is shapes_data; writing the value it already has changes nothing, so it does not abort the sweep (§4.2).
+  auto noop = post_write(*runner_, {{Id{"detector"}, Value{std::string{"peak"}}}});
+  EXPECT_FALSE(noop.finish(200ms).has_value()) << "the no-op write returned before the pending sweep ended";
+  EXPECT_EQ(recorder_.count("frame"), 0u); // the sweep survived the write (it was not aborted)
+  clock_.advance(3s); // the sweep ends
+  auto const result = noop.finish();
+  ASSERT_TRUE(post_ok(result, "the no-op write"));
+  ASSERT_EQ((*result)->results.size(), 1u);
+  EXPECT_EQ((*result)->results[0].outcome, Outcome::applied);
+  EXPECT_EQ((*result)->settings_sequence, 2u); // no shaping change: the sequence stands (sim.md)
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 1; }));
+  EXPECT_EQ(*frames()[0].frame->device_sweep_count, 1u); // the write waited, the next acquire delivered the sweep
+}
+
+TEST_F(Sim, ASimTraceHoldsTheToneAboveTheNoiseFloor) {
+  // noise_floor is reported at start; reading it later would wait behind the continuous re-armed sweep.
+  auto const start_values = recorder_.of("schema")[0].values;
+  auto const floor_entry = value_of(start_values, "noise_floor");
+  ASSERT_TRUE(floor_entry.has_value());
+  auto const floor_dbm = real_value(*floor_entry);
+  EXPECT_NEAR(floor_dbm, -118.956, 0.5); // -174 + 10 log10(RBW * 1.065) + 10 at the default auto RBW of 30 kHz (sim.md)
+
+  runner_->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const &frame = *frames()[0].frame;
+  auto const &trace = real_channel(frame, 0);
+  ASSERT_EQ(trace.size(), 1001u);
+
+  // The default tone is 100 MHz at -40 dBm; the 88-108 MHz grid of 1001 points puts it at index 600.
+  auto const peak = std::max_element(trace.begin(), trace.end());
+  EXPECT_EQ(static_cast<std::size_t>(peak - trace.begin()), 600u);
+  EXPECT_NEAR(*peak, -40.0, 2.0); // the tone dominates its bin; the peak-detector offset rides on the noise, not the tone
+
+  // Away from the tone the trace is the noise floor with the peak detector's +5 dB offset on it.
+  std::vector<double> far(trace.begin(), trace.begin() + 400);
+  std::sort(far.begin(), far.end());
+  EXPECT_NEAR(far[far.size() / 2], floor_dbm + 5.0, 3.0); // median of the peak-detector noise ≈ floor + offset (σ = 1 dB)
+}
+
+TEST_F(Sim, ASimSelfTestCanBeCancelled) {
+  auto promise = std::make_shared<std::promise<Result<Values>>>();
+  auto future = promise->get_future();
+  OperationId const operation = runner_->run("self_test", {}, [promise](Result<Values> result) {
+    promise->set_value(std::move(result));
+  });
+  // Turn the clock until the first tenth of the self test reports: the call may have started at any turned time.
+  bool first_report = false;
+  for (int step = 0; step < 60 && !first_report; ++step) {
+    clock_.advance(100ms);
+    first_report = recorder_.wait_for([&] { return recorder_.count("progress") >= 1; }, 50ms);
+  }
+  ASSERT_TRUE(first_report) << "the self test reported no progress";
+  auto const progress = recorder_.last("progress");
+  EXPECT_EQ(progress->number, operation);
+  EXPECT_NEAR(real_value(*value_of(progress->values, "f")), 0.1, 1e-9);
+  runner_->cancel(operation);
+  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  auto const result = future.get();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, Code::cancelled);
+}
+
+TEST_F(Sim, ASimSelfTestRunsToItsEndAndReportsPass) {
+  auto self_test = post_run(*runner_, "self_test", {}); // not const: finish() consumes the future
+  // Turn the clock through the five seconds of the self test; progress arrives every tenth (sim.md).
+  ASSERT_TRUE(advance_until(
+      [&] {
+        return recorder_.count("progress") >= 10;
+      },
+      std::chrono::seconds{6}));
+  auto const result = self_test.finish();
+  ASSERT_TRUE(post_ok(result, "the self test"));
+  auto const reported = value_of(result->value(), "result"); // the result declared in the action's results (sim.md)
+  ASSERT_TRUE(reported.has_value());
+  EXPECT_EQ(string_value(*reported), "pass");
+  EXPECT_EQ(recorder_.count("progress"), 10u); // progress every tenth of the five seconds
+}
+
+TEST_F(Sim, ASimSecondTraceIsASecondChannelOfTheSameFrame) {
+  auto write = post_write(*runner_, {{Id{"trace[2].enabled"}, Value{true}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  EXPECT_TRUE((*result)->schema_changed);
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("schema") >= 2; }));
+  auto const schema = *recorder_.of("schema")[1].schema;
+  ASSERT_EQ(schema.streams.size(), 1u);
+  EXPECT_EQ(schema.streams[0].channels, (std::vector<Id>{"trace[1]", "trace[2]"}));
+  runner_->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const &frame = *frames()[0].frame;
+  ASSERT_EQ(frame.channels.size(), 2u);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[1].id, "trace[2]");
+  EXPECT_EQ(frame.channels[1].unit, "dBm");
+  EXPECT_EQ(real_channel(frame, 1).size(), 1001u);
+  EXPECT_TRUE(bool_value(*value_of(frame.provenance, "trace[2].enabled")));
+}
+
+TEST_F(Sim, ASimIqBlocksAreContiguousInTime) {
+  auto write = post_write(*runner_, {{Id{"mode"}, Value{std::string{"iq"}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  EXPECT_TRUE((*result)->schema_changed);
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 3; })); // blocks come in real time (sim.md)
+  auto const blocks = frames();
+  double const block_s = 4096.0 / 1e6; // 4096 samples at the default 1 MS/s
+  for (std::size_t index = 0; index < 3; ++index) {
+    auto const &frame = *blocks[index].frame;
+    EXPECT_EQ(frame.stream, "rx");
+    EXPECT_EQ(frame.sequence, index + 1);
+    EXPECT_FALSE(frame.gap);
+    auto const grid = grid_of(frame);
+    EXPECT_DOUBLE_EQ(grid.start, static_cast<double>(index) * block_s);
+    EXPECT_DOUBLE_EQ(grid.stop, static_cast<double>(index + 1) * block_s);
+    EXPECT_EQ(grid.count, 4096u);
+    EXPECT_EQ(frame.x.unit, "s"); // x runs in seconds from the stream start (§6.3)
+    ASSERT_EQ(frame.channels.size(), 1u);
+    EXPECT_EQ(frame.channels[0].id, "rx[1]");
+    EXPECT_EQ(frame.channels[0].unit, ""); // complex samples are linear, unit "" (device model §6)
+    auto const *samples = std::get_if<std::vector<std::complex<float>>>(&frame.channels[0].data);
+    ASSERT_TRUE(samples != nullptr);
+    EXPECT_EQ(samples->size(), 4096u);
+    EXPECT_EQ(frame.settings_sequence, 2u);
+  }
+}
+
+TEST_F(Sim, ASimIqOverflowSetsGap) {
+  auto write = post_write(*runner_,
+                          {{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.overflow_every"}, Value{std::int64_t{3}}}});
+  ASSERT_TRUE(post_ok(write.finish(), "enter iq mode with an overflow every third block"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 4; }));
+  auto const blocks = frames();
+  double const block_s = 4096.0 / 1e6;
+  // Every third block loses one block of time: the gap block starts one block late and the loss is before it (sim.md, §6).
+  double const starts[4] = {0.0, block_s, 3 * block_s, 4 * block_s};
+  bool const gaps[4] = {false, false, true, false};
+  for (std::size_t index = 0; index < 4; ++index) {
+    auto const &frame = *blocks[index].frame;
+    EXPECT_EQ(frame.gap, gaps[index]) << "block " << index;
+    EXPECT_DOUBLE_EQ(grid_of(frame).start, starts[index]) << "block " << index;
+    EXPECT_DOUBLE_EQ(grid_of(frame).stop, starts[index] + block_s) << "block " << index;
+  }
+}
+
+TEST_F(Sim, ASimStoppedAnalyzerSweepsOnlyWhenArmed) {
+  auto write = post_write(*runner_, {{Id{"continuous"}, Value{false}}, {Id{"sweep_time"}, Value{0.05}}});
+  ASSERT_TRUE(post_ok(write.finish(), "stop the analyzer"));
+  runner_->watch();
+  clock_.advance(5s);
+  std::this_thread::sleep_for(200ms);
+  EXPECT_EQ(recorder_.count("frame"), 0u); // a stopped device delivers nothing (§4.5)
+  auto sweep = post_run(*runner_, "single_sweep", {});
+  ASSERT_TRUE(post_ok(sweep.finish(), "arm one sweep"));
+  clock_.advance(12s); // past the acquire loop's 1 s re-call: the armed sweep runs and ends within this turn
+  std::this_thread::sleep_for(100ms);
+  clock_.advance(100ms); // the armed sweep is 50 ms long
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 1; }));
+  auto const &frame = *frames()[0].frame;
+  EXPECT_EQ(*frame.device_sweep_count, 1u);
+  EXPECT_EQ(frame.settings_sequence, 2u);
+  clock_.advance(5s);
+  std::this_thread::sleep_for(200ms);
+  EXPECT_EQ(recorder_.count("frame"), 1u); // the armed sweep was one, not a restart (sim.md)
+  EXPECT_EQ(recorder_.count("busy"), 0u);  // a 50 ms sweep is not deaf: busy_until belongs to sweeps over 2 s only (sim.md)
+}
+
+TEST_F(Sim, ASimReadDuringASweepWaitsForItsEnd) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}, {Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set a three-second sweep"));
+  runner_->watch();
+  auto arm = post_run(*runner_, "single_sweep", {});
+  ASSERT_TRUE(post_ok(arm.finish(), "arm one sweep"));
+  clock_.advance(1100ms); // past the acquire loop's 1 s re-call: the sweep has run at most this far, its end has not come
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value();
+      }));
+  auto promise = std::make_shared<std::promise<Result<Values>>>();
+  auto future = promise->get_future();
+  std::atomic<std::size_t> frames_at_done{0};
+  runner_->read({Id{"rbw"}}, [this, promise, &frames_at_done](Result<Values> result) {
+    frames_at_done = recorder_.count("frame");
+    promise->set_value(std::move(result));
+  });
+  EXPECT_NE(future.wait_for(100ms), std::future_status::ready) << "the read answered while the sweep was still deaf";
+  clock_.advance(4s);
+  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  auto const result = future.get();
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  ASSERT_EQ(result->size(), 1u);
+  EXPECT_DOUBLE_EQ(real_value(result->at(0).second), 30e3);
+  EXPECT_EQ(frames_at_done.load(), 0u); // the sweep's frame stays for the next acquire (sim.md)
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 1; }));
+  auto const &frame = *frames()[0].frame;
+  EXPECT_EQ(frame.settings_sequence, 2u);
+  EXPECT_EQ(*frame.device_sweep_count, 1u);
+}
+
+TEST_F(Sim, ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set a three-second sweep"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value();
+      }));
+  EXPECT_EQ(*recorder_.last("busy")->time - clock_.now(), std::chrono::seconds(3)); // the sweep armed before any turn
+  clock_.advance(1s); // the sweep is halfway through when the command queues and pauses acquire (§4.5)
+  auto promise = std::make_shared<std::promise<Result<WriteReport>>>();
+  auto future = promise->get_future();
+  std::atomic<std::size_t> frames_at_done{0};
+  runner_->write({{Id{"tone.frequency"}, Value{105e6}}}, [this, promise, &frames_at_done](Result<WriteReport> result) {
+    frames_at_done = recorder_.count("frame");
+    promise->set_value(std::move(result));
+  });
+  EXPECT_NE(future.wait_for(100ms), std::future_status::ready) << "the write did not wait for the pending sweep";
+  for (auto const &busy : recorder_.of("busy")) {
+    ASSERT_TRUE(busy.time.has_value()) << "the paused acquire cleared busy while the sweep was still pending (§4.5)";
+  }
+  clock_.advance(2s); // the sweep ends
+  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  auto const result = future.get();
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  EXPECT_EQ(result->settings_sequence, 2u); // a tone is not shapes_data: the sequence stands (sim.md)
+  EXPECT_EQ(frames_at_done.load(), 0u);
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("frame") >= 1; }));
+  auto const &frame = *frames()[0].frame;
+  EXPECT_EQ(frame.settings_sequence, 2u); // the sweep from before the pause, delivered by the next acquire (sim.md)
+  EXPECT_EQ(*frame.device_sweep_count, 1u);
+  // The continuous device armed the next long sweep; wait for that announcement rather than read it synchronously.
+  ASSERT_TRUE(recorder_.wait_for(
+      [&] {
+        auto const busy = recorder_.last("busy");
+        return busy && busy->time.has_value() && *busy->time > clock_.now();
+      }));
+  EXPECT_EQ(*recorder_.last("busy")->time - clock_.now(), std::chrono::seconds(3));
+  std::this_thread::sleep_for(150ms);
+  EXPECT_EQ(recorder_.count("frame"), 1u);
+}
+
+TEST_F(Sim, ASimDisconnectAfterEndsAcquireWithDisconnected) {
+  // The device needs disconnect_after from the start, so this test drives its own runner; the fixture's stays idle.
+  ManualClock clock;
+  Recorder recorder;
+  DeviceRunner runner{nullptr,
+                      make_sim_analyzer(clock, SimOptions{.seed = 1, .speed = 1, .disconnect_after = 2}),
+                      std::make_unique<HostProxy>(recorder),
+                      recorder,
+                      clock};
+  ASSERT_TRUE(recorder.wait_for([&] { return recorder.count("schema") >= 1; }));
+  runner.watch();
+  for (std::size_t pass = 0; pass < 40 && recorder.count("closed") == 0; ++pass) {
+    clock.advance(50ms);
+    recorder.wait_for([&] { return recorder.count("closed") > 0; }, 100ms);
+  }
+  auto const closed_entry = recorder.last("closed");
+  ASSERT_TRUE(closed_entry.has_value());
+  EXPECT_EQ(closed_entry->text, "disconnected"); // the runner closes a disconnected device (§8)
+  auto const blocks = recorder.of("frame");
+  ASSERT_EQ(blocks.size(), 2u); // both sweeps were delivered before the device went away
+  EXPECT_EQ(blocks[0].number, 1u);
+  EXPECT_EQ(blocks[1].number, 2u);
+}
+
+TEST_F(Sim, TheSimModuleLoads) {
+  // The server reaches the plugin only as a module: load it and let its driver answer discovery (device model §9).
+  auto library = PluginLibrary::load(RFBENCH_UT_MODULE_SIM);
+  ASSERT_TRUE(library.has_value()) << library.error().message;
+  auto const found = (*library)->driver().discover(DiscoveryContext{});
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0].address, "sim:analyzer");
+}
+
+TEST_F(Sim, ASimCloseDuringASweepReturnsWithin200Ms) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{600.0}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));
+  runner_->watch();
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("busy") >= 1; }));
+  auto const wall_start = std::chrono::steady_clock::now();
+  runner_->close(); // the device is deaf for 600 simulated seconds; close must still be quick (§4.1)
+  auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wall_start);
+  EXPECT_LT(elapsed, 200ms) << "close took " << elapsed.count() << " ms";
+  auto const closed_entry = recorder_.last("closed");
+  ASSERT_TRUE(closed_entry.has_value());
+  EXPECT_EQ(closed_entry->text, "requested");
+}
+} // namespace

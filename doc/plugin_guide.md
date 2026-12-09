@@ -7,9 +7,9 @@ documented in `doc/plugins/<name>.md`. Read [the device model](device_model.md) 
 
 ```
 plugins/<name>/
-  CMakeLists.txt          rfbench_add_plugin(<name> SOURCES ...) and the tests
-  <name>_device.hpp/.cpp  the Device, the Driver class and open_<name>(...), used by the module and by the tests
-  <name>_plugin.cpp       only RFBENCH_PLUGIN(<Name>Driver)
+  CMakeLists.txt          the static library rfbench_<name>, rfbench_add_plugin(<name> SOURCES plugin.cpp), the tests
+  <name>_device.hpp/.cpp  the Driver class and open_<name>(...) (the Device stays in the .cpp), in rfbench_<name>
+  plugin.cpp              only RFBENCH_PLUGIN(<Name>Driver)
   *.cpp / *.hpp           more sources when the plugin grows past ~1500 lines
   tests/
     ut_<name>.cpp         unit tests on recorded sessions (replay), no hardware
@@ -20,8 +20,10 @@ doc/plugins/<name>.md     the device: identity, connection, schema table, quirks
 
 `plugins/CMakeLists.txt` lists the plugin directories; a plugin is added there and nowhere else.
 
-Test executables compile every source of the plugin except `<name>_plugin.cpp` into themselves (a `MODULE` library cannot
-be linked). The device is reached through a function that takes what a test must inject, for example
+Every source except `plugin.cpp` is in the static library `rfbench_<name>` (`POSITION_INDEPENDENT_CODE ON`, hidden
+visibility, PUBLIC `rfbench_device` and the plugin directory as include path); the module and the test executables link it.
+A test `The<Name>ModuleLoads` loads the built module with `PluginLibrary::load` and runs `discover`. The device is reached
+through a function that takes what a test must inject, for example
 `Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
 device::Progress &progress)`: `Driver::open` opens the `SerialPort`, wraps it with `record` when asked and calls it; tests
 pass `transport::replay(file)`.

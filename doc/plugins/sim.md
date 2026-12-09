@@ -33,9 +33,9 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 | `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
 | `trace_mode` | choice | `clear_write`, `max_hold`, `average` | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
-| `tone.frequency`, `tone.level` | real, Hz; real, dBm | | rw | no | |
+| `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
-| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | generator mode only | rw | no | `generator.*` |
+| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | no | `generator.*` |
 | action `self_test` | long running, cancellable, 5 s, progress | | | | |
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
