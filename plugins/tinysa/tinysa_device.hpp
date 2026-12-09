@@ -1,0 +1,40 @@
+#ifndef RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
+#define RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+#include "rfbench/transport/stream.hpp"
+
+// The tinySA Basic and Ultra of doc/plugins/tinysa.md: a spectrum analyzer behind a serial shell. The device is private to
+// tinysa_device.cpp; tests reach it through open_tinysa with a replay stream.
+
+namespace rfbench::plugins::tinysa {
+
+/**
+ * Opens a tinySA over a stream the caller chose: the real device through Driver::open, a test through transport::replay.
+ * Brings the device into a known state and reads all values (tinysa.md §2b).
+ *
+ * @param stream the byte stream, already recorded when the address asked for it
+ * @param host where to log
+ * @param progress reports the open to the caller; busy_until there covers a scan the previous session left running
+ *
+ * @return the open analyzer, or why the device is not one this plugin drives
+ */
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>>
+open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
+
+// The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 with a product starting "tinySA".
+class TinySaDriver final : public device::Driver {
+public:
+  [[nodiscard]] std::string_view name() const override;
+  [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
+  [[nodiscard]] device::Result<std::unique_ptr<device::Device>>
+  open(std::string_view address, device::Host &host, device::Progress &progress) override;
+};
+
+} // namespace rfbench::plugins::tinysa
+
+#endif

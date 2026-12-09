@@ -1,0 +1,659 @@
+// The tinysa plugin replayed against recorded sessions (doc/plugins/tinysa.md §5): the recordings are hardware sessions;
+// the only edits are added {"dir":"quiet"} lines, each making one 50 ms read time out. No hardware is touched here.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/device/plugin.hpp"
+#include "rfbench/transport/usb_serial.hpp"
+
+#include "tinysa_device.hpp"
+
+namespace {
+
+using namespace rfbench;
+using namespace rfbench::device;
+using namespace rfbench::plugins::tinysa;
+using steady_time = std::chrono::steady_clock::time_point;
+using namespace std::chrono_literals;
+
+// The scripted Progress and Sink of the replay: it records busy states and frames; pause_after_checks makes the n-th
+// stop check return pause - with the plugin's read loop that n-th check lands right after the n-th quiet read - and
+// pause_after_frames stops acquire once n frames have arrived.
+class TestProgress final : public Sink {
+public:
+  void report(double, std::string_view) override {}
+  void busy_until(steady_time expected_end, std::string_view) override {
+    std::lock_guard lock{mutex_};
+    busy_ends_.push_back(expected_end);
+  }
+  void not_busy() override {
+    std::lock_guard lock{mutex_};
+    ++not_busy_count_;
+  }
+  [[nodiscard]] StopReason stop_requested() const override {
+    if (close_.load()) {
+      return StopReason::close;
+    }
+    if (pause_after_frames_ != 0) {
+      std::lock_guard lock{mutex_};
+      if (frames_.size() >= pause_after_frames_) {
+        return StopReason::pause;
+      }
+    }
+    if (pause_after_checks_ >= 0 && ++stop_checks_ >= pause_after_checks_) {
+      return StopReason::pause;
+    }
+    return StopReason::none;
+  }
+  void frame(Frame frame) override {
+    std::lock_guard lock{mutex_};
+    frames_.push_back(std::make_shared<Frame>(std::move(frame)));
+  }
+  void changed(Values values, std::uint64_t) override {
+    std::lock_guard lock{mutex_};
+    changed_.push_back(std::move(values));
+  }
+  void schema_changed() override {}
+
+  void pause_after_checks(int count) {
+    stop_checks_.store(0);
+    pause_after_checks_ = count;
+  }
+  void pause_after_frames(std::size_t count) { pause_after_frames_ = count; }
+  void stop_pausing() {
+    pause_after_checks_ = -1;
+    pause_after_frames_ = 0;
+  }
+  void request_close() { close_.store(true); }
+
+  [[nodiscard]] std::vector<std::shared_ptr<Frame const>> frames() const {
+    std::lock_guard lock{mutex_};
+    return std::vector<std::shared_ptr<Frame const>>{frames_.begin(), frames_.end()};
+  }
+  [[nodiscard]] std::vector<steady_time> busy_ends() const {
+    std::lock_guard lock{mutex_};
+    return busy_ends_;
+  }
+  [[nodiscard]] std::size_t not_busy_count() const {
+    std::lock_guard lock{mutex_};
+    return not_busy_count_;
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::atomic<bool> close_{false};
+  mutable std::atomic<int> stop_checks_{0};
+  std::atomic<int> pause_after_checks_{-1};
+  std::atomic<std::size_t> pause_after_frames_{0};
+  std::vector<std::shared_ptr<Frame>> frames_;
+  std::vector<steady_time> busy_ends_;
+  std::size_t not_busy_count_ = 0;
+  std::vector<Values> changed_;
+};
+
+class QuietHost final : public Host {
+public:
+  void log(Level, std::string) override {}
+  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
+};
+
+std::filesystem::path recording(char const *name) {
+  return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl");
+}
+
+// One replayed session: the recording as stream and the device on it.
+class Session {
+public:
+  explicit Session(char const *name) {
+    auto stream = transport::replay(recording(name));
+    if (!stream) {
+      message_ = stream.error().message;
+      return;
+    }
+    auto device = open_tinysa(std::move(*stream), host_, progress_);
+    if (!device) {
+      message_ = device.error().message;
+      return;
+    }
+    device_ = std::move(*device);
+  }
+
+  [[nodiscard]] bool ok() const { return device_ != nullptr; }
+  [[nodiscard]] std::string const &message() const { return message_; }
+  Device &device() { return *device_; }
+  TestProgress &progress() { return progress_; }
+
+private:
+  QuietHost host_;
+  TestProgress progress_;
+  std::unique_ptr<Device> device_;
+  std::string message_;
+};
+
+// Opens a replayed recording; a failed open fails the test.
+std::unique_ptr<Session> open_session(char const *name) {
+  auto session = std::make_unique<Session>(name);
+  EXPECT_TRUE(session->ok()) << name << ": open failed: " << session->message();
+  return session;
+}
+
+[[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
+  for (auto const &[value_id, value] : values) {
+    if (value_id == id) {
+      return &value;
+    }
+  }
+  return nullptr;
+}
+
+// The `data` of one JSONL line, with the escapes of the recorder undone; "" for a line without data.
+std::string line_data(std::string_view line) {
+  const auto data_key = line.find("\"data\":\"");
+  if (data_key == std::string_view::npos) {
+    return {};
+  }
+  std::string out;
+  for (std::size_t i = data_key + 8; i < line.size();) {
+    const char c = line[i];
+    if (c == '"') {
+      break;
+    }
+    if (c == '\\' && i + 1 < line.size()) {
+      const char next = line[i + 1];
+      out += next == 'r' ? '\r' : next == 'n' ? '\n' : next == 't' ? '\t' : next;
+      i += 2;
+    } else {
+      out += c;
+      ++i;
+    }
+  }
+  return out;
+}
+
+std::vector<std::string> split_tokens(std::string_view command) {
+  std::vector<std::string> tokens;
+  std::istringstream in{std::string{command}};
+  for (std::string token; in >> token;) {
+    tokens.push_back(token);
+  }
+  return tokens;
+}
+
+// The never-send table of tinysa.md §2b: a command whose first token is listed, or listed with arguments.
+bool is_never_send(std::string_view command) {
+  auto const tokens = split_tokens(command);
+  if (tokens.empty()) {
+    return false;
+  }
+  static constexpr std::array<char const *, 14> whole = {"saveconfig", "clearconfig", "vbat_offset", "freq_corr",
+                                                         "deviceid",   "usart_cfg",   "if1",         "reset",
+                                                         "selftest",   "test",        "touchcal",    "touchtest",
+                                                         "sd_delete",  "wait"};
+  if (std::find(whole.begin(), whole.end(), tokens[0]) != whole.end()) {
+    return true;
+  }
+  bool const has_argument = tokens.size() > 1;
+  if (has_argument && (tokens[0] == "if" || tokens[0] == "correction" || tokens[0] == "leveloffset" ||
+                       tokens[0] == "caloutput")) {
+    return true; // these are never-send only with values (§2b)
+  }
+  if (tokens[0] == "output" && has_argument && tokens[1] == "on") {
+    return true;
+  }
+  return tokens[0] == "mode" && !tokens.back().empty() && tokens.back() == "output"; // mode ... output
+}
+
+// The write of every P3 parameter as the FM-band hardware session performs it; the unit tests replay that session.
+Values fm_matrix() {
+  return {{Id{"sweep.start"}, Value{88e6}},
+          {Id{"sweep.stop"}, Value{108e6}},
+          {Id{"sweep.center"}, Value{98e6}},
+          {Id{"sweep.span"}, Value{20e6}},
+          {Id{"sweep.points"}, Value{std::int64_t{450}}},
+          {Id{"rbw"}, Value{10e3}},
+          {Id{"rbw.auto"}, Value{false}},
+          {Id{"attenuation"}, Value{0.0}},
+          {Id{"attenuation.auto"}, Value{false}},
+          {Id{"sweep_time"}, Value{0.5}},
+          {Id{"lna"}, Value{false}},
+          {Id{"spur_removal"}, Value{std::string{"auto"}}},
+          {Id{"continuous"}, Value{true}}};
+}
+
+// Opens the FM session and applies the matrix; the tests then assert one parameter each (§4 rows marked P3).
+struct MatrixSession {
+  std::unique_ptr<Session> session;
+  std::optional<WriteReport> report;
+};
+
+MatrixSession open_matrix() {
+  MatrixSession matrix;
+  matrix.session = open_session("ATinySaSweepsTheFmBand");
+  if (!matrix.session->ok()) {
+    return matrix;
+  }
+  auto report = matrix.session->device().write(fm_matrix(), matrix.session->progress());
+  if (report) {
+    matrix.report = std::move(*report);
+  } else {
+    ADD_FAILURE() << "the matrix write failed: " << report.error().message;
+  }
+  return matrix;
+}
+
+WriteResult const *result_for(WriteReport const &report, std::string_view id) {
+  for (auto const &result : report.results) {
+    if (result.id == id) {
+      return &result;
+    }
+  }
+  return nullptr;
+}
+
+TEST(TinySa, TheTinySaModuleLoads) {
+  auto library = PluginLibrary::load(RFBENCH_UT_MODULE_TINYSA);
+  ASSERT_TRUE(library.has_value()) << library.error().message;
+  EXPECT_EQ((*library)->driver().name(), "tinysa");
+  auto const found = (*library)->driver().discover(DiscoveryContext{}); // no context ports: the real bus stays untouched
+  EXPECT_TRUE(found.empty());
+}
+
+TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
+  DiscoveryContext context;
+  context.serial_ports =
+      transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs"); // the fake tree
+  ASSERT_FALSE(context.serial_ports.empty());
+  TinySaDriver driver;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 1u) << "only the tinySA4 port matches; the NanoVNA shares the USB ID (§1)";
+  EXPECT_EQ(found[0].address, "tinysa:/dev/ttyACM0");
+  EXPECT_EQ(found[0].label, "tinySA4");
+  EXPECT_TRUE(found[0].serial.empty()); // the CDC serial is 400 on every unit (§1)
+  EXPECT_FALSE(found[0].in_use);
+}
+
+TEST(TinySa, NoRecordingContainsANeverSendCommand) {
+  std::size_t lines = 0;
+  for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_TINYSA_DATA}) {
+    if (!entry.is_regular_file() || entry.path().extension() != ".jsonl") {
+      continue;
+    }
+    std::ifstream file{entry.path()};
+    std::string line;
+    while (std::getline(file, line)) {
+      if (line.find("\"dir\":\"tx\"") == std::string::npos) {
+        continue;
+      }
+      ++lines;
+      auto const command = line_data(line);
+      EXPECT_FALSE(is_never_send(command)) << entry.path().filename() << ": never-send command '" << command << "'";
+    }
+  }
+  EXPECT_GT(lines, 0u) << "the recordings hold no tx lines";
+}
+
+TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
+  auto session = open_session("ATinySaOpens");
+  ASSERT_TRUE(session->ok());
+  auto const schema = session->device().schema();
+  EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-200-g26fc821)"); // §2b
+  for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
+                         "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "lna", "spur_removal",
+                         "enbw_ratio", "battery", "status", "continuous"}) {
+    EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
+                            [&](Parameter const &p) { return p.id == id; }))
+        << "no parameter " << id;
+  }
+  ASSERT_EQ(schema.streams.size(), 1u);
+  EXPECT_EQ(schema.streams[0].id, "spectrum");
+  ASSERT_EQ(schema.streams[0].channels.size(), 1u);
+  EXPECT_EQ(schema.streams[0].channels[0], "trace[1]");
+  ASSERT_EQ(schema.actions.size(), 1u);
+  EXPECT_EQ(schema.actions[0].id, "single_sweep");
+
+  auto const values = session->device().read({}, session->progress()); // read({}) answers every readable value (§4.2)
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
+  ASSERT_TRUE(find("mode") != nullptr);
+  EXPECT_EQ(std::get<std::string>(*find("mode")), "analyzer"); // §2a: the analyzer only in P3
+  EXPECT_GT(std::get<double>(*find("battery")), 2.5);
+  EXPECT_LT(std::get<double>(*find("battery")), 5.5);
+  EXPECT_GT(std::get<double>(*find("rbw")), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find("enbw_ratio")), 1.065);
+  EXPECT_EQ(std::get<std::string>(*find("status")), "Resumed");
+  EXPECT_TRUE(std::get<bool>(*find("continuous")));
+}
+
+// One test per P3 parameter: the write's outcome and the value as read back (§4.2).
+TEST(TinySa, ATinySaWritesAndReadsBackSweepStart) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep.start");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  ASSERT_TRUE(std::get_if<double>(&result->value) != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 88e6);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSweepStop) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep.stop");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 108e6);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSweepCenter) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep.center");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied); // the center derives from the window start and stop (§4)
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 98e6);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSweepSpan) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep.span");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 20e6);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSweepPoints) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep.points");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: the copy and the scan argument move (§4)
+  ASSERT_TRUE(std::get_if<std::int64_t>(&result->value) != nullptr);
+  EXPECT_EQ(std::get<std::int64_t>(result->value), 450);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackRbw) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "rbw");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_NE(result->outcome, Outcome::rejected);
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 10e3); // the device's `rbw` answer is the value (§4)
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackRbwAuto) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "rbw.auto");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  EXPECT_FALSE(std::get<bool>(result->value));
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackAttenuation) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "attenuation");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_NE(result->outcome, Outcome::rejected);
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 0.0); // read back from `attenuate` (§4)
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackAttenuationAuto) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "attenuation.auto");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  EXPECT_FALSE(std::get<bool>(result->value));
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSweepTime) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "sweep_time");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_NE(result->outcome, Outcome::rejected);
+  EXPECT_GT(std::get<double>(result->value), 0.0); // the device raises 0.5 s to its minimum for the span (§4)
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackLna) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "lna");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied); // the device reports no LNA state; the copy answers (§3)
+  EXPECT_FALSE(std::get<bool>(result->value));
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackSpurRemoval) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "spur_removal");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied);
+  EXPECT_EQ(std::get<std::string>(result->value), "auto");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackContinuous) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  auto const *result = result_for(*matrix.report, "continuous");
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: acquire decides the scanning (§4)
+  EXPECT_TRUE(std::get<bool>(result->value));
+}
+
+// The write batch the busy and runner sessions start with, replayed byte-exactly.
+Values bounded_batch(double rbw_hz, double sweep_time_s, double start_hz, double stop_hz) {
+  return {{Id{"sweep.start"}, Value{start_hz}},
+          {Id{"sweep.stop"}, Value{stop_hz}},
+          {Id{"rbw"}, Value{rbw_hz}},
+          {Id{"sweep_time"}, Value{sweep_time_s}}};
+}
+
+Value const *provenance_value(Frame const &frame, std::string_view id) {
+  for (auto const &[value_id, value] : frame.provenance) {
+    if (value_id == id) {
+      return &value;
+    }
+  }
+  return nullptr;
+}
+
+TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
+  auto matrix = open_matrix();
+  ASSERT_TRUE(matrix.report.has_value());
+  EXPECT_EQ(matrix.report->settings_sequence, 2u); // the matrix moved shaping values: the counter moved once (§6.1)
+  Session &session = *matrix.session;
+  session.progress().pause_after_frames(1);
+  auto const acquired = session.device().acquire(session.progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const frames = session.progress().frames();
+  ASSERT_EQ(frames.size(), 1u);
+  auto const &frame = *frames[0];
+  EXPECT_EQ(frame.stream, "spectrum");
+  EXPECT_EQ(frame.settings_sequence, 2u); // the sequence current when the sweep started (§6.1)
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_DOUBLE_EQ(grid->start, 88e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 108e6);
+  ASSERT_EQ(frame.channels.size(), 1u);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBm");
+  auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_TRUE(data != nullptr);
+  EXPECT_EQ(data->size(), grid->count);
+  EXPECT_TRUE(frame.complete); // the recording holds all 450 lines (§2b)
+  auto const *rbw = provenance_value(frame, "rbw");
+  ASSERT_TRUE(rbw != nullptr); // every shapes_data value travels with the frame (§6.2)
+  EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 10e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.center")), 98e6);
+  EXPECT_FALSE(std::get<bool>(*provenance_value(frame, "lna")));
+  EXPECT_EQ(std::get<std::string>(*provenance_value(frame, "mode")), "analyzer");
+  EXPECT_TRUE(provenance_value(frame, "continuous") == nullptr); // continuous is not shapes_data (§4)
+  EXPECT_TRUE(provenance_value(frame, "battery") == nullptr);
+}
+
+TEST(TinySa, ATinySaLongScanReportsBusy) {
+  auto session = open_session("ATinySaScanLongerThanTenSecondsReportsBusy");
+  ASSERT_TRUE(session->ok());
+  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 88e6, 108e6), session->progress());
+  ASSERT_TRUE(batch.has_value()) << batch.error().message;
+  auto const before = std::chrono::steady_clock::now();
+  session->progress().pause_after_frames(1);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const busy_ends = session->progress().busy_ends();
+  ASSERT_FALSE(busy_ends.empty()) << "an estimate over 2 s announces busy before the scan (§2b)";
+  EXPECT_GE(busy_ends[0], before + 2s); // 450 points at RBW 3 kHz estimate to 2.25 s (§2b)
+  EXPECT_LE(busy_ends[0], before + 3s);
+  ASSERT_GE(busy_ends.size(), 2u) << "the quiet slices push the scan past its announced end (§2b)";
+  EXPECT_GT(busy_ends[1], busy_ends[0]) << "a scan past now + max(estimate, 2 s) announces 50 % more (§2b)";
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 1u);
+  auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 88e6);
+  EXPECT_GT(session->progress().not_busy_count(), 0u) << "reading the scan's output clears busy (§2b)";
+}
+
+// The runner session, driven past its setup: the session's own batch write, then the two full reads a runner makes
+// (start, and watch beginning).
+std::unique_ptr<Session> open_runner_to_scan(std::unique_ptr<Session> session) {
+  auto const batch =
+      session->device().write(bounded_batch(3e3, 2.0, 98e6, 98.1e6), session->progress()); // the session's own setup
+  EXPECT_TRUE(batch.has_value()) << (batch ? "" : batch.error().message);
+  auto const first_read = session->device().read({}, session->progress()); // the runner reads all values at start and
+  EXPECT_TRUE(first_read.has_value());
+  auto const second_read = session->device().read({}, session->progress()); // again when watching begins (§8)
+  EXPECT_TRUE(second_read.has_value());
+  return session;
+}
+
+// The short window both sessions of ATinySaScanLongerThanTenSecondsReportsBusy and ATinySaScansOnceWhenArmed write.
+Values short_window() {
+  return {{Id{"sweep.center"}, Value{98e6}},
+          {Id{"sweep.span"}, Value{1e6}},
+          {Id{"sweep.points"}, Value{std::int64_t{200}}},
+          {Id{"rbw.auto"}, Value{true}},
+          {Id{"sweep_time"}, Value{0.1}}};
+}
+
+TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
+  auto session = open_session("ATinySaScanLongerThanTenSecondsReportsBusy");
+  ASSERT_TRUE(session->ok());
+  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 88e6, 108e6), session->progress());
+  ASSERT_TRUE(batch.has_value()) << batch.error().message;
+  session->progress().pause_after_frames(1);
+  auto const long_scan = session->device().acquire(session->progress());
+  ASSERT_TRUE(long_scan.has_value()) << long_scan.error().message;
+  ASSERT_EQ(session->progress().frames().size(), 1u);
+  auto const busy_after_long = session->progress().busy_ends().size();
+  ASSERT_GT(busy_after_long, 0u) << "the long scan announced busy (§2b)";
+  ASSERT_EQ(session->progress().not_busy_count(), 1u) << "reading the long scan's output clears busy (§2b)";
+
+  auto const window = session->device().write(short_window(), session->progress());
+  ASSERT_TRUE(window.has_value()) << window.error().message;
+  session->progress().pause_after_frames(2);
+  auto const short_scan = session->device().acquire(session->progress());
+  ASSERT_TRUE(short_scan.has_value()) << short_scan.error().message;
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 2u);
+  EXPECT_EQ(std::get<Grid>(frames[1]->x.points).count, 200u);
+  EXPECT_EQ(session->progress().busy_ends().size(), busy_after_long)
+      << "new settings estimate 200 x 0.005 s, not the long scan's duration: no busy (§2b)";
+  EXPECT_EQ(session->progress().not_busy_count(), 1u);
+}
+
+TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
+  auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
+  ASSERT_TRUE(session->ok());
+  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, 4..6 send
+  // scan 2 and its quiet slice, and check 7 pauses mid-scan-2 - the scan stays pending (§2b).
+  session->progress().pause_after_checks(7);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  ASSERT_EQ(session->progress().frames().size(), 1u);
+  session->progress().stop_pausing();
+  auto const not_busy_before = session->progress().not_busy_count();
+  auto const report = session->device().write({{Id{"rbw"}, Value{1000.0}}}, session->progress());
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(session->progress().not_busy_count(), not_busy_before + 1)
+      << "the write clears busy when it has read the pending scan's output (§2b end, §4.5)";
+  EXPECT_EQ(report->settings_sequence, 3u); // session batch moved 1 to 2, this write to 3; the frame drops (§6.1, §2b)
+  auto const *rbw = result_for(*report, "rbw");
+  ASSERT_TRUE(rbw != nullptr);
+  EXPECT_NE(rbw->outcome, Outcome::rejected);
+  EXPECT_DOUBLE_EQ(std::get<double>(rbw->value), 1e3);
+  session->progress().pause_after_frames(2);
+  auto const resumed = session->device().acquire(session->progress());
+  ASSERT_TRUE(resumed.has_value()) << resumed.error().message;
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 2u);
+  EXPECT_EQ(frames[1]->settings_sequence, 3u); // the next frame is the new scan, not the dropped pending one (§2b)
+  auto const *provenance = provenance_value(*frames[1], "rbw");
+  ASSERT_TRUE(provenance != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance), 1e3);
+}
+
+TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
+  auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
+  ASSERT_TRUE(session->ok());
+  session->progress().pause_after_checks(7); // pause mid-scan-2, after its quiet read - it stays pending (§2b)
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  ASSERT_EQ(session->progress().frames().size(), 1u);
+  session->progress().stop_pausing();
+  auto const values = session->device().read({Id{"mode"}}, session->progress()); // read finishes the pending scan
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_EQ(std::get<std::string>(values->at(0).second), "analyzer");
+  session->progress().pause_after_checks(2); // acquire delivers the kept frame, then stops before a new scan
+  auto const resumed = session->device().acquire(session->progress());
+  ASSERT_TRUE(resumed.has_value()) << resumed.error().message; // no scan is sent: the kept frame comes first (§2b)
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 2u);
+  EXPECT_EQ(frames[1]->settings_sequence, 2u); // the finished pending scan keeps the sequence it was sent under
+  auto const *provenance = provenance_value(*frames[1], "rbw");
+  ASSERT_TRUE(provenance != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance), 3e3); // the kept frame was taken under the old settings
+}
+
+TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
+  auto session = open_session("ATinySaScansOnceWhenArmed");
+  ASSERT_TRUE(session->ok());
+  auto changes = short_window();
+  changes.emplace_back(Id{"continuous"}, Value{false}); // no command: continuous is the plugin's copy (§4)
+  auto const written = session->device().write(changes, session->progress());
+  ASSERT_TRUE(written.has_value()) << written.error().message;
+  auto const stopped = session->device().acquire(session->progress());
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().message; // stopped: acquire returns without a scan (§4.5)
+  EXPECT_TRUE(session->progress().frames().empty());
+  auto const armed = session->device().run("single_sweep", {}, session->progress());
+  ASSERT_TRUE(armed.has_value()) << armed.error().message; // arming sends nothing (§4.4)
+  auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own (§4.5)
+  ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
+  EXPECT_EQ(session->progress().frames().size(), 1u);
+  // The recording ends after the one scan: a second `scan` line would fail on the replay.
+  auto const again = session->device().acquire(session->progress());
+  ASSERT_TRUE(again.has_value()) << "the arming was used up: " << again.error().message;
+  EXPECT_EQ(session->progress().frames().size(), 1u);
+}
+
+} // namespace

@@ -22,7 +22,10 @@
 - Known replies (bench unit, between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` / `HW Version:V0.5.4
   max2871`; `info` → `tinySA ULTRA+ ZS407` then copyright and version lines; `rbw` → `usage: rbw 0.2..850|auto` / `30kHz`
   (unit Hz, kHz or MHz); `attenuate` → `usage: attenuate 0..31|auto` / `   0`; `vbat` → `4248 mV`; `sweep` →
-  `85957684 105957684 450`. The reply formats of `sweeptime` and `status` are recorded in P3 and added here.
+  `85957684 105957684 450`; `sweeptime` → `usage: sweeptime 0.003..60` / ` 500ms` (recorded P3: milliseconds below 1 s, seconds at
+  or above 1 s (` 500ms`, `    2s`, `   30s`, `23.31s`); a written time below the span's minimum is raised and prints the
+  raised value: `sweeptime 0.5` at 88–108 MHz with RBW 10 kHz read back `4.159s`); `status` →
+  `Resumed` (recorded P3, while the device runs).
 
 ## 2a. Models
 
@@ -95,7 +98,11 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 - `lna` and `spur` print only their usage, not their state: the plugin sends a known value at open and reports the last value
   it sent.
 - `sweep` without arguments printed `0 900000000 450` while `frequencies` listed 432.92–434.92 MHz on the bench unit. The
-  plugin uses its own window for `scan` (§2b), so this does not affect frames; P3 records which one the display follows.
+  plugin uses its own window for `scan` (§2b), so this does not affect frames. The display follows `sweep start/stop` and
+  the window survives close and reopen: the session that wrote `sweep start 98000000` and `sweep stop 98100000` left the next
+  recording's open `sweep` printing `98000000 98100000 450` (`ATinySaRunsInARunnerForSixtySeconds.jsonl`, the open just
+  after the runner test's window write; an earlier session that had written 88–108 MHz showed `88000000 108000000 450`;
+  recorded P3, bench unit).
 - RBW filter shape is not documented; the plugin reports `spectrum.enbw_ratio` 1.065 (Gaussian) and says so in the
   parameter description.
 
@@ -137,6 +144,8 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   recordings in `tests/data/` are copies of these files, edited only by adding `quiet` lines. The fixture's teardown closes
   the device and runs `open_tinysa` once more (its open sends `output off`).
 - Tests of a scan in progress insert `{"dir":"quiet"}` lines before the scan's output in a copy of a recording; each makes
-  one 50 ms read time out, and the test's `Progress` returns `pause` after the first.
+  one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` after the
+  first; the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
+  pausing at the first would end the very scan whose busy extensions it checks.
 - Hardware tests (`rfbench_hw_tinysa`, label `hardware`): the antenna on the RF port receives the FM band 88–108 MHz; a test
   may expect stations there. The generator output is never switched on.

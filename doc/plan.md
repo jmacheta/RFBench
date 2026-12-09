@@ -72,7 +72,11 @@ Verification: the tests named in sim.md, through `DeviceRunner` with a `ManualCl
 
 ### P3 — tinySA plugin (`plugins/tinysa`)
 
-- [ ] Not started.
+- [x] Done: this commit. `plugins/tinysa`: static library `rfbench_tinysa`, module `plugin.cpp`, discovery by sysfs; 23 unit
+  tests in suite `TinySa` on 5 recordings, 8 hardware tests in `TinySaHardware` (7 of the plan plus
+  `ATinySaScansOnceWhenArmed`, the recording of the armed-scan unit test). tinysa.md gains the `sweeptime` and `status`
+  replies and the display window. Deviations: the FM hardware test writes all 13 parameters so that one recording serves
+  every write test; the hardware tests use two `gtest_discover_tests` calls for `hw_long`.
 
 Scope: [plugin guide](plugin_guide.md), [hardware bench](development/hardware_bench.md),
 [doc/plugins/tinysa.md](plugins/tinysa.md) (adds `tinysa` to `plugins/CMakeLists.txt`, creating it as P2 describes if
