@@ -510,7 +510,7 @@ struct Found { std::string address; std::string label; std::string serial; bool 
 
 ## 11. Serialization
 
-`rfbench/device/json.hpp` (in `rfbench_device`, step P4a; nlohmann_json becomes a PUBLIC dependency of `rfbench_device`)
+`rfbench/device/json.hpp` (in `rfbench_device`, step P4a1; nlohmann_json becomes a PUBLIC dependency of `rfbench_device`)
 converts the types of this document as [the protocol](protocol.md#json-encoding-of-model-types) describes. The server, the
 process host and the relay use this one codec.
 

@@ -56,7 +56,8 @@ Behavior:
   `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
-  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`.
+  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write whose window would end with
+  start ≥ stop rejects every window entry (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write.
 - A sweep lasts `max(sweep_time / speed, 10 ms)` on the clock (timed waits, device model §8). `acquire` calls
   `busy_until(start + that duration)` only when the duration exceeds 2 s, like the tinySA. IQ blocks are not scaled by
   `speed`: they come at the real sample rate (4096 samples at 1 MS/s = 4.1 ms). On `pause` or
@@ -86,4 +87,5 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `ASimSelfTestCanBeCancelled`, `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`,
 `ASimIqOverflowSetsGap`, `ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
 `ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimBusyEndsWhenTheSweepEnds`,
-`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`.
+`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`; P3b:
+`ASimWindowWithStartAboveStopIsRejected`.

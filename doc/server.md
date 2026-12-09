@@ -54,9 +54,9 @@ public:
 `DeviceManager::disconnect` closes the client's queue; the sender thread belongs to `HttpServer`, which joins it in its
 close handler.
 
-## Core API (P4a)
+## Core API (P4a2)
 
-The core is independent of civetweb: P4a tests it with in-memory clients, P4b connects it to WebSockets.
+The core is independent of civetweb: P4a2 tests it with in-memory clients, P4b connects it to WebSockets.
 
 ```cpp
 namespace rfbench::server {
@@ -107,7 +107,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 - **Host.** One per open attempt, created before `Driver::open` with the device id the manager assigns at that moment.
   `log` is thread safe: it takes the manager mutex and queues `device.log` to that device's watchers; during `open` it goes to
   the client that asked to open. `data_directory()` creates `$XDG_DATA_HOME/rfbench/<plugin>` on first call.
-- **Delivery modes.** P4a implements `latest` and `none`; `all` comes with step P8, and until then the server treats it as
+- **Delivery modes.** P4a2 implements `latest` and `none`; `all` comes with step P8, and until then the server treats it as
   `latest`.
 - **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline.
 - **Device manager.** Clients are held by `std::shared_ptr`; a `done` callback captures a `std::weak_ptr` and drops the
@@ -153,7 +153,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 
 ## Tests
 
-- P4a: `DeviceManager` with the sim module (plugin directory `$<TARGET_FILE_DIR:rfbench_plugin_sim>`)
+- P4a2: `DeviceManager` with the sim module (plugin directory `$<TARGET_FILE_DIR:rfbench_plugin_sim>`)
   on real time: tests open `sim:analyzer?speed=1000` so that sweeps take milliseconds (except
   `AWatchDuringALongSweepGetsTheBusyState`, which opens `sim:analyzer?speed=1`, writes `sweep_time` 600 and expects
   `device.busy` about 600 s ahead, and `CancelEndsARunningOperationAsCancelled`, which uses `speed=1` for a 5 s self test), call `connect` and `request`, and wait

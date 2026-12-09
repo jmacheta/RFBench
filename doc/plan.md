@@ -17,11 +17,11 @@ review rounds with a separate agent until the change plan scores at least 95/100
 ## Dependencies
 
 ```
-P1a ─ P1b ─┬─ P2 (sim) ─ P4a ─ P4b ─ P4c ─ [stack gate] ─ P5a ─ P5b ─ P5c ─┬═ M1 ─ P6 (layer 2) ─ ...
-           └─ P3 (tinySA) ─────────────────────────────────────────────────┘
+P1a ─ P1b ─┬─ P2 (sim) ───┬─ P3b ─ P4a1 ─ P4a2 ─ P4b ─ P4c ─ P5a ─ P5b ─ P5c ═ M1 ─ P6 (layer 2) ─ ...
+           └─ P3 (tinySA) ┘
 ```
 
-P3 needs only P1b, so it runs in parallel with P2 to P5c. M1 needs P3 and P5c.
+P3 needs only P1b. P3b fixes both plugins before the server work starts. M1 needs P5c.
 
 ## Steps
 
@@ -95,17 +95,39 @@ Verification:
   write's values and no `unresponsive` event;
 - the schema table in tinysa.md matches the code; three presets pass.
 
-### P4a — Server core (`server`, no network)
+### P3b — Plugin fixes before the server
 
 - [ ] Not started.
 
-Scope: [protocol](protocol.md), [sim](plugins/sim.md) (options and actions the tests use); the JSON codec and frame encoder of [device model §11](device_model.md#11-serialization) in `sdk/device`; the
-[core API](server.md#core-api-p4a) of the server: plugin loading from directories, discovery, open/close on the worker
-pool, one `DeviceRunner` per device, control holders, watcher sets, the per-device cache, send queues, dispatch of every
-protocol method; adds `add_subdirectory(server)` to the root `CMakeLists.txt` (after `plugins`).
+Scope: [doc/plugins/tinysa.md](plugins/tinysa.md) and [doc/plugins/sim.md](plugins/sim.md) as changed for P3b: the tinySA
+scan estimate from the device's `sweeptime`, configured `tinysa:` addresses in discovery, the window rule (start below stop)
+in both plugins.
+Verification:
+- unit tests: `ATinySaLongScanReportsBusy` (the first `busy_until` is the new estimate), `ATinySaScanPastItsEstimateExtendsBusy`
+  (a copy of the FM recording with quiet lines past the estimate), `ATinySaWindowWithStartAboveStopIsRejected`,
+  `ATinySaListsAConfiguredAddressByItsSysfsIdentity`, `ASimWindowWithStartAboveStopIsRejected`;
+- the tinySA hardware suite passes; three presets pass.
+
+### P4a1 — JSON codec and frame encoder
+
+- [ ] Not started.
+
+Scope: the codec and frame encoder of [device model §11](device_model.md#11-serialization) in `sdk/device`, as
+[the protocol](protocol.md) encodes the model types and binary frames.
 Verification:
 - codec tests: `EveryValueAlternativeRoundTrips` (int64 stays int64), `ASchemaWithEveryFieldRoundTrips`,
   `ATwoChannelFrameEncodesByteForByte` (header length, padding, floats), `NumbersWithoutTypeDecodeByTheirForm`;
+- three presets pass.
+
+### P4a2 — Server core (`server`, no network)
+
+- [ ] Not started.
+
+Scope: [protocol](protocol.md), [sim](plugins/sim.md) (options and actions the tests use); the
+[core API](server.md#core-api-p4a2) of the server: plugin loading from directories, discovery, open/close on the worker
+pool, one `DeviceRunner` per device, control holders, watcher sets, the per-device cache, send queues, dispatch of every
+protocol method; adds `add_subdirectory(server)` to the root `CMakeLists.txt` (after `plugins`).
+Verification:
 - server tests (`rfbench_ut_server`) with the sim module on real time (`sim:analyzer?speed=1000`): `HelloMustComeFirst`,
   `DiscoverListsTheSimAnalyzer`, `OpeningAnOpenAddressReturnsItsId`, `WatchSendsTheSchemaAndAllValues`,
   `TheControllerWritesAndGetsValuesBeforeTheResponse`, `AWatcherCannotWrite`, `AWatchersReadIsAnsweredFromTheCache`,
@@ -140,8 +162,7 @@ WebSocket connect for up to 5 s, and end it with `kill(pid, SIGINT)` and `waitpi
 
 ### Stack gate
 
-Before P5a the owner confirms the web UI stack (proposal: Svelte 5 + TypeScript + Vite + uPlot; alternative: plain
-TypeScript + Vite + uPlot). webui.md is updated with the decision.
+- [x] Done: 2026-12-09. The owner chose Svelte 5 + TypeScript + Vite + uPlot; webui.md records it.
 
 ### P5a — Web UI skeleton
 

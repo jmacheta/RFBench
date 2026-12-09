@@ -5,6 +5,10 @@
 - USB CDC serial, USB ID `0483:5740` **and** USB product string starting with `tinySA` (`tinySA` Basic, `tinySA4` Ultra).
   The ID alone is the generic STM32 virtual COM port and is shared with NanoVNA and development boards. The USB serial is
   `400` on every unit (ChibiOS default), so `Found::serial` is empty.
+- Discovery lists every port of `DiscoveryContext::serial_ports` with this identity and opens none. A configured address
+  `tinysa:<path>` (device model §10) is listed under that address when `<path>`, with symlinks resolved
+  (`std::filesystem::weakly_canonical`), is such a port; that port is then not listed again under its own path. Any other
+  configured `tinysa:` address is not listed.
 - 115200 baud (the value is ignored by USB CDC). Address: `tinysa:<tty path>`, e.g. `tinysa:/dev/ttyACM1`;
   `?record=<file>` records the session.
 - Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-200-g26fc821`, hardware V0.5.4 (MAX2871). `version` prints the
@@ -49,13 +53,16 @@ plugin does not offer the Basic's high input in P3.
 `attenuate`, `sweeptime`, `vbat`, `status` for the values. `Schema::device_label` is the first line of `info` and the
 firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-200-g26fc821)`. After open the plugin's copy of start, stop, points, RBW mode and every value it sent is the source
 of truth; `sweep start/stop` are sent on writes so that the device display matches, but each scan passes the window
-explicitly.
+explicitly. A write whose window would end outside the model range or with start ≥ stop rejects every window entry
+(`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no window command.
 
 Acquire repeats `scan <start> <stop> <points> 2` (once per `single_sweep` when `continuous` is false; while stopped,
 `acquire` sends `vbat` when 10 s have passed since the last one, reports it with `changed` when it differs, and returns): the device sweeps, then prints `points` lines, each the level in dBm (`%e`,
 `-:.` for −100) followed by a space, a second number and a space (`-9.825000e+01 0.000000000 `), then `ch> `; the plugin
-reads the first field. The estimate is the duration of the last scan with the same settings sequence plus 20 %, or before the first one
-`points × 0.05 s` with RBW ≤ 1 kHz and `points × 0.005 s` otherwise. When it exceeds 2 s the plugin calls
+reads the first field. The estimate is the duration of the last scan with the same settings sequence plus 20 %; before that scan it is the
+plugin's copy of the device's `sweeptime` (which the device raises to what the span and RBW need) × 1.2 + 0.5 s. Bench
+unit: `sweeptime` 23.31 s took 27.5 s, 2 s took 2.19 s, 462 ms took 0.45–0.57 s, and 4.159 s at 88–108 MHz took 8.3 s
+(recorded P3; the extensions cover that one). When it exceeds 2 s the plugin calls
 `busy_until(now + estimate)` before `scan`; when a scan runs past `now + max(estimate, 2 s)` the plugin calls `busy_until`
 with 50 % more, and again each time. The read waits up to 10 min; then the plugin returns `Error{Code::timeout}`. When the output of a scan for which
 `busy_until` was called has been read, the plugin calls `not_busy` unless it sends the next scan with `busy_until` at once.

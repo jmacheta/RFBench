@@ -5,7 +5,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Stack
 
-- Svelte 5 with TypeScript, built by Vite into static files (owner decision pending before P5a, see [plan](plan.md)).
+- Svelte 5 with TypeScript, built by Vite into static files (owner decision, 2026-12-09).
 - Plots: uPlot (canvas, fast for traces of tens of thousands of points).
 - Tests: Vitest for units, Playwright with headless Chromium for end-to-end tests against `rfb serve` and the sim plugin.
 
