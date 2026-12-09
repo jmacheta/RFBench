@@ -76,7 +76,7 @@ Verification: the tests named in sim.md, through `DeviceRunner` with a `ManualCl
   tests in suite `TinySa` on 5 recordings, 8 hardware tests in `TinySaHardware` (7 of the plan plus
   `ATinySaScansOnceWhenArmed`, the recording of the armed-scan unit test). tinysa.md gains the `sweeptime` and `status`
   replies and the display window. Deviations: the FM hardware test writes all 13 parameters so that one recording serves
-  every write test; the hardware tests use two `gtest_discover_tests` calls for `hw_long`.
+  every write test; the hardware tests use two `gtest_discover_tests` calls for `hw_long`; the plugin rereads the window after a failed edge command and a change that `read` finds moves the settings sequence (§6.1); tinysa.md §5 describes the quiet lines of the busy test.
 
 Scope: [plugin guide](plugin_guide.md), [hardware bench](development/hardware_bench.md),
 [doc/plugins/tinysa.md](plugins/tinysa.md) (adds `tinysa` to `plugins/CMakeLists.txt`, creating it as P2 describes if
