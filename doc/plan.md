@@ -62,7 +62,7 @@ Verification:
 
 ### P2 — Simulated devices (`plugins/sim`)
 
-- [x] Done: 415cdb6, this commit. `plugins/sim`: static library `rfbench_sim`, module `plugin.cpp`, `sim:analyzer` in three
+- [x] Done: 415cdb6, 452b9c4. `plugins/sim`: static library `rfbench_sim`, module `plugin.cpp`, `sim:analyzer` in three
   modes; 27 tests in suite `Sim`, 12 extra. Deviations: the runner no longer logs an acquire error after `close()`
   (§4.1 asks for `Error{cancelled}` there); plugin_guide.md now describes the static library layout.
 
