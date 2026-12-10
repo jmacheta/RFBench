@@ -208,7 +208,7 @@ shown with every trace.
 
 | Step | Scope |
 | --- | --- |
-| P7a | R&S FSH20 plugin `fsh` in spectrum mode over SCPI/TCP, as [fsh.md](plugins/fsh.md) specifies; runs in parallel with the M1 steps |
+| P7a | Done: 9ef4b50 and the review fixes 5794558. R&S FSH20 plugin `fsh` in spectrum mode over SCPI/TCP, as [fsh.md](plugins/fsh.md) specifies; 30 unit and 10 hardware tests; M1–M9 measured into fsh.md. No deviations beyond recording timing |
 | P7b | FSH network analyzer mode and tracking generator, markers and native measurements |
 | P8 | SoapySDR plugin and spectrum from IQ in layer 2 |
 | P9 | LibreVNA plugin |
