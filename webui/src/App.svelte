@@ -41,7 +41,7 @@
   <p>Connecting to the server…</p>
 {:else if deviceId !== null}
   {#key deviceId}
-    <Device {client} {deviceId} />
+    <Device {client} {deviceId} clientId={hello.client} />
   {/key}
 {:else}
   <Devices {client} />

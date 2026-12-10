@@ -1,0 +1,308 @@
+<script lang="ts">
+  import { convertText, type JsonValue, type ParameterModel } from "./lib/panel";
+  import { errorMessage, formatValue } from "./lib/format";
+  import type { ProtocolClient } from "./lib/protocol";
+
+  let {
+    client,
+    deviceId,
+    parameter,
+    value,
+    autoValue,
+    writable,
+  }: {
+    client: ProtocolClient;
+    deviceId: string;
+    parameter: ParameterModel;
+    value: JsonValue | undefined;
+    autoValue: JsonValue | undefined;
+    writable: boolean;
+  } = $props();
+
+  /** The outcome of the last write to one id; only coerced and rejected are shown (doc/webui.md#screens). */
+  interface Outcome {
+    outcome: string;
+    message: string;
+  }
+
+  /** The result entries of one `device.write` response (doc/protocol.md). */
+  interface WriteResult {
+    id: string;
+    outcome: string;
+    value: JsonValue | null;
+    message: string;
+  }
+
+  let drafts = $state<Record<string, string>>({});
+  let pending = $state<Record<string, boolean>>({});
+  let outcomes = $state<Record<string, Outcome>>({});
+  let invalid = $state<Record<string, boolean>>({});
+  // The DOM controls (switch, select, slider) keep a local value: after a rejected write the prop does not change,
+  // so the binding alone would not move the control back.
+  let mirrors = $state<Record<string, JsonValue | null>>({});
+
+  const auto = $derived(parameter.auto);
+  const autoOn = $derived(autoValue === true);
+  // The main control is read-only without control, for `read` access, and while its auto switch is on.
+  const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
+
+  const sources = $derived.by((): [string, JsonValue | null][] => {
+    const entries: [string, JsonValue | null][] = [
+      [parameter.id, value ?? null],
+    ];
+    if (auto !== null) {
+      entries.push([auto.id, autoValue ?? null]);
+    }
+    return entries;
+  });
+
+  $effect(() => {
+    for (const [id, current] of sources) {
+      if (!pending[id]) {
+        mirrors[id] = current;
+      }
+    }
+  });
+
+  /** The mirrored value of one id, for the DOM controls. */
+  function mirror(id: string): JsonValue | null {
+    return mirrors[id] ?? null;
+  }
+
+  /** The text of one id's field: what is typed, else the value as the protocol encodes it. */
+  function fieldText(id: string): string {
+    if (drafts[id] !== undefined) {
+      return drafts[id];
+    }
+    const current = value;
+    if (typeof current === "number") {
+      return String(current);
+    }
+    return typeof current === "string" ? current : "";
+  }
+
+  /**
+   * Sends one change as a single-entry write and shows the response's outcome beside the field.
+   *
+   * @param id the parameter id
+   * @param next the value to send
+   */
+  function sendWrite(id: string, next: JsonValue): void {
+    pending[id] = true;
+    delete outcomes[id];
+    client
+      .request<{ results: WriteResult[] }>("device.write", { device: deviceId, changes: [[id, next]] })
+      .then((result) => {
+        pending[id] = false;
+        for (const entry of result.results) {
+          if (entry.id === id) {
+            outcomes[id] = { outcome: entry.outcome, message: entry.message };
+          }
+        }
+      })
+      .catch((reason: unknown) => {
+        // An error means the write was not carried out; it reads like a rejection beside the field.
+        pending[id] = false;
+        outcomes[id] = { outcome: "rejected", message: errorMessage(reason) };
+      });
+  }
+
+  /**
+   * Commits the typed text of a field: converts it for the parameter's type, or marks the field when it is invalid.
+   *
+   * @param id the parameter id
+   * @param target the parameter whose type converts the text
+   */
+  function commitText(id: string, target: ParameterModel): void {
+    if (drafts[id] === undefined) {
+      return; // nothing typed since the last commit
+    }
+    const converted = convertText(target, drafts[id]);
+    if (converted === null) {
+      invalid[id] = true; // no write, the field is marked
+      return;
+    }
+    invalid[id] = false;
+    delete drafts[id];
+    sendWrite(id, converted);
+  }
+
+  /**
+   * Stores what the user typed into a field and clears its mark.
+   *
+   * @param id the parameter id
+   * @param text the field text
+   */
+  function onInput(id: string, text: string): void {
+    drafts[id] = text;
+    invalid[id] = false;
+  }
+
+  /**
+   * Sends the value of a DOM control (switch, select, slider) right away.
+   *
+   * @param id the parameter id
+   * @param next the new value
+   */
+  function onControl(id: string, next: JsonValue): void {
+    mirrors[id] = next;
+    sendWrite(id, next);
+  }
+
+  // The slider of a log_scale parameter spans min..max on a log scale: its input holds the position 0..1.
+  const logSlider = $derived(parameter.slider !== null && parameter.slider.log && parameter.slider.min > 0);
+
+  /**
+   * Maps a log slider position to the value it stands for.
+   *
+   * @param pos the position 0..1
+   *
+   * @return the value, min * (max / min) ^ pos
+   */
+  function fromPos(pos: number): number {
+    const slider = parameter.slider;
+    if (slider === null || !logSlider) {
+      return pos;
+    }
+    return slider.min * Math.pow(slider.max / slider.min, pos);
+  }
+
+  /**
+   * Maps a value to its log slider position, clamped into 0..1.
+   *
+   * @param value the parameter value
+   *
+   * @return the position the slider shows
+   */
+  function toPos(value: number): number {
+    const slider = parameter.slider;
+    if (slider === null || !logSlider) {
+      return value;
+    }
+    const pos = Math.log(value / slider.min) / Math.log(slider.max / slider.min);
+    return Math.min(1, Math.max(0, pos));
+  }
+
+  /** The number the slider input holds: the value's position, or the value itself on a linear slider. */
+  function sliderText(): string {
+    const slider = parameter.slider;
+    const current = mirror(parameter.id);
+    const number = typeof current === "number" ? current : slider === null ? 0 : slider.min;
+    return String(toPos(number));
+  }
+
+  const fieldId = $derived(`param-${parameter.id}`);
+</script>
+
+<div class="parameter">
+  <label for={fieldId} title={parameter.description}>{parameter.label}</label>
+  {#if parameter.kind === "readonly"}
+    <span class="readonly-value">{formatValue(value)}</span>
+  {:else if parameter.kind === "switch"}
+    <input
+      type="checkbox"
+      id={fieldId}
+      checked={mirror(parameter.id) === true}
+      disabled={!mainWritable}
+      onchange={(event) => onControl(parameter.id, event.currentTarget.checked)}
+    />
+  {:else if parameter.kind === "select"}
+    <select
+      id={fieldId}
+      value={String(mirror(parameter.id) ?? "")}
+      disabled={!mainWritable}
+      onchange={(event) => onControl(parameter.id, event.currentTarget.value)}
+    >
+      {#each parameter.options as option (String(option.value))}
+        <option value={String(option.value)}>{option.label}</option>
+      {/each}
+    </select>
+  {:else if parameter.kind === "text"}
+    <input
+      type="text"
+      id={fieldId}
+      value={fieldText(parameter.id)}
+      aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
+      class:invalid={invalid[parameter.id] === true}
+      disabled={!mainWritable}
+      oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
+      onkeydown={(event) => {
+        if (event.key === "Enter") {
+          commitText(parameter.id, parameter);
+        }
+      }}
+      onblur={() => commitText(parameter.id, parameter)}
+    />
+  {:else}
+    <input
+      type="number"
+      id={fieldId}
+      value={fieldText(parameter.id)}
+      aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
+      class:invalid={invalid[parameter.id] === true}
+      disabled={!mainWritable}
+      oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
+      onkeydown={(event) => {
+        if (event.key === "Enter") {
+          commitText(parameter.id, parameter);
+        }
+      }}
+      onblur={() => commitText(parameter.id, parameter)}
+    />
+    {#if parameter.slider !== null}
+      <input
+        type="range"
+        aria-label={`${parameter.label} slider`}
+        min={logSlider ? 0 : parameter.slider.min}
+        max={logSlider ? 1 : parameter.slider.max}
+        step={logSlider ? 0.001 : parameter.slider.step ?? "any"}
+        value={sliderText()}
+        disabled={!mainWritable}
+        onchange={(event) => onControl(parameter.id, fromPos(Number(event.currentTarget.value)))}
+      />
+    {/if}
+    {#if parameter.options.length > 0}
+      <!-- The allowed values as a select beside the field; the field stays typeable so the device can coerce. -->
+      <select
+        aria-label={`${parameter.label} allowed values`}
+        value={String(mirror(parameter.id) ?? "")}
+        disabled={!mainWritable}
+        onchange={(event) => onControl(parameter.id, Number(event.currentTarget.value))}
+      >
+        {#each parameter.options as option (String(option.value))}
+          <option value={String(option.value)}>{option.label}</option>
+        {/each}
+      </select>
+    {/if}
+  {/if}
+  {#if parameter.unit !== ""}
+    <span class="unit">{parameter.unit}</span>
+  {/if}
+  {#if auto !== null}
+    <label class="auto-switch">
+      <input
+        type="checkbox"
+        checked={mirror(auto.id) === true}
+        disabled={!writable || pending[auto.id] === true}
+        onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
+      />
+      {auto.label}
+    </label>
+    {#if pending[auto.id] === true}
+      <span class="pending">pending</span>
+    {/if}
+    {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
+      <span class="outcome-{outcomes[auto.id].outcome}">
+        {outcomes[auto.id].outcome}{outcomes[auto.id].message === "" ? "" : `: ${outcomes[auto.id].message}`}
+      </span>
+    {/if}
+  {/if}
+  {#if pending[parameter.id] === true}
+    <span class="pending">pending</span>
+  {/if}
+  {#if outcomes[parameter.id] !== undefined && (outcomes[parameter.id].outcome === "coerced" || outcomes[parameter.id].outcome === "rejected")}
+    <span class="outcome-{outcomes[parameter.id].outcome}">
+      {outcomes[parameter.id].outcome}{outcomes[parameter.id].message === "" ? "" : `: ${outcomes[parameter.id].message}`}
+    </span>
+  {/if}
+</div>
