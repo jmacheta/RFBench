@@ -188,7 +188,9 @@ Verification: Vitest for the protocol client (encode, decode frames); Playwright
 
 ### P5h — Hardware tests without special cabling
 
-- [ ] Not started.
+- [x] Done: 0b57660. Bench runs (RSA not attached): without level-2 variables 7 pass, 21 skip; with them 18 pass
+  (tinySA 8, FSH 10), 10 RSA skip as not found. Deviations: tinysa.md gained a hardware test table; the rsa.md and fsh.md §5
+  bullets now say a missing instrument skips. The RSA `FAIL()` on a bad `RFBENCH_RSA_LOOPBACK_DB` is not yet run on hardware.
 
 Scope: the hardware tests of `tinysa`, `rsa` and `fsh` in two levels.
 - Level 1 needs only the instrument attached; a test whose instrument is not found skips with a message naming it, instead of
