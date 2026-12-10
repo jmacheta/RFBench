@@ -69,7 +69,8 @@ class SendQueue {                                   // one per client; thread sa
 public:
   void push_text(nlohmann::json message);           // merges device.values as in "Send queue per client"
   void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame);
-  void set_streams(std::string const &device, std::map<device::Id, std::string> modes);   // "latest", "all", "none"
+  void set_streams(std::string const &device, std::map<device::Id, std::string> modes, bool only_new = false);   // "latest", "all", "none"; only_new keeps the streams that have a mode
+  bool wants(std::string const &device, device::Id const &stream) const;   // true when the client receives that stream
   std::optional<Outgoing> pop(std::chrono::milliseconds timeout);  // text first in order, then frames; nullopt on timeout or close
   void close();
 };

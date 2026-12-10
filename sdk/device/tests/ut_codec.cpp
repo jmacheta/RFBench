@@ -8,9 +8,11 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rfbench::device;
@@ -118,6 +120,28 @@ Value decode_untyped(std::string_view text) {
   auto const result = value_from_json(json::parse(std::string(text)));
   EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
   return result.value_or(Value{std::monostate{}});
+}
+
+// Wraps a header object into a binary message with no data: uint32 LE length, the JSON, zero pad bytes.
+std::string header_message(json const &header) {
+  auto const text = header.dump();
+  std::string message;
+  auto const length = static_cast<std::uint32_t>(text.size());
+  for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+    message.push_back(static_cast<char>((length >> shift) & 0xFF));
+  }
+  message.append(text);
+  message.append((4 - (length % 4)) % 4, '\0');
+  return message;
+}
+
+// The four little-endian bytes of the header length at the message start.
+std::uint32_t message_header_length(std::string const &message) {
+  std::uint32_t header_length = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
+  }
+  return header_length;
 }
 
 // Values hold Table, which has no operator==, so the variant equality does not reach them; compare entry by entry.
@@ -409,6 +433,50 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   EXPECT_FALSE(back.overload);
 }
 
+TEST(Codec, AFrameWithAPointsAxisRoundTrips) {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.time_start = std::chrono::system_clock::from_time_t(0);
+  frame.time = frame.time_start;
+  frame.x = Axis{std::vector<double>{0.5, 1.5, 2.5}, "s"};
+  frame.channels = {Channel{"trace[1]", "dBm", std::vector<float>{-1.0f, 0.0f, 1.0f}}};
+  auto const message = encode_frame(frame, "d1");
+
+  auto const header_length = message_header_length(message);
+  auto const header = json::parse(message.substr(4, header_length));
+  EXPECT_EQ(header["x"], (json{{"points", {0.5, 1.5, 2.5}}, {"unit", "s"}}));
+
+  auto const decoded = decode_frame(message);
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  ASSERT_TRUE(std::holds_alternative<std::vector<double>>(decoded->second.x.points));
+  EXPECT_EQ(std::get<std::vector<double>>(decoded->second.x.points), (std::vector<double>{0.5, 1.5, 2.5}));
+  EXPECT_EQ(decoded->second.x.unit, "s");
+  EXPECT_EQ(std::get<std::vector<float>>(decoded->second.channels[0].data), (std::vector<float>{-1.0f, 0.0f, 1.0f}));
+}
+
+TEST(Codec, AFrameWithAYAxisSizesTheChannels) {
+  Frame frame;
+  frame.stream = "spectrogram";
+  frame.time_start = std::chrono::system_clock::from_time_t(0);
+  frame.time = frame.time_start;
+  frame.x = Axis{Grid{100.0, 200.0, 2}, "Hz"};
+  frame.y = Axis{Grid{0.0, 2.0, 3}, "s"};
+  frame.channels = {Channel{"trace[1]", "dBm", std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}}}; // 2 × 3 values
+  auto const message = encode_frame(frame, "d1");
+
+  auto const header_length = message_header_length(message);
+  auto const header = json::parse(message.substr(4, header_length));
+  EXPECT_EQ(header["y"], (json{{"start", 0.0}, {"stop", 2.0}, {"count", 3}, {"unit", "s"}}));
+
+  auto const decoded = decode_frame(message);
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  ASSERT_TRUE(decoded->second.y.has_value());
+  ASSERT_TRUE(std::holds_alternative<Grid>(decoded->second.y->points));
+  EXPECT_EQ(std::get<Grid>(decoded->second.y->points).count, 3u);
+  EXPECT_EQ(std::get<std::vector<float>>(decoded->second.channels[0].data),
+            (std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+}
+
 TEST(Codec, NumbersWithoutTypeDecodeByTheirForm) {
   expect_value_equal(decode_untyped("1"), Value{static_cast<std::int64_t>(1)});
   expect_value_equal(decode_untyped("-7"), Value{static_cast<std::int64_t>(-7)});
@@ -485,6 +553,128 @@ TEST(Codec, ATruncatedFrameIsRejected) {
   auto const data_grown = decode_frame(std::string(message) + "x");
   ASSERT_FALSE(data_grown.has_value());
   EXPECT_EQ(data_grown.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
+  // A header written by hand: the time holds "." with no digits, which the decoder must refuse.
+  const json header = {
+      {"device", "d1"},
+      {"stream", "s"},
+      {"sequence", 1},
+      {"settings_sequence", 1},
+      {"time_start", "1970-01-01T00:00:00.Z"},
+      {"time", "1970-01-01T00:00:00.Z"},
+      {"device_sweep_count", nullptr},
+      {"x", {{"start", 0.0}, {"stop", 1.0}, {"count", 0}, {"unit", "Hz"}}},
+      {"y", nullptr},
+      {"channels", json::array()},
+      {"provenance", json::object()},
+      {"info", json::object()},
+      {"complete", true},
+      {"gap", false},
+      {"uncalibrated", false},
+      {"overload", false},
+  };
+  auto const decoded = decode_frame(header_message(header));
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().code, Code::invalid_argument);
+  EXPECT_NE(decoded.error().message.find("fraction"), std::string::npos) << decoded.error().message;
+}
+
+TEST(Codec, AFrameAxisWithoutStopIsRejected) {
+  // The axis holds start but no stop: the decoder refuses it with invalid_argument, it does not throw from json::at.
+  const json header = {
+      {"device", "d1"},
+      {"stream", "s"},
+      {"sequence", 1},
+      {"settings_sequence", 1},
+      {"time_start", "1970-01-01T00:00:00.000000Z"},
+      {"time", "1970-01-01T00:00:00.000000Z"},
+      {"device_sweep_count", nullptr},
+      {"x", {{"start", 0.0}, {"unit", "Hz"}}},
+      {"y", nullptr},
+      {"channels", json::array()},
+      {"provenance", json::object()},
+      {"info", json::object()},
+      {"complete", true},
+      {"gap", false},
+      {"uncalibrated", false},
+      {"overload", false},
+  };
+  auto const decoded = decode_frame(header_message(header));
+  ASSERT_FALSE(decoded.has_value());
+  EXPECT_EQ(decoded.error().code, Code::invalid_argument);
+  EXPECT_NE(decoded.error().message.find("start/stop/count"), std::string::npos) << decoded.error().message;
+}
+
+TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
+  auto const base = [] {
+    json header = json::object();
+    header["device"] = "d1";
+    header["stream"] = "s";
+    header["sequence"] = 1;
+    header["settings_sequence"] = 1;
+    header["time_start"] = "1970-01-01T00:00:00.000000Z";
+    header["time"] = "1970-01-01T00:00:00.000000Z";
+    header["device_sweep_count"] = nullptr;
+    header["x"] = {{"start", 0.0}, {"stop", 1.0}, {"count", 1}, {"unit", "Hz"}};
+    header["y"] = nullptr;
+    header["channels"] = json::array();
+    header["provenance"] = json::object();
+    header["info"] = json::object();
+    header["complete"] = true;
+    header["gap"] = false;
+    header["uncalibrated"] = false;
+    header["overload"] = false;
+    return header;
+  }();
+  ASSERT_TRUE(decode_frame(header_message(base)).has_value()) << "the unbroken header decodes";
+
+  const std::vector<std::pair<std::string, std::function<void(json &)>>> cases = {
+      {"a missing x", [](json &h) { h.erase("x"); }},
+      {"a missing channels", [](json &h) { h.erase("channels"); }},
+      {"a missing provenance", [](json &h) { h.erase("provenance"); }},
+      {"a negative sequence", [](json &h) { h["sequence"] = -1; }},
+      {"a month out of range", [](json &h) { h["time_start"] = "2026-13-01T00:00:00.000000Z"; }},
+      {"a year the clock cannot hold", [](json &h) { h["time_start"] = "9999-12-31T23:59:59.999999Z"; }},
+      {"a complete that is not a boolean", [](json &h) { h["complete"] = "yes"; }},
+  };
+  for (auto const &[what, mutate] : cases) {
+    SCOPED_TRACE(what);
+    auto header = base;
+    mutate(header);
+    auto const decoded = decode_frame(header_message(header));
+    ASSERT_FALSE(decoded.has_value()) << what;
+    EXPECT_EQ(decoded.error().code, Code::invalid_argument) << what;
+  }
+}
+
+TEST(Codec, AFrameWithoutCompleteReadsAsWhole) {
+  auto const header = json::parse(R"({
+    "device": "d1", "stream": "s", "sequence": 1, "settings_sequence": 1,
+    "time_start": "1970-01-01T00:00:00.000000Z", "time": "1970-01-01T00:00:00.000000Z",
+    "device_sweep_count": null, "x": {"start": 0.0, "stop": 1.0, "count": 1, "unit": "Hz"},
+    "y": null, "channels": [], "provenance": {}, "info": {},
+    "gap": false, "uncalibrated": false, "overload": false
+  })");
+  auto const decoded = decode_frame(header_message(header));
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  EXPECT_TRUE(decoded->second.complete);
+}
+
+TEST(Codec, ABadBase64IsRejected) {
+  auto const wrong_length = value_from_json(json{{"base64", "A"}}, Type::bytes);
+  ASSERT_FALSE(wrong_length.has_value());
+  EXPECT_EQ(wrong_length.error().code, Code::invalid_argument);
+  auto const outside_alphabet = value_from_json(json{{"base64", "A!A="}}, Type::bytes);
+  ASSERT_FALSE(outside_alphabet.has_value());
+  EXPECT_EQ(outside_alphabet.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, ValuesFromANonObjectAreRejected) {
+  auto const array = values_from_json(json::array());
+  ASSERT_FALSE(array.has_value());
+  EXPECT_EQ(array.error().code, Code::invalid_argument);
 }
 
 TEST(Codec, AFrameWithoutDeviceSweepCountEncodesNull) {

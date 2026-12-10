@@ -519,6 +519,7 @@ nlohmann::json to_json(Value const &value);
 Result<Value> value_from_json(nlohmann::json const &json, Type type);
 Result<Value> value_from_json(nlohmann::json const &json);           // no schema type: number with fraction -> double
 nlohmann::json to_json(Values const &values);                        // {id: value}
+Result<Values> values_from_json(nlohmann::json const &json);         // {id: value}, without a schema type
 nlohmann::json to_json(Schema const &schema);
 Result<Schema> schema_from_json(nlohmann::json const &json);
 nlohmann::json to_json(Error const &error);

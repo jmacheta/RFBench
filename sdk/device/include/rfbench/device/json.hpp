@@ -93,7 +93,9 @@ nlohmann::json to_json(Error const &error);
 
 /**
  * Converts one frame into the protocol's binary message: uint32 little-endian header length, the compact JSON header,
- * 0–3 zero pad bytes, then the channels' float32 little-endian data (complex: re, im).
+ * 0–3 zero pad bytes, then the channels' float32 little-endian data (complex: re, im). Each channel's data must hold
+ * x.count values, or x.count × y.count when the frame carries y (device model §6); decode_frame refuses a message whose
+ * data size does not match.
  *
  * @param frame the frame
  * @param device the device id that goes into the header

@@ -783,6 +783,9 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
       ++pos;
       ++digits;
     }
+    if (digits == 0) {
+      return fail("the fraction holds no digits");
+    }
     if (pos != text.size() - 1) {
       return fail("the fraction is not followed by Z");
     }
@@ -792,6 +795,13 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
     return fail("the seconds are not followed by Z");
   }
   auto const seconds = days_from_civil(*year, *month, *day) * 86400 + *hour * 3600 + *minute * 60 + *second;
+  // The system clock holds nanoseconds: refuse a time whose seconds and fraction cannot convert without overflow.
+  constexpr std::int64_t const nanos_max = std::numeric_limits<std::int64_t>::max();
+  constexpr std::int64_t const seconds_limit = nanos_max / 1000000000LL;
+  if (seconds > seconds_limit || seconds < -seconds_limit
+      || (seconds == seconds_limit && micros * 1000LL > nanos_max - seconds_limit * 1000000000LL)) {
+    return fail("its year is outside the range the system clock can hold");
+  }
   return std::chrono::system_clock::time_point{std::chrono::seconds(seconds) + std::chrono::microseconds(micros)};
 }
 
@@ -817,7 +827,7 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
                                    std::string(json.type_name())));
   }
   Axis axis;
-  if (json.contains("start")) {
+  if (json.contains("start") && json.contains("stop")) { // both or neither: at("stop") alone would throw
     auto const start = double_from_json(json.at("start"), "an axis's start");
     if (!start) {
       return std::unexpected(start.error());
@@ -1400,7 +1410,7 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
   if (!overload) {
     return std::unexpected(overload.error());
   }
-  frame.complete = *complete;
+  frame.complete = header.contains("complete") ? *complete : true; // missing: the C++ default, a frame that is whole
   frame.gap = *gap;
   frame.uncalibrated = *uncalibrated;
   frame.overload = *overload;
