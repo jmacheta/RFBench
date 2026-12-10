@@ -13,6 +13,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -370,7 +371,7 @@ private:
 // off and disconnects, so close returns at once (§2d).
 RsaDevice::~RsaDevice() {
   set_phase(Phase::disconnecting);
-  std::thread([api = api_, running = running_, generator = generator_installed_] {
+  auto close_sequence = [api = api_, running = running_, generator = generator_installed_] {
     if (running) {
       api.DEVICE_Stop();
     }
@@ -379,7 +380,13 @@ RsaDevice::~RsaDevice() {
     }
     api.DEVICE_Disconnect();
     release_claim();
-  }).detach();
+  };
+  // A thread that cannot start leaves the claim stuck, so the sequence then runs here.
+  try {
+    std::thread(close_sequence).detach();
+  } catch (std::system_error const &) {
+    close_sequence();
+  }
 }
 
 Result<void> RsaDevice::check(std::string_view function, int status, Id const &id) const {
@@ -1099,7 +1106,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         add_op(OpKind::no_call, i, 0, *flag);
       }
     } else if (id == "generator.level") {
-      if (!number || !(*number <= -3)) {
+      if (!number || !std::isfinite(*number) || *number > -3) {
         reject("generator.level must be at most -3 dBm");
       } else {
         work_level = *number;
@@ -1281,8 +1288,10 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
     generator_copy_ = generator_copy_before;
   }
 
-  // Step 5.
-  RSA_TRY(refresh(write_groups));
+  // Step 5; a write that made no call reads nothing back, so a pending acquisition sees no Get.
+  if (needs_call) {
+    RSA_TRY(refresh(write_groups));
+  }
   WriteReport report;
   for (std::size_t i = 0; i < count; ++i) {
     auto const &[id, requested] = changes[i];

@@ -655,6 +655,8 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   rejected_without_call({{Id{"sweep.center"}, Value{8e9}}}, {"sweep.center"});
   rejected_without_call({{Id{"sweep.center"}, Value{1e3}}, {Id{"sweep.span"}, Value{1e6}}}, {"sweep.center", "sweep.span"});
   rejected_without_call({{Id{"sweep.span"}, Value{10.0}}}, {"sweep.span"});
+  rejected_without_call({{Id{"sweep.start"}, Value{1e3}}, {Id{"sweep.stop"}, Value{5e3}}}, {"sweep.start", "sweep.stop"});
+  rejected_without_call({{Id{"sweep.start"}, Value{0.0}}, {Id{"sweep.stop"}, Value{7.6e9}}}, {"sweep.start", "sweep.stop"});
   rejected_without_call({{Id{"sweep.start"}, Value{std::nan("")}}}, {"sweep.start"});
   rejected_without_call({{Id{"sweep.start"}, Value{-1e9}}, {Id{"sweep.stop"}, Value{1e9}}}, {"sweep.start", "sweep.stop"});
 
