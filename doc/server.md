@@ -35,7 +35,10 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 options `CIVETWEB_ENABLE_WEBSOCKETS ON`, `CIVETWEB_ENABLE_SSL OFF`, `CIVETWEB_BUILD_TESTING OFF`,
 `CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF`, `CIVETWEB_ENABLE_ASAN OFF`, `BUILD_SHARED_LIBS OFF`, and the server links the
 target `civetweb-c-library`. The server uses the C API (`civetweb.h`) only. Step P4b checks the option and target names
-against civetweb's CMake files and corrects this document if one differs.
+against civetweb's CMake files and corrects this document if one differs. civetweb v1.16 needs
+`CMAKE_POLICY_VERSION_MINIMUM 3.5` under CMake 4 or newer, which `cmake/requirements.cmake` sets around its `CPMAddPackage`
+only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_close_connection`, `race:mg_stop`) and the master thread's socket close at stop (`race:close_all_listening_sockets`) through
+`cmake/tsan-suppressions.txt`.
 
 ## Layout
 
@@ -45,9 +48,10 @@ API, `http_server.hpp` for P4b) and the executable `rfb` (`server/main.cpp`, P4c
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
 public:
-  HttpServer(DeviceManager &manager, std::string const &bind, std::uint16_t port, std::filesystem::path const &webui);
-  ~HttpServer();          // stops civetweb, joins the sender threads
-  std::uint16_t port() const;   // the bound port; port 0 in the constructor picks a free one
+  static device::Result<HttpServer> start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
+                                          std::filesystem::path const &webui);   // Error{io_error} when it cannot listen
+  ~HttpServer();          // stops civetweb, joins the sender threads; movable, not copyable
+  std::uint16_t port() const;   // the bound port; port 0 in start picks a free one
 };
 ```
 

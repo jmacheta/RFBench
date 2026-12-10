@@ -1,0 +1,207 @@
+#include "rfbench/server/http_server.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "civetweb.h"
+
+namespace rfbench::server {
+namespace {
+
+// One WebSocket client of the server: its id, its send queue and the thread that sends the queue's messages to it.
+struct WsClient {
+  ClientId id;
+  std::shared_ptr<SendQueue> queue;
+  struct mg_connection *conn; // owned by civetweb; valid until the close handler returns
+  std::atomic_bool stopping{false};
+  std::jthread sender;
+};
+
+} // namespace
+
+class HttpServer::Impl {
+public:
+  Impl(DeviceManager &manager, mg_context *ctx, std::uint16_t port) : manager_(manager), ctx_(ctx), port_(port) {}
+  ~Impl();
+  Impl(Impl const &) = delete;
+  Impl &operator=(Impl const &) = delete;
+
+  [[nodiscard]] std::uint16_t port() const { return port_; }
+
+private:
+  static void ws_ready(struct mg_connection *conn, void *cbdata);
+  static int ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata);
+  static void ws_close(const struct mg_connection *conn, void *cbdata);
+
+  void stop_client(WsClient *client);
+  void send_messages(WsClient &client);
+
+  friend class HttpServer;
+
+  DeviceManager &manager_;
+  mg_context *ctx_;
+  std::uint16_t port_;
+  std::mutex mutex_;
+  std::set<WsClient *> clients_;
+};
+
+HttpServer::Impl::~Impl() {
+  if (ctx_ != nullptr) {
+    mg_stop(ctx_); // closes every connection; each close handler stops its client
+    ctx_ = nullptr;
+  }
+  // A client whose close handler did not run is stopped here, so that no sender thread outlives the server.
+  std::vector<WsClient *> left;
+  {
+    std::lock_guard lock{mutex_};
+    left.assign(clients_.begin(), clients_.end());
+  }
+  for (WsClient *client : left) {
+    stop_client(client);
+  }
+}
+
+/**
+ * Registers the client of a new /ws connection with the manager and starts the thread that sends its queue.
+ *
+ * @param conn the WebSocket connection
+ * @param cbdata the HttpServer::Impl
+ */
+void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
+  auto *self = static_cast<Impl *>(cbdata);
+  auto *client = new WsClient;
+  client->id = self->manager_.connect();
+  client->queue = self->manager_.queue(client->id);
+  client->conn = conn;
+  {
+    std::lock_guard lock{self->mutex_};
+    self->clients_.insert(client);
+  }
+  mg_set_user_connection_data(conn, client);
+  client->sender = std::jthread([self, client] { self->send_messages(*client); });
+}
+
+/**
+ * Hands one text message of the connection to the manager; a message that is not valid JSON is answered here with
+ * bad_request and a null id, as the protocol requires, because the manager takes parsed JSON only.
+ *
+ * @param conn the WebSocket connection
+ * @param bits the first frame byte; only the text opcode is a protocol message
+ * @param data the message payload
+ * @param data_len the payload length
+ * @param cbdata the HttpServer::Impl
+ *
+ * @return 1, to keep the connection open
+ */
+int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata) {
+  auto *self = static_cast<Impl *>(cbdata);
+  auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
+  if (client == nullptr || (bits & 0xF) != MG_WEBSOCKET_OPCODE_TEXT) {
+    return 1; // the protocol sends only text to the server; keep the connection open
+  }
+  std::string const payload(data, data_len);
+  auto const message = nlohmann::json::parse(payload, nullptr, false);
+  if (message.is_discarded()) {
+    client->queue->push_text({{"id", nullptr},
+                              {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
+    return 1;
+  }
+  self->manager_.request(client->id, message);
+  return 1;
+}
+
+void HttpServer::Impl::ws_close(const struct mg_connection *conn, void *cbdata) {
+  auto *self = static_cast<Impl *>(cbdata);
+  auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
+  if (client != nullptr) {
+    self->stop_client(client);
+  }
+}
+
+/**
+ * Stops one client: sets its stopping flag, disconnects it, joins its sender and deletes it. The disconnect closes
+ * the queue, which is what lets the sender's pop return so that the join finishes.
+ *
+ * @param client the client to stop
+ */
+void HttpServer::Impl::stop_client(WsClient *client) {
+  client->stopping.store(true);
+  manager_.disconnect(client->id);
+  if (client->sender.joinable()) {
+    client->sender.join();
+  }
+  {
+    std::lock_guard lock{mutex_};
+    clients_.erase(client);
+  }
+  delete client;
+}
+
+/**
+ * The client's sender thread: sends each queued message as one WebSocket message, in the queue's order. It ends when
+ * stop_client sets the stopping flag; civetweb joins the connection before mg_stop returns, so it never writes to a
+ * closing one.
+ *
+ * @param client the client to send for
+ */
+void HttpServer::Impl::send_messages(WsClient &client) {
+  while (!client.stopping.load(std::memory_order_acquire)) {
+    auto const message = client.queue->pop(std::chrono::milliseconds(100));
+    if (!message.has_value()) {
+      // The wait ran out or the queue closed; a message pushed after the close is dropped, as the protocol says.
+      continue;
+    }
+    if (std::holds_alternative<EncodedFrame>(*message)) {
+      EncodedFrame const &frame = std::get<EncodedFrame>(*message);
+      if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()) <= 0) {
+        break; // the client is gone
+      }
+      continue;
+    }
+    nlohmann::json const &text_message = std::get<nlohmann::json>(*message);
+    std::string const text = text_message.dump();
+    if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()) <= 0) {
+      break;
+    }
+  }
+}
+
+device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
+                                             std::filesystem::path const &webui) {
+  std::string const listening = bind + ":" + std::to_string(port);
+  std::string const root = webui.string();
+  const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
+                           root.c_str(),      "enable_directory_listing", "no", nullptr};
+  mg_context *ctx = mg_start(nullptr, nullptr, options);
+  if (ctx == nullptr) {
+    return std::unexpected(device::Error{device::Code::io_error, "civetweb could not listen on " + listening, {}});
+  }
+  struct mg_server_port bound[1] = {};
+  if (mg_get_server_ports(ctx, 1, bound) < 1) {
+    mg_stop(ctx);
+    return std::unexpected(
+        device::Error{device::Code::io_error, "civetweb reports no listening port for " + listening, {}});
+  }
+  auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
+  mg_set_websocket_handler(ctx, "/ws", nullptr, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
+  return HttpServer(std::move(impl));
+}
+
+HttpServer::HttpServer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+HttpServer::HttpServer(HttpServer &&) noexcept = default;
+HttpServer &HttpServer::operator=(HttpServer &&) noexcept = default;
+HttpServer::~HttpServer() = default;
+
+std::uint16_t HttpServer::port() const {
+  return impl_->port();
+}
+
+} // namespace rfbench::server

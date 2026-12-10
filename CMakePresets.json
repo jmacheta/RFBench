@@ -117,6 +117,9 @@
             "displayName": "Run Tests [Debug, TSan]",
             "configurePreset": "native-linux-tsan",
             "configuration": "Debug",
+            "environment": {
+                "TSAN_OPTIONS": "suppressions=${sourceDir}/cmake/tsan-suppressions.txt"
+            },
             "output": {
                 "outputOnFailure": true
             },
