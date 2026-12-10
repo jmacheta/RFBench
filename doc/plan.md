@@ -186,6 +186,25 @@ Scope: [protocol](protocol.md); build integration of [web UI](webui.md#build) (`
 screen showing values as a plain list, Refresh.
 Verification: Vitest for the protocol client (encode, decode frames); Playwright: open `sim:analyzer`, see its values.
 
+### P5h — Hardware tests without special cabling
+
+- [ ] Not started.
+
+Scope: the hardware tests of `tinysa`, `rsa` and `fsh` in two levels.
+- Level 1 needs only the instrument attached; a test whose instrument is not found skips with a message naming it, instead of
+  failing.
+- Level 2 needs a signal path that the environment describes, and skips without it:
+  - `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) for `ATinySaSweepsTheFmBand`;
+  - `RFBENCH_RSA_LOOPBACK_DB=<dB>` (tracking generator through that attenuation into the input) for
+    `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`. It refuses a value below 20 dB and expects the peak at the
+    generator level minus that attenuation.
+  - The FSH has no level-2 test until P7b (`RFBENCH_FSH_LOOPBACK_DB`).
+- hardware_bench.md "Running" and the test tables of the three plugin documents name each test's level.
+
+Verification: with `RFBENCH_HARDWARE=1` and no level-2 variable, the two level-2 tests skip and the others run; with the
+variables set as on this bench (30 dB, antenna), all pass. A hardware test whose instrument is absent skips. Three presets
+pass.
+
 ### P5b — Device panel
 
 - [ ] Not started.
