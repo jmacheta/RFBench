@@ -157,7 +157,10 @@ Verification: tests with civetweb's WebSocket client: `AWebSocketClientCompletes
 
 ### P4c — Command line
 
-- [ ] Not started.
+- [x] Done: c2ddb1f. `rfb devices`, `rfb serve` (`server/main.cpp`); 3 tests in suite `Rfb`. Deviations: civetweb
+  built with `SOCKET_TIMEOUT_QUANTUM=100` so `serve` ends within 2 s of SIGINT (2 s by default); `ut_rfb.cpp` copies
+  `http_get` of `ut_http.cpp` (to be shared in one helper header). On the bench `rfb devices` lists the tinySA, RSA507A,
+  FSH20 and sim.
 
 Scope: `rfb devices`, `rfb serve` with the options of [server internals](server.md#command-line), shutdown on SIGINT.
 Verification: tests in `rfbench_ut_server`, with `<rfb>` = `$<TARGET_FILE:rfb>` passed as a compile definition:
