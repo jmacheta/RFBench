@@ -264,6 +264,10 @@ REAL,32` reads 18/s. The owner chose continuous mode for the FSH. Scope:
   `single_sweep` and `continuous` false keep `INIT;*OPC`. fsh.md §2d is updated first (doc step, review loop).
 - tinySA: frames from `scanraw` (binary), and no command per scan that does not change anything; target ≤ 0.25 s per frame at
   sweep time 0.2 s and 450 points. tinysa.md first.
+- Every plugin (tinySA, FSH, RSA, sim): an audit of the commands per `acquire`, `write` and `read` from P5d's `trace` log;
+  each command that a frame does not need goes, queries that can be combined are combined (one SCPI line, one round trip),
+  binary transfer wherever the instrument offers it, no read-back of a value the plugin already knows. The step report has
+  a table per plugin: commands and round trips per frame and per write, before and after.
 - tinySA open: input left over from an earlier session's scan is drained before `version` (the owner saw "unknown model,
   version answered '-1.07e+02 0.0'", reproduced).
 Verification: hardware tests measure frames/s through a `DeviceRunner` and assert the targets (FSH ≥ 2 frames/s at sweep time
@@ -278,9 +282,57 @@ Owner feedback after P5c. Scope:
   owner's choice); in other units `m` is milli. Values are shown with a prefix (`100 MHz`, not `100000000`).
 - Analyzers: a `sweep.start` above `sweep.stop` (or the reverse) is `coerced`, not `rejected`: the written edge wins and the
   other edge moves to it (the minimum span). In the sim, tinySA, FSH and RSA plugins; device_model.md states the rule.
+- The plot's level axis matches the instrument's display (owner, 2026-12-10: the tinySA plot autoscales and differs from its
+  screen). Analyzers with a display expose `ref_level` (the top) and `display.range` (dB from top to bottom, from the
+  instrument's dB/div × divisions), tagged `spectrum.ref_level` and `spectrum.display_range`: the tinySA gains both
+  (`trace reflevel`, `trace scale`; read back from the device), the FSH gains `display.range` (`DISP:TRAC:Y`). The plot's y
+  axis is `ref_level − range … ref_level` and follows changes made on the instrument (status polling). Devices without a
+  display (RSA, sim, SDR) keep these as plugin-side values with the same ids, so the axis behaves the same everywhere; an
+  "Autoscale" switch on the plot overrides it in the UI only. plugin docs and device_model.md (the tags) first.
 - The owner saw no spectrum after FSH → back to the list → tinySA → back → FSH; not reproduced (protocol and Playwright,
   sim and bench). With P5d's logs the owner repeats it; the step fixes it if it shows up.
 Verification: Vitest of the prefix parser and formatter; unit tests of the edge coercion per plugin.
+
+### P5i — SDR plugin (SoapySDR), LimeSDR first
+
+- [ ] Not started.
+
+The owner's choice (2026-12-10): the LimeSDR-USB on the bench (USB 3.0, `1d50:6108`) is the source of large IQ streams for
+P5g while the RSA is unavailable. Installed: SoapySDR 0.8.1 with `soapysdr0.8-module-lms7` (LimeSuite 23.11).
+Scope:
+- doc/plugins/soapy.md first (doc step, review loop): a `soapy` plugin over the SoapySDR C++ API, so the LimeSDR and later
+  other SDRs share one plugin; addresses `soapy:driver=lime,serial=<serial>`; discovery enumerates only the drivers in a
+  list (default `lime`) so no other module probes the bench; schema: center frequency, sample rate (the device's ranges),
+  bandwidth, gain (overall and per element), antenna, channel; an `iq` stream of complex float32 blocks (`CF32`) and a
+  `trace` stream (FFT magnitude in dB, window and size as parameters) computed in the plugin.
+- Receive only. Transmit is not in this step; any later TX test follows the SDR rule of hardware_bench.md
+  (`RFBENCH_RF_LOOPBACK=1`).
+- `readStream` into buffers the plugin reuses; blocks delivered without a copy where the Device model allows it; overflow
+  (`SOAPY_SDR_OVERFLOW`) reported as a `gap` on the next block.
+- Hardware tests (level 1, the LimeSDR attached): discovery, open, every setting read back, 10 s of `iq` at 10 MS/s and at
+  the highest rate the USB link sustains without overflow (measured and reported), close within 200 ms.
+Verification: unit tests on a fake of the Soapy device interface; the hardware tests; the measured maximum rate in the step
+report.
+
+### P5g — Data path throughput
+
+- [ ] Not started.
+
+The owner's requirement (2026-12-10): the RSA's full IQ stream and other real-time analyzers and SDRs bring a large data
+rate; processing must stay efficient. Scope, measured before it is changed:
+- A benchmark executable (`bench/`, not in CTest by default) drives the sim's `iq` stream, the LimeSDR's (P5i) and a large trace stream through
+  `DeviceRunner`, the server's frame encoder, `SendQueue` and one WebSocket client, and reports MB/s, frames/s, CPU time
+  and allocations per frame at each stage.
+- Targets: the path from `acquire` to the in-process consumer sustains ≥ 112 MS/s complex float32 (~900 MB/s, twice the
+  RSA507A's 56 MS/s) on this PC without a dropped block; the WebSocket path sends `latest` frames without blocking the
+  device thread, whatever the browser's speed.
+- Means, decided from the measurements: frame data in shared, immutable buffers (no copy between runner, server and
+  queues), the binary frame header and data written once per frame and shared by every client, no per-sample work in
+  JSON, buffers reused across frames, `iq` blocks delivered in place.
+- The step report lists each stage's numbers before and after; architecture.md and server.md state the buffer ownership
+  rules.
+Verification: the benchmark numbers in the step report; unit tests that a frame's data is not copied between the runner and
+two clients (same buffer address); ASan/TSan.
 
 ### P6 — Layer 2 basics (`measure`)
 
