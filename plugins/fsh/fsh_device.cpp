@@ -1,0 +1,1503 @@
+// The FSH plugin of doc/plugins/fsh.md: SCPI over a TCP socket wrapped into the Device model. The FSH answers during a sweep, so a
+// measurement is a started INIT whose end acquire polls with *ESR? in short slices; a reply that is still outstanding when a call
+// returns stays awaited and the next call reads it first (§2d).
+
+#include "fsh_device.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <thread>
+#include <utility>
+
+#include "rfbench/device/plugin.hpp"
+#include "rfbench/transport/scpi.hpp"
+#include "rfbench/transport/tcp_socket.hpp"
+
+namespace rfbench::plugins::fsh {
+namespace {
+
+using namespace rfbench::device;
+using namespace std::chrono_literals;
+using steady_time = std::chrono::steady_clock::time_point;
+using wall_time = std::chrono::system_clock::time_point;
+
+constexpr std::uint16_t default_port = 5555;
+constexpr std::uint16_t usb_vendor_id = 0x0aad;
+constexpr std::string_view usb_host = "172.16.10.10";
+constexpr std::int64_t trace_points = 631;
+constexpr auto slice = 50ms;               // the longest wait without a stop check (§4.1)
+constexpr auto poll_interval = 20ms;       // between two *ESR? while a sweep runs (v1)
+constexpr auto reply_limit = 5000ms;       // an awaited reply older than this is abandoned (§2d)
+constexpr auto progress_interval = 200ms;  // between two progress reports (§2d)
+constexpr auto late_reply_time = 300ms;    // an INST? reply to an abandoned poll arrives within it (v1)
+constexpr auto connect_time = 3000ms;      // TcpSocket::connect (v1)
+constexpr unsigned error_bits = 0x3CU;     // *ESR? query, device, execution and command error
+constexpr double sweep_overhead_s = 0.3;   // added to every sweep of the estimate T (§2d)
+constexpr std::string_view settings_query =
+    "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
+    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?";
+constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
+    {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
+    {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
+
+std::string_view trim(std::string_view text) {
+  auto const space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+  while (!text.empty() && space(text.front())) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && space(text.back())) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+std::vector<std::string_view> split(std::string_view text, char separator) {
+  std::vector<std::string_view> parts;
+  for (std::size_t start = 0;;) {
+    auto const end = text.find(separator, start);
+    parts.push_back(trim(text.substr(start, end == std::string_view::npos ? end : end - start)));
+    if (end == std::string_view::npos) {
+      return parts;
+    }
+    start = end + 1;
+  }
+}
+
+std::optional<double> parse_number(std::string_view text) {
+  text = trim(text);
+  if (text.starts_with('+')) {
+    text.remove_prefix(1);
+  }
+  double value = 0;
+  auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec != std::errc{} || end != text.data() + text.size()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::string lower(std::string_view text) {
+  std::string out{text};
+  std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return out;
+}
+
+std::string format(char const *pattern, double value) {
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), pattern, value);
+  return buffer;
+}
+
+Error invalid(std::string message) { return Error{Code::invalid_argument, "fsh: " + std::move(message), ""}; }
+Error device_error(std::string message, Id id = {}) { return Error{Code::device_error, "fsh: " + std::move(message), std::move(id)}; }
+std::unexpected<Error> cancelled(std::string what) {
+  return std::unexpected{Error{Code::cancelled, "fsh: " + std::move(what), ""}};
+}
+
+std::optional<std::string_view> find_name(auto const &table, std::string_view key) {
+  for (auto const &[name, id] : table) {
+    if (name == key) {
+      return id;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string_view> find_scpi(auto const &table, std::string_view id) {
+  for (auto const &[name, value] : table) {
+    if (value == id) {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+// The identity of an *IDN? reply when it is an FSH.
+struct Identity {
+  std::string model;
+  std::string serial;
+  std::string firmware;
+};
+
+std::optional<Identity> read_idn(std::string_view reply) {
+  auto const parts = split(reply, ',');
+  if (parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1]) == models.end()) {
+    return std::nullopt;
+  }
+  return Identity{std::string{parts[1]}, std::string{parts[2]}, std::string{parts[3]}};
+}
+
+double top_frequency_hz(std::string_view model) {
+  if (model == "FSH4") {
+    return 3.6e9;
+  }
+  if (model == "FSH8") {
+    return 8e9;
+  }
+  if (model == "FSH13") {
+    return 13.6e9;
+  }
+  return 20e9;
+}
+
+std::string canonical_key(FshLocator const &locator) { return lower(locator.host) + ":" + std::to_string(locator.port); }
+
+std::optional<double> real_of(Value const &value) {
+  if (auto const *number = std::get_if<double>(&value)) {
+    return *number;
+  }
+  if (auto const *integer = std::get_if<std::int64_t>(&value)) {
+    return static_cast<double>(*integer);
+  }
+  return std::nullopt;
+}
+
+bool value_equals(Value const &left, Value const &right) {
+  if (left.index() != right.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &a) -> bool {
+        using T = std::decay_t<decltype(a)>;
+        if constexpr (std::is_same_v<T, Table>) {
+          auto const &b = std::get<Table>(right);
+          return a.columns == b.columns && a.rows == b.rows;
+        } else {
+          return a == std::get<T>(right);
+        }
+      },
+      left);
+}
+
+// Numbers are equal when |a - b| <= 1e-6 + 1e-9 |a| (§2c); other values by equality.
+bool same_value(Value const &requested, Value const &read_back) {
+  auto const a = real_of(requested);
+  auto const b = real_of(read_back);
+  if (a && b && requested.index() == read_back.index()) {
+    return std::abs(*a - *b) <= 1e-6 + 1e-9 * std::abs(*a);
+  }
+  return value_equals(requested, read_back);
+}
+
+// The ids of the parameters, in schema order.
+constexpr std::array<std::string_view, 24> readable{
+    "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
+    "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
+    "trace[1].average_count", "ref_level",  "ref_level.offset", "attenuation",      "attenuation.auto", "preamp",
+    "sweep_time",    "sweep_time.auto",     "continuous",       "options",          "power_source",  "battery_percent"};
+
+bool is_spectrum_id(std::string_view id) {
+  return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
+         id != "sweep.points";
+}
+
+// One measurement started with INIT and not yet delivered (§2d).
+struct Pending {
+  steady_time start;
+  wall_time wall_start;
+  wall_time wall_end;
+  std::uint64_t sequence = 1;
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  Values provenance;
+  double estimate_s = 0; // T
+  bool lost = false;
+  steady_time last_report;
+  FshFlags flags;
+};
+
+enum class Await { none, esr, flags, trace };
+
+class FshDevice final : public Device {
+public:
+  FshDevice(std::unique_ptr<transport::Stream> stream, FshOptions options)
+      : options_{options}, scpi_{std::move(stream), transport::ScpiDialect{"\n", "SYST:ERR?", transport::ScpiErrors::queue, 5000ms},
+                                 [this] { return current_ != nullptr && current_->stop_requested() != StopReason::none; }} {}
+
+  ~FshDevice() override {
+    if (pending_) {
+      std::ignore = scpi_.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
+    }
+  }
+
+  [[nodiscard]] static Result<std::unique_ptr<Device>>
+  open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options);
+
+  Schema schema() override { return schema_; }
+  Result<Values> read(std::span<const Id> ids, Progress &progress) override;
+  Result<WriteReport> write(Values const &changes, Progress &progress) override;
+  Result<Values> run(Id const &action, Values const &arguments, Progress &progress) override;
+  Result<void> acquire(Sink &sink) override;
+
+private:
+  // Makes the running call's Progress the one the Scpi abort callback asks.
+  struct Current {
+    Current(FshDevice &device, Progress &progress) : device_{device}, previous_{device.current_} { device.current_ = &progress; }
+    ~Current() { device_.current_ = previous_; }
+    Current(Current const &) = delete;
+    Current &operator=(Current const &) = delete;
+    FshDevice &device_;
+    Progress *previous_;
+  };
+
+  static Error lift(transport::Error const &error) { return to_device_error(error); }
+  Result<std::string> ask(std::string_view query);
+  Result<void> send(std::string_view command);
+  Result<void> read_settings();
+  Result<void> read_power();
+  Result<std::string> read_mode();
+  Result<void> mode_switch(Progress &progress, bool generator_first);
+  Result<void> wait_for(Progress &progress, std::chrono::steady_clock::duration duration);
+  Result<void> settle(Progress &progress);
+  [[nodiscard]] Result<void> stopped(Progress &progress) const;
+
+  [[nodiscard]] Value value_of(Id const &id) const;
+  [[nodiscard]] Values snapshot() const;
+  [[nodiscard]] Values provenance_now() const;
+  [[nodiscard]] Schema build_schema() const;
+
+  Result<void> check_mode(Sink &sink);
+  Result<void> poll_status(Sink &sink);
+  Result<void> start_measurement(Sink &sink);
+  Result<void> step_measurement(Sink &sink);
+  Result<void> step_lost(Sink &sink);
+  Result<void> process_reply(Sink &sink);
+  Result<void> fail_acquire(Error error, Sink &sink);
+  void report_progress(Progress &progress);
+  [[nodiscard]] double limit_s() const;
+
+  FshOptions options_;
+  transport::Scpi scpi_;
+  Progress *current_ = nullptr;
+  Schema schema_;
+  std::string model_;
+  std::string firmware_;
+  std::string options_text_;
+  double top_hz_ = 20e9;
+  FshSettings s_;
+  std::string mode_ = "analyzer";
+  std::string power_source_ = "mains";
+  std::optional<double> battery_;
+  bool continuous_ = true;
+  bool armed_ = false;
+  std::uint64_t sequence_ = 1;
+  steady_time last_status_{};
+
+  std::optional<Pending> pending_;
+  Await awaiting_ = Await::none;
+  steady_time await_since_{};
+  std::optional<std::string> reply_; // the reply of the awaited query once read, not yet used
+};
+
+Result<std::string> FshDevice::ask(std::string_view query) {
+  auto reply = scpi_.query(query);
+  if (!reply) {
+    return std::unexpected{lift(reply.error())};
+  }
+  return *std::move(reply);
+}
+
+Result<void> FshDevice::send(std::string_view command) {
+  if (auto const sent = scpi_.command(command); !sent) {
+    return std::unexpected{lift(sent.error())};
+  }
+  return {};
+}
+
+Result<void> FshDevice::stopped(Progress &progress) const {
+  if (auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+    return cancelled("the call was ended");
+  }
+  return {};
+}
+
+// Waits in slices of at most 50 ms, checking for a stop between them (§2b).
+Result<void> FshDevice::wait_for(Progress &progress, std::chrono::steady_clock::duration duration) {
+  auto const end = std::chrono::steady_clock::now() + duration;
+  for (;;) {
+    if (auto const ok = stopped(progress); !ok) {
+      return ok;
+    }
+    auto const left = end - std::chrono::steady_clock::now();
+    if (left <= std::chrono::steady_clock::duration::zero()) {
+      return {};
+    }
+    std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(left, slice));
+  }
+}
+
+Result<void> FshDevice::read_settings() {
+  auto const reply = ask(settings_query);
+  if (!reply) {
+    return std::unexpected{reply.error()};
+  }
+  auto const parsed = parse_fsh_settings(*reply);
+  if (!parsed) {
+    return std::unexpected{parsed.error()};
+  }
+  s_ = *parsed;
+  return {};
+}
+
+Result<void> FshDevice::read_power() {
+  auto const source = ask("SYST:POW:SOUR?");
+  if (!source) {
+    return std::unexpected{source.error()};
+  }
+  if (*source == "ADAP") {
+    power_source_ = "mains";
+  } else if (*source == "BATT") {
+    power_source_ = "battery";
+  } else {
+    return std::unexpected{device_error("SYST:POW:SOUR? answers '" + *source + "'")};
+  }
+  auto const state = ask("SYST:POW:STAT?");
+  if (!state) {
+    return std::unexpected{state.error()};
+  }
+  auto const charge = parse_fsh_charge(*state);
+  if (!charge) {
+    return std::unexpected{charge.error()};
+  }
+  battery_ = *charge;
+  return {};
+}
+
+Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
+
+std::string mode_message(std::string_view reply) {
+  return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return";
+}
+
+// The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN, so INST? is repeated until it answers SAN.
+Result<void> FshDevice::mode_switch(Progress &progress, bool generator_first) {
+  if (generator_first) { // the generator runs at its kept level until it is lowered (§2b)
+    if (auto const lowered = scpi_.command("SOUR:TG:POW -40"); !lowered && lowered.error().status != transport::Status::device) {
+      return std::unexpected{lift(lowered.error())};
+    }
+  }
+  auto const end = std::chrono::steady_clock::now() + options_.mode_switch_limit;
+  progress.busy_until(end, "switching to the spectrum analyzer");
+  auto const leave = [&](Error error) -> Result<void> {
+    progress.not_busy();
+    return std::unexpected{std::move(error)};
+  };
+  if (auto const sent = scpi_.write("INST SAN"); !sent) {
+    return leave(lift(sent.error()));
+  }
+  for (;;) {
+    if (auto const ok = stopped(progress); !ok) {
+      return leave(ok.error());
+    }
+    auto const left = end - std::chrono::steady_clock::now();
+    if (left <= std::chrono::steady_clock::duration::zero()) {
+      return leave(Error{Code::timeout, "fsh: the FSH did not enter the mode SAN in time", ""});
+    }
+    if (auto const sent = scpi_.write("INST?"); !sent) {
+      return leave(lift(sent.error()));
+    }
+    auto const reply = scpi_.read_reply(std::min<std::chrono::milliseconds>(1000ms, std::chrono::ceil<std::chrono::milliseconds>(left)));
+    if (reply && *reply == "SAN") {
+      break;
+    }
+    if (reply) { // the old mode still answers
+      if (auto const ok = wait_for(progress, std::min<std::chrono::steady_clock::duration>(300ms, left)); !ok) {
+        return leave(ok.error());
+      }
+    } else if (reply.error().status != transport::Status::timeout) {
+      return leave(lift(reply.error()));
+    }
+  }
+  if (auto const ok = wait_for(progress, late_reply_time); !ok) {
+    return leave(ok.error());
+  }
+  if (auto const cleared = send("*CLS"); !cleared) {
+    return leave(cleared.error());
+  }
+  progress.not_busy();
+  mode_ = "analyzer";
+  return {};
+}
+
+// Reads the reply of an awaited query and keeps it for acquire (§2c).
+Result<void> FshDevice::settle(Progress &progress) {
+  while (awaiting_ != Await::none && !reply_) {
+    if (auto const ok = stopped(progress); !ok) {
+      return ok;
+    }
+    auto const reply = scpi_.read_reply(slice);
+    if (reply) {
+      reply_ = *reply;
+    } else if (reply.error().status == transport::Status::timeout) {
+      if (std::chrono::steady_clock::now() - await_since_ >= reply_limit) {
+        awaiting_ = Await::none;
+        if (pending_) {
+          pending_->lost = true;
+        }
+        return std::unexpected{Error{Code::timeout, "fsh: no reply within 5 s", ""}};
+      }
+    } else {
+      return std::unexpected{lift(reply.error())};
+    }
+  }
+  return {};
+}
+
+Value FshDevice::value_of(Id const &id) const {
+  if (id == "mode") {
+    return Value{mode_};
+  }
+  if (id == "sweep.start") {
+    return Value{s_.center_hz - s_.span_hz / 2};
+  }
+  if (id == "sweep.stop") {
+    return Value{s_.center_hz + s_.span_hz / 2};
+  }
+  if (id == "sweep.center") {
+    return Value{s_.center_hz};
+  }
+  if (id == "sweep.span") {
+    return Value{s_.span_hz};
+  }
+  if (id == "sweep.points") {
+    return Value{trace_points};
+  }
+  if (id == "rbw") {
+    return Value{s_.rbw_hz};
+  }
+  if (id == "rbw.auto") {
+    return Value{s_.rbw_auto};
+  }
+  if (id == "vbw") {
+    return Value{s_.vbw_hz};
+  }
+  if (id == "vbw.auto") {
+    return Value{s_.vbw_auto};
+  }
+  if (id == "detector") {
+    return Value{std::string{find_name(detectors, s_.detector).value_or("")}};
+  }
+  if (id == "trace[1].mode") {
+    return Value{std::string{find_name(trace_modes, s_.trace_mode).value_or("")}};
+  }
+  if (id == "trace[1].average_count") {
+    return Value{s_.sweep_count};
+  }
+  if (id == "ref_level") {
+    return Value{s_.ref_level_dbm};
+  }
+  if (id == "ref_level.offset") {
+    return Value{s_.ref_level_offset_db};
+  }
+  if (id == "attenuation") {
+    return Value{s_.attenuation_db};
+  }
+  if (id == "attenuation.auto") {
+    return Value{s_.attenuation_auto};
+  }
+  if (id == "preamp") {
+    return Value{s_.preamp};
+  }
+  if (id == "sweep_time") {
+    return Value{s_.sweep_time_s};
+  }
+  if (id == "sweep_time.auto") {
+    return Value{s_.sweep_time_auto};
+  }
+  if (id == "continuous") {
+    return Value{continuous_};
+  }
+  if (id == "options") {
+    return Value{options_text_};
+  }
+  if (id == "power_source") {
+    return Value{power_source_};
+  }
+  if (id == "battery_percent") {
+    return battery_ ? Value{*battery_} : Value{};
+  }
+  return Value{};
+}
+
+Values FshDevice::snapshot() const {
+  Values out;
+  for (auto const id : readable) {
+    out.emplace_back(Id{id}, value_of(Id{id}));
+  }
+  return out;
+}
+
+Values FshDevice::provenance_now() const {
+  Values out;
+  for (Parameter const &p : schema_.parameters) {
+    if (p.shapes_data && p.access != Access::write) {
+      out.emplace_back(p.id, value_of(p.id));
+    }
+  }
+  return out;
+}
+
+Parameter real_parameter(Id id, std::string label, std::string description, std::string unit, std::string tag, bool shapes) {
+  Parameter p;
+  p.id = std::move(id);
+  p.label = std::move(label);
+  p.description = std::move(description);
+  p.type = Type::real;
+  p.unit = std::move(unit);
+  p.tag = std::move(tag);
+  p.shapes_data = shapes;
+  return p;
+}
+
+Parameter flag_parameter(Id id, std::string label, std::string description, std::string tag, bool shapes, std::string auto_of = {}) {
+  Parameter p = real_parameter(std::move(id), std::move(label), std::move(description), "", std::move(tag), shapes);
+  p.type = Type::boolean;
+  p.auto_of = std::move(auto_of);
+  return p;
+}
+
+Parameter choice_parameter(Id id, std::string label, std::string description, std::string tag, std::vector<Choice> choices) {
+  Parameter p = real_parameter(std::move(id), std::move(label), std::move(description), "", std::move(tag), true);
+  p.type = Type::choice;
+  p.choices = std::move(choices);
+  return p;
+}
+
+Schema FshDevice::build_schema() const {
+  Schema schema;
+  schema.device_label = "R&S " + model_ + " (" + firmware_ + ")";
+  auto &out = schema.parameters;
+
+  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer mode can be entered.", "device.mode",
+                               {Choice{"analyzer", "Spectrum analyzer", ""}, Choice{"network_analyzer", "Network analyzer", ""},
+                                Choice{"other", "Other", ""}});
+  out.push_back(std::move(mode));
+
+  auto window = [&](Id id, char const *label, char const *description, char const *tag, double low) {
+    auto p = real_parameter(std::move(id), label, description, "Hz", tag, true);
+    p.ranges = {Range{low, top_hz_, 0}};
+    out.push_back(std::move(p));
+  };
+  window("sweep.start", "Start", "the low edge of the sweep window.", "spectrum.start", 0);
+  window("sweep.stop", "Stop", "the high edge of the sweep window.", "spectrum.stop", 0);
+  window("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", 9e3);
+  auto span = real_parameter("sweep.span", "Span", "the width of the window; the center stays; 0 is zero span.", "Hz", "spectrum.span", true);
+  span.ranges = {Range{0, 0, 0}, Range{10, top_hz_, 0}};
+  out.push_back(std::move(span));
+
+  Parameter points;
+  points.id = "sweep.points";
+  points.label = "Points";
+  points.description = "the points per trace; the FSH always sweeps 631.";
+  points.type = Type::integer;
+  points.allowed = {static_cast<double>(trace_points)};
+  points.shapes_data = true;
+  points.tag = "spectrum.points";
+  out.push_back(std::move(points));
+
+  auto rbw = real_parameter("rbw", "RBW", "the resolution bandwidth; the FSH rounds other values.", "Hz", "spectrum.rbw", true);
+  rbw.allowed = {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6};
+  out.push_back(std::move(rbw));
+  out.push_back(flag_parameter("rbw.auto", "RBW auto", "the FSH picks the RBW from the span.", "", true, "rbw"));
+  auto vbw = real_parameter("vbw", "VBW", "the video bandwidth; the FSH rounds other values.", "Hz", "spectrum.vbw", true);
+  vbw.allowed = {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6};
+  out.push_back(std::move(vbw));
+  out.push_back(flag_parameter("vbw.auto", "VBW auto", "the FSH couples the VBW to the RBW.", "", true, "vbw"));
+
+  out.push_back(choice_parameter("detector", "Detector", "the detector; the trace mode may couple it.", "spectrum.detector",
+                                 {Choice{"auto_peak", "Auto peak", "peak"}, Choice{"peak", "Positive peak", "peak"},
+                                  Choice{"neg_peak", "Negative peak", "neg_peak"}, Choice{"sample", "Sample", "sample"},
+                                  Choice{"rms", "RMS", "rms"}}));
+  out.push_back(choice_parameter("trace[1].mode", "Trace mode", "what the trace does over the sweeps.", "spectrum.trace_mode",
+                                 {Choice{"clear_write", "Clear/write", "clear_write"}, Choice{"max_hold", "Max hold", "max_hold"},
+                                  Choice{"min_hold", "Min hold", "min_hold"}, Choice{"average", "Average", "average"}}));
+  auto count = real_parameter("trace[1].average_count", "Sweep count", "the sweeps one measurement runs for the hold and average modes.", "",
+                              "spectrum.average_count", true);
+  count.type = Type::integer;
+  count.ranges = {Range{1, 999, 1}};
+  out.push_back(std::move(count));
+
+  auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
+                              "dBm", "spectrum.ref_level", true);
+  level.ranges = {Range{-120, 30, 0}};
+  out.push_back(std::move(level));
+  auto offset = real_parameter("ref_level.offset", "Level offset", "a gain or loss in front of the input that the levels include.", "dB", "", true);
+  offset.ranges = {Range{-200, 200, 0}};
+  out.push_back(std::move(offset));
+  auto attenuation = real_parameter("attenuation", "Attenuation", "the input attenuation.", "dB", "spectrum.attenuation", true);
+  attenuation.ranges = {Range{0, 40, 5}};
+  out.push_back(std::move(attenuation));
+  out.push_back(flag_parameter("attenuation.auto", "Attenuation auto", "the FSH picks the attenuation from the reference level.", "", true,
+                               "attenuation"));
+  out.push_back(flag_parameter("preamp", "Preamp", "the preamplifier at the input.", "spectrum.preamp", true));
+  auto sweep_time = real_parameter("sweep_time", "Sweep time", "the time of one sweep.", "s", "spectrum.sweep_time", true);
+  sweep_time.ranges = {Range{0, 1000, 0}};
+  out.push_back(std::move(sweep_time));
+  out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "the FSH picks the sweep time.", "", true, "sweep_time"));
+  out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false));
+
+  Parameter options;
+  options.id = "options";
+  options.label = "Options";
+  options.description = "the options the FSH reports.";
+  options.type = Type::text;
+  options.access = Access::read;
+  out.push_back(std::move(options));
+  auto source = choice_parameter("power_source", "Power source", "where the FSH gets its power.", "", {Choice{"mains", "Mains", ""}, Choice{"battery", "Battery", ""}});
+  source.access = Access::read;
+  source.shapes_data = false;
+  out.push_back(std::move(source));
+  auto charge = real_parameter("battery_percent", "Battery", "the battery charge; no value without a battery.", "%", "", false);
+  charge.access = Access::read;
+  charge.ranges = {Range{0, 100, 0}};
+  out.push_back(std::move(charge));
+
+  Action single;
+  single.id = "single_sweep";
+  single.label = "Single sweep";
+  single.description = "arms one measurement; its frame comes from acquire.";
+  single.tag = "spectrum.single_sweep";
+  schema.actions.push_back(std::move(single));
+
+  device::Stream spectrum;
+  spectrum.id = "spectrum";
+  spectrum.label = "Spectrum";
+  spectrum.kind = StreamKind::trace;
+  spectrum.channels = {Id{"trace[1]"}};
+  schema.streams.push_back(std::move(spectrum));
+  return schema;
+}
+
+Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
+  Current current{*this, progress};
+  if (auto const ok = settle(progress); !ok) {
+    return std::unexpected{ok.error()};
+  }
+  std::vector<Id> wanted{ids.begin(), ids.end()};
+  if (wanted.empty()) {
+    for (auto const id : readable) {
+      wanted.emplace_back(id);
+    }
+  }
+  bool need_settings = false;
+  bool need_mode = false;
+  bool need_power = false;
+  for (Id const &id : wanted) {
+    if (std::ranges::find(readable, id) == readable.end()) {
+      return std::unexpected{Error{Code::invalid_argument, "fsh: not a readable parameter", id}};
+    }
+    need_settings = need_settings || is_spectrum_id(id);
+    need_mode = need_mode || id == "mode";
+    need_power = need_power || id == "power_source" || id == "battery_percent";
+  }
+  Values const before = provenance_now();
+  if (need_mode) {
+    auto const reply = read_mode();
+    if (!reply) {
+      return std::unexpected{reply.error()};
+    }
+    if (*reply != "SAN") {
+      return std::unexpected{device_error(mode_message(*reply), "mode")};
+    }
+  }
+  if (need_settings) {
+    if (auto const ok = read_settings(); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
+  if (need_power) {
+    if (auto const ok = read_power(); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
+  if (!std::ranges::equal(before, provenance_now(), [](auto const &a, auto const &b) { return value_equals(a.second, b.second); })) {
+    ++sequence_; // a shaping value changed on the device (§6.1)
+  }
+  Values out;
+  for (Id const &id : wanted) {
+    out.emplace_back(id, value_of(id));
+  }
+  return out;
+}
+
+// What is wrong with a requested value, "" when nothing.
+std::string check_entry(Id const &id, Value const &value) {
+  static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
+                                                "ref_level", "ref_level.offset", "attenuation", "sweep_time"};
+  static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous"};
+  if (id == "options" || id == "power_source" || id == "battery_percent") {
+    return id + " is read-only";
+  }
+  if (reals.contains(id)) {
+    auto const number = real_of(value);
+    if (!number) {
+      return id + ": a number is expected";
+    }
+    return std::isfinite(*number) ? "" : id + ": the number is not finite";
+  }
+  if (flags.contains(id)) {
+    return std::holds_alternative<bool>(value) ? "" : id + ": true or false is expected";
+  }
+  if (id == "sweep.points") {
+    auto const *whole = std::get_if<std::int64_t>(&value);
+    if (whole == nullptr) {
+      return id + ": a whole number is expected";
+    }
+    return *whole == trace_points ? "" : id + ": the FSH sweeps 631 points";
+  }
+  if (id == "trace[1].average_count") {
+    return std::holds_alternative<std::int64_t>(value) ? "" : id + ": a whole number is expected";
+  }
+  auto const *text = std::get_if<std::string>(&value);
+  if (id == "mode") {
+    if (text == nullptr || (*text != "analyzer" && *text != "network_analyzer" && *text != "other")) {
+      return id + ": analyzer, network_analyzer or other is expected";
+    }
+    return *text == "analyzer" ? "" : id + ": only the analyzer mode can be entered (P7a)";
+  }
+  if (id == "detector") {
+    return text != nullptr && find_scpi(detectors, *text) ? "" : id + ": not one of the detectors";
+  }
+  if (id == "trace[1].mode") {
+    return text != nullptr && find_scpi(trace_modes, *text) ? "" : id + ": not one of the trace modes";
+  }
+  return id + ": no such parameter";
+}
+
+Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) {
+  Current current{*this, progress};
+  if (auto const ok = settle(progress); !ok) {
+    return std::unexpected{ok.error()};
+  }
+  WriteReport report;
+  auto &results = report.results;
+  std::map<std::string, std::size_t> valid; // id -> index of the entries the plugin accepts
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    auto const &[id, value] = changes[i];
+    auto const problem = check_entry(id, value);
+    results.push_back(WriteResult{id, problem.empty() ? Outcome::applied : Outcome::rejected, Value{}, problem});
+    if (problem.empty()) {
+      valid[id] = i;
+    }
+  }
+  auto const has = [&](char const *id) { return valid.contains(id); };
+  auto const entry = [&](char const *id) -> Value const & { return changes[valid.at(id)].second; };
+  auto const number = [&](char const *id) { return *real_of(entry(id)); };
+  auto const flag = [&](char const *id) { return std::get<bool>(entry(id)); };
+  auto const on_off = [&](char const *id) { return flag(id) ? "ON" : "OFF"; };
+
+  // The window acts in request order on the center and span of the last settings query (§2c).
+  double center = s_.center_hz;
+  double span = s_.span_hz;
+  std::vector<std::size_t> window;
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    auto const &id = changes[i].first;
+    if (!valid.contains(id) || valid[id] != i || !(id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span")) {
+      continue;
+    }
+    window.push_back(i);
+    double const wanted = *real_of(changes[i].second);
+    double const start = center - span / 2;
+    double const stop = center + span / 2;
+    if (id == "sweep.start") {
+      span = stop - wanted;
+      center = (wanted + stop) / 2;
+    } else if (id == "sweep.stop") {
+      span = wanted - start;
+      center = (start + wanted) / 2;
+    } else if (id == "sweep.center") {
+      center = wanted;
+    } else {
+      span = wanted;
+    }
+  }
+  bool const window_ok = span >= 0;
+  if (!window_ok) {
+    for (std::size_t const i : window) {
+      results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, changes[i].first + ": the window must end above its start"};
+      valid.erase(changes[i].first);
+    }
+  }
+
+  // The commands in the order of §2c; each belongs to the entries that asked for it.
+  struct Command {
+    std::string text;
+    std::vector<std::size_t> entries;
+  };
+  std::vector<Command> commands;
+  auto const add = [&](std::string text, std::initializer_list<char const *> ids) {
+    Command command{std::move(text), {}};
+    for (auto const *id : ids) {
+      if (has(id)) {
+        command.entries.push_back(valid.at(id));
+      }
+    }
+    if (!command.entries.empty()) {
+      commands.push_back(std::move(command));
+    }
+  };
+  if (window_ok && !window.empty()) {
+    add("FREQ:SPAN " + format("%.3f", span), {"sweep.start", "sweep.stop", "sweep.span"});
+    add("FREQ:CENT " + format("%.3f", center), {"sweep.start", "sweep.stop", "sweep.center"});
+  }
+  if (has("rbw.auto")) {
+    add(std::string{"BAND:AUTO "} + on_off("rbw.auto"), {"rbw.auto"});
+  }
+  if (has("rbw")) {
+    add("BAND " + format("%.0f", number("rbw")), {"rbw"});
+  }
+  if (has("vbw.auto")) {
+    add(std::string{"BAND:VID:AUTO "} + on_off("vbw.auto"), {"vbw.auto"});
+  }
+  if (has("vbw")) {
+    add("BAND:VID " + format("%.0f", number("vbw")), {"vbw"});
+  }
+  if (has("trace[1].mode")) {
+    add("DISP:TRAC:MODE " + std::string{*find_scpi(trace_modes, std::get<std::string>(entry("trace[1].mode")))}, {"trace[1].mode"});
+  }
+  if (has("trace[1].average_count")) {
+    add("SWE:COUN " + std::to_string(std::get<std::int64_t>(entry("trace[1].average_count"))), {"trace[1].average_count"});
+  }
+  if (has("detector")) {
+    add("DET " + std::string{*find_scpi(detectors, std::get<std::string>(entry("detector")))}, {"detector"});
+  }
+  if (has("attenuation.auto") && flag("attenuation.auto")) {
+    add("INP:ATT:AUTO ON", {"attenuation.auto"});
+  }
+  if (has("ref_level.offset")) {
+    add("DISP:TRAC:Y:RLEV:OFFS " + format("%g", number("ref_level.offset")), {"ref_level.offset"});
+  }
+  if (has("ref_level")) {
+    add("DISP:TRAC:Y:RLEV " + format("%g", number("ref_level")), {"ref_level"});
+  }
+  if (has("attenuation.auto") && !flag("attenuation.auto")) {
+    add("INP:ATT:AUTO OFF", {"attenuation.auto"});
+  }
+  if (has("attenuation")) {
+    add("INP:ATT " + format("%g", number("attenuation")), {"attenuation"});
+  }
+  if (has("preamp")) {
+    add(std::string{"INP:GAIN:STAT "} + on_off("preamp"), {"preamp"});
+  }
+  if (has("sweep_time.auto")) {
+    add(std::string{"SWE:TIME:AUTO "} + on_off("sweep_time.auto"), {"sweep_time.auto"});
+  }
+  if (has("sweep_time")) {
+    add("SWE:TIME " + format("%g", number("sweep_time")), {"sweep_time"});
+  }
+
+  Values const before = snapshot();
+  bool sent = false;
+  bool shapes_sent = false;
+  bool const shapes_entry = std::ranges::any_of(valid, [](auto const &item) { return item.first != "continuous"; });
+  if (pending_ && shapes_entry) { // the write drops the measurement (§4.2)
+    if (auto const aborted = send("ABOR"); !aborted) {
+      return std::unexpected{aborted.error()};
+    }
+    if (auto const cleared = send("*CLS"); !cleared) {
+      return std::unexpected{cleared.error()};
+    }
+    pending_.reset();
+    awaiting_ = Await::none;
+    reply_.reset();
+  }
+  if (has("mode")) {
+    auto const reply = read_mode();
+    if (!reply) {
+      return std::unexpected{reply.error()};
+    }
+    if (*reply != "SAN") {
+      if (auto const switched = mode_switch(progress, true); !switched) {
+        return std::unexpected{switched.error()};
+      }
+      sent = shapes_sent = true;
+    }
+  }
+  for (Command const &command : commands) {
+    auto const done = scpi_.command(command.text);
+    sent = shapes_sent = true;
+    if (!done) {
+      if (done.error().status != transport::Status::device) {
+        return std::unexpected{lift(done.error())};
+      }
+      for (std::size_t const i : command.entries) {
+        results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, lift(done.error()).message};
+      }
+    }
+  }
+  if (has("continuous")) {
+    continuous_ = flag("continuous");
+  }
+  if (sent) {
+    if (auto const ok = read_settings(); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    if (results[i].outcome == Outcome::rejected) {
+      continue;
+    }
+    results[i].value = value_of(changes[i].first);
+    if (!same_value(changes[i].second, results[i].value)) {
+      results[i].outcome = Outcome::coerced;
+    }
+  }
+  bool shapes_changed = shapes_sent;
+  auto const after = snapshot();
+  for (std::size_t i = 0; i < after.size(); ++i) {
+    if (!value_equals(before[i].second, after[i].second)) {
+      report.changed.push_back(after[i]);
+      shapes_changed = shapes_changed || after[i].first != "continuous";
+    }
+  }
+  if (shapes_changed) {
+    ++sequence_;
+  }
+  report.settings_sequence = sequence_;
+  return report;
+}
+
+Result<Values> FshDevice::run(Id const &action, Values const &, Progress &progress) {
+  Current current{*this, progress};
+  if (auto const ok = settle(progress); !ok) {
+    return std::unexpected{ok.error()};
+  }
+  if (action != "single_sweep") {
+    return std::unexpected{Error{Code::invalid_argument, "fsh: no such action", action}};
+  }
+  armed_ = true;
+  return Values{};
+}
+
+double FshDevice::limit_s() const {
+  return std::max(std::chrono::duration<double>(options_.sweep_limit_floor).count(), 2 * (pending_ ? pending_->estimate_s : 0));
+}
+
+void FshDevice::report_progress(Progress &progress) {
+  auto const now = std::chrono::steady_clock::now();
+  if (now - pending_->last_report >= progress_interval) {
+    pending_->last_report = now;
+    auto const elapsed = std::chrono::duration<double>(now - pending_->start).count();
+    progress.report(std::min(0.99, elapsed / pending_->estimate_s), "sweep");
+  }
+}
+
+Result<void> FshDevice::check_mode(Sink &sink) {
+  auto const reply = read_mode();
+  if (!reply) {
+    return std::unexpected{reply.error()};
+  }
+  if (*reply == "SAN") {
+    if (mode_ != "analyzer") {
+      mode_ = "analyzer";
+      ++sequence_;
+      sink.changed({{Id{"mode"}, Value{mode_}}}, sequence_);
+    }
+    return {};
+  }
+  mode_ = *reply == "NAN" ? "network_analyzer" : "other";
+  ++sequence_;
+  sink.changed({{Id{"mode"}, Value{mode_}}}, sequence_);
+  return std::unexpected{device_error(mode_message(*reply), "mode")};
+}
+
+Result<void> FshDevice::poll_status(Sink &sink) {
+  Values const before = snapshot();
+  if (auto const ok = read_settings(); !ok) {
+    return ok;
+  }
+  if (auto const ok = read_power(); !ok) {
+    return ok;
+  }
+  last_status_ = std::chrono::steady_clock::now();
+  Values changed;
+  bool shapes = false;
+  auto const after = snapshot();
+  for (std::size_t i = 0; i < after.size(); ++i) {
+    if (!value_equals(before[i].second, after[i].second)) {
+      changed.push_back(after[i]);
+      auto const parameter = std::ranges::find(schema_.parameters, after[i].first, &Parameter::id);
+      shapes = shapes || (parameter != schema_.parameters.end() && parameter->shapes_data);
+    }
+  }
+  if (!changed.empty()) {
+    if (shapes) {
+      ++sequence_;
+    }
+    sink.changed(std::move(changed), sequence_);
+  }
+  return {};
+}
+
+Result<void> FshDevice::start_measurement(Sink &sink) {
+  if (auto const sent = scpi_.write("*CLS;:INIT;*OPC"); !sent) {
+    return std::unexpected{lift(sent.error())};
+  }
+  Pending p;
+  p.start = std::chrono::steady_clock::now();
+  p.wall_start = std::chrono::system_clock::now();
+  p.sequence = sequence_;
+  p.center_hz = s_.center_hz;
+  p.span_hz = s_.span_hz;
+  p.sweep_time_s = s_.sweep_time_s;
+  p.provenance = provenance_now();
+  p.estimate_s = static_cast<double>(std::max<std::int64_t>(1, s_.sweep_count)) * (s_.sweep_time_s + sweep_overhead_s);
+  p.last_report = p.start;
+  armed_ = false;
+  pending_ = std::move(p);
+  awaiting_ = Await::none;
+  reply_.reset();
+  sink.report(0, "sweep");
+  return {};
+}
+
+Result<void> FshDevice::fail_acquire(Error error, Sink &sink) {
+  if (error.code == Code::cancelled) {
+    if (auto const stop = sink.stop_requested(); stop == StopReason::pause || stop == StopReason::idle) {
+      return {}; // an abort of a wait for a pause or idle ends the call without an error
+    }
+  }
+  return std::unexpected{std::move(error)};
+}
+
+Result<void> FshDevice::process_reply(Sink &sink) {
+  std::string const reply = *std::exchange(reply_, std::nullopt);
+  auto const kind = std::exchange(awaiting_, Await::none);
+  Pending &p = *pending_;
+  if (kind == Await::esr) {
+    unsigned bits = 0;
+    auto const text = trim(reply);
+    if (std::from_chars(text.data(), text.data() + text.size(), bits).ec != std::errc{}) {
+      pending_.reset();
+      return std::unexpected{device_error("*ESR? answers '" + reply + "'")};
+    }
+    if ((bits & error_bits) != 0) {
+      pending_.reset();
+      auto const queue = scpi_.check_errors();
+      return std::unexpected{device_error("the FSH reports an error during the measurement (event status " + reply + ")" +
+                                          (queue ? "" : ": " + queue.error().message))};
+    }
+    if ((bits & 1U) != 0) {
+      p.wall_end = std::chrono::system_clock::now();
+      if (auto const sent = scpi_.write("STAT:QUES?;:STAT:QUES:POW?"); !sent) {
+        return std::unexpected{lift(sent.error())};
+      }
+      awaiting_ = Await::flags;
+      await_since_ = std::chrono::steady_clock::now();
+    } else {
+      std::this_thread::sleep_for(poll_interval);
+    }
+    return {};
+  }
+  if (kind == Await::flags) {
+    auto const flags = fsh_flags(reply);
+    if (!flags) {
+      pending_.reset();
+      return std::unexpected{flags.error()};
+    }
+    p.flags = *flags;
+    if (auto const sent = scpi_.write("TRAC:DATA? TRACE1"); !sent) {
+      return std::unexpected{lift(sent.error())};
+    }
+    awaiting_ = Await::trace;
+    await_since_ = std::chrono::steady_clock::now();
+    return {};
+  }
+  auto levels = parse_fsh_trace(reply);
+  if (!levels) {
+    pending_.reset();
+    return std::unexpected{levels.error()};
+  }
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.settings_sequence = p.sequence;
+  frame.time_start = p.wall_start;
+  frame.time = p.wall_end;
+  if (p.span_hz == 0) { // zero span: the axis is time (§2d)
+    frame.x = Axis{Grid{0, p.sweep_time_s, static_cast<std::uint32_t>(trace_points)}, "s"};
+  } else {
+    frame.x = Axis{Grid{p.center_hz - p.span_hz / 2, p.center_hz + p.span_hz / 2, static_cast<std::uint32_t>(trace_points)}, "Hz"};
+  }
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBm", std::move(*levels)});
+  frame.provenance = std::move(p.provenance);
+  frame.uncalibrated = p.flags.uncalibrated;
+  frame.overload = p.flags.overload;
+  pending_.reset();
+  sink.frame(std::move(frame));
+  return {};
+}
+
+// A measurement that outlived its limit: *ESR? is polled until the FSH has finished it, the trace is not read (§2d step 6).
+Result<void> FshDevice::step_lost(Sink &sink) {
+  auto const reply = scpi_.query("*ESR?");
+  if (!reply) {
+    return std::unexpected{lift(reply.error())};
+  }
+  unsigned bits = 0;
+  auto const text = trim(*reply);
+  if (std::from_chars(text.data(), text.data() + text.size(), bits).ec != std::errc{}) {
+    pending_.reset();
+    return std::unexpected{device_error("*ESR? answers '" + *reply + "'")};
+  }
+  if ((bits & error_bits) != 0) {
+    pending_.reset();
+    return std::unexpected{device_error("the FSH reports an error (event status " + *reply + ")")};
+  }
+  if ((bits & 1U) != 0) {
+    pending_.reset();
+    return {};
+  }
+  report_progress(sink);
+  std::this_thread::sleep_for(poll_interval);
+  return {};
+}
+
+Result<void> FshDevice::step_measurement(Sink &sink) {
+  report_progress(sink);
+  if (pending_->lost) {
+    return step_lost(sink);
+  }
+  if (awaiting_ == Await::none) {
+    if (auto const sent = scpi_.write("*ESR?"); !sent) {
+      return std::unexpected{lift(sent.error())};
+    }
+    awaiting_ = Await::esr;
+    await_since_ = std::chrono::steady_clock::now();
+    reply_.reset();
+  }
+  if (!reply_) {
+    auto const got = scpi_.read_reply(slice);
+    if (got) {
+      reply_ = *got;
+    } else if (got.error().status != transport::Status::timeout) {
+      return std::unexpected{lift(got.error())};
+    } else if (std::chrono::steady_clock::now() - await_since_ >= reply_limit) {
+      awaiting_ = Await::none;
+      pending_->lost = true;
+      return std::unexpected{Error{Code::timeout, "fsh: no reply within 5 s", ""}};
+    }
+  }
+  if (std::chrono::duration<double>(std::chrono::steady_clock::now() - pending_->start).count() > limit_s()) {
+    pending_->lost = true; // the measurement is not aborted (§4.5)
+    awaiting_ = Await::none;
+    reply_.reset();
+    return std::unexpected{Error{Code::timeout, "fsh: the measurement did not end in time", ""}};
+  }
+  return reply_ ? process_reply(sink) : Result<void>{};
+}
+
+Result<void> FshDevice::acquire(Sink &sink) {
+  Current current{*this, sink};
+  bool mode_checked = false;
+  for (;;) {
+    if (auto const stop = sink.stop_requested(); stop != StopReason::none) {
+      return stop == StopReason::close ? cancelled("acquire was ended by close") : Result<void>{};
+    }
+    if (!pending_) {
+      bool const status_due = std::chrono::steady_clock::now() - last_status_ >= options_.status_interval;
+      if (!mode_checked || status_due) {
+        auto ok = check_mode(sink);
+        mode_checked = true;
+        if (ok && status_due) {
+          ok = poll_status(sink);
+        }
+        if (!ok) {
+          return fail_acquire(ok.error(), sink);
+        }
+      }
+      if (!continuous_ && !armed_) {
+        return {};
+      }
+      if (auto const started = start_measurement(sink); !started) {
+        return fail_acquire(started.error(), sink);
+      }
+      continue;
+    }
+    if (auto const stepped = step_measurement(sink); !stepped) {
+      return fail_acquire(stepped.error(), sink);
+    }
+  }
+}
+
+Result<std::unique_ptr<Device>>
+FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options) {
+  auto device = std::make_unique<FshDevice>(std::move(stream), options);
+  Current current{*device, progress};
+  auto const idn = device->ask("*IDN?");
+  if (!idn) {
+    return std::unexpected{idn.error()};
+  }
+  auto const identity = read_idn(*idn);
+  if (!identity) {
+    return std::unexpected{Error{Code::unsupported,
+                                  "fsh: this is no R&S FSH4, FSH8, FSH13 or FSH20: it answers '" + *idn + "' to *IDN?", ""}};
+  }
+  device->model_ = identity->model;
+  device->firmware_ = identity->firmware;
+  device->top_hz_ = top_frequency_hz(identity->model);
+  auto const opt = device->ask("*OPT?");
+  if (!opt) {
+    return std::unexpected{opt.error()};
+  }
+  device->options_text_ = *opt;
+  if (auto const cleared = device->scpi_.write("*CLS"); !cleared) {
+    return std::unexpected{lift(cleared.error())};
+  }
+  auto const mode = device->read_mode();
+  if (!mode) {
+    return std::unexpected{mode.error()};
+  }
+  if (*mode != "SAN") {
+    if (auto const switched = device->mode_switch(progress, true); !switched) {
+      return std::unexpected{switched.error()};
+    }
+  }
+  for (auto const *command : {"INIT:CONT OFF", "FORM ASC", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM"}) {
+    if (auto const sent = device->send(command); !sent) {
+      return std::unexpected{sent.error()};
+    }
+  }
+  if (auto const ok = device->read_settings(); !ok) {
+    return std::unexpected{ok.error()};
+  }
+  if (auto const ok = device->read_power(); !ok) {
+    return std::unexpected{ok.error()};
+  }
+  device->schema_ = device->build_schema();
+  device->last_status_ = std::chrono::steady_clock::now();
+  host.log(Level::info, "fsh: opened " + device->schema_.device_label);
+  return device;
+}
+
+} // namespace
+
+Result<FshLocator> parse_fsh_locator(std::string_view locator) {
+  auto const colon = locator.find(':');
+  auto const host = locator.substr(0, colon);
+  if (host.empty()) {
+    return std::unexpected{invalid("the address has no host")};
+  }
+  FshLocator out{std::string{host}, default_port};
+  if (colon == std::string_view::npos) {
+    return out;
+  }
+  auto const port = locator.substr(colon + 1);
+  if (port.contains(':')) {
+    return std::unexpected{invalid("the address has a second ':' after the port")};
+  }
+  unsigned value = 0;
+  auto const [end, ec] = std::from_chars(port.data(), port.data() + port.size(), value);
+  if (port.empty() || ec != std::errc{} || end != port.data() + port.size() || value < 1 || value > 65535) {
+    return std::unexpected{invalid("the port '" + std::string{port} + "' is not a number from 1 to 65535")};
+  }
+  out.port = static_cast<std::uint16_t>(value);
+  return out;
+}
+
+bool is_fsh_idn(std::string_view reply) { return read_idn(reply).has_value(); }
+
+Result<FshSettings> parse_fsh_settings(std::string_view reply) {
+  auto const bad = [&](std::string why) { return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")}; };
+  auto const parts = split(reply, ';');
+  if (parts.size() != 20) {
+    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 20");
+  }
+  std::array<double, 20> n{};
+  for (std::size_t const i : {0U, 1U, 2U, 3U, 4U, 5U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 18U}) {
+    auto const value = parse_number(parts[i]);
+    if (!value) {
+      return bad("field " + std::to_string(i + 1) + " of the settings reply is no number");
+    }
+    n[i] = *value;
+  }
+  auto const in = [&](std::size_t i, std::initializer_list<std::string_view> names) {
+    return std::ranges::find(names, parts[i]) != names.end();
+  };
+  if (!find_name(detectors, parts[6])) {
+    return bad("field 7 of the settings reply is no detector");
+  }
+  if (!find_name(trace_modes, parts[7])) {
+    return bad("field 8 of the settings reply is no trace mode");
+  }
+  if (!in(16, {"IMM", "EXT"}) || !in(17, {"POS", "NEG"}) || !in(19, {"INT", "EXT"})) {
+    return bad("field 17, 18 or 20 of the settings reply is not a known name");
+  }
+  FshSettings s;
+  s.center_hz = n[0];
+  s.span_hz = n[1];
+  s.rbw_hz = n[2];
+  s.rbw_auto = n[3] != 0;
+  s.vbw_hz = n[4];
+  s.vbw_auto = n[5] != 0;
+  s.detector = std::string{parts[6]};
+  s.trace_mode = std::string{parts[7]};
+  s.sweep_count = std::llround(n[8]);
+  s.ref_level_dbm = n[9];
+  s.ref_level_offset_db = n[10];
+  s.attenuation_db = n[11];
+  s.attenuation_auto = n[12] != 0;
+  s.preamp = n[13] != 0;
+  s.sweep_time_s = n[14];
+  s.sweep_time_auto = n[15] != 0;
+  s.trigger_source = std::string{parts[16]};
+  s.trigger_slope = std::string{parts[17]};
+  s.impedance_ohm = n[18];
+  s.reference = std::string{parts[19]};
+  return s;
+}
+
+Result<FshFlags> fsh_flags(std::string_view reply) {
+  auto const parts = split(reply, ';');
+  std::array<double, 2> n{};
+  if (parts.size() != 2) {
+    return std::unexpected{device_error("the status reply is not two numbers: '" + std::string{reply} + "'")};
+  }
+  for (std::size_t i = 0; i < 2; ++i) {
+    auto const value = parse_number(parts[i]);
+    if (!value || *value < 0) {
+      return std::unexpected{device_error("the status reply is not two numbers: '" + std::string{reply} + "'")};
+    }
+    n[i] = *value;
+  }
+  auto const questionable = static_cast<std::uint32_t>(n[0]);
+  auto const power = static_cast<std::uint32_t>(n[1]);
+  return FshFlags{(questionable & ((1U << 10U) | (1U << 4U))) != 0, (power & (1U << 2U)) != 0};
+}
+
+Result<std::vector<float>> parse_fsh_trace(std::string_view reply) {
+  std::vector<float> levels;
+  levels.reserve(trace_points);
+  for (auto const part : split(reply, ',')) {
+    auto const value = parse_number(part);
+    if (!value) {
+      return std::unexpected{device_error("the trace holds '" + std::string{part} + "', no number")};
+    }
+    levels.push_back(static_cast<float>(*value));
+  }
+  if (levels.size() != static_cast<std::size_t>(trace_points)) {
+    return std::unexpected{device_error("the trace has " + std::to_string(levels.size()) + " values, not 631")};
+  }
+  return levels;
+}
+
+Result<std::optional<double>> parse_fsh_charge(std::string_view reply) {
+  auto const value = parse_number(reply);
+  if (!value) {
+    return std::unexpected{device_error("SYST:POW:STAT? answers '" + std::string{reply} + "'")};
+  }
+  if (*value > 9.9e37) {
+    return std::optional<double>{};
+  }
+  if (*value < 0 || *value > 100) {
+    return std::unexpected{device_error("SYST:POW:STAT? answers " + std::string{reply} + ", outside 0-100")};
+  }
+  return std::optional<double>{*value};
+}
+
+Result<std::unique_ptr<Device>>
+open_fsh(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options) {
+  return FshDevice::open_device(std::move(stream), host, progress, options);
+}
+
+std::string_view FshDriver::name() const { return "fsh"; }
+
+std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
+  auto const left = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(context.deadline - std::chrono::steady_clock::now()); };
+  auto const locator_of = [](std::string_view address) -> std::optional<FshLocator> {
+    auto const parsed = parse_address(address);
+    if (!parsed || parsed->plugin != "fsh") {
+      return std::nullopt;
+    }
+    auto const locator = parse_fsh_locator(parsed->locator);
+    return locator ? std::optional<FshLocator>{*locator} : std::nullopt;
+  };
+  std::set<std::string> open;
+  for (auto const &address : context.open) {
+    if (auto const locator = locator_of(address)) {
+      open.insert(canonical_key(*locator));
+    }
+  }
+  std::set<std::string> seen;
+  std::vector<Found> found;
+  for (auto const &address : context.configured) {
+    auto const locator = locator_of(address);
+    if (!locator || !seen.insert(canonical_key(*locator)).second) {
+      continue;
+    }
+    if (open.contains(canonical_key(*locator))) {
+      found.push_back(Found{address, "R&S FSH", "", true});
+      continue;
+    }
+    if (left() <= 0ms) {
+      continue;
+    }
+    auto socket = transport::TcpSocket::connect(locator->host, locator->port, std::min<std::chrono::milliseconds>(connect_time, left()));
+    if (!socket || !socket->write("*IDN?\n")) {
+      continue;
+    }
+    auto const reply = socket->read_until("\n", std::max<std::chrono::milliseconds>(0ms, std::min<std::chrono::milliseconds>(2000ms, left())));
+    if (!reply) {
+      continue;
+    }
+    if (auto const identity = read_idn(trim(*reply))) {
+      found.push_back(Found{address, "R&S " + identity->model, identity->serial, false});
+    }
+  }
+  for (transport::UsbDevice const &usb : context.usb) {
+    if (usb.vendor_id != usb_vendor_id || std::ranges::find(models, usb.product) == models.end()) {
+      continue;
+    }
+    FshLocator const locator{std::string{usb_host}, default_port};
+    if (seen.contains(canonical_key(locator))) {
+      continue;
+    }
+    found.push_back(Found{"fsh:" + std::string{usb_host}, "R&S " + usb.product + " on USB", "", open.contains(canonical_key(locator))});
+  }
+  return found;
+}
+
+Result<std::unique_ptr<Device>> FshDriver::open(std::string_view address, Host &host, Progress &progress) {
+  auto const parsed = parse_address(address);
+  if (!parsed) {
+    return std::unexpected{parsed.error()};
+  }
+  if (parsed->plugin != "fsh") {
+    return std::unexpected{invalid("the address '" + std::string{address} + "' is not an fsh address")};
+  }
+  std::optional<std::string> record_path;
+  for (auto const &[key, value] : parsed->options) {
+    if (key != "record") {
+      return std::unexpected{invalid("unknown option " + key)};
+    }
+    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
+  }
+  auto const locator = parse_fsh_locator(parsed->locator);
+  if (!locator) {
+    return std::unexpected{locator.error()};
+  }
+  auto socket = transport::TcpSocket::connect(locator->host, locator->port, connect_time);
+  if (!socket) {
+    return std::unexpected{to_device_error(socket.error())};
+  }
+  std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(std::move(*socket));
+  if (record_path) {
+    auto recorded = transport::record(std::move(stream), *record_path);
+    if (!recorded) {
+      return std::unexpected{to_device_error(recorded.error())};
+    }
+    stream = std::move(*recorded);
+  }
+  return open_fsh(std::move(stream), host, progress);
+}
+
+} // namespace rfbench::plugins::fsh

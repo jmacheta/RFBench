@@ -1,0 +1,46 @@
+{"rfbench_serial_recording":1}
+{"t":6.4e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.110033,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.110148,"dir":"tx","data":"*OPT?\n"}
+{"t":0.126247,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.126385,"dir":"tx","data":"*CLS\n"}
+{"t":0.126419,"dir":"tx","data":"INST?\n"}
+{"t":0.298179,"dir":"rx","data":"NAN\n"}
+{"t":0.29833,"dir":"tx","data":"SOUR:TG:POW -40\n"}
+{"t":0.298393,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.399317,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.39948,"dir":"tx","data":"INST SAN\n"}
+{"t":0.399544,"dir":"tx","data":"INST?\n"}
+{"t":0.606711,"dir":"rx","data":"NAN\n"}
+{"t":0.906349,"dir":"tx","data":"INST?\n"}
+{"t":1.125179,"dir":"rx","data":"NAN\n"}
+{"t":1.424796,"dir":"tx","data":"INST?\n"}
+{"t":2.424042,"dir":"tx","data":"INST?\n"}
+{"t":14.413551,"dir":"tx","data":"INST?\n"}
+{"t":14.621762,"dir":"rx","data":"SAN\n"}
+{"t":14.921139,"dir":"tx","data":"*CLS\n"}
+{"t":14.921228,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":14.953784,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":14.953895,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":14.953928,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":15.256987,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":15.2571,"dir":"tx","data":"FORM ASC\n"}
+{"t":15.257134,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":15.460768,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":15.460891,"dir":"tx","data":"UNIT:POW DBM\n"}
+{"t":15.460925,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":15.878194,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":15.878353,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":15.878401,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":16.172832,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":16.172956,"dir":"tx","data":"TRIG:SOUR IMM\n"}
+{"t":16.17299,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":16.495079,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":16.495212,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n"}
+{"t":17.383852,"dir":"rx","data":"1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50.000000;INT\n"}
+{"t":17.384004,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":17.404591,"dir":"rx","data":"ADAP\n"}
+{"t":17.40467,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":17.420234,"dir":"rx","data":"99.1e+36\n"}
+{"t":17.420524,"dir":"tx","data":"INST?\n"}
+{"t":17.437568,"dir":"rx","data":"SAN\n"}

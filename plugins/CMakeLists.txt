@@ -2,3 +2,4 @@
 add_subdirectory(sim)
 add_subdirectory(tinysa)
 add_subdirectory(rsa)
+add_subdirectory(fsh)

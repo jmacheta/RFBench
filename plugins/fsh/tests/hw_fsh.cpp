@@ -1,0 +1,742 @@
+// The hardware tests of doc/plugins/fsh.md §5 and doc/development/hardware_bench.md: the FSH20 on this bench at RFBENCH_FSH_HOST, with
+// recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set; with RFBENCH_RECORD_DIR set, each
+// records to <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/device/clock.hpp"
+#include "rfbench/device/runner.hpp"
+#include "rfbench/transport/tcp_socket.hpp"
+
+#include "fsh_device.hpp"
+
+namespace {
+
+using namespace rfbench;
+using namespace rfbench::device;
+using namespace rfbench::plugins::fsh;
+using namespace std::chrono_literals;
+using steady_time = std::chrono::steady_clock::time_point;
+
+std::optional<std::string> fsh_host() {
+  char const *enabled = std::getenv("RFBENCH_HARDWARE");
+  char const *host = std::getenv("RFBENCH_FSH_HOST");
+  if (enabled == nullptr || std::string_view{enabled} != "1" || host == nullptr || std::string_view{host}.empty()) {
+    return std::nullopt;
+  }
+  return std::string{host};
+}
+
+std::optional<std::filesystem::path> record_dir() {
+  char const *value = std::getenv("RFBENCH_RECORD_DIR");
+  if (value == nullptr || std::string_view{value}.empty()) {
+    return std::nullopt;
+  }
+  return std::filesystem::path{value};
+}
+
+bool value_equals(Value const &left, Value const &right) {
+  if (left.index() != right.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &a) -> bool {
+        using T = std::decay_t<decltype(a)>;
+        if constexpr (std::is_same_v<T, device::Table>) {
+          auto const &b = std::get<device::Table>(right);
+          return a.columns == b.columns && a.rows == b.rows;
+        } else {
+          return a == std::get<T>(right);
+        }
+      },
+      left);
+}
+
+std::string show(Value const &value) {
+  return std::visit(
+      [](auto const &v) -> std::string {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+          return "none";
+        } else if constexpr (std::is_same_v<T, bool>) {
+          return v ? "true" : "false";
+        } else if constexpr (std::is_same_v<T, std::int64_t> || std::is_same_v<T, double>) {
+          return std::to_string(v);
+        } else if constexpr (std::is_same_v<T, std::string>) {
+          return v;
+        } else {
+          return "(composite)";
+        }
+      },
+      value);
+}
+
+std::string_view outcome_name(Outcome outcome) {
+  return outcome == Outcome::applied ? "applied" : (outcome == Outcome::coerced ? "coerced" : "rejected");
+}
+
+// The Progress and Sink of the bench: it records what the plugin reports and ends acquire by one of its rules (idle after a number of
+// frames, pause or idle at a time, close on request, always idle at a limit so that no call can run on).
+class BenchSink final : public Sink {
+public:
+  void report(double fraction, std::string_view) override {
+    std::lock_guard lock{mutex_};
+    reports_.push_back(fraction);
+  }
+  void busy_until(steady_time, std::string_view) override {
+    std::lock_guard lock{mutex_};
+    ++busy_count_;
+  }
+  void not_busy() override {
+    std::lock_guard lock{mutex_};
+    ++not_busy_count_;
+  }
+  [[nodiscard]] StopReason stop_requested() const override {
+    if (close_.load()) {
+      return StopReason::close;
+    }
+    std::lock_guard lock{mutex_};
+    auto const now = std::chrono::steady_clock::now();
+    if (pause_at_ && now >= *pause_at_) {
+      return StopReason::pause;
+    }
+    if ((idle_after_ != 0 && frames_.size() >= idle_after_) || (limit_ && now >= *limit_)) {
+      return StopReason::idle;
+    }
+    return StopReason::none;
+  }
+  void frame(Frame frame) override {
+    std::lock_guard lock{mutex_};
+    frames_.push_back(std::make_shared<Frame>(std::move(frame)));
+  }
+  void changed(Values values, std::uint64_t) override {
+    std::lock_guard lock{mutex_};
+    changed_.push_back(std::move(values));
+  }
+  void schema_changed() override {}
+
+  void idle_after_frames(std::size_t count) {
+    std::lock_guard lock{mutex_};
+    idle_after_ = count;
+  }
+  void pause_in(std::chrono::milliseconds delay) {
+    std::lock_guard lock{mutex_};
+    pause_at_ = std::chrono::steady_clock::now() + delay;
+  }
+  void stop_in(std::chrono::milliseconds limit) {
+    std::lock_guard lock{mutex_};
+    limit_ = std::chrono::steady_clock::now() + limit;
+  }
+  void request_close() { close_.store(true); }
+
+  [[nodiscard]] std::vector<std::shared_ptr<Frame const>> frames() const {
+    std::lock_guard lock{mutex_};
+    return {frames_.begin(), frames_.end()};
+  }
+  [[nodiscard]] std::vector<double> reports() const {
+    std::lock_guard lock{mutex_};
+    return reports_;
+  }
+  [[nodiscard]] std::size_t busy_count() const {
+    std::lock_guard lock{mutex_};
+    return busy_count_;
+  }
+  [[nodiscard]] std::size_t not_busy_count() const {
+    std::lock_guard lock{mutex_};
+    return not_busy_count_;
+  }
+  [[nodiscard]] std::vector<Values> changed() const {
+    std::lock_guard lock{mutex_};
+    return changed_;
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::atomic<bool> close_{false};
+  std::size_t idle_after_ = 0;
+  std::optional<steady_time> pause_at_;
+  std::optional<steady_time> limit_;
+  std::vector<std::shared_ptr<Frame>> frames_;
+  std::vector<double> reports_;
+  std::size_t busy_count_ = 0;
+  std::size_t not_busy_count_ = 0;
+  std::vector<Values> changed_;
+};
+
+class QuietHost final : public Host {
+public:
+  void log(Level, std::string) override {}
+  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
+};
+
+Value const *find(Values const &values, std::string_view id) {
+  for (auto const &[name, value] : values) {
+    if (name == id) {
+      return &value;
+    }
+  }
+  return nullptr;
+}
+
+double seconds_since(steady_time start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+
+// The one write of fsh.md §5 after open.
+Values standard_write() {
+  return {{Id{"sweep.center"}, Value{433.92e6}},
+          {Id{"sweep.span"}, Value{2e6}},
+          {Id{"rbw.auto"}, Value{false}},
+          {Id{"rbw"}, Value{30e3}},
+          {Id{"vbw.auto"}, Value{true}},
+          {Id{"trace[1].mode"}, Value{std::string{"clear_write"}}},
+          {Id{"trace[1].average_count"}, Value{std::int64_t{1}}},
+          {Id{"ref_level"}, Value{-30.0}},
+          {Id{"attenuation.auto"}, Value{false}},
+          {Id{"attenuation"}, Value{10.0}},
+          {Id{"preamp"}, Value{false}},
+          {Id{"sweep_time.auto"}, Value{true}}};
+}
+
+// The bench FSH: opened over a recorded TCP socket, and reopened after every test so that it ends in spectrum mode with no output.
+class FshHardware : public ::testing::Test {
+protected:
+  void SetUp() override {
+    host_name_ = fsh_host();
+    if (!host_name_) {
+      GTEST_SKIP() << "RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are required";
+    }
+  }
+
+  void TearDown() override {
+    device_.reset(); // writes ABOR when a measurement is pending
+    if (!host_name_) {
+      return;
+    }
+    auto reopened = connect(false, {});
+    EXPECT_TRUE(reopened.has_value()) << (reopened ? "" : reopened.error().message); // open leaves SAN and the generator off (§5)
+  }
+
+  Result<std::unique_ptr<Device>> connect(bool recorded, FshOptions options, std::optional<std::string> name = std::nullopt) {
+    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    if (!socket) {
+      return std::unexpected{to_device_error(socket.error())};
+    }
+    std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(std::move(*socket));
+    if (recorded) {
+      if (auto const dir = record_dir()) {
+        std::filesystem::create_directories(*dir);
+        auto const file = *dir / ((name ? *name : ::testing::UnitTest::GetInstance()->current_test_info()->name()) + std::string{".jsonl"});
+        auto wrapped = transport::record(std::move(stream), file);
+        if (!wrapped) {
+          return std::unexpected{to_device_error(wrapped.error())};
+        }
+        stream = std::move(*wrapped);
+      }
+    }
+    return open_fsh(std::move(stream), host_, progress_, options);
+  }
+
+  // Opens the test's recorded session; status_interval 1 h unless the test says otherwise.
+  void open(std::chrono::milliseconds status_interval = 1h) {
+    FshOptions options;
+    options.status_interval = status_interval;
+    auto opened = connect(true, options);
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    device_ = std::move(*opened);
+  }
+
+  // Writes, logs every outcome, and returns the report.
+  WriteReport write(Values const &changes, char const *what) {
+    auto const start = std::chrono::steady_clock::now();
+    auto report = device_->write(changes, progress_);
+    EXPECT_TRUE(report.has_value()) << what << ": " << (report ? "" : report.error().message);
+    if (!report) {
+      return {};
+    }
+    EXPECT_LT(seconds_since(start), 15.0) << what << ": a write takes more than 15 s";
+    for (auto const &r : report->results) {
+      std::printf("[M] %-28s %-26s %-8s -> %s %s\n", what, r.id.c_str(), std::string{outcome_name(r.outcome)}.c_str(), show(r.value).c_str(),
+                  r.message.c_str());
+    }
+    for (auto const &[id, value] : report->changed) {
+      std::printf("[M]   changed %s = %s\n", id.c_str(), show(value).c_str());
+    }
+    return *report;
+  }
+
+  void write_ok(Values const &changes, char const *what) {
+    auto const report = write(changes, what);
+    for (auto const &r : report.results) {
+      EXPECT_NE(r.outcome, Outcome::rejected) << what << ": " << r.id << ": " << r.message;
+    }
+  }
+
+  // One acquire call that ends idle after the frames, or at the limit.
+  std::vector<std::shared_ptr<Frame const>> measure(std::size_t frames, std::chrono::milliseconds limit) {
+    BenchSink sink;
+    sink.idle_after_frames(frames);
+    sink.stop_in(limit);
+    auto const done = device_->acquire(sink);
+    EXPECT_TRUE(done.has_value()) << (done ? "" : done.error().message);
+    return sink.frames();
+  }
+
+  QuietHost host_;
+  BenchSink progress_;
+  std::optional<std::string> host_name_;
+  std::unique_ptr<Device> device_;
+};
+
+TEST_F(FshHardware, AFshIsDiscoveredAndIdentified) {
+  FshDriver driver;
+  DiscoveryContext context;
+  context.configured = {"fsh:" + *host_name_};
+  context.deadline = std::chrono::steady_clock::now() + 10s;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_TRUE(found[0].label.starts_with("R&S FSH20")) << found[0].label;
+  EXPECT_FALSE(found[0].serial.empty());
+  EXPECT_FALSE(found[0].in_use);
+
+  auto opened = driver.open(found[0].address, host_, progress_);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device_ = std::move(*opened);
+
+  // M5: a second connection while one is open.
+  auto second = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+  if (!second) {
+    std::printf("[M5] the second connection is refused: %s\n", second.error().message.c_str());
+  } else {
+    bool const written = second->write("*IDN?\n").has_value();
+    auto const reply = second->read_until("\n", 3s);
+    std::printf("[M5] the second connection is accepted; written %d; reply: %s\n", written,
+                reply ? reply->c_str() : reply.error().message.c_str());
+  }
+  auto const values = device_->read({}, progress_);
+  ASSERT_TRUE(values.has_value()) << "the open device after the second connection: " << values.error().message;
+  std::printf("[M5] a read({}) of the open device after it: ok, %zu values\n", values->size());
+}
+
+TEST_F(FshHardware, AFshOpens) {
+  open(1000ms);
+  auto const schema = device_->schema();
+  EXPECT_TRUE(schema.device_label.starts_with("R&S FSH20 (")) << schema.device_label;
+  auto const start = std::chrono::steady_clock::now();
+  auto const values = device_->read({}, progress_);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_LT(seconds_since(start), 3.0);
+  ASSERT_NE(find(*values, "mode"), nullptr);
+  EXPECT_EQ(show(*find(*values, "mode")), "analyzer");
+  ASSERT_NE(find(*values, "sweep.points"), nullptr);
+  EXPECT_EQ(std::get<std::int64_t>(*find(*values, "sweep.points")), 631);
+  for (Parameter const &p : schema.parameters) {
+    if (p.access != Access::write) {
+      EXPECT_NE(find(*values, p.id), nullptr) << "no value of " << p.id;
+    }
+  }
+  std::printf("[M] options %s, battery_percent %s, power_source %s\n", show(*find(*values, "options")).c_str(),
+              show(*find(*values, "battery_percent")).c_str(), show(*find(*values, "power_source")).c_str());
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
+  std::this_thread::sleep_for(1100ms);
+  BenchSink first;
+  EXPECT_TRUE(device_->acquire(first).has_value());
+  BenchSink second;
+  EXPECT_TRUE(device_->acquire(second).has_value());
+  EXPECT_TRUE(first.frames().empty());
+  EXPECT_TRUE(second.frames().empty());
+}
+
+TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
+  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until open lowers it (§5).
+  {
+    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    ASSERT_TRUE(socket->write("INST NAN\n").has_value());
+    auto const start = std::chrono::steady_clock::now();
+    bool entered = false;
+    while (!entered && seconds_since(start) < 20.0) {
+      ASSERT_TRUE(socket->write("INST?\n").has_value());
+      auto const reply = socket->read_until("\n", 1s);
+      entered = reply && reply->starts_with("NAN");
+      if (!entered) {
+        std::this_thread::sleep_for(500ms);
+      }
+    }
+    ASSERT_TRUE(entered) << "the FSH did not enter NAN";
+    std::printf("[M] the FSH answered NAN %.1f s after INST NAN\n", seconds_since(start));
+    ASSERT_TRUE(socket->write("SOUR:TG:POW -40\n").has_value());
+  }
+  FshOptions options;
+  options.status_interval = 1h;
+  auto const start = std::chrono::steady_clock::now();
+  auto opened = connect(true, options);
+  double const took = seconds_since(start);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device_ = std::move(*opened);
+  std::printf("[M] open from the network analyzer mode took %.1f s\n", took);
+  EXPECT_GE(took, 10.0);
+  EXPECT_LE(took, 20.0);
+  auto const values = device_->read({Id{"mode"}}, progress_);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_EQ(show((*values)[0].second), "analyzer");
+}
+
+TEST_F(FshHardware, AFshSweepsOnce) {
+  open();
+  write_ok(standard_write(), "standard");
+  auto const start = std::chrono::steady_clock::now();
+  auto const frames = measure(1, 15s);
+  std::printf("[M6] one sweep at 0.02 s took %.3f s\n", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1u);
+  auto const &frame = *frames[0];
+  ASSERT_EQ(frame.channels.size(), 1u);
+  auto const &levels = std::get<std::vector<float>>(frame.channels[0].data);
+  ASSERT_EQ(levels.size(), 631u);
+  EXPECT_TRUE(std::ranges::all_of(levels, [](float v) { return std::isfinite(v); }));
+  auto sorted = levels;
+  std::ranges::sort(sorted);
+  std::printf("[M] trace min %.1f median %.1f max %.1f dBm\n", static_cast<double>(sorted.front()), static_cast<double>(sorted[315]),
+              static_cast<double>(sorted.back()));
+  EXPECT_LT(sorted[315], -80.0f);
+  auto const &grid = std::get<Grid>(frame.x.points);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_DOUBLE_EQ(grid.start, 432.92e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 434.92e6);
+  EXPECT_FALSE(frame.uncalibrated);
+  EXPECT_FALSE(frame.overload);
+}
+
+TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
+  open();
+  write_ok(standard_write(), "standard");
+  write_ok({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}}, "zero span");
+  auto start = std::chrono::steady_clock::now();
+  auto frames = measure(1, 15s);
+  std::printf("[M6] a zero-span sweep of 0.1 s took %.3f s\n", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0]->x.unit, "s");
+  auto const &grid = std::get<Grid>(frames[0]->x.points);
+  std::printf("[M3] zero-span axis %.6f to %.6f s, %u points\n", grid.start, grid.stop, grid.count);
+  EXPECT_DOUBLE_EQ(grid.start, 0.0);
+  EXPECT_EQ(std::get<std::vector<float>>(frames[0]->channels[0].data).size(), 631u);
+
+  write_ok({{Id{"sweep.span"}, Value{2e6}},
+            {Id{"sweep_time.auto"}, Value{true}},
+            {Id{"trace[1].mode"}, Value{std::string{"average"}}},
+            {Id{"trace[1].average_count"}, Value{std::int64_t{4}}}},
+           "average");
+  start = std::chrono::steady_clock::now();
+  frames = measure(1, 20s);
+  std::printf("[M6] four averaged sweeps took %.3f s\n", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(show(*find(frames[0]->provenance, "trace[1].mode")), "average");
+  EXPECT_EQ(std::get<std::int64_t>(*find(frames[0]->provenance, "trace[1].average_count")), 4);
+}
+
+TEST_F(FshHardware, AFshReadsBackEverySetting) {
+  open();
+  write_ok(standard_write(), "standard");
+  auto const real = [](char const *id, double v) { return Values{{Id{id}, Value{v}}}; };
+  auto const flag = [](char const *id, bool v) { return Values{{Id{id}, Value{v}}}; };
+  auto const text = [](char const *id, char const *v) { return Values{{Id{id}, Value{std::string{v}}}}; };
+  struct Step {
+    char const *what;
+    Values changes;
+  };
+  std::vector<Step> steps{
+      {"center", real("sweep.center", 433.5e6)},
+      {"span", real("sweep.span", 4e6)},
+      {"start", real("sweep.start", 433e6)},
+      {"stop", real("sweep.stop", 435e6)},
+      {"rbw 30 kHz", real("rbw", 30e3)},
+      {"rbw 4 kHz", real("rbw", 4e3)},
+      {"rbw.auto true", flag("rbw.auto", true)},
+      {"rbw 100 kHz with rbw.auto on", real("rbw", 100e3)}, // M1: a lone value's effect on its auto switch
+      {"rbw.auto false", flag("rbw.auto", false)},
+      {"vbw 10 kHz", real("vbw", 10e3)},
+      {"vbw.auto true", flag("vbw.auto", true)},
+      {"vbw.auto false", flag("vbw.auto", false)},
+      {"ref_level -30", real("ref_level", -30)},
+      {"offset 3", real("ref_level.offset", 3)},
+      {"offset 0", real("ref_level.offset", 0)},
+      {"attenuation 10", real("attenuation", 10)},
+      {"attenuation 7", real("attenuation", 7)},
+      {"attenuation.auto true", flag("attenuation.auto", true)},
+      {"attenuation 10 with auto on", real("attenuation", 10)}, // M1
+      {"attenuation.auto false", flag("attenuation.auto", false)},
+      {"preamp true", flag("preamp", true)},
+      {"attenuation 40 with preamp", real("attenuation", 40)},
+      {"preamp false", flag("preamp", false)},
+      {"sweep_time 0.0001", real("sweep_time", 0.0001)}, // M3: the manual minimum
+      {"sweep_time 0.001", real("sweep_time", 0.001)},
+      {"sweep_time 0.01", real("sweep_time", 0.01)},
+      {"sweep_time 0.5", real("sweep_time", 0.5)},
+      {"sweep_time.auto true", flag("sweep_time.auto", true)},
+  };
+  for (char const *detector : {"auto_peak", "peak", "neg_peak", "sample", "rms"}) {
+    steps.push_back({detector, text("detector", detector)});
+  }
+  for (char const *mode : {"clear_write", "max_hold", "min_hold", "average"}) {
+    steps.push_back({"neg_peak before the trace mode", text("detector", "neg_peak")}); // M8: does the trace mode change the detector
+    steps.push_back({mode, text("trace[1].mode", mode)});
+  }
+  steps.push_back({"count 4", Values{{Id{"trace[1].average_count"}, Value{std::int64_t{4}}}}});
+  steps.push_back({"continuous false", flag("continuous", false)});
+  steps.push_back({"continuous true", flag("continuous", true)});
+  steps.push_back({"mode analyzer", text("mode", "analyzer")});
+  steps.push_back({"center 433.92 MHz, span 30 GHz", Values{{Id{"sweep.center"}, Value{433.92e6}}, {Id{"sweep.span"}, Value{30e9}}}});
+  for (Step const &step : steps) {
+    (void)write(step.changes, step.what);
+  }
+}
+
+TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
+  open();
+  Values changes = standard_write();
+  for (auto &[id, value] : changes) {
+    if (id == "vbw.auto") { // the standard write has it true; this write sets it false with a vbw
+      value = Value{false};
+    }
+  }
+  changes.emplace_back(Id{"vbw"}, Value{10e3});
+  changes.emplace_back(Id{"detector"}, Value{std::string{"rms"}});
+  changes.emplace_back(Id{"ref_level.offset"}, Value{0.0});
+  changes.emplace_back(Id{"mode"}, Value{std::string{"analyzer"}});
+  changes.emplace_back(Id{"continuous"}, Value{true});
+  // The plugin's order is fixed (§2c); the request is in the reverse of it.
+  auto const rank = [](Id const &id) {
+    static std::vector<std::string> const order{"mode", "sweep.center", "sweep.span", "rbw.auto", "rbw", "vbw.auto", "vbw", "trace[1].mode",
+                                                "trace[1].average_count", "detector", "ref_level.offset", "ref_level", "attenuation.auto",
+                                                "attenuation", "preamp", "sweep_time.auto", "continuous"};
+    return std::ranges::find(order, id) - order.begin();
+  };
+  std::ranges::sort(changes, [&](auto const &a, auto const &b) { return rank(a.first) > rank(b.first); });
+  auto const report = write(changes, "every setting");
+  ASSERT_EQ(report.results.size(), changes.size());
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    EXPECT_EQ(report.results[i].id, changes[i].first);
+    EXPECT_NE(report.results[i].outcome, Outcome::rejected) << report.results[i].id << ": " << report.results[i].message;
+  }
+}
+
+TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
+  open();
+  write_ok(standard_write(), "standard");
+  write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{10.0}}}, "sweep time 10 s");
+  double const estimate = 10.0 + 0.3;
+
+  // Phase 1: one frame, reports, no busy.
+  {
+    BenchSink sink;
+    sink.idle_after_frames(1);
+    sink.stop_in(40s);
+    auto const start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(device_->acquire(sink).has_value());
+    double const took = seconds_since(start);
+    std::printf("[M6] a sweep of 10 s took %.3f s\n", took);
+    ASSERT_EQ(sink.frames().size(), 1u);
+    EXPECT_GE(took, 0.5 * estimate);
+    EXPECT_LE(took, 1.5 * estimate);
+    auto const reports = sink.reports();
+    EXPECT_GE(reports.size(), 10u);
+    EXPECT_TRUE(std::ranges::is_sorted(reports));
+    EXPECT_TRUE(std::ranges::all_of(reports, [](double f) { return f <= 0.99; }));
+    EXPECT_EQ(sink.busy_count(), 0u);
+  }
+
+  // Phase 2: pause 2 s after INIT; a read during the sweep (M7), then that frame arrives.
+  {
+    BenchSink sink;
+    sink.pause_in(2s);
+    ASSERT_TRUE(device_->acquire(sink).has_value());
+    EXPECT_TRUE(sink.frames().empty());
+    auto const start = std::chrono::steady_clock::now();
+    auto const values = device_->read({}, progress_);
+    ASSERT_TRUE(values.has_value()) << values.error().message;
+    EXPECT_LT(seconds_since(start), 3.0);
+    std::printf("[M7] read({}) during a sweep took %.3f s\n", seconds_since(start));
+    auto const frames = measure(1, 40s);
+    EXPECT_EQ(frames.size(), 1u);
+  }
+
+  // Phase 3: a write of rbw during a sweep aborts it; the next frame has the new sequence and rbw.
+  {
+    BenchSink sink;
+    sink.pause_in(2s);
+    ASSERT_TRUE(device_->acquire(sink).has_value());
+    auto const start = std::chrono::steady_clock::now();
+    auto const report = write({{Id{"rbw"}, Value{10e3}}}, "rbw during a sweep");
+    EXPECT_LT(seconds_since(start), 5.0);
+    std::printf("[M7] write of rbw during a sweep took %.3f s\n", seconds_since(start));
+    auto const frames = measure(1, 40s);
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0]->settings_sequence, report.settings_sequence);
+    EXPECT_DOUBLE_EQ(std::get<double>(*find(frames[0]->provenance, "rbw")), 10e3);
+  }
+
+  // Phase 4: continuous off keeps the paused sweep; single_sweep arms one.
+  {
+    BenchSink sink;
+    sink.pause_in(2s);
+    ASSERT_TRUE(device_->acquire(sink).has_value());
+    write_ok({{Id{"continuous"}, Value{false}}}, "continuous off during a sweep");
+    EXPECT_EQ(measure(1, 40s).size(), 1u) << "the paused sweep's frame";
+    EXPECT_EQ(measure(1, 2s).size(), 0u) << "no frame without arming";
+    auto const done = device_->run("single_sweep", {}, progress_);
+    ASSERT_TRUE(done.has_value()) << done.error().message;
+    EXPECT_EQ(measure(1, 40s).size(), 1u) << "the armed sweep";
+  }
+}
+
+TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
+  open();
+  write_ok(standard_write(), "standard");
+  write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{30.0}}}, "sweep time 30 s");
+  BenchSink sink;
+  std::atomic<bool> returned{false};
+  std::optional<steady_time> returned_at;
+  std::thread worker{[&] {
+    auto const result = device_->acquire(sink);
+    returned_at = std::chrono::steady_clock::now();
+    returned.store(true);
+    EXPECT_FALSE(result.has_value());
+  }};
+  std::this_thread::sleep_for(2s);
+  auto const closed_at = std::chrono::steady_clock::now();
+  sink.request_close();
+  worker.join();
+  double const close_took = std::chrono::duration<double>(*returned_at - closed_at).count();
+  std::printf("[M] close returned after %.3f s\n", close_took);
+  EXPECT_LT(close_took, 0.2);
+  auto const start = std::chrono::steady_clock::now();
+  device_.reset();
+  EXPECT_LT(seconds_since(start), 0.2);
+}
+
+// What the runner reports; the sequences it saw and the frames it delivered.
+class RunnerRecorder final : public RunnerEvents {
+public:
+  void schema(Schema, Values, std::uint64_t sequence) override { see(sequence); }
+  void values(Values values, std::uint64_t sequence) override {
+    {
+      std::lock_guard lock{mutex_};
+      values_.push_back(std::move(values));
+    }
+    see(sequence);
+  }
+  void frame(std::shared_ptr<Frame const> frame) override {
+    {
+      std::lock_guard lock{mutex_};
+      frame_times_.push_back(std::chrono::steady_clock::now());
+    }
+    see(frame->settings_sequence);
+  }
+  void busy(std::optional<steady_time>, std::string) override {}
+  void unresponsive(std::optional<steady_time>) override { unresponsive_.store(true); }
+  void progress(OperationId, double, std::string) override {}
+  void closed(std::optional<Error>) override {
+    {
+      std::lock_guard lock{mutex_};
+      closed_ = true;
+    }
+    cv_.notify_all();
+  }
+
+  void see(std::uint64_t sequence) {
+    {
+      std::lock_guard lock{mutex_};
+      if (sequence < last_sequence_ && sequence != 0) {
+        decreased_ = true;
+      }
+      last_sequence_ = std::max(last_sequence_, sequence);
+    }
+    cv_.notify_all();
+  }
+  template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout) {
+    std::unique_lock lock{mutex_};
+    return cv_.wait_for(lock, timeout, predicate);
+  }
+  [[nodiscard]] std::size_t frames() {
+    std::lock_guard lock{mutex_};
+    return frame_times_.size();
+  }
+  [[nodiscard]] std::optional<steady_time> last_frame() {
+    std::lock_guard lock{mutex_};
+    return frame_times_.empty() ? std::nullopt : std::optional<steady_time>{frame_times_.back()};
+  }
+  [[nodiscard]] bool saw(Id const &id, Value const &wanted) {
+    std::lock_guard lock{mutex_};
+    for (auto const &event : values_) {
+      if (auto const *value = find(event, id); value != nullptr && value_equals(*value, wanted)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::atomic<bool> unresponsive_{false};
+  bool decreased_ = false;
+  bool closed_ = false;
+  std::uint64_t last_sequence_ = 0;
+  std::vector<Values> values_;
+  std::vector<steady_time> frame_times_;
+};
+
+TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
+  open();
+  write_ok(standard_write(), "standard");
+  RunnerRecorder recorder;
+  SteadyClock clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  auto const start = std::chrono::steady_clock::now();
+  runner->watch();
+  ASSERT_TRUE(recorder.wait_for([&] { return !recorder.frame_times_.empty(); }, 15s)) << "no frame within 15 s";
+
+  std::atomic<int> state{0};
+  runner->write({{Id{"rbw"}, Value{10e3}}}, [&](Result<WriteReport> report) { state.store(report ? 1 : 2); });
+  ASSERT_TRUE(recorder.wait_for([&] { return state.load() != 0; }, 30s) || state.load() != 0);
+  while (state.load() == 0 && seconds_since(start) < 40.0) {
+    std::this_thread::sleep_for(50ms);
+  }
+  ASSERT_EQ(state.load(), 1) << "the write during acquisition";
+  EXPECT_TRUE(recorder.saw(Id{"rbw"}, Value{10e3}));
+
+  while (seconds_since(start) < 15.0) {
+    std::this_thread::sleep_for(100ms);
+  }
+  state.store(0);
+  runner->write({{Id{"continuous"}, Value{false}}}, [&](Result<WriteReport> report) { state.store(report ? 1 : 2); });
+  while (state.load() == 0 && seconds_since(start) < 30.0) {
+    std::this_thread::sleep_for(50ms);
+  }
+  ASSERT_EQ(state.load(), 1) << "the write of continuous";
+  std::this_thread::sleep_for(2s);
+  auto const frames_after_off = recorder.frames();
+  while (seconds_since(start) < 55.0) {
+    std::this_thread::sleep_for(100ms);
+  }
+  EXPECT_GE(frames_after_off, 2u);
+  EXPECT_EQ(recorder.frames(), frames_after_off) << "frames came after continuous was off";
+  EXPECT_FALSE(recorder.unresponsive_.load());
+  EXPECT_FALSE(recorder.decreased_) << "the settings sequence went down";
+  runner->close();
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_; }, 5s));
+}
+
+} // namespace
