@@ -1,0 +1,220 @@
+#ifndef RFBENCH_PLUGIN_RSA_API_HPP
+#define RFBENCH_PLUGIN_RSA_API_HPP
+
+// The part of the Tektronix RSA API the plugin calls (RSA_API.h 1.0.0014), written with the header's names, enum values and C layout,
+// and the struct Api of function pointers that production fills with dlsym and the unit tests with a scripted fake (doc/plugins/rsa.md §2b).
+
+#include <cstddef>
+#include <cstdint>
+
+namespace rfbench::plugins::rsa::vendor {
+
+// NOLINTBEGIN: the vendor's names, C types and arrays
+/** The status of a call; int holds every code of the library. */
+enum ReturnStatus : int {
+  noError = 0,
+  errorNotConnected = 101,
+  errorIncompatibleFirmware = 102,
+  errorGNSSNotInstalled = 106,
+  errorGNSSNotEnabled = 107,
+  errorParameter = 302,
+  errorParameterTraceLength = 1101,
+  errorSpanIsLessThanRBW = 1103,
+  errorFrequencyOutOfRange = 1104,
+  errorTimeout = 3001,
+  errorTransfer = 3002,
+  errorFailed = 3004,
+  errorDisconnectedDeviceRemoved = 3101,
+  errorDisconnectedIOFinishTransfer = 3106,
+  errorOperationNotSupportedInSimMode = 3105,
+};
+
+/** The array sizes of DEVICE_Search and DEVICE_GetInfo. */
+enum { DEVSRCH_MAX_NUM_DEVICES = 20, DEVSRCH_SERIAL_MAX_STRLEN = 100, DEVSRCH_TYPE_MAX_STRLEN = 20, DEVINFO_MAX_STRLEN = 100 };
+
+/** The identification strings of the analyzer. */
+struct DEVICE_INFO {
+  char nomenclature[DEVINFO_MAX_STRLEN];
+  char serialNum[DEVINFO_MAX_STRLEN];
+  char apiVersion[DEVINFO_MAX_STRLEN];
+  char fwVersion[DEVINFO_MAX_STRLEN];
+  char fpgaVersion[DEVINFO_MAX_STRLEN];
+  char hwVersion[DEVINFO_MAX_STRLEN];
+};
+
+enum FREQREF_SOURCE : int { FRS_INTERNAL = 0, FRS_EXTREF = 1, FRS_GNSS = 2, FRS_USER = 3 };
+
+enum SpectrumWindows : int {
+  SpectrumWindow_Kaiser = 0,
+  SpectrumWindow_Mil6dB = 1,
+  SpectrumWindow_BlackmanHarris = 2,
+  SpectrumWindow_Rectangle = 3,
+  SpectrumWindow_FlatTop = 4,
+  SpectrumWindow_Hann = 5
+};
+enum SpectrumTraces : int { SpectrumTrace1 = 0, SpectrumTrace2 = 1, SpectrumTrace3 = 2 };
+enum SpectrumDetectors : int {
+  SpectrumDetector_PosPeak = 0,
+  SpectrumDetector_NegPeak = 1,
+  SpectrumDetector_AverageVRMS = 2,
+  SpectrumDetector_Sample = 3
+};
+enum SpectrumVerticalUnits : int {
+  SpectrumVerticalUnit_dBm = 0,
+  SpectrumVerticalUnit_Watt = 1,
+  SpectrumVerticalUnit_Volt = 2,
+  SpectrumVerticalUnit_Amp = 3,
+  SpectrumVerticalUnit_dBmV = 4
+};
+
+/** The spectrum settings and, from SPECTRUM_GetSettings, the values the library actually uses. */
+struct Spectrum_Settings {
+  double span;
+  double rbw;
+  bool enableVBW;
+  double vbw;
+  int traceLength;
+  SpectrumWindows window;
+  SpectrumVerticalUnits verticalUnit;
+  double actualStartFreq;
+  double actualStopFreq;
+  double actualFreqStepSize;
+  double actualRBW;
+  double actualVBW;
+  int actualNumIQSamples;
+};
+struct Spectrum_Limits {
+  double maxSpan;
+  double minSpan;
+  double maxRBW;
+  double minRBW;
+  double maxVBW;
+  double minVBW;
+  int maxTraceLength;
+  int minTraceLength;
+};
+struct Spectrum_TraceInfo {
+  std::uint64_t timestamp;
+  std::uint16_t acqDataStatus;
+};
+enum {
+  AcqDataStatus_ADC_OVERRANGE = 0x1,
+  AcqDataStatus_REF_OSC_UNLOCK = 0x2,
+  AcqDataStatus_LOW_SUPPLY_VOLTAGE = 0x10,
+  AcqDataStatus_ADC_DATA_LOST = 0x20,
+};
+
+static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 &&
+              sizeof(DEVICE_INFO) == 600);
+static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
+              offsetof(Spectrum_Settings, actualNumIQSamples) == 88);
+
+// The signatures, declared only to give the function-pointer types of Api; nothing here is defined or called.
+ReturnStatus DEVICE_GetAPIVersion(char *);
+ReturnStatus DEVICE_Search(int *, int[], char[][DEVSRCH_SERIAL_MAX_STRLEN], char[][DEVSRCH_TYPE_MAX_STRLEN]);
+ReturnStatus DEVICE_Connect(int);
+ReturnStatus DEVICE_Disconnect();
+ReturnStatus DEVICE_GetInfo(DEVICE_INFO *);
+ReturnStatus DEVICE_Run();
+ReturnStatus DEVICE_Stop();
+ReturnStatus DEVICE_GetOverTemperatureStatus(bool *);
+char const *DEVICE_GetErrorString(ReturnStatus);
+ReturnStatus ALIGN_GetWarmupStatus(bool *);
+ReturnStatus ALIGN_GetAlignmentNeeded(bool *);
+ReturnStatus CONFIG_Preset();
+ReturnStatus CONFIG_GetMinCenterFreq(double *);
+ReturnStatus CONFIG_GetMaxCenterFreq(double *);
+ReturnStatus CONFIG_SetCenterFreq(double);
+ReturnStatus CONFIG_GetCenterFreq(double *);
+ReturnStatus CONFIG_SetReferenceLevel(double);
+ReturnStatus CONFIG_GetReferenceLevel(double *);
+ReturnStatus CONFIG_SetRFPreampEnable(bool);
+ReturnStatus CONFIG_GetRFPreampEnable(bool *);
+ReturnStatus CONFIG_SetAutoAttenuationEnable(bool);
+ReturnStatus CONFIG_GetAutoAttenuationEnable(bool *);
+ReturnStatus CONFIG_SetRFAttenuator(double);
+ReturnStatus CONFIG_GetRFAttenuator(double *);
+ReturnStatus CONFIG_SetFrequencyReferenceSource(FREQREF_SOURCE);
+ReturnStatus SPECTRUM_SetEnable(bool);
+ReturnStatus SPECTRUM_SetDefault();
+ReturnStatus SPECTRUM_SetSettings(Spectrum_Settings);
+ReturnStatus SPECTRUM_GetSettings(Spectrum_Settings *);
+ReturnStatus SPECTRUM_SetTraceType(SpectrumTraces, bool, SpectrumDetectors);
+ReturnStatus SPECTRUM_GetTraceType(SpectrumTraces, bool *, SpectrumDetectors *);
+ReturnStatus SPECTRUM_GetLimits(Spectrum_Limits *);
+ReturnStatus SPECTRUM_AcquireTrace();
+ReturnStatus SPECTRUM_WaitForTraceReady(int, bool *);
+ReturnStatus SPECTRUM_GetTrace(SpectrumTraces, int, float *, int *);
+ReturnStatus SPECTRUM_GetTraceInfo(Spectrum_TraceInfo *);
+ReturnStatus TRKGEN_GetHwInstalled(bool *);
+ReturnStatus TRKGEN_SetEnable(bool);
+ReturnStatus TRKGEN_GetEnable(bool *);
+ReturnStatus TRKGEN_SetOutputLevel(double);
+ReturnStatus TRKGEN_GetOutputLevel(double *);
+ReturnStatus GNSS_GetHwInstalled(bool *);
+ReturnStatus GNSS_SetAntennaPower(bool);
+ReturnStatus GNSS_GetAntennaPower(bool *);
+// NOLINTEND
+
+// The functions the plugin calls: the one list for the struct, the loader and the fake. ALIGN_RunAlignment and DEVICE_Reset are not in it.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): an X-macro
+#define RFBENCH_RSA_FUNCTIONS(X)                                                                                                                     \
+  X(DEVICE_GetErrorString)                                                                                                                           \
+  X(DEVICE_GetAPIVersion)                                                                                                                            \
+  X(DEVICE_Search)                                                                                                                                   \
+  X(DEVICE_Connect)                                                                                                                                  \
+  X(DEVICE_Disconnect)                                                                                                                               \
+  X(DEVICE_GetInfo)                                                                                                                                  \
+  X(DEVICE_Run)                                                                                                                                      \
+  X(DEVICE_Stop)                                                                                                                                     \
+  X(DEVICE_GetOverTemperatureStatus)                                                                                                                 \
+  X(ALIGN_GetWarmupStatus)                                                                                                                           \
+  X(ALIGN_GetAlignmentNeeded)                                                                                                                        \
+  X(CONFIG_Preset)                                                                                                                                   \
+  X(CONFIG_GetMinCenterFreq)                                                                                                                         \
+  X(CONFIG_GetMaxCenterFreq)                                                                                                                         \
+  X(CONFIG_SetCenterFreq)                                                                                                                            \
+  X(CONFIG_GetCenterFreq)                                                                                                                            \
+  X(CONFIG_SetReferenceLevel)                                                                                                                        \
+  X(CONFIG_GetReferenceLevel)                                                                                                                        \
+  X(CONFIG_SetRFPreampEnable)                                                                                                                        \
+  X(CONFIG_GetRFPreampEnable)                                                                                                                        \
+  X(CONFIG_SetAutoAttenuationEnable)                                                                                                                 \
+  X(CONFIG_GetAutoAttenuationEnable)                                                                                                                 \
+  X(CONFIG_SetRFAttenuator)                                                                                                                          \
+  X(CONFIG_GetRFAttenuator)                                                                                                                          \
+  X(CONFIG_SetFrequencyReferenceSource)                                                                                                              \
+  X(SPECTRUM_SetEnable)                                                                                                                              \
+  X(SPECTRUM_SetDefault)                                                                                                                             \
+  X(SPECTRUM_SetSettings)                                                                                                                            \
+  X(SPECTRUM_GetSettings)                                                                                                                            \
+  X(SPECTRUM_SetTraceType)                                                                                                                           \
+  X(SPECTRUM_GetTraceType)                                                                                                                           \
+  X(SPECTRUM_GetLimits)                                                                                                                              \
+  X(SPECTRUM_AcquireTrace)                                                                                                                           \
+  X(SPECTRUM_WaitForTraceReady)                                                                                                                      \
+  X(SPECTRUM_GetTrace)                                                                                                                               \
+  X(SPECTRUM_GetTraceInfo)                                                                                                                           \
+  X(TRKGEN_GetHwInstalled)                                                                                                                           \
+  X(TRKGEN_SetEnable)                                                                                                                                \
+  X(TRKGEN_GetEnable)                                                                                                                                \
+  X(TRKGEN_SetOutputLevel)                                                                                                                           \
+  X(TRKGEN_GetOutputLevel)                                                                                                                           \
+  X(GNSS_GetHwInstalled)                                                                                                                             \
+  X(GNSS_SetAntennaPower)                                                                                                                            \
+  X(GNSS_GetAntennaPower)
+
+} // namespace rfbench::plugins::rsa::vendor
+
+namespace rfbench::plugins::rsa {
+
+// One pointer per entry of RFBENCH_RSA_FUNCTIONS; a copy is cheap and every copy calls the same library.
+struct Api {
+#define X(name) decltype(&vendor::name) name = nullptr; // NOLINT(bugprone-macro-parentheses,cppcoreguidelines-macro-usage)
+  RFBENCH_RSA_FUNCTIONS(X)
+#undef X
+};
+
+} // namespace rfbench::plugins::rsa
+
+#endif

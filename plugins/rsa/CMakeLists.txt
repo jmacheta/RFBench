@@ -1,0 +1,28 @@
+# The rsa plugin: the Tektronix RSA507A behind its vendor library (doc/plugins/rsa.md). The device is a static library so the module and
+# the tests share it; no source file is compiled into two targets.
+add_library(rfbench_rsa STATIC rsa_device.cpp rsa_library.cpp)
+target_include_directories(rfbench_rsa PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(rfbench_rsa PUBLIC rfbench_device rfbench_transport ${CMAKE_DL_LIBS})
+# the module links this library and still exports only its entry point
+set_target_properties(rfbench_rsa PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+
+rfbench_add_plugin(rsa SOURCES plugin.cpp)
+target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
+
+if (RFBENCH_TESTS)
+  add_executable(rfbench_ut_rsa tests/ut_rsa.cpp)
+  target_link_libraries(rfbench_ut_rsa PRIVATE rfbench_rsa GTest::gtest_main)
+  target_compile_definitions(rfbench_ut_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>")
+  gtest_discover_tests(rfbench_ut_rsa)
+
+  add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
+  target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa GTest::gtest_main)
+  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
+  gtest_discover_tests(rfbench_hw_rsa
+    TEST_FILTER "-RsaHardware.ARsaRunsInARunnerForSixtySeconds"
+    PROPERTIES LABELS hardware TIMEOUT 120)
+  # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
+  gtest_discover_tests(rfbench_hw_rsa
+    TEST_FILTER "RsaHardware.ARsaRunsInARunnerForSixtySeconds"
+    PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
+endif ()
