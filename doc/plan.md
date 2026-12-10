@@ -211,7 +211,7 @@ shown with every trace.
 | P7 | R&S FSH20 plugin: spectrum and network analyzer modes, markers and native measurements of the device, over LAN and USB |
 | P8 | SoapySDR plugin and spectrum from IQ in layer 2 |
 | P9 | LibreVNA plugin |
-| P10a | Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; runs in parallel with the M1 steps |
+| P10a | Done: deb87fd and the review fixes after it. Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; 33 unit and 10 hardware tests. Deviation: the generator-off bound is 20 dB below the peak plus a flat spectrum (noise peaks reach −75 dBm) |
 | P10b | process host `rfb-plugin-host`; the `rsa` plugin moves into it unchanged |
 | P11 | relay (`remote` plugin) |
 | P12 | Windows build |
