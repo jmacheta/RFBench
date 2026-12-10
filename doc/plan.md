@@ -112,7 +112,7 @@ Verification:
 
 ### P4a1 — JSON codec and frame encoder
 
-- [x] Done: this commit. `rfbench/device/json.hpp` and `json.cpp` in `rfbench_device` (nlohmann_json PUBLIC);
+- [x] Done: 8ecd5e5. `rfbench/device/json.hpp` and `json.cpp` in `rfbench_device` (nlohmann_json PUBLIC);
   `rfbench_ut_codec`, 7 tests in suite `Codec`. No deviations.
 
 Scope: the codec and frame encoder of [device model §11](device_model.md#11-serialization) in `sdk/device`, as
