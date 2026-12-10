@@ -231,7 +231,11 @@ Verification: Playwright: change span and see a trace with the new axis; a long 
 
 ### P5d — Command line and logging
 
-- [ ] Not started.
+- [x] Done: ad7c954. argparse `rfb` with `--help` per subcommand, spdlog (`--log-level`, `--log-file`), statistics
+  every 10 s, `transport::traced` in the tinySA and FSH plugins. Deviations: `RunnerEvents::acquire_started()` for the
+  acquire time; `--plugins` stays repeatable; defaults in the help text (argparse `default_value` hides the metavar);
+  `trace` lines stay in the server log (not sent as `device.log`). Bench (FSH, trace): 1.0 frames/s, acquire 1050 ms, of
+  which `INIT` to the first `*ESR?` answer 511 ms and `TRAC:DATA?` (ASCII) 160–250 ms.
 
 Owner feedback after P5c (2026-12-10): the command line has no help, and the terminal shows nothing that helps verify the
 server. Scope:
