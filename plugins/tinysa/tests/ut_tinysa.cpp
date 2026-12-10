@@ -288,6 +288,19 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
   EXPECT_FALSE(found[0].in_use);
 }
 
+// §1: newer firmware enumerates under the tinysa.org ID with a unit serial, which discovery reports.
+TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
+  DiscoveryContext context;
+  context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs-tinysa-org");
+  ASSERT_EQ(context.serial_ports.size(), 1u);
+  TinySaDriver driver;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0].address, "tinysa:/dev/ttyACM0");
+  EXPECT_EQ(found[0].label, "tinySA4");
+  EXPECT_EQ(found[0].serial, "2052305B2039");
+}
+
 // §1: a configured tinysa: address is listed under that exact address when its resolved path is a matching port;
 // other ports and other plugins' addresses are not listed, and two configured addresses for one port list the first only.
 TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {

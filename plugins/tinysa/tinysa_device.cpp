@@ -1378,11 +1378,35 @@ Result<std::unique_ptr<Device>> open_tinysa(std::unique_ptr<Stream> stream, Host
 
 std::string_view TinySaDriver::name() const { return "tinysa"; }
 
+namespace {
+
+/**
+ * Tells whether a USB serial port is a tinySA (§1).
+ *
+ * @param port the port as sysfs describes it
+ *
+ * @return true for the generic STM32 ID or the tinysa.org ID, each with a product name starting "tinySA"
+ */
+bool is_tinysa(transport::UsbSerialPort const &port) {
+  return port.matches(0x0483, 0x5740, "tinySA") || port.matches(0x1781, 0x0a44, "tinySA");
+}
+
+/**
+ * The serial number discovery reports (§1).
+ *
+ * @param port a tinySA port
+ *
+ * @return the USB serial under the tinysa.org ID, empty under the STM32 ID (there it is 400 on every unit)
+ */
+std::string tinysa_serial(transport::UsbSerialPort const &port) { return port.vendor_id == 0x1781 ? port.serial : ""; }
+
+} // namespace
+
 std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
   std::vector<transport::UsbSerialPort> ports;
   for (transport::UsbSerialPort const &port : context.serial_ports) {
-    if (port.matches(0x0483, 0x5740, "tinySA")) {
-      ports.push_back(port); // the USB ID alone is the generic STM32 port, shared with NanoVNA (§1)
+    if (is_tinysa(port)) {
+      ports.push_back(port);
     }
   }
   auto const in_use = [&](std::string const &port_path) {
@@ -1405,14 +1429,14 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
     for (std::size_t i = 0; i < ports.size(); ++i) {
       if (!listed[i] && ports[i].path == path) {
         listed[i] = true;
-        found.push_back(Found{address, ports[i].product, "", in_use(ports[i].path)});
+        found.push_back(Found{address, ports[i].product, tinysa_serial(ports[i]), in_use(ports[i].path)});
         break;
       }
     }
   }
   for (std::size_t i = 0; i < ports.size(); ++i) {
     if (!listed[i]) {
-      found.push_back(Found{"tinysa:" + ports[i].path, ports[i].product, "", in_use(ports[i].path)}); // the USB serial is 400 on every unit (§1)
+      found.push_back(Found{"tinysa:" + ports[i].path, ports[i].product, tinysa_serial(ports[i]), in_use(ports[i].path)});
     }
   }
   return found;
@@ -1437,7 +1461,7 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
   if (port == ports.end()) {
     return std::unexpected(Error{Code::unsupported, "tinysa: " + parsed->locator + " is no USB serial port", ""});
   }
-  if (!port->matches(0x0483, 0x5740, "tinySA")) {
+  if (!is_tinysa(*port)) {
     return std::unexpected(
         Error{Code::unsupported, "tinysa: " + parsed->locator + " answers '" + port->product + "', no tinySA", ""});
   }

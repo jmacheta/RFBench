@@ -2,9 +2,10 @@
 
 ## 1. Identity and connection
 
-- USB CDC serial, USB ID `0483:5740` **and** USB product string starting with `tinySA` (`tinySA` Basic, `tinySA4` Ultra).
-  The ID alone is the generic STM32 virtual COM port and is shared with NanoVNA and development boards. The USB serial is
-  `400` on every unit (ChibiOS default), so `Found::serial` is empty.
+- USB CDC serial, USB ID `0483:5740` or `1781:0a44` **and** USB product string starting with `tinySA` (`tinySA` Basic,
+  `tinySA4` Ultra). `0483:5740` is the generic STM32 virtual COM port, shared with NanoVNA and development boards; its USB
+  serial is `400` on every unit (ChibiOS default), so `Found::serial` is empty. Newer firmware enumerates as `1781:0a44`
+  (manufacturer `tinysa.org`) with a unit serial, which `Found::serial` reports (bench, 2026-12-10).
 - Discovery lists every port of `DiscoveryContext::serial_ports` with this identity and opens none. A configured address
   `tinysa:<path>` (device model §10) is listed under that address when `<path>`, with symlinks resolved
   (`std::filesystem::weakly_canonical`), is such a port; that port is then not listed again under its own path. When two
@@ -97,7 +98,8 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 
 - **Deaf during a scan.** `scan <start> <stop> <points> <outmask>` sweeps and then prints the points; with a low RBW and a wide
   span it takes minutes (the previous driver allowed 10 min), and the device answers nothing until the scan ends. An
-  abandoned scan keeps running; the next command is answered only after it ends.
+  abandoned scan keeps running; the next command is answered only after it ends. The firmware under the tinysa.org USB ID
+  (bench, 2026-12-10) ends an abandoned scan when the port is reopened: the next open succeeds within about 1 s.
 - **Stale input at open.** After a power-up the device prints a `tinySA Shell` banner, and bytes left from an earlier session
   come back as `?` replies (`(null)?`). Open sends an empty line and reads until `ch> ` followed by 50 ms of silence before
   the first command.
