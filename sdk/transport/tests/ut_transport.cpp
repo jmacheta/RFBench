@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -120,6 +121,66 @@ TEST(Recording, ReplayRefusesWhatTheRecordingLacks) {
   EXPECT_EQ((*replayed)->read_until("> ", 1s)->size(), 8U);
   EXPECT_FALSE((*replayed)->write("version\r").has_value()) << "the recording ended";
   EXPECT_EQ((*replayed)->read_until("ch> ", 1ms).error().status, Status::timeout);
+}
+
+namespace {
+
+/**
+ * Collects the lines a traced stream reports.
+ *
+ * @param lines the lines, filled in
+ *
+ * @return a sink for transport::traced
+ */
+[[nodiscard]] std::function<void(std::string)> collector(std::vector<std::string> &lines) {
+  return [&lines](std::string line) { lines.push_back(std::move(line)); };
+}
+
+} // namespace
+
+TEST(Tracing, ReportsEveryWriteAndReadWithTheTimeSinceTheWrite) {
+  auto inner = std::make_unique<ScriptedStream>();
+  ScriptedStream *const seen = inner.get();
+  inner->replies = {"version\r\n"};
+  std::vector<std::string> lines;
+  auto traced_stream = rfbench::transport::traced(std::move(inner), collector(lines));
+  ASSERT_TRUE(traced_stream->write("version\r").has_value());
+  ASSERT_TRUE(traced_stream->read_until("\n", 1s).has_value());
+  ASSERT_EQ(lines.size(), 2U);
+  EXPECT_EQ(lines[0], "> version\\r");
+  EXPECT_TRUE(lines[1].starts_with("< version\\r\\n (+")) << lines[1];
+  EXPECT_TRUE(lines[1].ends_with(" ms)")) << lines[1];
+  EXPECT_EQ(seen->written, "version\r") << "the bytes pass through unchanged";
+}
+
+TEST(Tracing, ShowsBinaryAsItsLengthAndFirstBytes) {
+  auto inner = std::make_unique<ScriptedStream>();
+  std::string const binary = std::string("\xFF\x00", 2) + "garbage\r\n0123456789"; // 21 bytes: past the 16 shown
+  std::vector<std::string> lines;
+  auto traced_stream = rfbench::transport::traced(std::move(inner), collector(lines));
+  ASSERT_TRUE(traced_stream->write(binary).has_value());
+  ASSERT_EQ(lines.size(), 1U);
+  EXPECT_EQ(lines[0], "> 21 bytes: ff 00 67 61 72 62 61 67 65 0d 0a 30 31 32 33 34") << lines[0];
+}
+
+TEST(Tracing, CutsALineAtTwoHundredCharacters) {
+  auto inner = std::make_unique<ScriptedStream>();
+  std::string const long_text(300, 'x');
+  std::vector<std::string> lines;
+  auto traced_stream = rfbench::transport::traced(std::move(inner), collector(lines));
+  ASSERT_TRUE(traced_stream->write(long_text).has_value());
+  ASSERT_EQ(lines.size(), 1U);
+  EXPECT_EQ(lines[0].size(), 202U) << "199 characters and the ellipsis, which takes three bytes";
+  EXPECT_EQ(lines[0].substr(0, 3), "> x");
+  EXPECT_EQ(lines[0].substr(199), "\xE2\x80\xA6");
+}
+
+TEST(Tracing, ReportsNothingForACallThatFailed) {
+  auto inner = std::make_unique<ScriptedStream>(); // no reply: every read times out
+  std::vector<std::string> lines;
+  auto traced_stream = rfbench::transport::traced(std::move(inner), collector(lines));
+  EXPECT_EQ(traced_stream->read_until("ch> ", 1ms).error().status, Status::timeout);
+  EXPECT_TRUE(lines.empty());
 }
 
 TEST(Recording, ReplayChecksTheDelimiterAndTheFile) {

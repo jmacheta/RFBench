@@ -37,7 +37,8 @@ pass `transport::replay(file)`.
    `shapes_data`, tag, the command that reads it and the one that sets it. Mark what is not implemented yet with `—`.
 3. **Driver.** `discover` from the `DiscoveryContext` without opening anything that does not match; `open` parses the address
    with `parse_address`, wraps the stream with `record` when the `record` option is given, brings the device into a known
-   state and reads all values.
+   state and reads all values. When `host.log_level()` is `Level::trace` it wraps the stream with `traced`, outside the
+   recording, and logs its lines at `trace` through `host.log`.
 4. **Device.** `schema`, `read`, `write` (with read-back and `changed`), `run`, `acquire` (one frame per sweep or block with
    all its channels, provenance and the settings sequence; `busy_until` while the device is deaf; status values with
    `changed`).
@@ -61,6 +62,7 @@ pass `transport::replay(file)`.
 | `usb_serial.hpp` | Linux: `list_usb_serial_ports()` and `list_usb_devices()` from sysfs; discovery gets both in `DiscoveryContext` |
 | `process.hpp` | `ChildProcess`: start a helper program, stop it |
 | recording (in `stream.hpp`) | `record(stream, file)` wraps a stream and writes every exchange to JSONL; `replay(file)` returns a stream that plays it back |
+| tracing (in `stream.hpp`) | `traced(stream, sink)` wraps a stream and reports every write and every successful read to `sink`, one line each, for the log at `Level::trace` |
 
 ## Rules
 

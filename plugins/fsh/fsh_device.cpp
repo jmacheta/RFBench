@@ -1239,6 +1239,10 @@ Result<void> FshDevice::acquire(Sink &sink) {
 
 Result<std::unique_ptr<Device>>
 FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Progress &progress, FshOptions options) {
+  // The trace of the traffic goes outside a recording, so that the recorded bytes stay the ones the device sent.
+  if (host.log_level() == Level::trace) {
+    stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
+  }
   auto device = std::make_unique<FshDevice>(std::move(stream), options);
   Current current{*device, progress};
   auto const idn = device->ask("*IDN?");

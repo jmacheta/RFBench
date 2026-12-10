@@ -50,6 +50,9 @@ public:
    */
   virtual void frame(std::shared_ptr<Frame const> frame) = 0;
 
+  /** Says that an acquire call has begun; the owner times the frames it delivers against it (§8). */
+  virtual void acquire_started() {}
+
   /**
    * Reports the device's busy state exactly as the plugin said it.
    *

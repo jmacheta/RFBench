@@ -113,8 +113,57 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
+// A host that keeps every line it is given and tells a plugin which level it keeps.
+class LoggingHost final : public Host {
+public:
+  explicit LoggingHost(Level kept) : kept_{kept} {}
+
+  void log(Level, std::string message) override {
+    std::lock_guard lock{mutex_};
+    lines_.push_back(std::move(message));
+  }
+  [[nodiscard]] Level log_level() const override { return kept_; }
+  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
+
+  [[nodiscard]] std::vector<std::string> lines() const {
+    std::lock_guard lock{mutex_};
+    return lines_;
+  }
+
+private:
+  Level kept_;
+  mutable std::mutex mutex_;
+  std::vector<std::string> lines_;
+};
+
+/**
+ * Opens a recording on a host of one level and gives the lines it logged.
+ *
+ * @param name the recording
+ * @param kept the level the host keeps
+ *
+ * @return the logged lines
+ */
+std::vector<std::string> open_logging(char const *name, Level kept);
+
+// Whether a line is the trace of one exchange with the device.
+bool is_traffic(std::string const &line) { return line.starts_with("> ") || line.starts_with("< "); }
+
 std::filesystem::path recording(char const *name) {
   return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl");
+}
+
+std::vector<std::string> open_logging(char const *name, Level kept) {
+  auto stream = transport::replay(recording(name));
+  EXPECT_TRUE(stream.has_value());
+  if (!stream) {
+    return {};
+  }
+  LoggingHost host{kept};
+  TestProgress progress;
+  auto device = open_tinysa(std::move(*stream), host, progress);
+  EXPECT_TRUE(device.has_value());
+  return host.lines();
 }
 
 // One replayed session: the recording as stream and the device on it.
@@ -357,6 +406,17 @@ TEST(TinySa, NoRecordingContainsANeverSendCommand) {
     }
   }
   EXPECT_GT(lines, 0u) << "the recordings hold no tx lines";
+}
+
+TEST(TinySaTrace, ATraceHostSeesEveryExchange) {
+  auto const lines = open_logging("ATinySaOpens", Level::trace);
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("> "); }));
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("< "); }));
+}
+
+TEST(TinySaTrace, AHostBelowTraceSeesNoExchange) {
+  auto const lines = open_logging("ATinySaOpens", Level::debug);
+  EXPECT_FALSE(std::any_of(lines.begin(), lines.end(), &is_traffic)) << "the plugin built a trace line it need not";
 }
 
 TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {

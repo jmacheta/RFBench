@@ -39,8 +39,8 @@ struct Error {
 
 template <class T> using Result = std::expected<T, Error>;
 
-// Severity of a Host::log message.
-enum class Level { debug, info, warning, error };
+// Severity of a Host::log message; trace is the traffic to and from the device.
+enum class Level { trace, debug, info, warning, error };
 
 // What the device did with one requested change. coerced: the device took a nearby value (RBW 4 kHz → 3 kHz).
 enum class Outcome { applied, coerced, rejected };
@@ -351,6 +351,13 @@ public:
    * @param message the text
    */
   virtual void log(Level level, std::string message) = 0;
+
+  /**
+   * The lowest level the host keeps; a plugin may skip building messages below it.
+   *
+   * @return the level the host wants
+   */
+  [[nodiscard]] virtual Level log_level() const { return Level::debug; }
 
   /**
    * Returns the plugin's writable directory, $XDG_DATA_HOME/rfbench/<plugin>, created on first use.

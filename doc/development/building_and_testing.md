@@ -15,6 +15,7 @@ Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build wi
 | one component's tests | `ctest --preset native-linux -R <TestSuite>` |
 | sanitizers | `cmake --workflow --preset native-linux-asan`, `cmake --workflow --preset native-linux-tsan` |
 | hardware tests | see [hardware bench](hardware_bench.md) |
+| run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` (doc/server.md#logging) |
 
 Build trees are `build/<preset>/`. A step of the plan is verified on all three presets (`native-linux`, `-asan`, `-tsan`).
 

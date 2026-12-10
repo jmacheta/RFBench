@@ -250,6 +250,56 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
+// A host that keeps every line it is given and tells a plugin which level it keeps.
+class LoggingHost final : public Host {
+public:
+  explicit LoggingHost(Level kept) : kept_{kept} {}
+
+  void log(Level, std::string message) override {
+    std::lock_guard lock{mutex_};
+    lines_.push_back(std::move(message));
+  }
+  [[nodiscard]] Level log_level() const override { return kept_; }
+  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
+
+  [[nodiscard]] std::vector<std::string> lines() const {
+    std::lock_guard lock{mutex_};
+    return lines_;
+  }
+
+private:
+  Level kept_;
+  mutable std::mutex mutex_;
+  std::vector<std::string> lines_;
+};
+
+/**
+ * Opens a recording on a host of one level and gives the lines it logged.
+ *
+ * @param name the recording
+ * @param kept the level the host keeps
+ *
+ * @return the logged lines
+ */
+std::vector<std::string> open_logging(char const *name, Level kept) {
+  auto replayed = transport::replay(recording(name));
+  EXPECT_TRUE(replayed.has_value());
+  if (!replayed) {
+    return {};
+  }
+  LoggingHost host{kept};
+  auto const log = std::make_shared<SpyLog>();
+  TestSink sink{log};
+  FshOptions options;
+  options.status_interval = 1h; // the hardware tests' value, so that open does not poll the status
+  auto device = open_fsh(std::move(*replayed), host, sink, options);
+  EXPECT_TRUE(device.has_value());
+  return host.lines();
+}
+
+// Whether a line is the trace of one exchange with the device.
+bool is_traffic(std::string const &line) { return line.starts_with("> ") || line.starts_with("< "); }
+
 // The largest gap between two stop checks.
 double longest_gap_ms(std::vector<steady_time> const &times) {
   double longest = 0;
@@ -609,6 +659,17 @@ TEST(Fsh, AnotherInstrumentFailsOpen) {
 }
 
 // ---- recorded sessions: open ----
+
+TEST(FshTrace, ATraceHostSeesEveryExchange) {
+  auto const lines = open_logging("AFshOpens", Level::trace);
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("> "); }));
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("< "); }));
+}
+
+TEST(FshTrace, AHostBelowTraceSeesNoExchange) {
+  auto const lines = open_logging("AFshOpens", Level::debug);
+  EXPECT_FALSE(std::any_of(lines.begin(), lines.end(), &is_traffic)) << "the plugin built a trace line it need not";
+}
 
 TEST(Fsh, AnFshOpens) {
   FshOptions options;

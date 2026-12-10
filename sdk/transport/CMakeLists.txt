@@ -3,7 +3,7 @@
 add_library(rfbench_transport STATIC)
 target_sources(
   rfbench_transport
-  PRIVATE recording.cpp scpi.cpp
+  PRIVATE recording.cpp scpi.cpp tracing.cpp
   PUBLIC FILE_SET
          HEADERS
          BASE_DIRS

@@ -22,12 +22,61 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 
 ## Command line
 
+`rfb` parses its command line with p-ranav/argparse (CPM, `GITHUB_REPOSITORY p-ranav/argparse`, `GIT_TAG v3.2`, linked only
+into `rfb`). `rfb --help`, `rfb serve --help` and `rfb devices --help` print what every option does and its default;
+`rfb --version` prints the project version.
+
 | Command | Does |
 | --- | --- |
-| `rfb devices [--plugins <dir>] [--address <a>]...` | loads plugins, runs discovery once (5 s deadline), prints one line per device: address, label, serial, `in use` |
-| `rfb serve [--port <n>] [--bind <ip>] [--plugins <dir>] [--webui <dir>] [--address <a>]...` | serves the protocol and the web UI; port 8080 and bind `127.0.0.1` by default |
+| `rfb devices [options]` | loads plugins, runs discovery once (5 s deadline), prints one line per device: address, label, serial, `in use` |
+| `rfb serve [options]` | serves the protocol and the web UI |
 
-`--address` adds a configured address to discovery (`DiscoveryContext::configured`), e.g. `--address fsh:192.168.11.117`.
+| Option | Both | Default | Says |
+| --- | --- | --- | --- |
+| `--plugins <dir>` | yes | `plugins/` next to the executable | a directory of plugin modules; repeatable |
+| `--address <a>` | yes | none | an address discovery cannot find, e.g. `fsh:192.168.11.117`; repeatable, and given to `DiscoveryContext::configured` |
+| `--log-level <trace\|debug\|info\|warning\|error>` | yes | `info` | the lowest level the log keeps |
+| `--log-file <path>` | yes | none | append the log to this file |
+| `--port <n>` | serve | `8080` | the port to listen on |
+| `--bind <ip>` | serve | `127.0.0.1` | the address to listen on |
+| `--webui <dir>` | serve | `webui/` next to the executable | the directory of the web UI files |
+
+Exit codes: 0 when the command ran, 1 when it failed (the discovery did not answer, civetweb could not listen), 2 for a
+command line the usage does not cover — an unknown option, a value outside the choices, or no subcommand. argparse reports
+those as an exception; `rfb` prints its message and the usage of the subcommand it names to stderr.
+
+## Logging
+
+spdlog (CPM, `GIT_TAG v1.15.3`, `SPDLOG_USE_STD_FORMAT ON`, `SPDLOG_BUILD_SHARED OFF`, linked into `rfbench_server` and
+`rfb`) writes one logger per component: `server` for the server and one named after each plugin, fed by that plugin's
+`Host::log`. Plugins do not link spdlog. A colour `stderr_color_sink_mt` always writes, and a `basic_file_sink_mt` joins
+it when `--log-file` names a file; the pattern is `%H:%M:%S.%e %^%-7l%$ [%n] %v` and every line is flushed. The device
+model's `Level` maps 1:1 (`warning` is spdlog's `warn`), and `Host::log_level()` gives a plugin the level the log keeps.
+
+| Level | Shows |
+| --- | --- |
+| `info` | start (the bind address and port, the web UI directory, the plugins loaded); a client connecting and leaving (client id, peer address); a device opened and closed (id, address, label, and the reason when an error closed it); control taken and released; unresponsive and responsive; every error response with its method and code; the frame statistics |
+| `debug` | every request (client, method, id) and its outcome with the time it took; each write's changes and the outcome of every entry |
+| `trace` | the traffic to and from a device, one line per exchange |
+
+**Frame statistics.** Every 10 s, one line per open device that has watchers, at `info`:
+
+```
+d1 tinysa:/dev/ttyACM1: 1.5 frames/s, interval mean 670 ms max 690 ms, acquire mean 655 ms
+```
+
+The rate counts the frames of the window since the first watcher; the interval is the time between two frames; the acquire
+time is the runner's time in `acquire` until the frame, taken from the start of the call or from the previous frame within
+the same call. A device whose window holds no frame gets no line, and one without watchers none at all.
+
+**Trace format.** `transport::traced` (doc/plugin_guide.md#transport) reports each write as `> <text>` and each successful
+read as `< <text> (+<ms> ms)`, the milliseconds since the previous write. Printables are text with CR and LF as `\r` and
+`\n`; anything else is `<N bytes: 0a 1b ...>` with its first 16 bytes; a line longer than 200 characters is cut with `…`.
+A call that failed reports nothing. The tinySA and FSH wrap their stream with it when `Host::log_level()` is `trace`,
+outside any recording, so recorded bytes stay the ones the device sent.
+
+**Locks.** A log line is written outside the device manager's mutex: an answer queued under it carries its line, which the
+caller writes after it released the mutex. No frame is logged at `info` or `debug`.
 
 ## civetweb
 
@@ -43,7 +92,7 @@ only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_clos
 ## Layout
 
 `server/` builds the static library `rfbench_server` (headers `server/include/rfbench/server/device_manager.hpp` for the core
-API, `http_server.hpp` for P4b) and the executable `rfb` (`server/main.cpp`, P4c). P4b adds:
+API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d) and the executable `rfb` (`server/main.cpp`, P4c). P4b adds:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -110,7 +159,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   client's send queue. For `device.run` the manager assigns `oN`, calls `DeviceRunner::run` and records (`oN`, client,
   `OperationId`) under the manager mutex; `progress` and `done` look the operation up under the same mutex.
 - **Host.** One per open attempt, created before `Driver::open` with the device id the manager assigns at that moment.
-  `log` is thread safe: it takes the manager mutex and queues `device.log` to that device's watchers; during `open` it goes to
+  `log` is thread safe: it takes the manager mutex and queues `device.log` (levels `debug` and above; `trace` stays in the server log) to that device's watchers; during `open` it goes to
   the client that asked to open. `data_directory()` creates `$XDG_DATA_HOME/rfbench/<plugin>` on first call.
 - **Delivery modes.** P4a2 implements `latest` and `none`; `all` comes with step P8, and until then the server treats it as
   `latest`.
@@ -166,3 +215,6 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   discover real devices on the bench, so tests assert only on `sim:` entries.
 - P4b: the server in-process on port 0 (civetweb picks a free port, read back with `mg_get_server_ports`), clients with
   civetweb's client API (`mg_connect_websocket_client`).
+- P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
+  a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
+  for 11 s (label `slow`), and `traced` on a scripted stream.

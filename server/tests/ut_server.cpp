@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -18,6 +20,7 @@
 
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/server/logging.hpp"
 
 namespace {
 
@@ -844,6 +847,40 @@ TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
   EXPECT_EQ((*done)["operation"], operation);
   ASSERT_TRUE(done->contains("error")) << done->dump();
   EXPECT_EQ((*done)["error"]["code"], "cancelled");
+}
+
+// The frame statistics are logged every 10 s, so this test watches a device for 11 s (labelled slow).
+TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
+  auto const log_file = std::filesystem::temp_directory_path() / "rfbench_ut_server_statistics.log";
+  std::error_code ignored;
+  std::filesystem::remove(log_file, ignored);
+  rfbench::server::logging::start(rfbench::device::Level::info, log_file);
+
+  DeviceManager manager{std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}};
+  ClientId const client = manager.connect();
+  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
+  ASSERT_TRUE(wait_answer(manager, client, 1).has_value());
+  manager.request(client, {{"id", 2}, {"method", "device.open"}, {"params", {{"address", "sim:analyzer?speed=1000"}}}});
+  auto const opened = wait_answer(manager, client, 2);
+  ASSERT_TRUE(opened.has_value());
+  std::string const device = (*opened)["result"].value("device", std::string{});
+  ASSERT_FALSE(device.empty()) << opened->dump();
+  manager.request(client, {{"id", 3}, {"method", "device.watch"}, {"params", {{"device", device}}}});
+  ASSERT_TRUE(wait_answer(manager, client, 3).has_value());
+
+  std::this_thread::sleep_for(std::chrono::seconds(11));
+
+  manager.request(client, {{"id", 4}, {"method", "device.close"}, {"params", {{"device", device}}}});
+  EXPECT_TRUE(wait_answer(manager, client, 4).has_value());
+  manager.disconnect(client);
+
+  std::ifstream in{log_file};
+  std::ostringstream held;
+  held << in.rdbuf();
+  std::filesystem::remove(log_file, ignored);
+  EXPECT_NE(held.str().find(device + " sim:analyzer?speed=1000: "), std::string::npos) << held.str();
+  EXPECT_NE(held.str().find("frames/s, interval mean"), std::string::npos) << held.str();
+  EXPECT_NE(held.str().find("acquire mean"), std::string::npos) << held.str();
 }
 
 } // namespace

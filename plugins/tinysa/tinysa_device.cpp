@@ -1280,6 +1280,10 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
 }
 
 Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream> stream, Host &host, Progress &progress) {
+  // The trace of the traffic goes outside a recording, so that the recorded bytes stay the ones the device sent.
+  if (host.log_level() == Level::trace) {
+    stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
+  }
   auto device = std::unique_ptr<TinySaDevice>(new TinySaDevice(std::move(stream)));
 
   if (auto const synced = device->sync_input(progress); !synced) {

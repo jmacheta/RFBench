@@ -28,6 +28,31 @@ TEST(DeviceRunner, ARunnerEmitsTheSchemaOnStart) {
   EXPECT_EQ(h.rec->count("closed"), 0u);                // and the runner stays open
 }
 
+TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
+  Harness h;
+  h.dev->acquire_fn = [](Sink &) -> Result<void> { return {}; };
+
+  h.start();
+  h.runner->watch();
+  ASSERT_TRUE(h.rec->wait_for([&] { return h.acquire_calls() >= 1; }));
+  // The next acquire comes one second after one that saw no stop (§8); the runner sets that deadline after the call, so
+  // the clock moves until the second call arrives.
+  auto const end = std::chrono::steady_clock::now() + 5s;
+  while (h.acquire_calls() < 2 && std::chrono::steady_clock::now() < end) {
+    h.clock.advance(1s);
+    std::this_thread::sleep_for(20ms);
+  }
+  ASSERT_GE(h.acquire_calls(), 2);
+
+  // The owner times its frames against the start of the call, so every acquire carries one (§8).
+  auto const begins = h.rec->of("acquire_begin");
+  auto const acquires = h.rec->of("acquire");
+  ASSERT_EQ(begins.size(), acquires.size());
+  for (std::size_t i = 0; i < acquires.size(); ++i) {
+    EXPECT_LT(h.rec->index_of("acquire_begin", i), h.rec->index_of("acquire", i));
+  }
+}
+
 TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   Harness h;
   h.acquire_loop();

@@ -18,13 +18,16 @@
 #include <string_view>
 #include <vector>
 
+#include <argparse/argparse.hpp>
 #include <nlohmann/json.hpp>
 
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
+#include "rfbench/server/logging.hpp"
 
 namespace {
 
+using rfbench::device::Level;
 using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
 using rfbench::server::HttpServer;
@@ -36,12 +39,6 @@ constexpr int exit_usage = 2;
 
 // The self-pipe the signal handlers write to; poll on it is what ends serve.
 int signal_pipe[2] = {-1, -1};
-
-void usage() {
-  std::fprintf(stderr,
-               "usage: rfb devices [--plugins <dir>] [--address <a>]...\n"
-               "       rfb serve [--port <n>] [--bind <ip>] [--plugins <dir>] [--webui <dir>] [--address <a>]...\n");
-}
 
 /**
  * The directory of the running executable; the default plugin and web UI directories hang next to it
@@ -67,71 +64,126 @@ struct CommandLine {
   std::vector<std::filesystem::path> plugin_dirs;
   std::filesystem::path webui;
   std::vector<std::string> configured;
+  Level log_level = Level::info;
+  std::filesystem::path log_file;
 };
 
+// The log level a --log-level value names.
+Level level_from_name(std::string const &name) {
+  if (name == "trace") {
+    return Level::trace;
+  }
+  if (name == "debug") {
+    return Level::debug;
+  }
+  if (name == "warning") {
+    return Level::warning;
+  }
+  if (name == "error") {
+    return Level::error;
+  }
+  return Level::info;
+}
+
 /**
- * Parses argv into a CommandLine; an unknown subcommand, an option of the wrong subcommand or a malformed value gives
- * nullopt and the caller prints the usage.
+ * Parses argv into a CommandLine. argparse reports a command line it does not cover as an exception; the message and the
+ * usage of the subcommand it names go to the caller, which prints both and ends with the usage code.
  *
  * @param argc the argument count
  * @param argv the arguments
+ * @param error the message of the failure, empty on success
+ * @param usage_text the usage of the parser that failed
  *
  * @return the command line, or nullopt when it is not one the usage covers
  */
-std::optional<CommandLine> parse_command_line(int argc, char **argv) {
-  if (argc < 2 || (std::string_view{argv[1]} != "devices" && std::string_view{argv[1]} != "serve")) {
+std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string &error, std::string &usage_text) {
+  argparse::ArgumentParser program{"rfb", RFBENCH_VERSION};
+  program.add_description("Controls RF measurement instruments from a web browser.");
+
+  // The options both subcommands have; only one of them runs, so they share these stores.
+  std::vector<std::string> plugin_texts;
+  std::vector<std::string> address_texts;
+  std::string level_text = "info";
+  std::filesystem::path log_file;
+  auto add_shared = [&](argparse::ArgumentParser &parser) {
+    parser.add_argument("--plugins")
+        .metavar("<dir>")
+        .append()
+        .help("a directory of plugin modules (default: plugins/ next to the executable)")
+        .store_into(plugin_texts);
+    parser.add_argument("--address")
+        .metavar("<a>")
+        .append()
+        .help("an address discovery cannot find, e.g. fsh:192.168.11.117 (default: none)")
+        .store_into(address_texts);
+    parser.add_argument("--log-level")
+        .metavar("<trace|debug|info|warning|error>")
+        .choices("trace", "debug", "info", "warning", "error")
+        .help("the lowest level the log keeps (default: info)")
+        .store_into(level_text);
+    parser.add_argument("--log-file")
+        .metavar("<path>")
+        .help("append the log to this file (default: none)")
+        .store_into(log_file);
+  };
+
+  argparse::ArgumentParser devices{"devices", RFBENCH_VERSION, argparse::default_arguments::help};
+  devices.add_description("List the instruments the plugins can find.");
+  add_shared(devices);
+
+  argparse::ArgumentParser serve{"serve", RFBENCH_VERSION, argparse::default_arguments::help};
+  serve.add_description("Run the server and the web UI.");
+  std::uint16_t port = 8080;
+  std::string bind = "127.0.0.1";
+  std::filesystem::path webui;
+  serve.add_argument("--port")
+      .metavar("<n>")
+      .help("the port to listen on (default: 8080)")
+      .store_into(port);
+  serve.add_argument("--bind")
+      .metavar("<ip>")
+      .help("the address to listen on (default: 127.0.0.1)")
+      .store_into(bind);
+  serve.add_argument("--webui")
+      .metavar("<dir>")
+      .help("the directory of the web UI files (default: webui/ next to the executable)")
+      .store_into(webui);
+  add_shared(serve);
+
+  program.add_subparser(devices);
+  program.add_subparser(serve);
+
+  try {
+    program.parse_args(argc, argv);
+  } catch (std::exception const &failure) {
+    error = failure.what();
+    usage_text = program.usage();
+    if (argc > 1 && std::string_view{argv[1]} == "devices") {
+      usage_text = devices.usage();
+    } else if (argc > 1 && std::string_view{argv[1]} == "serve") {
+      usage_text = serve.usage();
+    }
     return std::nullopt;
   }
-  CommandLine cmd;
-  cmd.subcommand = argv[1];
-  bool const serving = cmd.subcommand == "serve";
-  for (int i = 2; i < argc; ++i) {
-    std::string const arg = argv[i];
-    // The value of the option at argv[i]; false when the option has none left.
-    auto value = [&](std::string &out) {
-      if (i + 1 >= argc) {
-        return false;
-      }
-      out = argv[++i];
-      return true;
-    };
-    if (arg == "--plugins") {
-      std::string dir;
-      if (!value(dir)) {
-        return std::nullopt;
-      }
-      cmd.plugin_dirs.push_back(std::filesystem::path{std::move(dir)});
-    } else if (arg == "--address") {
-      std::string address;
-      if (!value(address)) {
-        return std::nullopt;
-      }
-      cmd.configured.push_back(std::move(address));
-    } else if (serving && arg == "--webui") {
-      std::string dir;
-      if (!value(dir)) {
-        return std::nullopt;
-      }
-      cmd.webui = std::filesystem::path{std::move(dir)};
-    } else if (serving && arg == "--bind") {
-      if (!value(cmd.bind)) {
-        return std::nullopt;
-      }
-    } else if (serving && arg == "--port") {
-      std::string text;
-      if (!value(text)) {
-        return std::nullopt;
-      }
-      char *end = nullptr;
-      unsigned long const port = std::strtoul(text.c_str(), &end, 10);
-      if (text.empty() || end == nullptr || *end != '\0' || port > 65535) {
-        return std::nullopt;
-      }
-      cmd.port = static_cast<std::uint16_t>(port);
-    } else {
-      return std::nullopt; // an option this subcommand does not have
-    }
+
+  auto const used = [&](std::string const &name) { return program.is_subcommand_used(name); };
+  if (!used("devices") && !used("serve")) {
+    error = "there is no subcommand";
+    usage_text = program.usage();
+    return std::nullopt;
   }
+
+  CommandLine cmd;
+  cmd.subcommand = used("devices") ? "devices" : "serve";
+  cmd.port = port;
+  cmd.bind = bind;
+  cmd.webui = webui;
+  cmd.log_level = level_from_name(level_text);
+  cmd.log_file = log_file;
+  for (std::string const &dir : plugin_texts) {
+    cmd.plugin_dirs.push_back(std::filesystem::path{dir});
+  }
+  cmd.configured = address_texts;
   return cmd;
 }
 
@@ -221,11 +273,20 @@ int run_serve(CommandLine const &cmd) {
     DeviceManager manager{cmd.plugin_dirs, cmd.configured};
     auto started = HttpServer::start(manager, cmd.bind, cmd.port, cmd.webui);
     if (!started.has_value()) {
-      std::fprintf(stderr, "rfb: %s\n", started.error().message.c_str());
+      rfbench::server::logging::server_log(Level::error, "civetweb could not listen: " + started.error().message);
       return exit_error; // the process ends here; the pipe goes with it
     }
     // The server goes first (it stops civetweb), then the manager (worker pool, then every runner).
     HttpServer server{std::move(*started)};
+    std::string const plugins = [&] {
+      std::string names;
+      for (std::string const &name : manager.plugins()) {
+        names += (names.empty() ? "" : ", ") + name;
+      }
+      return names;
+    }();
+    rfbench::server::logging::server_log(Level::info, "listening on " + cmd.bind + ":" + std::to_string(server.port()) +
+                                                          ", web UI " + cmd.webui.string() + ", plugins: " + plugins);
     struct pollfd watcher {signal_pipe[0], POLLIN, 0};
     poll(&watcher, 1, -1); // until SIGINT or SIGTERM
   }
@@ -238,9 +299,11 @@ int run_serve(CommandLine const &cmd) {
 } // namespace
 
 int main(int argc, char **argv) {
-  auto const cmd = parse_command_line(argc, argv);
+  std::string error;
+  std::string usage_text;
+  auto const cmd = parse_command_line(argc, argv, error, usage_text);
   if (!cmd.has_value()) {
-    usage();
+    std::fprintf(stderr, "rfb: %s\n%s", error.c_str(), usage_text.c_str());
     return exit_usage;
   }
   CommandLine options = *cmd;
@@ -250,6 +313,7 @@ int main(int argc, char **argv) {
   if (options.webui.empty()) {
     options.webui = executable_dir(argv[0]) / "webui";
   }
+  rfbench::server::logging::start(options.log_level, options.log_file);
   if (options.subcommand == "devices") {
     return run_devices(options);
   }

@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "civetweb.h"
+#include "rfbench/server/logging.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -19,10 +20,26 @@ namespace {
 struct WsClient {
   ClientId id;
   std::shared_ptr<SendQueue> queue;
+  std::string peer;           // "<address>:<port>" at connect, for the line of a client leaving
   struct mg_connection *conn; // owned by civetweb; valid until the close handler returns
   std::atomic_bool stopping{false};
   std::jthread sender;
 };
+
+/**
+ * The address a connection comes from, for the log of a client connecting and leaving.
+ *
+ * @param conn the connection
+ *
+ * @return "<address>:<port>", or "unknown" when civetweb holds no request information for it
+ */
+std::string peer_of(struct mg_connection *conn) {
+  auto const *const info = mg_get_request_info(conn);
+  if (info == nullptr) {
+    return "unknown";
+  }
+  return std::string{info->remote_addr} + ":" + std::to_string(info->remote_port);
+}
 
 } // namespace
 
@@ -80,11 +97,13 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
   client->id = self->manager_.connect();
   client->queue = self->manager_.queue(client->id);
   client->conn = conn;
+  client->peer = peer_of(conn); // the connection may be gone when it leaves, so the address is kept here
   {
     std::lock_guard lock{self->mutex_};
     self->clients_.insert(client);
   }
   mg_set_user_connection_data(conn, client);
+  logging::server_log(device::Level::info, "client " + client->id + " connected from " + client->peer);
   client->sender = std::jthread([self, client] { self->send_messages(*client); });
 }
 
@@ -141,6 +160,7 @@ void HttpServer::Impl::stop_client(WsClient *client) {
     std::lock_guard lock{mutex_};
     clients_.erase(client);
   }
+  logging::server_log(device::Level::info, "client " + client->id + " left " + client->peer);
   delete client;
 }
 

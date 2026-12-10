@@ -4,6 +4,7 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -68,6 +69,20 @@ public:
  * @return the recording stream, or why the file cannot be written
  */
 [[nodiscard]] Result<std::unique_ptr<Stream>> record(std::unique_ptr<Stream> inner, std::filesystem::path const &file);
+
+/**
+ * Wraps a stream so that every write and every successful read is reported to the sink, one line each, for a log at the
+ * trace level. A write reports "> <text>", a read "< <text> (+<ms> ms)" with the milliseconds since the previous write;
+ * bytes that are printable ASCII (CR and LF as \r and \n) are shown as text, any others as "<N bytes: 0a 1b ...>" with
+ * their first 16 bytes, and a line longer than 200 characters is cut with "…". The bytes pass through unchanged, so a
+ * recording of the wrapped stream stays byte-identical.
+ *
+ * @param inner the stream to trace
+ * @param sink where each line goes
+ *
+ * @return the tracing stream
+ */
+[[nodiscard]] std::unique_ptr<Stream> traced(std::unique_ptr<Stream> inner, std::function<void(std::string)> sink);
 
 /**
  * Opens a recording as a stream: a write must send what the recording has next, and a read returns what the recording has next

@@ -11,6 +11,13 @@ if (RFBENCH_TESTS)
   CPMAddPackage(NAME googletest GITHUB_REPOSITORY google/googletest VERSION 1.17.0 SYSTEM YES OPTIONS "gtest_force_shared_crt ON" "INSTALL_GTEST OFF")
 endif ()
 
+# argparse: the rfb command line (doc/server.md#command-line)
+CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYSTEM YES)
+
+# spdlog: the server's logging (doc/server.md#logging). The std::format backend keeps the project free of fmt.
+CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM YES
+  OPTIONS "SPDLOG_USE_STD_FORMAT ON" "SPDLOG_BUILD_SHARED OFF")
+
 # civetweb: the server's HTTP and WebSocket layer (doc/server.md#civetweb). civetweb v1.16 asks for CMake 3.3, which
 # CMake 4 refuses; this variable raises the floor for it.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)

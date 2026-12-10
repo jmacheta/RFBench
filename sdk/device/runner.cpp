@@ -499,6 +499,7 @@ private:
     }
     AcquireSink sink{*this};
     begin_call(0);
+    events_.acquire_started();
     auto const result = guard_call<void>("", [&] { return device_->acquire(sink); });
     end_call();
 

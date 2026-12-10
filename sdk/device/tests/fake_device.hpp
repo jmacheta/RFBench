@@ -71,7 +71,7 @@ inline char const *stop_name(StopReason reason) {
 // One recorded event, device call or done callback, in arrival order, with the thread that produced it.
 struct Entry {
   std::string kind;                             // schema, values, frame, busy, unresponsive, progress, closed, log,
-                                                // done_values, done_write, acquire, stop, run, at, begin
+                                                // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
   std::uint64_t number = 0;                     // settings sequence, frame sequence, operation id, call count
   std::optional<steady_time> time;              // busy until, unresponsive since, clock at a device call
   std::string text;                             // note, stream, label, message, code or reason name, "ok"
@@ -93,6 +93,8 @@ public:
   void frame(std::shared_ptr<Frame const> frame) override {
     add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream});
   }
+
+  void acquire_started() override { add(Entry{.kind = "acquire_begin"}); }
 
   void busy(std::optional<steady_time> until, std::string note) override {
     add(Entry{.kind = "busy", .time = until, .text = std::move(note)});

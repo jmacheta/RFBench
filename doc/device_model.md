@@ -127,7 +127,7 @@ enum class Code { invalid_argument, unsupported, busy, timeout, cancelled, devic
 struct Error { Code code; std::string message; Id id; };    // id: the parameter or action concerned, "" when none
 template <class T> using Result = std::expected<T, Error>;
 
-enum class Level { debug, info, warning, error };
+enum class Level { trace, debug, info, warning, error };
 enum class Outcome { applied, coerced, rejected };
 
 struct WriteResult { Id id; Outcome outcome; Value value; std::string message; };   // value: as read back
@@ -369,6 +369,7 @@ public:
   virtual void schema(Schema schema, Values values, std::uint64_t settings_sequence) = 0;   // after open and every schema change
   virtual void values(Values values, std::uint64_t settings_sequence) = 0;   // from Sink::changed and write side effects
   virtual void frame(std::shared_ptr<Frame const> frame) = 0;
+  virtual void acquire_started() {}      // an acquire call has begun; the owner times its frames against it
   virtual void busy(std::optional<std::chrono::steady_clock::time_point> until, std::string note) = 0;  // nullopt: not busy
   virtual void unresponsive(std::optional<std::chrono::steady_clock::time_point> since) = 0;  // nullopt: the call returned
   virtual void progress(OperationId operation, double fraction, std::string note) = 0;   // operation 0: sweep progress
@@ -427,6 +428,7 @@ Rules:
   runner calls `acquire` once more with `stop_requested()` already `idle` before it goes idle.
 - After `closed(error)`, queued and new commands stay queued and are cancelled by `close()`.
 - The runner sets `Frame::sequence` before emitting `frame(...)`.
+- The runner emits `acquire_started()` before every `acquire` call, so that an owner can time the frames a call delivers.
 - `read` results are passed to `done` only; `values` events come from writes, `Sink::changed` and the reads above.
 - Commands run in arrival order. While `acquire` runs, a new command makes the runner request `StopReason::pause`, wait for
   `acquire` to return, run every queued command, then call `acquire` again if the watch count is still positive.
@@ -487,6 +489,7 @@ class Host {                          // given to Driver::open; owned by the Dev
 public:
   virtual ~Host() = default;
   virtual void log(Level level, std::string message) = 0;
+  [[nodiscard]] virtual Level log_level() const { return Level::debug; }   // the lowest level the host keeps
   virtual std::filesystem::path data_directory() const = 0;   // per plugin, writable; recordings without a path go here
 };
 
@@ -504,6 +507,9 @@ struct Found { std::string address; std::string label; std::string serial; bool 
 - The server creates the `Host` before `Driver::open` and hands it to the `DeviceRunner` with the device. The `Progress`
   given to `open` reports to the client that asked to open; `busy_until` there means "opening takes until then".
   `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`), created on first use.
+- `log_level()` is the lowest level the host keeps, the level `rfb --log-level` chose; a plugin may skip building a message
+  below it. At `trace` a plugin wraps the stream it opened with `transport::traced` ([plugin guide](plugin_guide.md#transport)),
+  whose lines it logs at `trace`.
 - `discover` never opens a port or address that does not match its rules, and never one in `open`. A configured address
   belongs to the plugin whose name is its prefix; that plugin checks it as its plugin document says (by connecting and asking for the identity, or
   from an identity it reads without opening, like the tinySA's sysfs) and lists it when the check passes.

@@ -3,8 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <netinet/in.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -203,20 +205,73 @@ protected:
   }
 
   /**
-   * Starts rfb serve on the test port with the fixture's web UI directory and keeps the child's pid.
+   * Starts rfb serve on a port with the fixture's web UI directory and keeps the child's pid.
+   *
+   * @param serve_port the port to listen on
+   * @param extra the options that follow, e.g. {"--log-level", "debug"}
    */
-  void spawn_serve() {
-    std::string rfb = RFBENCH_RFB;
-    std::string port_text = std::to_string(port);
-    std::string webui = webui_.string();
-    char *argv[] = {rfb.data(), const_cast<char *>("serve"), const_cast<char *>("--port"), port_text.data(),
-                    const_cast<char *>("--webui"), webui.data(), nullptr};
-    EXPECT_EQ(posix_spawn(&pid_, argv[0], nullptr, nullptr, argv, environ), 0);
+  void spawn_serve(std::uint16_t serve_port = port, std::vector<std::string> const &extra = {}) {
+    std::string const rfb = RFBENCH_RFB;
+    std::string const port_text = std::to_string(serve_port);
+    std::string const webui = webui_.string();
+    std::vector<std::string> arguments{rfb, "serve", "--port", port_text, "--webui", webui};
+    arguments.insert(arguments.end(), extra.begin(), extra.end());
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for (std::string &argument : arguments) {
+      argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    EXPECT_EQ(posix_spawn(&pid_, argv[0], nullptr, nullptr, argv.data(), environ), 0);
   }
 
   pid_t pid_ = -1;
   std::filesystem::path webui_;
 };
+
+/**
+ * Runs the rfb binary with a command line and collects what it wrote, stdout and stderr together.
+ *
+ * @param arguments the command line after "rfb"
+ *
+ * @return the exit code and the output, in `output`
+ */
+int run_rfb(std::string const &arguments, std::string &output) {
+  std::string const command = "\"" + std::string{RFBENCH_RFB} + "\" " + arguments + " 2>&1";
+  FILE *const pipe = popen(command.c_str(), "r");
+  if (pipe == nullptr) {
+    output = "popen failed";
+    return -1;
+  }
+  char line[1024];
+  while (fgets(line, sizeof(line), pipe) != nullptr) {
+    output += line;
+  }
+  int const status = pclose(pipe);
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/**
+ * Waits until a file holds a line that contains a text, or the deadline passes.
+ *
+ * @param file the file to read
+ * @param text what a line must hold
+ * @param end when to give up
+ *
+ * @return the file's content
+ */
+std::string wait_for_line(std::filesystem::path const &file, std::string const &text,
+                          std::chrono::steady_clock::time_point end) {
+  for (;;) {
+    std::ifstream in{file};
+    std::ostringstream held;
+    held << in.rdbuf();
+    if (held.str().find(text) != std::string::npos || std::chrono::steady_clock::now() >= end) {
+      return held.str();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+}
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   // Both paths are quoted so that a build tree with a space in it still runs.
@@ -259,6 +314,119 @@ TEST_F(Rfb, RfbServeAnswersHelloAndServesTheWebUi) {
   std::string body;
   EXPECT_EQ(http_get(port, "/", body), 200);
   EXPECT_NE(body.find("rfbench ut rfb"), std::string::npos) << body;
+}
+
+TEST_F(Rfb, RfbHelpListsEveryOption) {
+  std::string serve_help;
+  EXPECT_EQ(run_rfb("serve --help", serve_help), 0) << serve_help;
+  for (char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
+    EXPECT_NE(serve_help.find(option), std::string::npos) << "serve --help misses " << option << ":\n" << serve_help;
+  }
+  // Every option's help line says its default (doc/server.md#command-line).
+  for (char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
+                           "(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
+    EXPECT_NE(serve_help.find(text), std::string::npos) << "serve --help misses the default " << text << ":\n" << serve_help;
+  }
+  std::string devices_help;
+  EXPECT_EQ(run_rfb("devices --help", devices_help), 0) << devices_help;
+  for (char const *option : {"--plugins", "--address", "--log-level", "--log-file", "--help"}) {
+    EXPECT_NE(devices_help.find(option), std::string::npos) << "devices --help misses " << option << ":\n" << devices_help;
+  }
+  for (char const *text : {"(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
+    EXPECT_NE(devices_help.find(text), std::string::npos) << "devices --help misses the default " << text << ":\n" << devices_help;
+  }
+}
+
+TEST_F(Rfb, RfbWithoutASubcommandEndsWithTheUsageAndTheCode) {
+  std::string output;
+  EXPECT_EQ(run_rfb("", output), 2) << output;
+  EXPECT_NE(output.find("Usage: rfb"), std::string::npos) << output;
+}
+
+TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
+  // A socket of this test holds the port, so civetweb cannot listen on it (doc/server.md#command-line, exit code 1).
+  int const fd = socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(fd, 0);
+  struct sockaddr_in address {};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ASSERT_EQ(bind(fd, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)), 0);
+  ASSERT_EQ(listen(fd, 1), 0);
+  socklen_t length = sizeof(address);
+  ASSERT_EQ(getsockname(fd, reinterpret_cast<struct sockaddr *>(&address), &length), 0);
+  std::string const taken = std::to_string(ntohs(address.sin_port));
+
+  std::string output;
+  EXPECT_EQ(run_rfb("serve --port " + taken + " --webui " + webui_.string(), output), 1) << output;
+  EXPECT_NE(output.find("could not listen"), std::string::npos) << output;
+  close(fd);
+}
+
+TEST_F(Rfb, RfbUnknownOptionEndsWithTheUsageAndTheCode) {
+  std::string output;
+  EXPECT_EQ(run_rfb("serve --bogus", output), 2) << output;
+  EXPECT_NE(output.find("Unknown argument"), std::string::npos) << output;
+  EXPECT_NE(output.find("Usage: rfb serve"), std::string::npos) << output;
+  EXPECT_EQ(run_rfb("serve --log-level loud", output), 2) << output;
+  EXPECT_NE(output.find("allowed options"), std::string::npos) << output;
+  EXPECT_NE(output.find("Usage: rfb serve"), std::string::npos) << output;
+}
+
+TEST_F(Rfb, RfbVersionPrintsTheProjectVersion) {
+  std::string output;
+  EXPECT_EQ(run_rfb("--version", output), 0) << output;
+  EXPECT_EQ(output, std::string{RFBENCH_VERSION} + "\n");
+}
+
+TEST_F(Rfb, RfbServeWritesItsStartLineToTheLogFile) {
+  auto const log_file = webui_ / "rfb.log";
+  spawn_serve(18082, {"--log-level", "info", "--log-file", log_file.string()});
+  ASSERT_GT(pid_, 0);
+  auto const held = wait_for_line(log_file, "listening on 127.0.0.1:18082",
+                                  std::chrono::steady_clock::now() + connect_limit);
+  EXPECT_NE(held.find("web UI " + webui_.string()), std::string::npos) << held;
+  EXPECT_NE(held.find("plugins:"), std::string::npos) << held;
+
+  ASSERT_EQ(kill(pid_, SIGINT), 0);
+  int status = 0;
+  ASSERT_EQ(waitpid(pid_, &status, 0), pid_);
+  pid_ = -1;
+  EXPECT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST_F(Rfb, RfbDebugLevelLogsARequest) {
+  auto const log_file = webui_ / "rfb-debug.log";
+  spawn_serve(18083, {"--log-level", "debug", "--log-file", log_file.string()});
+  ASSERT_GT(pid_, 0);
+  WsClient client;
+  ASSERT_TRUE(client.connect(18083, std::chrono::steady_clock::now() + connect_limit));
+  client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
+  ASSERT_TRUE(client.wait_answer(1).has_value());
+
+  ASSERT_EQ(kill(pid_, SIGINT), 0);
+  int status = 0;
+  ASSERT_EQ(waitpid(pid_, &status, 0), pid_);
+  pid_ = -1;
+  ASSERT_TRUE(WIFEXITED(status));
+
+  std::ifstream in{log_file};
+  std::ostringstream held;
+  held << in.rdbuf();
+  // Every line is "<time> <level> [logger] <message>"; the message is what the test compares.
+  std::vector<std::string> messages;
+  std::istringstream lines{held.str()};
+  std::string line;
+  while (std::getline(lines, line)) {
+    auto const text = line.find("] ");
+    if (text != std::string::npos) {
+      messages.push_back(line.substr(text + 2));
+    }
+  }
+  EXPECT_TRUE(std::find(messages.begin(), messages.end(), "c1 hello 1") != messages.end()) << held.str();
+  EXPECT_TRUE(std::any_of(messages.begin(), messages.end(),
+                          [](std::string const &message) { return message.starts_with("c1 hello 1 ok "); }))
+      << held.str();
 }
 
 TEST_F(Rfb, RfbServeEndsWithin2SecondsOnSigint) {
