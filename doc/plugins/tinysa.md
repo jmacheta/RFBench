@@ -7,8 +7,9 @@
   `400` on every unit (ChibiOS default), so `Found::serial` is empty.
 - Discovery lists every port of `DiscoveryContext::serial_ports` with this identity and opens none. A configured address
   `tinysa:<path>` (device model §10) is listed under that address when `<path>`, with symlinks resolved
-  (`std::filesystem::weakly_canonical`), is such a port; that port is then not listed again under its own path. Any other
-  configured `tinysa:` address is not listed.
+  (`std::filesystem::weakly_canonical`), is such a port; that port is then not listed again under its own path. When two
+  configured addresses resolve to the same port, only the first is listed. Any other configured `tinysa:` address is not
+  listed.
 - 115200 baud (the value is ignored by USB CDC). Address: `tinysa:<tty path>`, e.g. `tinysa:/dev/ttyACM1`;
   `?record=<file>` records the session.
 - Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-200-g26fc821`, hardware V0.5.4 (MAX2871). `version` prints the

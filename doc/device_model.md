@@ -505,8 +505,8 @@ struct Found { std::string address; std::string label; std::string serial; bool 
   given to `open` reports to the client that asked to open; `busy_until` there means "opening takes until then".
   `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`), created on first use.
 - `discover` never opens a port or address that does not match its rules, and never one in `open`. A configured address
-  belongs to the plugin whose name is its prefix; that plugin checks it (connects, asks for identity) and lists it when it
-  answers.
+  belongs to the plugin whose name is its prefix; that plugin checks it as its plugin document says (by connecting and asking for the identity, or
+  from an identity it reads without opening, like the tinySA's sysfs) and lists it when the check passes.
 
 ## 11. Serialization
 
