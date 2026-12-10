@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -287,6 +288,44 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
   EXPECT_FALSE(found[0].in_use);
 }
 
+// §1: a configured tinysa: address is listed under that exact address when its resolved path is a matching port;
+// other ports and other plugins' addresses are not listed, and two configured addresses for one port list the first only.
+TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
+  DiscoveryContext context;
+  context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs");
+  ASSERT_EQ(context.serial_ports.size(), 3u);
+  TinySaDriver driver;
+
+  context.configured = {"tinysa:/dev/ttyACM0", "tinysa:/dev/ttyACM1", "sim:analyzer"}; // ttyACM1 is the NanoVNA
+  auto const plain = driver.discover(context);
+  ASSERT_EQ(plain.size(), 1u);
+  EXPECT_EQ(plain[0].address, "tinysa:/dev/ttyACM0");
+  EXPECT_EQ(plain[0].label, "tinySA4"); // the identity comes from sysfs, not from the address (§1)
+  EXPECT_TRUE(plain[0].serial.empty());
+  EXPECT_FALSE(plain[0].in_use);
+
+  // A symlink under a fresh directory in testing::TempDir() stands for /dev/serial/by-id/...; the target need not exist (§1).
+  std::error_code ec;
+  auto const dir = std::filesystem::path{testing::TempDir()} / ("tinysa-" + std::to_string(std::random_device{}()));
+  std::filesystem::create_directories(dir, ec);
+  ASSERT_FALSE(ec) << "cannot create " << dir;
+  auto const link = dir / "tinysa-link";
+  std::filesystem::create_symlink("/dev/ttyACM0", link, ec);
+  ASSERT_FALSE(ec) << "cannot create the symlink";
+
+  context.configured = {"tinysa:" + link.string()};
+  auto const linked = driver.discover(context);
+  ASSERT_EQ(linked.size(), 1u) << "the port is listed under the configured address, not again under its own path (§1)";
+  EXPECT_EQ(linked[0].address, "tinysa:" + link.string());
+
+  context.configured = {"tinysa:" + link.string(), "tinysa:/dev/ttyACM0"};
+  auto const both = driver.discover(context);
+  ASSERT_EQ(both.size(), 1u) << "two configured addresses for one port list only the first (§1)";
+  EXPECT_EQ(both[0].address, "tinysa:" + link.string());
+
+  std::filesystem::remove_all(dir, ec);
+}
+
 TEST(TinySa, NoRecordingContainsANeverSendCommand) {
   std::size_t lines = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_TINYSA_DATA}) {
@@ -459,6 +498,27 @@ TEST(TinySa, ATinySaWritesAndReadsBackContinuous) {
   EXPECT_TRUE(std::get<bool>(result->value));
 }
 
+// §2b: a write whose window would end with start ≥ stop rejects every window entry of that write and sends no window
+// command; the ATinySaOpens replay holds the plugin to that silence - a sent command would fail the write itself.
+TEST(TinySa, ATinySaWindowWithStartAboveStopIsRejected) {
+  auto session = open_session("ATinySaOpens");
+  ASSERT_TRUE(session->ok());
+  auto const before = session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}}, session->progress());
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  auto const report = session->device().write({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{90e6}}},
+                                              session->progress());
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  ASSERT_EQ(report->results.size(), 2u);
+  for (auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
+    EXPECT_NE(result.message.find("start below stop"), std::string::npos) << result.message;
+  }
+  auto const values = session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}}, session->progress());
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), std::get<double>(before->at(0).second)); // the old window stands
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), std::get<double>(before->at(1).second));
+}
+
 // The write batch the busy and runner sessions start with, replayed byte-exactly.
 Values bounded_batch(double rbw_hz, double sweep_time_s, double start_hz, double stop_hz) {
   return {{Id{"sweep.start"}, Value{start_hz}},
@@ -522,16 +582,37 @@ TEST(TinySa, ATinySaLongScanReportsBusy) {
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const busy_ends = session->progress().busy_ends();
   ASSERT_FALSE(busy_ends.empty()) << "an estimate over 2 s announces busy before the scan (§2b)";
-  EXPECT_GE(busy_ends[0], before + 2s); // 450 points at RBW 3 kHz estimate to 2.25 s (§2b)
-  EXPECT_LE(busy_ends[0], before + 3s);
-  ASSERT_GE(busy_ends.size(), 2u) << "the quiet slices push the scan past its announced end (§2b)";
-  EXPECT_GT(busy_ends[1], busy_ends[0]) << "a scan past now + max(estimate, 2 s) announces 50 % more (§2b)";
+  auto const first = busy_ends[0] - before;
+  EXPECT_GE(first, 27.97s); // the estimate is the device's sweeptime 23.31 s × 1.2 + 0.5 s = 28.47 s, ±0.5 s (§2b)
+  EXPECT_LE(first, 28.97s);
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 1u);
   auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_DOUBLE_EQ(grid->start, 88e6);
   EXPECT_GT(session->progress().not_busy_count(), 0u) << "reading the scan's output clears busy (§2b)";
+}
+
+// A copy of the FM session with 120 quiet lines between the scan command and its output: the 6 s of quiet slices run
+// past the 5.49 s estimate, so the plugin announces 50 % more and then delivers the frame (§2b).
+TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
+  auto session = open_session("ATinySaSweepsTheFmBand.quiet");
+  ASSERT_TRUE(session->ok());
+  auto const batch = session->device().write(fm_matrix(), session->progress()); // raises 0.5 s to the device's 4.159 s
+  ASSERT_TRUE(batch.has_value()) << batch.error().message;
+  auto const before = std::chrono::steady_clock::now();
+  session->progress().pause_after_frames(1);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const busy_ends = session->progress().busy_ends();
+  ASSERT_GE(busy_ends.size(), 2u) << "the 120 quiet slices run the scan past its announced end (§2b)";
+  EXPECT_GT(busy_ends[1], busy_ends[0]) << "past the announced end the plugin announces 50 % more (§2b)";
+  auto const estimate = busy_ends[0] - before;
+  EXPECT_GE(estimate, 4.99s); // the estimate is the device's raised sweeptime 4.159 s × 1.2 + 0.5 s = 5.49 s, ±0.5 s (§2b)
+  EXPECT_LE(estimate, 5.99s);
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(session->progress().not_busy_count(), 1u) << "reading the scan's output clears busy once (§2b)";
 }
 
 // The runner session, driven past its setup: the session's own batch write, then the two full reads a runner makes
@@ -578,7 +659,7 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   ASSERT_EQ(frames.size(), 2u);
   EXPECT_EQ(std::get<Grid>(frames[1]->x.points).count, 200u);
   EXPECT_EQ(session->progress().busy_ends().size(), busy_after_long)
-      << "new settings estimate 200 x 0.005 s, not the long scan's duration: no busy (§2b)";
+      << "new settings: estimate 462 ms × 1.2 + 0.5 s = 1.05 s, not the long scan's duration: no busy (§2b)";
   EXPECT_EQ(session->progress().not_busy_count(), 1u);
 }
 

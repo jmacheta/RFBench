@@ -251,6 +251,11 @@ Choice option(std::string_view id) {
   return Choice{std::string{id}, std::string{id}, std::string{id}};
 }
 
+// The entries of one write that move the sweep window; together they must end with start below stop (sim.md).
+bool is_window_id(std::string_view id) {
+  return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
+}
+
 Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string group) {
   Parameter p;
   p.id = std::string{id};
@@ -979,6 +984,35 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
         Id{"sweep_time"}, Id{"sweep_time.auto"}}) {
     touch(id); // the side effects of a change land on these (sim.md)
   }
+
+  // The window this write would end with: its window entries applied in order on the current window; entries the
+  // branches below reject move nothing. A window ending with start at or above stop rejects them all (sim.md).
+  bool window_invalid = false;
+  {
+    double candidate_start = start_hz_;
+    double candidate_stop = stop_hz_;
+    for (auto const &[id, value] : changes) {
+      auto const wanted = as_real(value);
+      if (!is_window_id(id) || !wanted || *wanted < 0 || *wanted > 6e9) {
+        continue;
+      }
+      if (id == "sweep.start") {
+        candidate_start = *wanted;
+      } else if (id == "sweep.stop") {
+        candidate_stop = *wanted;
+      } else if (id == "sweep.center") { // the center keeps the current span, clamped to the schema range
+        double const width = candidate_stop - candidate_start;
+        candidate_start = std::clamp(*wanted - width / 2, 0.0, 6e9);
+        candidate_stop = std::clamp(*wanted + width / 2, 0.0, 6e9);
+      } else { // the span keeps the current center
+        double const middle = (candidate_start + candidate_stop) / 2;
+        candidate_start = std::clamp(middle - *wanted / 2, 0.0, 6e9);
+        candidate_stop = std::clamp(middle + *wanted / 2, 0.0, 6e9);
+      }
+    }
+    window_invalid = candidate_start >= candidate_stop;
+  }
+
   for (auto const &[id, value] : changes) {
     touch(id);
     WriteResult result{id, Outcome::rejected, Value{}, ""};
@@ -1010,6 +1044,8 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       } else if ((id.starts_with("sweep.") || id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") &&
                  (*wanted < 0 || *wanted > 6e9)) {
         result.message = "outside 0-6 GHz";
+      } else if (is_window_id(id) && window_invalid) {
+        result.message = "the window would end with start at or above stop";
       } else if (id == "sweep.start") {
         start_hz_ = *wanted;
         result = {id, Outcome::applied, value, ""};

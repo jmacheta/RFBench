@@ -707,6 +707,40 @@ TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {
   EXPECT_EQ((*applied)->results[0].outcome, Outcome::applied);
 }
 
+TEST_F(Sim, ASimWindowWithStartAboveStopIsRejected) {
+  // start 200 MHz with stop 100 MHz: every window entry of the write is rejected and the window stands (sim.md).
+  auto write = post_write(*runner_, {{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{100e6}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "the start-above-stop window"));
+  ASSERT_EQ((*result)->results.size(), 2u);
+  for (auto const &res : (*result)->results) {
+    EXPECT_EQ(res.outcome, Outcome::rejected) << res.id;
+    EXPECT_FALSE(res.message.empty()) << res.id;
+  }
+  auto read = post_read(*runner_, {Id{"sweep.start"}, Id{"sweep.stop"}});
+  auto const back = read.finish();
+  ASSERT_TRUE(post_ok(back, "read the window"));
+  EXPECT_DOUBLE_EQ(real_value(back->value()[0].second), 88e6); // the default window stands
+  EXPECT_DOUBLE_EQ(real_value(back->value()[1].second), 108e6);
+
+  auto zero = post_write(*runner_, {{Id{"sweep.span"}, Value{0.0}}}); // a zero span ends the window with start at stop
+  auto const zero_result = zero.finish();
+  ASSERT_TRUE(post_ok(zero_result, "the zero span"));
+  ASSERT_EQ((*zero_result)->results.size(), 1u);
+  EXPECT_EQ((*zero_result)->results[0].outcome, Outcome::rejected);
+
+  auto valid = post_write(*runner_, {{Id{"sweep.span"}, Value{2e6}}}); // a window ending with start below stop applies
+  auto const valid_result = valid.finish();
+  ASSERT_TRUE(post_ok(valid_result, "the valid window"));
+  ASSERT_EQ((*valid_result)->results.size(), 1u);
+  EXPECT_EQ((*valid_result)->results[0].outcome, Outcome::applied);
+  auto final_read = post_read(*runner_, {Id{"sweep.start"}, Id{"sweep.stop"}});
+  auto const final_back = final_read.finish();
+  ASSERT_TRUE(post_ok(final_back, "read the window"));
+  EXPECT_DOUBLE_EQ(real_value(final_back->value()[0].second), 97e6); // center 98 MHz, span 2 MHz
+  EXPECT_DOUBLE_EQ(real_value(final_back->value()[1].second), 99e6);
+}
+
 TEST_F(Sim, ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep) {
   auto setup = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}});
   ASSERT_TRUE(post_ok(setup.finish(), "set a three-second sweep"));

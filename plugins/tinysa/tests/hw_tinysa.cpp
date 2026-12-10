@@ -409,12 +409,15 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   EXPECT_GT(scan_seconds, 10.0) << "the scan was " << scan_seconds << " s: not longer than ten seconds";
   auto const busy_ends = sink.busy_ends();
   ASSERT_FALSE(busy_ends.empty()) << "a long scan reports busy (§4.5)";
+  EXPECT_GE(busy_ends[0] - start, 20s) << "the first busy_until is the estimate from the device's sweeptime (§2b)";
+  EXPECT_LE(busy_ends[0] - start, 40s);
   auto const furthest = *std::ranges::max_element(busy_ends);
   EXPECT_GT(std::chrono::duration<double>(furthest - start).count(), 10.0) << "busy ended too early";
   auto const not_busy_after_long = sink.not_busy_count();
   EXPECT_GT(not_busy_after_long, 0u) << "the scan's end clears busy (§2b)";
 
-  // A short scan after the long one: new settings, so its estimate is 200 × 0.005 s, not the long scan's (§2b).
+  // A short scan after the long one: new settings, so its estimate is the device's sweeptime 462 ms × 1.2 + 0.5 s, not
+  // the long scan's duration (§2b).
   expect_write_ok({{Id{"sweep.center"}, Value{98e6}},
                    {Id{"sweep.span"}, Value{1e6}},
                    {Id{"sweep.points"}, Value{std::int64_t{200}}},

@@ -12,7 +12,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
+#include <system_error>
 #include <string>
 #include <utility>
 
@@ -163,6 +165,13 @@ std::string format_seconds(double seconds) {
 
 std::chrono::steady_clock::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+}
+
+// The tty path the locator names with symlinks resolved; "" when the path cannot be resolved (tinysa.md §1).
+std::string canonical_port_path(std::string_view locator) {
+  std::error_code ec;
+  auto const resolved = std::filesystem::weakly_canonical(std::filesystem::path{locator}, ec);
+  return ec ? std::string{} : resolved.string();
 }
 
 // The `sweep` reply: `<start> <stop> <points>`; nullopt when the text is not three numbers.
@@ -538,8 +547,7 @@ double TinySaDevice::estimate_s() const {
   if (timed_ && timed_->sequence == settings_sequence_ && timed_->seconds > 0) {
     return timed_->seconds * 1.2; // the last scan with the same settings sequence, plus 20 % (§2b)
   }
-  const double per_point = rbw_hz_ <= 1e3 ? 0.05 : 0.005; // before the first measured scan (§2b)
-  return static_cast<double>(points_) * per_point;
+  return sweep_time_s_ * 1.2 + 0.5; // the device's sweeptime, which it raises to what the window and RBW need (§2b)
 }
 
 Frame TinySaDevice::build_frame(Scan const &finished) const {
@@ -1371,18 +1379,41 @@ Result<std::unique_ptr<Device>> open_tinysa(std::unique_ptr<Stream> stream, Host
 std::string_view TinySaDriver::name() const { return "tinysa"; }
 
 std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
-  std::vector<Found> found;
+  std::vector<transport::UsbSerialPort> ports;
   for (transport::UsbSerialPort const &port : context.serial_ports) {
-    if (!port.matches(0x0483, 0x5740, "tinySA")) {
-      continue; // the USB ID alone is the generic STM32 port, shared with NanoVNA (§1)
+    if (port.matches(0x0483, 0x5740, "tinySA")) {
+      ports.push_back(port); // the USB ID alone is the generic STM32 port, shared with NanoVNA (§1)
     }
-    bool in_use = false;
+  }
+  auto const in_use = [&](std::string const &port_path) {
     for (auto const &address : context.open) {
-      if (auto const parsed = parse_address(address); parsed && parsed->plugin == "tinysa" && parsed->locator == port.path) {
-        in_use = true;
+      if (auto const parsed = parse_address(address); parsed && parsed->plugin == "tinysa" &&
+                                                      canonical_port_path(parsed->locator) == port_path) {
+        return true;
       }
     }
-    found.push_back(Found{"tinysa:" + port.path, port.product, "", in_use}); // the USB serial is 400 on every unit (§1)
+    return false;
+  };
+  std::vector<bool> listed(ports.size(), false);
+  std::vector<Found> found;
+  for (auto const &address : context.configured) { // a configured address is listed under itself, the port not again under its path (§1)
+    auto const parsed = parse_address(address);
+    if (!parsed || parsed->plugin != "tinysa") {
+      continue;
+    }
+    auto const path = canonical_port_path(parsed->locator);
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+      if (!listed[i] && ports[i].path == path) {
+        listed[i] = true;
+        found.push_back(Found{address, ports[i].product, "", in_use(ports[i].path)});
+        break;
+      }
+    }
+  }
+  for (std::size_t i = 0; i < ports.size(); ++i) {
+    if (!listed[i]) {
+      found.push_back(Found{"tinysa:" + ports[i].path, ports[i].product, "", in_use(ports[i].path)}); // the USB serial is 400 on every unit (§1)
+    }
   }
   return found;
 }
@@ -1401,7 +1432,8 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
   }
 
   auto ports = transport::list_usb_serial_ports(); // §2b: open checks the tty against §1 before it opens anything
-  const auto port = std::ranges::find(ports, parsed->locator, &transport::UsbSerialPort::path);
+  auto const path = canonical_port_path(parsed->locator); // the locator may be a symlink to the port (§1)
+  const auto port = std::ranges::find(ports, path, &transport::UsbSerialPort::path);
   if (port == ports.end()) {
     return std::unexpected(Error{Code::unsupported, "tinysa: " + parsed->locator + " is no USB serial port", ""});
   }
@@ -1410,7 +1442,7 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
         Error{Code::unsupported, "tinysa: " + parsed->locator + " answers '" + port->product + "', no tinySA", ""});
   }
 
-  auto serial = transport::SerialPort::open(parsed->locator, 115200); // 115200 is ignored by USB CDC (§1)
+  auto serial = transport::SerialPort::open(port->path, 115200); // 115200 is ignored by USB CDC (§1)
   if (!serial) {
     return std::unexpected(to_device_error(serial.error()));
   }

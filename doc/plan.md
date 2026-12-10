@@ -97,7 +97,9 @@ Verification:
 
 ### P3b — Plugin fixes before the server
 
-- [ ] Not started.
+- [x] Done: this commit. tinySA estimate from `sweeptime`, configured addresses (first wins on one port), window rule in
+  tinySA and sim; 5 new or changed unit tests, 114 tests in all. Deviations: `open` and the `in_use` check resolve symlinks
+  like discovery, so a configured symlink address can be opened.
 
 Scope: [doc/plugins/tinysa.md](plugins/tinysa.md) and [doc/plugins/sim.md](plugins/sim.md) as changed for P3b: the tinySA
 scan estimate from the device's `sweeptime`, configured `tinysa:` addresses in discovery, the window rule (start below stop)
