@@ -709,6 +709,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
     if (*reply != "SAN") {
       return std::unexpected{device_error(mode_message(*reply), "mode")};
     }
+    mode_ = "analyzer";
   }
   if (need_settings) {
     if (auto const ok = read_settings(); !ok) {
@@ -921,6 +922,8 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
         return std::unexpected{switched.error()};
       }
       sent = shapes_sent = true;
+    } else {
+      mode_ = "analyzer";
     }
   }
   for (Command const &command : commands) {
@@ -1151,7 +1154,8 @@ Result<void> FshDevice::step_lost(Sink &sink) {
   }
   if ((bits & error_bits) != 0) {
     pending_.reset();
-    return std::unexpected{device_error("the FSH reports an error (event status " + *reply + ")")};
+    auto const queue = scpi_.check_errors();
+    return std::unexpected{device_error("the FSH reports an error (event status " + *reply + ")" + (queue ? "" : ": " + queue.error().message))};
   }
   if ((bits & 1U) != 0) {
     pending_.reset();
@@ -1182,8 +1186,12 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
     } else if (got.error().status != transport::Status::timeout) {
       return std::unexpected{lift(got.error())};
     } else if (std::chrono::steady_clock::now() - await_since_ >= reply_limit) {
-      awaiting_ = Await::none;
-      pending_->lost = true;
+      // *ESR? bit 0 is already cleared once the flags or trace were asked for: nothing is left to poll (§2d)
+      if (std::exchange(awaiting_, Await::none) == Await::esr) {
+        pending_->lost = true;
+      } else {
+        pending_.reset();
+      }
       return std::unexpected{Error{Code::timeout, "fsh: no reply within 5 s", ""}};
     }
   }
@@ -1206,7 +1214,7 @@ Result<void> FshDevice::acquire(Sink &sink) {
     if (!pending_) {
       bool const status_due = std::chrono::steady_clock::now() - last_status_ >= options_.status_interval;
       if (!mode_checked || status_due) {
-        auto ok = check_mode(sink);
+        Result<void> ok = mode_checked ? Result<void>{} : check_mode(sink);
         mode_checked = true;
         if (ok && status_due) {
           ok = poll_status(sink);
@@ -1428,6 +1436,7 @@ std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
     }
   }
   std::set<std::string> seen;
+  std::set<std::string> listed;
   std::vector<Found> found;
   for (auto const &address : context.configured) {
     auto const locator = locator_of(address);
@@ -1435,6 +1444,7 @@ std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
       continue;
     }
     if (open.contains(canonical_key(*locator))) {
+      listed.insert(canonical_key(*locator));
       found.push_back(Found{address, "R&S FSH", "", true});
       continue;
     }
@@ -1450,6 +1460,7 @@ std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
       continue;
     }
     if (auto const identity = read_idn(trim(*reply))) {
+      listed.insert(canonical_key(*locator));
       found.push_back(Found{address, "R&S " + identity->model, identity->serial, false});
     }
   }
@@ -1458,7 +1469,7 @@ std::vector<Found> FshDriver::discover(DiscoveryContext const &context) {
       continue;
     }
     FshLocator const locator{std::string{usb_host}, default_port};
-    if (seen.contains(canonical_key(locator))) {
+    if (listed.contains(canonical_key(locator))) {
       continue;
     }
     found.push_back(Found{"fsh:" + std::string{usb_host}, "R&S " + usb.product + " on USB", "", open.contains(canonical_key(locator))});

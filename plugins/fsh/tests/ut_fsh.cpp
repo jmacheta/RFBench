@@ -1215,6 +1215,26 @@ TEST(Fsh, AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort) {
   EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 0) << "a late sweep is not aborted";
 }
 
+TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
+  Session session{"AFshSweepsOnce.lostreply"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  auto const begin = std::chrono::steady_clock::now();
+  auto const done = session.device().acquire(sink);
+  double const took = seconds_since(begin);
+  ASSERT_FALSE(done.has_value());
+  EXPECT_EQ(done.error().code, Code::timeout) << done.error().message;
+  EXPECT_GE(took, 5.0);
+  EXPECT_LE(took, 5.2);
+  auto const mark = session.log().size();
+  auto again = session.fresh_sink();
+  (void)session.device().acquire(again); // the replay holds no further exchange: only the first write matters
+  auto const sent = session.log().writes_from(mark);
+  ASSERT_FALSE(sent.empty());
+  EXPECT_EQ(sent.front(), "INST?\n") << "*ESR? bit 0 is cleared: nothing is left to poll";
+}
+
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
   std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "FORM ASC",
                                        "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM", "*CLS;:INIT;*OPC", "*ESR?",

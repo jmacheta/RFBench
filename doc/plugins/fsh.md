@@ -153,7 +153,8 @@ The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pend
 State: `pending` (start times, settings sequence, window and provenance at the start, estimate `T`; stage `polling` or `lost`), `awaiting` (one query written, its reply
 unread: `*ESR?`, `STAT:QUES?;:STAT:QUES:POW?` or `TRAC:DATA? TRACE1`, plus a kept reply), `armed`, `last_status` (set at the end of open). These queries are written with
 `Scpi::write`; their replies are read with `Scpi::read_reply` slices of at most 50 ms. No query is written while one is awaited. A reply unread 5 s after its query:
-`Error{Code::timeout}`, the reply is abandoned and the measurement `lost`.
+`Error{Code::timeout}`, the reply is abandoned; the measurement is `lost` when that reply was `*ESR?`'s, else (`STAT:QUES?` or `TRAC:DATA?`, whose `*ESR?` bit 0 was already read
+and cleared) the measurement ends: `pending` is cleared and the next call starts a new one.
 
 `acquire(sink)` sets `current`, takes a kept or awaited reply first, then loops. It checks `stop_requested()` at the top of every pass, after every slice and every
 sleep (at most 50 ms apart):
@@ -252,7 +253,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 
 - Layout as the [plugin guide](../plugin_guide.md): `plugins/fsh/` with `fsh_device.hpp/.cpp`, `plugin.cpp`, `tests/ut_fsh.cpp`, `tests/hw_fsh.cpp`, `tests/data/`.
 - **Recordings.** `tests/data/<HardwareTest>.jsonl` is a copy of the file that hardware test recorded; `<HardwareTest>.<edit>.jsonl` when a second edit of it is needed.
-  Allowed edits: (a) `{"dir":"quiet"}` lines (each times out one 10 ms read slice); (b) deleting `*ESR?` polls answered `0` (tx and rx), and in the close test the unanswered `*ESR?` before `ABOR`; (c) deleting
+  Allowed edits: (a) `{"dir":"quiet"}` lines (each times out one 10 ms part of a read slice; a 50 ms slice consumes six quiet lines); (b) deleting `*ESR?` polls answered `0` (tx and rx), and in the close test the unanswered `*ESR?` before `ABOR`; (c) deleting
   unanswered `INST?` polls of a mode switch beyond the first two (each kept one costs 1 s); (d) the one reply edit of `AnFshPollsStatusAtItsInterval`. Replay requires
   every write to equal the next `tx` line, so a test that ends without `Error` proves the plugin sent the recorded lines.
 - **Calls.** A replay test opens with `open_fsh` on the replay stream and makes its hardware test's `Device` calls in the same order with the same `FshOptions`, up to its
@@ -289,7 +290,8 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshWriteOfContinuousAndReadDuringASweepKeepIt` | same | phases 2 and 4: `read({})` returns values, no `ABOR`; the paused measurement's frame arrives with no second `INIT` |
 | `AnFshWithContinuousOffMeasuresOnlyWhenArmed` | same | phase 4: `acquire` with `continuous` false sends only `INST?` and returns `Ok`; after `single_sweep` one frame; the next call none |
 | `AnFshPollsStatusAtItsInterval` | `AFshOpens.status`, (d) field 10 of the status poll's settings reply set to `-20` | first `acquire`: sent `INST?`, settings query, power queries; `changed` has `ref_level` −20 with sequence 2; second: only `INST?`, no `changed`. Plain `AFshOpens`: first `acquire` reports no `changed` |
-| `AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort` | `AFshSweepsOnce.late`, (a) 84 lines before the first `*ESR?` reply (a 50 ms slice consumes six quiet lines) | `sweep_limit_floor` 0, T = read-back sweep time + 0.3 s (0.32 s at 0.02 s): `timeout` after 2T to 2T + 0.11 s; no `ABOR` in the spy before the device is destroyed |
+| `AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort` | `AFshSweepsOnce.late`, (a) 84 lines before the first `*ESR?` reply | `sweep_limit_floor` 0, T = read-back sweep time + 0.3 s (0.32 s at 0.02 s): `timeout` after 2T to 2T + 0.11 s; no `ABOR` in the spy before the device is destroyed |
+| `AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement` | `AFshSweepsOnce.lostreply`, (a) 800 lines after the `STAT:QUES?` write | first `acquire`: `timeout` after 5 s to 5.2 s; second `acquire`: its first write is `INST?` (no `*ESR?` poll) |
 | `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 and none of "never send" |
 
 ### Hardware tests (suite `FshHardware`, `rfbench_hw_fsh`)
