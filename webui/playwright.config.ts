@@ -1,0 +1,21 @@
+import { defineConfig } from "@playwright/test";
+
+// CTest passes the rfb binary and the built web UI directory (doc/webui.md#build); the webServer serves the UI on
+// port 18080. Every wait, the test itself included, stays within 10 s.
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 10_000,
+  expect: { timeout: 10_000 },
+  projects: [{ name: "chromium" }],
+  use: {
+    baseURL: "http://127.0.0.1:18080",
+    actionTimeout: 10_000,
+    navigationTimeout: 10_000,
+  },
+  webServer: {
+    command: `${process.env.RFBENCH_RFB} serve --port 18080 --webui ${process.env.RFBENCH_WEBUI_DIR}`,
+    url: "http://127.0.0.1:18080",
+    timeout: 10_000,
+    reuseExistingServer: false,
+  },
+});
