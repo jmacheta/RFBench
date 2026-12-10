@@ -97,7 +97,7 @@ Verification:
 
 ### P3b — Plugin fixes before the server
 
-- [x] Done: this commit. tinySA estimate from `sweeptime`, configured addresses (first wins on one port), window rule in
+- [x] Done: fc0d054. tinySA estimate from `sweeptime`, configured addresses (first wins on one port), window rule in
   tinySA and sim; 5 new or changed unit tests, 114 tests in all. Deviations: `open` and the `in_use` check resolve symlinks
   like discovery, so a configured symlink address can be opened.
 
