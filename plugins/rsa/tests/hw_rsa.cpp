@@ -1,11 +1,14 @@
 // The hardware tests of doc/plugins/rsa.md §5 and doc/development/hardware_bench.md: the RSA507A on this bench, through the vendor library
-// wrapped in a bench guard. They skip unless RFBENCH_HARDWARE=1. The tracking generator goes through 30 dB into the unit's own input and
-// stays at or below -20 dBm; the GNSS antenna power stays off; every output is off at the end of a test, also on failure.
+// wrapped in a bench guard. They skip unless RFBENCH_HARDWARE=1, and a test whose RSA is not found skips with a message naming it.
+// ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel (level 2) skips unless RFBENCH_RSA_LOOPBACK_DB names the tracking
+// generator's attenuation into the unit's own input. The generator stays at or below -20 dBm; the GNSS antenna power stays off;
+// every output is off at the end of a test, also on failure.
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <charconv>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -232,7 +235,9 @@ protected:
         break;
       }
     }
-    ASSERT_FALSE(serial_.empty()) << "no RSA (USB 0699, product RSA*) on the bus";
+    if (serial_.empty()) {
+      GTEST_SKIP() << "no RSA (USB 0699, product RSA*) on the bus"; // level 1 skips when the instrument is absent
+    }
     ready_ = true;
   }
 
@@ -453,6 +458,17 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
 }
 
 TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
+  // Level 2: the tracking generator runs through the attenuator RFBENCH_RSA_LOOPBACK_DB names into the RF input (plan P5h).
+  char const *loopback = std::getenv("RFBENCH_RSA_LOOPBACK_DB"); // NOLINT(concurrency-mt-unsafe)
+  if (loopback == nullptr || std::string_view{loopback}.empty()) {
+    GTEST_SKIP() << "RFBENCH_RSA_LOOPBACK_DB is not set (the tracking generator's attenuation into the RF input)";
+  }
+  std::string const attenuation{loopback};
+  double loopback_db = 0;
+  auto const parsed = std::from_chars(attenuation.data(), attenuation.data() + attenuation.size(), loopback_db);
+  if (parsed.ec != std::errc{} || parsed.ptr != attenuation.data() + attenuation.size() || !(loopback_db >= 20.0)) {
+    FAIL() << "RFBENCH_RSA_LOOPBACK_DB must be a number of at least 20 dB, got '" << attenuation << "'";
+  }
   open();
   GeneratorOff off{*device_};
   ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}},
@@ -468,7 +484,7 @@ TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
   auto const at20 = stats_of(*frame);
   std::printf("[tracking -20 dBm] max %.2f median %.2f peak(max-median) %.2f dB: %s; the maximum is at point %zu of 801 (center is 400)\n", at20.max,
               at20.median, at20.max - at20.median, at20.max - at20.median > 10.0 ? "a peak" : "flat", at20.argmax);
-  EXPECT_NEAR(at20.max, -50.0, 6.0);
+  EXPECT_NEAR(at20.max, -20.0 - loopback_db, 6.0); // the peak at the generator level minus the attenuator (plan P5h)
 
   report = write_ok({{Id{"generator.level"}, Value{-30.0}}}, "level -30");
   ASSERT_TRUE(report.has_value());

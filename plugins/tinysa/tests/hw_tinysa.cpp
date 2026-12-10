@@ -1,6 +1,8 @@
 // The hardware tests of doc/plugins/tinysa.md §5 and doc/development/hardware_bench.md: the tinySA on this bench, found by
-// discovery, with recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1; with RFBENCH_RECORD_DIR set, each
-// records to <dir>/<test>.jsonl. The RF port has an antenna: the generator stays off and nothing here transmits.
+// discovery, with recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found
+// skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an
+// antenna: the generator stays off and nothing here transmits; ATinySaSweepsTheFmBand (level 2) skips unless
+// RFBENCH_TINYSA_ANTENNA=1.
 
 #include <cstdio>
 #include <algorithm>
@@ -55,6 +57,12 @@ using steady_time = std::chrono::steady_clock::time_point;
 
 bool hardware_requested() {
   const char *value = std::getenv("RFBENCH_HARDWARE");
+  return value != nullptr && std::string_view{value} == "1";
+}
+
+// The level-2 variable of ATinySaSweepsTheFmBand: an antenna on the RF port (plan P5h).
+bool antenna_requested() {
+  const char *value = std::getenv("RFBENCH_TINYSA_ANTENNA");
   return value != nullptr && std::string_view{value} == "1";
 }
 
@@ -161,7 +169,9 @@ protected:
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     auto const found = discover_tinysa();
-    ASSERT_FALSE(found.empty()) << "no tinySA (USB 0483:5740, product tinySA*) on the bus";
+    if (found.empty()) {
+      GTEST_SKIP() << "no tinySA (USB 0483:5740 or 1781:0a44, product tinySA*) on the bus"; // level 1 skips when the instrument is absent
+    }
     ASSERT_EQ(found.size(), 1u) << "more than one tinySA: which one is the bench unit?";
     port_path_ = found[0].address.substr(std::strlen("tinysa:"));
   }
@@ -346,6 +356,9 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
 }
 
 TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
+  if (!antenna_requested()) { // level 2: the FM test needs the antenna on the RF port (plan P5h)
+    GTEST_SKIP() << "RFBENCH_TINYSA_ANTENNA=1 is not set (an antenna on the RF port)";
+  }
   open();
   // The write carries every P3 parameter once, so the unit tests replay this session byte-exactly. The front end is
   // pinned - the auto attenuator flips between 0 and 30 dB across sessions on the bench unit. At RBW 10 kHz and 0 dB

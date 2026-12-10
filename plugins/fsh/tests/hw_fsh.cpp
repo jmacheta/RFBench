@@ -1,6 +1,7 @@
 // The hardware tests of doc/plugins/fsh.md §5 and doc/development/hardware_bench.md: the FSH20 on this bench at RFBENCH_FSH_HOST, with
-// recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set; with RFBENCH_RECORD_DIR set, each
-// records to <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on.
+// recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not
+// answer *IDN? within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
+// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on.
 
 #include <algorithm>
 #include <atomic>
@@ -219,11 +220,20 @@ protected:
     if (!host_name_) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are required";
     }
+    // Level 1 finds the FSH by *IDN? within 5 s (plan P5h); the probe's connection closes with the socket.
+    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    if (!socket) {
+      GTEST_SKIP() << "no R&S FSH at " << *host_name_ << ": " << socket.error().message;
+    }
+    if (!socket->write("*IDN?\n").has_value() || !socket->read_until("\n", 5s).has_value()) {
+      GTEST_SKIP() << "the R&S FSH at " << *host_name_ << " does not answer *IDN? within 5 s";
+    }
+    probed_ = true;
   }
 
   void TearDown() override {
     device_.reset(); // writes ABOR when a measurement is pending
-    if (!host_name_) {
+    if (!probed_) {
       return;
     }
     auto reopened = connect(false, {});
@@ -298,6 +308,7 @@ protected:
   QuietHost host_;
   BenchSink progress_;
   std::optional<std::string> host_name_;
+  bool probed_ = false; // the fixture's SetUp answered *IDN?; only then does TearDown reopen
   std::unique_ptr<Device> device_;
 };
 

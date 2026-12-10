@@ -157,5 +157,21 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` after the
   first; the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
   pausing at the first would end the very scan whose busy extensions it checks.
-- Hardware tests (`rfbench_hw_tinysa`, label `hardware`): the antenna on the RF port receives the FM band 88–108 MHz; a test
-  may expect stations there. The generator output is never switched on.
+- Hardware tests (`rfbench_hw_tinysa`, label `hardware`): with `RFBENCH_TINYSA_ANTENNA=1` an antenna on the RF port receives
+  the FM band 88–108 MHz and `ATinySaSweepsTheFmBand` expects stations there. The generator output is never switched on.
+
+### Hardware tests
+
+Level 1 needs only the tinySA attached; a run whose tinySA is not found skips with a message naming it (plan P5h,
+[bench rules](../development/hardware_bench.md)). Level 2 needs the signal path the variable names.
+
+| Test | Level |
+| --- | --- |
+| `ATinySaIsDiscovered` | 1 |
+| `ATinySaOpens` | 1 |
+| `ATinySaReadsBackAttenuationAndRbw` | 1 |
+| `ATinySaSweepsTheFmBand` | 2: `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) |
+| `ATinySaScanLongerThanTenSecondsReportsBusy` | 1 |
+| `ATinySaScansOnceWhenArmed` | 1 |
+| `ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits` | 1 |
+| `ATinySaRunsInARunnerForSixtySeconds` | 1, `hw_long` |

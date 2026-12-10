@@ -39,4 +39,15 @@ Hardware tests carry the CTest label `hardware` and skip unless `RFBENCH_HARDWAR
 RFBENCH_HARDWARE=1 ctest --preset native-linux -L hardware --output-on-failure
 ```
 
+They run at two levels (plan P5h):
+
+- Level 1 needs only the instrument attached; a test whose instrument is not found (tinySA and RSA by discovery, FSH by
+  `RFBENCH_FSH_HOST` not answering `*IDN?` within 5 s) skips with a message naming the instrument.
+- Level 2 needs a signal path that the environment describes, and skips without it:
+  - `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) for `ATinySaSweepsTheFmBand`;
+  - `RFBENCH_RSA_LOOPBACK_DB=<dB>` (tracking generator through that attenuation into the input) for
+    `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`. It refuses a value below 20 dB and expects the peak at the
+    generator level minus that attenuation.
+  - The FSH has no level-2 test until P7b (`RFBENCH_FSH_LOOPBACK_DB`).
+
 Per-device variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices on USB are found by discovery.
