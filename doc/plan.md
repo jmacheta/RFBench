@@ -176,7 +176,10 @@ WebSocket connect for up to 5 s, and end it with `kill(pid, SIGINT)` and `waitpi
 
 ### P5a — Web UI skeleton
 
-- [ ] Not started.
+- [x] Done: 0ca64e2. `webui/` (Svelte 5 + TS + Vite), `protocol.ts`, Devices and Device screens; CTest
+  `rfbench_webui_unit` (Vitest) and `rfbench_webui_e2e` (Playwright on `sim:analyzer`). Deviations: `find_program(npm
+  NAMES npm)` (the one-argument form is a CMake error); CTest also passes `RFBENCH_WEBUI_DIR` to Playwright; tests in
+  `webui/src/lib/` and `webui/e2e/`, not `webui/test/` (webui.md and building_and_testing.md to be updated).
 
 Scope: [protocol](protocol.md); build integration of [web UI](webui.md#build) (`add_subdirectory(webui)` in the root `CMakeLists.txt`, `RFBENCH_WEBUI` `OFF` in the asan and tsan presets of
 `CMakePresets.json`), protocol client in TypeScript, Devices screen (discover, open), Device
