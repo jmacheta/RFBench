@@ -260,14 +260,17 @@ and of the statistics; manual run on the bench with `--log-level trace` in the s
 - [ ] Not started.
 
 Measured 2026-12-10 through `rfb serve`: sim ~20 frames/s; FSH at sweep time 0.02 s one frame per 1.23 s (a single
-`INIT;*OPC` takes ~1 s on the FSH itself, each query ~100 ms over the VPN); tinySA at 0.2 s one frame per 0.67 s (`scan`
-alone 0.37 s, `scanraw` 0.16 s, ~120 ms per command). Continuous FSH mode with `TRAC:DATA?` gave ~3.5 new traces/s, `FORM
+`INIT;*OPC` takes ~1 s on the FSH itself, each query ~40–100 ms over the VPN); tinySA at 0.2 s one frame per 0.67 s. Measured
+on the tinySA directly (90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s; frequencies as integers, the firmware reads
+`90e6` as 90): `scan` 0.55–0.86 s, `scanraw` 0.60 s, so the tinySA's own sweep is the limit there; `scanraw` levels are
+`uint16 / 32 − 174` dBm and equal `scan`'s. Continuous FSH mode with `TRAC:DATA?` gave ~3.5 new traces/s, `FORM
 REAL,32` reads 18/s. The owner chose continuous mode for the FSH. Scope:
 - FSH: in `continuous` true the FSH sweeps with `INIT:CONT ON` and `acquire` reads `TRAC:DATA? TRACE1` in `REAL,32`; after a
   write the first frame is read only after one sweep time plus margin, so it carries the new settings sequence;
   `single_sweep` and `continuous` false keep `INIT;*OPC`. fsh.md §2d is updated first (doc step, review loop).
-- tinySA: frames from `scanraw` (binary), and no command per scan that does not change anything; target ≤ 0.25 s per frame at
-  sweep time 0.2 s and 450 points. tinysa.md first.
+- tinySA: frames from `scanraw` (binary, 3 bytes per point: `x` + uint16 LE, between `{` and `}`; only the documented
+  three-argument form), and no command per scan that does not change anything; target: the frame interval within 10 % of
+  the device's own `scanraw` time at the same settings. tinysa.md first.
 - Every plugin (tinySA, FSH, RSA, sim): an audit of the commands per `acquire`, `write` and `read` from P5d's `trace` log;
   each command that a frame does not need goes, queries that can be combined are combined (one SCPI line, one round trip),
   binary transfer wherever the instrument offers it, no read-back of a value the plugin already knows. The step report has
@@ -275,7 +278,7 @@ REAL,32` reads 18/s. The owner chose continuous mode for the FSH. Scope:
 - tinySA open: input left over from an earlier session's scan is drained before `version` (the owner saw "unknown model,
   version answered '-1.07e+02 0.0'", reproduced).
 Verification: hardware tests measure frames/s through a `DeviceRunner` and assert the targets (FSH ≥ 2 frames/s at sweep time
-0.02 s, tinySA as above); a unit test of the drain at open.
+0.02 s, tinySA within 10 % of its own `scanraw` time); a unit test of the drain at open.
 
 ### P5f — Value input and frequency edges
 
