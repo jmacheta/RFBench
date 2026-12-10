@@ -209,7 +209,10 @@ pass.
 
 ### P5b — Device panel
 
-- [ ] Not started.
+- [x] Done: 6f9d5ef. `panel.ts` (schema → panel model), `Panel.svelte`, `Parameter.svelte`; Vitest
+  `panel.test.ts`, Playwright `panel.spec.ts` (5 tests). Deviations: a number with `allowed` is a field plus a select of
+  the allowed values (the sim coerces typed values); the first watch uses default streams and the schema handler re-watches
+  with `none`. The prompt dialog is covered by Vitest only (no sim action has a prompt).
 
 Scope: the panel rendered from the schema: every parameter type of webui.md, groups, auto switches, actions with prompts and
 progress, outcomes, mode changes, control take/release, read-only watcher mode.
