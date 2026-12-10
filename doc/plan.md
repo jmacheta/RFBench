@@ -146,7 +146,9 @@ Verification:
 
 ### P4b — Protocol over WebSocket
 
-- [ ] Not started.
+- [x] Done: 718166a. `HttpServer::start` (returns `Result`, a bind failure is `io_error`), `/ws`, static files without
+  directory listing; `rfbench_ut_http`, 7 tests in suite `Http`. Deviations: `CMAKE_POLICY_VERSION_MINIMUM` 3.5 around
+  civetweb's package (CMake 4); three TSan suppressions for civetweb's stop races (server.md#civetweb).
 
 Scope: [server internals](server.md), [protocol](protocol.md): civetweb in `cmake/requirements.cmake`, `HttpServer` with the
 WebSocket endpoint `/ws` on the core API, static files.
