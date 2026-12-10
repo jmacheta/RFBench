@@ -17,20 +17,15 @@
     clientId,
     values,
     schema,
+    onSettingsSequence,
   }: {
     client: ProtocolClient;
     deviceId: string;
     clientId: string;
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
+    onSettingsSequence?: (sequence: number) => void;
   } = $props();
-
-  /** The params of the `device.busy` event (doc/protocol.md). */
-  interface BusyEvent {
-    device: string;
-    busy: boolean;
-    until: string | null;
-  }
 
   /** The params of the `device.control` event (doc/protocol.md). */
   interface ControlEvent {
@@ -67,8 +62,6 @@
 
   const model = $derived(schema === null ? null : buildPanel(schema));
 
-  let busy = $state<{ until: string | null } | null>(null);
-  let now = $state(Date.now());
   // undefined: no `device.control` event heard yet, which reads as "no control" until one arrives.
   let controller = $state<string | null | undefined>(undefined);
   // A `device.control` event is authoritative; the devices.list bootstrap yields to it.
@@ -81,41 +74,8 @@
 
   const hasControl = $derived(controller !== undefined && controller === clientId);
 
-  // The countdown ticks every second while the busy state has an end in sight.
-  $effect(() => {
-    if (busy === null || busy.until === null) {
-      return;
-    }
-    // Refresh now so the first render of a new countdown is not computed from a stale tick.
-    now = Date.now();
-    const timer = setInterval(() => {
-      now = Date.now();
-    }, 1000);
-    return () => clearInterval(timer);
-  });
-
-  const busyText = $derived.by(() => {
-    if (busy === null) {
-      return "";
-    }
-    if (busy.until === null) {
-      return "busy";
-    }
-    const total = Math.max(0, Math.floor((Date.parse(busy.until) - now) / 1000));
-    const hh = String(Math.floor(total / 3600)).padStart(2, "0");
-    const mm = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
-    const ss = String(total % 60).padStart(2, "0");
-    return `busy until ${hh}:${mm}:${ss}`;
-  });
-
   onMount(() => {
     const unsubscribe = [
-      client.on("device.busy", (params) => {
-        const event = params as BusyEvent;
-        if (event.device === deviceId) {
-          busy = event.busy ? { until: event.until ?? null } : null;
-        }
-      }),
       client.on("device.control", (params) => {
         const event = params as ControlEvent;
         if (event.device === deviceId) {
@@ -261,9 +221,6 @@
     {#if takeError !== null}
       <span role="alert">{takeError}</span>
     {/if}
-    {#if busy !== null}
-      <span class="busy" role="status">{busyText}</span>
-    {/if}
   </div>
   {#each model.sections as section (section.id)}
     {@render sectionView(section)}
@@ -321,6 +278,7 @@
         value={values[parameter.id]}
         autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
         writable={hasControl}
+        onSettingsSequence={onSettingsSequence}
       />
     {/each}
     {#each section.actions as action (action.id)}

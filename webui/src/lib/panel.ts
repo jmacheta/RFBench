@@ -60,7 +60,7 @@ export interface SchemaGroup {
   parent?: string;
 }
 
-/** A stream of a schema; the panel renders no streams (plots are P5c). */
+/** A stream of a schema; Plot.svelte renders one plot per trace stream. */
 export interface SchemaStream {
   id: string;
   label?: string;

@@ -10,6 +10,7 @@
     value,
     autoValue,
     writable,
+    onSettingsSequence,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -17,6 +18,7 @@
     value: JsonValue | undefined;
     autoValue: JsonValue | undefined;
     writable: boolean;
+    onSettingsSequence?: (sequence: number) => void;
   } = $props();
 
   /** The outcome of the last write to one id; only coerced and rejected are shown (doc/webui.md#screens). */
@@ -31,6 +33,12 @@
     outcome: string;
     value: JsonValue | null;
     message: string;
+  }
+
+  /** The whole `device.write` response (doc/protocol.md). */
+  interface WriteResponse {
+    results: WriteResult[];
+    settings_sequence: number;
   }
 
   let drafts = $state<Record<string, string>>({});
@@ -91,7 +99,7 @@
     pending[id] = true;
     delete outcomes[id];
     client
-      .request<{ results: WriteResult[] }>("device.write", { device: deviceId, changes: [[id, next]] })
+      .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, next]] })
       .then((result) => {
         pending[id] = false;
         for (const entry of result.results) {
@@ -99,6 +107,8 @@
             outcomes[id] = { outcome: entry.outcome, message: entry.message };
           }
         }
+        // The plots grey frames older than the last write, so the response's sequence goes up (doc/webui.md#screens).
+        onSettingsSequence?.(result.settings_sequence);
       })
       .catch((reason: unknown) => {
         // An error means the write was not carried out; it reads like a rejection beside the field.

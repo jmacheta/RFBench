@@ -1,0 +1,154 @@
+/**
+ * Plot data of doc/webui.md#screens: a decoded frame becomes the x values, the axis units and one series per channel,
+ * the provenance becomes one line, and a frame is stale while its settings sequence is older than the last write's.
+ * Pure functions, no Svelte and no uPlot.
+ */
+
+import { formatValue } from "./format";
+import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
+import type { SchemaJson } from "./panel";
+
+/** One plotted channel: its id, the unit of its y axis and its values. */
+export interface PlotSeries {
+  id: string;
+  unit: string;
+  values: Float64Array;
+}
+
+/** The plot data of one frame: the x values with their unit, and one series per channel. */
+export interface PlotData {
+  x: Float64Array;
+  xUnit: string;
+  series: PlotSeries[];
+}
+
+/** The SI prefixes a Hz axis scales to, smallest first (doc/webui.md#screens). */
+const frequency_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "Hz" },
+  { factor: 1e3, unit: "kHz" },
+  { factor: 1e6, unit: "MHz" },
+  { factor: 1e9, unit: "GHz" },
+];
+
+/**
+ * The x values of an axis: its points, or `count` evenly spaced values from start to stop.
+ *
+ * @param axis the frame's x axis
+ *
+ * @return the x values; an empty array when the axis holds none
+ */
+function axisValues(axis: Axis): number[] {
+  if (axis.points !== undefined) {
+    return axis.points;
+  }
+  const count = axis.count ?? 0;
+  const start = axis.start ?? 0;
+  const stop = axis.stop ?? 0;
+  if (count <= 0) {
+    return [];
+  }
+  if (count === 1) {
+    return [start];
+  }
+  const step = (stop - start) / (count - 1);
+  return Array.from({ length: count }, (_, index) => start + index * step);
+}
+
+/**
+ * Scales a Hz axis to the largest prefix whose values stay below 1000; any other unit passes through.
+ *
+ * @param values the axis values in the given unit
+ * @param unit the axis unit
+ *
+ * @return the scaled values and the scaled unit
+ */
+function scaleFrequency(values: number[], unit: string): { values: number[]; unit: string } {
+  if (unit !== "Hz") {
+    return { values, unit };
+  }
+  let largest = frequency_scales[frequency_scales.length - 1];
+  let max = 0;
+  for (const value of values) {
+    max = Math.max(max, Math.abs(value));
+  }
+  for (const scale of frequency_scales) {
+    if (max / scale.factor < 1000) {
+      largest = scale;
+      break;
+    }
+  }
+  return { values: values.map((value) => value / largest.factor), unit: largest.unit };
+}
+
+/**
+ * The values of one channel: a complex channel becomes its magnitude in dB, 10·log10(re² + im²).
+ *
+ * @param channel the decoded channel
+ *
+ * @return the values as float64, one per point
+ */
+function channelValues(channel: DecodedChannel): Float64Array {
+  if (!channel.complex) {
+    return Float64Array.from(channel.values);
+  }
+  const values = new Float64Array(channel.values.length / 2);
+  for (let index = 0; index < values.length; ++index) {
+    const re = channel.values[2 * index];
+    const im = channel.values[2 * index + 1];
+    values[index] = 10 * Math.log10(re * re + im * im);
+  }
+  return values;
+}
+
+/**
+ * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and wait for P6
+ * (doc/webui.md#screens).
+ *
+ * @param frame the decoded frame
+ *
+ * @return the plot data, or null for a frame with a y axis
+ */
+export function frameToPlotData(frame: DecodedFrame): PlotData | null {
+  if (frame.header.y !== null) {
+    return null;
+  }
+  const scaled = scaleFrequency(axisValues(frame.header.x), frame.header.x.unit ?? "");
+  return {
+    x: Float64Array.from(scaled.values),
+    xUnit: scaled.unit,
+    series: frame.channels.map((channel) => ({ id: channel.id, unit: channel.unit, values: channelValues(channel) })),
+  };
+}
+
+/**
+ * The provenance of a frame as one line of `label value unit` entries; the labels and units come from the schema where
+ * the id is in it, and an id the schema does not hold shows as its id without a unit.
+ *
+ * @param provenance the frame's provenance
+ * @param schema the device schema
+ *
+ * @return the line, empty when the provenance is empty
+ */
+export function plotProvenance(provenance: Record<string, unknown>, schema: SchemaJson): string {
+  const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameter]));
+  return Object.entries(provenance)
+    .map(([id, value]) => {
+      const parameter = parameters.get(id);
+      const label = parameter === undefined || parameter.label === undefined || parameter.label === "" ? id : parameter.label;
+      const unit = parameter?.unit ?? "";
+      return unit === "" ? `${label} ${formatValue(value)}` : `${label} ${formatValue(value)} ${unit}`;
+    })
+    .join(", ");
+}
+
+/**
+ * A frame is stale while its settings sequence is older than the last write's (doc/webui.md#screens).
+ *
+ * @param frameSettingsSequence the frame's settings sequence
+ * @param lastWriteSequence the settings sequence of the last write
+ *
+ * @return true while the frame was taken under older settings
+ */
+export function isStale(frameSettingsSequence: number, lastWriteSequence: number): boolean {
+  return frameSettingsSequence < lastWriteSequence;
+}

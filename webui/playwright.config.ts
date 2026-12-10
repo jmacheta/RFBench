@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 // port 18080. Every wait, the test itself included, stays within 10 s.
 export default defineConfig({
   testDir: "./e2e",
+  // One sim device serves every spec and control of it is exclusive, so the files run one after another.
+  workers: 1,
   timeout: 10_000,
   expect: { timeout: 10_000 },
   projects: [{ name: "chromium" }],

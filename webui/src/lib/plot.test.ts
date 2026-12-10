@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { frameToPlotData, isStale, plotProvenance } from "./plot";
+import type { DecodedFrame } from "./protocol";
+import type { SchemaJson } from "./panel";
+
+/**
+ * Builds a decoded frame as the sim's spectrum frames carry it (doc/plugins/sim.md): one channel, a grid x axis.
+ *
+ * @param header the header fields that differ from the defaults below
+ * @param channels the channels of the frame
+ *
+ * @return the decoded frame
+ */
+function frame(header: Partial<DecodedFrame["header"]> = {}, channels: DecodedFrame["channels"] = []): DecodedFrame {
+  return {
+    header: {
+      device: "d1",
+      stream: "spectrum",
+      sequence: 1,
+      settings_sequence: 1,
+      time_start: "2026-12-10T00:00:00.000000Z",
+      time: "2026-12-10T00:00:00.001000Z",
+      device_sweep_count: 1,
+      x: { start: 0, stop: 1, count: 3, unit: "s" },
+      y: null,
+      channels: [],
+      provenance: {},
+      info: {},
+      complete: true,
+      gap: false,
+      uncalibrated: false,
+      overload: false,
+      ...header,
+    },
+    channels,
+  };
+}
+
+const spectrumSchema: SchemaJson = {
+  device_label: "Simulated analyzer (sim)",
+  parameters: [
+    { id: "sweep.start", label: "Start", unit: "Hz" },
+    { id: "sweep.span", label: "Span", unit: "Hz" },
+    { id: "rbw", label: "RBW", unit: "Hz" },
+    { id: "detector", label: "Detector" },
+  ],
+  streams: [{ id: "spectrum", label: "Spectrum", kind: "trace", channels: ["trace[1]"] }],
+};
+
+describe("frameToPlotData", () => {
+  it("takes the x values of a frame from its start, stop and count", () => {
+    const data = frameToPlotData(frame({ x: { start: 0, stop: 2, count: 3, unit: "s" } }));
+    expect(Array.from(data?.x ?? [])).toEqual([0, 1, 2]);
+    expect(data?.xUnit).toBe("s");
+    expect(data?.series).toEqual([]);
+  });
+
+  it("takes the x values of a frame from its points", () => {
+    const data = frameToPlotData(frame({ x: { points: [0, 0.5, 1], unit: "s" } }));
+    expect(Array.from(data?.x ?? [])).toEqual([0, 0.5, 1]);
+  });
+
+  it.each([
+    ["999 Hz stays Hz", { start: 0, stop: 999, count: 2, unit: "Hz" }, "Hz", [0, 999]],
+    ["1.5 kHz scales to kHz", { start: 0, stop: 1500, count: 2, unit: "Hz" }, "kHz", [0, 1.5]],
+    ["433.92 MHz scales to MHz", { start: 0, stop: 433.92e6, count: 2, unit: "Hz" }, "MHz", [0, 433.92]],
+    ["2.4 GHz scales to GHz", { start: 0, stop: 2.4e9, count: 2, unit: "Hz" }, "GHz", [0, 2.4]],
+  ])("scales the Hz axis: %s", (_name, x, unit, values) => {
+    const data = frameToPlotData(frame({ x }));
+    expect(data?.xUnit).toBe(unit);
+    expect(Array.from(data?.x ?? [])).toEqual(values);
+  });
+
+  it("turns a complex channel into its magnitude in dB", () => {
+    const data = frameToPlotData(
+      frame(
+        { x: { start: 0, stop: 1, count: 2, unit: "s" } },
+        [{ id: "rx[1]", unit: "", complex: true, values: new Float32Array([3, 4, 6, 8]) }],
+      ),
+    );
+    // re 3, im 4 is a magnitude of 5, so 10 log10 25 dB; re 6, im 8 is a magnitude of 10, so 20 dB.
+    expect(Array.from(data?.series[0]?.values ?? [])).toEqual([10 * Math.log10(25), 20]);
+    expect(data?.series[0]?.unit).toBe("");
+  });
+
+  it("keeps one series per channel with its unit", () => {
+    const data = frameToPlotData(
+      frame(
+        { x: { start: 88e6, stop: 108e6, count: 2, unit: "Hz" } },
+        [
+          { id: "trace[1]", unit: "dBm", complex: false, values: new Float32Array([-40, -35]) },
+          { id: "trace[2]", unit: "dBm", complex: false, values: new Float32Array([-50, -45]) },
+        ],
+      ),
+    );
+    expect(data?.series.map((series) => series.id)).toEqual(["trace[1]", "trace[2]"]);
+    expect(data?.series.map((series) => series.unit)).toEqual(["dBm", "dBm"]);
+    expect(data?.xUnit).toBe("MHz");
+  });
+
+  it("does not plot a 2-D frame", () => {
+    const data = frameToPlotData(
+      frame({ x: { start: 0, stop: 1, count: 2, unit: "s" }, y: { start: 0, stop: 1, count: 2, unit: "" } }),
+    );
+    expect(data).toBeNull();
+  });
+});
+
+describe("plotProvenance", () => {
+  it("writes label value unit entries with the labels and units of the schema", () => {
+    const line = plotProvenance({ "sweep.start": 88e6, "sweep.span": 20e6, rbw: 3000, detector: "peak" }, spectrumSchema);
+    expect(line).toBe("Start 88000000 Hz, Span 20000000 Hz, RBW 3000 Hz, Detector peak");
+  });
+
+  it("shows an id the schema does not hold as its id without a unit", () => {
+    const line = plotProvenance({ unknown_id: 5 }, spectrumSchema);
+    expect(line).toBe("unknown_id 5");
+  });
+
+  it("is empty for an empty provenance", () => {
+    expect(plotProvenance({}, spectrumSchema)).toBe("");
+  });
+});
+
+describe("isStale", () => {
+  it.each([
+    [5, 6, true],
+    [6, 5, false],
+    [5, 5, false],
+  ])("frame sequence %i against last write %i is stale %s", (frameSequence, writeSequence, stale) => {
+    expect(isStale(frameSequence, writeSequence)).toBe(stale);
+  });
+});
