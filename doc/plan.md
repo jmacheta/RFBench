@@ -113,7 +113,7 @@ Verification:
 ### P4a1 — JSON codec and frame encoder
 
 - [x] Done: 8ecd5e5. `rfbench/device/json.hpp` and `json.cpp` in `rfbench_device` (nlohmann_json PUBLIC);
-  `rfbench_ut_codec`, 7 tests in suite `Codec`. No deviations.
+  `rfbench_ut_codec`, 18 tests in suite `Codec` (fixes in 31fefb5). No deviations.
 
 Scope: the codec and frame encoder of [device model §11](device_model.md#11-serialization) in `sdk/device`, as
 [the protocol](protocol.md) encodes the model types and binary frames.
@@ -124,7 +124,9 @@ Verification:
 
 ### P4a2 — Server core (`server`, no network)
 
-- [ ] Not started.
+- [x] Done: 31fefb5. `rfbench_server` (`DeviceManager`, `SendQueue`), `rfbench_ut_server`, 22 tests in suite `Server`.
+  Deviations: `SendQueue::wants` and `set_streams(..., only_new)` added to the API (server.md updated); unknown plugin
+  answers `invalid_argument`, `hello` with another protocol `unsupported`, cancel of an unknown id `bad_request`.
 
 Scope: [protocol](protocol.md), [sim](plugins/sim.md) (options and actions the tests use); the
 [core API](server.md#core-api-p4a2) of the server: plugin loading from directories, discovery, open/close on the worker
