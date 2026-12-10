@@ -1,0 +1,531 @@
+// The codec of doc/device_model.md §11: values, schema, errors and binary frames, as doc/protocol.md describes them.
+#include "rfbench/device/json.hpp"
+
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace rfbench::device;
+using nlohmann::json;
+
+namespace {
+
+// Compares two table cells; NaN doubles are equal to NaN, which variant equality refuses.
+void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
+  ASSERT_EQ(expected.index(), actual.index());
+  if (expected.index() != actual.index()) {
+    return;
+  }
+  switch (expected.index()) {
+  case 0:
+    break; // monostate
+  case 1:
+    EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
+    break;
+  case 2:
+    EXPECT_EQ(std::get<std::int64_t>(expected), std::get<std::int64_t>(actual));
+    break;
+  case 3: {
+    auto const a = std::get<double>(expected);
+    auto const b = std::get<double>(actual);
+    if (std::isnan(a)) {
+      EXPECT_TRUE(std::isnan(b));
+    } else {
+      EXPECT_EQ(a, b);
+    }
+    break;
+  }
+  case 4:
+    EXPECT_EQ(std::get<std::string>(expected), std::get<std::string>(actual));
+    break;
+  }
+}
+
+// Compares two values alternative by alternative; Value has no operator== because Table does not.
+void expect_value_equal(Value const &expected, Value const &actual) {
+  ASSERT_EQ(expected.index(), actual.index());
+  if (expected.index() != actual.index()) {
+    return;
+  }
+  switch (expected.index()) {
+  case 0:
+    break; // monostate
+  case 1:
+    EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
+    break;
+  case 2:
+    EXPECT_EQ(std::get<std::int64_t>(expected), std::get<std::int64_t>(actual));
+    break;
+  case 3: {
+    auto const a = std::get<double>(expected);
+    auto const b = std::get<double>(actual);
+    if (std::isnan(a)) {
+      EXPECT_TRUE(std::isnan(b));
+    } else {
+      EXPECT_EQ(a, b);
+    }
+    break;
+  }
+  case 4:
+    EXPECT_EQ(std::get<std::string>(expected), std::get<std::string>(actual));
+    break;
+  case 5:
+    EXPECT_EQ(std::get<std::vector<double>>(expected), std::get<std::vector<double>>(actual));
+    break;
+  case 6:
+    EXPECT_EQ(std::get<std::vector<std::int64_t>>(expected), std::get<std::vector<std::int64_t>>(actual));
+    break;
+  case 7:
+    EXPECT_EQ(std::get<Bytes>(expected), std::get<Bytes>(actual));
+    break;
+  case 8: {
+    auto const &expected_table = std::get<Table>(expected);
+    auto const &actual_table = std::get<Table>(actual);
+    EXPECT_EQ(expected_table.columns, actual_table.columns);
+    ASSERT_EQ(expected_table.rows.size(), actual_table.rows.size());
+    for (std::size_t i = 0; i < expected_table.rows.size(); ++i) {
+      ASSERT_EQ(expected_table.rows[i].size(), actual_table.rows[i].size());
+      for (std::size_t j = 0; j < expected_table.rows[i].size(); ++j) {
+        expect_scalar_equal(expected_table.rows[i][j], actual_table.rows[i][j]);
+      }
+    }
+    break;
+  }
+  }
+}
+
+// The four little-endian bytes of a float, as the frame data holds them.
+std::string float32_le(float value) {
+  std::uint32_t bits;
+  std::memcpy(&bits, &value, 4);
+  std::string out(4, '\0');
+  out[0] = static_cast<char>(bits & 0xFF);
+  out[1] = static_cast<char>((bits >> 8) & 0xFF);
+  out[2] = static_cast<char>((bits >> 16) & 0xFF);
+  out[3] = static_cast<char>((bits >> 24) & 0xFF);
+  return out;
+}
+
+Value decode_untyped(std::string_view text) {
+  auto const result = value_from_json(json::parse(std::string(text)));
+  EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  return result.value_or(Value{std::monostate{}});
+}
+
+// Values hold Table, which has no operator==, so the variant equality does not reach them; compare entry by entry.
+void expect_values_equal(Values const &expected, Values const &actual) {
+  ASSERT_EQ(expected.size(), actual.size());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_EQ(expected[i].first, actual[i].first);
+    expect_value_equal(expected[i].second, actual[i].second);
+  }
+}
+
+} // namespace
+
+TEST(Codec, EveryValueAlternativeRoundTrips) {
+  struct round_trip {
+    Value value;
+    Type type;
+  };
+  auto const nan = std::numeric_limits<double>::quiet_NaN();
+  auto const inf = std::numeric_limits<double>::infinity();
+  const std::vector<round_trip> cases = {
+      {Value{std::monostate{}}, Type::real},
+      {Value{true}, Type::boolean},
+      {Value{static_cast<std::int64_t>(4611686018427387903LL)}, Type::integer},  // 2^62 - 1
+      {Value{static_cast<std::int64_t>(-4611686018427387904LL)}, Type::integer}, // -2^62
+      {Value{2.0}, Type::real},
+      {Value{1.5}, Type::real},
+      {Value{nan}, Type::real},
+      {Value{inf}, Type::real},
+      {Value{-inf}, Type::real},
+      {Value{std::string{"auto"}}, Type::text},
+      {Value{std::vector<double>{}}, Type::real_array},
+      {Value{std::vector<double>{1.0, 2.5}}, Type::real_array},
+      {Value{std::vector<std::int64_t>{}}, Type::integer_array},
+      {Value{std::vector<std::int64_t>{7, -9}}, Type::integer_array},
+      {Value{Bytes{}}, Type::bytes},
+      {Value{Bytes{std::byte{0x00}}}, Type::bytes},
+      {Value{Bytes{std::byte{0xFF}, std::byte{0x80}}}, Type::bytes},
+      {Value{Bytes{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}}}, Type::bytes},
+      {Value{Bytes{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x04}}}, Type::bytes},
+      {Value{Table{{"frequency", "level"},
+                   {{Scalar{std::monostate{}}, Scalar{true}, Scalar{static_cast<std::int64_t>(42)}, Scalar{3.5},
+                     Scalar{std::string{"txt"}}}}}},
+       Type::table},
+  };
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    SCOPED_TRACE(static_cast<int>(i));
+    auto const &[value, type] = cases[i];
+    auto const encoded = to_json(value);
+    auto const parsed = json::parse(encoded.dump());
+    auto const decoded = value_from_json(parsed, type);
+    ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+    expect_value_equal(value, *decoded);
+    if (std::holds_alternative<double>(value) && std::isfinite(std::get<double>(value))) {
+      EXPECT_TRUE(parsed.is_number_float()) << "a finite double must read back as a double";
+    }
+    if (std::holds_alternative<std::int64_t>(value)) {
+      EXPECT_TRUE(parsed.is_number_integer());
+    }
+  }
+}
+
+TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
+  Parameter choice_param;
+  choice_param.id = "rbw";
+  choice_param.label = "RBW";
+  choice_param.description = "Resolution bandwidth of the sweep filter";
+  choice_param.type = Type::choice;
+  choice_param.access = Access::write;
+  choice_param.unit = "Hz";
+  choice_param.ranges = {Range{100.0, 1000.0, 0.0}, Range{2000.0, 5000.0, 500.0}};
+  choice_param.allowed = {100.0, 300.0, 1000.0};
+  choice_param.choices = {Choice{"peak", "Peak", "peak"}, Choice{"normal", "Normal", "vendor:xyz"}};
+  choice_param.columns = {"a", "b"};
+  choice_param.shapes_data = true;
+  choice_param.tag = "spectrum.rbw";
+  choice_param.group = "settings";
+  choice_param.auto_of = "rbw.auto";
+  choice_param.log_scale = true;
+
+  Parameter int_param;
+  int_param.id = "points";
+  int_param.label = "Points";
+  int_param.description = "Points per trace";
+  int_param.type = Type::integer_array;
+  int_param.access = Access::read;
+  int_param.unit = "";
+  int_param.ranges = {Range{11.0, 1001.0, 10.0}};
+  int_param.allowed = {11.0, 101.0};
+  int_param.choices = {Choice{"on", "On", ""}};
+  int_param.columns = {"x"};
+  int_param.shapes_data = true;
+  int_param.tag = "spectrum.points";
+  int_param.group = "settings";
+  int_param.auto_of = "points.auto";
+  int_param.log_scale = true;
+
+  Parameter arg_param;
+  arg_param.id = "frequency";
+  arg_param.label = "Frequency";
+  arg_param.description = "The center frequency to calibrate at";
+  arg_param.type = Type::real;
+  arg_param.access = Access::read_write;
+  arg_param.unit = "Hz";
+  arg_param.ranges = {Range{0.0, 6000000000.0, 0.0}};
+  arg_param.allowed = {};
+  arg_param.choices = {};
+  arg_param.columns = {};
+  arg_param.shapes_data = false;
+  arg_param.tag = "";
+  arg_param.group = "calibration";
+  arg_param.auto_of = "";
+  arg_param.log_scale = false;
+
+  Action action;
+  action.id = "calibrate";
+  action.label = "Calibrate";
+  action.description = "Runs the internal calibration";
+  action.arguments = {arg_param};
+  action.results = {arg_param};
+  action.prompt = "Connect OPEN to port 1";
+  action.long_running = true;
+  action.cancellable = true;
+  action.tag = "device.calibrate";
+  action.group = "maintenance";
+
+  Stream stream;
+  stream.id = "spectrum";
+  stream.label = "Spectrum";
+  stream.kind = StreamKind::iq;
+  stream.channels = {"trace[1]", "trace[2]"};
+  stream.group = "plots";
+
+  Schema schema;
+  schema.device_label = "Test device (v1.2.3)";
+  schema.groups = {Group{"settings", "Settings", "root"}, Group{"plots", "Plots", "root"}};
+  schema.parameters = {choice_param, int_param};
+  schema.actions = {action};
+  schema.streams = {stream};
+
+  auto const encoded = to_json(schema);
+  auto const parsed = json::parse(encoded.dump());
+  EXPECT_EQ(parsed["parameters"][0]["type"], "choice");
+  EXPECT_EQ(parsed["parameters"][0]["access"], "write");
+  EXPECT_EQ(parsed["streams"][0]["kind"], "iq");
+  EXPECT_EQ(parsed["parameters"][0].size(), 15); // every field written, none omitted
+  EXPECT_EQ(parsed["actions"][0].size(), 10);
+  EXPECT_EQ(parsed["streams"][0].size(), 5);
+  EXPECT_EQ(parsed["groups"][0].size(), 3);
+  EXPECT_EQ(parsed.size(), 5);
+
+  auto const decoded = schema_from_json(parsed);
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  EXPECT_EQ(to_json(*decoded), encoded); // every field came back as it was written
+  EXPECT_EQ(decoded->device_label, "Test device (v1.2.3)");
+  EXPECT_EQ(decoded->parameters[0].type, Type::choice);
+  EXPECT_EQ(decoded->parameters[1].access, Access::read);
+  EXPECT_EQ(decoded->actions[0].prompt, "Connect OPEN to port 1");
+  EXPECT_TRUE(decoded->actions[0].long_running);
+  EXPECT_EQ(decoded->streams[0].kind, StreamKind::iq);
+  EXPECT_EQ(decoded->streams[0].channels, (std::vector<Id>{"trace[1]", "trace[2]"}));
+}
+
+TEST(Codec, ASchemaDecodeUsesDefaultsAndRefusesWrongTypes) {
+  auto const empty = schema_from_json(json::object());
+  ASSERT_TRUE(empty.has_value()) << (empty ? "" : empty.error().message);
+  EXPECT_EQ(empty->device_label, "");
+  EXPECT_TRUE(empty->groups.empty());
+  EXPECT_TRUE(empty->parameters.empty());
+  EXPECT_TRUE(empty->actions.empty());
+  EXPECT_TRUE(empty->streams.empty());
+
+  auto const defaulted = schema_from_json(json::parse(R"({"parameters": [{"id": "x"}]})"));
+  ASSERT_TRUE(defaulted.has_value()) << (defaulted ? "" : defaulted.error().message);
+  ASSERT_EQ(defaulted->parameters.size(), 1);
+  EXPECT_EQ(defaulted->parameters[0].type, Type::real);
+  EXPECT_EQ(defaulted->parameters[0].access, Access::read_write);
+  EXPECT_FALSE(defaulted->parameters[0].shapes_data);
+  EXPECT_FALSE(defaulted->parameters[0].log_scale);
+
+  auto const wrong_field = schema_from_json(json::parse(R"({"device_label": 5})"));
+  ASSERT_FALSE(wrong_field.has_value());
+  EXPECT_EQ(wrong_field.error().code, Code::invalid_argument);
+
+  auto const unknown_enum = schema_from_json(json::parse(R"({"parameters": [{"id": "x", "type": "widget"}]})"));
+  ASSERT_FALSE(unknown_enum.has_value());
+  EXPECT_EQ(unknown_enum.error().code, Code::invalid_argument);
+
+  auto const wrong_type = schema_from_json(json::parse(R"({"parameters": [{"id": "x", "shapes_data": "yes"}]})"));
+  ASSERT_FALSE(wrong_type.has_value());
+  EXPECT_EQ(wrong_type.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.sequence = 42;
+  frame.settings_sequence = 7;
+  frame.time_start = std::chrono::system_clock::from_time_t(1796899374) + std::chrono::microseconds(123456);
+  frame.time = frame.time_start + std::chrono::seconds(2) + std::chrono::microseconds(500000);
+  frame.device_sweep_count = 1234;
+  frame.x = Axis{Grid{1000000.0, 2000000.0, 3}, "Hz"};
+  frame.channels = {
+      Channel{"trace[1]", "dBm", std::vector<float>{-10.5f, 0.0f, 3.25f}},
+      Channel{"rx[2]", "", std::vector<std::complex<float>>{{1.0f, -1.0f}, {0.5f, 0.25f}, {-2.0f, 0.0f}}},
+  };
+  frame.provenance = {{"rbw", Value{3000.0}}, {"span", Value{1000000.0}}};
+  frame.info = {{"battery", Value{static_cast<std::int64_t>(87)}}};
+  frame.complete = false;
+  frame.gap = true;
+  frame.uncalibrated = true;
+
+  auto const message = encode_frame(frame, "d1");
+
+  std::uint32_t header_length = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
+  }
+  auto const header = json::parse(message.substr(4, header_length));
+  const json expected_header = {
+      {"device", "d1"},
+      {"stream", "spectrum"},
+      {"sequence", 42},
+      {"settings_sequence", 7},
+      {"time_start", "2026-12-10T10:42:54.123456Z"},
+      {"time", "2026-12-10T10:42:56.623456Z"},
+      {"device_sweep_count", 1234},
+      {"x", {{"start", 1000000.0}, {"stop", 2000000.0}, {"count", 3}, {"unit", "Hz"}}},
+      {"y", nullptr},
+      {"channels", {{{"id", "trace[1]"}, {"unit", "dBm"}, {"complex", false}},
+                    {{"id", "rx[2]"}, {"unit", ""}, {"complex", true}}}},
+      {"provenance", {{"rbw", 3000.0}, {"span", 1000000.0}}},
+      {"info", {{"battery", 87}}},
+      {"complete", false},
+      {"gap", true},
+      {"uncalibrated", true},
+      {"overload", false},
+  };
+  EXPECT_EQ(header, expected_header);
+
+  auto const pad = (4 - (header_length % 4)) % 4;
+  for (std::size_t i = 0; i < pad; ++i) {
+    EXPECT_EQ(message[4 + header_length + i], '\0') << "the pad bytes are zero";
+  }
+  std::string expected_data;
+  expected_data += float32_le(-10.5f);
+  expected_data += float32_le(0.0f);
+  expected_data += float32_le(3.25f);
+  expected_data += float32_le(1.0f);
+  expected_data += float32_le(-1.0f);
+  expected_data += float32_le(0.5f);
+  expected_data += float32_le(0.25f);
+  expected_data += float32_le(-2.0f);
+  expected_data += float32_le(0.0f);
+  auto const data_start = 4 + header_length + pad;
+  EXPECT_EQ(message.size(), data_start + expected_data.size());
+  EXPECT_EQ(message.substr(data_start), expected_data);
+
+  auto const decoded = decode_frame(message);
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  EXPECT_EQ(decoded->first, "d1");
+  auto const &back = decoded->second;
+  EXPECT_EQ(back.stream, "spectrum");
+  EXPECT_EQ(back.sequence, 42ull);
+  EXPECT_EQ(back.settings_sequence, 7ull);
+  EXPECT_EQ(back.time_start, frame.time_start);
+  EXPECT_EQ(back.time, frame.time);
+  ASSERT_TRUE(back.device_sweep_count.has_value());
+  EXPECT_EQ(*back.device_sweep_count, 1234ull);
+  ASSERT_TRUE(std::holds_alternative<Grid>(back.x.points));
+  auto const &grid = std::get<Grid>(back.x.points);
+  EXPECT_EQ(grid.start, 1000000.0);
+  EXPECT_EQ(grid.stop, 2000000.0);
+  EXPECT_EQ(grid.count, 3u);
+  EXPECT_EQ(back.x.unit, "Hz");
+  EXPECT_FALSE(back.y.has_value());
+  ASSERT_EQ(back.channels.size(), 2);
+  EXPECT_EQ(back.channels[0].id, "trace[1]");
+  EXPECT_EQ(back.channels[0].unit, "dBm");
+  EXPECT_EQ(std::get<std::vector<float>>(back.channels[0].data), (std::vector<float>{-10.5f, 0.0f, 3.25f}));
+  EXPECT_EQ(back.channels[1].id, "rx[2]");
+  EXPECT_EQ(std::get<std::vector<std::complex<float>>>(back.channels[1].data),
+            (std::vector<std::complex<float>>{{1.0f, -1.0f}, {0.5f, 0.25f}, {-2.0f, 0.0f}}));
+  expect_values_equal(back.provenance, frame.provenance);
+  expect_values_equal(back.info, frame.info);
+  EXPECT_FALSE(back.complete);
+  EXPECT_TRUE(back.gap);
+  EXPECT_TRUE(back.uncalibrated);
+  EXPECT_FALSE(back.overload);
+}
+
+TEST(Codec, NumbersWithoutTypeDecodeByTheirForm) {
+  expect_value_equal(decode_untyped("1"), Value{static_cast<std::int64_t>(1)});
+  expect_value_equal(decode_untyped("-7"), Value{static_cast<std::int64_t>(-7)});
+  expect_value_equal(decode_untyped("1.0"), Value{1.0});
+  expect_value_equal(decode_untyped("1e3"), Value{1000.0});
+  expect_value_equal(decode_untyped("[]"), Value{std::vector<double>{}});
+  expect_value_equal(decode_untyped("[1, 2]"), Value{std::vector<std::int64_t>{1, 2}});
+  expect_value_equal(decode_untyped("[1, 2.5]"), Value{std::vector<double>{1.0, 2.5}});
+  expect_value_equal(decode_untyped("true"), Value{true});
+  expect_value_equal(decode_untyped(R"("nan")"), Value{std::string{"nan"}});
+  expect_value_equal(decode_untyped("null"), Value{std::monostate{}});
+  auto const too_large = value_from_json(json::parse("18446744073709551615")); // above int64: refused, not wrapped
+  ASSERT_FALSE(too_large.has_value());
+  EXPECT_EQ(too_large.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, ATypedDecodeRejectsTheWrongJsonType) {
+  struct wrong {
+    Type type;
+    std::string text;
+    std::string found;
+  };
+  const std::vector<wrong> cases = {
+      {Type::boolean, "1", "number"},
+      {Type::integer, "1.5", "number"},
+      {Type::real, "true", "boolean"},
+      {Type::text, "5", "number"},
+      {Type::choice, "[1]", "array"},
+      {Type::real_array, "{}", "object"},
+      {Type::integer_array, R"("x")", "string"},
+      {Type::bytes, "[1]", "array"},
+      {Type::table, "5", "number"},
+  };
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    SCOPED_TRACE(static_cast<int>(i));
+    auto const decoded = value_from_json(json::parse(cases[i].text), cases[i].type);
+    ASSERT_FALSE(decoded.has_value());
+    EXPECT_EQ(decoded.error().code, Code::invalid_argument);
+    EXPECT_NE(decoded.error().message.find(cases[i].found), std::string::npos) << decoded.error().message;
+  }
+}
+
+TEST(Codec, ATruncatedFrameIsRejected) {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.time_start = std::chrono::system_clock::from_time_t(0);
+  frame.time = frame.time_start;
+  frame.x = Axis{Grid{0.0, 10.0, 2}, "Hz"};
+  frame.channels = {Channel{"trace[1]", "dBm", std::vector<float>{1.0f, 2.0f}}};
+  auto const message = encode_frame(frame, "d1");
+
+  std::uint32_t header_length = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
+  }
+  auto const pad = (4 - (header_length % 4)) % 4;
+
+  auto const too_short_for_length = decode_frame(message.substr(0, 3));
+  ASSERT_FALSE(too_short_for_length.has_value());
+  EXPECT_EQ(too_short_for_length.error().code, Code::invalid_argument);
+
+  auto const header_cut = decode_frame(message.substr(0, 4 + header_length - 1));
+  ASSERT_FALSE(header_cut.has_value());
+  EXPECT_EQ(header_cut.error().code, Code::invalid_argument);
+
+  auto const data_cut = decode_frame(message.substr(0, message.size() - 1));
+  ASSERT_FALSE(data_cut.has_value());
+  EXPECT_EQ(data_cut.error().code, Code::invalid_argument);
+
+  auto const no_data = decode_frame(message.substr(0, 4 + header_length + pad));
+  ASSERT_FALSE(no_data.has_value());
+  EXPECT_EQ(no_data.error().code, Code::invalid_argument);
+
+  auto const data_grown = decode_frame(std::string(message) + "x");
+  ASSERT_FALSE(data_grown.has_value());
+  EXPECT_EQ(data_grown.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, AFrameWithoutDeviceSweepCountEncodesNull) {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.time_start = std::chrono::system_clock::from_time_t(0);
+  frame.time = frame.time_start;
+  frame.x = Axis{Grid{0.0, 1.0, 1}, "Hz"};
+  frame.channels = {Channel{"trace[1]", "dBm", std::vector<float>{1.0f}}};
+  // device_sweep_count stays empty: the header carries null and the frame comes back without one
+  auto const message = encode_frame(frame, "d1");
+  std::uint32_t header_length = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
+  }
+  auto const header = json::parse(message.substr(4, header_length));
+  EXPECT_TRUE(header["device_sweep_count"].is_null());
+  auto const decoded = decode_frame(message);
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  EXPECT_FALSE(decoded->second.device_sweep_count.has_value());
+}
+
+TEST(Codec, AFrameCarriesASweepCountAboveInt64) {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.time_start = std::chrono::system_clock::from_time_t(0);
+  frame.time = frame.time_start;
+  frame.device_sweep_count = 9223372036854775808ull; // 2^63: above int64, within the uint64 field
+  frame.x = Axis{Grid{0.0, 1.0, 1}, "Hz"};
+  frame.channels = {Channel{"trace[1]", "dBm", std::vector<float>{1.0f}}};
+  auto const decoded = decode_frame(encode_frame(frame, "d1"));
+  ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
+  ASSERT_TRUE(decoded->second.device_sweep_count.has_value());
+  EXPECT_EQ(*decoded->second.device_sweep_count, 9223372036854775808ull);
+}
+
+TEST(Codec, AnErrorEncodesItsCodeName) {
+  EXPECT_EQ(to_json(Error{.code = Code::busy, .message = "device busy", .id = "rbw"}),
+            (json{{"code", "busy"}, {"message", "device busy"}, {"target", "rbw"}}));
+  auto const without_target = to_json(Error{.code = Code::timeout, .message = "no answer", .id = ""});
+  EXPECT_EQ(without_target, (json{{"code", "timeout"}, {"message", "no answer"}}));
+  EXPECT_FALSE(without_target.contains("target"));
+  EXPECT_EQ(to_json(Error{.code = Code::disconnected, .message = "gone", .id = ""})["code"], "disconnected");
+}

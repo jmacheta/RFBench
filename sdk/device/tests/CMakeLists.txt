@@ -11,6 +11,10 @@ target_compile_definitions(
 )
 gtest_discover_tests(rfbench_ut_device)
 
+add_executable(rfbench_ut_codec ut_codec.cpp)
+target_link_libraries(rfbench_ut_codec PRIVATE rfbench_device GTest::gtest_main)
+gtest_discover_tests(rfbench_ut_codec)
+
 add_executable(rfbench_ut_runner ut_runner.cpp)
 # The recorder builds entries with partial designated initializers; the missing fields are the intended defaults.
 target_compile_options(rfbench_ut_runner PRIVATE -Wno-missing-field-initializers)
