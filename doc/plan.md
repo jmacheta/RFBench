@@ -221,7 +221,9 @@ cancel it, mode change re-renders the panel, a second browser context sees chang
 
 ### P5c — Plots and busy state
 
-- [ ] Not started.
+- [x] Done: 79fc02f. `plot.ts`, `Plot.svelte`, Vitest `plot.test.ts`, Playwright `plot.spec.ts`; manual script
+  `webui/e2e/manual/tinysa.ts` (tinySA: FM band 90–110 MHz shows stations). Deviations: Playwright `workers: 1` (the specs
+  share the one sim device and control is exclusive); the busy line sits above panel and plots. M1 waits for the owner.
 
 Scope: one uPlot per stream with units and provenance, greyed frames older than the last write, busy countdown.
 Verification: Playwright: change span and see a trace with the new axis; a long sim sweep shows the countdown;
