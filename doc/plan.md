@@ -211,7 +211,8 @@ shown with every trace.
 | P7 | R&S FSH20 plugin: spectrum and network analyzer modes, markers and native measurements of the device, over LAN and USB |
 | P8 | SoapySDR plugin and spectrum from IQ in layer 2 |
 | P9 | LibreVNA plugin |
-| P10 | process host `rfb-plugin-host` and the Tektronix RSA plugin |
+| P10a | Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; runs in parallel with the M1 steps |
+| P10b | process host `rfb-plugin-host`; the `rsa` plugin moves into it unchanged |
 | P11 | relay (`remote` plugin) |
 | P12 | Windows build |
 | Final | clang-format, cmake-format, cspell, clang-tidy over the whole tree; CI lint job |

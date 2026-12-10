@@ -43,6 +43,8 @@ pass `transport::replay(file)`.
    `changed`).
 5. **Tests.** Record sessions on the device (`?record=<file>` in the address) and replay them in unit tests; write hardware
    tests for what replay cannot show (timing, real levels). Follow [the hardware bench rules](development/hardware_bench.md).
+   A plugin on a vendor library has no byte stream to record: it calls the library through a struct of function pointers,
+   and its unit tests run on a scripted fake of that struct (until device model §12's recording of any device exists).
 6. **Coverage.** Keep the schema table of the document in step with the code.
 
 ## Transport

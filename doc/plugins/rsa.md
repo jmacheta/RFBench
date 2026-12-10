@@ -1,0 +1,276 @@
+# Plugin `rsa`: Tektronix RSA507A
+
+Step P10a implements the spectrum analyzer with the tracking generator, in process (the process host of P10 does not change it). Facts come from four sources, cited in short form: **SoapyRSA**
+(`SoapyRSA/doc/rsa507a.md`, `doc/user_guide.md`, `src/`), **v1** (`attic/v1/plugins/rsa/`, `attic/v1/doc/functional/instruments.md`), **header** (`RSA_API.h` 1.0.0014, the installed library) and
+**notes** (`RSA_API_Release_Notes.txt`, `README_Install.txt` of 2.0.0096). **Bench** is what sysfs shows for the attached unit (read on 2026-12-10). A fact that only a measurement can settle is listed in
+§5 "P10a measurements", next to the hardware test that measures it.
+
+## 1. Identity and connection
+
+- USB, vendor `0699` (Tektronix). A USB device is an RSA when its vendor ID is `0699` **and** its product string starts with `RSA` **and** its USB serial is not empty; the plugin does not match on the product ID (`a500` = RSA507A on the bench).
+- The USB serial string is the analyzer's serial number (`B010676` on the bench unit); `open` compares it with `DEVICE_GetInfo` (§2d).
+- Bench unit: RSA507A, serial `B010676`, USB `0699:a500`, USB speed 5000 Mb/s, tracking generator and GNSS receiver installed (v1, SoapyRSA).
+- **Discovery uses sysfs only** and never loads or calls the vendor library. It lists every entry of `DiscoveryContext::usb` that is an RSA, in the order given, one per serial: `Found{address "rsa:<serial>", label "Tektronix <product> <serial>", serial <USB serial>, in_use}`. `in_use` is true when the address is in `DiscoveryContext::open` or
+  when this process holds the claim of §2d for that serial (in any phase). A configured `rsa:<serial>` is listed only when sysfs shows that serial as an RSA, and is not listed twice. A unit held by another process is listed with `in_use` false. The vendor `DEVICE_Search` is not known to be safe while a connection exists (v1, SoapyRSA `Holder`), so only `open_rsa` calls it, only while the process holds no connection.
+- Address: `rsa:<serial>`, e.g. `rsa:B010676`. The plugin defines no address options; `open` returns `Error{Code::invalid_argument}` naming the first option of an address that has any.
+- One analyzer per process: the library has one global connection (header: `DEVICE_Connect` has no handle). A second `open` in the process, for any serial, returns `Error{Code::busy}` naming the open
+  serial. Another process that holds the unit gets "Failure to claim Tektronix USB interface" (SoapyRSA `user_guide.md`).
+- Vendor prerequisites (notes; present on the bench): `/etc/cyusb.conf` and a udev rule for vendor `0699` (`MODE="0666"`, `power/autosuspend` -1), a USB 3.0 port.
+
+## 2. Vendor library and API
+
+### 2a. Loading (zero configuration)
+
+- `library_candidates()` returns, in this order: `libRSA_API.so` (the loader's search) and `/usr/local/lib/libRSA_API.so` (the bench has a symlink there to
+  `/usr/local/lib/rsa_api-1.0.0014/libRSA_API.so`). No environment variable, setting or copy step selects the library.
+- Loading a candidate (v1 `open_library`, SoapyRSA `library.cpp`), in this order: `setenv("LIBUSB_DEBUG","0",0)`; `dlopen("libstdc++.so.6", RTLD_NOW|RTLD_GLOBAL)`; `dlopen("libusb-1.0.so.0", RTLD_NOW|RTLD_GLOBAL)` (both results
+  ignored); `dlopen(<folder of the candidate, empty for a bare name> + "libcyusb_shared.so", RTLD_NOW|RTLD_GLOBAL)` (failure ends this candidate); `dlopen(candidate, RTLD_NOW|RTLD_LOCAL|RTLD_DEEPBIND)`, without `RTLD_DEEPBIND` when
+  built with `__SANITIZE_ADDRESS__` or `__SANITIZE_THREAD__`. Then every member of `Api` is resolved with `dlsym`; the first missing name ends the candidate. Handles are never closed.
+- The first candidate that loads wins. If none does: `Error{Code::unsupported}` "cannot load the Tektronix RSA API (<error of each candidate, separated by "; ">): install it from tek.com". The library
+  is loaded by the first `open`, never by the module or by discovery.
+- **Version rule.** `open_rsa` calls `DEVICE_GetAPIVersion` first (buffer `DEVINFO_MAX_STRLEN` = 100 chars, header). The exact string `2.0.0096` returns `Error{Code::unsupported}` "RSA API 2.0.0096 is not supported" (it delivers every IQ block twice, so the rule guards the later IQ step; SoapyRSA `rsa507a.md` version table, `src/rsa_api.cpp:44`, v1 `instruments.md`); every other version is accepted. Checked and working: 1.0.0014 (Linux; the bench), 3.23.0022 and 5.6.0295 (Windows) (SoapyRSA `rsa507a.md` version table).
+
+### 2b. The `Api` seam
+
+The plugin calls the vendor library only through `struct Api`, plain function pointers for exactly the functions below, in `plugins/rsa/rsa_api.hpp` (namespace `rfbench::plugins::rsa::vendor`, written
+from the header with its names, enum values and C layout; `static_assert`s check the layout). Production fills it with `dlsym`; unit tests fill it with a scripted fake (`tests/fake_rsa.hpp`: script,
+state and an ordered call log, mutex-protected, in a global that each test resets). Every interval of the plugin (status poll, the 10 min timeout, the 250 ms report) uses the injected clock.
+
+The fake: each Get/Set pair is one state field; `SPECTRUM_GetSettings` gives `actualStart`/`actualStop` = center ∓ span/2 and `actualRBW` = `rbw` unless a test scripts `coerce(rbw → x)`; `fail(function, status, nth = 1)` queues a status for that function's nth call;
+`SPECTRUM_WaitForTraceReady` turns ready after N scripted calls and advances the `ManualClock` by `timeoutMsec`; `SPECTRUM_GetTrace` returns scripted levels (`traceLength` points by default); `TRKGEN_SetOutputLevel` returns 3004 while the generator is off (SoapyRSA `rsa507a.md`); `gate(function)` makes the next calls of that function block until `release(function)` (used with `DEVICE_Disconnect`). The X-macro example is SoapyRSA
+`src/include_private/soapy_rsa_private/rsa_api_functions.hpp` and `rsa_api_declarations.hpp`.
+
+44 members, one X-macro `RFBENCH_RSA_FUNCTIONS(X)` that defines the struct and `resolve_api` (a function that a later step needs is added there and to the fake); all return `vendor::ReturnStatus` (enum : int, `noError` 0) except `DEVICE_GetErrorString`:
+- device: `DEVICE_GetErrorString`, `GetAPIVersion(char *)`, `Search(int *n, int ids[20], char serial[20][100], char type[20][20])`, `Connect(int)`, `Disconnect`, `GetInfo(DEVICE_INFO *)`, `Run`, `Stop`, `GetOverTemperatureStatus(bool *)`;
+- `ALIGN_GetWarmupStatus(bool *)`, `ALIGN_GetAlignmentNeeded(bool *)` (never `ALIGN_RunAlignment`);
+- `CONFIG_`: `Preset`, `GetMinCenterFreq`, `GetMaxCenterFreq`, `Set`/`GetCenterFreq`, `Set`/`GetReferenceLevel`, `Set`/`GetRFPreampEnable`, `Set`/`GetAutoAttenuationEnable`, `Set`/`GetRFAttenuator`
+  (negative dB, 0 to −51), `SetFrequencyReferenceSource` (open only: `FRS_INTERNAL`);
+- `SPECTRUM_`: `SetEnable`, `SetDefault`, `Set`/`GetSettings(Spectrum_Settings)` (set by value), `Set`/`GetTraceType(trace, enable, detector)`, `GetLimits`, `AcquireTrace`, `WaitForTraceReady(int
+  timeoutMsec, bool *ready)` (ready false on a timeout, no error), `GetTrace(trace, maxPoints, float *, int *outPoints)`, `GetTraceInfo`;
+- `TRKGEN_`: `GetHwInstalled`, `Set`/`GetEnable`, `Set`/`GetOutputLevel`;
+- `GNSS_`: `GetHwInstalled`, `SetAntennaPower`, `GetAntennaPower` (the antenna power is only ever switched off).
+
+`ALIGN_RunAlignment` and `DEVICE_Reset` are not members, so no code can call them. The vendor structs and their enums are those of the header, written with its names: `Spectrum_Settings` (96 bytes; `span, rbw, enableVBW, vbw, traceLength, window, verticalUnit` and the `actual*` read-backs),
+`Spectrum_Limits` (56), `Spectrum_TraceInfo` (16: `timestamp`, `acqDataStatus`), `DEVICE_INFO` (600: six `char[100]`: `nomenclature, serialNum, apiVersion, fwVersion, fpgaVersion, hwVersion`). `acqDataStatus` bits: `ADC_OVERRANGE 0x1`, `REF_OSC_UNLOCK 0x2`, `LOW_SUPPLY_VOLTAGE 0x10`, `ADC_DATA_LOST 0x20`; others are ignored.
+
+Public functions of `plugins/rsa/rsa_device.hpp`, like `open_tinysa`: `library_candidates()` (§2a); `resolve_api(std::function<void *(char const *)> find_symbol)` (names the first missing function); `load_vendor_library(candidates)` (§2a); `claimed_serial()` (`std::optional<std::string>`, the serial of the process-wide claim); `wait_until_released(std::chrono::milliseconds)` (true when no claim exists, i.e. the disconnect has ended; the timeout is real time);
+```cpp
+device::Result<std::unique_ptr<device::Device>> open_rsa(Api api, std::string_view serial, device::Host &host,
+                                                         device::Progress &progress, device::Clock const &clock);
+class RsaDriver final : public device::Driver {   // name "rsa"
+public:
+  explicit RsaDriver(std::move_only_function<device::Result<Api>()> loader = [] { return load_vendor_library(library_candidates()); },
+                     std::function<std::vector<transport::UsbDevice>()> list_usb = transport::list_usb_devices);
+};
+```
+`open_rsa` takes the serial (it selects the unit) and a clock (the tests control the estimates of §2f) in addition to what `open_tinysa` takes; `Api` is kept for the life of the claim (the disconnect thread uses it). `RsaDriver::open` parses the address, checks with `list_usb` (injected, so tests need no attached RSA) that the serial is an RSA (else `invalid_argument`), calls the loader (a successful load is kept for the driver, a failed one is not: the next `open` tries again) and then `open_rsa` with its member `SteadyClock`.
+
+### 2c. Limits
+
+The plugin has no model table: the library reports the limits and the plugin uses them (RSA507A bench: 9 kHz to 7.5 GHz center frequency, span 1 kHz to 7.5 GHz, RBW 10 Hz to 10 MHz, 801 to 64001 points; v1 `instruments.md`, SoapyRSA). Not readable, fixed from SoapyRSA and v1: reference level −130 to +30 dBm, RF attenuator 0 to 51 dB in whole dB, tracking generator level −43 to −3 dBm. Only the RSA507A is supported and tested; a unit without a function (no generator, no GNSS) lacks its parameters through the `*_GetHwInstalled` calls.
+
+### 2d. Open and close
+
+**Process-wide claim.** A static state with a mutex and a condition variable holds `{serial, phase}`, phase `connecting`, `connected` or `disconnecting`, or none. `claimed_serial()`, discovery, `open_rsa` step 1 and `wait_until_released` read it.
+
+`open_rsa` runs, in this order (`ARsaOpensIntoTheAnalyzer` checks the order on the fake):
+
+1. Take the claim: one in phase `connecting` or `connected` gives `Error{Code::busy}`. One in phase `disconnecting`: wait on the claim's condition variable in real-time slices of at most 50 ms, the
+   30 s deadline on the injected clock (device_model §8), with `progress.busy_until` extended meanwhile (`now + 10 s`, "waiting for the previous disconnect"), checking `progress.stop_requested()`
+   (`Error{Code::cancelled}`); after 30 s `Error{Code::busy}` "the previous disconnect has not finished"; then `not_busy()`. The claim becomes `{serial, connecting}`; every error return releases it.
+2. `DEVICE_GetAPIVersion`, version rule of §2a.
+3. `DEVICE_Search`: the entry whose serial equals the address serial gives the ID; none: `Error{Code::invalid_argument}` "no RSA with the serial number <s>".
+4. `busy_until(now + 10 s, "connecting to the analyzer")`; `DEVICE_Connect(id)` (about 4 s, 7 s the first time in a process; it cannot be interrupted); `not_busy()`. A failure releases the claim and
+   maps as §2g. From here every error return runs the close sequence below, and the claim becomes `connected` at the end of the open.
+5. `DEVICE_GetInfo`; `serialNum` must equal the address serial, else `Error{Code::device_error}` naming both.
+6. **Outputs off.** `TRKGEN_GetHwInstalled`, `GNSS_GetHwInstalled`. Generator installed: `TRKGEN_SetEnable(false)`. GNSS installed: `GNSS_SetAntennaPower(false)`, where status 107
+   (`errorGNSSNotEnabled`) counts as success (no bias voltage then; v1). `GNSS_SetEnable` is never called.
+7. `DEVICE_Stop`, `CONFIG_Preset`, `CONFIG_SetFrequencyReferenceSource(FRS_INTERNAL)`. Never `ALIGN_RunAlignment` (§3).
+8. **Outputs off again, verified.** When the generator is installed: `TRKGEN_SetEnable(false)` then `TRKGEN_GetEnable`; when GNSS is installed: `GNSS_GetAntennaPower` (107 counts as false). A value
+   still true: `Error{Code::device_error}` "the tracking generator (the GNSS antenna power) stays on".
+9. Limits: `CONFIG_GetMinCenterFreq`, `CONFIG_GetMaxCenterFreq`, `SPECTRUM_GetLimits`.
+10. `SPECTRUM_SetDefault`; `SPECTRUM_SetTraceType(Trace1, true, PosPeak)`, `(Trace2, false, NegPeak)`, `(Trace3, false, AverageVRMS)`; `SPECTRUM_GetSettings`, then `SPECTRUM_SetSettings` with `verticalUnit` = dBm and the other fields as read.
+11. The read-back list of §2e, the `DEVICE_GetInfo` strings kept. `Schema::device_label` is `Tektronix <nomenclature> <serial> (firmware <fwVersion>)`. The settings sequence starts at 1.
+
+Defaults after open are those of the library after `CONFIG_Preset` and `SPECTRUM_SetDefault`, with trace 1 = peak, `continuous` true, generator off. The plugin keeps a copy only of `continuous`, the armed flag, the `SPECTRUM_SetEnable` flag (`false` at open; `SPECTRUM_GetEnable` is not a member of `Api`, so the plugin never asks the library; the header declares it, RSA_API.h:621), the info strings, the generator level (§4, generator rules) and its own `running`/pending state; everything else is read from the library (device model §4.2).
+
+**Close.** The destructor makes no vendor call and has no `Progress`: it moves the claim to `disconnecting` and starts a thread, detached at once (`std::thread(...).detach()`), that runs `DEVICE_Stop` (when `running`), `TRKGEN_SetEnable(false)` (when the generator is installed and the open read the flag at step 6; before step 6 no generator or GNSS call is made), then `DEVICE_Disconnect` (about 4 s the first time in a process, 0.2 s later: SoapyRSA), then sets the phase to none; the phase going to none is the only sign the thread ended. The destructor returns without joining it, so `close` during an acquisition returns within 200 ms (§2f; no call was running, the runner waits for its running call first). A later `open_rsa` waits as in step 1.
+
+### 2e. Write and read
+
+**Read-back list**, in the order of the schema table (§4): `CONFIG_GetCenterFreq`, `SPECTRUM_GetSettings`, `CONFIG_GetReferenceLevel`, `CONFIG_GetAutoAttenuationEnable`, `CONFIG_GetRFAttenuator`, `CONFIG_GetRFPreampEnable`, `SPECTRUM_GetTraceType(Trace1)`, `TRKGEN_GetEnable`, `TRKGEN_GetOutputLevel` (output on only), `DEVICE_GetOverTemperatureStatus`, `ALIGN_GetWarmupStatus`, `ALIGN_GetAlignmentNeeded`, `GNSS_GetAntennaPower`.
+Open reads all of it; a write reads the first nine entries (everything a write can affect, the generator ones when installed); `read(ids)` first finishes a pending acquisition (§2f), then calls only the Gets its ids need. A Get that fails with a status of the unavailable set (§2g) is "not on" (`gnss.antenna_power` false); any other failure is an error.
+
+`write(changes)`:
+
+1. The request is validated entry by entry in order against the rules of §4 and the working values (the values read back last, changed by the entries before it). A rejected entry gets `Outcome::rejected`, a message and no vendor call.
+2. If any entry remains that needs a vendor call (every entry except `continuous` and a `generator.level` written while the output is off): a pending acquisition and a running device end with `DEVICE_Stop` (the library changes settings only while stopped: SoapyRSA; the pending acquisition is dropped, device model §4.2), `running` becomes false.
+3. Calls in request order (device model §4.2), one per entry (`sweep.center`: `CONFIG_SetCenterFreq`; `reference_level`, `preamp`, `attenuation.auto`, `attenuation` (`CONFIG_SetRFAttenuator(−n)`), `trace[1].detector` (`SPECTRUM_SetTraceType(Trace1, true, d)`) likewise; the generator entries by §4, generator rules), except that the sweep entries (`sweep.start`, `sweep.stop`, `sweep.span`, `rbw`, `sweep.points`, `window`) share **one** `SPECTRUM_SetSettings` (the struct from the last `SPECTRUM_GetSettings`, `verticalUnit` dBm) at the position of the first of them, with their final working values.
+4. The cleanup call of a failed call (`TRKGEN_SetEnable(false)` after a failed level call, §4) is always made; then a status in the disconnected, unsupported or transfer set, or a timeout, ends the write with the mapped `Error`, and any other status makes the entries of that call `rejected` with the vendor text (rejecting set; §2g): `SetSettings` rejects every spectrum entry of the write, except 1101 (only `sweep.points`), 1103 (`sweep.span` and `rbw`), 1104 (the sweep entries `sweep.span`, `sweep.start`, `sweep.stop`). The other calls of the write are still made.
+5. Read-back as above. Each accepted entry is `applied` when the read-back equals the request (frequencies within 1e-9 relative, other reals within 1e-6 relative, absolute 1e-9), else `coerced` with the read-back value. `WriteReport::changed` holds every value that differs from before the write (side effects included: `sweep.start`/`stop` after a center write, `attenuation` after a reference level write with the automatic attenuator on). The settings sequence is incremented once when any `shapes_data` value changed.
+
+### 2f. Acquire
+
+One acquisition is one `SPECTRUM_AcquireTrace`; `SPECTRUM_GetTrace(Trace1)` is called after the library reports the trace ready. The library does not wait in `SPECTRUM_AcquireTrace` (v1 polls `SPECTRUM_WaitForTraceReady` after it). A started
+acquisition is the **pending acquisition**; a finished one that was read but not yet delivered is the **held frame**.
+
+`acquire(sink)` repeats:
+
+0. A held frame is delivered first with its own `settings_sequence`, `time_start`, grid and provenance.
+1. If nothing is pending and `stop_requested()` is not `none`, return `{}`. If nothing is pending, `continuous` is false and the device is not armed: poll the status values (the three `status.*` Gets; polled only in this state, on purpose, as tinySA does) when 10 s have passed since the last poll (no call while an acquisition is pending), report the ones that differ with `Sink::changed(values, settings_sequence)`, and return `{}`.
+2. If not enabled: `SPECTRUM_SetEnable(true)`. If not `running`: `DEVICE_Run`, `running` = true.
+3. If nothing is pending: take `time_start = system_clock::now()` and `t0 = clock.now()`, call `SPECTRUM_AcquireTrace`, and remember `pending = {t0, time_start, settings_sequence, estimate, grid, provenance}` — `grid` from the last `SPECTRUM_GetSettings` read-back (`actualStartFreq`, `actualStopFreq`, `traceLength`) and `provenance` from the last read-back of every `shapes_data` parameter; a held frame keeps them (device_model §6.2).
+4. Wait in slices: `stop_requested()` first (`close` returns `Error{Code::cancelled}` at once; `pause` and `idle` return `{}` with the acquisition still pending, device model §4.5), then `SPECTRUM_WaitForTraceReady(40, &ready)`, so a stop is seen within one slice (≤ 40 ms plus the call). Whenever 250 ms have passed since the last report, `report(min(0.99, (clock.now() − t0) / estimate), "acquiring")`. `ready` false is no error.
+   A wait that passes 10 min returns `Error{Code::timeout}` and keeps the acquisition pending: `acquire` aborts nothing (device model §4.5), the next `acquire` or `read` waits again (v1 `instruments.md` leaves the acquisition running for the next call on a timeout), and a write ends it (§2e step 2).
+5. When ready: the duration `clock.now() − t0` is measured and stored with the settings sequence; `SPECTRUM_GetTrace(Trace1, points, buffer, &out)`, where `points` is the `traceLength` stored in `pending` and `out` must equal it (else `Error{Code::device_error}` "RSA SPECTRUM_GetTrace returned <out> points, not <points>"); `SPECTRUM_GetTraceInfo`; `time = system_clock::now()`. `sink.frame(frame)`; if `continuous` is false the armed flag is cleared.
+
+**Estimate.** The first acquisition after a settings sequence change expects `1 s + 3 s × span / 1 GHz` — a margin over the v1 `instruments.md` measurements (1 s for 100 MHz, 3 s for 1 GHz, 8 s for 3 GHz; the notes: slower than 1 GHz/s above 3 GHz). Later ones with the same settings sequence expect the last duration plus 20 %.
+
+**Busy rule.** `acquire` never calls `busy_until`: it returns within one slice of a stop request. A pending acquisition makes the library busy; until §5 measures whether the Gets block, the plugin makes no call except `SPECTRUM_WaitForTraceReady`, `SPECTRUM_GetTrace`, `SPECTRUM_GetTraceInfo` and `DEVICE_Stop` while one is pending. `read` and `run` therefore finish a pending acquisition first, as tinysa.md §2b does: on entry at time `e`, when `t0 + estimate − e` exceeds 2 s the call makes `busy_until(t0 + estimate, "waiting for an acquisition")`; when the wait passes `max(t0 + estimate, e + 2 s)` it calls `busy_until` again with an end `now + 0.5 × (now − t0)`, each time that is passed; the wait uses the slices of step 4, returns `Error{Code::cancelled}` on `close` and past 10 min ends as step 4 does.
+When the trace is read, `not_busy()` is called if `busy_until` was, and the frame is the held frame. `write` does not wait: it aborts (§2e step 2). Only open step 1 and 4 call `busy_until` otherwise (§2d).
+
+**Frame.** `stream` "spectrum"; `x` = `Axis{Grid{actualStartFreq, actualStopFreq, points}, "Hz"}` and `provenance` = every `shapes_data` parameter (§4), both as stored in `pending` at step 3; one channel `trace[1]`, `std::vector<float>` of `points` values, unit `dBm`; `time_start`, `time` as in steps 3 and 5; `device_sweep_count` empty; `info`: `acq_status` (int64, `acqDataStatus` masked with 0x33); `complete` true; `gap` = `ADC_DATA_LOST`; `overload` = `ADC_OVERRANGE`; `uncalibrated` = `REF_OSC_UNLOCK`;
+`LOW_SUPPLY_VOLTAGE` is only in `info.acq_status` and logged once per open (`Level::warning`). The alignment state is the value `status.alignment_needed`, not a frame flag.
+
+**Single sweep.** `run("single_sweep")` is `cancellable` and not `long_running`: it finishes a pending acquisition as `read` does (the busy rule's wait, `Error{Code::cancelled}` on `cancel` or `close`, device model §4.4), then arms one acquisition and returns an empty `Values`; with `continuous` true it does nothing.
+
+### 2g. Errors
+
+`Error::message` is `RSA <function> failed: <DEVICE_GetErrorString text> (<code>)`, with `Error::id` set when the call belongs to one parameter. Inside `write`, only the disconnected, unsupported,
+transfer and timeout sets end the write with the mapped `Error`; every other status rejects the entries of its call (§2e step 4).
+
+| Set | Vendor status | Result |
+| --- | --- | --- |
+| disconnected set | 101 `errorNotConnected`, 3101–3104, 3106 (`errorDisconnected*`) | `Error{Code::disconnected}` (the runner closes the device) |
+| unsupported set | 102 `errorIncompatibleFirmware`, 3105 `errorOperationNotSupportedInSimMode` | `Error{Code::unsupported}` |
+| timeout | 3001 `errorTimeout` | `Error{Code::timeout}` |
+| transfer | 3002 `errorTransfer` | `Error{Code::io_error}` |
+| rejecting set | 302 `errorParameter`, 1101 `errorParameterTraceLength`, 1103 `errorSpanIsLessThanRBW`, 1104 `errorFrequencyOutOfRange` | inside `write`: the entries of §2e step 4 are `rejected`; elsewhere `Error{Code::invalid_argument}` |
+| unavailable set | 106 `errorGNSSNotInstalled`, 107 `errorGNSSNotEnabled` | from the GNSS calls: "not on", no error; elsewhere `device_error` |
+| other | 103–105, 201–208, 301, 303, 1102, 3004, ... | `Error{Code::device_error}`; inside `write`: rejected with the vendor text (§2e step 4) |
+
+### Never call
+
+`TRKGEN_SetEnable(true)` and `TRKGEN_SetOutputLevel` other than by the generator rules of §4 (an RF output; at the bench it goes through 30 dB into the unit's own input, [bench rules](../development/hardware_bench.md)), `GNSS_SetAntennaPower(true)` (bias voltage; bench rule 6), `CONFIG_SetFrequencyReferenceSource(FRS_GNSS)` (it runs the GNSS receiver, SoapyRSA `user_guide.md`) and `DEVICE_Search` while the process holds a connection.
+
+## 3. Quirks
+
+- `CONFIG_Preset` after connecting is used instead of `ALIGN_RunAlignment`; `ALIGN_GetAlignmentNeeded` is then always true (SoapyRSA).
+- Notes 1.0.0014 say "no support for GNSS, Audio, Power, Ref Time", yet the `GNSS_*` functions work on it (SoapyRSA, v1). Repeated connect and disconnect over more than 2 hours ends in a segmentation fault (notes 1.0.0014): one connect per `open`.
+- The library can hang and ignore SIGTERM; later starts fail to claim the interface until the process is killed with SIGKILL (SoapyRSA `user_guide.md`): a hardware test that hangs is stopped with SIGKILL, by PID.
+- The preamp lowers the noise floor by about 20 dB, the reference level alone barely moves it, below −50 dBm reference level the floor stops falling with the preamp, the attenuator changes it by 1 to 2 dB (SoapyRSA): said in the parameter descriptions.
+
+## 4. Schema
+
+Step P10a implements the rows marked **P10a**; the rest is listed so coverage is visible. Vendor calls are shown without the `vendor::` prefix. Ranges "from the library" are read at open and are the
+plugin's `ranges`; a write outside a range is rejected without a vendor call (except `sweep.points`: the library's status 1101 decides), as is a value of a wrong type.
+
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `mode` | choice | `analyzer`; `iq`, `dpx` later | r in P10a | yes | `device.mode` | constant / — | P10a (read-only) |
+| `sweep.center` | real, Hz | min to max center from the library (9 kHz to 7.5 GHz) | rw | yes | `spectrum.center` | `CONFIG_GetCenterFreq` / `CONFIG_SetCenterFreq` | P10a |
+| `sweep.start`, `sweep.stop` | real, Hz | [max(0, min center − max span / 2), max center + max span / 2] | rw | yes | `spectrum.start`/`stop` | `actualStartFreq`/`actualStopFreq` / a write sets center and span | P10a |
+| `sweep.span` | real, Hz | `minSpan` to `maxSpan` | rw | yes | `spectrum.span` | `actualStopFreq − actualStartFreq` (agrees with start/stop) / `SPECTRUM_SetSettings` `span` | P10a |
+| `sweep.points` | integer | `minTraceLength` to `maxTraceLength` (801–64001), odd only: not pre-checked, the library decides (status 1101) | rw | yes | `spectrum.points` | `traceLength` | P10a |
+| `rbw` | real, Hz, log scale | `minRBW` to `maxRBW` (10 Hz–10 MHz); the library rounds | rw | yes | `spectrum.rbw` | `actualRBW` / `rbw` | P10a |
+| `window` | choice | `kaiser`, `mil_6db`, `blackman_harris`, `rectangle`, `flat_top`, `hann` | rw | yes | | `window` / `window`; the RBW is that of this window | P10a |
+| `reference_level` | real, dBm | −130 to +30 | rw | yes | `spectrum.ref_level` | `CONFIG_GetReferenceLevel` / `CONFIG_SetReferenceLevel` | P10a |
+| `attenuation.auto` | boolean | | rw | yes | | `CONFIG_GetAutoAttenuationEnable` / `CONFIG_SetAutoAttenuationEnable`; `auto_of` of `attenuation` | P10a |
+| `attenuation` | real, dB | 0–51, step 1 | rw | yes | `spectrum.attenuation` | `CONFIG_GetRFAttenuator` (negated, rounded) / `CONFIG_SetRFAttenuator(−n)`; a write while `attenuation.auto` is true (after the earlier entries of the write) is rejected: "switch off attenuation.auto first" | P10a |
+| `preamp` | boolean | | rw | yes | `spectrum.preamp` | `CONFIG_GetRFPreampEnable` / `CONFIG_SetRFPreampEnable`; about −20 dB noise floor | P10a |
+| `trace[1].detector` | choice | `peak` (`PosPeak`), `neg_peak` (`NegPeak`), `rms` (`AverageVRMS`), `sample` (`Sample`); `tag_value` the same | rw | yes | `spectrum.detector` | `SPECTRUM_GetTraceType(Trace1)` / `SPECTRUM_SetTraceType(Trace1, true, d)`; default `peak` | P10a |
+| `generator.output` | boolean, default false | present when `TRKGEN_GetHwInstalled` | rw | yes | `generator.output` | `TRKGEN_GetEnable` / `TRKGEN_SetEnable` | P10a |
+| `generator.level` | real, dBm | −3 at most, no lower limit: levels below −43 are sent and reported `coerced` (the library clamps them; SoapyRSA `rsa507a.md:29`); present when `TRKGEN_GetHwInstalled` | rw | yes | `generator.level` | output on: `TRKGEN_GetOutputLevel`; off: the plugin copy (`std::monostate` until written) / `TRKGEN_SetOutputLevel` | P10a |
+| `continuous` | boolean, default true | | rw | no | `spectrum.continuous` | plugin copy; false: `acquire` acquires only when armed | P10a |
+| action `single_sweep` | | | | | `spectrum.single_sweep` | arms one acquisition (§2f), `cancellable` | P10a |
+| stream `spectrum` | trace; channel `trace[1]`, dBm vs Hz | | | | | `SPECTRUM_AcquireTrace`, `SPECTRUM_GetTrace` | P10a |
+| `info.model`, `info.serial`, `info.firmware`, `info.fpga`, `info.hardware`, `info.api_version` | text | | r | no | | `DEVICE_GetInfo` at open | P10a |
+| `status.over_temperature`, `status.warmed_up`, `status.alignment_needed` | boolean | the library gives no temperature in degrees | r | no | | `DEVICE_GetOverTemperatureStatus`, `ALIGN_GetWarmupStatus`, `ALIGN_GetAlignmentNeeded` | P10a |
+| `gnss.antenna_power` | boolean | present when `GNSS_GetHwInstalled`; never writable | r | no | | `GNSS_GetAntennaPower` (unavailable set: false) | P10a (read-only) |
+| `vbw.enable`, `vbw` | boolean; real, Hz | `minVBW` to `maxVBW`; `vbw` reads `std::monostate` while off | rw | yes | `spectrum.vbw` | `enableVBW`, `actualVBW` / `SPECTRUM_SetSettings` | later |
+| `trace[2].enabled`, `trace[3].enabled`, `trace[2].detector`, `trace[3].detector` | boolean; choice | adds the channels `trace[2]`/`trace[3]` to the stream (a schema change, `schema_changed`) | rw | yes | | `SPECTRUM_GetTraceType` / `SPECTRUM_SetTraceType` | later |
+| `reference.source` | choice | `internal`, `external` (10 MHz input); `gnss` later | rw | yes | | `CONFIG_GetFrequencyReferenceSource` / `CONFIG_SetFrequencyReferenceSource`; open sets `FRS_INTERNAL` | later |
+| `power.external`, `battery.present`, `battery.level`, `battery.charging`, `battery.over_temperature`, `battery.hardware_error` | boolean / real % | | r | no | | `POWER_GetStatus` (3501, 3502 and 3601–3603 give no value) | later |
+| `generator.frequency` | real, Hz | equals `sweep.center` | r | yes | `generator.frequency` | `CONFIG_GetCenterFreq` | later |
+| `enbw_ratio`, `sweep_time` | real | the sources give no ENBW per window and the library has no sweep time | r | no | `spectrum.enbw_ratio`, `spectrum.sweep_time` | — | later (not in the API) |
+| `rbw.auto` | | the API has no automatic RBW | | | | — | not offered |
+| `trigger.*` | | `TRIG_*` | rw | yes | | `TRIG_SetTriggerMode`, ... | later |
+| `iq.*`, stream `rx` | | `IQSTREAM_*`: sample rate 56 MS/s / 2^N (N 0–12), bandwidth 5/7 of it, CF32 (SoapyRSA); excludes the spectrum | | | | | later (IQ step; the version rule matters) |
+| `dpx.*`, `gnss.enable`, `gnss.system`, `gnss.antenna_power` (write), `time.*`, audio, IF stream | | `DPX_*`, `GNSS_*`, `REFTIME_*`, `AUDIO_*`, `IFSTREAM_*` | | | | | later (the antenna power stays off at the bench) |
+
+Rules of the rows:
+
+- **Sweep entries.** Any sweep entry outside its own range, a final `sweep.start ≥ sweep.stop`, a center outside its range or a span outside its range rejects every sweep entry (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no sweep call (as tinysa.md). Entries apply in order on the working sweep: `sweep.start` keeps the stop, `sweep.stop` keeps the start, `sweep.center` keeps the span, `sweep.span` keeps the center.
+  A center and span whose start falls below 0 are sent; the read-back decides `applied` or `coerced` (§2e step 5).
+- **Generator.** The output is off after open and at close; no code path outside these rules calls `TRKGEN_SetEnable(true)`. `generator.output` true with no level known (the plugin copy is `std::monostate`) is rejected: "set generator.level first". A switch on calls `TRKGEN_SetEnable(true)`, then `TRKGEN_SetOutputLevel(level)`; if the level call fails, `TRKGEN_SetEnable(false)` follows at once and the `generator.level` and any `generator.output` entry of that write are rejected.
+  The output level between the two calls is at most the hardware maximum, −3 dBm, inside bench rule 3's 0 dBm. A level written while the output is on calls `TRKGEN_SetOutputLevel`; while it is off it is only kept. The copy follows every successful level write, so after on, −25, off, on the level −25 is used. A level above −3 dBm (or NaN) is rejected; one below −43 dBm is sent and the read-back (the library's clamp) makes it `coerced`.
+  The generator is a carrier at the center frequency (open; SoapyRSA "Not verified"; `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` settles it) and stays on across `DEVICE_Stop` and `DEVICE_Run` (SoapyRSA), so a write of a spectrum setting does not touch it.
+- **Read-only values.** A write to a read-only id (`mode`, `info.*`, `status.*`, `gnss.antenna_power`) is `rejected` "read-only".
+- **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
+
+## 5. Tests
+
+- Unit tests (`rfbench_ut_rsa`, suite `Rsa`) run on the scripted fake of `Api` (§2b) through `RsaDriver` with an injected `list_usb`: statuses and values are scripted and every call is logged with its arguments. The fixture's teardown calls `wait_until_released(5 s)` before it resets the fake.
+- Hardware tests (`rfbench_hw_rsa`, suite `RsaHardware`, label `hardware`, `TIMEOUT 120`; skipped unless `RFBENCH_HARDWARE=1`, failing when the library cannot be loaded or no RSA is found while it is set; opening costs 10 to 15 s) use `load_vendor_library` wrapped in a **bench guard**: a copy of `Api` that wraps and logs only `TRKGEN_SetEnable`, `TRKGEN_SetOutputLevel`, `GNSS_SetAntennaPower`, `DEVICE_Stop` and `DEVICE_Disconnect`, and refuses (status 302 `errorParameter`, recorded) any `TRKGEN_SetOutputLevel` above −20 dBm and `GNSS_SetAntennaPower(true)`.
+  The fixture's teardown (also on failure) writes `generator.output` false, closes the device, waits with `wait_until_released(30 s)` and fails the test when the guard recorded a refusal. The generator is switched on only inside a scope guard that switches it off; a test that kills the process leaves it on until the next `open` (§2d step 6).
+- The bench ([bench rules](../development/hardware_bench.md)): the generator output goes through a 30 dB attenuator into the RF input; no antenna; the GNSS antenna power stays off. The generator at −20 dBm gives a response of about −50 dBm. Between `TRKGEN_SetEnable(true)` and `TRKGEN_SetOutputLevel` the generator outputs its stored level, at most −3 dBm, above the −20 dBm test limit; the input then sees at most −33 dBm, inside the −10 dBm rule (bench rules). Close and the teardown leave this transient as it is: they only disable the output.
+
+### Unit tests
+
+- `TheRsaModuleLoads`.
+- `ARsaIsDiscoveredByVendorAndProductString` (the identity rules of §1: `0699:a500` `RSA507A` `B010676` listed as `rsa:B010676` with label `Tektronix RSA507A B010676`; other vendor, other product, empty serial not listed; a serial twice or configured and found listed once; a configured serial that sysfs does not show as an RSA not listed).
+- `ARsaInUseFollowsTheContextAndEveryClaimPhase`.
+- `ARsaDiscoveryCallsNoVendorFunctionAndNeverLoadsTheLibrary`.
+- `ARsaMissingLibraryIsUnsupportedAndNamesEveryCandidate` (also a missing function named; the driver keeps a successful load).
+- `ARsaRefusesLibraryVersion2_0_0096`.
+- `ARsaOpensIntoTheAnalyzer` (call order of §2d, device label, settings sequence 1).
+- `ARsaOpenSwitchesOutputsOffBeforeThePresetAndFailsWhenOneStaysOn` (generator and GNSS power scripted on; 107 counts as off).
+- `ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows`.
+- `ARsaSecondOpenIsBusyAndNamesTheOpenSerial`.
+- `ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnect` (unknown serial, info serial differs, address with an option).
+- `ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect` (gated `DEVICE_Disconnect` with `gate`/`release`; `cancelled` on stop; `busy` after 30 s).
+- `ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopGeneratorOffDisconnectOnTheThread` (gated `DEVICE_Disconnect`: `close` returns while it blocks; `release` lets the thread end).
+- `ARsaWritesAndReadsBackEveryParameter` (one table: id, value, logged call, read-back; a coerced RBW; `sweep.span` as stop − start).
+- `ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall` (a final start ≥ stop, an entry outside its own range, center or span out of range; a center and span whose start falls below 0 are sent).
+- `ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWriteIsApplied` (sent as negative dB).
+- `ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings` (calls in request order; the sweep entries share one `SPECTRUM_SetSettings` at the position of the first; a `generator.level` written while off makes no Stop).
+- `ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries` (3001 and 101 end the write with the mapped `Error`).
+- `ARsaWriteReportsSideEffectsAndRaisesTheSettingsSequenceOncePerChangingWrite` (`continuous` does not raise it).
+- `ARsaWritesToReadOnlyParametersAreRejected`.
+- `ARsaReadsStatusInfoAndGnssValues` (107 reads false).
+- `ARsaGeneratorRulesForLevelAndSwitchOn` (no level, −2.9, NaN rejected; −43.1 sent and `coerced` to the read-back; enable before level; level kept while off; on, −25, off, on).
+- `ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects` (the level and the output entries of that write are rejected).
+- `ARsaGeneratorStaysOnAcrossAWriteOfASpectrumSetting`.
+- `ARsaTraceBecomesAFrameWithProvenanceSequenceAndFlags` (axis, dBm, provenance, `info.*`; `ADC_OVERRANGE`, `REF_OSC_UNLOCK`, `ADC_DATA_LOST`; `LOW_SUPPLY_VOLTAGE` only in `info`).
+- `ARsaWaitsInSlicesOfAtMost40MsAndStopsPausesOrCancelsWithinOne` (`pause`: one `SPECTRUM_AcquireTrace` for two `acquire` calls).
+- `ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirst` (own sequence, `time_start`, grid and provenance; no other call while pending).
+- `ARsaWriteDuringAnAcquisitionStopsItAndDropsTheFrame`.
+- `ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleSweepClearsTheFlag`.
+- `ARsaEstimateAndBusyFollowTheRules` (§2f: first estimate, last duration + 20 % measured at ready, report every 250 ms and never 1, busy for a read, extension, none for a short one or for `acquire`).
+- `ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPending` (no `DEVICE_Stop`; the next `acquire` waits again and delivers the frame).
+- `ARsaTraceOfAnotherPointCountIsADeviceError`.
+- `ARsaVendorStatusesMapToErrorCodes` (one row per set of §2g, the rejecting set inside and outside `write`).
+
+### Hardware tests
+
+| Test | What it does and expects |
+| --- | --- |
+| `ARsaIsDiscovered` | constructs `RsaDriver` with a loader that counts its calls; one entry `rsa:<serial>` with the sysfs serial of the `0699:a500` unit, label starting `Tektronix RSA`, `in_use` false; the count is 0 |
+| `ARsaOpens` | `info.model` `RSA507A`, `info.serial` the address serial; `generator.output` and `gnss.antenna_power` false; `sweep.center` 9 kHz to 7.5 GHz, `sweep.points` from 801 |
+| `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor` | 1.0–1.1 GHz, 801 points, RBW 100 kHz, reference level −30 dBm, preamp off: every level finite in [−135, −60] dBm, median ≤ −70 dBm, max − median < 15 dB (bounds tightened from the first measurement) |
+| `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` | center 1 GHz, span 10 MHz, 801 points, RBW 100 kHz, reference level −30 dBm; generator on at −20 dBm: the first frame of the new settings sequence has its maximum anywhere in the span at −50 dBm ± 6 dB, and the test prints whether the response is a peak (maximum − median) or flat (the open question of §4 and the measurements below); at −30 dBm the peak is 10 dB ± 2 dB lower; output off: the first frame of the new settings sequence has a maximum at least 30 dB below the −20 dBm peak |
+| `ARsaReadsBackTheSettingsAndRecordsTheCoercions` | writes center, span 1 GHz, points 801, 4001 and 64001, RBW 10 Hz, 3 kHz, 1 MHz and 10 MHz, every window, reference level, attenuation 10 dB (auto off), preamp, every detector; each read-back equals its outcome's value (asserted per write: `applied` or `coerced` with the read-back, never a rejection); start/stop equal center ∓ span / 2 within the coercion; a frame's axis equals the read-back; prints the coercions, which of span and edges the library adjusts, and whether `actualFreqStepSize × (points − 1) == actualStopFreq − actualStartFreq` |
+| `ARsaCloseDuringAnAcquisitionReturnsWithin200Ms` | span 3 GHz (about 8 s), in a `DeviceRunner` with a `SteadyClock`; after the first `report`, `close()` returns within 200 ms; `wait_until_released(30 s)`; the log shows Stop, `TRKGEN_SetEnable(false)`, `DEVICE_Disconnect` in that order; the next open succeeds |
+| `ARsaWriteDuringAnAcquisitionAbortsItAndTheNextFrameCarriesTheNewSettings` | span 3 GHz, write `sweep.span` 1 GHz: the write returns within 2 s and prints how long `DEVICE_Stop` took with the acquisition pending; the first frame after it has the new settings sequence and axis |
+| `ARsaReadDuringAnAcquisitionWaitsKeepsTheFrameAndTimesTheAcquisition` | a `read` during an acquisition returns after it and the frame is still delivered; span 1 GHz (center as in the noise-floor test); for RBW 10 Hz, 3 kHz, 1 MHz and 10 MHz and points 801, 4001 and 64001 it asserts a frame of that many points and a duration below the 10 min timeout, and prints whether one Get while pending blocks and each duration |
+| `ARsaRunsInARunnerForSixtySeconds` (label `hardware;hw_long`) | 1 GHz, span 10 MHz; frames for 10 s; a write of `rbw` during acquisition; generator on at −20 dBm for 10 s, off; `continuous` false for 25 s: no frame, statuses polled, `single_sweep` gives one frame; no `unresponsive` event, no `Code::disconnected` |
+| `ARsaTeardownLeavesTheDeviceClosedAndTheGnssPowerOff` | open, generator on at −20 dBm, close without switching it off; `wait_until_released`; the last generator call before the disconnect is `TRKGEN_SetEnable(false)`; open again: `generator.output` and `gnss.antenna_power` false; prints `TRKGEN_GetOutputLevel` with the output off; close; `claimed_serial()` empty |
+
+### P10a measurements
+
+Printed by the named hardware test and written back into this document; none changes the code unless it differs from the text above.
+- Whether the Gets block while an acquisition runs (§2f busy rule) and how the duration depends on RBW and points (the estimate): `ARsaReadDuringAnAcquisitionWaitsKeepsTheFrameAndTimesTheAcquisition`.
+- Whether the grid is inclusive and which of span and edges the library adjusts: `ARsaReadsBackTheSettingsAndRecordsTheCoercions`.
+- The noise-floor and tracking-response bounds: the two spectrum tests. `TRKGEN_GetOutputLevel` with the output off: the teardown test.
+- How long `DEVICE_Stop` takes with an acquisition pending: `ARsaWriteDuringAnAcquisitionAbortsItAndTheNextFrameCarriesTheNewSettings`; if it blocks, `busy_until(t0 + estimate)` before the Stop.
+- The generator output is a carrier at the center frequency (open; SoapyRSA "Not verified"): `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`.
