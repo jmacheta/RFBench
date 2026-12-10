@@ -229,6 +229,59 @@ Scope: one uPlot per stream with units and provenance, greyed frames older than 
 Verification: Playwright: change span and see a trace with the new axis; a long sim sweep shows the countdown;
 `rfb devices` lists the tinySA on the bench; manual check on the tinySA with screenshots in the step report; **M1**: the owner tests the tinySA in the web UI.
 
+### P5d — Command line and logging
+
+- [ ] Not started.
+
+Owner feedback after P5c (2026-12-10): the command line has no help, and the terminal shows nothing that helps verify the
+server. Scope:
+- `rfb` parses its command line with p-ranav/argparse (CPM, pinned): subcommands `devices` and `serve`, `--help` on each with
+  a description, every option's meaning and default, `--version`.
+- Logging with spdlog (CPM, pinned, `std::format` backend): coloured lines on stderr, `--log-level trace|debug|info|warning|error`
+  (default `info`), `--log-file <path>` (no colours). One logger per plugin (its `Host::log` lines) and one for the server.
+- `info`: start (address, web UI directory, plugins), clients connecting and leaving, device open/close/control/closed with
+  reason, errors and warnings. `debug`: every request with its method and outcome, writes with their results. `trace`: the
+  traffic to each device (see below).
+- Frame statistics: every 10 s per device with watchers, at `info`: frames/s, mean and maximum interval between frames, mean
+  `acquire` time.
+- Device traffic: `Level` gains `trace`; `Host` tells a plugin the lowest level it wants; `transport::traced(stream, sink)`
+  wraps a `Stream` like `record` and reports each write and read (text as text, binary as length + first bytes, at most 200
+  characters) with the time since the previous write. The tinySA and FSH plugins wrap their stream when the host wants
+  `trace`; the RSA logs its vendor calls at `trace` in P10b.
+Verification: unit tests of the command line (help text lists every option, unknown option fails with a message), of `traced`,
+and of the statistics; manual run on the bench with `--log-level trace` in the step report.
+
+### P5e — Refresh rate of the FSH and the tinySA
+
+- [ ] Not started.
+
+Measured 2026-12-10 through `rfb serve`: sim ~20 frames/s; FSH at sweep time 0.02 s one frame per 1.23 s (a single
+`INIT;*OPC` takes ~1 s on the FSH itself, each query ~100 ms over the VPN); tinySA at 0.2 s one frame per 0.67 s (`scan`
+alone 0.37 s, `scanraw` 0.16 s, ~120 ms per command). Continuous FSH mode with `TRAC:DATA?` gave ~3.5 new traces/s, `FORM
+REAL,32` reads 18/s. The owner chose continuous mode for the FSH. Scope:
+- FSH: in `continuous` true the FSH sweeps with `INIT:CONT ON` and `acquire` reads `TRAC:DATA? TRACE1` in `REAL,32`; after a
+  write the first frame is read only after one sweep time plus margin, so it carries the new settings sequence;
+  `single_sweep` and `continuous` false keep `INIT;*OPC`. fsh.md §2d is updated first (doc step, review loop).
+- tinySA: frames from `scanraw` (binary), and no command per scan that does not change anything; target ≤ 0.25 s per frame at
+  sweep time 0.2 s and 450 points. tinysa.md first.
+- tinySA open: input left over from an earlier session's scan is drained before `version` (the owner saw "unknown model,
+  version answered '-1.07e+02 0.0'", reproduced).
+Verification: hardware tests measure frames/s through a `DeviceRunner` and assert the targets (FSH ≥ 2 frames/s at sweep time
+0.02 s, tinySA as above); a unit test of the drain at open.
+
+### P5f — Value input and frequency edges
+
+- [ ] Not started.
+
+Owner feedback after P5c. Scope:
+- Number fields accept SI prefixes: `p n u µ m k M G T`; in a field whose unit is `Hz`, `m` and `M` both mean mega (the
+  owner's choice); in other units `m` is milli. Values are shown with a prefix (`100 MHz`, not `100000000`).
+- Analyzers: a `sweep.start` above `sweep.stop` (or the reverse) is `coerced`, not `rejected`: the written edge wins and the
+  other edge moves to it (the minimum span). In the sim, tinySA, FSH and RSA plugins; device_model.md states the rule.
+- The owner saw no spectrum after FSH → back to the list → tinySA → back → FSH; not reproduced (protocol and Playwright,
+  sim and bench). With P5d's logs the owner repeats it; the step fixes it if it shows up.
+Verification: Vitest of the prefix parser and formatter; unit tests of the edge coercion per plugin.
+
 ### P6 — Layer 2 basics (`measure`)
 
 - [ ] Not started.
