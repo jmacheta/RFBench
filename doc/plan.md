@@ -390,7 +390,8 @@ naming and the scheduling helpers; Playwright on the sim: a device appears witho
 
 ### P5o — Spectrum analyzer features: survey (documents only)
 
-- [ ] Not started.
+- [x] Done: 48be14b. 85 functions in 10 groups; the bench check was skipped (an owner `rfb serve` held the FSH). Open for
+  the owner: transducer listing (free text vs a read-only `MMEM:CAT?` exception), a `device.position` tag, the Units rule.
 
 The owner's request (2026-12-11): the FSH20 lacks functions that matter on an analyzer (transducers, the units of the
 level axis, the GPS position, …). From the manuals of several analyzers (R&S FSH4/8/13/20 SCPI and operating manual,
