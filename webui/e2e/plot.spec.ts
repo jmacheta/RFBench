@@ -1,17 +1,20 @@
 import { expect, test } from "@playwright/test";
-import { openAndTakeControl } from "./helpers";
+import { openAndTakeControl, openGroup } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 15 s.
 
 test("a span write moves the x axis to the new window and the plot ends fresh", async ({ page }) => {
   await openAndTakeControl(page);
-  // RBW auto goes back on so the sweeps of this test stay short whatever an earlier spec left RBW at.
+  // RBW auto goes back on so the sweeps of this test stay short whatever an earlier spec left RBW at; it lives in
+  // Bandwidth (doc/plan.md#p5l).
+  await openGroup(page, "Bandwidth");
   const rbwAuto = page.getByLabel("RBW auto");
   if (!(await rbwAuto.isChecked())) {
     await rbwAuto.click();
   }
   // The center goes back to the sim's default (98 MHz) whatever an earlier spec left it at, so the window is 88–108 MHz.
+  await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("98M");
   await center.press("Enter");
@@ -33,7 +36,9 @@ test("a span write moves the x axis to the new window and the plot ends fresh", 
 
 test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) => {
   await openAndTakeControl(page);
-  // The sweep time field is read-only while its auto switch is on, so auto goes off first.
+  // The sweep time field is read-only while its auto switch is on, so auto goes off first; both live in Sweep
+  // (doc/plan.md#p5l).
+  await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   await expect(auto).toBeChecked();
   await auto.click();
@@ -58,7 +63,8 @@ test("fixes the y axis to the display range, follows a ref_level write and Autos
   // The sim's defaults: reference level −20 dBm, display range 100 dB, so the axis is −120…−20 (doc/plugins/sim.md).
   await expect(plot).toHaveAttribute("data-y-min", "-120", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-y-max", "-20");
-  // A write of ref_level moves the axis with it (doc/webui.md#screens).
+  // A write of ref_level moves the axis with it (doc/webui.md#screens); the field lives in Amplitude (doc/plan.md#p5l).
+  await openGroup(page, "Amplitude");
   const refLevel = page.getByLabel("Reference level", { exact: true });
   await refLevel.fill("0");
   await refLevel.press("Enter");

@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { openAndTakeControl } from "./helpers";
+import { openAndTakeControl, openGroup } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 10 s (playwright.config.ts).
 
 test("coerces an RBW outside the ladder and shows the coerced value and outcome", async ({ page }) => {
   await openAndTakeControl(page);
+  // A softkey opens only its group's fields (doc/plan.md#p5l); RBW lives in Bandwidth.
+  await openGroup(page, "Bandwidth");
   const auto = page.getByLabel("RBW auto");
   const rbw = page.getByLabel("RBW", { exact: true });
   // The RBW control is read-only while its auto switch is on (doc/webui.md#screens), so the test turns auto off first.
@@ -34,6 +36,8 @@ test("a number field takes an SI prefix and sends the number it stands for", asy
     };
   });
   await openAndTakeControl(page);
+  // Center lives in the Frequency group (doc/plan.md#p5l).
+  await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("100M");
   await center.press("Enter");
@@ -55,6 +59,8 @@ test("a number field takes an SI prefix and sends the number it stands for", asy
 
 test("runs self_test, shows its progress and ends it as cancelled", async ({ page }) => {
   await openAndTakeControl(page);
+  // Self test carries no tag, so it is a key of the More group (doc/plan.md#p5l).
+  await openGroup(page, "More");
   await page.getByRole("button", { name: "Self test" }).click();
   await expect(page.getByRole("progressbar")).toBeVisible();
   await expect(page.getByText(/self test/)).toBeVisible();
@@ -64,12 +70,16 @@ test("runs self_test, shows its progress and ends it as cancelled", async ({ pag
 
 test("rebuilds the panel on a mode change and back", async ({ page }) => {
   await openAndTakeControl(page);
+  // Mode carries the `device.mode` tag, which no softkey group names, so it lives in More (doc/plan.md#p5l).
+  await openGroup(page, "More");
   const mode = page.getByLabel("Mode", { exact: true });
   await mode.selectOption("iq");
   // An iq-only parameter appears and an analyzer-only one disappears.
   await expect(page.getByLabel("Sample rate", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Start", { exact: true })).toHaveCount(0);
   await mode.selectOption("analyzer");
+  // Start is back in the Frequency group, so its key opens it again (doc/plan.md#p5l).
+  await openGroup(page, "Frequency");
   await expect(page.getByLabel("Start", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Sample rate", { exact: true })).toHaveCount(0);
 });
@@ -83,6 +93,8 @@ test("a second context sees the first's changes, is read-only and cannot take co
   const pageB = await contextB.newPage();
   // The device id is the first one the server assigned; both contexts land on the same open device.
   await pageB.goto("/#/device/d1");
+  // The tone parameters carry no tag, so they live in the More group (doc/plan.md#p5l).
+  await openGroup(pageB, "More");
   // The tone frequency exists in every mode, so this test does not depend on the mode another test left behind.
   const toneB = pageB.getByLabel("Tone frequency", { exact: true });
   await expect(toneB).toBeVisible();
@@ -94,6 +106,7 @@ test("a second context sees the first's changes, is read-only and cannot take co
   await expect(pageB.getByRole("alert")).toContainText(/controlled by/);
 
   // A change made by the first context reaches the second within 5 s.
+  await openGroup(pageA, "More");
   const toneA = pageA.getByLabel("Tone frequency", { exact: true });
   await toneA.fill("101000000");
   await toneA.press("Enter");

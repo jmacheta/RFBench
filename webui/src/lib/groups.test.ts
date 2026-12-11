@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { more_group_id, softkeyGroups } from "./groups";
+import type { SchemaJson } from "./panel";
+
+/**
+ * A schema with the tags of the analyzer mode of the sim and a few untagged parameters (doc/plugins/sim.md).
+ *
+ * @return the schema
+ */
+function analyzerSchema(): SchemaJson {
+  return {
+    parameters: [
+      { id: "mode", tag: "device.mode" },
+      { id: "sweep.start", tag: "spectrum.start" },
+      { id: "sweep.center", tag: "spectrum.center" },
+      { id: "rbw", tag: "spectrum.rbw" },
+      { id: "rbw.auto", auto_of: "rbw" },
+      { id: "detector", tag: "spectrum.detector" },
+      { id: "sweep_time", tag: "spectrum.sweep_time" },
+      { id: "sweep_time.auto", auto_of: "sweep_time" },
+      { id: "ref_level", tag: "spectrum.ref_level" },
+      { id: "trace[2].enabled" },
+      { id: "noise_floor", access: "read" },
+    ],
+    actions: [{ id: "single_sweep", tag: "spectrum.single_sweep" }, { id: "self_test" }],
+  };
+}
+
+describe("softkeyGroups", () => {
+  it("maps tagged parameters onto the groups of the tag table", () => {
+    const groups = softkeyGroups(analyzerSchema());
+    const ids = groups.map((group) => group.id);
+    expect(ids).toEqual(["frequency", "bandwidth", "amplitude", "sweep", more_group_id]);
+    expect(groups[0].parameterIds).toContain("sweep.start");
+    expect(groups[0].parameterIds).toContain("sweep.center");
+    expect(groups[1].parameterIds).toContain("rbw");
+    expect(groups[1].parameterIds).toContain("detector");
+    expect(groups[2].parameterIds).toContain("ref_level");
+    expect(groups[3].parameterIds).toContain("sweep_time");
+  });
+
+  it("puts the auto switch of a parameter into the group of its target", () => {
+    const groups = softkeyGroups(analyzerSchema());
+    expect(groups[1].parameterIds).toContain("rbw.auto");
+    expect(groups[3].parameterIds).toContain("sweep_time.auto");
+  });
+
+  it("puts parameters no tag names into More", () => {
+    const groups = softkeyGroups(analyzerSchema());
+    expect(groups[4].parameterIds).toContain("mode");
+    expect(groups[4].parameterIds).toContain("trace[2].enabled");
+    expect(groups[4].parameterIds).toContain("noise_floor");
+  });
+
+  it("keeps every group, empty ones included, so the menu has a fixed shape", () => {
+    const groups = softkeyGroups({ parameters: [{ id: "x" }] });
+    expect(groups.map((group) => group.id)).toEqual(["frequency", "bandwidth", "amplitude", "sweep", more_group_id]);
+    expect(groups.every((group) => group.parameterIds.length === 0 || group.id === more_group_id)).toBe(true);
+    expect(groups[4].parameterIds).toEqual(["x"]);
+  });
+
+  it("handles a schema without parameters", () => {
+    const groups = softkeyGroups({});
+    expect(groups).toHaveLength(5);
+    expect(groups.every((group) => group.parameterIds.length === 0)).toBe(true);
+  });
+
+  it("puts a tagged action into the group of its tag and an untagged one into More", () => {
+    const groups = softkeyGroups(analyzerSchema());
+    expect(groups[3].actionIds).toEqual(["single_sweep"]);
+    expect(groups[4].actionIds).toContain("self_test");
+    expect(groups.some((group) => group.id !== more_group_id && group.actionIds.includes("self_test"))).toBe(false);
+  });
+});

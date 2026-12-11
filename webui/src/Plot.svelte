@@ -13,6 +13,8 @@
     schema,
     lastWriteSequence,
     values,
+    scheme,
+    showProvenance,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -20,6 +22,8 @@
     schema: SchemaJson;
     lastWriteSequence: number;
     values: Record<string, JsonValue>;
+    scheme: "light" | "dark";
+    showProvenance: boolean;
   } = $props();
 
   /** The last frame of this stream; the plot shows it until the next one arrives. */
@@ -93,11 +97,13 @@
     if (data === null) {
       return;
     }
-    // The axes are built with the plot: a new unit (MHz to GHz, another channel unit) or another level axis rebuilds it.
+    // The axes are built with the plot: a new unit (MHz to GHz, another channel unit), another level axis or another
+    // colour scheme rebuilds it, so the plot follows the scheme.
     const key = [
       data.xUnit,
       ...data.series.map((series) => `${series.id}:${series.unit}`),
       level === null ? "auto" : `${level.min},${level.max}`,
+      scheme,
     ].join("|");
     if (plot === null || key !== plotKey) {
       plot?.destroy();
@@ -114,12 +120,24 @@
     perfDone(counter, begin);
   });
 
-  /** The line colours of the channels in order; uPlot has no palette of its own and an unset stroke is invisible. */
-  const series_colors = ["#0057b8", "#c43e1c", "#1e7d32", "#7a3ea0"];
+  /**
+   * Reads one colour from the CSS custom properties of the current scheme (src/styles.css), so the plot follows the
+   * scheme; a property that is not set falls back to `fallback`.
+   *
+   * @param name the custom property to read
+   * @param fallback the colour to use when the property is unset
+   *
+   * @return the colour
+   */
+  function plotColor(name: string, fallback: string): string {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value === "" ? fallback : value;
+  }
 
   /**
    * The uPlot options of one stream: the x axis with the scaled unit as its label, the y axis with the channel unit
-   * and, when the level axis holds one, the fixed display range, and one series per channel.
+   * and, when the level axis holds one, the fixed display range, and one series per channel. The grid, axis and trace
+   * colours come from the CSS custom properties of the current scheme (doc/plan.md#p5l).
    *
    * @param data the plot data of the frame
    * @param width the container width in CSS pixels
@@ -133,6 +151,9 @@
     if (axis !== null) {
       scales.y = { range: [axis.min, axis.max] };
     }
+    const grid = plotColor("--uplot-grid", "#c9ccd2");
+    const axis_color = plotColor("--uplot-axis", "#5a6068");
+    const trace_colors = [1, 2, 3, 4].map((index) => plotColor(`--uplot-trace-${index}`, "#0057b8"));
     return {
       width,
       height,
@@ -144,11 +165,14 @@
         {},
         ...data.series.map((series, index) => ({
           label: series.id,
-          stroke: series_colors[index % series_colors.length],
+          stroke: trace_colors[index % trace_colors.length],
           width: 1,
         })),
       ],
-      axes: [{ label: data.xUnit }, { label: data.series[0]?.unit ?? "" }],
+      axes: [
+        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color } },
+        { label: data.series[0]?.unit ?? "", grid: { stroke: grid }, ticks: { stroke: axis_color } },
+      ],
     };
   }
 
@@ -173,16 +197,25 @@
     </label>
   </figcaption>
   <div bind:this={container} class="plot-canvas" data-stream={stream.id} data-stale={stale ? "true" : "false"}></div>
-  <p class="provenance">{provenanceText}</p>
+  <!-- The provenance line lives behind the Details key, closed by default (doc/plan.md#p5l). -->
+  {#if showProvenance}
+    <p class="provenance">{provenanceText}</p>
+  {/if}
 </figure>
 
 <style>
   .plot {
     margin: 0;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
   .plot-canvas {
     width: 100%;
-    height: 240px;
+    /* The spectrum plot is the centre of the device view (doc/plan.md#p5l): it fills the space the layout leaves it. */
+    flex: 1;
+    min-height: 0;
   }
   .plot-canvas[data-stale="true"] {
     opacity: 0.35;

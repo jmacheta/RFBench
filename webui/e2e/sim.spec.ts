@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openGroup } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do).
@@ -11,10 +12,15 @@ test("discovers the sim analyzer, opens it and sees its values", async ({ page }
   const discover = page.getByRole("button", { name: "Discover" });
   await expect(discover).toBeVisible();
   await discover.click();
-  const row = page.getByRole("row").filter({ hasText: "sim:analyzer" });
+  // The discovered devices table only: an earlier spec may leave the sim open, and its "Open devices" row would
+  // otherwise match the same filter and break the strict mode.
+  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  const row = discovered.getByRole("row").filter({ hasText: "sim:analyzer" });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
   await expect(page).toHaveURL(/#\/device\//);
+  // The raw values list lives behind the Details key, closed by default (doc/plan.md#p5l).
+  await openGroup(page, "Details");
   const values = page.getByRole("list", { name: "Device values" });
   await expect(values).toContainText(/sweep\.center = -?\d/);
   await page.getByRole("button", { name: "Refresh" }).click();

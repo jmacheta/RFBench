@@ -319,3 +319,43 @@
     </span>
   {/if}
 </div>
+
+<style>
+  .parameter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.2rem 0;
+  }
+  .parameter label {
+    /* The narrow sidebar leaves no room for wide field labels (doc/plan.md#p5l). */
+    min-width: 5.5rem;
+    font-size: 0.9em;
+  }
+  /* The sidebar is 12.5rem wide: each field control takes a line of its own at the sidebar's width; min-width: 0
+     lets it shrink below its intrinsic one, which flex alone does not do. A switch keeps its own size. */
+  .parameter input[type="text"],
+  .parameter input[type="range"],
+  .parameter select {
+    min-width: 0;
+    width: 100%;
+  }
+  .readonly-value,
+  .unit,
+  .pending {
+    color: var(--text-dim);
+    font-size: 0.85em;
+  }
+  .outcome-coerced {
+    color: #9a6700;
+    font-size: 0.8em;
+  }
+  .outcome-rejected {
+    color: #d13c1e;
+    font-size: 0.8em;
+  }
+  input[aria-invalid="true"] {
+    border-color: #d13c1e;
+  }
+</style>

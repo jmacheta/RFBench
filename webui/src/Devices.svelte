@@ -71,11 +71,13 @@
     openDevices.find((entry) => entry.address === address)?.controller ?? null;
 </script>
 
-<h2>Devices</h2>
-{#if error !== null}
-  <p role="alert">{error}</p>
-{/if}
-<button onclick={discover} disabled={busy}>Discover</button>
+<!-- The block wrapper keeps the buttons at their content width inside the flex column of the app. -->
+<div class="devices-page">
+  <h2>Devices</h2>
+  {#if error !== null}
+    <p role="alert">{error}</p>
+  {/if}
+  <button onclick={discover} disabled={busy}>Discover</button>
 {#if discovered === null}
   <p>Press Discover to list the devices the plugins find.</p>
 {:else}
@@ -136,3 +138,19 @@
     </tbody>
   </table>
 {/if}
+</div>
+
+<style>
+  .devices-page {
+    display: block;
+  }
+  h2 {
+    margin-top: 0;
+  }
+  table {
+    margin-bottom: var(--gap);
+  }
+  td a {
+    font-weight: 600;
+  }
+</style>

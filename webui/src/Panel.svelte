@@ -1,165 +1,60 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import Parameter from "./Parameter.svelte";
-  import {
-    buildPanel,
-    type ActionModel,
-    type JsonValue,
-    type SchemaJson,
-    type SectionModel,
-  } from "./lib/panel";
-  import { errorMessage, formatValue } from "./lib/format";
+  import { softkeyGroups } from "./lib/groups";
+  import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {
     client,
     deviceId,
-    clientId,
     values,
     schema,
+    hasControl,
+    openGroup,
     onSettingsSequence,
+    onRun,
   }: {
     client: ProtocolClient;
     deviceId: string;
-    clientId: string;
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
+    hasControl: boolean;
+    openGroup: string | null;
     onSettingsSequence?: (sequence: number) => void;
+    onRun: (action: ActionModel) => void;
   } = $props();
-
-  /** The params of the `device.control` event (doc/protocol.md). */
-  interface ControlEvent {
-    device: string;
-    controller: string | null;
-  }
-
-  /** The params of the `operation.progress` event (doc/protocol.md). */
-  interface ProgressEvent {
-    operation: string;
-    fraction: number | null;
-    note?: string;
-  }
-
-  /** The params of the `operation.done` event (doc/protocol.md). */
-  interface DoneEvent {
-    operation: string;
-    result?: Record<string, JsonValue>;
-    error?: { code: string; message: string; target?: string };
-  }
-
-  /** The result entries of one `device.run` response. */
-  interface RunResult {
-    operation: string;
-  }
-
-  /** One operation that runs; the panel shows its progress and its Cancel button. */
-  interface Running {
-    label: string;
-    fraction: number | null;
-    note: string;
-    cancellable: boolean;
-  }
 
   const model = $derived(schema === null ? null : buildPanel(schema));
 
-  // undefined: no `device.control` event heard yet, which reads as "no control" until one arrives.
-  let controller = $state<string | null | undefined>(undefined);
-  // A `device.control` event is authoritative; the devices.list bootstrap yields to it.
-  let sawControlEvent = false;
-  let takeError = $state<string | null>(null);
-  let running = $state<Record<string, Running>>({});
-  let operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
-  let dialogEl = $state<HTMLDialogElement | null>(null);
-  let pendingAction = $state<ActionModel | null>(null);
+  // The open softkey group and the id → model lookups of the panel model; a closed group renders nothing, so the DOM
+  // holds one set of controls (doc/plan.md#p5l).
+  const groups = $derived(schema === null ? [] : softkeyGroups(schema));
+  const open = $derived(openGroup === null ? null : (groups.find((group) => group.id === openGroup) ?? null));
 
-  const hasControl = $derived(controller !== undefined && controller === clientId);
-
-  onMount(() => {
-    const unsubscribe = [
-      client.on("device.control", (params) => {
-        const event = params as ControlEvent;
-        if (event.device === deviceId) {
-          sawControlEvent = true;
-          controller = event.controller ?? null;
-        }
-      }),
-      client.on("operation.progress", (params) => {
-        const event = params as ProgressEvent;
-        const held = running[event.operation];
-        if (held !== undefined) {
-          held.fraction = event.fraction ?? null;
-          held.note = event.note ?? "";
-        }
-      }),
-      client.on("operation.done", (params) => {
-        const event = params as DoneEvent;
-        const held = running[event.operation];
-        if (held === undefined) {
-          return;
-        }
-        delete running[event.operation];
-        operationStatus =
-          event.error !== undefined
-            ? {
-                label: held.label,
-                text: event.error.message === "" ? event.error.code : event.error.message,
-                error: true,
-              }
-            : { label: held.label, text: formatResult(event.result ?? {}), error: false };
-      }),
-    ];
-    // The server does not replay the control holder on watch, so the panel asks devices.list once on entry; a
-    // device.control event that already arrived wins over the answer.
-    client
-      .request<{ devices: { device: string; controller: string | null }[] }>("devices.list")
-      .then((result) => {
-        if (sawControlEvent) {
-          return;
-        }
-        const entry = result.devices.find((device) => device.device === deviceId);
-        if (entry !== undefined) {
-          controller = entry.controller ?? null;
-        }
-      })
-      .catch(() => {
-        // The bootstrap is best-effort; the device.control events keep the panel correct.
-      });
-    return () => {
-      for (const off of unsubscribe) {
-        off();
+  const models = $derived.by(() => {
+    const parameters = new Map<string, ParameterModel>();
+    const actions = new Map<string, ActionModel>();
+    const collect = (section: SectionModel): void => {
+      for (const parameter of section.parameters) {
+        parameters.set(parameter.id, parameter);
+      }
+      for (const action of section.actions) {
+        actions.set(action.id, action);
+      }
+      for (const child of section.children) {
+        collect(child);
       }
     };
+    if (model !== null) {
+      for (const section of model.sections) {
+        collect(section);
+      }
+    }
+    return { parameters, actions };
   });
 
-  /**
-   * The result of a finished operation as text: every entry as `id = value`.
-   *
-   * @param result the `operation.done` result
-   *
-   * @return the text shown beside the action
-   */
-  function formatResult(result: Record<string, JsonValue>): string {
-    const entries = Object.entries(result);
-    return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
-  }
-
-  /**
-   * Sends `device.run` and records the operation, so that its progress and its done find it.
-   *
-   * @param action the action to run
-   */
-  async function runAction(action: ActionModel): Promise<void> {
-    try {
-      const result = await client.request<RunResult>("device.run", {
-        device: deviceId,
-        action: action.id,
-        arguments: {},
-      });
-      running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable };
-    } catch (reason) {
-      operationStatus = { label: action.label, text: errorMessage(reason), error: true };
-    }
-  }
+  let dialogEl = $state<HTMLDialogElement | null>(null);
+  let pendingAction = $state<ActionModel | null>(null);
 
   /**
    * Starts one action: its prompt goes into the confirmation dialog first when it is not empty.
@@ -172,122 +67,74 @@
       dialogEl?.showModal();
       return;
     }
-    void runAction(action);
-  }
-
-  /**
-   * Asks the server to cancel a running operation; its done event then reports it as cancelled.
-   *
-   * @param operation the operation id
-   */
-  function cancelOperation(operation: string): void {
-    client
-      .request("operation.cancel", { operation })
-      .catch((reason: unknown) => {
-        operationStatus = { label: running[operation]?.label ?? operation, text: errorMessage(reason), error: true };
-      });
-  }
-
-  /** Takes control of the device; a `busy` error names the holder and is shown. */
-  async function takeControl(): Promise<void> {
-    takeError = null;
-    try {
-      await client.request("device.take_control", { device: deviceId });
-    } catch (reason) {
-      takeError = errorMessage(reason);
-    }
-  }
-
-  /** Releases control; the `device.control` events of the watchers show the change. */
-  async function releaseControl(): Promise<void> {
-    takeError = null;
-    try {
-      await client.request("device.release_control", { device: deviceId });
-    } catch (reason) {
-      takeError = errorMessage(reason);
-    }
+    onRun(action);
   }
 </script>
 
-{#if model === null}
-  <p>Waiting for the device schema…</p>
-{:else}
-  <div class="panel-bar">
-    {#if hasControl}
-      <button onclick={releaseControl}>Release control</button>
-    {:else}
-      <button onclick={takeControl}>Take control</button>
-    {/if}
-    {#if takeError !== null}
-      <span role="alert">{takeError}</span>
-    {/if}
+{#if open !== null}
+  <div class="group-panel">
+    <h3>{open.label}</h3>
+    {#each open.parameterIds as id (id)}
+      <!-- An auto switch has no model of its own: its target draws it (doc/webui.md#screens). -->
+      {@const parameter = models.parameters.get(id)}
+      {#if parameter !== undefined}
+        <Parameter
+          {client}
+          deviceId={deviceId}
+          {parameter}
+          value={values[parameter.id]}
+          autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
+          writable={hasControl}
+          onSettingsSequence={onSettingsSequence}
+        />
+      {/if}
+    {/each}
+    {#each open.actionIds as id (id)}
+      {@const action = models.actions.get(id)}
+      {#if action !== undefined}
+        <button class="action-key" title={action.description} disabled={!hasControl} onclick={() => startAction(action)}>
+          {action.label}
+        </button>
+      {/if}
+    {/each}
   </div>
-  {#each model.sections as section (section.id)}
-    {@render sectionView(section)}
-  {/each}
-  {#each Object.entries(running) as [operationId, op] (operationId)}
-    <div class="operation">
-      <span>{op.label}</span>
-      {#if op.fraction !== null}
-        <progress value={op.fraction} max={1}></progress>
-      {:else}
-        <progress></progress>
-      {/if}
-      {#if op.note !== ""}
-        <span>{op.note}</span>
-      {/if}
-      {#if op.cancellable}
-        <button onclick={() => cancelOperation(operationId)}>Cancel</button>
-      {/if}
-    </div>
-  {/each}
-  {#if operationStatus !== null}
-    <p class={operationStatus.error ? "operation-error" : "operation-result"}>
-      {operationStatus.label}: {operationStatus.text}
-    </p>
-  {/if}
-  <dialog bind:this={dialogEl} onclose={() => (pendingAction = null)}>
-    <h3>{pendingAction?.label ?? ""}</h3>
-    <p>{pendingAction?.prompt ?? ""}</p>
-    <div class="dialog-buttons">
-      <button onclick={() => dialogEl?.close()}>Cancel</button>
-      <button
-        onclick={() => {
-          const action = pendingAction;
-          pendingAction = null;
-          dialogEl?.close();
-          if (action !== null) {
-            void runAction(action);
-          }
-        }}>Run</button
-      >
-    </div>
-  </dialog>
 {/if}
+<dialog bind:this={dialogEl} onclose={() => (pendingAction = null)}>
+  <h3>{pendingAction?.label ?? ""}</h3>
+  <p>{pendingAction?.prompt ?? ""}</p>
+  <div class="dialog-buttons">
+    <button onclick={() => dialogEl?.close()}>Cancel</button>
+    <button
+      onclick={() => {
+        const action = pendingAction;
+        pendingAction = null;
+        dialogEl?.close();
+        if (action !== null) {
+          onRun(action);
+        }
+      }}>Run</button
+    >
+  </div>
+</dialog>
 
-{#snippet sectionView(section: SectionModel)}
-  <section class="panel-section">
-    {#if section.id !== ""}
-      <h3>{section.label}</h3>
-    {/if}
-    {#each section.parameters as parameter (parameter.id)}
-      <Parameter
-        {client}
-        deviceId={deviceId}
-        {parameter}
-        value={values[parameter.id]}
-        autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
-        writable={hasControl}
-        onSettingsSequence={onSettingsSequence}
-      />
-    {/each}
-    {#each section.actions as action (action.id)}
-      <button title={action.description} disabled={!hasControl} onclick={() => startAction(action)}>
-        {action.label}
-      </button>
-    {/each}
-    {#each section.children as child (child.id)}
-      {@render sectionView(child)}
-    {/each}
-  </section>
-{/snippet}
+<style>
+  .group-panel h3 {
+    margin: 0 0 0.3rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .action-key {
+    margin-top: 0.3rem;
+    width: 100%;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 0.8em;
+  }
+  .dialog-buttons {
+    display: flex;
+    gap: var(--gap);
+    justify-content: flex-end;
+  }
+</style>

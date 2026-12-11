@@ -25,9 +25,23 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Screens
 
+- The app header holds the title and the colour scheme switch: auto, light, dark. Auto follows the system's
+  `prefers-color-scheme` and is the default; a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
 - **Devices**: the result of discovery and the open devices; open a device; shows who controls each.
-- **Device**: the device panel and its plots side by side.
-  - The panel is built from the schema: one section per group (nested by `parent`), in schema order.
+- **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
+  - the top bar: the device id, the link back to the list, "Take control"/"Release control" and "Refresh";
+  - the settings line: the current settings (center/span or start/stop, RBW, reference level, sweep time) and the
+    device state (continuous or armed), in the monospace readout form;
+  - the status strip: the busy countdown, every running operation with its progress and its Cancel button, and the
+    outcome of the last one; it stays visible whichever group is open or closed;
+  - the work area: the narrow sidebar left with the softkey keys and, under them, the fields of the open group; the
+    plot right. The sidebar's field zone scrolls on its own when a group has more fields than fit, so the page itself
+    never scrolls at 1280×800;
+  - the Details pane under the work area when the Details key is pressed: the device's values as a plain list, and
+    the provenance of the shown frame under every plot.
+  - The panel is built from the schema: the softkey keys are the groups of the parameters' tags (Frequency, Bandwidth,
+    Amplitude, Sweep, and More for everything a tag does not name), as on an analyzer's menu; a key opens only its
+    group's fields, the same key or Escape closes it.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
     (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
@@ -41,9 +55,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     plain whatever the unit. Integer parameters still reject fractions after the prefix is applied.
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value from the response, and a
     `coerced` or `rejected` outcome is shown beside it.
-  - Actions are buttons; `prompt` is shown in a confirmation dialog first; a long action shows its progress and a Cancel
-    button when `cancellable`.
-  - A busy device shows "busy until hh:mm:ss" and a countdown; writes made meanwhile are shown as pending.
+  - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
+    progress and a Cancel button in the status strip when `cancellable`.
+  - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; writes made meanwhile are shown as
+    pending beside their field.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one plot per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
@@ -56,19 +71,24 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead; a device that does not carry both tags autoscales.
-- **Values list**: below panel and plots, the device's values as a plain list; number values show with the SI-prefix
-  formatting of the number fields.
 
 ## Tests
 
 - Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above; `m` as mega in a `Hz` unit and
-  as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above), and
-  `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing).
+  as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above),
+  `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing), `groups.test.ts` the
+  tag-to-softkey-group mapping and `settings.test.ts` the settings line.
 - Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
   100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
-  animation frame with the newest frame only.
+  animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
+  another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status
+  strip shows a running operation with every group closed, and a group with more fields than fit scrolls in the sidebar
+  instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
+  survives a reload.
+- `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not
+  part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
   they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
   redraw rate.

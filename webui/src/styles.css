@@ -1,0 +1,189 @@
+/* The visual design of the UI (doc/plan.md#p5l): the colours, fonts and spacing of every screen come from the custom
+   properties below, the light scheme on :root and the dark one on the `data-scheme` attribute of <html>
+   (src/lib/theme.ts), which the scheme switch and the system preference set. */
+
+:root {
+  color-scheme: light dark;
+  --font-ui: system-ui, "Segoe UI", sans-serif;
+  --font-readout: ui-monospace, "Cascadia Mono", "Menlo", monospace;
+
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f0f1f3;
+  --text: #111318;
+  --text-dim: #565c64;
+  --border: #d4d7dc;
+  --accent: #0f62fe;
+  --key-bg: #f0f1f3;
+  --key-text: #111318;
+  --key-border: #d4d7dc;
+  --key-active-bg: #0f62fe;
+  --key-active-text: #ffffff;
+  --readout-bg: #f0f1f3;
+  --readout-text: #111318;
+
+  --radius: 3px;
+  --radius-key: 3px;
+  --border-w: 1px;
+  --key-border-w: 1px;
+  --gap: 0.25rem;
+  --pad: 0.4rem;
+  --shadow: none;
+  --key-shadow: none;
+  --font-scale: 0.85;
+
+  --uplot-grid: #e3e5e8;
+  --uplot-axis: #565c64;
+  --uplot-trace-1: #0f62fe;
+  --uplot-trace-2: #da1e28;
+  --uplot-trace-3: #24a148;
+  --uplot-trace-4: #8a3ffc;
+}
+
+:root[data-scheme="dark"] {
+  --bg: #161616;
+  --surface: #262626;
+  --surface-2: #393939;
+  --text: #f4f4f4;
+  --text-dim: #a8a8a8;
+  --border: #393939;
+  --accent: #78a9ff;
+  --key-bg: #262626;
+  --key-text: #f4f4f4;
+  --key-border: #393939;
+  --key-active-bg: #78a9ff;
+  --key-active-text: #161616;
+  --readout-bg: #393939;
+  --readout-text: #f4f4f4;
+  --uplot-grid: #333333;
+  --uplot-axis: #a8a8a8;
+  --uplot-trace-1: #78a9ff;
+  --uplot-trace-2: #fa4d56;
+  --uplot-trace-3: #42be65;
+  --uplot-trace-4: #be95ff;
+}
+
+/* ---------- Base over the properties: the app shell, the shared elements, uPlot ---------- */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: calc(16px * var(--font-scale, 1));
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  line-height: 1.45;
+}
+
+/* The app fills the viewport: the device view fits one screen with no page scroll (doc/plan.md#p5l). */
+#app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: var(--pad);
+  overflow: hidden;
+}
+
+h1 {
+  font-size: 1.3rem;
+  margin: 0 0 var(--gap);
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 var(--gap);
+}
+
+h3 {
+  font-size: 0.95rem;
+  margin: var(--gap) 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: var(--key-bg);
+  color: var(--key-text);
+  border: var(--key-border-w) solid var(--key-border);
+  border-radius: var(--radius-key);
+  box-shadow: var(--key-shadow);
+  padding: 0.3rem 0.8rem;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+input,
+select {
+  background: var(--surface);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.25rem 0.4rem;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  background: var(--surface);
+  border: var(--border-w) solid var(--border);
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.3rem 0.6rem;
+  border-bottom: var(--border-w) solid var(--border);
+}
+
+th {
+  color: var(--text-dim);
+  font-weight: 600;
+  font-size: 0.85em;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  color: var(--text-dim);
+  font-size: 0.85em;
+  padding-bottom: 0.25rem;
+}
+
+/* uPlot draws on canvas: its axes and selection take their colours from the same properties; the trace and grid
+   colours go into the plot options, read from the properties at build time (Plot.svelte). This file is global CSS,
+   so the uPlot classes need no :global() wrapper. */
+.u-axis {
+  color: var(--uplot-axis);
+}
+
+.u-axis line,
+.u-axis tick,
+.u-axis path {
+  stroke: var(--uplot-axis);
+}
+
+.u-select {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
