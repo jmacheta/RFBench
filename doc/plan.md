@@ -257,7 +257,11 @@ and of the statistics; manual run on the bench with `--log-level trace` in the s
 
 ### P5e — Refresh rate of the FSH and the tinySA
 
-- [ ] Not started.
+- [x] Done: c9a38d1. FSH 7.8–8.1 frames/s at sweep time 0.02 s (was ~1); tinySA one frame per 484 ms at 88–108 MHz,
+  450 points, 0.2 s (was 630 ms; a bare `scanraw` takes ~0.5 s). Hardware: FSH 11/11, tinySA 9/9; unit 272/272, asan and
+  tsan pass. Deviations: the FSH answers the empty block `#10` for 0.3–0.7 s after `INIT:CONT ON` or a write, and the
+  plugin asks again within the 5 s reply limit (fsh.md §2d); the runner's read of every value at the first watch stays (an
+  SDK behaviour for every plugin, once per watch, not per frame); the document review loop ended at 93/100.
 
 Measured 2026-12-10 through `rfb serve`: sim ~20 frames/s; FSH at sweep time 0.02 s one frame per 1.23 s (a single
 `INIT;*OPC` takes ~1 s on the FSH itself, each query ~40–100 ms over the VPN); tinySA at 0.2 s one frame per 0.67 s. Measured
