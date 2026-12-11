@@ -185,7 +185,13 @@ std::chrono::steady_clock::duration seconds_duration(double seconds) {
 // The tty path the locator names with symlinks resolved; "" when the path cannot be resolved (tinysa.md §1).
 std::string canonical_port_path(std::string_view locator) {
   std::error_code ec;
-  auto const resolved = std::filesystem::weakly_canonical(std::filesystem::path{locator}, ec);
+  std::filesystem::path path{locator};
+  // One link is read by hand: weakly_canonical leaves a link whose target is missing unresolved (§1).
+  if (std::filesystem::is_symlink(path, ec)) {
+    auto const target = std::filesystem::read_symlink(path, ec);
+    path = target.is_absolute() ? target : path.parent_path() / target;
+  }
+  auto const resolved = std::filesystem::weakly_canonical(path, ec);
   return ec ? std::string{} : resolved.string();
 }
 
