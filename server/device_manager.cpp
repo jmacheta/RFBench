@@ -1779,9 +1779,10 @@ public:
         held = found->second;
       }
       entry.dead = true;
+      // A close on request carries no error: protocol.md sends `"reason": null` there, so the null is spelled out.
       push_to_watchers(entry, event("device.closed",
                                     {{"device", entry.id},
-                                     {"reason", reason.has_value() ? device::to_json(*reason) : nlohmann::json{}}}));
+                                     {"reason", reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr)}}));
       if (reason.has_value()) {
         closed = "closed " + entry.id + " " + entry.address + " " + entry.label + ": " + code_name(reason->code) + ": " +
                  reason->message;
@@ -1855,6 +1856,7 @@ public:
         devices.push_back(nlohmann::json{{"device", device_id},
                                          {"address", entry->address},
                                          {"label", entry->label},
+                                         {"serial", entry->serial},
                                          {"controller", entry->controller.has_value() ? nlohmann::json(*entry->controller)
                                                                                      : nlohmann::json{}}});
       }

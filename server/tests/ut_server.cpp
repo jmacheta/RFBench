@@ -274,6 +274,24 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
   EXPECT_TRUE((*listed)["result"]["devices"][0]["controller"].is_null());
 }
 
+TEST_F(Server, DevicesListCarriesTheSerial) {
+  ClientId const client = hello();
+  // Id 3 keeps the discover request clear of the id open_device takes from the fixture counter.
+  manager_->request(client, request(3, "devices.discover"));
+  ASSERT_TRUE(wait_answer(*manager_, client, 3).has_value());
+  // The open device carries the label and serial of the discovery entry it was opened from (doc/protocol.md).
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+
+  manager_->request(client, request(4, "devices.list"));
+  auto const listed = wait_answer(*manager_, client, 4);
+  ASSERT_TRUE(listed.has_value());
+  ASSERT_EQ((*listed)["result"]["devices"].size(), 1u);
+  EXPECT_EQ((*listed)["result"]["devices"][0]["device"], device);
+  EXPECT_EQ((*listed)["result"]["devices"][0]["label"], "Simulated analyzer");
+  EXPECT_EQ((*listed)["result"]["devices"][0]["serial"], "sim-1");
+}
+
 TEST_F(Server, WatchSendsTheSchemaAndAllValues) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -702,6 +720,8 @@ TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
 
   auto const closed = wait_event(*manager_, client, "device.closed");
   ASSERT_TRUE(closed.has_value());
+  // A close on request sends the event with `"reason": null`, the key present (doc/protocol.md#events).
+  EXPECT_TRUE(closed->contains("reason"));
   EXPECT_TRUE((*closed)["reason"].is_null());
   EXPECT_FALSE(wait_event(*manager_, client, "device.closed", std::chrono::milliseconds(300)).has_value());
 

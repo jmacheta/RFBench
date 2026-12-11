@@ -40,12 +40,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
     `serial`, `FSH20 · 655/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-  - Each finished round is kept in `localStorage` under `rfb.discovered` (`webui/src/lib/discovered.ts`), so the device
-    screen can name its device by the same display name: `devices.list` carries no serial and the screen must not run a
-    discovery of its own.
 - **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
-  - the top bar: the display name of the device — the `label` and short serial of the discovery cached at its address,
-    the schema's `device_label` when nothing is cached, the session id as a tooltip — the link back to the list,
+  - the top bar: the display name of the device — the `label` and short `serial` of its `devices.list` entry, the
+    schema's `device_label` until that entry arrives, the session id as a tooltip — the link back to the list,
     "Take control"/"Release control" and "Refresh";
   - the settings line: the current settings (center/span or start/stop, RBW, reference level, sweep time) and the
     device state (continuous or armed), in the monospace readout form;
@@ -95,10 +92,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above),
   `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing), `groups.test.ts` the
   tag-to-softkey-group mapping, `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
-  short serial, a label alone, a serial alone, the fallback), `discovered.test.ts` the `localStorage` cache of the last
-  discovery round (recall by address, nothing for an unknown address or unreadable text) and `discovery.test.ts` the
-  discovery schedule on fake timers (one call at a time, the next one an interval after the previous ended, a failed call
-  keeps the schedule, and nothing runs once the list page is left).
+  short serial, a label alone, a serial alone, the fallback) and `discovery.test.ts` the discovery schedule on fake
+  timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
+  nothing runs once the list page is left).
 - Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
   100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; `responsiveness.spec.ts` runs the sim at its

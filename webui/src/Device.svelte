@@ -3,7 +3,6 @@
   import Panel from "./Panel.svelte";
   import Plot from "./Plot.svelte";
   import SoftkeyBar from "./SoftkeyBar.svelte";
-  import { recallDiscovered, type DiscoveredDevice } from "./lib/discovered";
   import { errorMessage, formatQuantity, formatValue } from "./lib/format";
   import { displayName } from "./lib/name";
   import { settingsEntries } from "./lib/settings";
@@ -40,6 +39,14 @@
     controller: string | null;
   }
 
+  /** One entry of `devices.list` (doc/protocol.md). */
+  interface ListEntry {
+    address: string;
+    label?: string;
+    serial?: string;
+    controller: string | null;
+  }
+
   /** The params of the `operation.progress` event (doc/protocol.md). */
   interface ProgressEvent {
     operation: string;
@@ -72,10 +79,9 @@
   let units = $state<Record<string, string>>({});
   let error = $state<string | null>(null);
   let refreshing = $state(false);
-  // The address `devices.list` gave this device and what the last discovery found at it; together they name the device
-  // by the display name of doc/plan.md#p5n, because `devices.list` carries no serial.
-  let address = $state<string | null>(null);
-  let discovered = $state<DiscoveredDevice | null>(null);
+  // The `devices.list` entry of this device; its address, label and serial name the device by the display name of
+  // doc/plan.md#p5n.
+  let listed = $state<ListEntry | null>(null);
   // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#screens).
   let lastWriteSequence = $state(0);
   let busy = $state<{ until: string | null } | null>(null);
@@ -101,9 +107,7 @@
   const hasControl = $derived(controller !== undefined && controller === clientId);
   // The heading names the device by its display name, the session id only as a tooltip on it (doc/plan.md#p5n).
   const deviceName = $derived(
-    discovered !== null
-      ? displayName(discovered.label, discovered.serial, address ?? deviceId)
-      : (schema?.device_label ?? deviceId),
+    listed !== null ? displayName(listed.label, listed.serial, listed.address) : (schema?.device_label ?? deviceId),
   );
 
   // The settings line above the plot (doc/plan.md#p5l): the current settings, values in the SI-prefix form.
@@ -321,17 +325,16 @@
         error = errorMessage(reason);
       });
     // The server does not replay the control holder on watch, so the screen asks devices.list once on entry; a
-    // device.control event that already arrived wins over the answer. The answer also gives the address, which names
-    // the device together with what the last discovery cached at it.
+    // device.control event that already arrived wins over the answer. The answer also gives the label and serial
+    // that name the device.
     client
-      .request<{ devices: { device: string; address: string; controller: string | null }[] }>("devices.list")
+      .request<{ devices: (ListEntry & { device: string })[] }>("devices.list")
       .then((result) => {
         const entry = result.devices.find((device) => device.device === deviceId);
         if (entry === undefined) {
           return;
         }
-        address = entry.address;
-        discovered = recallDiscovered(entry.address);
+        listed = entry;
         if (!sawControlEvent) {
           controller = entry.controller ?? null;
         }

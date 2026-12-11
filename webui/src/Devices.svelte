@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { rememberDiscovered } from "./lib/discovered";
   import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
   import { displayName } from "./lib/name";
@@ -22,6 +21,7 @@
     device: string;
     address: string;
     label?: string;
+    serial?: string;
     controller?: string | null;
   }
 
@@ -52,8 +52,6 @@
     try {
       const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
       discovered = result.devices;
-      // The device screen names its device by the same display name, and it must not run a discovery of its own.
-      rememberDiscovered(result.devices);
     } finally {
       busy = false;
     }
@@ -92,11 +90,8 @@
   const controllerOf = (address: string): string | null =>
     openDevices.find((entry) => entry.address === address)?.controller ?? null;
 
-  // `devices.list` carries no serial, so an open device is named by the serial the last discovery found at its address.
-  const serialOf = (address: string): string | undefined =>
-    discovered?.find((device) => device.address === address)?.serial;
-
-  const nameOf = (entry: OpenDevice): string => displayName(entry.label, serialOf(entry.address), entry.address);
+  // `devices.list` carries the label and serial of each open device, so a row needs no discovery round to be named.
+  const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
 
   onMount(() => {
     // The open devices are listed whatever discovery does, so a failed round still shows them.
