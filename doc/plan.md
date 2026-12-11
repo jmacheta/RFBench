@@ -379,7 +379,8 @@ existing Playwright tests still passing and plain CSS (no new UI framework unles
 
 ### P5n — Device list: live discovery, closing, readable names
 
-- [ ] Not started.
+- [x] Done: cd69b65. Discover takes 1–80 ms (FSH over the VPN the slowest); interval 2 s after each round. Deviation: the
+  device view takes the serial from the last discovery round (cached), until `devices.list` carries it (follow-up P5n-r1).
 
 The owner's request (2026-12-11): the device list page discovers by itself instead of with a button; an open device can be
 released from the list; devices are shown by a readable name, not by the session id (`d1`). Scope: `devices.discover`
