@@ -1,6 +1,7 @@
 // The FSH plugin of doc/plugins/fsh.md: SCPI over a TCP socket wrapped into the Device model. A continuous watch reads the FSH's
-// newest trace (INIT:CONT ON, TRAC:DATA? in REAL,32); a single measurement is a started INIT whose end acquire polls with
-// *ESR? in short slices, and a reply that is still outstanding when a call returns stays awaited and the next call reads it first (§2d).
+// newest trace (INIT:CONT ON, TRAC:DATA? in REAL,32, a format the watch holds across its frames); a single measurement is a
+// started INIT whose end acquire polls with *ESR? in short slices, and a reply that is still outstanding when a call returns
+// stays awaited and the next call reads it first (§2d).
 
 #include "fsh_device.hpp"
 
@@ -269,6 +270,10 @@ public:
     if (pending_) {
       std::ignore = scpi_.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
     }
+    if (real32_) {
+      std::ignore = scpi_.write("FORM ASC"); // the instrument is left as the next open found it (§2d)
+      real32_ = false;
+    }
     if (sweeping_) {
       std::ignore = scpi_.write("INIT:CONT OFF"); // the instrument is left as the next open found it (§2d)
     }
@@ -355,6 +360,7 @@ private:
   std::optional<std::string> reply_; // the reply of the awaited query once read, not yet used
 
   bool sweeping_ = false;             // the INIT:CONT ON of this watch is in effect (§2d)
+  bool real32_ = false;               // the instrument is in FORM REAL,32 (§2d: the watch holds the format)
   steady_time stamp_{};               // when the last stamping command went (§2d)
   std::optional<TraceRead> trace_;    // a trace read in progress (§2d)
   std::optional<Frame> held_;         // a frame finished by read, write or run (§2d)
@@ -1177,6 +1183,10 @@ Result<void> FshDevice::poll_status(Sink &sink) {
 }
 
 Result<void> FshDevice::start_measurement(Sink &sink) {
+  if (real32_) {
+    std::ignore = scpi_.write("FORM ASC"); // the single measurement reads the trace in ASCII (§2d)
+    real32_ = false;
+  }
   if (auto const sent = scpi_.write("*CLS;:INIT;*OPC"); !sent) {
     return std::unexpected{lift(sent.error())};
   }
@@ -1357,9 +1367,15 @@ std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
   if (stop == StopReason::close) {
     return cancelled("acquire was ended by close");
   }
-  if (stop == StopReason::idle && sweeping_) {
-    std::ignore = scpi_.write("INIT:CONT OFF"); // the watch is over; the instrument is left as the next open found it (§2d)
-    sweeping_ = false;
+  if (stop == StopReason::idle) {
+    if (real32_) {
+      std::ignore = scpi_.write("FORM ASC"); // the watch is over; the instrument does not stay in REAL,32 (§2d)
+      real32_ = false;
+    }
+    if (sweeping_) {
+      std::ignore = scpi_.write("INIT:CONT OFF"); // the watch is over; the instrument is left as the next open found it (§2d)
+      sweeping_ = false;
+    }
   }
   return Result<void>{};
 }
@@ -1480,9 +1496,16 @@ Result<void> FshDevice::poll_continuous(Sink &sink) {
   return {};
 }
 
-// Writes the trace query of §2d step 4 and captures what its frame carries.
+// Writes the trace query of §2d step 4 and captures what its frame carries. The watch holds FORM REAL,32 across its
+// frames (§2d): the format is written when the instrument is not already in it, the query on its own every frame.
 Result<void> FshDevice::start_trace() {
-  if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
+  if (!real32_) {
+    if (auto const sent = scpi_.write("FORM REAL,32"); !sent) {
+      return std::unexpected{lift(sent.error())};
+    }
+    real32_ = true;
+  }
+  if (auto const sent = scpi_.write("TRAC:DATA? TRACE1"); !sent) {
     return std::unexpected{lift(sent.error())};
   }
   TraceRead t;
@@ -1516,14 +1539,14 @@ Frame FshDevice::frame_of_trace(TraceRead const &t, std::vector<float> levels, w
 }
 
 // Finishes the pending trace read (§2d step 4): reads the block and returns its frame, or nothing when stop() ends the
-// read without an error. The empty block `#10\n` and any other complete block that is no 631-point trace (the device's
-// trace is not ready yet, right after INIT:CONT ON or a settings write) are asked again within the reply limit; a
-// reply that stays invalid until the limit is a device error.
+// read without an error. The empty block `#10\n` and any other complete block that is no 631-point trace are asked again
+// within the reply limit; a reply invalid until the limit is a device error, and an abandoned read leaves ASC (§2d).
 Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
   auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
     raw_->discard_input();
     trace_.reset();
     std::ignore = scpi_.write("FORM ASC"); // the instrument does not stay in REAL,32 (§2d)
+    real32_ = false;
     return std::unexpected{std::move(error)};
   };
   for (;;) {
@@ -1553,15 +1576,14 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
           return give_up(Error{Code::timeout, "fsh: no trace within 5 s", ""});
         }
         trace_->bytes.clear();
-        if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
+        if (auto const sent = scpi_.write("TRAC:DATA? TRACE1"); !sent) { // the watch holds REAL,32 (§2d)
           return std::unexpected{lift(sent.error())};
         }
         continue;
       }
       auto frame = frame_of_trace(*trace_, std::move(*levels), std::chrono::system_clock::now());
       trace_.reset();
-      std::ignore = scpi_.write("FORM ASC");
-      return frame;
+      return frame; // the instrument stays in REAL,32 for the next frame (§2d)
     }
     auto const chunk = raw_->read_until("\n", slice);
     if (chunk) {

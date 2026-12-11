@@ -63,8 +63,8 @@ hardware tests and written into the place §5 names before the code relies on th
 | `*ESR?` | integer: bit 0 operation complete; `0x3C` query, device, execution or command error |
 | `STAT:QUES?;:STAT:QUES:POW?` | two integers, e.g. `0;0` |
 | `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?` | four values in one line, e.g. `0;0;-30;100.000000`: the two flags, the reference level in dBm and the display range in dB; sent by the continuous status poll (§2d) |
-| `TRAC:DATA? TRACE1` | 631 comma-separated levels, dBm in `FORM ASC`; an IEEE block `#4` + 4 digits + 631 float32 little endian + `\n` in `FORM REAL,32` (§2d) |
-| `FORM REAL,32;TRAC:DATA? TRACE1` | the continuous trace read in one line; `FORM ASC` follows the block |
+| `TRAC:DATA? TRACE1` | 631 comma-separated levels, dBm in `FORM ASC` (the single measurement); an IEEE block `#4` + 4 digits + 631 float32 little endian + `\n` in `FORM REAL,32` (the continuous watch, §2d) |
+| `FORM REAL,32` | the trace format the continuous watch holds across its frames (§2d): written once when the watch starts reading traces and the instrument is not already in it; `FORM ASC` is written when the watch ends (idle, close) or a read is abandoned |
 | `ABOR` | ends the running measurement |
 | `SYST:POW:SOUR?`; `SYST:POW:STAT?` | `ADAP` or `BATT`; charge in percent, `99.1e+36` when none |
 | `SYST:ERR?` | the error query of `Scpi::command` |
@@ -119,8 +119,9 @@ the FSH kept them between sessions (`fsh_settings.jsonl` line 22 opens at 433.92
 5. No `SAN` within `mode_switch_limit`: `progress.not_busy()`, `Error{Code::timeout}`, message `the FSH did not enter the mode SAN in time`. An abort:
    `progress.not_busy()`, `Error{Code::cancelled}`.
 
-The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pending (also `lost`), and `INIT:CONT OFF` when the FSH
-sweeps continuously (§2d), else nothing; it reads nothing and ignores a failed write.
+The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pending (also `lost`), `FORM ASC` when the instrument is
+in `FORM REAL,32` (§2d), and `INIT:CONT OFF` when the FSH sweeps continuously (§2d), else nothing; it reads nothing and ignores a
+failed write.
 
 ## 2c. Read, write, run
 
@@ -179,8 +180,9 @@ the schema is mode-independent), then `Error{Code::device_error}`, message `the 
 
 ### Continuous mode
 
-State: `sweeping` (the `INIT:CONT ON` of this watch is in effect), `stamp` (when the last stamping command went: the `INIT:CONT ON`, or a write that sent settings,
-§2c), `trace` (a `FORM REAL,32;TRAC:DATA? TRACE1` query written whose reply is not yet complete: the bytes read so far, and the window, sequence and provenance the
+State: `sweeping` (the `INIT:CONT ON` of this watch is in effect), `real32` (the instrument is in `FORM REAL,32`; the watch holds the format across its frames),
+`stamp` (when the last stamping command went: the `INIT:CONT ON`, or a write that sent settings,
+§2c), `trace` (a `TRAC:DATA? TRACE1` query written whose reply is not yet complete: the bytes read so far, and the window, sequence and provenance the
 frame carries), `held` (a frame finished from a pending `trace` read by `read`, `write` or `run`; the next `acquire`, in either mode, delivers it before its own
 work), `last_flags` (the flags of the last status poll; false before the first). No query is written while one is awaited.
 
@@ -199,7 +201,10 @@ sleep (at most 50 ms apart), as the single measurement does.
 3. **Wait.** Until one sweep time + 100 ms has passed since `stamp`, so the frame belongs to the settings of the last write (the FSH restarts its sweep itself after
    a write, §2c): sleep in slices of at most 50 ms, checking `stop_requested()` between them, and report progress every 200 ms, `min(0.99, elapsed / (sweep time +
    100 ms))`, "sweep".
-4. **Read.** Write `FORM REAL,32;TRAC:DATA? TRACE1` (unchecked). The reply is an IEEE definite-length block: `#4`, four digits giving the byte count (631 × 4 = 2524),
+4. **Read.** When the instrument is not in `FORM REAL,32`, write it (unchecked) — the watch holds the format across its frames, one `FORM` per watch, not per frame
+   (P5k, bench 2026-12-11: the FSH answers `FORM REAL,32;TRAC:DATA? TRACE1` in a median 98 ms and a bare `TRAC:DATA? TRACE1` in a median 55 ms, the whole reply
+   arriving in one segment ~50–90 ms after the query); then write `TRAC:DATA? TRACE1`
+   (unchecked). The reply is an IEEE definite-length block: `#4`, four digits giving the byte count (631 × 4 = 2524),
    the 631 levels as float32 little endian, `\n`. The block is read from the stream directly — not through `Scpi::read_reply`, which strips a trailing CR the binary
    data may end with — in slices of at most 50 ms, checking `stop_requested()` between them, until the buffer holds the block the header names plus its `\n`. A reply
    unread 5 s after its query: the partial reply is discarded (`discard_input`), `trace` is cleared (the query is abandoned),
@@ -207,19 +212,21 @@ sleep (at most 50 ms apart), as the single measurement does.
    function `Result<std::vector<float>> parse_fsh_real32_trace(std::string_view)`: another header, a byte count other than 2524, or a reply that is not 2531 bytes is
    `Error{Code::device_error}` naming it. The device answers a degenerate block while its trace is not ready: right after `INIT:CONT ON` or a settings write it
    answers the empty block `#10` for a few hundred ms at short sweep times, and a partial block — a valid header naming fewer than 631 points — while the trace
-   register is still filling (both bench, 2026-12-11), so such a block is discarded and the query asked again, within the
-   5 s limit of the attempt; the frame is delivered when a valid block arrives, a block still short at the limit is `Error{Code::timeout}`, and any other invalid reply is the device error at once. `FORM ASC` (unchecked) follows when the read ends with a valid block or is abandoned —
-   in `acquire` and in a `read`, `write` or `run` finishing a pending trace — so the instrument never stays in `REAL,32` for an ASCII query.
+   register is still filling (both bench, 2026-12-11), so such a block is discarded and the query asked again — the bare query, the format still holds — within the
+   5 s limit of the attempt; the frame is delivered when a valid block arrives, a block still short at the limit is `Error{Code::timeout}`, and any other invalid reply is the device error at once. The instrument stays in `REAL,32` when the read ends with a valid block; `FORM ASC`
+   (unchecked) follows an abandoned read, the end of the watch (`idle`, `close`, §2d's Stop below) and the start of a single measurement, so the instrument never
+   stays in `REAL,32` for an ASCII query.
 5. **Deliver.** The frame: `time_start` and `time` both the host time when the block was
    complete (the FSH reports neither); `x` from the window the query was written under (zero span: `Grid{0, sweep_time, 631}` in `s`, M3); the sequence and the
    provenance from the plugin's copy at the query; `uncalibrated` and `overload` from `last_flags`; no `device_sweep_count`; `complete` true, `gap` false, `info`
    empty. A read returns the FSH's newest trace: when the reads run faster than the sweeps, consecutive frames can hold the same trace.
 6. **Loop.** The next pass reads again (step 3 has passed by then); a pass that ends on a stop reason leaves a pending trace read as it is.
 
-Stop: `close` returns `Error{Code::cancelled}` at once. `idle` returns `Ok` at once, writing `INIT:CONT OFF` and clearing `sweeping` (unchecked; a failed
-write is ignored, as the destructor's): the watch is over, and the instrument is left as the next open found it — §2b's open sequence turns continuous off, and
-the next `acquire` writes `INIT:CONT ON` again and stamps, so its first frame waits one sweep time + 100 ms as after a write. The destructor writes `INIT:CONT OFF`
-when `sweeping` (the close path). A command-pause leaves the sweep running: the queued write's settings restart it and stamp (§2c), and the resumed `acquire`
+Stop: `close` returns `Error{Code::cancelled}` at once. `idle` returns `Ok` at once, writing `FORM ASC` when the instrument is in `FORM REAL,32` and `INIT:CONT OFF`
+when `sweeping`, clearing both (unchecked; a failed write is ignored, as the destructor's): the watch is over, and the instrument is left as the next open found it —
+§2b's open sequence turns continuous off and sets `FORM ASC`, and
+the next `acquire` writes `INIT:CONT ON` again and stamps, so its first frame waits one sweep time + 100 ms as after a write. The destructor writes `FORM ASC` when
+the instrument is in `FORM REAL,32` and `INIT:CONT OFF` when `sweeping` (the close path). A command-pause leaves the sweep running: the queued write's settings restart it and stamp (§2c), and the resumed `acquire`
 continues without a new `INIT:CONT ON`.
 A trace query that timed out does not stay (step 4); a trace query whose reply was only partly read stays pending: the next `acquire` finishes the block and
 delivers its frame; `read`, `write` and `run` finish the block first — their queries would otherwise overtake it on the stream — and keep the finished frame in
@@ -263,13 +270,13 @@ set; `overload` when the second has bit 2 (IF overload). In continuous mode the 
 `time_start` and `time` are both the read time and `x`, the sequence and the provenance follow §2d step 5. In `max_hold`, `min_hold`
 and `average` one `INIT` runs `average_count` sweeps and gives one frame (v1).
 
-## 2e. Commands per frame and per write (P5e audit)
+## 2e. Commands per frame and per write (P5e audit, P5k continuous update)
 
-Measured on the bench through `rfb serve --log-level trace` (P5d); FSH20 V3.50 over the VPN (~40 ms per query), standard write, sweep time 0.02 s.
+Measured on the bench through `rfb serve --log-level trace` (P5d, P5k); FSH20 V3.50 over the VPN (~40 ms per query idle, ~50 ms while sweeping), standard write, sweep time 0.02 s.
 
-| | Before (P5d) | After (P5e) |
+| | Before (P5d) | After (P5e, P5k) |
 | --- | --- | --- |
-| Per frame, continuous | `*CLS;:INIT;*OPC` + 4–5 × `*ESR?` + `STAT:QUES?;:STAT:QUES:POW?` + `TRAC:DATA? TRACE1` in ASCII: 7–8 writes, 6–7 round trips, ~1.05 s per frame | `FORM REAL,32;TRAC:DATA? TRACE1` + `FORM ASC`: 2 writes, 1 round trip (the query, ~0.06 s read) per frame; the frame interval is the read time, ≥ 2 frames/s |
+| Per frame, continuous | `*CLS;:INIT;*OPC` + 4–5 × `*ESR?` + `STAT:QUES?;:STAT:QUES:POW?` + `TRAC:DATA? TRACE1` in ASCII: 7–8 writes, 6–7 round trips, ~1.05 s per frame | P5e: `FORM REAL,32;TRAC:DATA? TRACE1` + `FORM ASC`: 2 writes, 1 round trip (~0.09 s read) per frame, 7.8–10.9 frames/s. P5k: `TRAC:DATA? TRACE1` with the watch holding `FORM REAL,32`: 1 write, 1 round trip (median 53–67 ms on the bench) per frame, `FORM REAL,32` once per watch; measured 13.0–16.8 frames/s on the owner's unit and 17.9–18.9 on the bench unit |
 | Per frame, single measurement | as before | unchanged |
 | Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?`, 1 round trip; single: unchanged |
 | Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c) |
@@ -311,7 +318,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; false: `INIT:CONT OFF` while sweeping, measures only when armed; true: `acquire` reads the continuously running sweep (§2d) | P7a |
 | `options`; `power_source` | text; choice | `mains` (`ADAP`), `battery` (`BATT`) | r | no | | `*OPT?` at open; `SYST:POW:SOUR?` | P7a |
 | `battery_percent` | real, % | 0–100; `std::monostate` when none | r | no | | `SYST:POW:STAT?` | P7a |
-| stream `spectrum` | `trace[1]` dBm vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32;TRAC:DATA? TRACE1`, `FORM ASC`; armed: `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a |
+| stream `spectrum` | `trace[1]` dBm vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT OFF` at idle/close; armed: `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a |
 | `generator.output`, `generator.level` | boolean; real, dBm | network analyzer −40 to 0 dBm, 1 dB steps (v1); off in `SAN` (v1 `fsh_plugin.cpp:885`) | rw | yes | `generator.*` | `SOUR:TG:POW` | P7b |
 | `trigger.source`, `trigger.slope`, `input_impedance`, `reference_source` | choices; real, Ω | `free_run`/`external`; `rising`/`falling`; 50, 75; `internal`/`external` (v1) | rw | yes | | fields 17–20 / `TRIG:SOUR`, `TRIG:SLOP`, `INP:IMP`, `ROSC:SOUR` | P7b |
 | network analyzer: `sweep.start/stop` (100 kHz to min(8 GHz, top)), `if_bandwidth`, `generator.level`, stream `s_parameters` | | | | | | `INST NAN`, `FREQ:STAR`, `FREQ:STOP`, `BAND`, `SOUR:TG:POW`, `MEAS:MODE VECT`, `MEAS:FORM MPH` (v1) | P7b |
@@ -346,7 +353,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 - **Recordings.** `tests/data/<HardwareTest>.jsonl` is a copy of the file that hardware test recorded; `<HardwareTest>.<edit>.jsonl` when a second edit of it is needed.
   Every file is recorded by its hardware test with the 21-field settings query and the four-value status poll; the edits
   below are applied to those files. `AFshSweepsOnce` is a continuous-mode session; the `.late` and `.lostreply` edits hang on the single-measurement session
-  `AFshSweepsInZeroSpanAndWithAnAverage`. In `AFshSweepsOnce.quiet` 5 quiet lines sit between the `FORM REAL,32;TRAC:DATA? TRACE1` write and the block's `rx`.
+  `AFshSweepsInZeroSpanAndWithAnAverage`. In `AFshSweepsOnce.quiet` 5 quiet lines sit between the first `TRAC:DATA? TRACE1` write and its reply's `rx`.
   Allowed edits: (a) `{"dir":"quiet"}` lines (each times out one read: a 50 ms `Scpi::read_reply` slice consumes six quiet lines — five 10 ms parts and the final
   0 ms read; the continuous trace block is read from
   the stream directly in 50 ms `read_until("\n")` slices, where one quiet line times out a whole chunk read — a chunk is recorded as one `rx` line and quiet lines
@@ -381,11 +388,11 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshWritesAndReadsBackTheDisplayRange` | `AFshWritesAndReadsBackTheDisplayRange` | write `display.range` 50: `applied`, the read-back 50; the write's settings-query read-back carries field 21 |
 | `AnFshWindowWithStartAboveStopIsCoerced` | `AFshCoercesAWindowWithStartAboveStop` | write `sweep.start` above `sweep.stop`: the entries `coerced`, `FREQ:SPAN 10.000` and `FREQ:CENT` sent with the window collapsed onto the written edge (span 10 Hz); write `sweep.stop` below `sweep.start`: coerced likewise; the read-back equals the collapsed window |
 | `AnFshContinuousStatusPollReportsADisplayChange` | `AFshContinuousStatusPollSeesADisplayChange` | replay with the test's `status_interval`: the poll that reads the changed `DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?` values reports `changed` with `ref_level` and `display.range`, the sequence raised by one (`ref_level` is `shapes_data`); the next poll, unchanged, reports nothing |
-| `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`; 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT OFF` (idle) |
-| `AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff` | `AFshSweepsOnce` | `close` at the first stop check after the `FORM ASC` write: `cancelled`, the finished read's frame arrives; destroying the device: the spy's last entry is the write `INIT:CONT OFF` |
+| `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, `FORM REAL,32`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`, `INIT:CONT OFF` (idle); 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT OFF` (idle) |
+| `AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff` | `AFshSweepsOnce` | `close` at the first stop check after the first `TRAC:DATA? TRACE1` write: `cancelled`, the pending read is left as it is; destroying the device: the spy's last entries are the writes `FORM ASC` and `INIT:CONT OFF` |
 | `AnFshSweepInZeroSpanAndWithAnAverage` | `AFshSweepsInZeroSpanAndWithAnAverage` | each measurement armed with `single_sweep` as the hardware test does (a call that sends nothing): first frame: `x` in `s`, 0 to the sweep time; second: one `INIT`, one frame, provenance `average` and 4 |
 | `AnFshLongSweepReportsProgressAndNoBusy` | `AFshSweepOfTenSecondsReportsProgress`, (b) keeping 20 polls per measurement | phase 1: `report` fractions never decrease, ≤ 0.99; `busy_until` never called; the frame arrives |
-| `AnFshPauseDuringASweepLeavesItPending` | `AFshSweepsOnce.quiet`, (a) 5 lines between the `FORM REAL,32;TRAC:DATA? TRACE1` write and the block's `rx` | `pause` at the first stop check after the first `FORM REAL,32;TRAC:DATA? TRACE1` write (the block read has not started): the call returns `Ok` at once on the pause — it ran the step-3 wait (~120 ms at the recorded sweep time) before the write; next call: the spy's next entry is the block's first read (the pending query is read, not re-written before its reply), the frame arrives after the device's trace is ready (§2d step 4); one `INIT:CONT ON`; stop checks ≤ 50 ms apart |
+| `AnFshPauseDuringASweepLeavesItPending` | `AFshSweepsOnce.quiet`, (a) 5 lines between the first `TRAC:DATA? TRACE1` write and its reply's `rx` | `pause` at the first stop check after the first `TRAC:DATA? TRACE1` write (the block read has not started): the call returns `Ok` at once on the pause — it ran the step-3 wait (~120 ms at the recorded sweep time) before the write; next call: the spy's next entry is the reply's first read (the pending query is read, not re-written before its reply), the frame arrives after the device's trace is ready (§2d step 4); one `INIT:CONT ON`; stop checks ≤ 50 ms apart |
 | `AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts` | `AFshCloseDuringASweepReturnsWithin200Ms`, (b) every `*ESR?` line after the first reply deleted | `close` after `*ESR?` k = 1: `cancelled` within 50 ms; destroying the device: the spy's last entry is the write `ABOR`, no read after it |
 | `AnFshWriteDuringASweepAbortsItAndDropsTheFrame` | `AFshSweepOfTenSecondsReportsProgress`, (b) as above | phase 3: `ABOR`, `*CLS` sent before `BAND 10000`; sequence +1; `single_sweep` re-arms as the hardware test does; the next frame has the new sequence and `rbw` 10 kHz; no frame between |
 | `AnFshWriteOfContinuousAndReadDuringASweepKeepIt` | same | phases 2 and 4: `read({})` returns values, no `ABOR`; the paused measurement's frame arrives with no second `INIT` |
@@ -393,7 +400,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshPollsStatusAtItsInterval` | `AFshOpens.status`, (d) field 10 of the status poll's settings reply set to `-20` | first `acquire`: sent `INST?`, settings query, power queries; `changed` has `ref_level` −20 with sequence 2; second: only `INST?`, no `changed`. Plain `AFshOpens` (`AnUnchangedStatusReportsNothing`): first `acquire` reports no `changed` |
 | `AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort` | `AFshSweepsInZeroSpanAndWithAnAverage.late`, (a) 102 lines before the first measurement's first `*ESR?` reply | `sweep_limit_floor` 0, T = read-back sweep time + 0.3 s (0.4 s at 0.1 s): `timeout` after 2T to 2T + 0.11 s; no `ABOR` in the spy before the device is destroyed |
 | `AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement` | `AFshSweepsInZeroSpanAndWithAnAverage.lostreply`, (a) 800 lines after the first measurement's `STAT:QUES?` write | first `acquire`: `timeout` after 5 s to 5.2 s; second `acquire`: its first write is `INST?` (no `*ESR?` poll) |
-| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32;TRAC:DATA? TRACE1`, `DISP:TRAC:Y` and the four-value continuous status poll as well) and none of "never send" |
+| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y` and the four-value continuous status poll as well) and none of "never send" |
 | `ATraceHostSeesEveryExchange`, `AHostBelowTraceSeesNoExchange` (suite `FshTrace`) | `AFshOpens` | a host that keeps `trace` sees `> ` and `< ` lines; a host below `trace` sees no traffic line |
 
 ### Hardware tests (suite `FshHardware`, `rfbench_hw_fsh`)
@@ -413,13 +420,13 @@ Every test is level 1: it needs only the FSH at `RFBENCH_FSH_HOST` (plan P5h; P7
 | `AFshIsDiscoveredAndIdentified` | 1 | `discover` with `configured = {address}`: one entry, label starts `R&S FSH20`, serial non-empty; `Driver::open(address)` succeeds; while open, a raw second connection sends `*IDN?`: reply or refusal logged, then a `read({})` on the open device succeeds (M5) |
 | `AFshOpens` | 1 | `status_interval` 1 s: label `R&S FSH20 (<firmware>)`; `mode` `analyzer`; `sweep.points` 631; `read({})` has every readable id; write `continuous` false; after 1.1 s `acquire` returns `Ok`, then `acquire` once more returns `Ok` |
 | `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen` | 1 | raw `TcpSocket`: `INST NAN`, `INST?` every 1 s until `NAN` (≤ 20 s), `SOUR:TG:POW -40`, close; `open_fsh`: `busy_until` called once, open returns in 10–20 s, `mode` `analyzer` |
-| `AFshSweepsOnce` | 1 | standard write (continuous stays true); `acquire` until one frame — the continuous mode: `INIT:CONT ON`, one sweep time + 100 ms, `FORM REAL,32;TRAC:DATA? TRACE1` (asked again while the device's trace is not ready, §2d step 4), `FORM ASC`: 631 finite levels, `x` equals the window, median below −80 dBm (v1 trace: −99 to −90 dBm, median −94.4), flags false; duration logged |
+| `AFshSweepsOnce` | 1 | standard write (continuous stays true); `acquire` until one frame — the continuous mode: `INIT:CONT ON`, `FORM REAL,32`, one sweep time + 100 ms, `TRAC:DATA? TRACE1` (asked again while the device's trace is not ready, §2d step 4), idle: `FORM ASC`, `INIT:CONT OFF`: 631 finite levels, `x` equals the window, median below −80 dBm (v1 trace: −99 to −90 dBm, median −94.4), flags false; duration logged |
 | `AFshSweepsInZeroSpanAndWithAnAverage` | 1 | standard write, `continuous` false, `sweep.span` 0, `sweep_time.auto` false, `sweep_time` 0.1 s, `single_sweep`: one frame, `x` in `s`, 631 values; then `sweep.span` 2 MHz, `sweep_time.auto` true, `trace[1].mode` `average`, count 4, `single_sweep`: one frame, provenance has both (M3, M6) |
 | `AFshReadsBackEverySetting` | 1 | standard write; one write per entry, each read back: center 433.5 MHz; span 4 MHz; start 433 MHz; stop 435 MHz (the window ends at 433–435 MHz); RBW 30 kHz, 4 kHz; `rbw.auto` true, a lone RBW 100 kHz, `rbw.auto` false; VBW 10 kHz; `vbw.auto` true, false; `ref_level` −30; offset 3, 0; attenuation 10, 7; `attenuation.auto` true, a lone attenuation 10, false; preamp true (attenuation range: also 40 dB), false; `sweep_time` 0.0001, 0.001, 0.01 s (manual minimum), 0.5 s; `sweep_time.auto` true; every detector, then every trace mode each preceded by detector `neg_peak` (M8); count 4; `continuous` false, true; `mode` `analyzer`; last: `sweep.center` 433.92 MHz with `sweep.span` 30 GHz; outcomes logged (M1–M3, M8, M9) |
 | `AFshWritesEverySettingInOneWrite` | 1 | one write: the standard entries with `vbw.auto` false, plus `vbw` 10 kHz, `detector` `rms`, `ref_level.offset` 0, `mode` `analyzer`, `continuous` true, in the reverse of the §2c order: all `applied` or `coerced` |
 | `AFshSweepOfTenSecondsReportsProgress` | 1 | standard write, `continuous` false, `sweep_time.auto` false, `sweep_time` 10 s; every measurement is armed with `single_sweep`. Phase 1: one frame after 0.5–1.5 × T; ≥ 10 `report`s, non-decreasing, ≤ 0.99; no `busy_until`; `*ESR?` latencies logged (M4). Phase 2: `pause` 2 s after `INIT`; `read({})` within 3 s (M7); `acquire`: that frame arrives. Phase 3: `pause` 2 s after `INIT`; write `rbw` 10 kHz within 5 s, sequence +1; `single_sweep`; `acquire`: the first frame has the new sequence and `rbw` 10 kHz. Phase 4: `pause` 2 s after `INIT`; write `continuous` false (a write that changes nothing keeps the pending measurement); `acquire`: that frame arrives; `acquire`: no frame; `single_sweep`; `acquire`: one frame |
 | `AFshCloseDuringASweepReturnsWithin200Ms` | 1 | standard write, `continuous` false, `sweep_time.auto` false, `sweep_time` 30 s, `single_sweep`; `acquire` on a thread; 2 s after `INIT`, `close`: returns within 200 ms; destroying the device within 200 ms |
-| `AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode` | 1 | standard write (sweep time 0.02 s read back); a `DeviceRunner` with a `SteadyClock` watches for 10 s; a `write` of `rbw` 10 kHz during the run; ≥ 20 frames; every frame after the first one following the write has the write's settings sequence or later; the recording (`$RFBENCH_RECORD_DIR/<test>.jsonl`) shows no `*ESR?`, one `FORM REAL,32;TRAC:DATA? TRACE1` read per delivered frame, plus the reads that found the device's trace not ready after `INIT:CONT ON` or the write (§2d step 4), plus at most one read the `rbw` write interrupted and dropped |
+| `AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode` | 1 | standard write (sweep time 0.02 s read back); a `DeviceRunner` with a `SteadyClock` watches for 10 s; a `write` of `rbw` 10 kHz during the run; ≥ 20 frames; every frame after the first one following the write has the write's settings sequence or later; the recording (`$RFBENCH_RECORD_DIR/<test>.jsonl`) shows no `*ESR?`, one `TRAC:DATA? TRACE1` read per delivered frame with `FORM REAL,32` written once after `INIT:CONT ON` or an abandoned read (§2d step 4), plus the reads that found the device's trace not ready after `INIT:CONT ON` or the write, plus at most one read the `rbw` write interrupted and dropped |
 | `AFshRunsInARunnerForSixtySeconds` (`hw_long`) | 1 | standard write, then a `DeviceRunner` (the frames of the first 15 s are continuous reads): ≥ 1 frame within 15 s; a `write` of `rbw` 10 kHz during acquisition delivers its values (the `rbw` write drops a frame held from a read it interrupted); at 15 s `continuous` false: no frame from a new measurement until 55 s — a frame held from a read in progress may arrive right after this write, because `continuous` is no `shapes_data` value; never `unresponsive`; the settings sequence never decreases |
 | `AFshWritesAndReadsBackTheDisplayRange` | 1 | write `display.range` 50: read back 50 (`applied`); restore the value read at the start and read it back |
 | `AFshCoercesAWindowWithStartAboveStop` | 1 | write `sweep.start` above `sweep.stop`: the entries `coerced`, the FSH holds the window [start, start + 10 Hz]; write `sweep.stop` below `sweep.start`: `coerced`, it holds [stop − 10 Hz, stop]; restore the window |

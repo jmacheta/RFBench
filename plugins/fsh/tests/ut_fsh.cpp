@@ -1131,14 +1131,15 @@ TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   auto const done = session.device().acquire(sink);
   ASSERT_TRUE(done.has_value()) << done.error().message;
   auto const sent = session.log().writes_from(first);
-  ASSERT_GE(sent.size(), 4u);
+  ASSERT_GE(sent.size(), 6u);
   EXPECT_EQ(sent[0], "INST?\n");
   EXPECT_EQ(sent[1], "INIT:CONT ON\n");
+  EXPECT_EQ(sent[2], "FORM REAL,32\n"); // the watch holds the format: written once per watch, not per frame (§2d)
   // The trace query is asked again while the device's trace is not ready (§2d step 4): the recorded session
-  // held two empty blocks before its first full one.
-  EXPECT_TRUE(std::all_of(sent.begin() + 2, sent.end() - 2,
-                          [](auto const &w) { return w == "FORM REAL,32;TRAC:DATA? TRACE1\n"; }));
-  EXPECT_EQ(sent[sent.size() - 2], "FORM ASC\n");
+  // held empty or short blocks before its first full one.
+  EXPECT_TRUE(std::all_of(sent.begin() + 3, sent.end() - 2,
+                          [](auto const &w) { return w == "TRAC:DATA? TRACE1\n"; }));
+  EXPECT_EQ(sent[sent.size() - 2], "FORM ASC\n"); // the idle of §2d leaves the instrument in ASC
   EXPECT_EQ(sent.back(), "INIT:CONT OFF\n");
   EXPECT_EQ(session.log().count_writes("*ESR?\n", ""), 0);
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 0);
@@ -1175,15 +1176,17 @@ TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff) {
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
   auto sink = session.fresh_sink();
-  sink.stop_after("FORM ASC\n", 1, StopReason::close);
+  sink.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::close); // close while the first trace read is in progress
   auto const done = session.device().acquire(sink);
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::cancelled);
-  EXPECT_EQ(sink.frames().size(), 1u) << "the frame of the finished read arrives before the close ends the call";
+  EXPECT_TRUE(sink.frames().empty()) << "the pending read is left as it is (§2d)";
   auto device = session.take();
-  device.reset(); // the destructor writes INIT:CONT OFF — the replay's last tx line (§2d)
+  device.reset(); // the destructor writes FORM ASC and INIT:CONT OFF (§2d)
   auto const entries = session.log().entries();
-  ASSERT_FALSE(entries.empty());
+  ASSERT_GE(entries.size(), 2u);
+  EXPECT_TRUE(entries[entries.size() - 2].write);
+  EXPECT_EQ(entries[entries.size() - 2].data, "FORM ASC\n");
   EXPECT_TRUE(entries.back().write);
   EXPECT_EQ(entries.back().data, "INIT:CONT OFF\n");
 }
@@ -1377,7 +1380,7 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
   auto paused = session.fresh_sink();
-  paused.stop_after("FORM REAL,32;TRAC:DATA? TRACE1\n", 1, StopReason::pause);
+  paused.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(paused);
   // The call ran the step-3 wait (~120 ms at the recorded sweep time) before the query write, and the pause
@@ -1388,7 +1391,7 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   auto const before = session.log().entries();
   ASSERT_FALSE(before.empty());
   EXPECT_TRUE(before.back().write);
-  EXPECT_EQ(before.back().data, "FORM REAL,32;TRAC:DATA? TRACE1\n");
+  EXPECT_EQ(before.back().data, "TRAC:DATA? TRACE1\n");
   auto const mark = session.log().size();
   auto resumed = session.fresh_sink();
   resumed.idle_after_frames(1);
@@ -1511,7 +1514,7 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
   std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "INIT:CONT ON",
-                                       "FORM ASC", "FORM REAL,32;TRAC:DATA? TRACE1", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM",
+                                       "FORM ASC", "FORM REAL,32", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
                                        "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?",
