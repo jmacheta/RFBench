@@ -285,7 +285,8 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.average_domain` | choice | `tag_value` `log`, `power`, `voltage` |
 | `spectrum.average_count` | integer | sweeps averaged by the device |
 | `spectrum.sweep_time` | real, s | sweep time |
-| `spectrum.ref_level` | real, dBm | reference level |
+| `spectrum.level_unit` | choice | the unit of the level axis; `tag_value`s are the unit symbols the device shows (`dBm`, `dBµV`, …) |
+| `spectrum.ref_level` | real, the level unit | reference level, in the unit of the device's `spectrum.level_unit` parameter (dBm without one) |
 | `spectrum.display_range` | real, dB | the level span of the display, from the reference level down |
 | `spectrum.attenuation` | real, dB | input attenuation |
 | `spectrum.preamp` | boolean | preamplifier or LNA |
@@ -299,6 +300,16 @@ Detector `tag_value`s describe **what the trace data contains**, not the vendor'
 channels of one frame). The R&S FSH "Auto Peak"
 trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
 has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added with the steps that need them.
+
+**Units.** A device with a choice of level units carries one `choice` parameter `unit.power` tagged `spectrum.level_unit`;
+its choices are the units the device accepts in its current state, `tag_value` and `label` the unit symbol as the
+instrument shows it. The selected unit is the unit of every level the device reports in it: the `unit` string of the
+parameter tagged `spectrum.ref_level`, the `unit` of a trace frame's channel and of its y axis, and `provenance` carries
+`unit.power` (a `shapes_data` parameter). A write of `unit.power` is a schema change (`WriteReport::schema_changed`, §7):
+the unit strings of the schema follow, so clients re-read them. Differences stay in dB and are untouched:
+`spectrum.display_range`, `ref_level.offset`, attenuation, the ENBW ratio; a limit threshold in dB stays dB. A device
+without a unit command has no such parameter and stays in dBm; layer 2 reads the unit from the frame and does not assume
+dBm.
 
 ## 6. Frames
 

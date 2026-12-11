@@ -33,7 +33,8 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 | `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
 | `trace_mode` | choice | `clear_write`, `max_hold`, `average` | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
-| `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` |
+| `unit.power` | choice | `dBm`, `dBµV`, `dBmV`, `V`, `W` (id, label and `tag_value` the symbol) | rw | yes | `spectrum.level_unit` |
+| `ref_level` | real, the level unit | | rw | no | `spectrum.ref_level` |
 | `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
@@ -42,7 +43,7 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
 | `trace[2].enabled` | boolean | default false; adds channel `trace[2]` (detector `sample`) | rw | yes | |
-| stream `spectrum` | trace, channels `trace[1]` and, when enabled, `trace[2]`; dBm vs Hz | analyzer mode only | | | |
+| stream `spectrum` | trace, channels `trace[1]` and, when enabled, `trace[2]`; in the level unit vs Hz | analyzer mode only | | | |
 | `iq.center` | real, Hz | 0–6 GHz | rw | yes | |
 | `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | |
 | `iq.overflow_every` | integer | 0–1000 blocks, 0 = never | rw | no | |
@@ -58,8 +59,13 @@ Behavior:
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace_mode`, `sweep_time`, `sweep_time.auto`,
-  `ref_level`, `display.range`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `unit.power`, `ref_level`, `display.range`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
+- `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
+  selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
+  dBmV = dBm + 46.99, V and W linear),
+  `provenance` carries it, the settings sequence rises, and a write of it sets `schema_changed`. As the FSH does (§3 of
+  plugins/fsh.md), the reference-level number converts with the unit, so the display axis stays on the trace.
 - RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
   `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write that would leave `sweep.start`
   above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it
@@ -108,4 +114,7 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
 `coerced` onto the written edge with span 0; a zero-span window applies),
 `ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
-`display.range` outside 10–200 is rejected).
+`display.range` outside 10–200 is rejected),
+`ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (P5p1: a write of `unit.power` `dBµV` sets `schema_changed`, the schema's
+`ref_level` unit is `dBµV` and its value converts by +106.99, the frame's channel unit is `dBµV` and `provenance` carries
+`unit.power`; `DBM` converts back).

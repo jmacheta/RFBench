@@ -36,7 +36,7 @@ const group_order: { id: string; label: string; tags: string[] }[] = [
   {
     id: "amplitude",
     label: "Amplitude",
-    tags: ["spectrum.ref_level", "spectrum.display_range", "spectrum.attenuation", "spectrum.preamp"],
+    tags: ["spectrum.level_unit", "spectrum.ref_level", "spectrum.display_range", "spectrum.attenuation", "spectrum.preamp"],
   },
   {
     id: "sweep",

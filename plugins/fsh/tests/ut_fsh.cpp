@@ -179,7 +179,10 @@ public:
     std::lock_guard lock{mutex_};
     changed_.emplace_back(std::move(values), sequence);
   }
-  void schema_changed() override {}
+  void schema_changed() override {
+    std::lock_guard lock{mutex_};
+    ++schema_changes_;
+  }
 
   // The stop reason comes at the first stop check after the k-th write of `command` since the last write of `since`.
   void stop_after(std::string command, int k, StopReason reason, std::string since = {}) {
@@ -206,6 +209,10 @@ public:
   [[nodiscard]] std::vector<std::pair<Values, std::uint64_t>> changed() const {
     std::lock_guard lock{mutex_};
     return changed_;
+  }
+  [[nodiscard]] std::size_t schema_changes() const {
+    std::lock_guard lock{mutex_};
+    return schema_changes_;
   }
   [[nodiscard]] std::size_t busy_count() const {
     std::lock_guard lock{mutex_};
@@ -240,6 +247,7 @@ private:
   std::vector<Frame> frames_;
   std::vector<double> reports_;
   std::vector<std::pair<Values, std::uint64_t>> changed_;
+  std::size_t schema_changes_ = 0;
   std::size_t busy_count_ = 0;
   std::size_t not_busy_count_ = 0;
 };
@@ -384,7 +392,8 @@ Values standard_write() {
 
 constexpr char const *settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n";
+    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
+    "Y?;:UNIT:POW?\n";
 
 // A TCP server on the loopback interface that answers `*IDN?` with `reply` (never when it is empty), counts the connections and keeps
 // every line it received.
@@ -518,21 +527,24 @@ TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
 TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   std::string const example =
       "1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50."
-      "000000;INT;100.000000";
+      "000000;INT;100.000000;DBM";
   auto const good = parse_fsh_settings(example);
   ASSERT_TRUE(good.has_value());
   EXPECT_DOUBLE_EQ(good->center_hz, 1e9);
   EXPECT_EQ(good->detector, "RMS");
   EXPECT_TRUE(good->sweep_time_auto);
   EXPECT_DOUBLE_EQ(good->display_range_db, 100); // field 21
-  auto const cut = example.substr(0, example.rfind(';')); // 20 fields: the shape before the display range joined
+  EXPECT_EQ(good->unit, "DBM");                  // field 22
+  auto const cut = example.substr(0, example.rfind(';')); // 21 fields: the unit joined away
   std::string wrong_number = example;
   wrong_number.replace(0, 1, "x");
   std::string wrong_detector = example;
   wrong_detector.replace(wrong_detector.find("RMS"), 3, "XYZ");
   std::string wrong_range = example;
-  wrong_range.replace(wrong_range.rfind(';') + 1, 3, "x");
-  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range}) {
+  wrong_range.replace(wrong_range.rfind(';', example.rfind(';') - 1) + 1, 3, "x");
+  std::string wrong_unit = example;
+  wrong_unit.replace(wrong_unit.rfind(';') + 1, 3, "XYZ");
+  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range, wrong_unit}) {
     auto const parsed = parse_fsh_settings(reply);
     ASSERT_FALSE(parsed.has_value()) << reply;
     EXPECT_EQ(parsed.error().code, Code::device_error);
@@ -561,14 +573,16 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100"); // the continuous status poll of §2d step 1
+  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV"); // the continuous status poll of §2d step 1
   ASSERT_TRUE(poll.has_value());
   EXPECT_TRUE(poll->flags.uncalibrated);
   EXPECT_TRUE(poll->flags.overload);
-  EXPECT_DOUBLE_EQ(poll->ref_level_dbm, -30);
+  EXPECT_DOUBLE_EQ(poll->ref_level, -30);
   EXPECT_DOUBLE_EQ(poll->display_range_db, 100);
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30").has_value());   // three fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100").has_value()); // no number in field 3
+  EXPECT_EQ(poll->unit, "DBUV");
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());     // four fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV").has_value());  // no number in field 3
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ").has_value()); // no unit in field 5
   std::string real32 = "#42524";
   real32.append(2524, static_cast<char>(0xC2));
   real32 += '\n';
@@ -926,6 +940,8 @@ TEST(Fsh, AnFshSpanBeyondTheModelIsReportedAsTheFshAnswers) {
 TEST(Fsh, AnFshWriteAppliesEntriesInTheDocumentedOrder) {
   Session session{"AFshWritesEverySettingInOneWrite"};
   ASSERT_TRUE(session.ok()) << session.message();
+  auto const found = session.read({Id{"unit.power"}}); // the hardware test reads the unit before the write
+  ASSERT_EQ(std::get<std::string>(*find(found, "unit.power")), "DBM");
   Values changes{{Id{"continuous"}, Value{true}},
                  {Id{"sweep_time.auto"}, Value{true}},
                  {Id{"preamp"}, Value{false}},
@@ -942,10 +958,12 @@ TEST(Fsh, AnFshWriteAppliesEntriesInTheDocumentedOrder) {
                  {Id{"rbw.auto"}, Value{false}},
                  {Id{"sweep.span"}, Value{2e6}},
                  {Id{"sweep.center"}, Value{433.92e6}},
+                 {Id{"unit.power"}, Value{std::string{"DBUV"}}},
                  {Id{"mode"}, Value{std::string{"analyzer"}}}};
   auto const first = session.log().size();
   auto const report = session.write(changes);
   std::vector<std::string> const expected{"INST?\n",
+                                          "UNIT:POW DBUV\n", // the unit goes before the window and the level (§2c)
                                           "FREQ:SPAN 2000000.000\n",
                                           "FREQ:CENT 433920000.000\n",
                                           "BAND:AUTO OFF\n",
@@ -977,7 +995,9 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
   Values changes{{Id{"mode"}, Value{std::string{"network_analyzer"}}},
                  {Id{"options"}, Value{std::string{"x"}}},
                  {Id{"foo"}, Value{1.0}},
-                 {Id{"rbw"}, Value{std::string{"x"}}}};
+                 {Id{"rbw"}, Value{std::string{"x"}}},
+                 {Id{"unit.power"}, Value{std::string{"DUVM"}}} // a field unit is not one of the choices (§4)
+                };
   auto const report = session.write(changes);
   ASSERT_EQ(report.results.size(), changes.size());
   for (auto const &result : report.results) {
@@ -1017,6 +1037,87 @@ TEST(Fsh, AnFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(restore.results[0].value), range0);
   auto const back = session.read({Id{"display.range"}});
   EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "display.range")), range0);
+}
+
+// fsh.md §5 (P5p1): the open reads the unit the instrument holds (field 22 of the settings query) and writes none — the
+// replay proves it, for every write must equal the next recorded line.
+TEST(Fsh, AnFshReadsTheLevelUnitAtOpen) {
+  Session session{"AFshWritesAndReadsBackTheLevelUnit"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write()); // the hardware test's call order: open, standard write, the read
+  auto const values = session.read({Id{"unit.power"}});
+  ASSERT_TRUE(find(values, "unit.power") != nullptr);
+  EXPECT_EQ(std::get<std::string>(*find(values, "unit.power")), "DBM");
+  for (Parameter const &p : session.device().schema().parameters) {
+    if (p.tag == "spectrum.ref_level") {
+      EXPECT_EQ(p.unit, "dBm") << "the schema's ref_level unit is the selected one";
+    }
+    if (p.tag == "spectrum.level_unit") {
+      EXPECT_EQ(p.choices.size(), 5u);
+      EXPECT_EQ(p.choices[1].tag_value, "dBµV");
+    }
+  }
+}
+
+// fsh.md §5 (P5p1): a write of the unit applies and reads back, is a schema change with the converted ref_level in
+// changed, and the frames carry the selected unit (M11); the DBM frame is the reference the dBµV one follows. The
+// calls run in the hardware test's order: standard write, the read, the five unit writes each with a frame.
+TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
+  Session session{"AFshWritesAndReadsBackTheLevelUnit"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto const found = session.read({Id{"unit.power"}});
+  ASSERT_EQ(std::get<std::string>(*find(found, "unit.power")), "DBM"); // the unit the session found
+
+  auto const frame_median = [](Frame const &frame) {
+    EXPECT_EQ(frame.channels.size(), 1u);
+    auto levels = std::get<std::vector<float>>(frame.channels[0].data);
+    std::ranges::sort(levels);
+    return static_cast<double>(levels[315]);
+  };
+  auto watch = [&]() -> Frame {
+    auto sink = session.fresh_sink();
+    sink.idle_after_frames(1);
+    EXPECT_TRUE(session.device().acquire(sink).has_value());
+    auto frames = sink.frames();
+    if (frames.size() != 1u) {
+      ADD_FAILURE() << "the watch delivered " << frames.size() << " frames, not 1";
+      return Frame{};
+    }
+    return frames[0];
+  };
+
+  auto const dbm_report = session.write({{Id{"unit.power"}, Value{std::string{"DBM"}}}}); // the unit it holds
+  ASSERT_EQ(dbm_report.results.size(), 1u);
+  EXPECT_EQ(dbm_report.results[0].outcome, Outcome::applied) << dbm_report.results[0].message;
+  EXPECT_FALSE(dbm_report.schema_changed) << "a write to the unit the instrument holds changes no schema";
+  EXPECT_EQ(dbm_report.settings_sequence, 3u) << "the write sent a command for a shapes_data parameter (§2c): open 1, the standard write 2, this 3";
+  auto const dbm_frame = watch();
+  ASSERT_EQ(dbm_frame.channels.size(), 1u) << "the watch delivered no usable frame";
+  EXPECT_EQ(dbm_frame.channels[0].unit, "dBm");
+  double const dbm_median = frame_median(dbm_frame);
+
+  auto const report = session.write({{Id{"unit.power"}, Value{std::string{"DBUV"}}}});
+  ASSERT_EQ(report.results.size(), 1u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(std::get<std::string>(report.results[0].value), "DBUV");
+  EXPECT_TRUE(report.schema_changed) << "a unit write is a schema change (device model §5 Units)";
+  EXPECT_NE(find(report.changed, "unit.power"), nullptr);
+  ASSERT_NE(find(report.changed, "ref_level"), nullptr) << "the instrument converts the reference level (M11)";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "ref_level")), 76.99); // −30 dBm + 106.99
+  EXPECT_EQ(report.settings_sequence, 4u) << "the DBUV write is the fourth shaping command (§2c)";
+  for (Parameter const &p : session.device().schema().parameters) {
+    if (p.tag == "spectrum.ref_level") {
+      EXPECT_EQ(p.unit, "dBµV");
+    }
+  }
+
+  auto const dbuv_frame = watch();
+  ASSERT_EQ(dbuv_frame.channels.size(), 1u) << "the watch delivered no usable frame";
+  EXPECT_EQ(dbuv_frame.channels[0].unit, "dBµV");
+  EXPECT_EQ(std::get<std::string>(*find(dbuv_frame.provenance, "unit.power")), "DBUV");
+  EXPECT_EQ(dbuv_frame.settings_sequence, report.settings_sequence);
+  EXPECT_NEAR(frame_median(dbuv_frame), dbm_median + 106.99, 3.0) << "the trace comes in the selected unit";
 }
 
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
@@ -1074,28 +1175,31 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "sweep.stop")), stop0);
 }
 
-// fsh.md §5: the continuous status poll reads the flags and the two display values in one round trip; the poll that
-// reads a front-panel change reports it through changed with the sequence raised by one, the next reports nothing
-// (§2d step 1). The hardware session of the same name holds the watches the replay runs.
+// fsh.md §5: the continuous status poll reads the flags, the two display values and the unit in one round trip; the
+// poll that reads a front-panel change reports it through changed with the sequence raised by one and calls
+// schema_changed for the unit, the next reports nothing (§2d step 1). The hardware session of the same name holds the
+// watches the replay runs.
 TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   FshOptions options;
   options.status_interval = 300ms; // the hardware test's value
   Session session{"AFshContinuousStatusPollSeesADisplayChange", options};
   ASSERT_TRUE(session.ok()) << session.message();
-  auto const before = session.read({Id{"ref_level"}, Id{"display.range"}});
-  ASSERT_TRUE(find(before, "ref_level") != nullptr && find(before, "display.range") != nullptr);
+  auto const before = session.read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}});
+  ASSERT_TRUE(find(before, "ref_level") != nullptr && find(before, "display.range") != nullptr &&
+              find(before, "unit.power") != nullptr);
 
   std::this_thread::sleep_for(400ms); // the poll is due at the first watch
   auto first = session.fresh_sink();
   first.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(first).has_value());
   EXPECT_TRUE(first.changed().empty()) << "the first poll reads the values the session found";
+  EXPECT_EQ(first.schema_changes(), 0u);
   auto const frames = first.frames();
   ASSERT_EQ(frames.size(), 1u);
   auto const sequence = frames[0].settings_sequence;
 
-  // The hardware session changed DISP:TRAC:Y:RLEV to -40 and DISP:TRAC:Y to 80 on a second connection between the
-  // watches; the recording's second poll answers the changed values.
+  // The hardware session changed DISP:TRAC:Y:RLEV to -40, DISP:TRAC:Y to 80 and UNIT:POW to DBUV on a second
+  // connection between the watches; the recording's second poll answers the changed values.
   std::this_thread::sleep_for(400ms);
   auto middle = session.fresh_sink();
   middle.idle_after_frames(1);
@@ -1105,11 +1209,20 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   EXPECT_EQ(changed[0].second, sequence + 1) << "ref_level is shapes_data: the sequence rises first (§6.1)";
   ASSERT_TRUE(find(changed[0].first, "ref_level") != nullptr);
   ASSERT_TRUE(find(changed[0].first, "display.range") != nullptr);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "ref_level")), -40.0);
+  ASSERT_TRUE(find(changed[0].first, "unit.power") != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "ref_level")), 66.99) << "−40 dBm converts to 66.99 dBµV";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "display.range")), 80.0);
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "unit.power")), "DBUV");
+  EXPECT_EQ(middle.schema_changes(), 1u) << "the unit change is a schema change (device model §4.3)";
+  for (Parameter const &p : session.device().schema().parameters) {
+    if (p.tag == "spectrum.ref_level") {
+      EXPECT_EQ(p.unit, "dBµV");
+    }
+  }
   auto const middle_frames = middle.frames();
   ASSERT_EQ(middle_frames.size(), 1u);
   EXPECT_EQ(middle_frames[0].settings_sequence, sequence + 1);
+  EXPECT_EQ(middle_frames[0].channels[0].unit, "dBµV") << "the frame after the poll carries the new unit";
 
   std::this_thread::sleep_for(400ms);
   auto third = session.fresh_sink();
@@ -1254,7 +1367,7 @@ struct TenSeconds {
     return sink;
   }
   // The pause of a phase: acquire returns after the k-th poll of the measurement and leaves it pending; k is the last poll the
-  // recording kept before the hardware test's next call (10 in phase 2, 20 in phase 3), or any earlier one (phase 4).
+  // recording kept before the hardware test's next call (26 in phase 2, 28 in phase 3), or any earlier one (phase 4).
   void pause(int k) {
     arm();
     auto sink = session_.fresh_sink();
@@ -1271,14 +1384,14 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(10);
+    pause(26);
     auto const values = session_.read();
-    EXPECT_EQ(values.size(), 25u); // the readable set grew with display.range (P5f)
+    EXPECT_EQ(values.size(), 26u); // the readable set grew with display.range (P5f) and unit.power (P5p1)
     EXPECT_EQ(frame().size(), 1u);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
-    pause(20);
+    pause(28);
     auto const before = session_.log().size();
     auto report = session_.write({{Id{"rbw"}, Value{10e3}}});
     aborts_ = session_.log().writes_from(before);
@@ -1329,7 +1442,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(10);
+  run.pause(26);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
@@ -1446,6 +1559,9 @@ TEST(Fsh, AnFshPollsStatusAtItsInterval) {
   EXPECT_EQ(changed[0].second, 2u) << "a shaping change raises the sequence before it is reported";
   ASSERT_NE(find(changed[0].first, "ref_level"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "ref_level")), -20.0);
+  ASSERT_NE(find(changed[0].first, "unit.power"), nullptr);
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "unit.power")), "DBUV");
+  EXPECT_EQ(first.schema_changes(), 1u) << "the unit change is a schema change (device model §4.3)";
   auto const second_mark = session.log().size();
   auto second = session.fresh_sink();
   ASSERT_TRUE(session.device().acquire(second).has_value());
@@ -1514,15 +1630,15 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
   std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "INIT:CONT ON",
-                                       "FORM ASC", "FORM REAL,32", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM",
+                                       "FORM ASC", "FORM REAL,32", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
-                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?",
+                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?",
                                        std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
   std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
                                                "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
-                                               "SWE:COUN "};
+                                               "SWE:COUN ", "UNIT:POW "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {

@@ -46,15 +46,22 @@ constexpr unsigned error_bits = 0x3CU;     // *ESR? query, device, execution and
 constexpr double sweep_overhead_s = 0.3;   // added to every sweep of the estimate T (§2d)
 constexpr std::string_view settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?";
+    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
+    "Y?;:UNIT:POW?";
 constexpr std::string_view continuous_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?"; // the status poll of §2d step 1, one round trip
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?"; // the status poll of §2d step 1, one round trip
 constexpr double min_span_hz = 10;                                 // the smallest span the FSH accepts (§2c, bench 2026-12-11)
 constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
     {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
+// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). The schema's choices
+// are the first five, the ones the bench FSH accepts in SAN without a transducer (M10); the rest parse until P5p2.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
+    {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
+     {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
+constexpr std::size_t selectable_units = 5;
 
 std::string_view trim(std::string_view text) {
   auto const space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -128,6 +135,11 @@ std::optional<std::string_view> find_scpi(auto const &table, std::string_view id
   return std::nullopt;
 }
 
+// The symbol a unit name of the manual shows on the instrument (fsh.md §3); DBM for a name no table holds.
+std::string_view unit_label(std::string_view scpi) {
+  return find_name(units, scpi).value_or("dBm");
+}
+
 // The identity of an *IDN? reply when it is an FSH.
 struct Identity {
   std::string model;
@@ -196,12 +208,12 @@ bool same_value(Value const &requested, Value const &read_back) {
 }
 
 // The ids of the parameters, in schema order.
-constexpr std::array<std::string_view, 25> readable{
+constexpr std::array<std::string_view, 26> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
-    "trace[1].average_count", "ref_level",  "ref_level.offset", "display.range",    "attenuation",   "attenuation.auto",
-    "preamp",        "sweep_time",          "sweep_time.auto",  "continuous",       "options",       "power_source",
-    "battery_percent"};
+    "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
+    "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",    "options",
+    "power_source",  "battery_percent"};
 
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
@@ -238,6 +250,7 @@ struct Pending {
   double center_hz = 0;
   double span_hz = 0;
   double sweep_time_s = 0;
+  std::string unit; // the level symbol the trace comes in, captured at the start (§2d)
   Values provenance;
   double estimate_s = 0; // T
   bool lost = false;
@@ -254,6 +267,7 @@ struct TraceRead {
   double span_hz = 0;
   double sweep_time_s = 0;
   std::uint64_t sequence = 1;
+  std::string unit; // the level symbol the trace comes in, captured at the query (§2d)
   Values provenance;
 };
 
@@ -561,8 +575,11 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "trace[1].average_count") {
     return Value{s_.sweep_count};
   }
+  if (id == "unit.power") {
+    return Value{s_.unit};
+  }
   if (id == "ref_level") {
-    return Value{s_.ref_level_dbm};
+    return Value{s_.ref_level};
   }
   if (id == "ref_level.offset") {
     return Value{s_.ref_level_offset_db};
@@ -698,8 +715,14 @@ Schema FshDevice::build_schema() const {
   count.ranges = {Range{1, 999, 1}};
   out.push_back(std::move(count));
 
+  std::vector<Choice> unit_choices;
+  for (std::size_t i = 0; i < selectable_units; ++i) {
+    unit_choices.push_back(Choice{std::string{units[i].first}, std::string{units[i].second}, std::string{units[i].second}});
+  }
+  out.push_back(choice_parameter("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.",
+                                 "spectrum.level_unit", std::move(unit_choices)));
   auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
-                              "dBm", "spectrum.ref_level", true);
+                              std::string{unit_label(s_.unit)}, "spectrum.ref_level", true);
   level.ranges = {Range{-120, 30, 0}};
   out.push_back(std::move(level));
   auto offset = real_parameter("ref_level.offset", "Level offset", "a gain or loss in front of the input that the levels include.", "dB", "", true);
@@ -853,6 +876,14 @@ std::string check_entry(Id const &id, Value const &value) {
   if (id == "trace[1].mode") {
     return text != nullptr && find_scpi(trace_modes, *text) ? "" : id + ": not one of the trace modes";
   }
+  if (id == "unit.power") {
+    for (std::size_t i = 0; i < selectable_units; ++i) {
+      if (text != nullptr && units[i].first == *text) {
+        return "";
+      }
+    }
+    return id + ": not one of the units";
+  }
   return id + ": no such parameter";
 }
 
@@ -953,6 +984,9 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       commands.push_back(std::move(command));
     }
   };
+  if (has("unit.power")) {
+    add("UNIT:POW " + std::get<std::string>(entry("unit.power")), {"unit.power"});
+  }
   if (!window_rejected && !window.empty()) {
     add("FREQ:SPAN " + format("%.3f", span), {"sweep.start", "sweep.stop", "sweep.span"});
     add("FREQ:CENT " + format("%.3f", center), {"sweep.start", "sweep.stop", "sweep.center"});
@@ -1064,9 +1098,14 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       sweeping_ = false;
     }
   }
+  std::string const unit_before = s_.unit;
   if (sent) {
     if (auto const ok = read_settings(); !ok) {
       return std::unexpected{ok.error()};
+    }
+    if (s_.unit != unit_before) {
+      schema_ = build_schema(); // a unit change is a schema change: the ref_level unit string follows (fsh.md §2c)
+      report.schema_changed = true;
     }
     if (sweeping_) {
       stamp_ = std::chrono::steady_clock::now(); // the first frame after this write waits one sweep time + 100 ms (§2d)
@@ -1171,6 +1210,7 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
 
 Result<void> FshDevice::poll_status(Sink &sink) {
   Values const before = snapshot();
+  std::string const unit = s_.unit;
   if (auto const ok = read_settings(); !ok) {
     return ok;
   }
@@ -1179,6 +1219,10 @@ Result<void> FshDevice::poll_status(Sink &sink) {
   }
   last_status_ = std::chrono::steady_clock::now();
   report_changes(sink, before);
+  if (s_.unit != unit) {
+    schema_ = build_schema(); // the schema's ref_level unit follows the selection
+    sink.schema_changed();    // a unit change on the front panel is a schema change too (device model §4.3)
+  }
   return {};
 }
 
@@ -1197,6 +1241,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   p.center_hz = s_.center_hz;
   p.span_hz = s_.span_hz;
   p.sweep_time_s = s_.sweep_time_s;
+  p.unit = std::string{unit_label(s_.unit)};
   p.provenance = provenance_now();
   p.estimate_s = static_cast<double>(std::max<std::int64_t>(1, s_.sweep_count)) * (s_.sweep_time_s + sweep_overhead_s);
   p.last_report = p.start;
@@ -1275,7 +1320,7 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   } else {
     frame.x = Axis{Grid{p.center_hz - p.span_hz / 2, p.center_hz + p.span_hz / 2, static_cast<std::uint32_t>(trace_points)}, "Hz"};
   }
-  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBm", std::move(*levels)});
+  frame.channels.push_back(Channel{Id{"trace[1]"}, p.unit, std::move(*levels)});
   frame.provenance = std::move(p.provenance);
   frame.uncalibrated = p.flags.uncalibrated;
   frame.overload = p.flags.overload;
@@ -1476,10 +1521,11 @@ Result<void> FshDevice::acquire_single(Sink &sink) {
   }
 }
 
-// The status poll of the continuous mode (§2d step 1): the flags, the reference level and the display range in one
-// round trip, so a front-panel change reaches the plot; no settings or power query.
+// The status poll of the continuous mode (§2d step 1): the flags, the reference level, the display range and the unit in
+// one round trip, so a front-panel change reaches the plot and the schema; no settings or power query.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
   Values const before = snapshot();
+  std::string const unit = s_.unit;
   auto const reply = scpi_.query(continuous_poll);
   if (!reply) {
     return std::unexpected{lift(reply.error())};
@@ -1489,10 +1535,15 @@ Result<void> FshDevice::poll_continuous(Sink &sink) {
     return std::unexpected{poll.error()};
   }
   last_flags_ = poll->flags;
-  s_.ref_level_dbm = poll->ref_level_dbm;
+  s_.ref_level = poll->ref_level;
   s_.display_range_db = poll->display_range_db;
+  s_.unit = poll->unit;
   last_status_ = std::chrono::steady_clock::now();
   report_changes(sink, before);
+  if (s_.unit != unit) {
+    schema_ = build_schema(); // the schema's ref_level unit follows the selection
+    sink.schema_changed();    // a unit change on the front panel is a schema change too (device model §4.3)
+  }
   return {};
 }
 
@@ -1514,6 +1565,7 @@ Result<void> FshDevice::start_trace() {
   t.span_hz = s_.span_hz;
   t.sweep_time_s = s_.sweep_time_s;
   t.sequence = sequence_;
+  t.unit = std::string{unit_label(s_.unit)};
   t.provenance = provenance_now();
   trace_ = std::move(t);
   return {};
@@ -1531,7 +1583,7 @@ Frame FshDevice::frame_of_trace(TraceRead const &t, std::vector<float> levels, w
   } else {
     frame.x = Axis{Grid{t.center_hz - t.span_hz / 2, t.center_hz + t.span_hz / 2, static_cast<std::uint32_t>(trace_points)}, "Hz"};
   }
-  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBm", std::move(levels)});
+  frame.channels.push_back(Channel{Id{"trace[1]"}, t.unit, std::move(levels)});
   frame.provenance = t.provenance;
   frame.uncalibrated = last_flags_.uncalibrated;
   frame.overload = last_flags_.overload;
@@ -1662,7 +1714,7 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
       return std::unexpected{switched.error()};
     }
   }
-  for (auto const *command : {"INIT:CONT OFF", "FORM ASC", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM"}) {
+  for (auto const *command : {"INIT:CONT OFF", "FORM ASC", "FREQ:MODE SWE", "TRIG:SOUR IMM"}) { // no UNIT:POW: the open reads the unit (§2b)
     if (auto const sent = device->send(command); !sent) {
       return std::unexpected{sent.error()};
     }
@@ -1709,8 +1761,8 @@ bool is_fsh_idn(std::string_view reply) { return read_idn(reply).has_value(); }
 Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   auto const bad = [&](std::string why) { return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")}; };
   auto const parts = split(reply, ';');
-  if (parts.size() != 21) {
-    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 21");
+  if (parts.size() != 22) {
+    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 22");
   }
   std::array<double, 21> n{};
   for (std::size_t const i : {0U, 1U, 2U, 3U, 4U, 5U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 18U, 20U}) {
@@ -1732,6 +1784,9 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   if (!in(16, {"IMM", "EXT"}) || !in(17, {"POS", "NEG"}) || !in(19, {"INT", "EXT"})) {
     return bad("field 17, 18 or 20 of the settings reply is not a known name");
   }
+  if (!find_name(units, parts[21])) {
+    return bad("field 22 of the settings reply is no unit of the manual's list");
+  }
   FshSettings s;
   s.center_hz = n[0];
   s.span_hz = n[1];
@@ -1742,7 +1797,7 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   s.detector = std::string{parts[6]};
   s.trace_mode = std::string{parts[7]};
   s.sweep_count = std::llround(n[8]);
-  s.ref_level_dbm = n[9];
+  s.ref_level = n[9];
   s.ref_level_offset_db = n[10];
   s.display_range_db = n[20];
   s.attenuation_db = n[11];
@@ -1754,6 +1809,7 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   s.trigger_slope = std::string{parts[17]};
   s.impedance_ohm = n[18];
   s.reference = std::string{parts[19]};
+  s.unit = std::string{parts[21]};
   return s;
 }
 
@@ -1766,19 +1822,22 @@ FshFlags flags_of(double questionable_number, double power_number) {
 
 Result<FshPoll> parse_fsh_poll(std::string_view reply) {
   auto const parts = split(reply, ';');
-  if (parts.size() != 4) {
+  if (parts.size() != 5) {
     return std::unexpected{device_error("the status poll reply has " + std::to_string(parts.size()) +
-                                        " fields, not 4: '" + std::string{reply} + "'")};
+                                        " fields, not 5: '" + std::string{reply} + "'")};
   }
   std::array<double, 4> n{};
   for (std::size_t i = 0; i < 4; ++i) {
     auto const value = parse_number(parts[i]);
     if (!value || (i < 2 && *value < 0)) {
-      return std::unexpected{device_error("the status poll reply is not four numbers: '" + std::string{reply} + "'")};
+      return std::unexpected{device_error("the status poll reply is not four numbers and a unit: '" + std::string{reply} + "'")};
     }
     n[i] = *value;
   }
-  return FshPoll{flags_of(n[0], n[1]), n[2], n[3]};
+  if (!find_name(units, parts[4])) {
+    return std::unexpected{device_error("the status poll reply's field 5 is no unit: '" + std::string{reply} + "'")};
+  }
+  return FshPoll{flags_of(n[0], n[1]), n[2], n[3], std::string{parts[4]}};
 }
 
 Result<FshFlags> fsh_flags(std::string_view reply) {

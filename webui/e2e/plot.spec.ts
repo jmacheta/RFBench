@@ -77,3 +77,26 @@ test("fixes the y axis to the display range, follows a ref_level write and Autos
   await autoscale.uncheck();
   await expect(plot).toHaveAttribute("data-y-min", "-100", { timeout: 10_000 });
 });
+
+test("a unit write moves the reference level unit and the y axis label with it", async ({ page }) => {
+  await openAndTakeControl(page);
+  const plot = page.locator('[data-stream="spectrum"]');
+  await expect(plot).toBeVisible({ timeout: 10_000 });
+  // The sim's default unit is dBm (doc/plugins/sim.md).
+  await expect(plot).toHaveAttribute("data-y-unit", "dBm", { timeout: 10_000 });
+  await openGroup(page, "Amplitude");
+  const unit = page.getByLabel("Unit", { exact: true });
+  const refLevel = page.getByLabel("Reference level", { exact: true });
+  // The sim keeps its state across the specs of one server run; the test sets its own reference level.
+  await refLevel.fill("-20");
+  await refLevel.press("Enter");
+  await expect(refLevel).toHaveValue("-20 dBm");
+  await unit.selectOption("dBµV");
+  // The write is a schema change: the device.schema event re-renders the field's unit and the converted reference
+  // level, and the next frame carries dBµV on the y axis (device model §5 Units).
+  await expect(refLevel).toHaveValue("86.99 dBµV", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-y-unit", "dBµV", { timeout: 10_000 });
+  await unit.selectOption("dBm");
+  await expect(refLevel).toHaveValue("-20 dBm", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-y-unit", "dBm", { timeout: 10_000 });
+});

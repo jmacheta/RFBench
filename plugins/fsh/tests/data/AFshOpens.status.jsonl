@@ -1,47 +1,44 @@
 {"rfbench_serial_recording":1}
-{"t":1.8e-05,"dir":"tx","data":"*IDN?\n"}
-{"t":0.050312,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
-{"t":0.050403,"dir":"tx","data":"*OPT?\n"}
-{"t":0.091024,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
-{"t":0.091106,"dir":"tx","data":"*CLS\n"}
-{"t":0.091119,"dir":"tx","data":"INST?\n"}
-{"t":0.140438,"dir":"rx","data":"SAN\n"}
-{"t":0.140581,"dir":"tx","data":"INIT:CONT OFF\n"}
-{"t":0.140595,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.442545,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.442637,"dir":"tx","data":"FORM ASC\n"}
-{"t":0.442652,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.513857,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.513959,"dir":"tx","data":"UNIT:POW DBM\n"}
-{"t":0.513973,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.610505,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.610597,"dir":"tx","data":"FREQ:MODE SWE\n"}
-{"t":0.610612,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.743932,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.744031,"dir":"tx","data":"TRIG:SOUR IMM\n"}
-{"t":0.744048,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.900116,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.900205,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":1.172173,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":1.172332,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":1.24287,"dir":"rx","data":"ADAP\n"}
-{"t":1.242983,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":1.327995,"dir":"rx","data":"99.1e+36\n"}
-{"t":1.328199,"dir":"tx","data":"INST?\n"}
-{"t":1.365935,"dir":"rx","data":"SAN\n"}
-{"t":1.366025,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":1.635387,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":1.635536,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":1.674787,"dir":"rx","data":"ADAP\n"}
-{"t":1.674957,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":1.714699,"dir":"rx","data":"99.1e+36\n"}
-{"t":2.815412,"dir":"tx","data":"INST?\n"}
-{"t":2.85964,"dir":"rx","data":"SAN\n"}
-{"t":2.859783,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":3.178946,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-20;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":3.179023,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":3.217459,"dir":"rx","data":"ADAP\n"}
-{"t":3.217507,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":3.256374,"dir":"rx","data":"99.1e+36\n"}
-{"t":3.256471,"dir":"tx","data":"INST?\n"}
-{"t":3.29495,"dir":"rx","data":"SAN\n"}
+{"t":6.5e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.059962,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.060182,"dir":"tx","data":"*OPT?\n"}
+{"t":0.110743,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.110932,"dir":"tx","data":"*CLS\n"}
+{"t":0.110969,"dir":"tx","data":"INST?\n"}
+{"t":0.176633,"dir":"rx","data":"SAN\n"}
+{"t":0.176874,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":0.176927,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.552106,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.552293,"dir":"tx","data":"FORM ASC\n"}
+{"t":0.552324,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.660061,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.660305,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":0.66036,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.750035,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.750258,"dir":"tx","data":"TRIG:SOUR IMM\n"}
+{"t":0.750297,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.107514,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.107795,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":1.833283,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":1.83358,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":1.885308,"dir":"rx","data":"ADAP\n"}
+{"t":1.885623,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":1.946462,"dir":"rx","data":"99.1e+36\n"}
+{"t":1.947064,"dir":"tx","data":"INST?\n"}
+{"t":1.994967,"dir":"rx","data":"SAN\n"}
+{"t":1.995208,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":2.745791,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":2.746053,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":2.795029,"dir":"rx","data":"ADAP\n"}
+{"t":2.795235,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":2.843966,"dir":"rx","data":"99.1e+36\n"}
+{"t":3.945017,"dir":"tx","data":"INST?\n"}
+{"t":3.997006,"dir":"rx","data":"SAN\n"}
+{"t":3.997302,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":4.794088,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-20.000000;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000;DBUV\n"}
+{"t":4.794375,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":4.84263,"dir":"rx","data":"ADAP\n"}
+{"t":4.842859,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":4.89136,"dir":"rx","data":"99.1e+36\n"}
+{"t":4.891737,"dir":"tx","data":"INST?\n"}
+{"t":4.938497,"dir":"rx","data":"SAN\n"}

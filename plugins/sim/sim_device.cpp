@@ -91,6 +91,7 @@ private:
     bool rbw_auto = true;
     std::string detector;
     std::string trace_mode;
+    std::string unit; // the level symbol the frame's numbers come in (sim.md)
     bool trace2 = false;
     double tone_hz = 0;
     double tone_dbm = 0;
@@ -165,7 +166,8 @@ private:
   std::string trace_mode_ = "clear_write";
   double sweep_time_s_ = 0; // resolved by recompute_derived() from span and RBW when sweep_time_auto_
   bool sweep_time_auto_ = true;
-  double ref_level_dbm_ = -20;    // top of the display's level axis; plugin-side, shapes no data (sim.md)
+  double ref_level_ = -20;        // top of the display's level axis, in unit_; plugin-side, shapes no data (sim.md)
+  std::string unit_ = "dBm";      // the level unit (sim.md); a write of it is a schema change
   double display_range_db_ = 100; // level span from the reference level down; plugin-side
   bool trace2_ = false;
   bool continuous_ = true;
@@ -253,6 +255,40 @@ Choice option(std::string_view id) {
   return Choice{std::string{id}, std::string{id}, std::string{id}};
 }
 
+// A level in the sim's unit back to dBm and a dBm level into the unit (sim.md): 0 dBm is 223.6 mV at 50 Ω, so
+// dBµV = dBm + 106.99, dBmV = dBm + 46.99, V and W linear.
+double to_dbm(std::string_view unit, double value) {
+  if (unit == "dBµV") {
+    return value - 106.99;
+  }
+  if (unit == "dBmV") {
+    return value - 46.99;
+  }
+  if (unit == "V") {
+    return 20.0 * std::log10(value) + 13.01;
+  }
+  if (unit == "W") {
+    return 10.0 * std::log10(value) + 30.0;
+  }
+  return value; // dBm
+}
+
+double from_dbm(double dbm, std::string_view unit) {
+  if (unit == "dBµV") {
+    return dbm + 106.99;
+  }
+  if (unit == "dBmV") {
+    return dbm + 46.99;
+  }
+  if (unit == "V") {
+    return std::pow(10.0, (dbm - 13.01) / 20.0);
+  }
+  if (unit == "W") {
+    return std::pow(10.0, (dbm - 30.0) / 10.0);
+  }
+  return dbm;
+}
+
 // The entries of one write that move the sweep window; an inverted window is coerced onto the written edge (sim.md).
 bool is_window_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
@@ -292,6 +328,7 @@ constexpr std::array specs = {
     Spec{"trace_mode", Type::choice, true, false, true, false, false},
     Spec{"sweep_time", Type::real, true, false, true, false, false},
     Spec{"sweep_time.auto", Type::boolean, true, false, true, false, false},
+    Spec{"unit.power", Type::choice, true, false, true, false, false},
     Spec{"ref_level", Type::real, false, false, true, false, false},
     Spec{"display.range", Type::real, false, false, true, false, false},
     Spec{"trace[2].enabled", Type::boolean, true, false, true, false, false},
@@ -488,7 +525,12 @@ Schema SimDevice::schema_for(Mode mode) const {
     sweep_time_auto.auto_of = "sweep_time";
     sweep_time_auto.shapes_data = true;
     add(sweep_time_auto);
-    Parameter ref_level = param("ref_level", "Reference level", Type::real, "dBm", "spectrum");
+    Parameter unit_power = param("unit.power", "Unit", Type::choice, "", "spectrum");
+    unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
+    unit_power.tag = "spectrum.level_unit";
+    unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
+    add(unit_power);
+    Parameter ref_level = param("ref_level", "Reference level", Type::real, unit_, "spectrum");
     ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
     ref_level.tag = "spectrum.ref_level";
     add(ref_level);
@@ -625,8 +667,11 @@ Value SimDevice::value_of(Id const &id) const {
   if (id == "sweep_time.auto") {
     return Value{sweep_time_auto_};
   }
+  if (id == "unit.power") {
+    return Value{unit_};
+  }
   if (id == "ref_level") {
-    return Value{ref_level_dbm_};
+    return Value{ref_level_};
   }
   if (id == "display.range") {
     return Value{display_range_db_};
@@ -745,6 +790,7 @@ void SimDevice::arm_sweep() {
   pending_.rbw_auto = rbw_auto_;
   pending_.detector = detector_;
   pending_.trace_mode = trace_mode_;
+  pending_.unit = unit_;
   pending_.trace2 = trace2_;
   pending_.tone_hz = tone_hz_;
   pending_.tone_dbm = tone_dbm_;
@@ -775,6 +821,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
       {Id{"trace_mode"}, Value{sweep.trace_mode}},
       {Id{"sweep_time"}, Value{sweep.sweep_time_s}},
       {Id{"sweep_time.auto"}, Value{sweep.sweep_time_auto}},
+      {Id{"unit.power"}, Value{sweep.unit}},
       {Id{"trace[2].enabled"}, Value{sweep.trace2}},
   };
   std::size_t const n = static_cast<std::size_t>(sweep.points);
@@ -848,9 +895,9 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
     }
     std::vector<float> data(n);
     for (std::size_t i = 0; i < n; ++i) {
-      data[i] = static_cast<float>(out[i]);
+      data[i] = static_cast<float>(from_dbm(out[i], sweep.unit)); // the frame carries the selected unit (sim.md)
     }
-    f.channels.push_back(Channel{ch == 0 ? Id{"trace[1]"} : Id{"trace[2]"}, "dBm", std::move(data)});
+    f.channels.push_back(Channel{ch == 0 ? Id{"trace[1]"} : Id{"trace[2]"}, sweep.unit, std::move(data)});
   }
   return f;
 }
@@ -1000,8 +1047,8 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   };
   for (Id const &id :
        {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"},
-        Id{"sweep_time"}, Id{"sweep_time.auto"}}) {
-    touch(id); // the side effects of a change land on these (sim.md)
+        Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}}) {
+    touch(id); // the side effects of a change land on these (sim.md); a unit write converts ref_level
   }
 
   // The window this write would end with: its window entries applied in request order on the current window; entries
@@ -1105,7 +1152,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
                     moved ? "the window was clamped to 0-6 GHz" : ""};
         }
       } else if (id == "ref_level") {
-        ref_level_dbm_ = *wanted;
+        ref_level_ = *wanted;
         result = {id, Outcome::applied, value, ""};
       } else if (id == "display.range") {
         if (*wanted < 10 || *wanted > 200) {
@@ -1180,17 +1227,23 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       } else {
         result.message = "not writable"; // a boolean the write does not handle is never reported applied
       }
-    } else if (info.type == Type::choice && (id == "detector" || id == "trace_mode")) {
+    } else if (info.type == Type::choice && (id == "detector" || id == "trace_mode" || id == "unit.power")) {
       auto wanted = as_choice(value); // mode is the other choice, handled above
-      std::vector<std::string> const allowed = id == "detector" ? std::vector<std::string>{"peak", "sample", "rms"}
-                                                                : std::vector<std::string>{"clear_write", "max_hold", "average"};
+      std::vector<std::string> const allowed =
+          id == "detector"     ? std::vector<std::string>{"peak", "sample", "rms"}
+          : id == "trace_mode" ? std::vector<std::string>{"clear_write", "max_hold", "average"}
+                               : std::vector<std::string>{"dBm", "dBµV", "dBmV", "V", "W"};
       if (!wanted || std::find(allowed.begin(), allowed.end(), *wanted) == allowed.end()) {
         result.message = "not one of the choices";
       } else {
         if (id == "detector") {
           detector_ = *wanted;
-        } else {
+        } else if (id == "trace_mode") {
           trace_mode_ = *wanted;
+        } else {
+          // The reference-level number converts with the unit, as the FSH does (sim.md), so the axis stays on the trace.
+          ref_level_ = from_dbm(to_dbm(unit_, ref_level_), *wanted);
+          unit_ = *wanted;
         }
         result = {id, Outcome::applied, Value{*wanted}, ""};
       }
@@ -1213,7 +1266,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     if (!value_equals(new_value, old_value)) {
       IdInfo const info = inspect(id, mode_);
       shapes_changed = shapes_changed || info.shapes;
-      schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled";
+      schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled" || id == "unit.power";
       mode_changed = mode_changed || id == "mode";
       report.changed.emplace_back(id, std::move(new_value));
     }

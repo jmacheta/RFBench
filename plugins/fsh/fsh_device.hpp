@@ -23,7 +23,7 @@ struct FshLocator {
   std::uint16_t port = 5555;
 };
 
-// The 21 values of the settings query, in the order of fsh.md §2.
+// The 22 values of the settings query, in the order of fsh.md §2.
 struct FshSettings {
   double center_hz = 0;
   double span_hz = 0;
@@ -34,7 +34,7 @@ struct FshSettings {
   std::string detector;   // APE, POS, NEG, SAMP or RMS
   std::string trace_mode; // WRIT, MAXH, MINH or AVER
   std::int64_t sweep_count = 1;
-  double ref_level_dbm = 0;
+  double ref_level = 0;          // in the selected unit (DBM, DBUV, …)
   double ref_level_offset_db = 0;
   double display_range_db = 0;
   double attenuation_db = 0;
@@ -46,6 +46,7 @@ struct FshSettings {
   std::string trigger_slope;  // POS or NEG
   double impedance_ohm = 0;
   std::string reference; // INT or EXT
+  std::string unit;      // the level unit, the manual's spelling (fsh.md §4)
 };
 
 // What the questionable-status replies of a sweep say (fsh.md §2d).
@@ -57,8 +58,9 @@ struct FshFlags {
 // What the continuous status poll reads in one line (fsh.md §2d step 1).
 struct FshPoll {
   FshFlags flags;
-  double ref_level_dbm = 0;
+  double ref_level = 0;     // in the selected unit
   double display_range_db = 0;
+  std::string unit;         // the level unit, the manual's spelling
 };
 
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
@@ -87,7 +89,7 @@ struct FshOptions {
 /**
  * Takes the reply of the settings query apart.
  *
- * @param reply the 21 values separated by `;`
+ * @param reply the 22 values separated by `;`
  *
  * @return the settings, or Code::device_error naming the reply
  */
@@ -96,9 +98,9 @@ struct FshOptions {
 /**
  * Takes the reply of the continuous status poll apart.
  *
- * @param reply the two status flags, the reference level in dBm and the display range in dB, separated by `;`
+ * @param reply the two status flags, the reference level in the selected unit, the display range in dB and the level unit, separated by `;`
  *
- * @return the flags and the two display values, or Code::device_error naming the reply
+ * @return the flags, the two display values and the unit, or Code::device_error naming the reply
  */
 [[nodiscard]] device::Result<FshPoll> parse_fsh_poll(std::string_view reply);
 
@@ -114,7 +116,7 @@ struct FshOptions {
 /**
  * Reads the reply of `TRAC:DATA? TRACE1`.
  *
- * @param reply comma-separated levels in dBm
+ * @param reply comma-separated levels in the selected unit
  *
  * @return the 631 levels, or Code::device_error when there are other numbers
  */

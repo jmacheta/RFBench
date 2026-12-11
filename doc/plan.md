@@ -421,11 +421,16 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 
 | Section | Scope | State |
 | --- | --- | --- |
-| P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close restores it | [ ] |
+| P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close leaves it as the session set it | [x] see below |
 | P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer | [ ] |
 | P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [ ] |
 | P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
 | P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started | [ ] |
+
+P5p1 done (commit below this plan change). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
+the field units come with P5p2. The continuous status poll reads the unit too, so a front-panel change reaches the plot.
+Open: the `ref_level` range stays in dBm numbers in every unit (follow-up P5p1-r1, with the full FSH hardware rerun the
+instrument's outage prevented).
 
 ### P5q — LibreSDR in the soapy plugin
 

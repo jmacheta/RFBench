@@ -1,87 +1,80 @@
 {"rfbench_serial_recording":1}
-{"t":6.7e-05,"dir":"tx","data":"*IDN?\n"}
-{"t":0.051822,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
-{"t":0.05199,"dir":"tx","data":"*OPT?\n"}
-{"t":0.090631,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
-{"t":0.090808,"dir":"tx","data":"*CLS\n"}
-{"t":0.090846,"dir":"tx","data":"INST?\n"}
-{"t":0.138355,"dir":"rx","data":"SAN\n"}
-{"t":0.138511,"dir":"tx","data":"INIT:CONT OFF\n"}
-{"t":0.138541,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.379356,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.379516,"dir":"tx","data":"FORM ASC\n"}
-{"t":0.379546,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.4385,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.438638,"dir":"tx","data":"UNIT:POW DBM\n"}
-{"t":0.438667,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.557769,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.557955,"dir":"tx","data":"FREQ:MODE SWE\n"}
-{"t":0.557992,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.633134,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.633291,"dir":"tx","data":"TRIG:SOUR IMM\n"}
-{"t":0.633323,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.857575,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.85774,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":1.172357,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":1.172544,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":1.215547,"dir":"rx","data":"ADAP\n"}
-{"t":1.215699,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":1.280059,"dir":"rx","data":"99.1e+36\n"}
-{"t":1.280628,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
-{"t":1.280672,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.361426,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.361596,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
-{"t":1.36163,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.431169,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.43131,"dir":"tx","data":"BAND:AUTO OFF\n"}
-{"t":1.431341,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.499512,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.499658,"dir":"tx","data":"BAND 30000\n"}
-{"t":1.499695,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.144464,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.144626,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
-{"t":2.14466,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.217037,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.217164,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
-{"t":2.217195,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.329592,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.329792,"dir":"tx","data":"SWE:COUN 1\n"}
-{"t":2.329838,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.567495,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.567632,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
-{"t":2.567664,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.8458039999999998,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.845926,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
-{"t":2.845957,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.91489,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.915054,"dir":"tx","data":"INP:ATT 10\n"}
-{"t":2.91509,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.285153,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.285316,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
-{"t":3.285352,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.339713,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.339885,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
-{"t":3.339922,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.43344,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.433596,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":3.757144,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":3.757546,"dir":"tx","data":"INST?\n"}
-{"t":3.808545,"dir":"rx","data":"SAN\n"}
-{"t":3.808697,"dir":"tx","data":"INIT:CONT ON\n"}
-{"t":3.928918,"dir":"tx","data":"FORM REAL,32\n"}
-{"t":3.929042,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.063344,"dir":"rx","data":"#10\n"}
-{"t":4.063522,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.121967,"dir":"rx","data":"#10\n"}
-{"t":4.122134,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.171817,"dir":"rx","data":"#10\n"}
-{"t":4.171971,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.239219,"dir":"rx","hex":"2334323532349334cac2622dcac2d49bb6c23382c2c29a46c0c25f0eb4c2f281bfc28a72c1c255ffbdc2cec2b8c22b24bac2eedab7c28701b9c2b3cebbc2c3c5b9c22ff1c9c218ccc5c2329bc0c2e20ebfc2c3cbb7c23d43c4c21d67bec22e98c1c2d5abc0c298b0b6c21156b4c29fc6b7c25735c5c25508ccc270a4bbc28352b7c2c543bcc24273c2c2e537c1c2cf3ebbc268b6bbc220ceb6c203c3bbc2be44bec2e93cccc23090cec2c6c4b7c21366b7c2be52c1c231fccbc2a12ccac2860a"}
-{"t":4.239547,"dir":"rx","hex":"bfc27ff1bcc20109bec2826eb9c23345c2c25dffc2c2faa8c9c2a091bfc2fdaabbc2f327bec296c6c1c2d8e7bac2ad2bbfc2134cbdc2f2bebac2841bbdc22264b8c234f9b5c29aceb6c296acb2c2d56eb6c2ea73bbc22fafb2c24247b8c2ed43bbc2611bbfc260cdc0c206bdbbc28bbbb8c2cdcbbec2b168bbc28fa2b8c2394fb5c20cb9b7c217a3c0c2930dc2c2b799cdc2f209c4c2b0f8b9c24db2bdc2eb63b7c2f006c8c26fe2bac2763ac0c271d1bac2af0a"}
-{"t":4.239628,"dir":"rx","hex":"bcc2d477bec289f1bbc28437c0c28469c0c290febcc22b23c1c2fff4c8c2680cc3c2c80a"}
-{"t":4.239686,"dir":"rx","hex":"b4c210b8c1c2f7c2bdc2a197bcc24de9b9c2d5e2bcc27fc1bdc261b8c0c2bda3bdc2ada9c2c29428c6c207b3bec2b3e7bbc2756bc1c2dcceb7c24737c0c20339bcc2171bbac24666c1c253ecc8c276e7bbc22333bdc2e6cdc2c240f4c0c2afe8b9c265dbb9c2dd27bfc2429fb9c29a52bac2626ac3c27418bdc2bedbb7c2c65db4c2c064b2c21d14c1c25803c2c2fc1cbcc2be21c2c2bd03c0c2e810bcc2f626b7c2ece1bdc27b54c6c268c0bdc276b7b6c28573bcc271b5bec2d39cbac2fe43bbc2dc89bfc28247c0c2d28bbac266aeb6c2b62eb7c299b5bac292bbbfc298e6b5c2165abbc29bbcb5c2f340bbc29dbcbbc2e167c3c26389c6c2d978c2c28bb5c1c2eb8fc1c200f7b2c2f9d3b4c2242bb3c20438b6c25f26bec2b972cec203aac7c298f9bec2ffe9bfc2f691bbc2d156bfc2a147c4c2bda1bbc2142cb7c27c0dbac20299c1c261e2c3c25d16bac21d82bcc2c3a4bec2c7cfbdc24adab7c233abb9c26c7ec6c25769ccc23cb7c6c226d2bdc2e2f7bec2f411c2c2951cc2c24f8dc1c26223b9c236eec2c21de6bcc28526b7c22c84bdc29adebdc26b5ab9c22d6fbac284f1c8c2d781c4c29691c3c2127dc1c20547bbc2f0c8bfc22cbdc6c249bbbcc2e764bbc2f94bb5c2a193bbc2d648cbc24aa6c6c2bb4ac2c2a71cc2c282ecc2c2aec1c0c24258bbc201ecb7c2177abec2f777c6c22ebebcc2cce4b7c25132c2c24353c7c23c77bfc24d69c1c2f2d4cac25816c7c2fa55b7c2e18ab8c28707b8c2a535b4c20b92bcc23f0fbdc2020fb9c249d7c0c28798bec24711b6c23357b6c284d6b8c2d5cfb4c235c7bcc256b2c3c2004db9c2e0a8bec2af1cc5c23f3bc4c2f552bdc22f10b7c2f356b9c2092fbbc24063c1c2948fc6c26befc1c2feddb8c22ea1bac2786cbcc2be2abbc255dabbc278fdbcc2c5b3c4c2ed74c3c2e490bfc2d170c1c276d5b9c2e3a8bbc22218c6c272b4c6c2f4b8c1c28c6dbac244e1bdc295c7c4c2ca49bfc27ff7bdc269aabac2c2b5b9c29e46bfc2712fc2c24cb9c1c26cbcc9c25c37ccc22c07c6c21cf8bfc2df93bec26a13bdc26857bec28b79c1c232ccbfc22791bcc2a811bec228cdb8c29530c2c27018d1c2ebaac3c26f01b8c20e25bdc2a6c1c2c24b73bcc26de3b9c29046bac2d115bdc21bbecac282d7bcc28400bdc2fb46bdc2d9a9bfc2aa06bac210ebbdc290fbc1c2fcc8c3c21717b8c2960bb9c2c2cbb8c2f0bcbbc253f7bbc29249c7c22c71cfc27d19bcc22b27b9c26935c5c26976c4c29f3cc5c26916c1c22a74bfc2da8bb3c2646ab9c2329bcac28e6bbec2266dc3c29916bdc2538dbac2d01fc4c2ee24b3c248afc2c202b1bac2e5b1c7c263cab2c28d50b4c22455b6c283edb6c297ecb9c2b0c8c0c2b249c4c28f3ac5c24db6bcc2bd04b9c27e1dc0c226f3b9c222cebac29ec3bac2cba1c7c2e34ebec2b422bbc2e49db8c2c6bbbdc20c4cc0c2de80bac27e77bac2d6f3bdc28dc7c3c24eb7bdc2f794bdc2dd5fbdc2d7f1c0c2d2d1c2c246bfc0c2f860bec21ba0c2c233d3bac2b65bb2c28518b4c20b75b9c23433bec2c2e5b6c2dee3b7c2dc6fc8c277b7c9c2934ac2c20947bfc25b28c3c28e52bdc213a0b3c26a65b6c24bcabcc22573bdc24d8dbac220dab6c2771fbcc23ef4b8c22dd5bfc2b62cbdc29393b6c2ca01bec2ccf2bdc22b83b6c2faa5c0c2cd27b9c25432bfc20d50b7c2220fc1c23de7bfc26dd5bfc25067c7c2e74fb7c21765b6c2e156b7c2d462b5c2021abac2b654cbc201bcbdc26ab2c2c28b7cc9c21285c3c20e77bfc2a723c2c24eccb9c2ca4bbfc2906dbac27c3fb7c21359c3c2119dbec2ccc5b6c26ad0bac2d20cc2c21c7dc1c2e22ab6c240f2b8c2f000c0c2607eb4c2b390c0c216b4c2c29834bbc2dfa8c7c231b7cac2ba90c2c2454db6c2ee8cc4c2c095bcc24b71c0c21d2fc0c23661bec2f318b8c245f2c1c2eb51bfc2bcb2b7c2ac21b5c23170b5c2d901bec27e0dc2c2018cc4c2a33db5c2af3abbc207c5bbc2acfbbbc26a72bfc28224bec2a716c0c22871c1c267acb7c20394bec2e130c1c2a6c8b6c23df5b6c27908bfc299e3bec2c934bcc23b86c3c29e49c2c26936c4c27864bfc2a961bdc20f4abbc29005bbc2c576b5c21f6abdc24bbcc3c22f0fcdc21f81c2c21f9abcc2f93ebec21076bcc23034bac270f6bac2aa0cb2c2f599b2c2d975bac25ca2bac2226cc1c2afd5c2c236d2c5c26354c7c2e1f2bcc25414b8c27558bac24fe7c2c232c7c3c2b418c6c29a38c1c2f239bdc2171bb2c2d382b6c270f4bfc247eac6c2f85ebdc2b6a9bcc2a8c5bbc246d7bcc2e2e0bac219dabbc23039c3c2d263c6c2f203c4c24c0a"}
-{"t":4.240195,"dir":"rx","hex":"bec2700dbfc22227c4c2e777bcc27b24bac2f9b5c0c2c111bdc235b4bdc2045ec2c2f156c3c29c81c2c266c0bfc2abffbfc23210c0c250b2bec2d1fac0c20455bdc2f4aabcc2899abec2a1e0bcc27aabbac23ab9bac2c40bbfc22efebec2e099b8c286cebec2d377bec26f71bbc27ec9c1c297c3bdc2e163c2c2c37ac2c25c87bcc22bd9c5c2248cc6c26616bbc2f384bdc24b2ac1c27112bec272eebdc24fc9b4c2b0b3b2c2f1c3b6c268a1bac2e695bcc2605abcc283cac6c250c2c2c2d9bdc1c2069bbfc21a11bec2eb53bdc20a"}
-{"t":4.240292,"dir":"rx","hex":"cbb9c2489ab7c29e95bac23911c3c2a735bcc29de9b6c2b188bec24cdbc3c2f6d1bec2a367c0c26d1dc0c24315bcc20a"}
-{"t":4.240344,"dir":"rx","hex":"47c2c2d977c4c26098b7c28bbbb6c27c60bdc2c1f4bdc24cffbec28e2fc0c22298b9c255bfbbc244a4bbc21908bbc2aa1db9c2247dbbc2ac5ab5c2a05bb6c27ceab4c22b7bbac280adbdc29f39bfc26a84bac26f23c3c298b0c1c2a714c9c2c333c2c2d0d6bfc2675eb4c245b3c0c2a4cbbcc27fecb8c27046c0c22ca3c2c2c587c1c2f99ec4c24710bcc2046ec2c2e9fabcc2d580bcc21debb7c243eac4c20742c6c21b3cb1c2b46eb6c2d532b6c2ddecb7c2d328b5c2692fc5c2d870bdc23ec6bac20a"}
-{"t":4.240566,"dir":"tx","data":"FORM ASC\n"}
-{"t":4.240601,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":6.8e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.055339,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.055613,"dir":"tx","data":"*OPT?\n"}
+{"t":0.096216,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.096439,"dir":"tx","data":"*CLS\n"}
+{"t":0.096478,"dir":"tx","data":"INST?\n"}
+{"t":0.147172,"dir":"rx","data":"SAN\n"}
+{"t":0.147385,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":0.147433,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.415735,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.415921,"dir":"tx","data":"FORM ASC\n"}
+{"t":0.415953,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.527447,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.52768,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":0.527724,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.589031,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.58927,"dir":"tx","data":"TRIG:SOUR IMM\n"}
+{"t":0.589321,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.824693,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.824956,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":1.327857,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":1.328074,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":1.368474,"dir":"rx","data":"ADAP\n"}
+{"t":1.368675,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":1.408633,"dir":"rx","data":"99.1e+36\n"}
+{"t":1.409457,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
+{"t":1.409518,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.496066,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.496306,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
+{"t":1.496361,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.570371,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.57063,"dir":"tx","data":"BAND:AUTO OFF\n"}
+{"t":1.570689,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.64356,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.643747,"dir":"tx","data":"BAND 30000\n"}
+{"t":1.643783,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.159218,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.159456,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
+{"t":2.159509,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.298159,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.298382,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
+{"t":2.29843,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.399658,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.399814,"dir":"tx","data":"SWE:COUN 1\n"}
+{"t":2.399847,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.668978,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.669236,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
+{"t":2.669335,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.975948,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.976108,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
+{"t":2.97614,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.050204,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.050453,"dir":"tx","data":"INP:ATT 10\n"}
+{"t":3.050511,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.435359,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.435613,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
+{"t":3.43566,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.495453,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.495734,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
+{"t":3.495788,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.598619,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.598862,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":3.999039,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":3.999704,"dir":"tx","data":"INST?\n"}
+{"t":4.040171,"dir":"rx","data":"SAN\n"}
+{"t":4.040425,"dir":"tx","data":"INIT:CONT ON\n"}
+{"t":4.160762,"dir":"tx","data":"FORM REAL,32\n"}
+{"t":4.160887,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.294247,"dir":"rx","data":"#10\n"}
+{"t":4.294462,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.355218,"dir":"rx","data":"#10\n"}
+{"t":4.355449,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.406832,"dir":"rx","data":"#10\n"}
+{"t":4.407002,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.479878,"dir":"rx","hex":"233432353234af53b1c2c056b1c277bab9c2a61ec2c2e7bcc1c25f6fbec2a1e3c6c2cb70bdc25910c8c28d37c1c2e2b4b3c28f98b5c20618b8c2aafdc0c2b875bec2564db9c209ebc3c26af6bcc21079b6c231fbb4c2f214bac2e054bac2a331b7c24ea5b8c248a6b8c2cbc6b9c2d5dabbc21ef8b4c20df8bec2be73b6c2c6f2b9c2fdd2bac2ab30bbc2252cc0c2bb0cc8c248fcc5c214b4bcc245a1b8c26618bac2d847bcc21afbc3c23b4cb9c26c34b9c2e78ec7c2e78db6c20f90c0c2ac16c5c2ed6cb2c23892b9c26c24bbc28880c5c2e899bcc25841c0c2d3a1c1c2f305c2c29c5eb4c2c4d4bfc28dfabec2eca4bbc28e68bec2d439bdc273d7b8c29d35bbc2bd9fbdc2bfe2bcc20c08bcc29da0bfc2e011c4c2d5d9c1c2ff9bc2c2e0d4bec23bbebbc2c43dc0c268ccbcc2a477bac25340cbc25e04c5c27546c5c2fbffafc26552b8c24014cbc2ffc0bdc2f54bc0c24874c9c230dcbfc21719c8c29019c7c21cbbcac2a02cc5c21ff4bdc20f58c0c275e7bac2ba73c1c25f58c6c23f4ec1c219ccc5c2861fc2c2af73bbc2cccac2c27a3cb5c2c052b6c2f0edb8c2b393bec2f8fcbec21526c3c232d4c0c2b3d0c1c2c5d6bec2be4cc3c2e88fbac28f28c6c263a4bdc2337ab7c2cf34bbc22487c0c20db8c7c23f6fc0c2c8a1bac2e36abac2a3c3bec27e5bc7c22056cbc2fea2c0c2af98c4c2afa0bec25849c6c20172c3c23d52c1c2d10eb7c2f64fb9c2be17bdc21e05c4c27f46c9c21592c0c23487b8c29746bcc2bf44b8c265e8b5c2bbf6b2c2dd4fb4c2213eb4c28561bac29f53b9c2bc51b8c23301bfc2148fc5c2d3abc0c2b00bc7c297d2b9c276e3bcc26ec0b9c244cebcc2e639bec2bb97bdc2f420bcc2f437c5c249aac1c2dbdbb8c2004dc2c2f495cdc29b3dc2c22c64bac2ba16bec2cc32c1c2729ebfc2ab6ebec2d4d4b7c21bddc5c2cb67c4c29e1abbc2699eb9c27c6cbbc29be5bdc2e964bcc2db62bbc23c91b7c2206dbdc2836dc2c2e32bc4c2c431bac24fccbac2a113bdc2afeabac2dff3b4c297dbb4c2f468c0c23ecfbdc25cd4bac277c6b8c2cddec4c22626c3c2523dbfc25b26c4c2f039c3c2784fc2c2b6d6c7c236cebdc2d006bbc22066bec24dcab8c216a0bfc2f632bfc2c839bec23e07b8c27626b8c2a95cc7c25ea2c0c2735ab8c28c72b6c26ca5c0c22096c4c2a180bcc27e77bfc23235c1c23d87bdc2a8fbbec22f4bc9c2c3eac0c20facb9c2139db4c211dfb7c2733cb8c2ed02bac218b3c0c2944fbdc277d8c0c2374bc5c289a0c6c2bd9cc8c285a0ccc299d0cbc2187dc3c213d8bbc23960b8c24ffabec2a056c5c2dc9fb8c2ceb5bbc2307ebdc2b598bbc28570b7c25b18bdc24ad9bdc2f50dbcc25161bdc2a352bcc20a"}
+{"t":4.480452,"dir":"rx","hex":"ddc1c224c4c1c25b7ebcc2d1a2c2c2b8e7bec2ef60bac22055b4c2601cbac21ce7bfc2c0febec2fc81c0c2607cbdc228f9bac26358b9c2710ebdc282a3c4c2a1adc2c29c9dbbc22394c0c211abc2c215bbb8c205f5b7c2b46ab9c2cbb2bec28c57bcc28386bdc2c8c5bcc2e43cbac238e6b4c2158eb8c2d8abb9c2cbf7bac2f065b9c2efc2b9c27013bac2c18dc2c2b419c9c2e887c4c25503bec2125eb9c2d4eebdc253dbbcc2d2e6bcc2b9bbb8c26b4dbdc21b61c5c2c358c3c2e26dc3c2183dbec2f4deb9c24e7dbac2476dbac23bafbbc2c545bbc2b3d4bdc2e8dbbac28d14bac27654c2c2ba4bc2c239afb5c23330bac28c80c6c29030cdc2d267bdc27229bac2f51abdc2cd1cc7c2bf66cbc2ac01c7c2594ec0c2666fb7c2cf5bc1c270dcbdc2632eb8c2600dbec2afb1bfc2099bbfc2255eb4c23b6cb5c2393cbcc2dc30c3c27a8dc6c28a01cec2caf3bfc2d316b8c2fc71c0c22e87bec26b9abfc2a790c2c2fe88b6c2d475c3c26667bbc256d4bdc25f67b9c20a"}
+{"t":4.4806,"dir":"rx","hex":"20bdc251b1b4c2ff95bbc247e1c3c2aca7b9c25558bec201b8bec22256b8c2f61cb5c2422ec0c27561c5c25b56c2c2c684c3c2d665bac21402c6c2540ebec22dedc0c2100eb9c26e71b7c22ac7bec22a2fcfc25a5ac7c2d4a1c2c293a4bcc2d578c2c288cbb7c26a07c1c2e81acac2ce11c6c27345bdc2afe7c0c2948dc0c2e32ec4c25593bec2a15ab8c224d5b7c259fcb6c27733b5c23b00b7c29a7cc1c2fe16c3c2466bbac28cc5b3c206f6b8c291babcc27bb2b5c20899b9c236b0bdc28020bbc2b488bac272a0bbc227adbec272a8bfc2a18fbbc2ea63b8c29f97bbc26fd3bac2dec7c0c21868cdc20bb9bfc23a72b9c2c91dc0c26238bdc288dec1c2cc07bec2576bbdc2a7f3bfc279e7b6c22e97bec2b34bbfc2c61bbdc2082bb7c25aa1c3c293cbc9c238a1bfc204f0b0c2531eb6c26305bac2ae3dc0c248d8bec23960bfc2fdafb3c25d0ebfc21fdcbac25e9db7c22660c6c2315bc0c2c5afb9c22f79afc29bd1bac27d4bb6c27bf5bdc2bdb2b6c243ebbec210e4bac2a37ebbc21d7dc4c2371cc1c26ccabac21b4eb8c2367bbec20bf1bcc26d44c1c2629fc4c2f344bdc20887bec23639bbc2e4e5bdc2c1e8bdc2f7a3c1c25ef4bdc250f4bec2506eb8c26e5fb2c2bbdbb8c2975bb8c265e4c3c287e4b6c2d06fb9c204dfb6c2c2f4b8c2bdf6bfc252dfc2c210cdbac2aee9b9c2732bbac28ab0bec24cf0c7c22a4fc3c28325b9c29248bec2755abbc2ee43c0c290b4bec2b0a8bbc295f7bcc2f208b5c2b2b8bbc24962bdc27356bdc23b73c0c23362bfc2ec4dc1c266f1bbc22891bec2f686bbc28487bdc2b5d8c2c29ff0b5c22619bac2cab3b9c2f5bbb9c2754fbfc29adfbec2c071bbc25f22b9c23480b9c2323ec0c28a4bbec2eadcbac2ecc5bec2e086c4c210d8c1c2ce48bcc291dfbfc2020cc9c23227c6c2c421bec2b03bbcc2735abbc2e337b8c2f79cb6c23489b7c2f076bcc280ddb8c2ceefb3c2ae5ebec2fe6fc3c2154cbbc20b3fb8c24c43b9c2e908bac23911b9c2df09b9c29bc3b8c24bd3b5c27023b8c20ef9b8c23450bec2ed19bdc27e59b9c282adb8c21be7b6c2ae76b8c23478b7c27621b6c23496b7c2fa59bec285dcc2c2d72abdc2b7d2bcc2683ebdc2f4eab9c2d20ebac2e53bbcc29432b9c236d1bec22567c3c2f734bec2a09bbdc20f6bbbc2b494bfc24d37c2c2fbc0b7c2ccd2bfc2721cc7c20f9cbdc2965bbdc296e3bbc24808bbc247c6b9c23c3ebcc2cbe1bac20075bac287a7bcc29396bcc2649dbec2eebfbac264fcb3c21a57b8c2b0ddbec290edbbc27622bdc2aab7bdc2feb5c3c266bbbbc28d7cb8c20e7fb7c261fbbdc261c7b6c28450c0c2597dc6c23b99c2c23e8dbcc246ddb8c257dfb5c2d984bcc266b9c4c29d27c4c28071c4c245f9b8c2a587bac22db2bcc24b78bdc2c5e4bec23535bfc20e2ec7c25c89bcc2e4c6b9c2093fb5c28b6cbdc2b0acc3c24c28d0c2133dc0c2e77ebcc216cbc6c21ecec1c22f53b7c21306bcc2ae08c1c2b0b2c1c2b8ddb9c2e6a0b8c2d2a6b9c28468bdc2ccecb7c2004dbdc290ccb9c254fdb9c2472ebac2509cc0c287bbb5c2448bc2c23ae3bac24c14c0c22affbec2b9fbbcc20997cbc22678c0c2a228b5c2e7c4bbc20a"}
+{"t":4.481075,"dir":"tx","data":"FORM ASC\n"}
+{"t":4.481111,"dir":"tx","data":"INIT:CONT OFF\n"}

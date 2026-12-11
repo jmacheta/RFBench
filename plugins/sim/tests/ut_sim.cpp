@@ -621,7 +621,7 @@ TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   EXPECT_EQ(first.error().code, Code::io_error);
   auto const second = (*device)->read({}, progress);
   EXPECT_TRUE(second.has_value()); // only the first read fails (sim.md)
-  EXPECT_EQ(second->size(), 20u);   // the analyzer's readable values
+  EXPECT_EQ(second->size(), 21u);   // the analyzer's readable values
 }
 
 // A Sink that asks for idle as its frame is delivered: exercises a stop arriving between one sweep's delivery and
@@ -784,6 +784,62 @@ TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
   auto const any_result = any_number.finish();
   ASSERT_TRUE(post_ok(any_result, "any reference level"));
   EXPECT_EQ((*any_result)->results[0].outcome, Outcome::applied);
+}
+
+TEST_F(Sim, ASimUnitWriteChangesTheSchemaAndTheFrameUnit) {
+  runner_->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const first = *frames()[0].frame;
+  EXPECT_EQ(first.channels[0].unit, "dBm");
+  EXPECT_EQ(string_value(*value_of(first.provenance, "unit.power")), "dBm");
+  auto const first_median = [&] {
+    auto sorted = real_channel(first, 0);
+    std::ranges::sort(sorted);
+    return static_cast<double>(sorted[sorted.size() / 2]);
+  }();
+
+  auto write = post_write(*runner_, {{Id{"unit.power"}, Value{std::string{"dBµV"}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "the unit write"));
+  EXPECT_EQ((*result)->results[0].outcome, Outcome::applied);
+  EXPECT_EQ(string_value((*result)->results[0].value), "dBµV");
+  EXPECT_TRUE((*result)->schema_changed) << "a unit write is a schema change (device model §5 Units)";
+  auto const changed_unit = value_of((*result)->changed, "unit.power");
+  ASSERT_TRUE(changed_unit.has_value());
+  EXPECT_EQ(string_value(*changed_unit), "dBµV");
+  auto const changed_ref = value_of((*result)->changed, "ref_level");
+  ASSERT_TRUE(changed_ref.has_value()) << "the reference level converts with the unit";
+  EXPECT_DOUBLE_EQ(real_value(*changed_ref), 86.99); // −20 dBm + 106.99
+  ASSERT_TRUE(recorder_.wait_for([&] { return recorder_.count("schema") >= 2; }));
+  auto const schema = *recorder_.of("schema")[1].schema;
+  for (auto const &p : schema.parameters) {
+    if (p.id == "ref_level") {
+      EXPECT_EQ(p.unit, "dBµV");
+    } else if (p.id == "unit.power") {
+      EXPECT_EQ(p.tag, "spectrum.level_unit");
+      EXPECT_EQ(p.choices.size(), 5u);
+    }
+  }
+
+  ASSERT_TRUE(collect_frames(2));
+  auto const second = *frames()[1].frame;
+  EXPECT_EQ(second.channels[0].unit, "dBµV");
+  EXPECT_EQ(string_value(*value_of(second.provenance, "unit.power")), "dBµV");
+  EXPECT_GE(second.settings_sequence, 2u); // unit.power is shapes_data: the sequence rose with the write
+  auto sorted = real_channel(second, 0);
+  std::ranges::sort(sorted);
+  EXPECT_NEAR(static_cast<double>(sorted[sorted.size() / 2]), first_median + 106.99, 2.0)
+      << "the frame's numbers come in the selected unit";
+
+  // DBM converts back: the reference level and the frames stand as they did.
+  auto back = post_write(*runner_, {{Id{"unit.power"}, Value{std::string{"dBm"}}}});
+  auto const back_result = back.finish();
+  ASSERT_TRUE(post_ok(back_result, "the unit back"));
+  auto const back_ref = value_of((*back_result)->changed, "ref_level");
+  ASSERT_TRUE(back_ref.has_value());
+  EXPECT_DOUBLE_EQ(real_value(*back_ref), 86.99 - 106.99);
+  ASSERT_TRUE(collect_frames(3));
+  EXPECT_EQ(frames()[2].frame->channels[0].unit, "dBm");
 }
 
 TEST_F(Sim, ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep) {

@@ -18,6 +18,7 @@ function analyzerSchema(): SchemaJson {
       { id: "detector", tag: "spectrum.detector" },
       { id: "sweep_time", tag: "spectrum.sweep_time" },
       { id: "sweep_time.auto", auto_of: "sweep_time" },
+      { id: "unit.power", tag: "spectrum.level_unit" },
       { id: "ref_level", tag: "spectrum.ref_level" },
       { id: "trace[2].enabled" },
       { id: "noise_floor", access: "read" },
@@ -35,6 +36,7 @@ describe("softkeyGroups", () => {
     expect(groups[0].parameterIds).toContain("sweep.center");
     expect(groups[1].parameterIds).toContain("rbw");
     expect(groups[1].parameterIds).toContain("detector");
+    expect(groups[2].parameterIds).toContain("unit.power");
     expect(groups[2].parameterIds).toContain("ref_level");
     expect(groups[3].parameterIds).toContain("sweep_time");
   });

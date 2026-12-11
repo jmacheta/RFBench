@@ -85,6 +85,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead; a device that does not carry both tags autoscales.
+  The level unit is the schema's: the settings line and the reference-level field show the `unit` of the `spectrum.ref_level`
+  parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
+  Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
 
 ## Tests
 
@@ -97,7 +100,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   nothing runs once the list page is left).
 - Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
   100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
-  follows a write of `ref_level`, and the Autoscale checkbox changes it; `responsiveness.spec.ts` runs the sim at its
+  follows a write of `ref_level`, and the Autoscale checkbox changes it; a write of `unit.power` `dBµV` in the Amplitude
+  group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
+  frame's channel unit) to `dBµV`, and `dBm` moves them back; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
   another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status

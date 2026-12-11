@@ -522,6 +522,9 @@ TEST_F(FshHardware, AFshReadsBackEverySetting) {
 
 TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
   open();
+  auto const found = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
   Values changes = standard_write();
   for (auto &[id, value] : changes) {
     if (id == "vbw.auto") { // the standard write has it true; this write sets it false with a vbw
@@ -531,13 +534,14 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
   changes.emplace_back(Id{"vbw"}, Value{10e3});
   changes.emplace_back(Id{"detector"}, Value{std::string{"rms"}});
   changes.emplace_back(Id{"ref_level.offset"}, Value{0.0});
+  changes.emplace_back(Id{"unit.power"}, Value{std::string{"DBUV"}}); // the unit goes before the window and the level (§2c)
   changes.emplace_back(Id{"mode"}, Value{std::string{"analyzer"}});
   changes.emplace_back(Id{"continuous"}, Value{true});
   // The plugin's order is fixed (§2c); the request is in the reverse of it.
   auto const rank = [](Id const &id) {
-    static std::vector<std::string> const order{"mode", "sweep.center", "sweep.span", "rbw.auto", "rbw", "vbw.auto", "vbw", "trace[1].mode",
-                                                "trace[1].average_count", "detector", "ref_level.offset", "ref_level", "attenuation.auto",
-                                                "attenuation", "preamp", "sweep_time.auto", "continuous"};
+    static std::vector<std::string> const order{"mode", "unit.power", "sweep.center", "sweep.span", "rbw.auto", "rbw", "vbw.auto", "vbw",
+                                                "trace[1].mode", "trace[1].average_count", "detector", "ref_level.offset", "ref_level",
+                                                "attenuation.auto", "attenuation", "preamp", "sweep_time.auto", "continuous"};
     return std::ranges::find(order, id) - order.begin();
   };
   std::ranges::sort(changes, [&](auto const &a, auto const &b) { return rank(a.first) > rank(b.first); });
@@ -547,6 +551,12 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
     EXPECT_EQ(report.results[i].id, changes[i].first);
     EXPECT_NE(report.results[i].outcome, Outcome::rejected) << report.results[i].id << ": " << report.results[i].message;
   }
+  EXPECT_EQ(report.schema_changed, unit0 != "DBUV") << "the write changed the unit";
+  // The unit and the reference level go back to what the session found (bench rules).
+  write_ok({{Id{"unit.power"}, Value{unit0}}, {Id{"ref_level"}, Value{-30.0}}}, "restore the unit and the level");
+  auto const back = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
 
 TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
@@ -843,6 +853,76 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
 
+// fsh.md §5 (P5p1): the level unit writes and reads back, the schema and the frames follow it, and the instrument
+// converts the reference level (M10, M11); the unit found at the start goes back.
+TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
+  open();
+  write_ok(standard_write(), "standard");
+  auto const found = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  ASSERT_NE(find(*found, "unit.power"), nullptr);
+  std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
+  std::printf("[M10] the unit found at the start: %s\n", unit0.c_str());
+
+  struct UnitCase {
+    char const *scpi;
+    char const *symbol;
+  };
+  std::vector<UnitCase> const cases{{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"}};
+  // The median of a frame back to dBm at 50 Ω (fsh.md §3): 0 dBm is 223.6 mV, so dBµV = dBm + 106.99, dBmV = dBm + 46.99.
+  auto const to_dbm = [](std::string_view scpi, double median) {
+    if (scpi == "DBUV") {
+      return median - 106.99;
+    }
+    if (scpi == "DBMV") {
+      return median - 46.99;
+    }
+    if (scpi == "V") {
+      return 20.0 * std::log10(median) + 13.01;
+    }
+    return 10.0 * std::log10(median) + 30.0; // W
+  };
+  double dbm_median = 0;
+  for (UnitCase const &c : cases) {
+    bool const changes = std::string_view{c.scpi} != unit0;
+    auto const report = write({{Id{"unit.power"}, Value{std::string{c.scpi}}}}, c.scpi);
+    ASSERT_EQ(report.results.size(), 1u);
+    EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+    EXPECT_EQ(show(report.results[0].value), c.scpi);
+    EXPECT_EQ(report.schema_changed, changes) << "a unit write to another unit is a schema change";
+    if (changes) {
+      EXPECT_NE(find(report.changed, "unit.power"), nullptr);
+      ASSERT_NE(find(report.changed, "ref_level"), nullptr) << "the instrument converts the reference level (M11)";
+      std::printf("[M11] %s: ref_level reads back %s\n", c.scpi, show(*find(report.changed, "ref_level")).c_str());
+    }
+    for (Parameter const &p : device_->schema().parameters) {
+      if (p.tag == "spectrum.ref_level") {
+        EXPECT_EQ(p.unit, c.symbol) << "the schema's ref_level unit follows the selection";
+      }
+    }
+    auto const frames = measure(1, 15s);
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0]->channels[0].unit, c.symbol);
+    EXPECT_EQ(show(*find(frames[0]->provenance, "unit.power")), c.scpi);
+    auto levels = std::get<std::vector<float>>(frames[0]->channels[0].data);
+    ASSERT_EQ(levels.size(), 631u);
+    std::ranges::sort(levels);
+    double const median = static_cast<double>(levels[315]);
+    std::printf("[M11] %s: trace median %s\n", c.scpi, std::to_string(median).c_str());
+    if (std::string_view{c.scpi} == "DBM") {
+      dbm_median = median;
+    } else {
+      EXPECT_NEAR(to_dbm(c.scpi, median), dbm_median, 3.0) << "the noise floor in " << c.symbol << " is implausible";
+    }
+  }
+
+  // The unit found at the start goes back and reads back (bench rules: leave the instrument as found).
+  write_ok({{Id{"unit.power"}, Value{unit0}}}, "restore the unit");
+  auto const back = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
+}
+
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
 // smallest span the FSH accepts (§2c); the window goes back to what the session found.
 TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
@@ -877,16 +957,19 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.stop")), stop0);
 }
 
-// fsh.md §5: the continuous status poll reads the flags and the two display values in one round trip; a front-panel
-// change reaches the plot through changed, the sequence raised by one (ref_level is shapes_data, §2d step 1).
+// fsh.md §5: the continuous status poll reads the flags, the two display values and the unit in one round trip; a
+// front-panel change reaches the plot through changed, the sequence raised by one (ref_level and unit.power are
+// shapes_data, §2d step 1), and a unit change is a schema change. The test writes DBUV from the DBM the bench keeps.
 TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   open(300ms);
-  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress_);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const ref0 = std::get<double>(*find(*before, "ref_level"));
   double const range0 = std::get<double>(*find(*before, "display.range"));
-  std::printf("[M] display values at the start: ref_level %s, display.range %s\n",
-              show(*find(*before, "ref_level")).c_str(), show(*find(*before, "display.range")).c_str());
+  std::string const unit0 = std::get<std::string>(*find(*before, "unit.power"));
+  ASSERT_EQ(unit0, "DBM") << "the bench unit is DBM; every test restores the unit it found";
+  std::printf("[M] display values at the start: ref_level %s, display.range %s, unit %s\n",
+              show(*find(*before, "ref_level")).c_str(), show(*find(*before, "display.range")).c_str(), unit0.c_str());
   auto const scpi_number = [](double value) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%g", value);
@@ -904,12 +987,13 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   EXPECT_TRUE(first.changed().empty()) << "the first poll reports the values as found";
   auto const sequence = first.frames()[0]->settings_sequence;
 
-  // A second connection changes the display values (M5: the FSH accepts it while one connection is open).
+  // A second connection changes the display values and the unit (M5: the FSH accepts it while one connection is open).
   {
     auto second = transport::TcpSocket::connect(*host_name_, 5555, 3s);
     ASSERT_TRUE(second.has_value()) << second.error().message;
     ASSERT_TRUE(second->write("DISP:TRAC:Y:RLEV -40\n").has_value());
     ASSERT_TRUE(second->write("DISP:TRAC:Y 80\n").has_value());
+    ASSERT_TRUE(second->write("UNIT:POW DBUV\n").has_value());
   }
 
   std::this_thread::sleep_for(400ms);
@@ -922,8 +1006,10 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(changed.size(), 1u) << "the poll that reads the change reports it once";
   ASSERT_NE(find(changed[0], "ref_level"), nullptr);
   ASSERT_NE(find(changed[0], "display.range"), nullptr);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "ref_level")), -40.0);
+  ASSERT_NE(find(changed[0], "unit.power"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "ref_level")), 66.99) << "−40 dBm converts to 66.99 dBµV (M11)";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "display.range")), 80.0);
+  EXPECT_EQ(show(*find(changed[0], "unit.power")), "DBUV");
   ASSERT_EQ(middle.frames().size(), 1u);
   EXPECT_EQ(middle.frames()[0]->settings_sequence, sequence + 1) << "ref_level is shapes_data: the sequence rises first";
 
@@ -937,10 +1023,12 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   EXPECT_TRUE(third.changed().empty()) << "the next poll reports nothing";
   ASSERT_EQ(third.frames().size(), 1u);
 
-  // The display values go back to what the session found (bench rules: leave them as found).
+  // The unit and the display values go back to what the session found (bench rules: leave them as found); the unit
+  // first, so the reference level written after it is the one the instrument holds.
   {
     auto restore = transport::TcpSocket::connect(*host_name_, 5555, 3s);
     ASSERT_TRUE(restore.has_value()) << restore.error().message;
+    ASSERT_TRUE(restore->write("UNIT:POW " + unit0 + "\n").has_value());
     ASSERT_TRUE(restore->write("DISP:TRAC:Y:RLEV " + scpi_number(ref0) + "\n").has_value());
     ASSERT_TRUE(restore->write("DISP:TRAC:Y " + scpi_number(range0) + "\n").has_value());
   }

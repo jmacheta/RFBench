@@ -117,6 +117,7 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
+    el.dataset.yUnit = data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests of doc/webui.md#tests
     perfDone(counter, begin);
   });
 

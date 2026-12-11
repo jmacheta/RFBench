@@ -1,132 +1,128 @@
 {"rfbench_serial_recording":1}
-{"t":3.6e-05,"dir":"tx","data":"*IDN?\n"}
-{"t":0.107277,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
-{"t":0.10736,"dir":"tx","data":"*OPT?\n"}
-{"t":0.236903,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
-{"t":0.236989,"dir":"tx","data":"*CLS\n"}
-{"t":0.237003,"dir":"tx","data":"INST?\n"}
-{"t":0.354908,"dir":"rx","data":"SAN\n"}
-{"t":0.355049,"dir":"tx","data":"INIT:CONT OFF\n"}
-{"t":0.355067,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.852586,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.852659,"dir":"tx","data":"FORM ASC\n"}
-{"t":0.852669,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.993364,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.993431,"dir":"tx","data":"UNIT:POW DBM\n"}
-{"t":0.993441,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.168272,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.168413,"dir":"tx","data":"FREQ:MODE SWE\n"}
-{"t":1.168431,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.363411,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.363498,"dir":"tx","data":"TRIG:SOUR IMM\n"}
-{"t":1.363512,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.774097,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.774217,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":2.285781,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;10.000000;0;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":2.285864,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":2.352857,"dir":"rx","data":"ADAP\n"}
-{"t":2.352949,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":2.489967,"dir":"rx","data":"99.1e+36\n"}
-{"t":2.490435,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
-{"t":2.490489,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.650693,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.650781,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
-{"t":2.650796,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.818271,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.818402,"dir":"tx","data":"BAND:AUTO OFF\n"}
-{"t":2.818419,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.985153,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.985405,"dir":"tx","data":"BAND 30000\n"}
-{"t":2.985451,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.822375,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.822453,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
-{"t":3.822465,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.898295,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.898349,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
-{"t":3.898354,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.999752,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.999839,"dir":"tx","data":"SWE:COUN 1\n"}
-{"t":3.999852,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":4.334184,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":4.334294,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
-{"t":4.334308,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":4.64131,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":4.64139,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
-{"t":4.641402,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":4.711833,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":4.711916,"dir":"tx","data":"INP:ATT 10\n"}
-{"t":4.711929,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":5.153109,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":5.153191,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
-{"t":5.153232,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":5.211261,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":5.211351,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
-{"t":5.211366,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":5.550574,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":5.550713,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":5.887236,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":5.887364,"dir":"tx","data":"SWE:TIME:AUTO OFF\n"}
-{"t":5.88737,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":5.991586,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":5.991675,"dir":"tx","data":"SWE:TIME 30\n"}
-{"t":5.991687,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":6.382075,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":6.382241,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
-{"t":6.738692,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;30.000000;0;IMM;NEG;50.000000;INT;100.000000\n"}
-{"t":6.739146,"dir":"tx","data":"INST?\n"}
-{"t":6.788822,"dir":"rx","data":"SAN\n"}
-{"t":6.788898,"dir":"tx","data":"*CLS;:INIT;*OPC\n"}
-{"t":6.788936,"dir":"tx","data":"*ESR?\n"}
-{"t":7.099026,"dir":"rx","data":"0\n"}
-{"t":7.119408,"dir":"tx","data":"*ESR?\n"}
-{"t":7.161452,"dir":"rx","data":"0\n"}
-{"t":7.181886,"dir":"tx","data":"*ESR?\n"}
-{"t":7.223928,"dir":"rx","data":"0\n"}
-{"t":7.244481,"dir":"tx","data":"*ESR?\n"}
-{"t":7.287083,"dir":"rx","data":"0\n"}
-{"t":7.307636,"dir":"tx","data":"*ESR?\n"}
-{"t":7.362945,"dir":"rx","data":"0\n"}
-{"t":7.383363,"dir":"tx","data":"*ESR?\n"}
-{"t":7.424487,"dir":"rx","data":"0\n"}
-{"t":7.444959,"dir":"tx","data":"*ESR?\n"}
-{"t":7.486631,"dir":"rx","data":"0\n"}
-{"t":7.507162,"dir":"tx","data":"*ESR?\n"}
-{"t":7.549245,"dir":"rx","data":"0\n"}
-{"t":7.569691,"dir":"tx","data":"*ESR?\n"}
-{"t":7.623983,"dir":"rx","data":"0\n"}
-{"t":7.644379,"dir":"tx","data":"*ESR?\n"}
-{"t":7.686161,"dir":"rx","data":"0\n"}
-{"t":7.706694,"dir":"tx","data":"*ESR?\n"}
-{"t":7.747688,"dir":"rx","data":"0\n"}
-{"t":7.768183,"dir":"tx","data":"*ESR?\n"}
-{"t":7.809348,"dir":"rx","data":"0\n"}
-{"t":7.829615,"dir":"tx","data":"*ESR?\n"}
-{"t":7.869601,"dir":"rx","data":"0\n"}
-{"t":7.890081,"dir":"tx","data":"*ESR?\n"}
-{"t":7.931661,"dir":"rx","data":"0\n"}
-{"t":7.952075,"dir":"tx","data":"*ESR?\n"}
-{"t":7.993152,"dir":"rx","data":"0\n"}
-{"t":8.013696,"dir":"tx","data":"*ESR?\n"}
-{"t":8.056621,"dir":"rx","data":"0\n"}
-{"t":8.077053,"dir":"tx","data":"*ESR?\n"}
-{"t":8.11751,"dir":"rx","data":"0\n"}
-{"t":8.137805,"dir":"tx","data":"*ESR?\n"}
-{"t":8.179391,"dir":"rx","data":"0\n"}
-{"t":8.199976,"dir":"tx","data":"*ESR?\n"}
-{"t":8.241348,"dir":"rx","data":"0\n"}
-{"t":8.261758,"dir":"tx","data":"*ESR?\n"}
-{"t":8.316608,"dir":"rx","data":"0\n"}
-{"t":8.337023,"dir":"tx","data":"*ESR?\n"}
-{"t":8.377722,"dir":"rx","data":"0\n"}
-{"t":8.398137,"dir":"tx","data":"*ESR?\n"}
-{"t":8.44023,"dir":"rx","data":"0\n"}
-{"t":8.460755,"dir":"tx","data":"*ESR?\n"}
-{"t":8.502502,"dir":"rx","data":"0\n"}
-{"t":8.523054,"dir":"tx","data":"*ESR?\n"}
-{"t":8.577683,"dir":"rx","data":"0\n"}
-{"t":8.597836,"dir":"tx","data":"*ESR?\n"}
-{"t":8.639591,"dir":"rx","data":"0\n"}
-{"t":8.660028,"dir":"tx","data":"*ESR?\n"}
-{"t":8.7009,"dir":"rx","data":"0\n"}
-{"t":8.721348,"dir":"tx","data":"*ESR?\n"}
-{"t":8.746712,"dir":"tx","data":"ABOR\n"}
+{"t":9.7e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.106755,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.106886,"dir":"tx","data":"*OPT?\n"}
+{"t":0.221909,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.222022,"dir":"tx","data":"*CLS\n"}
+{"t":0.222046,"dir":"tx","data":"INST?\n"}
+{"t":0.347487,"dir":"rx","data":"SAN\n"}
+{"t":0.347655,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":0.347695,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.839364,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.839603,"dir":"tx","data":"FORM ASC\n"}
+{"t":0.839657,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.982787,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.982971,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":0.983014,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.112888,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.113079,"dir":"tx","data":"TRIG:SOUR IMM\n"}
+{"t":1.113116,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.556477,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.556682,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":1.965558,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;10.000000;0;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":1.965864,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":2.013535,"dir":"rx","data":"ADAP\n"}
+{"t":2.01375,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":2.164352,"dir":"rx","data":"99.1e+36\n"}
+{"t":2.164899,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
+{"t":2.16495,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.28693,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.287184,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
+{"t":2.28724,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.442965,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.443233,"dir":"tx","data":"BAND:AUTO OFF\n"}
+{"t":2.443442,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.604568,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.604751,"dir":"tx","data":"BAND 30000\n"}
+{"t":2.604786,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.315318,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.31556,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
+{"t":3.31561,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.389941,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.390168,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
+{"t":3.390224,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.484809,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.485014,"dir":"tx","data":"SWE:COUN 1\n"}
+{"t":3.485057,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.809213,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.809395,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
+{"t":3.809435,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.116683,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.116857,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
+{"t":4.116892,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.180458,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.180649,"dir":"tx","data":"INP:ATT 10\n"}
+{"t":4.180688,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.55728,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.557463,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
+{"t":4.5575,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":4.613948,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":4.614203,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
+{"t":4.614255,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":5.037821,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":5.037999,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":5.412309,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":5.413093,"dir":"tx","data":"SWE:TIME:AUTO OFF\n"}
+{"t":5.413183,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":5.51038,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":5.51057,"dir":"tx","data":"SWE:TIME 30\n"}
+{"t":5.510601,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":5.829602,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":5.829801,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":6.183447,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;30.000000;0;IMM;NEG;50.000000;INT;100.000000;DBM\n"}
+{"t":6.184059,"dir":"tx","data":"INST?\n"}
+{"t":6.224957,"dir":"rx","data":"SAN\n"}
+{"t":6.225159,"dir":"tx","data":"*CLS;:INIT;*OPC\n"}
+{"t":6.225455,"dir":"tx","data":"*ESR?\n"}
+{"t":6.574562,"dir":"rx","data":"0\n"}
+{"t":6.595188,"dir":"tx","data":"*ESR?\n"}
+{"t":6.637173,"dir":"rx","data":"0\n"}
+{"t":6.657844,"dir":"tx","data":"*ESR?\n"}
+{"t":6.699668,"dir":"rx","data":"0\n"}
+{"t":6.720038,"dir":"tx","data":"*ESR?\n"}
+{"t":6.761754,"dir":"rx","data":"0\n"}
+{"t":6.782424,"dir":"tx","data":"*ESR?\n"}
+{"t":6.823054,"dir":"rx","data":"0\n"}
+{"t":6.843715,"dir":"tx","data":"*ESR?\n"}
+{"t":6.885711,"dir":"rx","data":"0\n"}
+{"t":6.906063,"dir":"tx","data":"*ESR?\n"}
+{"t":6.947671,"dir":"rx","data":"0\n"}
+{"t":6.968052,"dir":"tx","data":"*ESR?\n"}
+{"t":7.009997,"dir":"rx","data":"0\n"}
+{"t":7.030336,"dir":"tx","data":"*ESR?\n"}
+{"t":7.071187,"dir":"rx","data":"0\n"}
+{"t":7.091587,"dir":"tx","data":"*ESR?\n"}
+{"t":7.133446,"dir":"rx","data":"0\n"}
+{"t":7.153791,"dir":"tx","data":"*ESR?\n"}
+{"t":7.19581,"dir":"rx","data":"0\n"}
+{"t":7.21643,"dir":"tx","data":"*ESR?\n"}
+{"t":7.258101,"dir":"rx","data":"0\n"}
+{"t":7.278725,"dir":"tx","data":"*ESR?\n"}
+{"t":7.32654,"dir":"rx","data":"0\n"}
+{"t":7.34718,"dir":"tx","data":"*ESR?\n"}
+{"t":7.388811,"dir":"rx","data":"0\n"}
+{"t":7.409187,"dir":"tx","data":"*ESR?\n"}
+{"t":7.450484,"dir":"rx","data":"0\n"}
+{"t":7.470824,"dir":"tx","data":"*ESR?\n"}
+{"t":7.537446,"dir":"rx","data":"0\n"}
+{"t":7.558122,"dir":"tx","data":"*ESR?\n"}
+{"t":7.600149,"dir":"rx","data":"0\n"}
+{"t":7.620508,"dir":"tx","data":"*ESR?\n"}
+{"t":7.662613,"dir":"rx","data":"0\n"}
+{"t":7.683294,"dir":"tx","data":"*ESR?\n"}
+{"t":7.724979,"dir":"rx","data":"0\n"}
+{"t":7.745585,"dir":"tx","data":"*ESR?\n"}
+{"t":7.786205,"dir":"rx","data":"0\n"}
+{"t":7.80652,"dir":"tx","data":"*ESR?\n"}
+{"t":7.848786,"dir":"rx","data":"0\n"}
+{"t":7.869408,"dir":"tx","data":"*ESR?\n"}
+{"t":7.911151,"dir":"rx","data":"0\n"}
+{"t":7.931947,"dir":"tx","data":"*ESR?\n"}
+{"t":7.973492,"dir":"rx","data":"0\n"}
+{"t":7.994064,"dir":"tx","data":"*ESR?\n"}
+{"t":8.043559,"dir":"rx","data":"0\n"}
+{"t":8.063889,"dir":"tx","data":"*ESR?\n"}
+{"t":8.106337,"dir":"rx","data":"0\n"}
+{"t":8.126975,"dir":"tx","data":"*ESR?\n"}
+{"t":8.168747,"dir":"rx","data":"0\n"}
+{"t":8.189108,"dir":"tx","data":"ABOR\n"}
