@@ -50,7 +50,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
   with the channel unit, and the
   provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
-  the last write are drawn greyed until a valid one arrives.
+  the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
+  frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
+  no more than the display's rate.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead; a device that does not carry both tags autoscales.
@@ -64,4 +66,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing).
 - Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
   100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
-  follows a write of `ref_level`, and the Autoscale checkbox changes it.
+  follows a write of `ref_level`, and the Autoscale checkbox changes it; `responsiveness.spec.ts` runs the sim at its
+  fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
+  animation frame with the newest frame only.
+- The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
+  they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
+  redraw rate.

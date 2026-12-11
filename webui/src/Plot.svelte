@@ -3,7 +3,7 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { frameToPlotData, isStale, levelAxis, plotProvenance, type PlotData } from "./lib/plot";
-  import type { DecodedFrame, ProtocolClient } from "./lib/protocol";
+  import { perf, perfDone, type DecodedFrame, type ProtocolClient } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
 
   let {
@@ -24,6 +24,9 @@
 
   /** The last frame of this stream; the plot shows it until the next one arrives. */
   let frame = $state<DecodedFrame | null>(null);
+  // The newest frame not drawn yet; the plot redraws at most once per animation frame with it only (doc/webui.md).
+  let pending: DecodedFrame | null = null;
+  let scheduled = 0; // the requestAnimationFrame that draws `pending`, 0 when none is scheduled
   let container = $state<HTMLDivElement | null>(null);
   // The uPlot instance and the key it was built with (units and level axis): either one changes rebuilds it.
   let plot: uPlot | null = null;
@@ -41,7 +44,17 @@
     const off = client.on("frame", (params) => {
       const event = params as DecodedFrame;
       if (event.header.device === deviceId && event.header.stream === stream.id) {
-        frame = event;
+        pending = event; // a faster stream replaces the frame before the next animation frame draws it
+        if (scheduled === 0) {
+          scheduled = requestAnimationFrame(() => {
+            scheduled = 0;
+            const next = pending;
+            pending = null;
+            if (next !== null) {
+              frame = next;
+            }
+          });
+        }
       }
     });
     observer = new ResizeObserver(() => {
@@ -55,6 +68,11 @@
     }
     return () => {
       off();
+      if (scheduled !== 0) {
+        cancelAnimationFrame(scheduled);
+        scheduled = 0;
+      }
+      pending = null;
       observer?.disconnect();
       plot?.destroy();
       plot = null;
@@ -68,6 +86,9 @@
     if (el === null || current === null) {
       return;
     }
+    // The plot mark counts the effect runs that reach the data (the plot's update rate) and times them (doc/webui.md).
+    const counter = perf("plot");
+    const begin = counter === null ? 0 : performance.now();
     const data = frameToPlotData(current);
     if (data === null) {
       return;
@@ -90,6 +111,7 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
+    perfDone(counter, begin);
   });
 
   /** The line colours of the channels in order; uPlot has no palette of its own and an unset stroke is invisible. */

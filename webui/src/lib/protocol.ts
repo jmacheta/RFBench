@@ -153,6 +153,37 @@ export interface ProtocolSocket {
   onclose: ((event: unknown) => void) | null;
 }
 
+/**
+ * One debug counter behind `window.__rfb_perf`; the marks measure the browser side of the frame path (decode, plot)
+ * and stay off by default.
+ *
+ * @param name the counter's name
+ * @return the counter, or null when the flag is not set
+ */
+export function perf(name: string): { count: number; total: number; max: number } | null {
+  const store = globalThis as { __rfb_perf?: Record<string, { count: number; total: number; max: number }> };
+  if (store.__rfb_perf === undefined) {
+    return null;
+  }
+  return (store.__rfb_perf[name] ??= { count: 0, total: 0, max: 0 });
+}
+
+/**
+ * Adds one measurement to a perf counter.
+ *
+ * @param counter the counter `perf` returned, null when nothing is measured
+ * @param begin `performance.now()` when the measured work began
+ */
+export function perfDone(counter: { count: number; total: number; max: number } | null, begin: number): void {
+  if (counter === null) {
+    return;
+  }
+  const ms = performance.now() - begin;
+  counter.count += 1;
+  counter.total += ms;
+  counter.max = Math.max(counter.max, ms);
+}
+
 /** The WebSocket URL of the server that served the page (doc/protocol.md). */
 function defaultUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -313,11 +344,14 @@ export class ProtocolClient {
       return;
     }
     if (event.data instanceof ArrayBuffer) {
+      const counter = perf("decode");
+      const begin = counter === null ? 0 : performance.now();
       try {
         this.#dispatch("frame", decodeFrame(event.data));
       } catch {
         // A frame this client cannot decode is dropped; the text messages carry the state.
       }
+      perfDone(counter, begin);
     }
   }
 }

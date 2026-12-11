@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { decodeFrame, ProtocolClient, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { decodeFrame, perf, perfDone, ProtocolClient, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
 
 /**
  * Builds one frame message exactly as doc/protocol.md#binary-frames lays it out: a little-endian uint32 header
@@ -247,6 +247,42 @@ describe("ProtocolClient", () => {
     expect(frames[0].header.device).toBe("d1");
     expect(frames[0].channels[0].values).toEqual(Float32Array.from([1.5, -2.25, 3.125]));
     expect(frames[0].channels[1].values).toEqual(Float32Array.from([1, 2, -3, 4, 0.5, -0.25]));
+    client.close();
+  });
+});
+
+describe("perf", () => {
+  /** The global the debug marks read; the tests set it and the afterEach takes it away again. */
+  type MarkedGlobal = { __rfb_perf?: Record<string, { count: number; total: number; max: number }> };
+
+  afterEach(() => {
+    delete (globalThis as MarkedGlobal).__rfb_perf;
+  });
+
+  it("returns null and measures nothing when the flag is not set", () => {
+    expect(perf("decode")).toBeNull();
+    expect(() => perfDone(null, 0)).not.toThrow();
+  });
+
+  it("accumulates the measurements of one counter when the flag is set", () => {
+    (globalThis as MarkedGlobal).__rfb_perf = {};
+    const counter = perf("decode");
+    expect(counter).not.toBeNull();
+    expect(perf("decode")).toBe(counter); // the same name holds the same counter
+    perfDone(counter, performance.now() - 5);
+    perfDone(counter, performance.now() - 2);
+    expect(counter?.count).toBe(2);
+    expect(counter?.total).toBeGreaterThanOrEqual(7);
+    expect(counter?.max).toBeGreaterThanOrEqual(5);
+  });
+
+  it("times a decoded binary frame message with the decode counter", async () => {
+    (globalThis as MarkedGlobal).__rfb_perf = {};
+    const { client, socket } = await connectedClient();
+    socket.frame(buildFrame(testHeader(1), [Float32Array.from([1, 2, 3])]));
+    const counter = perf("decode");
+    expect(counter?.count).toBe(1);
+    expect(counter?.total).toBeGreaterThanOrEqual(0);
     client.close();
   });
 });

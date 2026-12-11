@@ -197,8 +197,10 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
                                              std::filesystem::path const &webui) {
   std::string const listening = bind + ":" + std::to_string(port);
   std::string const root = webui.string();
+  // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
+  // would put every command behind frames on the wire.
   const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
-                           root.c_str(),      "enable_directory_listing", "no", nullptr};
+                           root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1", nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
   if (ctx == nullptr) {
     return std::unexpected(device::Error{device::Code::io_error, "civetweb could not listen on " + listening, {}});

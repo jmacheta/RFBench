@@ -1,0 +1,113 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openAndTakeControl } from "./helpers";
+
+// Step P5j: the UI stays responsive while a fast stream runs (doc/webui.md#screens). The sim's sweeps reach their
+// 10 ms floor at sweep time 0.01, so the spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
+
+/** The page globals the tests read: the app's debug marks and the test's own rAF counter. */
+interface MarkedWindow {
+  __rfb_perf?: Record<string, { count: number; total: number; max: number }>;
+  __rafCount?: number;
+}
+
+/**
+ * Puts the sim into its fastest stream: the sweep time field is read-only while its auto switch is on, and the write
+ * turns the auto switch off on its own.
+ *
+ * @param page the page to drive
+ */
+async function makeStreamFast(page: Page): Promise<void> {
+  const auto = page.getByLabel("Sweep time auto");
+  if (await auto.isChecked()) {
+    await auto.click();
+  }
+  const sweepTime = page.getByLabel("Sweep time", { exact: true });
+  await sweepTime.fill("0.01");
+  await sweepTime.press("Enter");
+  await expect(sweepTime).toHaveValue("10 ms", { timeout: 10_000 });
+}
+
+/**
+ * Puts the sweep time auto switch back on, so the device keeps its fast auto sweeps for the tests that follow.
+ *
+ * @param page the page to drive
+ */
+async function restoreAuto(page: Page): Promise<void> {
+  const auto = page.getByLabel("Sweep time auto");
+  if (!(await auto.isChecked())) {
+    await auto.click();
+  }
+}
+
+test("a Center write shows its value within 200 ms while a fast stream runs", async ({ page }) => {
+  // The frames that reach the browser, to show the stream runs while the write is measured; the listener goes before
+  // the page connects, as the specs of sim.spec.ts do.
+  let frames = 0;
+  page.on("websocket", (ws) => {
+    ws.on("framereceived", (frame) => {
+      if (typeof frame.payload !== "string") {
+        frames += 1;
+      }
+    });
+  });
+  await openAndTakeControl(page);
+  await makeStreamFast(page);
+  await page.waitForTimeout(300);
+  // A setup write to a known value: the measured write must differ from what the field shows.
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("98M");
+  await center.press("Enter");
+  await expect(center).toHaveValue("98 MHz", { timeout: 10_000 });
+  await center.fill("101M");
+  const begin = Date.now();
+  await center.press("Enter");
+  let shownMs = -1;
+  while (Date.now() - begin < 5_000) {
+    if ((await center.inputValue()) === "101 MHz") {
+      shownMs = Date.now() - begin;
+      break;
+    }
+  }
+  expect(shownMs).toBeGreaterThanOrEqual(0); // the value showed at all
+  expect(shownMs).toBeLessThan(200); // ... and within the target of doc/webui.md#screens
+  // The stream kept running at its fast rate while and after the write.
+  await page.waitForTimeout(200);
+  expect(frames).toBeGreaterThanOrEqual(5);
+  await restoreAuto(page);
+});
+
+test("the plot redraws at most once per animation frame and only with the latest frame", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as MarkedWindow;
+    w.__rfb_perf = {};
+    w.__rafCount = 0;
+    const tick = () => {
+      w.__rafCount = (w.__rafCount ?? 0) + 1;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await openAndTakeControl(page);
+  await makeStreamFast(page);
+  await page.waitForTimeout(1_000); // the stream runs at ~100 frames/s
+  await page.evaluate(() => {
+    const w = window as unknown as MarkedWindow;
+    w.__rfb_perf = {};
+    w.__rafCount = 0;
+  });
+  await page.waitForTimeout(3_000);
+  const counts = await page.evaluate(() => {
+    const w = window as unknown as MarkedWindow;
+    return {
+      decode: w.__rfb_perf?.decode?.count ?? 0,
+      plot: w.__rfb_perf?.plot?.count ?? 0,
+      raf: w.__rafCount ?? 0,
+    };
+  });
+  // The plot mark counts the effect runs that reach the data, one per redraw; the rAF counter the animation frames.
+  expect(counts.decode).toBeGreaterThan(100); // the stream is fast: ~100 frames/s over 3 s
+  expect(counts.plot).toBeLessThanOrEqual(counts.raf + 20); // at most one redraw per animation frame
+  expect(counts.plot).toBeLessThan(counts.decode); // frames between two redraws are dropped, the newest drawn only
+  expect(counts.plot).toBeGreaterThan(100); // and the plot does draw
+  await restoreAuto(page);
+});

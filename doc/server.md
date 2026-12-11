@@ -84,7 +84,14 @@ caller writes after it released the mutex. No frame is logged at `info` or `debu
 options `CIVETWEB_ENABLE_WEBSOCKETS ON`, `CIVETWEB_ENABLE_SSL OFF`, `CIVETWEB_BUILD_TESTING OFF`,
 `CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF`, `CIVETWEB_ENABLE_ASAN OFF`, `BUILD_SHARED_LIBS OFF`, and the server links the
 target `civetweb-c-library`. The server uses the C API (`civetweb.h`) only. Step P4b checks the option and target names
-against civetweb's CMake files and corrects this document if one differs. civetweb v1.16 needs
+against civetweb's CMake files and corrects this document if one differs.
+
+`HttpServer::start` passes `listening_ports`, `num_threads` 8, `document_root`, `enable_directory_listing` no and
+`tcp_nodelay` 1 to civetweb. With Nagle on (civetweb's default) a small message waits for the peer's delayed ACK — about
+40 ms measured on this bench — which would put every command behind the frames of a fast stream on the wire; a command
+reply never waits behind frames.
+
+civetweb v1.16 needs
 `CMAKE_POLICY_VERSION_MINIMUM 3.5` under CMake 4 or newer, which `cmake/requirements.cmake` sets around its `CPMAddPackage`
 only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_close_connection`, `race:mg_stop`) and the master thread's socket close at stop (`race:close_all_listening_sockets`) through
 `cmake/tsan-suppressions.txt`.
