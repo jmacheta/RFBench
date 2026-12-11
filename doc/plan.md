@@ -403,12 +403,51 @@ what it needs (a new tag, a list parameter, a position value, …), and whether 
 It ends with a proposed order of the next plugin steps. The owner decides on the document. Read-only queries of documented
 FSH commands may confirm what the bench FSH20 (V3.50) supports.
 
-### P5p — FSH functions from the survey
+### P5p — FSH: full control, in sections
+
+The owner's goal (2026-12-11): every function a user reaches at the instrument's front panel is reachable remotely, done
+incrementally, one section per step, in the order of doc/analyzer_features.md "Proposed next steps". The owner's decisions:
+- Every documented query is allowed (hardware_bench.md rule 8); transducer names are listed with `MMEM:CAT?`.
+- GPS (decided for the owner from the survey): the FSH and the FieldFox use GPS to geotag results, to show position and
+  fix for drive tests and interference hunting, and to correct the frequency reference (FSH
+  `SYST:POS:GPS:CORR:FREQ?`). So: the receiver switch and its information screen as parameters (as at the front panel);
+  position, fix and satellites as read-only values with the tag `device.position` on the group, so layer 2 and recordings
+  carry the position with each frame's provenance; the frequency correction as a read-only value.
+- One shared abstraction, minimal glue: the web UI stays driven by tags and kinds only (no device-specific UI code); the
+  SCPI analyzers share their code (the FSH's settings query, command table and continuous read become a common SCPI
+  analyzer layer before a second SCPI analyzer plugin is written); a new function is a new tag in device_model.md
+  once, then a line per plugin.
+
+| Section | Scope | State |
+| --- | --- | --- |
+| P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close restores it | [ ] |
+| P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer | [ ] |
+| P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [ ] |
+| P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
+| P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started | [ ] |
+
+### P5q — LibreSDR in the soapy plugin
 
 - [ ] Not started.
 
-Scope from P5o after the owner's decision; at least the level unit (`UNIT:POW`), transducer selection and the GPS
-position, each with its bench check.
+The owner's request (2026-12-11). The LibreSDR (AD9363, Pluto-compatible firmware) is on USB (`0456:b673`, libiio) and on
+Ethernet through a USB adapter; SoapySDR's `plutosdr` module is installed. Scope: `plutosdr` joins the soapy plugin's
+driver list (no new plugin); discovery over USB and the configured network address (`soapy:driver=plutosdr,hostname=…`);
+schema from the device's ranges; receive only (TX under rule 2 later, with the LibreVNA as the signal source); its
+calibration behaviour checked from the SoapyPlutoSDR source like the LimeSDR's; hardware tests as in P5i; the maximum
+sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
+
+### P5r — LibreVNA plugin
+
+- [ ] Not started.
+
+The owner's request (2026-12-11), earlier than P9. The LibreVNA through LibreVNA-GUI's SCPI server (headless). Document
+first (doc/plugins/librevna.md from TEMPLATE.md, the review loop): VNA mode (S-parameters, sweep, IF bandwidth, stimulus
+power, calibration with the LibreCAL) and spectrum analyzer mode, mapped to the device model's tags (new tags for VNA
+functions as device_model.md changes, shared with the FSH's VNA mode P7b). Bench: port 1 → 3 dB → LibreSDR RX1A, stimulus
+≤ −20 dBm, output off at the end of every test; the LibreCAL's serial port stays closed (the GUI drives it over USB if a
+calibration step needs it — decided in the document step). Then the plugin, its unit tests on recordings and its hardware
+tests.
 
 ### P5m — Waterfall
 
@@ -454,7 +493,7 @@ shown with every trace.
 | P7a | Done: 9ef4b50 and the review fixes 5794558. R&S FSH20 plugin `fsh` in spectrum mode over SCPI/TCP, as [fsh.md](plugins/fsh.md) specifies; 30 unit and 10 hardware tests; M1–M9 measured into fsh.md. No deviations beyond recording timing |
 | P7b | FSH network analyzer mode and tracking generator, markers and native measurements |
 | P8 | SoapySDR plugin and spectrum from IQ in layer 2 |
-| P9 | LibreVNA plugin |
+| P9 | Moved to P5r (LibreVNA plugin) |
 | P10a | Done: deb87fd and the review fixes after it. Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; 33 unit and 10 hardware tests. Deviation: the generator-off bound is 20 dB below the peak plus a flat spectrum (noise peaks reach −75 dBm) |
 | P10b | process host `rfb-plugin-host`; the `rsa` plugin moves into it unchanged |
 | P11 | relay (`remote` plugin) |

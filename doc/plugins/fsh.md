@@ -83,7 +83,7 @@ booleans `0` or `1`. Pure function `parse_fsh_settings` (`Result<FshSettings>`):
 18, 20) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 have no parameter in P7a.
 
 **Never send:** `*RST`, `SYST:PRES` (reset the setup); any `INST` but `INST SAN` (the network analyzer runs the generator); `SYST:COMM:*` (changes the
-network address), `MMEM:*` (files); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` was on this
+network address), `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …; queries such as `MMEM:CAT?` are allowed, hardware_bench.md rule 8); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` was on this
 list until P5e: the continuous watch (§2d) sends it and turns it off at idle and close, so the instrument is left as the next open found it.
 
 ## 2a. Models
