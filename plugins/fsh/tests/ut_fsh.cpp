@@ -1109,6 +1109,9 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   for (Parameter const &p : session.device().schema().parameters) {
     if (p.tag == "spectrum.ref_level") {
       EXPECT_EQ(p.unit, "dBµV");
+      ASSERT_EQ(p.ranges.size(), 1u);
+      EXPECT_NEAR(p.ranges[0].min, -13.01, 1e-9); // the range follows the unit: −120 dBm + 106.99 (fsh.md §4)
+      EXPECT_NEAR(p.ranges[0].max, 136.99, 1e-9); // 30 dBm + 106.99
     }
   }
 
@@ -1118,6 +1121,30 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   EXPECT_EQ(std::get<std::string>(*find(dbuv_frame.provenance, "unit.power")), "DBUV");
   EXPECT_EQ(dbuv_frame.settings_sequence, report.settings_sequence);
   EXPECT_NEAR(frame_median(dbuv_frame), dbm_median + 106.99, 3.0) << "the trace comes in the selected unit";
+
+  // The range keeps following the unit (fsh.md §4). The DBMV write only keeps the replay in the recording's order;
+  // in V the limits are the linear conversion of the −120 and 30 dBm ends.
+  auto const dbmv_report = session.write({{Id{"unit.power"}, Value{std::string{"DBMV"}}}});
+  ASSERT_EQ(dbmv_report.results.size(), 1u);
+  EXPECT_EQ(dbmv_report.results[0].outcome, Outcome::applied) << dbmv_report.results[0].message;
+  auto const dbmv_frame = watch();
+  ASSERT_EQ(dbmv_frame.channels.size(), 1u) << "the watch delivered no usable frame";
+  EXPECT_EQ(dbmv_frame.channels[0].unit, "dBmV");
+
+  auto const v_report = session.write({{Id{"unit.power"}, Value{std::string{"V"}}}});
+  ASSERT_EQ(v_report.results.size(), 1u);
+  EXPECT_EQ(v_report.results[0].outcome, Outcome::applied) << v_report.results[0].message;
+  auto const v_frame = watch();
+  ASSERT_EQ(v_frame.channels.size(), 1u) << "the watch delivered no usable frame";
+  EXPECT_EQ(v_frame.channels[0].unit, "V");
+  for (Parameter const &p : session.device().schema().parameters) {
+    if (p.tag == "spectrum.ref_level") {
+      EXPECT_EQ(p.unit, "V");
+      ASSERT_EQ(p.ranges.size(), 1u);
+      EXPECT_NEAR(p.ranges[0].min, 2.2361452e-7, 1e-10); // 10^((−120 − 13.01)/20) V at 50 Ω
+      EXPECT_NEAR(p.ranges[0].max, 7.071312, 1e-6);      // 10^((30 − 13.01)/20) V
+    }
+  }
 }
 
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the

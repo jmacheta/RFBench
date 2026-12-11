@@ -140,6 +140,24 @@ std::string_view unit_label(std::string_view scpi) {
   return find_name(units, scpi).value_or("dBm");
 }
 
+// A level in dBm as the selected unit shows it (fsh.md §3): the dB units by their offset at 50 Ω, V and W by the same
+// conversion the sim uses, monotonic, so the ref_level range's limits map to limits. DBM and the field units stay dBm.
+double from_dbm(double dbm, std::string_view scpi) {
+  if (scpi == "DBUV") {
+    return dbm + 106.99;
+  }
+  if (scpi == "DBMV") {
+    return dbm + 46.99;
+  }
+  if (scpi == "V") {
+    return std::pow(10.0, (dbm - 13.01) / 20.0);
+  }
+  if (scpi == "W") {
+    return std::pow(10.0, (dbm - 30.0) / 10.0);
+  }
+  return dbm;
+}
+
 // The identity of an *IDN? reply when it is an FSH.
 struct Identity {
   std::string model;
@@ -723,7 +741,7 @@ Schema FshDevice::build_schema() const {
                                  "spectrum.level_unit", std::move(unit_choices)));
   auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
                               std::string{unit_label(s_.unit)}, "spectrum.ref_level", true);
-  level.ranges = {Range{-120, 30, 0}};
+  level.ranges = {Range{from_dbm(-120, s_.unit), from_dbm(30, s_.unit), 0}}; // the range follows the unit, like the value (fsh.md §4)
   out.push_back(std::move(level));
   auto offset = real_parameter("ref_level.offset", "Level offset", "a gain or loss in front of the input that the levels include.", "dB", "", true);
   offset.ranges = {Range{-200, 200, 0}};

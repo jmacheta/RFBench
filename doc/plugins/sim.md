@@ -65,7 +65,9 @@ Behavior:
   selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
   dBmV = dBm + 46.99, V and W linear),
   `provenance` carries it, the settings sequence rises, and a write of it sets `schema_changed`. As the FSH does (§3 of
-  plugins/fsh.md), the reference-level number converts with the unit, so the display axis stays on the trace.
+  plugins/fsh.md), the reference-level number converts with the unit, so the display axis stays on the trace. The sim
+  declares no range for `ref_level`, so only its value converts; the FSH converts its declared range with the same unit
+  conversion (§4 of plugins/fsh.md).
 - RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
   `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write that would leave `sweep.start`
   above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it

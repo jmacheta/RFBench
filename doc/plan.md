@@ -429,8 +429,7 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 
 P5p1 done (commit below this plan change). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
 the field units come with P5p2. The continuous status poll reads the unit too, so a front-panel change reaches the plot.
-Open: the `ref_level` range stays in dBm numbers in every unit (follow-up P5p1-r1, with the full FSH hardware rerun the
-instrument's outage prevented).
+Follow-up P5p1-r1: the `ref_level` range converts with the unit; the full FSH hardware suite passes (15/15).
 
 ### P5q — LibreSDR in the soapy plugin
 
