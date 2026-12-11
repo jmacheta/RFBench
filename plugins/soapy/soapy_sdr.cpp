@@ -6,6 +6,7 @@
 #include <SoapySDR/Errors.h>
 #include <SoapySDR/Types.hpp>
 
+#include <atomic>
 #include <exception>
 #include <map>
 #include <string>
@@ -18,6 +19,11 @@ namespace rfbench::plugins::soapy {
 namespace {
 
 using namespace rfbench::device;
+
+// The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
+// destroys (PlutoSDR_Settings.cpp:6, 17-28, 63-67), so two plutosdr devices at once would dangle; this counts the open
+// plutosdr sessions and make_soapy_sdr refuses a second one (doc/plugins/soapy.md §6a).
+std::atomic<int> plutosdr_sessions{0};
 
 SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   SoapyRangeList out;
@@ -41,7 +47,7 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
 // One SoapySDR::Device wrapped as the Soapy interface; unmake'd in the destructor, after the stream is closed.
 class SoapySdr final : public Soapy {
 public:
-  explicit SoapySdr(SoapySDR::Device *device) : device_(device) {}
+  SoapySdr(SoapySDR::Device *device, bool plutosdr) : device_(device), plutosdr_(plutosdr) {}
   ~SoapySdr() override {
     if (device_ != nullptr) {
       try {
@@ -50,6 +56,9 @@ public:
         // no exception crosses the plugin boundary; the process ends with the device anyway
       }
       device_ = nullptr;
+    }
+    if (plutosdr_) {
+      --plutosdr_sessions; // the module's single context is free again (§6a)
     }
   }
   SoapySdr(SoapySdr const &) = delete;
@@ -164,26 +173,44 @@ public:
 
 private:
   SoapySDR::Device *device_;
+  bool plutosdr_;
 };
 
 } // namespace
 
-device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial) {
+device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
+                                                      std::optional<std::string> const &uri) {
+  bool const pluto = driver == "plutosdr";
+  // The module holds one libiio context per process; take the slot atomically before the make so two concurrent plutosdr
+  // opens cannot both pass the check and dangle the first context (§6a).
+  if (pluto && plutosdr_sessions.fetch_add(1) > 0) {
+    --plutosdr_sessions;
+    return std::unexpected{Error{Code::busy, "soapy: a plutosdr device is already open; the module holds one libiio context per process", {}}};
+  }
   SoapySDR::Kwargs args;
   args["driver"] = driver;
   if (serial.has_value()) {
     args["serial"] = *serial;
   }
+  if (uri.has_value()) {
+    args["uri"] = *uri;
+  }
   SoapySDR::Device *device = nullptr;
   try {
     device = SoapySDR::Device::make(args);
   } catch (std::exception const &failure) {
+    if (pluto) {
+      --plutosdr_sessions;
+    }
     return std::unexpected{Error{Code::device_error, std::string{"soapy: cannot make the device: "} + failure.what(), {}}};
   }
   if (device == nullptr) {
+    if (pluto) {
+      --plutosdr_sessions;
+    }
     return std::unexpected{Error{Code::invalid_argument, "soapy: no device for driver " + driver, {}}};
   }
-  return std::make_unique<SoapySdr>(device);
+  return std::make_unique<SoapySdr>(device, pluto);
 }
 
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {

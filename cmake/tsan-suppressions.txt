@@ -13,3 +13,5 @@ race:mg_stop
 # The master thread closes the listening sockets after mg_stop sets the stop flag; a test that reads the ports and
 # makes no connection has no ordering between that read and the close.
 race:close_all_listening_sockets
+# libdbus inside the plutosdr module's mDNS scan (avahi) takes its locks in an order TSan reports; vendor code.
+deadlock:libdbus-1.so

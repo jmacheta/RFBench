@@ -1,6 +1,6 @@
 // The soapy plugin on the fake of the Soapy interface (doc/plugins/soapy.md §5): ranges, settings and stream samples are
 // scripted and every call is logged with its direction. No test needs SoapySDR or hardware, except the module-load test,
-// whose discover runs the real enumeration of the "lime" driver and only checks it does not fail.
+// whose discover runs the real enumeration of the drivers in the list and only checks it does not fail.
 
 #include <algorithm>
 #include <chrono>
@@ -120,7 +120,10 @@ Parameter const *find_param(Schema const &schema, std::string_view id) {
 
 class Soapy : public testing::Test {
 protected:
-  void SetUp() override { fake::fake().reset(); }
+  void SetUp() override {
+    fake::fake().reset();
+    fake::pluto_enumerated().clear();
+  }
   void TearDown() override {
     device_.reset();
     fake::fake().release_reads();
@@ -168,7 +171,7 @@ TEST_F(Soapy, TheSoapyModuleLoads) {
   auto library = PluginLibrary::load(RFBENCH_UT_MODULE_SOAPY);
   ASSERT_TRUE(library.has_value()) << library.error().message;
   EXPECT_EQ(library.value()->driver().name(), "soapy");
-  // discover runs the real enumeration of the "lime" driver; it returns with or without a device attached
+  // discover runs the real enumeration of the drivers in the list; it returns with or without a device attached
   DiscoveryContext context;
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = library.value()->driver().discover(context);
@@ -470,10 +473,10 @@ TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
   EXPECT_EQ(driver.open("soapy:driver=lime?extra=1", host_, probe_).error().code, Code::invalid_argument);
   EXPECT_EQ(driver.open("soapy:", host_, probe_).error().code, Code::invalid_argument);
   // a driver the plugin does not list is rejected before any device is made (§1)
-  auto const unlisted = driver.open("soapy:driver=plutosdr", host_, probe_);
+  auto const unlisted = driver.open("soapy:driver=rtlsdr", host_, probe_);
   ASSERT_FALSE(unlisted.has_value());
   EXPECT_EQ(unlisted.error().code, Code::invalid_argument);
-  EXPECT_NE(unlisted.error().message.find("plutosdr"), std::string::npos) << unlisted.error().message;
+  EXPECT_NE(unlisted.error().message.find("rtlsdr"), std::string::npos) << unlisted.error().message;
 }
 
 TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
@@ -489,6 +492,104 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   auto const elapsed = std::chrono::steady_clock::now() - start;
   EXPECT_LT(elapsed, 200ms);
   fake::fake().release_reads();
+}
+
+// ---- the plutosdr driver on the Pluto-like fake (doc/plugins/soapy.md §6e) ----
+
+TEST_F(Soapy, ASoapyPlutoDiscoversTheUsbAndIpAddresses) {
+  SoapyDriver driver(fake::pluto_enumerate);
+  DiscoveryContext context;
+  context.deadline = std::chrono::steady_clock::now() + 10s;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 2u);
+  EXPECT_EQ(found[0].address, "soapy:driver=plutosdr,uri=usb:3.45.5");
+  EXPECT_EQ(found[0].label, "PlutoSDR #0 usb:3.45.5"); // the module's label shows the transport (§6a)
+  EXPECT_TRUE(found[0].serial.empty());
+  EXPECT_FALSE(found[0].in_use);
+  EXPECT_EQ(found[1].address, "soapy:driver=plutosdr,uri=ip:libre.local");
+  EXPECT_EQ(found[1].label, "PlutoSDR #0 ip:libre.local");
+  EXPECT_TRUE(found[1].serial.empty());
+  EXPECT_FALSE(found[1].in_use);
+}
+
+TEST_F(Soapy, ASoapyPlutoDiscoveryMakesNoDevice) {
+  SoapyDriver driver(fake::pluto_enumerate);
+  DiscoveryContext context;
+  context.deadline = std::chrono::steady_clock::now() + 10s;
+  auto const found = driver.discover(context);
+  ASSERT_EQ(found.size(), 2u);
+  // Discovery walked the plugin's driver list and touched nothing else: it never makes a device, so the fake saw no call
+  // into the Soapy interface at all (§6a).
+  EXPECT_EQ(fake::pluto_enumerated(), (std::vector<std::string>{"lime", "plutosdr"})) << "discovery did not walk the list";
+  EXPECT_TRUE(fake::fake().calls().empty()) << "discovery touched a device";
+  EXPECT_EQ(fake::fake().setup_count, 0);
+}
+
+TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
+  fake::fake().set_pluto();
+  open();
+  Schema const schema = dev().schema();
+  EXPECT_EQ(schema.device_label, "ADALM-PLUTO"); // no "name" key and no serial, so the hardware key stands (§6b)
+  auto const *rate = find_param(schema, "rf.sample_rate");
+  ASSERT_NE(rate, nullptr);
+  ASSERT_EQ(rate->ranges.size(), 1u);
+  EXPECT_DOUBLE_EQ(rate->ranges[0].min, 25e6 / 384);
+  EXPECT_DOUBLE_EQ(rate->ranges[0].max, 61440000);
+  auto const *bandwidth = find_param(schema, "rf.bandwidth");
+  ASSERT_NE(bandwidth, nullptr);
+  EXPECT_EQ(bandwidth->ranges.size(), 11u) << "the module's discrete bandwidth list is not the schema's ranges";
+  EXPECT_DOUBLE_EQ(bandwidth->ranges.front().min, 0.2e6);
+  EXPECT_DOUBLE_EQ(bandwidth->ranges.back().max, 10e6);
+  auto const *gain = find_param(schema, "gain");
+  ASSERT_NE(gain, nullptr);
+  EXPECT_DOUBLE_EQ(gain->ranges[0].min, 0);
+  EXPECT_DOUBLE_EQ(gain->ranges[0].max, 73);
+  EXPECT_NE(find_param(schema, "gain.pga"), nullptr) << "the single PGA element is missing";
+  auto const *antenna = find_param(schema, "antenna");
+  ASSERT_NE(antenna, nullptr);
+  ASSERT_EQ(antenna->choices.size(), 1u);
+  EXPECT_EQ(antenna->choices[0].id, "a_balanced");
+  EXPECT_EQ(antenna->choices[0].label, "A_BALANCED");
+  auto const *channel = find_param(schema, "channel");
+  ASSERT_NE(channel, nullptr);
+  EXPECT_DOUBLE_EQ(channel->ranges[0].min, 0);
+  EXPECT_DOUBLE_EQ(channel->ranges[0].max, 0) << "the module exposes one channel";
+}
+
+TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
+  fake::fake().set_pluto();
+  open();
+  Values const changes{{Id{"rf.frequency"}, Value{200e6}},
+                       {Id{"rf.sample_rate"}, Value{4e6}},
+                       {Id{"rf.bandwidth"}, Value{2e6}},
+                       {Id{"gain"}, Value{30.0}},
+                       {Id{"gain.pga"}, Value{25.0}},
+                       {Id{"antenna"}, Value{std::string{"a_balanced"}}},
+                       {Id{"channel"}, Value{std::int64_t{0}}},
+                       {Id{"trace.fft_size"}, Value{std::int64_t{1024}}},
+                       {Id{"trace.window"}, Value{std::string{"hann"}}}};
+  (void)written(changes);
+  acquire_until(2);
+  EXPECT_FALSE(fake::fake().saw_tx()) << "the plugin made a call with SOAPY_SDR_TX";
+  EXPECT_TRUE(fake::fake().every_setup_skips_calibration()) << "a stream was set up without skipCal (§2b)";
+}
+
+TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
+  fake::fake().set_pluto();
+  auto opened = open_soapy(fake::make(), host_, probe_, clock_, "CS16");
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device_ = std::move(*opened);
+  EXPECT_EQ(fake::fake().last_setup_format, "CS16");
+  acquire_until(2);
+  auto const frames = probe_.frames();
+  ASSERT_GE(frames.size(), 1u);
+  auto const *samples = std::get_if<std::vector<std::complex<float>>>(&frames[0].channels[0].data);
+  ASSERT_NE(samples, nullptr);
+  ASSERT_EQ(samples->size(), 4096u);
+  // the fake generated a unit-amplitude tone at the 2048 full scale; the plugin divides by it, so every sample is full scale
+  for (std::complex<float> const &sample : *samples) {
+    EXPECT_NEAR(std::abs(sample), 1.0F, 0.01F) << "a CS16 block was not converted to full-scale complex floats";
+  }
 }
 
 } // namespace

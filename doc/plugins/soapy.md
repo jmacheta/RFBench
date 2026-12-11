@@ -1,26 +1,31 @@
 # Plugin `soapy`: SDRs over SoapySDR (LimeSDR first), receive only
 
 Step P5i implements a receive-only SDR plugin over the SoapySDR C++ API, so the LimeSDR and later other SDRs share one
-plugin. The bench unit is a **LimeSDR-USB** (USB 3.0, `1d50:6108`, LimeSuite 23.11, SoapySDR 0.8.1). Facts come from the
-installed headers (`/usr/include/SoapySDR`, 0.8.1) and the SoapySDR/LimeSuite API model; a fact that only a measurement can
-settle is listed in §5 "P5i measurements". **Receive only:** nothing in this plugin transmits (§2 safety).
+plugin. Step P5q adds the `plutosdr` driver (§6); its bench unit is the **LibreSDR** (AD9363, Pluto-compatible firmware).
+The LimeSDR bench unit is a **LimeSDR-USB** (USB 3.0, `1d50:6108`, LimeSuite 23.11, SoapySDR 0.8.1). Facts come from the
+installed headers (`/usr/include/SoapySDR`, 0.8.1), the SoapySDR/LimeSuite API model and the SoapyPlutoSDR sources (§6);
+a fact that only a measurement can settle is listed in §5 "P5i measurements" and §6 "P5q measurements". **Receive only:**
+nothing in this plugin transmits (§2 safety).
 
 ## 1. Identity and connection
 
 - SoapySDR, the C++ `SoapySDR::Device` interface (0.8.1). The plugin links the import target `SoapySDR` and is built only
   when `find_package(SoapySDR CONFIG QUIET)` finds it (`plugins/CMakeLists.txt`); CI, which has no SoapySDR, builds the rest
   without it.
-- Address: `soapy:driver=<driver>[,serial=<serial>]`, e.g. `soapy:driver=lime` or `soapy:driver=lime,serial=0009070602503135`.
-  `driver` selects the SoapySDR driver to open; `serial` picks one unit when a driver has several. The plugin defines no
+- Address: `soapy:driver=<driver>[,serial=<serial>][,uri=<uri>]`, e.g. `soapy:driver=lime` or
+  `soapy:driver=lime,serial=0009070602503135`. `driver` selects the SoapySDR driver to open; `serial` picks one unit when a
+  driver has several; `uri` is the plutosdr locator, the libiio context URI of the unit (§6a). The plugin defines no
   other address option; `open` returns `Error{Code::invalid_argument}` naming the first option of an address that has any.
-- **Discovery enumerates only the drivers in the plugin's list** (default `lime`), one `SoapySDR::Device::enumerate("driver=<name>")`
-  per driver — never an unfiltered `enumerate()` — so no other module opens a device (the PlutoSDR, LibreCAL and ST-Link stay
-  untouched) and no serial port is opened. **Only drivers in the list are opened**: an address whose `driver` is not in the
-  list is `invalid_argument` before any `SoapySDR::Device::make`, so no other module's device is ever reached through an
-  address either. The list is the plugin's own (default `lime`); an address cannot widen it.
-  Each enumerated device becomes `Found{address "soapy:driver=<driver>,serial=<serial>", label "<name> <serial>", serial, in_use}`;
-  `in_use` is true when the address is in `DiscoveryContext::open`. A device without a serial is listed by its driver address
-  (no `serial=` part); two serial-less devices of one driver then collapse into one entry.
+- **Discovery enumerates only the drivers in the plugin's list** (`lime` and `plutosdr`, §6), one
+  `SoapySDR::Device::enumerate("driver=<name>")` per driver — never an unfiltered `enumerate()` — so no other module opens
+  a device (the LibreCAL and the ST-Link stay untouched) and no serial port is opened. **Only drivers in the list are
+  opened**: an address whose `driver` is not in the list is `invalid_argument` before any `SoapySDR::Device::make`, so no
+  other module's device is ever reached through an address either. The list is the plugin's own; an address cannot widen it.
+  Each enumerated device becomes `Found{address, label, serial, in_use}`: the address is `soapy:driver=<driver>` plus
+  `,serial=<serial>` when the enumeration carries a serial and `,uri=<uri>` when it carries one (§6a); the label is the
+  enumeration's `name` plus the serial, or its `label` when it carries no `name` (§6a); `in_use` is true when the address is
+  in `DiscoveryContext::open`. A device without a serial and without a uri is listed by its driver address (no `serial=` or
+  `uri=` part); two such devices of one driver then collapse into one entry.
 - The bench unit (read on 2026-12-11): `driver=lime, label=LimeSDR-USB [USB 3.0] 9070602503135, media=USB 3.0, module=FX3,
   name=LimeSDR-USB, serial=0009070602503135`. Native stream formats include `CS16` and `CF32`.
 - One unit per address. The plugin holds one `SoapySDR::Device` per open device; SoapySDR's `Device::make`/`unmake` pair is
@@ -63,9 +68,9 @@ The methods the plugin uses (all with `direction = SOAPY_SDR_RX`):
 ### 2b. Safety: receive only, and calibration
 
 **Receive only.** The plugin never calls `setupStream` with `SOAPY_SDR_TX`, never `writeStream`, and never sets frequency,
-gain, antenna or bandwidth in the TX direction. A unit test (`ASoapyMakesNoTransmitCall`) asserts the fake saw no call with
-`SOAPY_SDR_TX` and that every stream it set up carried `skipCal=true`. The schema has no transmit parameter and no transmit
-action.
+gain, antenna or bandwidth in the TX direction. The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake,
+`ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake, §6e) assert the fake saw no call with `SOAPY_SDR_TX` and that every
+stream it set up carried `skipCal=true`. The schema has no transmit parameter and no transmit action.
 
 **Calibration.** SoapyLMS7 (LimeSuite 23.11, `SoapyLMS7/Settings.cpp` and `Streaming.cpp`) queues a calibration of the
 channel with component `RF` in four calls: `setupStream`, `setBandwidth`, `setAntenna` and `setFrequency`. It runs the queue
@@ -73,13 +78,15 @@ in `activateStream` (`Calibrate(dir == SOAPY_SDR_TX, ch, bw, 0)`, Streaming.cpp:
 argument `skipCal=true`. The LMS7002M RX calibration uses the chip's internal TX-to-RX loopback, so the plugin sets up every
 stream it creates with `skipCal=true` and no calibration runs; the calls still queue, `skipCal` only stops them running. The
 cost is no automatic DC offset and IQ imbalance correction: a DC spike at the center of the trace is expected. `setSampleRate`
-and `setGain` queue no calibration.
+and `setGain` queue no calibration. The `plutosdr` module carries no calibration code at all — no RX call of the plugin
+triggers one and none drives the TX path (§6c).
 
 ### 2c. Open and close
 
-`open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host, device::Progress &progress, device::Clock const &clock)` builds
-the device (the driver and serial are already in the `Soapy`: `make_soapy_sdr` passes them to `SoapySDR::Device::make`, and
-`open` matches the address serial there):
+`open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host, device::Progress &progress, device::Clock const &clock,
+std::string const &stream_format = "CF32")` builds the device (the driver, serial and uri are already in the `Soapy`:
+`make_soapy_sdr` passes them to `SoapySDR::Device::make`, and `open` matches the address keys there). `stream_format` is
+the wire format of the RX stream the driver uses (§6d); the default is the format every driver but plutosdr keeps.
 
 1. Read identity (`driver_key`, `hardware_key`, `hardware_info`); the serial and name from `hardware_info`.
 2. `num_channels(SOAPY_SDR_RX)`; the plugin receives on channel 0 (`channel` parameter, §4).
@@ -90,8 +97,8 @@ the device (the driver and serial are already in the `Soapy`: `make_soapy_sdr` p
    the current frequency and bandwidth, keeping the ones inside their ranges (a frequency outside is replaced by 100 MHz, a
    bandwidth by the sample rate, each clamped into its range). SoapyLMS7 needs the sample rate configured before
    `activateStream`.
-5. Set the stream: `setup_stream(SOAPY_SDR_RX, "CF32", {channel}, {skipCal: "true"})`, `activate_stream` (§2b). The read
-   block is the FFT size (§3); buffers are allocated here and reused across frames.
+5. Set the stream: `setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})`, `activate_stream` (§2b). The
+   read block is the FFT size (§3); buffers are allocated here and reused across frames.
 6. Read every setting back (§4); the settings sequence starts at 1; `Schema::device_label` is `<name> <serial>`.
 
 `open` reports `busy_until` around the whole initialize and checks `progress.stop_requested()` at the start and after the
@@ -160,7 +167,8 @@ restarts (`x` at 0) and the trace buffers are re-sized when `trace.fft_size` cha
 
 Ranges "from the device" are read at open (`getSampleRateRange`, `getBandwidthRange`, `getFrequencyRange`, `getGainRange`,
 `listGains`, `listAntennas`) and are the plugin's `ranges`; a write outside a range is rejected without a SoapySDR call, as is
-a value of a wrong type. The plugin receives on the RX direction only.
+a value of a wrong type. The plugin receives on the RX direction only. The `plutosdr` driver carries the same ids, labels,
+units and tags; its ranges and lists are the device's own, read the same way (§6b).
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -191,9 +199,10 @@ Rules of the rows:
   correct on the new channel.
 - **Read-only.** A write to an `info.*` id is `rejected` "read-only"; the schema marks them `access: read`.
 - **`rf.sample_rate` does not rebuild the stream.** SoapyLMS7 deactivates and re-activates its own streams inside
-  `setSampleRate` (Settings.cpp:436-460), so the plugin only writes the rate and reads it back; the `iq` run restarts with
-  the settings sequence (`x` at 0). A driver that cannot re-tune a running stream would need the rebuild; the plugin's list
-  holds SoapyLMS7 only.
+  `setSampleRate` (Settings.cpp:436-460) and SoapyPlutoSDR resizes its own buffer inside `setSampleRate`
+  (PlutoSDR_Settings.cpp:571-572, under the driver's stream mutex), so the plugin only writes the rate and reads it back;
+  the `iq` run restarts with the settings sequence (`x` at 0). A driver that cannot re-tune a running stream would need the
+  rebuild; neither driver in the list is one.
 - **`info.serial` is empty on the LimeSDR-USB**, which does not report its serial through `getHardwareInfo`; the discovery
   finds the serial by enumeration (§1), so the address and the `Found` carry it even though `info.serial` does not.
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
@@ -203,7 +212,8 @@ Rules of the rows:
 - Unit tests (`rfbench_ut_soapy`, suite `Soapy`) run on the fake of the `Soapy` interface (`tests/fake_soapy.hpp`) through
   `open_soapy` with the fake injected: ranges, settings and stream samples are scripted and every call (with its direction) is
   logged. No SoapySDR and no hardware, except `TheSoapyModuleLoads`, which loads the built module and lets its discovery
-  enumerate the `lime` driver (it only checks that enumeration does not fail).
+  enumerate the drivers in the list (it only checks that enumeration does not fail). The plutosdr unit tests run on the
+  fake's Pluto-like script and the driver's fake enumeration (§6e).
 - Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, label `hardware`, `TIMEOUT` per test; skipped unless
   `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). They open the real `SoapySdr` and
   run receive-only; every test deactivates and closes the stream on every path, also on failure, and has a time limit.
@@ -285,3 +295,184 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
   every frame the plugin delivers, `iq` included: 517 frames/s at 2 MS/s (488 blocks + 29 traces) and 12237 frames/s at
   50 MS/s.
 - **Close during a read:** 43 ms, within 200 ms.
+
+## 6. The `plutosdr` driver (LibreSDR)
+
+Step P5q adds the `plutosdr` driver (SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR 0.8.1) to the plugin's driver list. The
+bench unit is a **LibreSDR** (AD9363, Pluto-compatible firmware, USB `0456:b673`), attached over USB and over Ethernet
+(`libre.local` = 192.168.1.10, host side 192.168.1.20/24). Everything of §1–§5 holds: the same seam (§2a), the same
+receive-only rule (§2b), the same schema ids, labels, units and tags (§4, the consistency rule of plan P5p), the same
+streams and acquire (§3). This section lists what differs. The module facts are cited from its sources
+(`~/Dokumenty/strata/v2/soapyplutosdr-0.2.2/`, the installed module's sources); a fact that only a measurement can settle
+is in "P5q measurements".
+
+### 6a. Address and discovery
+
+- Address: `soapy:driver=plutosdr,uri=<uri>`, where `<uri>` is the unit's libiio context URI — `usb:3.45.5` (USB) or
+  `ip:libre.local` (Ethernet). `open` passes `uri` to `SoapySDR::Device::make` as a kwarg; the module opens the context
+  from it (constructor, PlutoSDR_Settings.cpp:19-22). The locator keys `driver`, `serial` and `uri` are accepted on any
+  driver address and passed through; `serial` is the lime locator and the plutosdr module ignores it (it reads `uri`, or
+  `hostname`, which the plugin does not expose), so `soapy:driver=plutosdr,serial=…` opens the module's default context
+  (USB). An address option (`?…`) is still `invalid_argument` for every driver (§1).
+- Discovery: `SoapySDR::Device::enumerate("driver=plutosdr")` lists the LibreSDR twice — once per transport — with the
+  kwargs `device`, `uri` and `label` (`PlutoSDR #0 usb:3.45.5`, `PlutoSDR #0 ip:libre.local`) and no `serial` and no
+  `name` (PlutoSDR_Registration.cpp:94-134). The plugin turns each into `Found{address "soapy:driver=plutosdr,uri=<uri>",
+  label <the module's label>, serial "", in_use}`. The label shows the transport, so the user can tell the two entries
+  apart; the display-name rule of P5n holds — label plus a short serial, and a plutosdr device has no serial in the
+  enumeration, so its display name is the label.
+- Cost of a round: one enumeration with the device present takes about 1.6 s — the module scans `local`, then
+  `usb=0456:b673` after a deliberate 500 ms sleep that keeps it from racing other drivers' USB enumeration
+  (PlutoSDR_Registration.cpp:27-77), then `ip` (the network/mDNS scan). The module caches its results in a process-wide
+  static (PlutoSDR_Registration.cpp:10-14), so every round after the first in one server process returns the cache at
+  once. The device list (P5n) discovers 2 s after each round: the first round pays the scan, the later ones do not, and a
+  device unplugged mid-run stays listed until the server restarts — the module's cache, which the plugin does not patch.
+- Discovery never calls `make`: the enumeration only opens and destroys a libiio context to check that the device carries
+  `ad9361-phy`, `cf-ad9361-lpc` and `cf-ad9361-dds-core-lpc` (PlutoSDR_Registration.cpp:116-138). The constructor's writes
+  (§6c) happen once per open device, at `open`, so the plugin never opens a second session on the same device.
+- One session per process: the module holds its libiio context in a file-static that the first `make` creates and the
+  first destructor destroys, reused by every later `make` regardless of its `uri` (PlutoSDR_Settings.cpp:6, 17-28, 63-67).
+  Two plutosdr addresses open at once would therefore share one context and the first close would leave the other device's
+  pointers dangling. The plugin holds at most one plutosdr device per process: a second `open` of a plutosdr address while
+  one is open returns `Error{Code::busy}` naming the module's single context. An address without `uri` opens the module's
+  default context (USB, PlutoSDR_Settings.cpp:26).
+- The serial: the module's `getHardwareInfo` carries the libiio context attributes, `hw_serial` among them
+  (PlutoSDR_Settings.cpp:102-107), but no `serial` key — so `info.serial` is empty and the enumeration carries no serial;
+  the unit is identified by its `uri`.
+
+### 6b. Schema from the device's ranges
+
+The schema carries the parameters of §4 — for those the device reports every function, so none is absent (the module also
+exposes temperature and supply-voltage sensors, PlutoSDR_Settings.cpp:199-241, which §4 does not list and the schema does
+not carry); its ranges and lists are the device's own, read at open:
+
+| Id | What the device reports (source) |
+| --- | --- |
+| `rf.frequency` | 70 MHz – 6 GHz (`getFrequencyRange`, PlutoSDR_Settings.cpp:531-535) |
+| `rf.sample_rate` | 25e6/384 ≈ 65.1 kHz – 61.44 MHz with libad9361, 25e6/96 ≈ 260.4 kHz – 61.44 MHz without (`getSampleRateRange`, PlutoSDR_Settings.cpp:647-663) |
+| `rf.bandwidth` | the module's discrete list 0.2, 1, 2, …, 10 MHz (`listBandwidths`, PlutoSDR_Settings.cpp:703-719); SoapySDR's default `getBandwidthRange` turns it into one range per value, so a write outside the list is rejected (§4) |
+| `gain` | 0 – 73 dB (`getGainRange` RX, PlutoSDR_Settings.cpp:461-467) |
+| `gain.pga` | the single element `PGA` (`listGains`, PlutoSDR_Settings.cpp:377-382), 0 – 73 dB |
+| `antenna` | one choice, `A_BALANCED` (`listAntennas` RX, PlutoSDR_Settings.cpp:327-333); `getAntenna` reports `A_BALANCED` without reading the device (PlutoSDR_Settings.cpp:350-362), so an antenna write reads back applied |
+| `channel` | 0 – 0: `getNumChannels` returns 1 in both directions (PlutoSDR_Settings.cpp:117-120), so a write to another channel is rejected |
+| `trace.fft_size`, `trace.window` | plugin-side, unchanged (§4) |
+| `info.driver`, `info.hardware` | `PlutoSDR`, `ADALM-PLUTO` (PlutoSDR_Settings.cpp:76-84) |
+| `info.serial` | empty: the module reports no `serial` key (§6a) |
+| `info.name` | the hardware key `ADALM-PLUTO`: the module reports no `name` key, so the plugin falls back to the hardware key (§6a) |
+
+### 6c. Calibration and safety (receive only)
+
+**Calibration, from the module's source (not by experiment):** SoapyPlutoSDR 0.2.2 contains no calibration code — no libiio
+calibration call, no libad9361 calibration function, no write to any calibration attribute (a search of
+PlutoSDR_Registration.cpp, PlutoSDR_Settings.cpp, PlutoSDR_Streaming.cpp and SoapyPlutoSDR.hpp matches none of them). No
+RX call the plugin makes — `setFrequency`, `setSampleRate`, `setBandwidth`, `setGain`, `setAntenna`, `setupStream`,
+`activateStream`, `readStream` — therefore triggers an AD9363 calibration from the module side, and none drives the TX
+path. (`setSampleRate` may load a decimation FIR through libad9361's `ad9361_set_bb_rate`, PlutoSDR_Settings.cpp:596-599:
+a filter load, not a calibration. What the device's own firmware does on its own is outside the module's source; the
+module neither triggers nor performs a calibration, and a calibration emits nothing over the air — the AD9363's RX
+calibration routes the TX path inside the chip.) No call drives the TX output, so there is nothing to avoid before a
+hardware run.
+
+**The only TX-direction write the module makes on its own during a receive-only session is the constructor's** (`make`):
+`setAntenna(SOAPY_SDR_TX, 0, "A")` writes the TX `rf_port_select` register (PlutoSDR_Settings.cpp:46) — a port-selection
+register write, not a transmission; no signal leaves the chip. The constructor also sets the RX antenna `A_BALANCED` and
+the RX gain mode manual (PlutoSDR_Settings.cpp:44-45). `make` runs once per open device (discovery never calls it, §6a),
+and the TX antenna write is the module's, not a transmission. The module carries TX-direction methods
+(`setFrequency`, `setSampleRate`, `setBandwidth`, `setGain`, `setupStream`, `closeStream`, `writeStream` with
+`SOAPY_SDR_TX`), but the plugin never calls one (§2b); an RX `setupStream` powers the RX LO up and `closeStream` powers it
+down, and only a TX `setupStream` powers the TX LO (PlutoSDR_Streaming.cpp:115-116, 127-128, 148-149, 160-161) — which
+never happens here. `setSampleRate` calls libad9361's `ad9361_set_bb_rate` outside the direction branch
+(PlutoSDR_Settings.cpp:596-599): a baseband filter and rate setup, register writes, not a transmission.
+
+The plugin stays receive only exactly as for the LimeSDR (§2b): no TX `setupStream`, no `writeStream`, no TX-direction
+setter; `ASoapyPlutoMakesNoTransmitCall` asserts it on the Pluto-like fake. Bench facts
+([hardware_bench.md](../development/hardware_bench.md)): TX1/TX2 end in open attenuators with nothing behind them, so LO
+leakage there is harmless (owner, 2026-12-11); RX1A receives the LibreVNA's port 1 through 3 dB; the hardware tests need
+no signal and do not touch the LibreVNA; no serial port is opened (the PlutoSDR console stays closed). One hardware run
+at a time, every test with a time limit, streams deactivated and closed on every path.
+
+### 6d. Streams, formats and gaps
+
+- The module always reads CS16 from the device (12-bit LSB-aligned int16 I/Q, full scale 2048,
+  `getNativeStreamFormat`, PlutoSDR_Streaming.cpp:26-35) and converts in the host per the requested format: `CF32` in its
+  own per-sample loop (`recv`, PlutoSDR_Streaming.cpp:406-415), `CS16` as a memcpy (PlutoSDR_Streaming.cpp:401-404). It
+  supports `CF32`, `CS16`, `CS12` and `CS8` (`getStreamFormats`, PlutoSDR_Streaming.cpp:14-24); the wire traffic is the
+  same for `CF32` and `CS16` — the format only moves the int16 → complex float conversion between the module and the
+  plugin.
+- The plugin converts a `CS16` block to full-scale complex floats itself (divide by 2048, the module's native RX full
+  scale, `getNativeStreamFormat`, PlutoSDR_Streaming.cpp:26-35); the `Soapy` seam has no native-format getter, so the
+  full-scale constant lives in the plugin per driver and the seam stays as it is (§2a, no new interface). The format is
+  per driver: lime keeps `CF32` (P5i: 50 MS/s, §5); plutosdr measured `CF32` and `CS16` identical on both transports
+  (8 MS/s = 64 MB/s, "P5q measurements"), so it keeps `CF32` too. CS8/CS12 are not measured and not kept.
+- Gaps: the module's `readStream` never reports `SOAPY_SDR_OVERFLOW` — any refill failure becomes `SOAPY_SDR_TIMEOUT`
+  (PlutoSDR_Streaming.cpp:377-382) — and it sets no stream time (`readStreamStatus` returns `SOAPY_SDR_NOT_SUPPORTED`,
+  PlutoSDR_Streaming.cpp:263-271, and `recv` never writes `timeNs`). The plugin's gap detection (§3) therefore has nothing
+  to see on this driver: a stall shows up as the measured rate falling below the device's read-back rate, not as a `gap`,
+  and a short block is delivered as it comes. The rate test's measured-rate criterion is the real one here.
+- Close: `readStream` blocks in `iio_buffer_refill` for at most one buffer fill (the module targets ~60 fills/s,
+  PlutoSDR_Streaming.cpp:273-295), so `close` during a read returns within 200 ms like on the LimeSDR (§2c).
+
+### 6e. Tests
+
+Unit tests (suite `Soapy`, on the fake's Pluto-like script — one channel, the `PGA` element, `A_BALANCED`, the module's
+ranges, CS16 full scale 2048 — and the driver's fake enumeration):
+
+- `ASoapyPlutoDiscoversTheUsbAndIpAddresses` — discovery lists the two URIs as two addresses with the module's labels and
+  no serial.
+- `ASoapyPlutoDiscoveryMakesNoDevice` — discovery touches nothing but the enumeration: no call into the `Soapy` interface,
+  no `make`.
+- `ASoapyPlutoBuildsTheSchemaFromItsRanges` — the schema's ranges, gain element and antenna choices come from the fake's
+  Pluto-like ranges and lists.
+- `ASoapyPlutoMakesNoTransmitCall` — no call with `SOAPY_SDR_TX` over open, a write of every setting and an acquire, and
+  every stream carried `skipCal=true`.
+- `ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats` — a `CS16` open delivers iq blocks as complex floats at the
+  fake's 2048 full scale, and `setup_stream` carried `CS16`.
+
+Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, label `hardware`, `TIMEOUT` per test, skipped unless
+`RFBENCH_HARDWARE=1`), parameterized by transport (`usb`, `ip`). A variant skips — with a message naming the transport and
+the address — when its transport is not found, and also when its address is listed but the open fails: the module's cache
+can list a device that is no longer attached (§6a), and an open that fails then is the clean skip, not a failure. They open
+the real `SoapySdr` and run receive only; every test deactivates and closes the stream on every path, also on failure, and
+has a time limit. The rate tests are measured in a Release build (§5's note holds).
+
+| Test | What it does and expects |
+| --- | --- |
+| `APlutoSdrIsDiscovered` | `driver.discover` lists this transport's address `soapy:driver=plutosdr,uri=…` with the module's label naming the transport |
+| `APlutoSdrOpens` | opens through the uri; `info.hardware` is `ADALM-PLUTO`; prints the (empty) serial, the ranges and the antenna choices |
+| `APlutoSdrReadsBackEverySetting` | writes each setting to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
+| `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | 2 MS/s, 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
+| `APlutoSdrFindsTheHighestSustainableSampleRate` | steps the ladder 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the rate write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
+| `APlutoSdrTraceFrameAtOneHundredMHz` | a `trace` frame at 100 MHz center: `N` bins, dBFS, finite, axis around the center |
+| `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
+| `APlutoSdrSecondOpenIsBusy` | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
+
+Manual bench checks of the step: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
+web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `webui/e2e/manual/p5q.ts`.
+
+### P5q measurements
+
+Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR 0.8.1) in a Release build on 2026-12-11.
+
+- **Discovery round:** the first `plutosdr` enumeration in a process takes 1577 ms — the USB scan after the module's 500 ms
+  sleep plus the network/mDNS scan; every later round in the same process returns the module's cache in 0 ms. A full
+  `rfb devices` round (all plugins, fresh process) takes 2.04 s. The device list (P5n) discovers 2 s after each round: the
+  first round pays the scan, the later ones do not (§6a).
+- **10 s of `iq` at 2 MS/s:** USB and Ethernet identical: 4929 iq frames, 20 189 184 samples in 10.01 s, 0 gaps,
+  0 x-discontinuities, mean 2.02 MS/s.
+- **Rate ladder (§6e), 10 s a step, first 100 ms skipped.** Asked → device reads back, measured in MS/s (MB/s of CF32),
+  0 gaps at every step:
+  - USB, CF32: 1→1.00 (8.0), 2→2.00 (16.0), 2.5→2.50 (20.0), 3→2.99 (23.9), 4→3.99 (31.9), 5→4.98 (39.8), 6→5.99 (47.9),
+    8→7.89 (63.1) sustained; 10→7.92 (63.4) **not sustained**. Highest sustained **8 MS/s = 64 MB/s**.
+  - USB, CS16: the same ladder, 8→7.87 (63.0) sustained; 10→7.91 (63.2) not sustained. Highest **8 MS/s = 64 MB/s**.
+  - Ethernet, CF32: 8→7.88 (63.0) sustained; 10→7.89 (63.1) not sustained. Highest **8 MS/s = 64 MB/s**.
+  - Ethernet, CS16: 8→7.85 (62.8) sustained; 10→7.89 (63.1) not sustained. Highest **8 MS/s = 64 MB/s**.
+  - **CF32 and CS16 are identical on both transports** — the wire is always CS16 on this module and the format only moves
+    the int16 → float conversion, which at 8 MS/s is not the host's limit — so the driver keeps `CF32` (§6d). The ~8 MS/s
+    cap is the device's own (the same over USB 2.0 and over Ethernet), not the host link's.
+- **`trace` at 100 MHz center, 2 MS/s, FFT 4096:** 4096 bins, axis 99–101 MHz, maximum −67.6 dBFS (USB) and −70.9 dBFS
+  (Ethernet) — a live signal on the RX port.
+- **Trace frames/s (`rfb serve --log-level info`, 30 s watch, the Device screen watches the trace stream only):** 28.7
+  frames/s client-side at 2 MS/s — the bound of §3, the same as the LimeSDR. The server's own statistics line counts every
+  frame the plugin delivers, `iq` included: 514–518 frames/s at 2 MS/s (488 blocks + ~28 traces).
+- **Close during a read:** 3 ms on both transports, within 200 ms.
+- **Second open is busy:** with one plutosdr device open, a second open of any plutosdr address returns `Error{Code::busy}`
+  naming the module's single context (§6a).

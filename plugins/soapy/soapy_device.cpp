@@ -31,9 +31,10 @@ constexpr long soapysdr_not_supported = -5;
 // The read timeout of one read_stream call, in microseconds: short enough that a close is seen within ~50 ms (§3).
 constexpr long read_timeout_us = 50000;
 
-// The stream format the plugin sets up: complex float32, the Device model's complex sample type (§3). CF32 is the faster of
-// the two wire formats on this bench (§5), so no CS16 conversion is kept.
-constexpr char const *stream_format = "CF32";
+// The native RX full scale of the plutosdr module's CS16 stream (SoapyPlutoSDR getNativeStreamFormat,
+// PlutoSDR_Streaming.cpp:26-35); the plugin's CS16 path converts the module's int16 I/Q pairs by this (doc/plugins/soapy.md
+// §6d). LimeSDR keeps CF32 (§5), so no other full scale is needed.
+constexpr float cs16_full_scale = 2048.0F;
 
 // The sample rate the open writes, clamped into the device's range (§2c).
 constexpr double default_sample_rate = 2e6;
@@ -145,7 +146,8 @@ bool value_equals(Value const &a, Value const &b) {
 // thread; no locks inside (§4.1).
 class SoapyDevice final : public Device {
 public:
-  explicit SoapyDevice(std::unique_ptr<Soapy> sdr) : sdr_(std::move(sdr)) {}
+  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string stream_format)
+      : sdr_(std::move(sdr)), stream_format_(std::move(stream_format)), cs16_(stream_format_ == "CS16") {}
   ~SoapyDevice() override;
   SoapyDevice(SoapyDevice const &) = delete;
   SoapyDevice &operator=(SoapyDevice const &) = delete;
@@ -173,6 +175,10 @@ private:
   Frame make_trace_frame(std::size_t count, bool gap);
 
   std::unique_ptr<Soapy> sdr_;
+
+  // The RX wire format this device sets up (§6d); the CS16 path converts the module's int16 blocks by cs16_full_scale.
+  std::string stream_format_;
+  bool cs16_ = false;
 
   // identity and ranges, read at open (§2c)
   std::string driver_key_;
@@ -211,6 +217,7 @@ private:
   bool stream_active_ = false;
   std::size_t read_block_ = 0; // samples read per read_stream call, == fft_size_
   std::vector<std::complex<float>> read_buffer_;
+  std::vector<std::int16_t> cs16_buffer_; // the CS16 read buffer: 2 * read_block_ interleaved I/Q int16 (§6d)
   std::vector<std::complex<float>> fft_buffer_;
   std::vector<float> window_table_; // the window's coefficients of the current size, computed once (§3)
   double window_gain_ = 1.0;        // the sum of window_table_, the trace's normalisation
@@ -358,7 +365,7 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
 // Sets up the RX stream on the current channel and activates it when asked (§2c step 5); a rebuild while idle does not
 // activate, so an idle device stays idle (§3).
 Result<void> SoapyDevice::setup_and_activate(bool activate) {
-  auto const stream = sdr_->setup_stream(soapysdr_rx, stream_format, std::vector<std::size_t>{channel_}, {{"skipCal", "true"}});
+  auto const stream = sdr_->setup_stream(soapysdr_rx, stream_format_, std::vector<std::size_t>{channel_}, {{"skipCal", "true"}});
   if (!stream) {
     return std::unexpected(stream.error());
   }
@@ -395,6 +402,9 @@ Result<void> SoapyDevice::teardown_stream() {
 // window changes, never per block (§3).
 void SoapyDevice::prepare_trace() {
   read_buffer_.assign(read_block_, std::complex<float>{});
+  if (cs16_) {
+    cs16_buffer_.assign(2 * read_block_, 0); // the module's CS16 read fills interleaved I/Q int16 pairs (§6d)
+  }
   fft_buffer_.assign(static_cast<std::size_t>(fft_size_), std::complex<float>{});
   window_table_ = window_table(window_, static_cast<std::size_t>(fft_size_));
   window_gain_ = std::accumulate(window_table_.begin(), window_table_.end(), 0.0);
@@ -869,7 +879,8 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       have_stream_time_ = false; // the restarted run has a clock of its own
       provenance_valid_ = false;
     }
-    StreamRead const read = sdr_->read_stream(stream_, read_buffer_.data(), read_block_, read_timeout_us);
+    void *const read_target = cs16_ ? static_cast<void *>(cs16_buffer_.data()) : static_cast<void *>(read_buffer_.data());
+    StreamRead const read = sdr_->read_stream(stream_, read_target, read_block_, read_timeout_us);
     if (read.result == soapysdr_overflow) {
       // Samples were lost before the next block: mark it gap and skip one block of iq time (§3); the stream clock is
       // re-baselined, so the jump check does not count the same loss a second time.
@@ -891,6 +902,14 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
     std::size_t const count = static_cast<std::size_t>(read.result);
     if (count == 0) {
       continue;
+    }
+    if (cs16_) {
+      // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to the full-scale complex floats the Device model
+      // delivers (§6d), so the frames and the FFT see the same buffer as on a CF32 stream.
+      for (std::size_t n = 0; n < count; ++n) {
+        read_buffer_[n] = std::complex<float>(static_cast<float>(cs16_buffer_[2 * n]) / cs16_full_scale,
+                                              static_cast<float>(cs16_buffer_[2 * n + 1]) / cs16_full_scale);
+      }
     }
     double const block_s = sample_rate_ > 0 ? static_cast<double>(count) / sample_rate_ : 0;
     long long const half_sample_ns = sample_rate_ > 0 ? static_cast<long long>(0.5e9 / sample_rate_) : 0;
@@ -923,8 +942,9 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
 
 } // namespace
 
-Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &host, Progress &progress, Clock const &clock) {
-  auto device = std::make_unique<SoapyDevice>(std::move(sdr));
+Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &host, Progress &progress, Clock const &clock,
+                                           std::string const &stream_format) {
+  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format);
   progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
   auto const initialized = device->initialize(progress);
   progress.not_busy();
@@ -935,6 +955,8 @@ Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &hos
 }
 
 // ---- driver ----
+
+SoapyDriver::SoapyDriver(EnumerateFn enumerate) : enumerate_(enumerate) {}
 
 std::string_view SoapyDriver::name() const {
   return "soapy";
@@ -947,16 +969,31 @@ std::vector<Found> SoapyDriver::discover(DiscoveryContext const &context) {
       break; // discovery returns by the deadline with what it has (device model §10)
     }
     // Only the drivers in the list are enumerated, so no other module opens a device (§1).
-    for (auto const &info : enumerate_soapy(driver)) {
+    for (auto const &info : enumerate_(driver)) {
       auto const driver_it = info.find("driver");
       std::string const found_driver = driver_it != info.end() ? driver_it->second : driver;
       auto const serial_it = info.find("serial");
       std::string const serial = serial_it != info.end() ? serial_it->second : std::string{};
+      auto const uri_it = info.find("uri");
+      std::string const uri = uri_it != info.end() ? uri_it->second : std::string{};
+      // The label is the enumeration's name plus the serial, or its label when it carries no name — the plutosdr module's,
+      // which shows the transport in it (§6a).
       auto const name_it = info.find("name");
-      std::string const label = name_it != info.end() ? name_it->second : found_driver;
+      auto const label_it = info.find("label");
+      std::string label;
+      if (name_it != info.end()) {
+        label = name_it->second;
+      } else if (label_it != info.end()) {
+        label = label_it->second;
+      } else {
+        label = found_driver;
+      }
       std::string address = "soapy:driver=" + found_driver;
       if (!serial.empty()) {
         address += ",serial=" + serial;
+      }
+      if (!uri.empty()) {
+        address += ",uri=" + uri;
       }
       Found entry;
       entry.address = std::move(address);
@@ -982,9 +1019,10 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   if (!parsed->options.empty()) {
     return std::unexpected{Error{Code::invalid_argument, "soapy has no address option " + parsed->options.begin()->first, {}}};
   }
-  // The locator is "driver=<driver>[,serial=<serial>]" (doc/plugins/soapy.md §1).
+  // The locator is "driver=<driver>[,serial=<serial>][,uri=<uri>]" (doc/plugins/soapy.md §1, §6a).
   std::string driver;
   std::optional<std::string> serial;
+  std::optional<std::string> uri;
   std::string const locator = parsed->locator;
   std::size_t start = 0;
   while (start <= locator.size()) {
@@ -999,6 +1037,8 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
           driver = value;
         } else if (key == "serial") {
           serial = value;
+        } else if (key == "uri") {
+          uri = value;
         } else {
           return std::unexpected{Error{Code::invalid_argument, "soapy has no locator key " + key, {}}};
         }
@@ -1016,11 +1056,14 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   if (std::ranges::find(drivers_, driver) == drivers_.end()) {
     return std::unexpected{Error{Code::invalid_argument, "soapy: the plugin does not open the driver " + driver, {}}};
   }
-  auto sdr = make_soapy_sdr(driver, serial);
+  auto sdr = make_soapy_sdr(driver, serial, uri);
   if (!sdr) {
     return std::unexpected(sdr.error());
   }
-  return open_soapy(std::move(*sdr), host, progress, clock_);
+  // The RX wire format this driver keeps, decided by the measurements of soapy.md §5 and §6d.
+  auto const format_it = stream_formats_.find(driver);
+  std::string const stream_format = format_it != stream_formats_.end() ? format_it->second : std::string{"CF32"};
+  return open_soapy(std::move(*sdr), host, progress, clock_, stream_format);
 }
 
 } // namespace rfbench::plugins::soapy

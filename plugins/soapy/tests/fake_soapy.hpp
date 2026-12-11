@@ -7,6 +7,7 @@
 #include <cmath>
 #include <complex>
 #include <condition_variable>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
@@ -27,8 +28,9 @@ struct Call {
   int direction;
 };
 
-// The kwargs one setup_stream call carried, so a test can check skipCal (§2b).
+// The format and kwargs one setup_stream call carried, so a test can check skipCal (§2b) and the wire format (§6d).
 struct SetupCall {
+  std::string format;
   std::map<std::string, std::string> kwargs;
 };
 
@@ -68,6 +70,8 @@ struct Fake {
   int read_count = 0;             // read_stream calls so far
   int setup_count = 0;            // setup_stream calls so far
   int activate_count = 0;         // activate_stream calls so far
+  std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16 (§6d)
+  bool cs16_stream = false;       // set by the latest setup_stream, so read() fills the buffer the way the module does
   long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
 
   void reset() {
@@ -103,7 +107,34 @@ struct Fake {
     read_count = 0;
     setup_count = 0;
     activate_count = 0;
+    last_setup_format.clear();
+    cs16_stream = false;
     stream_time_ns = 1000000000;
+  }
+
+  // The Pluto-like script of the bench LibreSDR (doc/plugins/soapy.md §6b): one channel, the PGA element, the A_BALANCED
+  // antenna, the module's ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
+  void set_pluto() {
+    std::scoped_lock const lock{mutex_};
+    driver_key = "PlutoSDR";
+    hardware_key = "ADALM-PLUTO";
+    hardware_info = {{"library_version", "0.26"}, {"backend_version", "0.26"}, {"hw_serial", "10:00:00:00"}};
+    num_channels = 1;
+    frequency_range = {{70e6, 6e9, 0}};
+    sample_rate_range = {{25e6 / 384, 61440000, 0}}; // the module's range with libad9361 (PlutoSDR_Settings.cpp:656)
+    bandwidth_range = {{0.2e6, 0.2e6, 0}, {1e6, 1e6, 0}, {2e6, 2e6, 0}, {3e6, 3e6, 0}, {4e6, 4e6, 0},
+                       {5e6, 5e6, 0}, {6e6, 6e6, 0}, {7e6, 7e6, 0}, {8e6, 8e6, 0}, {9e6, 9e6, 0}, {10e6, 10e6, 0}};
+    gain_range = {0, 73, 1};
+    gain_elements = {"PGA"};
+    gain_element_ranges = {{"PGA", {0, 73, 1}}};
+    antennas = {"A_BALANCED"};
+    full_scale = 2048;
+    frequency = 100e6;
+    sample_rate = 2e6;
+    bandwidth = 2e6;
+    gain = 20;
+    element_gains = {{"PGA", 20}};
+    antenna = "A_BALANCED";
   }
 
   void log(std::string method, int direction) {
@@ -138,9 +169,11 @@ struct Fake {
     }
     return true;
   }
-  void record_setup(std::map<std::string, std::string> const &kwargs) {
+  void record_setup(std::string const &format, std::map<std::string, std::string> const &kwargs) {
     std::scoped_lock const lock{mutex_};
-    setups_.push_back(SetupCall{kwargs});
+    setups_.push_back(SetupCall{format, kwargs});
+    last_setup_format = format;
+    cs16_stream = format == "CS16"; // the module's CS16 path memcpy's raw int16 I/Q pairs (PlutoSDR_Streaming.cpp:401-404)
   }
 
   // read_stream: fills the buffer with the generated tone, or scripts an overflow or a blocked read.
@@ -155,12 +188,22 @@ struct Fake {
     if (overflow_nth != 0 && count == overflow_nth) {
       return s::StreamRead{-4}; // SOAPY_SDR_OVERFLOW
     }
-    auto *out = static_cast<std::complex<float> *>(buffer);
     constexpr double two_pi = 6.283185307179586;
-    for (std::size_t n = 0; n < num_elems; ++n) {
-      double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
-      out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase)),
-                                   static_cast<float>(tone_amplitude * std::sin(phase)));
+    if (cs16_stream) {
+      // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
+      auto *out16 = static_cast<std::int16_t *>(buffer);
+      for (std::size_t n = 0; n < num_elems; ++n) {
+        double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
+        out16[2 * n] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase)));
+        out16[2 * n + 1] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::sin(phase)));
+      }
+    } else {
+      auto *out = static_cast<std::complex<float> *>(buffer);
+      for (std::size_t n = 0; n < num_elems; ++n) {
+        double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
+        out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase)),
+                                     static_cast<float>(tone_amplitude * std::sin(phase)));
+      }
     }
     // The fake's stream clock: every block covers num_elems samples at the current sample rate.
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
@@ -292,10 +335,10 @@ public:
     fake().antenna = name;
     return {};
   }
-  device::Result<void *> setup_stream(int direction, std::string const &, std::vector<std::size_t> const &,
+  device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &,
                                       std::map<std::string, std::string> const &kwargs) override {
     fake().log("setup_stream", direction);
-    fake().record_setup(kwargs);
+    fake().record_setup(format, kwargs);
     ++fake().setup_count;
     return reinterpret_cast<void *>(&fake()); // a non-null sentinel handle
   }
@@ -318,6 +361,24 @@ public:
   }
   void close_stream(void *) override { fake().log("close_stream", -1); }
 };
+
+// The drivers the fake enumeration was asked for, so a discovery test can check it walked the plugin's driver list and
+// nothing else (doc/plugins/soapy.md §6e).
+inline std::vector<std::string> &pluto_enumerated() {
+  static std::vector<std::string> asked;
+  return asked;
+}
+
+// The fake enumeration of the plutosdr driver: the bench LibreSDR listed twice, once per transport, with the kwargs the
+// module's find produces (device, uri, label; no serial, no name — doc/plugins/soapy.md §6a). Empty for every other driver.
+inline std::vector<std::map<std::string, std::string>> pluto_enumerate(std::string const &driver) {
+  pluto_enumerated().push_back(driver);
+  if (driver != "plutosdr") {
+    return {};
+  }
+  return {{{"device", "PlutoSDR"}, {"uri", "usb:3.45.5"}, {"label", "PlutoSDR #0 usb:3.45.5"}},
+          {{"device", "PlutoSDR"}, {"uri", "ip:libre.local"}, {"label", "PlutoSDR #0 ip:libre.local"}}};
+}
 
 inline std::unique_ptr<s::Soapy> make() {
   return std::make_unique<FakeSoapy>();

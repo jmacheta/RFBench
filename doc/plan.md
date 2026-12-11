@@ -434,11 +434,15 @@ instrument's outage prevented).
 
 ### P5q — LibreSDR in the soapy plugin
 
-- [ ] Not started.
+- [x] Done (commit below this plan change). Highest sustained rate 8 MS/s on USB and Ethernet, CF32 and CS16 alike (the
+  device's cap; CF32 kept). Deviations: one plutosdr session per process (`busy` on a second open; the module holds one
+  static libiio context); the module caches its enumeration, so an unplugged LibreSDR stays listed until the server
+  restarts; this driver reports no gaps (no overflow, no stream time). TSan: one `deadlock:libdbus-1.so` suppression for
+  the module's mDNS scan.
 
 The owner's request (2026-12-11). The LibreSDR (AD9363, Pluto-compatible firmware) is on USB (`0456:b673`, libiio) and on
 Ethernet through a USB adapter; SoapySDR's `plutosdr` module is installed. Scope: `plutosdr` joins the soapy plugin's
-driver list (no new plugin); discovery over USB and the configured network address (`soapy:driver=plutosdr,hostname=…`);
+driver list (no new plugin); discovery over USB and the network (`soapy:driver=plutosdr,uri=usb:…` / `uri=ip:…`);
 schema from the device's ranges; receive only (TX under rule 2 later, with the LibreVNA as the signal source); its
 calibration behaviour checked from the SoapyPlutoSDR source like the LimeSDR's; hardware tests as in P5i; the maximum
 sustained rate over USB and over Ethernet. soapy.md gains the driver's section.

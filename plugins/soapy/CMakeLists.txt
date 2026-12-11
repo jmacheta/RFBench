@@ -14,16 +14,26 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_ut_soapy tests/ut_soapy.cpp)
   target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy GTest::gtest_main)
   target_compile_definitions(rfbench_ut_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")
-  gtest_discover_tests(rfbench_ut_soapy)
+  # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
+  gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)
 
-  # hardware rules of doc/development/hardware_bench.md: the label, a time limit, and hw_long on the rate-stepping test
+  # hardware rules of doc/development/hardware_bench.md: the label, a time limit, and hw_long on the rate-stepping tests.
+  # The filters are suite-scoped (a "-" pattern is excluded, no positive pattern means all) so no test is registered twice:
+  # each suite's non-rate tests get 180 s, the rate-stepping tests hw_long and a longer limit — the plutosdr ladder runs
+  # CF32 and CS16, 10 s a step (doc/plugins/soapy.md §6e).
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy GTest::gtest_main)
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
+    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS hardware TIMEOUT 180)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
+  gtest_discover_tests(rfbench_hw_soapy
+    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
+    PROPERTIES LABELS hardware TIMEOUT 180)
+  gtest_discover_tests(rfbench_hw_soapy
+    TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
+    PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
 endif ()
