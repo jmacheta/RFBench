@@ -1,0 +1,1026 @@
+// The receive-only SDR plugin of doc/plugins/soapy.md: the SoapySDR calls (through the Soapy interface) wrapped into the
+// Device model. It never transmits (§2b): no setup_stream with soapysdr_tx, no write_stream, no TX setting.
+
+#include "soapy_device.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <numeric>
+#include <complex>
+#include <cstdint>
+#include <map>
+#include <ranges>
+#include <utility>
+
+#include "fft.hpp"
+#include "rfbench/device/plugin.hpp"
+
+namespace rfbench::plugins::soapy {
+namespace {
+
+using namespace rfbench::device;
+
+// The SoapySDR readStream result codes the plugin interprets (SoapySDR/Errors.h); the interface returns the raw code.
+constexpr long soapysdr_timeout = -1;
+constexpr long soapysdr_stream_error = -2;
+constexpr long soapysdr_corruption = -3;
+constexpr long soapysdr_overflow = -4;
+constexpr long soapysdr_not_supported = -5;
+
+// The read timeout of one read_stream call, in microseconds: short enough that a close is seen within ~50 ms (§3).
+constexpr long read_timeout_us = 50000;
+
+// The stream format the plugin sets up: complex float32, the Device model's complex sample type (§3). CF32 is the faster of
+// the two wire formats on this bench (§5), so no CS16 conversion is kept.
+constexpr char const *stream_format = "CF32";
+
+// The sample rate the open writes, clamped into the device's range (§2c).
+constexpr double default_sample_rate = 2e6;
+
+// The slowest trace rate: one trace frame per 1/30 s of stream time, so a fast iq rate does not flood the trace consumers
+// (§3). The iq frames stay complete.
+constexpr double trace_min_interval_s = 1.0 / 30.0;
+
+// The FFT sizes the trace parameter takes, powers of two (doc/plugins/soapy.md §4).
+constexpr std::int64_t fft_sizes[] = {256, 512, 1024, 2048, 4096, 8192, 16384};
+constexpr std::int64_t default_fft_size = 4096;
+
+// A device name as a parameter or choice id: lower case, characters outside [a-z0-9_] become '_'.
+std::string sanitize_id(std::string_view name) {
+  std::string out;
+  out.reserve(name.size());
+  for (char c : name) {
+    out += std::isalnum(static_cast<unsigned char>(c)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_';
+  }
+  return out;
+}
+
+// The sanitized ids of a list of device names, unique: two names that sanitize alike (e.g. "LNA-W" and "LNAP") get "_2",
+// "_3" suffixes, so the schema never holds a duplicate id.
+std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
+  std::vector<std::string> ids;
+  ids.reserve(names.size());
+  std::map<std::string, int> counts; // base id -> how many names sanitized to it so far
+  for (std::string const &name : names) {
+    std::string const base = sanitize_id(name);
+    int const count = ++counts[base];
+    ids.push_back(count == 1 ? base : base + "_" + std::to_string(count));
+  }
+  return ids;
+}
+
+std::optional<double> real_of(Value const &value) {
+  if (auto const *d = std::get_if<double>(&value)) {
+    return *d;
+  }
+  if (auto const *i = std::get_if<std::int64_t>(&value)) {
+    return static_cast<double>(*i);
+  }
+  return std::nullopt;
+}
+
+bool in_range(double x, double low, double high) {
+  return x >= low && x <= high; // false for NaN
+}
+
+// The overall bounds of a range list, or nothing when the list is empty (a write is then rejected).
+struct Bounds {
+  double min = 0;
+  double max = 0;
+};
+std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
+  if (list.empty()) {
+    return std::nullopt;
+  }
+  Bounds bounds{list.front().min, list.front().max};
+  for (SoapyRange const &r : list) {
+    bounds.min = std::min(bounds.min, r.min);
+    bounds.max = std::max(bounds.max, r.max);
+  }
+  return bounds;
+}
+
+// A value the device takes: the value when it is positive and inside the range, else the fallback clamped into it.
+double fit(double value, SoapyRangeList const &ranges, double fallback) {
+  auto const bounds = bounds_of(ranges);
+  if (!bounds) {
+    return fallback;
+  }
+  if (value > 0 && in_range(value, bounds->min, bounds->max)) {
+    return value;
+  }
+  return std::clamp(fallback, bounds->min, bounds->max);
+}
+
+// True when the value lies inside one of the ranges (a gappy range is several Ranges, the valid set, device model §3).
+bool in_ranges(double value, SoapyRangeList const &ranges) {
+  for (SoapyRange const &r : ranges) {
+    if (in_range(value, r.min, r.max)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Value equality for the read-back comparison; the variant's own == needs one for Table, which the SDK does not declare.
+bool value_equals(Value const &a, Value const &b) {
+  if (a.index() != b.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &x) -> bool {
+        using Alternative = std::decay_t<decltype(x)>;
+        if constexpr (std::is_same_v<Alternative, Table>) {
+          Table const &other = std::get<Table>(b);
+          return x.columns == other.columns && x.rows == other.rows;
+        } else {
+          return x == std::get<Alternative>(b);
+        }
+      },
+      a);
+}
+
+// The device: one SoapySDR RX stream delivered as an iq and a trace stream (§3). Every method runs on the runner's one
+// thread; no locks inside (§4.1).
+class SoapyDevice final : public Device {
+public:
+  explicit SoapyDevice(std::unique_ptr<Soapy> sdr) : sdr_(std::move(sdr)) {}
+  ~SoapyDevice() override;
+  SoapyDevice(SoapyDevice const &) = delete;
+  SoapyDevice &operator=(SoapyDevice const &) = delete;
+
+  Result<void> initialize(Progress &progress);
+
+  Schema schema() override { return schema_; }
+  Result<Values> read(std::span<const Id> ids, Progress &progress) override;
+  Result<WriteReport> write(Values const &changes, Progress &progress) override;
+  Result<Values> run(Id const &action, Values const &arguments, Progress &progress) override;
+  Result<void> acquire(Sink &sink) override;
+
+private:
+  [[nodiscard]] double default_rate_in_range() const;
+  void read_ranges();
+  void read_settings();
+  Result<void> switch_channel(std::size_t new_channel);
+  void build_schema();
+  Value value_of(Id const &id) const;
+  Values provenance_now();
+  Result<void> setup_and_activate(bool activate);
+  Result<void> teardown_stream();
+  void prepare_trace();
+  Frame make_iq_frame(std::size_t count, bool gap);
+  Frame make_trace_frame(std::size_t count, bool gap);
+
+  std::unique_ptr<Soapy> sdr_;
+
+  // identity and ranges, read at open (§2c)
+  std::string driver_key_;
+  std::string hardware_key_;
+  std::string serial_;
+  std::string name_;
+  std::size_t num_channels_ = 1;
+  SoapyRangeList frequency_range_;
+  SoapyRangeList sample_rate_range_;
+  SoapyRangeList bandwidth_range_;
+  SoapyRange gain_range_;
+  std::vector<std::string> gain_elements_; // the device's element names, in order
+  std::vector<std::string> gain_ids_;      // their sanitized ids, parallel to gain_elements_
+  std::vector<SoapyRange> gain_element_ranges_; // parallel to gain_elements_
+  std::map<std::string, std::string> gain_id_to_name_; // sanitized "gain.<x>" id -> device name
+  std::vector<std::string> antennas_;      // the device's antenna names
+  std::vector<std::string> antenna_ids_;   // their sanitized ids, parallel to antennas_
+  std::map<std::string, std::string> antenna_id_to_name_; // sanitized id -> device name
+  std::map<std::string, std::string> antenna_name_to_id_; // device name -> sanitized id (unique_ids keeps collisions apart)
+
+  // the settings, read back from the device
+  std::size_t channel_ = 0;
+  double frequency_ = 0;
+  double sample_rate_ = 0;
+  double bandwidth_ = 0;
+  double gain_ = 0;
+  std::map<std::string, double> element_gains_; // by device element name
+  std::string antenna_;
+
+  // the trace parameters, plugin-side copies (§4)
+  std::int64_t fft_size_ = default_fft_size;
+  Window window_ = Window::rectangle;
+
+  // the stream and its buffers, reused across frames (§3)
+  void *stream_ = nullptr;
+  bool stream_active_ = false;
+  std::size_t read_block_ = 0; // samples read per read_stream call, == fft_size_
+  std::vector<std::complex<float>> read_buffer_;
+  std::vector<std::complex<float>> fft_buffer_;
+  std::vector<float> window_table_; // the window's coefficients of the current size, computed once (§3)
+  double window_gain_ = 1.0;        // the sum of window_table_, the trace's normalisation
+
+  std::uint64_t settings_sequence_ = 1;
+  std::uint64_t stream_sequence_ = 0; // the settings sequence the current iq run started under
+  double iq_time_s_ = 0; // x position of the next iq block, in s from the stream start
+  bool gap_pending_ = false;
+  double last_trace_s_ = -trace_min_interval_s; // stream time of the last trace frame (§3)
+  long long expected_time_ns_ = 0;              // the stream time the next block should start at
+  bool have_stream_time_ = false;               // the driver reports a stream time
+  long long stale_before_ns_ = 0;               // drop the blocks before this stream time (after a settings write, §3)
+  Values provenance_;                           // the shapes_data values of the current settings sequence, built once (§3)
+  bool provenance_valid_ = false;
+
+  Schema schema_;
+};
+
+SoapyDevice::~SoapyDevice() {
+  // No blocking wait: deactivate and close the stream and let the Soapy interface release the device (§2c).
+  if (stream_ != nullptr) {
+    (void)sdr_->deactivate_stream(stream_);
+    sdr_->close_stream(stream_);
+    stream_ = nullptr;
+    stream_active_ = false;
+  }
+}
+
+// §2c: identity, ranges, lists, the stream, the read-back.
+Result<void> SoapyDevice::initialize(Progress &progress) {
+  if (progress.stop_requested() != StopReason::none) {
+    return std::unexpected{Error{Code::cancelled, "soapy: the open was cancelled", {}}};
+  }
+  driver_key_ = sdr_->driver_key();
+  hardware_key_ = sdr_->hardware_key();
+  auto const info = sdr_->hardware_info();
+  auto const info_serial = info.find("serial");
+  serial_ = info_serial != info.end() ? info_serial->second : std::string{};
+  auto const info_name = info.find("name");
+  name_ = info_name != info.end() ? info_name->second : hardware_key_;
+
+  num_channels_ = sdr_->num_channels(soapysdr_rx);
+  if (num_channels_ == 0) {
+    return std::unexpected{Error{Code::device_error, "the SDR reports no RX channel", {}}};
+  }
+  read_ranges();
+
+  // Bring the device into a known state before the stream is activated: SoapyLMS7 needs the sample rate configured first.
+  frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+  // The rate is always the plugin's default in its range, not whatever the device happens to run at (§2c).
+  sample_rate_ = default_rate_in_range();
+  frequency_ = fit(frequency_, frequency_range_, 100e6);
+  bandwidth_ = fit(bandwidth_, bandwidth_range_, sample_rate_);
+  if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, frequency_); !r) {
+    return std::unexpected(r.error());
+  }
+  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, sample_rate_); !r) {
+    return std::unexpected(r.error());
+  }
+  if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, bandwidth_); !r) {
+    return std::unexpected(r.error());
+  }
+
+  if (auto const opened = setup_and_activate(true); !opened) {
+    return std::unexpected(opened.error());
+  }
+  if (progress.stop_requested() != StopReason::none) { // a stop is seen between the open's steps (§2c)
+    return std::unexpected{Error{Code::cancelled, "soapy: the open was cancelled", {}}};
+  }
+  fft_size_ = default_fft_size;
+  read_block_ = static_cast<std::size_t>(fft_size_);
+  prepare_trace();
+
+  // Read every setting back (§4); the settings sequence starts at 1.
+  read_settings();
+  build_schema();
+  stream_sequence_ = settings_sequence_;
+  return {};
+}
+
+// Reads every setting of the current channel back from the device (§4).
+void SoapyDevice::read_settings() {
+  frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+  sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+  gain_ = sdr_->get_gain(soapysdr_rx, channel_);
+  element_gains_.clear();
+  for (std::string const &element : gain_elements_) {
+    element_gains_[element] = sdr_->get_gain(soapysdr_rx, channel_, element);
+  }
+  antenna_ = sdr_->get_antenna(soapysdr_rx, channel_);
+  provenance_valid_ = false;
+}
+
+// The plugin's default sample rate, clamped into the device's range (§2c); 2 MS/s when the device reports no range.
+double SoapyDevice::default_rate_in_range() const {
+  auto const bounds = bounds_of(sample_rate_range_);
+  return bounds ? std::clamp(default_sample_rate, bounds->min, bounds->max) : default_sample_rate;
+}
+
+// Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back (§2c, §4).
+void SoapyDevice::read_ranges() {
+  frequency_range_ = sdr_->frequency_range(soapysdr_rx, channel_);
+  sample_rate_range_ = sdr_->sample_rate_range(soapysdr_rx, channel_);
+  bandwidth_range_ = sdr_->bandwidth_range(soapysdr_rx, channel_);
+  gain_range_ = sdr_->gain_range(soapysdr_rx, channel_);
+  gain_elements_ = sdr_->list_gains(soapysdr_rx, channel_);
+  gain_ids_ = unique_ids(gain_elements_);
+  gain_element_ranges_.assign(gain_elements_.size(), SoapyRange{});
+  gain_id_to_name_.clear();
+  for (std::size_t i = 0; i < gain_elements_.size(); ++i) {
+    gain_element_ranges_[i] = sdr_->gain_range(soapysdr_rx, channel_, gain_elements_[i]);
+    gain_id_to_name_["gain." + gain_ids_[i]] = gain_elements_[i];
+  }
+  antennas_ = sdr_->list_antennas(soapysdr_rx, channel_);
+  antenna_ids_ = unique_ids(antennas_);
+  antenna_id_to_name_.clear();
+  antenna_name_to_id_.clear();
+  for (std::size_t i = 0; i < antennas_.size(); ++i) {
+    antenna_id_to_name_[antenna_ids_[i]] = antennas_[i];
+    antenna_name_to_id_[antennas_[i]] = antenna_ids_[i];
+  }
+}
+
+// Rebuilds the stream on another channel and re-reads what that channel reports (§4): the ranges, the gain elements, the
+// antennas and the settings, so the schema describes the new channel. An idle device stays idle across it.
+Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
+  bool const was_active = stream_active_;
+  if (auto const torn = teardown_stream(); !torn) {
+    return std::unexpected(torn.error());
+  }
+  channel_ = new_channel;
+  if (auto const opened = setup_and_activate(was_active); !opened) {
+    return std::unexpected(opened.error());
+  }
+  stream_sequence_ = 0; // the iq run restarts on the new channel
+  read_ranges();
+  read_settings();
+  build_schema();
+  stale_before_ns_ = 0; // the new stream has its own clock
+  return {};
+}
+
+// Sets up the RX stream on the current channel and activates it when asked (§2c step 5); a rebuild while idle does not
+// activate, so an idle device stays idle (§3).
+Result<void> SoapyDevice::setup_and_activate(bool activate) {
+  auto const stream = sdr_->setup_stream(soapysdr_rx, stream_format, std::vector<std::size_t>{channel_}, {{"skipCal", "true"}});
+  if (!stream) {
+    return std::unexpected(stream.error());
+  }
+  stream_ = *stream;
+  if (!activate) {
+    return {};
+  }
+  auto const activated = sdr_->activate_stream(stream_);
+  if (!activated) {
+    sdr_->close_stream(stream_);
+    stream_ = nullptr;
+    return std::unexpected(activated.error());
+  }
+  stream_active_ = true;
+  return {};
+}
+
+Result<void> SoapyDevice::teardown_stream() {
+  if (stream_ == nullptr) {
+    return {};
+  }
+  if (stream_active_) {
+    if (auto const deactivated = sdr_->deactivate_stream(stream_); !deactivated) {
+      return std::unexpected(deactivated.error());
+    }
+    stream_active_ = false;
+  }
+  sdr_->close_stream(stream_);
+  stream_ = nullptr;
+  return {};
+}
+
+// Re-sizes the read and FFT buffers and recomputes the window table and its coherent gain: only when the FFT size or the
+// window changes, never per block (§3).
+void SoapyDevice::prepare_trace() {
+  read_buffer_.assign(read_block_, std::complex<float>{});
+  fft_buffer_.assign(static_cast<std::size_t>(fft_size_), std::complex<float>{});
+  window_table_ = window_table(window_, static_cast<std::size_t>(fft_size_));
+  window_gain_ = std::accumulate(window_table_.begin(), window_table_.end(), 0.0);
+}
+
+// ---- schema (§4) ----
+
+void SoapyDevice::build_schema() {
+  Schema schema;
+  schema.device_label = name_.empty() ? hardware_key_ : name_ + (serial_.empty() ? "" : " " + serial_);
+  auto &list = schema.parameters;
+  auto make = [](Id id, std::string label, std::string description, Type type, std::string unit, bool shapes, std::string tag) {
+    Parameter p;
+    p.id = std::move(id);
+    p.label = std::move(label);
+    p.description = std::move(description);
+    p.type = type;
+    p.unit = std::move(unit);
+    p.shapes_data = shapes;
+    p.tag = std::move(tag);
+    return p;
+  };
+
+  {
+    auto p = make("rf.frequency", "Center frequency", "the centre of the received band.", Type::real, "Hz", true, "");
+    for (SoapyRange const &r : frequency_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rf.sample_rate", "Sample rate", "samples per second of the received stream.", Type::real, "Hz", true, "");
+    for (SoapyRange const &r : sample_rate_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter.", Type::real, "Hz", true, "");
+    for (SoapyRange const &r : bandwidth_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB", true, "");
+    p.ranges = {Range{gain_range_.min, gain_range_.max, gain_range_.step}};
+    list.push_back(std::move(p));
+  }
+  for (std::size_t i = 0; i < gain_elements_.size(); ++i) {
+    auto p = make("gain." + gain_ids_[i], gain_elements_[i] + " gain", "the gain of the " + gain_elements_[i] + " element.",
+                  Type::real, "dB", true, "");
+    p.ranges = {Range{gain_element_ranges_[i].min, gain_element_ranges_[i].max, gain_element_ranges_[i].step}};
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("antenna", "Antenna", "the receive antenna port.", Type::choice, "", true, "");
+    for (std::size_t i = 0; i < antennas_.size(); ++i) {
+      p.choices.push_back(Choice{antenna_ids_[i], antennas_[i], ""});
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("channel", "Channel", "the RX channel the stream is received on.", Type::integer, "", true, "");
+    p.ranges = {Range{0, static_cast<double>(num_channels_ - 1), 1}};
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two.", Type::integer, "", true, "spectrum.points");
+    for (std::int64_t size : fft_sizes) {
+      p.allowed.push_back(static_cast<double>(size));
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("trace.window", "Window", "the FFT window of the trace.", Type::choice, "", true, "");
+    p.choices = {Choice{"rectangle", "Rectangle", ""}, Choice{"hann", "Hann", ""}, Choice{"blackman_harris", "Blackman-Harris", ""}};
+    list.push_back(std::move(p));
+  }
+  for (auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"},
+                                  std::pair{"info.serial", "Serial"}, std::pair{"info.name", "Name"}}) {
+    auto p = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
+    p.access = Access::read; // the info values are read at open and never written (§4)
+    list.push_back(std::move(p));
+  }
+
+  Stream iq;
+  iq.id = "iq";
+  iq.label = "IQ";
+  iq.kind = StreamKind::iq;
+  iq.channels = {Id{"rx[1]"}};
+  schema.streams.push_back(std::move(iq));
+  Stream trace;
+  trace.id = "trace";
+  trace.label = "Spectrum";
+  trace.kind = StreamKind::trace;
+  trace.channels = {Id{"trace[1]"}};
+  schema.streams.push_back(std::move(trace));
+
+  schema_ = std::move(schema);
+}
+
+Value SoapyDevice::value_of(Id const &id) const {
+  if (id == "rf.frequency") {
+    return Value{frequency_};
+  }
+  if (id == "rf.sample_rate") {
+    return Value{sample_rate_};
+  }
+  if (id == "rf.bandwidth") {
+    return Value{bandwidth_};
+  }
+  if (id == "gain") {
+    return Value{gain_};
+  }
+  if (id.starts_with("gain.")) {
+    auto const found = gain_id_to_name_.find(id);
+    if (found != gain_id_to_name_.end()) {
+      auto const gain = element_gains_.find(found->second);
+      if (gain != element_gains_.end()) {
+        return Value{gain->second};
+      }
+    }
+    return Value{};
+  }
+  if (id == "antenna") {
+    auto const found = antenna_name_to_id_.find(antenna_);
+    return found == antenna_name_to_id_.end() ? Value{} : Value{found->second};
+  }
+  if (id == "channel") {
+    return Value{static_cast<std::int64_t>(channel_)};
+  }
+  if (id == "trace.fft_size") {
+    return Value{fft_size_};
+  }
+  if (id == "trace.window") {
+    switch (window_) {
+    case Window::rectangle:
+      return Value{std::string{"rectangle"}};
+    case Window::hann:
+      return Value{std::string{"hann"}};
+    case Window::blackman_harris:
+      return Value{std::string{"blackman_harris"}};
+    }
+    return Value{};
+  }
+  if (id == "info.driver") {
+    return Value{driver_key_};
+  }
+  if (id == "info.hardware") {
+    return Value{hardware_key_};
+  }
+  if (id == "info.serial") {
+    return Value{serial_};
+  }
+  if (id == "info.name") {
+    return Value{name_};
+  }
+  return Value{};
+}
+
+// The shapes_data values of the current settings sequence, built once and reused by every frame of the run (§3).
+Values SoapyDevice::provenance_now() {
+  if (provenance_valid_) {
+    return provenance_;
+  }
+  Values out;
+  for (Parameter const &p : schema_.parameters) {
+    if (p.shapes_data) {
+      out.emplace_back(p.id, value_of(p.id));
+    }
+  }
+  provenance_ = out;
+  provenance_valid_ = true;
+  return provenance_;
+}
+
+// ---- read (§4.2) ----
+
+Result<Values> SoapyDevice::read(std::span<const Id> ids, Progress &) {
+  // Read from the device what it reports; fft_size, window and channel are plugin copies.
+  frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+  sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+  gain_ = sdr_->get_gain(soapysdr_rx, channel_);
+  for (std::string const &element : gain_elements_) {
+    element_gains_[element] = sdr_->get_gain(soapysdr_rx, channel_, element);
+  }
+  antenna_ = sdr_->get_antenna(soapysdr_rx, channel_);
+  provenance_valid_ = false; // the frames must carry what the read just reported (§3)
+
+  Values out;
+  if (ids.empty()) {
+    for (Parameter const &p : schema_.parameters) {
+      if (p.access != Access::write) {
+        out.emplace_back(p.id, value_of(p.id));
+      }
+    }
+    return out;
+  }
+  for (Id const &id : ids) {
+    bool const known = std::ranges::any_of(schema_.parameters, [&](Parameter const &p) { return p.id == id; });
+    if (!known) {
+      return std::unexpected{Error{Code::invalid_argument, "soapy: not a parameter", id}};
+    }
+    out.emplace_back(id, value_of(id));
+  }
+  return out;
+}
+
+// ---- write (§4.2) ----
+
+Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress) {
+  // Only close/cancel abort a write (§4.1); pause and idle leave it to run.
+  StopReason const stop = progress.stop_requested();
+  if (stop == StopReason::close || stop == StopReason::cancel) {
+    return std::unexpected{Error{Code::cancelled, "soapy: the write was cancelled", {}}};
+  }
+  WriteReport report;
+  Values before;
+  for (Parameter const &p : schema_.parameters) {
+    before.emplace_back(p.id, value_of(p.id));
+  }
+  bool channel_changed = false;
+  std::size_t new_channel = channel_;
+  bool trace_changed = false;
+  bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale (§3)
+
+  for (auto const &[id, value] : changes) {
+    WriteResult result;
+    result.id = id;
+    auto const number = real_of(value);
+    auto const integer = std::get_if<std::int64_t>(&value);
+    auto const text = std::get_if<std::string>(&value);
+    bool const known = std::ranges::any_of(schema_.parameters, [&](Parameter const &p) { return p.id == id; });
+
+    if (!known) {
+      result.outcome = Outcome::rejected;
+      result.message = "not a parameter";
+    } else if (id.starts_with("info.")) {
+      result.outcome = Outcome::rejected;
+      result.message = "read-only";
+    } else if (id == "rf.frequency" || id == "rf.sample_rate" || id == "rf.bandwidth") {
+      SoapyRangeList const &ranges = id == "rf.frequency"    ? frequency_range_
+                                     : id == "rf.sample_rate" ? sample_rate_range_
+                                                              : bandwidth_range_;
+      if (!number || !in_ranges(*number, ranges)) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the " + id + " range";
+      } else {
+        device::Result<void> set;
+        if (id == "rf.frequency") {
+          set = sdr_->set_frequency(soapysdr_rx, channel_, *number);
+          frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+        } else if (id == "rf.sample_rate") {
+          set = sdr_->set_sample_rate(soapysdr_rx, channel_, *number);
+          sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+        } else {
+          set = sdr_->set_bandwidth(soapysdr_rx, channel_, *number);
+          bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+        }
+        if (!set) {
+          result.outcome = Outcome::rejected;
+          result.message = set.error().message;
+        } else {
+          double const applied = id == "rf.frequency"    ? frequency_
+                                 : id == "rf.sample_rate" ? sample_rate_
+                                                          : bandwidth_;
+          result.outcome = std::abs(applied - *number) <= 1e-6 * std::max(1.0, std::abs(*number)) ? Outcome::applied : Outcome::coerced;
+          result.value = Value{applied};
+          settings_moved = settings_moved || id == "rf.frequency";
+        }
+      }
+    } else if (id == "gain") {
+      if (!number || !in_range(*number, gain_range_.min, gain_range_.max)) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the gain range";
+      } else if (auto const set = sdr_->set_gain(soapysdr_rx, channel_, *number); !set) {
+        result.outcome = Outcome::rejected;
+        result.message = set.error().message;
+      } else {
+        gain_ = sdr_->get_gain(soapysdr_rx, channel_);
+        result.outcome = std::abs(gain_ - *number) <= 1e-6 ? Outcome::applied : Outcome::coerced;
+        result.value = Value{gain_};
+        settings_moved = true;
+      }
+    } else if (id.starts_with("gain.")) {
+      auto const found = gain_id_to_name_.find(id);
+      auto const element = found == gain_id_to_name_.end() ? std::ranges::end(gain_elements_)
+                                                           : std::ranges::find(gain_elements_, found->second);
+      if (!number || element == std::ranges::end(gain_elements_)) {
+        result.outcome = Outcome::rejected;
+        result.message = "not a gain element";
+      } else if (!in_range(*number, gain_element_ranges_[static_cast<std::size_t>(element - gain_elements_.begin())].min,
+                           gain_element_ranges_[static_cast<std::size_t>(element - gain_elements_.begin())].max)) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the element gain range";
+      } else if (auto const set = sdr_->set_gain(soapysdr_rx, channel_, *element, *number); !set) {
+        result.outcome = Outcome::rejected;
+        result.message = set.error().message;
+      } else {
+        element_gains_[*element] = sdr_->get_gain(soapysdr_rx, channel_, *element);
+        result.outcome = std::abs(element_gains_[*element] - *number) <= 1e-6 ? Outcome::applied : Outcome::coerced;
+        result.value = Value{element_gains_[*element]};
+        settings_moved = true;
+      }
+    } else if (id == "antenna") {
+      if (!text || antenna_id_to_name_.find(*text) == antenna_id_to_name_.end()) {
+        result.outcome = Outcome::rejected;
+        result.message = "not one of the antennas";
+      } else if (auto const set = sdr_->set_antenna(soapysdr_rx, channel_, antenna_id_to_name_[*text]); !set) {
+        result.outcome = Outcome::rejected;
+        result.message = set.error().message;
+      } else {
+        antenna_ = sdr_->get_antenna(soapysdr_rx, channel_);
+        // the read-back decides applied or coerced (device model §4.2), not the request alone
+        auto const found = antenna_name_to_id_.find(antenna_);
+        result.outcome = found != antenna_name_to_id_.end() && found->second == *text ? Outcome::applied : Outcome::coerced;
+        result.value = found != antenna_name_to_id_.end() ? Value{found->second} : Value{}; // as value_of reports it (§4)
+        settings_moved = true;
+      }
+    } else if (id == "channel") {
+      if (!integer || *integer < 0 || *integer >= static_cast<std::int64_t>(num_channels_)) {
+        result.outcome = Outcome::rejected;
+        result.message = "not an RX channel of this device";
+      } else {
+        new_channel = static_cast<std::size_t>(*integer);
+        result.outcome = Outcome::applied;
+        result.value = Value{*integer};
+        // The rebuild happens here, so the entries after it in the same write reach the new channel (§4.2: in order).
+        if (new_channel != channel_) {
+          if (auto const switched = switch_channel(new_channel); !switched) {
+            return std::unexpected(switched.error());
+          }
+          channel_changed = true;
+        }
+      }
+    } else if (id == "trace.fft_size") {
+      if (!integer || !std::ranges::any_of(fft_sizes, [&](std::int64_t s) { return s == *integer; })) {
+        result.outcome = Outcome::rejected;
+        result.message = "not one of the power-of-two FFT sizes";
+      } else {
+        fft_size_ = *integer;
+        trace_changed = true;
+        result.outcome = Outcome::applied;
+        result.value = Value{fft_size_};
+      }
+    } else if (id == "trace.window") {
+      if (!text || (*text != "rectangle" && *text != "hann" && *text != "blackman_harris")) {
+        result.outcome = Outcome::rejected;
+        result.message = "not one of the windows";
+      } else {
+        window_ = *text == "rectangle" ? Window::rectangle : (*text == "hann" ? Window::hann : Window::blackman_harris);
+        trace_changed = true;
+        result.outcome = Outcome::applied;
+        result.value = value_of(id);
+      }
+    } else {
+      result.outcome = Outcome::rejected;
+      result.message = "not writable";
+    }
+    report.results.push_back(std::move(result));
+  }
+
+  // A trace parameter change re-sizes the buffers (§3).
+  if (trace_changed) {
+    read_block_ = static_cast<std::size_t>(fft_size_);
+    prepare_trace();
+  }
+  // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the stream
+  // time now (§3). A rate write needs none of this — the driver restarts its own stream (Settings.cpp setSampleRate).
+  if (settings_moved && stream_ != nullptr) {
+    stale_before_ns_ = sdr_->stream_time_ns(stream_);
+  }
+
+  // Report what changed, by id: a channel write rebuilt the schema, so the old schema's order and size are not it (§4.2).
+  bool shapes_changed = false;
+  for (Parameter const &p : schema_.parameters) {
+    Value const now = value_of(p.id);
+    Value const was = [&]() -> Value {
+      auto const found = std::ranges::find_if(before, [&](auto const &entry) { return entry.first == p.id; });
+      return found == before.end() ? Value{} : found->second;
+    }();
+    if (!value_equals(now, was)) {
+      report.changed.emplace_back(p.id, now);
+      shapes_changed = shapes_changed || p.shapes_data;
+    }
+  }
+  report.schema_changed = channel_changed; // the new channel's ranges, gain elements and antennas are in the schema (§7)
+  if (shapes_changed) {
+    ++settings_sequence_;
+    provenance_valid_ = false; // the frames of the new run carry the new values (§3)
+  }
+  report.settings_sequence = settings_sequence_;
+  return report;
+}
+
+Result<Values> SoapyDevice::run(Id const &action, Values const &, Progress &) {
+  return std::unexpected{Error{Code::unsupported, "soapy: unknown action " + action, action}};
+}
+
+// ---- acquire (§3) ----
+
+Frame SoapyDevice::make_iq_frame(std::size_t count, bool gap) {
+  Frame frame;
+  frame.stream = "iq";
+  frame.settings_sequence = settings_sequence_;
+  double const block_s = sample_rate_ > 0 ? static_cast<double>(count) / sample_rate_ : 0;
+  frame.time = std::chrono::system_clock::now();
+  frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(block_s));
+  frame.x = Axis{Grid{iq_time_s_, iq_time_s_ + block_s, static_cast<std::uint32_t>(count)}, "s"};
+  frame.gap = gap;
+  frame.provenance = provenance_now();
+  std::vector<std::complex<float>> samples(read_buffer_.begin(), read_buffer_.begin() + static_cast<long>(count));
+  frame.channels.push_back(Channel{Id{"rx[1]"}, "", std::move(samples)});
+  return frame;
+}
+
+Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
+  Frame frame;
+  frame.stream = "trace";
+  frame.settings_sequence = settings_sequence_;
+  frame.time = std::chrono::system_clock::now();
+  frame.time_start = frame.time;
+  // The FFT of the block: window, radix-2, fft-shift, magnitude in dBFS (§3). No allocation but the frame's own data.
+  std::copy_n(read_buffer_.begin(), static_cast<long>(count), fft_buffer_.begin());
+  apply_window(fft_buffer_, window_table_);
+  radix2_fft(fft_buffer_);
+  fft_shift(fft_buffer_);
+  std::vector<float> magnitude = magnitude_dbfs(fft_buffer_, window_gain_);
+  double const bin_hz = sample_rate_ > 0 ? sample_rate_ / static_cast<double>(fft_size_) : 0;
+  frame.x = Axis{Grid{frequency_ - sample_rate_ / 2, frequency_ + sample_rate_ / 2 - bin_hz, static_cast<std::uint32_t>(fft_size_)}, "Hz"};
+  frame.gap = gap;
+  frame.provenance = provenance_now();
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(magnitude)});
+  return frame;
+}
+
+Result<void> SoapyDevice::acquire(Sink &sink) {
+  if (stream_ == nullptr) {
+    if (auto const opened = setup_and_activate(true); !opened) {
+      return std::unexpected(opened.error());
+    }
+  } else if (!stream_active_) {
+    if (auto const activated = sdr_->activate_stream(stream_); !activated) {
+      return std::unexpected(activated.error());
+    }
+    stream_active_ = true;
+  }
+  for (;;) {
+    StopReason const stop = sink.stop_requested();
+    if (stop != StopReason::none) {
+      if (stop == StopReason::close) {
+        return std::unexpected{Error{Code::cancelled, "soapy: acquire was ended by close", {}}};
+      }
+      if (stop == StopReason::idle) {
+        // Nobody watches: stop the hardware stream (device model §4.5); the next acquire re-activates it.
+        if (stream_active_) {
+          if (auto const deactivated = sdr_->deactivate_stream(stream_); !deactivated) {
+            return std::unexpected(deactivated.error());
+          }
+          stream_active_ = false;
+        }
+      }
+      return {}; // pause keeps the stream running without aborting it (§4.5)
+    }
+    if (settings_sequence_ != stream_sequence_) {
+      stream_sequence_ = settings_sequence_;
+      iq_time_s_ = 0; // the iq stream restarts and x starts again at 0 (§6.3)
+      gap_pending_ = false;
+      last_trace_s_ = -trace_min_interval_s;
+      have_stream_time_ = false; // the restarted run has a clock of its own
+      provenance_valid_ = false;
+    }
+    StreamRead const read = sdr_->read_stream(stream_, read_buffer_.data(), read_block_, read_timeout_us);
+    if (read.result == soapysdr_overflow) {
+      // Samples were lost before the next block: mark it gap and skip one block of iq time (§3); the stream clock is
+      // re-baselined, so the jump check does not count the same loss a second time.
+      gap_pending_ = true;
+      have_stream_time_ = false;
+      iq_time_s_ += sample_rate_ > 0 ? static_cast<double>(read_block_) / sample_rate_ : 0;
+      continue;
+    }
+    if (read.result == soapysdr_timeout) {
+      continue; // no data yet; retry within the stop slices
+    }
+    if (read.result < 0) {
+      // map the SoapySDR error code (§3): stream/corruption are I/O, not-supported is unsupported, the rest device errors
+      Code const code = (read.result == soapysdr_stream_error || read.result == soapysdr_corruption)
+                          ? Code::io_error
+                          : (read.result == soapysdr_not_supported ? Code::unsupported : Code::device_error);
+      return std::unexpected{Error{code, "soapy: readStream failed with code " + std::to_string(read.result), {}}};
+    }
+    std::size_t const count = static_cast<std::size_t>(read.result);
+    if (count == 0) {
+      continue;
+    }
+    double const block_s = sample_rate_ > 0 ? static_cast<double>(count) / sample_rate_ : 0;
+    long long const half_sample_ns = sample_rate_ > 0 ? static_cast<long long>(0.5e9 / sample_rate_) : 0;
+    bool const stale = stale_before_ns_ != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns_;
+    // The driver's own clock: a jump of more than half a sample means samples were dropped, and readStream never says so
+    // (§3); the frame's time moves by the real jump.
+    if (have_stream_time_ && read.time_ns > 0 && expected_time_ns_ > 0 && read.time_ns - expected_time_ns_ > half_sample_ns) {
+      gap_pending_ = true;
+      iq_time_s_ += static_cast<double>(read.time_ns - expected_time_ns_) / 1e9;
+    }
+    if (read.time_ns > 0) {
+      expected_time_ns_ = read.time_ns + static_cast<long long>(block_s * 1e9);
+      have_stream_time_ = true;
+    }
+    if (stale) {
+      continue; // this block still carries the settings before the write (§3)
+    }
+    stale_before_ns_ = 0;
+    bool const gap = gap_pending_;
+    gap_pending_ = false;
+    sink.frame(make_iq_frame(count, gap));
+    // One trace frame per 1/30 s of stream time at most; the iq frames stay complete (§3).
+    if (count == static_cast<std::size_t>(fft_size_) && iq_time_s_ - last_trace_s_ >= trace_min_interval_s) {
+      last_trace_s_ = iq_time_s_;
+      sink.frame(make_trace_frame(count, gap));
+    }
+    iq_time_s_ += block_s;
+  }
+}
+
+} // namespace
+
+Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &host, Progress &progress, Clock const &clock) {
+  auto device = std::make_unique<SoapyDevice>(std::move(sdr));
+  progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
+  auto const initialized = device->initialize(progress);
+  progress.not_busy();
+  if (!initialized) {
+    return std::unexpected(initialized.error());
+  }
+  return device;
+}
+
+// ---- driver ----
+
+std::string_view SoapyDriver::name() const {
+  return "soapy";
+}
+
+std::vector<Found> SoapyDriver::discover(DiscoveryContext const &context) {
+  std::vector<Found> found;
+  for (std::string const &driver : drivers_) {
+    if (clock_.now() >= context.deadline) {
+      break; // discovery returns by the deadline with what it has (device model §10)
+    }
+    // Only the drivers in the list are enumerated, so no other module opens a device (§1).
+    for (auto const &info : enumerate_soapy(driver)) {
+      auto const driver_it = info.find("driver");
+      std::string const found_driver = driver_it != info.end() ? driver_it->second : driver;
+      auto const serial_it = info.find("serial");
+      std::string const serial = serial_it != info.end() ? serial_it->second : std::string{};
+      auto const name_it = info.find("name");
+      std::string const label = name_it != info.end() ? name_it->second : found_driver;
+      std::string address = "soapy:driver=" + found_driver;
+      if (!serial.empty()) {
+        address += ",serial=" + serial;
+      }
+      Found entry;
+      entry.address = std::move(address);
+      entry.label = label + (serial.empty() ? "" : " " + serial);
+      entry.serial = serial;
+      entry.in_use = std::ranges::find(context.open, entry.address) != context.open.end();
+      if (std::none_of(found.begin(), found.end(), [&](Found const &f) { return f.address == entry.address; })) {
+        found.push_back(std::move(entry));
+      }
+    }
+  }
+  return found;
+}
+
+Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host &host, Progress &progress) {
+  auto parsed = parse_address(address);
+  if (!parsed) {
+    return std::unexpected(parsed.error());
+  }
+  if (parsed->plugin != "soapy") {
+    return std::unexpected{Error{Code::invalid_argument, "not a soapy address: " + std::string{address}, {}}};
+  }
+  if (!parsed->options.empty()) {
+    return std::unexpected{Error{Code::invalid_argument, "soapy has no address option " + parsed->options.begin()->first, {}}};
+  }
+  // The locator is "driver=<driver>[,serial=<serial>]" (doc/plugins/soapy.md §1).
+  std::string driver;
+  std::optional<std::string> serial;
+  std::string const locator = parsed->locator;
+  std::size_t start = 0;
+  while (start <= locator.size()) {
+    std::size_t const comma = locator.find(',', start);
+    std::string_view const part = std::string_view{locator}.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+    if (!part.empty()) {
+      auto const eq = part.find('=');
+      if (eq != std::string_view::npos) {
+        std::string const key{part.substr(0, eq)};
+        std::string const value{part.substr(eq + 1)};
+        if (key == "driver") {
+          driver = value;
+        } else if (key == "serial") {
+          serial = value;
+        } else {
+          return std::unexpected{Error{Code::invalid_argument, "soapy has no locator key " + key, {}}};
+        }
+      }
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  if (driver.empty()) {
+    return std::unexpected{Error{Code::invalid_argument, "soapy: the address names no driver", {}}};
+  }
+  // Only the drivers the plugin lists are opened, so an address cannot reach another module's device (§1).
+  if (std::ranges::find(drivers_, driver) == drivers_.end()) {
+    return std::unexpected{Error{Code::invalid_argument, "soapy: the plugin does not open the driver " + driver, {}}};
+  }
+  auto sdr = make_soapy_sdr(driver, serial);
+  if (!sdr) {
+    return std::unexpected(sdr.error());
+  }
+  return open_soapy(std::move(*sdr), host, progress, clock_);
+}
+
+} // namespace rfbench::plugins::soapy

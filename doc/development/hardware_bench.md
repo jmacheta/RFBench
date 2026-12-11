@@ -10,7 +10,8 @@ The instruments are connected to the development machine. Hardware tests may use
 | R&S FSH20 (options K40, K42, K43, K15, K16) | LAN (VPN) | `192.168.11.117`, SCPI on TCP port 5555 | port 2 → attenuator → port 1; over USB it is a network device (RNDIS) at `172.16.10.10`, so LAN covers both |
 | Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | tracking generator → 30 dB attenuator → RF input |
 | LibreVNA | USB, through LibreVNA-GUI's SCPI server | | port 1 → 3 dB attenuator → LibreSDR RX1A; not attached now |
-| LimeSDR, LibreSDR, PlutoSDR | USB (SoapySDR) | | not attached now |
+| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; an FM antenna on `LNAW` (owner, 2026-12-11). Nothing transmits; the plugin never sets up TX |
+| LibreSDR, PlutoSDR | USB (SoapySDR) | | not attached now |
 
 Serial ports change names between boots. Identify a port only by its USB identity in
 `/sys/class/tty/ttyACM*/device/../{idVendor,idProduct,product}`. Ports that must **never be opened**: the LibreCAL

@@ -1,0 +1,328 @@
+#ifndef RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
+#define RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
+
+// The fake of the Soapy interface for the unit tests (doc/plugins/soapy.md §2a): script, state and an ordered call log (with
+// the direction of every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
+
+#include <cmath>
+#include <complex>
+#include <condition_variable>
+#include <map>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+
+#include "soapy_api.hpp"
+
+namespace rfbench::plugins::soapy::fake {
+
+namespace s = rfbench::plugins::soapy;
+
+// One logged call: the method name and the direction it was made with (-1 when the method takes none).
+struct Call {
+  std::string method;
+  int direction;
+};
+
+// The kwargs one setup_stream call carried, so a test can check skipCal (§2b).
+struct SetupCall {
+  std::map<std::string, std::string> kwargs;
+};
+
+struct Fake {
+  // ---- script: what the device reports ----
+  std::string driver_key = "lime";
+  std::string hardware_key = "LimeSDR";
+  std::map<std::string, std::string> hardware_info{{"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}};
+  std::size_t num_channels = 2;
+  s::SoapyRangeList frequency_range{{70e6, 6e9, 0}};
+  s::SoapyRangeList sample_rate_range{{1, 20e6, 0}, {20e6 + 1, 61e6, 0}}; // a gap, as the device model §3 describes
+  s::SoapyRangeList bandwidth_range{{200e3, 28e6, 0}};
+  s::SoapyRange gain_range{0, 72, 1};
+  std::vector<std::string> gain_elements{"LNA", "TIA"};
+  std::map<std::string, s::SoapyRange> gain_element_ranges{{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
+  std::vector<std::string> antennas{"LNAP", "LNAW", "BX"};
+  // what a channel other than 0 reports, so a test can check the schema follows the channel (§4)
+  std::vector<std::string> other_gain_elements{"LNA", "TIA", "VGA"};
+  std::vector<std::string> other_antennas{"LNAP", "LNAW", "BX", "LNAH"};
+  double full_scale = 32767;
+
+  // ---- state: the current settings ----
+  double frequency = 100e6;
+  double sample_rate = 2e6;
+  double bandwidth = 1e6;
+  double gain = 20;
+  std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
+  std::string antenna = "LNAP";
+
+  // ---- read script ----
+  std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
+  double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
+  int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
+  bool block_reads = false;       // read_stream waits out its timeout instead of returning data
+  long long time_jump_ns = 0;     // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
+  long long time_lag_ns = 0;      // the blocks report a stream time this far behind the fake's own clock (stale samples)
+  int read_count = 0;             // read_stream calls so far
+  int setup_count = 0;            // setup_stream calls so far
+  int activate_count = 0;         // activate_stream calls so far
+  long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
+
+  void reset() {
+    std::scoped_lock const lock{mutex_};
+    calls_.clear();
+    setups_.clear();
+    driver_key = "lime";
+    hardware_key = "LimeSDR";
+    hardware_info = {{"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}};
+    num_channels = 2;
+    frequency_range = {{70e6, 6e9, 0}};
+    sample_rate_range = {{1, 20e6, 0}, {20e6 + 1, 61e6, 0}};
+    bandwidth_range = {{200e3, 28e6, 0}};
+    gain_range = {0, 72, 1};
+    gain_elements = {"LNA", "TIA"};
+    gain_element_ranges = {{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
+    antennas = {"LNAP", "LNAW", "BX"};
+    other_gain_elements = {"LNA", "TIA", "VGA"};
+    other_antennas = {"LNAP", "LNAW", "BX", "LNAH"};
+    full_scale = 32767;
+    frequency = 100e6;
+    sample_rate = 2e6;
+    bandwidth = 1e6;
+    gain = 20;
+    element_gains = {{"LNA", 20}, {"TIA", 0}};
+    antenna = "LNAP";
+    tone_bin = 0;
+    tone_amplitude = 1.0;
+    overflow_nth = 0;
+    block_reads = false;
+    time_jump_ns = 0;
+    time_lag_ns = 0;
+    read_count = 0;
+    setup_count = 0;
+    activate_count = 0;
+    stream_time_ns = 1000000000;
+  }
+
+  void log(std::string method, int direction) {
+    std::scoped_lock const lock{mutex_};
+    calls_.push_back(Call{std::move(method), direction});
+  }
+  [[nodiscard]] std::vector<Call> calls() const {
+    std::scoped_lock const lock{mutex_};
+    return calls_;
+  }
+  // True when any logged call was made with the transmit direction.
+  [[nodiscard]] bool saw_tx() const {
+    std::scoped_lock const lock{mutex_};
+    for (Call const &call : calls_) {
+      if (call.direction == s::soapysdr_tx) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // True when every setup_stream the plugin made carried skipCal=true (§2b).
+  [[nodiscard]] bool every_setup_skips_calibration() const {
+    std::scoped_lock const lock{mutex_};
+    if (setups_.empty()) {
+      return false;
+    }
+    for (SetupCall const &setup : setups_) {
+      auto const skip = setup.kwargs.find("skipCal");
+      if (skip == setup.kwargs.end() || skip->second != "true") {
+        return false;
+      }
+    }
+    return true;
+  }
+  void record_setup(std::map<std::string, std::string> const &kwargs) {
+    std::scoped_lock const lock{mutex_};
+    setups_.push_back(SetupCall{kwargs});
+  }
+
+  // read_stream: fills the buffer with the generated tone, or scripts an overflow or a blocked read.
+  s::StreamRead read(void *buffer, std::size_t num_elems, long timeout_us) {
+    std::unique_lock lock{mutex_};
+    ++read_count;
+    int const count = read_count;
+    if (block_reads) {
+      cv_.wait_for(lock, std::chrono::microseconds(timeout_us), [this] { return !block_reads; });
+      return s::StreamRead{-1}; // SOAPY_SDR_TIMEOUT
+    }
+    if (overflow_nth != 0 && count == overflow_nth) {
+      return s::StreamRead{-4}; // SOAPY_SDR_OVERFLOW
+    }
+    auto *out = static_cast<std::complex<float> *>(buffer);
+    constexpr double two_pi = 6.283185307179586;
+    for (std::size_t n = 0; n < num_elems; ++n) {
+      double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
+      out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase)),
+                                   static_cast<float>(tone_amplitude * std::sin(phase)));
+    }
+    // The fake's stream clock: every block covers num_elems samples at the current sample rate.
+    long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
+    long long const reported = stream_time_ns - time_lag_ns;
+    stream_time_ns += block_ns + time_jump_ns;
+    return s::StreamRead{static_cast<long>(num_elems), 0, reported};
+  }
+  void release_reads() {
+    {
+      std::scoped_lock const lock{mutex_};
+      block_reads = false;
+    }
+    cv_.notify_all();
+  }
+
+  mutable std::mutex mutex_;
+
+private:
+  std::condition_variable cv_;
+  std::vector<Call> calls_;
+  std::vector<SetupCall> setups_;
+};
+
+inline Fake &fake() {
+  static Fake instance;
+  return instance;
+}
+
+// The Soapy that routes every call to the global fake and logs it with its direction.
+class FakeSoapy final : public s::Soapy {
+public:
+  std::string driver_key() override {
+    fake().log("driver_key", -1);
+    return fake().driver_key;
+  }
+  std::string hardware_key() override {
+    fake().log("hardware_key", -1);
+    return fake().hardware_key;
+  }
+  std::map<std::string, std::string> hardware_info() override {
+    fake().log("hardware_info", -1);
+    return fake().hardware_info;
+  }
+  std::size_t num_channels(int direction) override {
+    fake().log("num_channels", direction);
+    return fake().num_channels;
+  }
+  s::SoapyRangeList frequency_range(int direction, std::size_t) override {
+    fake().log("frequency_range", direction);
+    return fake().frequency_range;
+  }
+  s::SoapyRangeList sample_rate_range(int direction, std::size_t) override {
+    fake().log("sample_rate_range", direction);
+    return fake().sample_rate_range;
+  }
+  s::SoapyRangeList bandwidth_range(int direction, std::size_t) override {
+    fake().log("bandwidth_range", direction);
+    return fake().bandwidth_range;
+  }
+  s::SoapyRange gain_range(int direction, std::size_t) override {
+    fake().log("gain_range", direction);
+    return fake().gain_range;
+  }
+  s::SoapyRange gain_range(int direction, std::size_t, std::string const &element) override {
+    fake().log("gain_range_element", direction);
+    auto const found = fake().gain_element_ranges.find(element);
+    return found != fake().gain_element_ranges.end() ? found->second : s::SoapyRange{};
+  }
+  std::vector<std::string> list_gains(int direction, std::size_t channel) override {
+    fake().log("list_gains", direction);
+    return channel == 0 ? fake().gain_elements : fake().other_gain_elements;
+  }
+  std::vector<std::string> list_antennas(int direction, std::size_t channel) override {
+    fake().log("list_antennas", direction);
+    return channel == 0 ? fake().antennas : fake().other_antennas;
+  }
+  double get_frequency(int direction, std::size_t) override {
+    fake().log("get_frequency", direction);
+    return fake().frequency;
+  }
+  device::Result<void> set_frequency(int direction, std::size_t, double hz) override {
+    fake().log("set_frequency", direction);
+    fake().frequency = hz;
+    return {};
+  }
+  double get_sample_rate(int direction, std::size_t) override {
+    fake().log("get_sample_rate", direction);
+    return fake().sample_rate;
+  }
+  device::Result<void> set_sample_rate(int direction, std::size_t, double hz) override {
+    fake().log("set_sample_rate", direction);
+    fake().sample_rate = hz;
+    return {};
+  }
+  double get_bandwidth(int direction, std::size_t) override {
+    fake().log("get_bandwidth", direction);
+    return fake().bandwidth;
+  }
+  device::Result<void> set_bandwidth(int direction, std::size_t, double hz) override {
+    fake().log("set_bandwidth", direction);
+    fake().bandwidth = hz;
+    return {};
+  }
+  double get_gain(int direction, std::size_t) override {
+    fake().log("get_gain", direction);
+    return fake().gain;
+  }
+  device::Result<void> set_gain(int direction, std::size_t, double db) override {
+    fake().log("set_gain", direction);
+    fake().gain = db;
+    return {};
+  }
+  double get_gain(int direction, std::size_t, std::string const &element) override {
+    fake().log("get_gain_element", direction);
+    auto const found = fake().element_gains.find(element);
+    return found != fake().element_gains.end() ? found->second : 0;
+  }
+  device::Result<void> set_gain(int direction, std::size_t, std::string const &element, double db) override {
+    fake().log("set_gain_element", direction);
+    fake().element_gains[element] = db;
+    return {};
+  }
+  std::string get_antenna(int direction, std::size_t) override {
+    fake().log("get_antenna", direction);
+    return fake().antenna;
+  }
+  device::Result<void> set_antenna(int direction, std::size_t, std::string const &name) override {
+    fake().log("set_antenna", direction);
+    fake().antenna = name;
+    return {};
+  }
+  device::Result<void *> setup_stream(int direction, std::string const &, std::vector<std::size_t> const &,
+                                      std::map<std::string, std::string> const &kwargs) override {
+    fake().log("setup_stream", direction);
+    fake().record_setup(kwargs);
+    ++fake().setup_count;
+    return reinterpret_cast<void *>(&fake()); // a non-null sentinel handle
+  }
+  device::Result<void> activate_stream(void *) override {
+    fake().log("activate_stream", -1);
+    ++fake().activate_count;
+    return {};
+  }
+  device::Result<void> deactivate_stream(void *) override {
+    fake().log("deactivate_stream", -1);
+    return {};
+  }
+  s::StreamRead read_stream(void *, void *buffer, std::size_t num_elems, long timeout_us) override {
+    fake().log("read_stream", -1);
+    return fake().read(buffer, num_elems, timeout_us);
+  }
+  long long stream_time_ns(void *) override {
+    std::scoped_lock const lock{fake().mutex_};
+    return fake().stream_time_ns;
+  }
+  void close_stream(void *) override { fake().log("close_stream", -1); }
+};
+
+inline std::unique_ptr<s::Soapy> make() {
+  return std::make_unique<FakeSoapy>();
+}
+
+} // namespace rfbench::plugins::soapy::fake
+
+#endif
