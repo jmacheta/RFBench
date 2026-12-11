@@ -434,7 +434,10 @@ TEST_F(FshHardware, AFshSweepsOnce) {
 TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
   open();
   write_ok(standard_write(), "standard");
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions of §5
   write_ok({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}}, "zero span");
+  auto const armed = device_->run("single_sweep", {}, progress_);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
   auto start = std::chrono::steady_clock::now();
   auto frames = measure(1, 15s);
   std::printf("[M6] a zero-span sweep of 0.1 s took %.3f s\n", seconds_since(start));
@@ -450,6 +453,8 @@ TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
             {Id{"trace[1].mode"}, Value{std::string{"average"}}},
             {Id{"trace[1].average_count"}, Value{std::int64_t{4}}}},
            "average");
+  auto const rearmed = device_->run("single_sweep", {}, progress_);
+  ASSERT_TRUE(rearmed.has_value()) << rearmed.error().message;
   start = std::chrono::steady_clock::now();
   frames = measure(1, 20s);
   std::printf("[M6] four averaged sweeps took %.3f s\n", seconds_since(start));
@@ -547,11 +552,17 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
 TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
   open();
   write_ok(standard_write(), "standard");
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions of §5
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{10.0}}}, "sweep time 10 s");
   double const estimate = 10.0 + 0.3;
+  auto const arm = [&] {
+    auto const done = device_->run("single_sweep", {}, progress_);
+    ASSERT_TRUE(done.has_value()) << done.error().message;
+  };
 
   // Phase 1: one frame, reports, no busy.
   {
+    arm();
     BenchSink sink;
     sink.idle_after_frames(1);
     sink.stop_in(40s);
@@ -571,6 +582,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
 
   // Phase 2: pause 2 s after INIT; a read during the sweep (M7), then that frame arrives.
   {
+    arm();
     BenchSink sink;
     sink.pause_in(2s);
     ASSERT_TRUE(device_->acquire(sink).has_value());
@@ -586,6 +598,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
 
   // Phase 3: a write of rbw during a sweep aborts it; the next frame has the new sequence and rbw.
   {
+    arm();
     BenchSink sink;
     sink.pause_in(2s);
     ASSERT_TRUE(device_->acquire(sink).has_value());
@@ -593,6 +606,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     auto const report = write({{Id{"rbw"}, Value{10e3}}}, "rbw during a sweep");
     EXPECT_LT(seconds_since(start), 5.0);
     std::printf("[M7] write of rbw during a sweep took %.3f s\n", seconds_since(start));
+    arm();
     auto const frames = measure(1, 40s);
     ASSERT_EQ(frames.size(), 1u);
     EXPECT_EQ(frames[0]->settings_sequence, report.settings_sequence);
@@ -601,14 +615,14 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
 
   // Phase 4: continuous off keeps the paused sweep; single_sweep arms one.
   {
+    arm();
     BenchSink sink;
     sink.pause_in(2s);
     ASSERT_TRUE(device_->acquire(sink).has_value());
     write_ok({{Id{"continuous"}, Value{false}}}, "continuous off during a sweep");
     EXPECT_EQ(measure(1, 40s).size(), 1u) << "the paused sweep's frame";
     EXPECT_EQ(measure(1, 2s).size(), 0u) << "no frame without arming";
-    auto const done = device_->run("single_sweep", {}, progress_);
-    ASSERT_TRUE(done.has_value()) << done.error().message;
+    arm();
     EXPECT_EQ(measure(1, 40s).size(), 1u) << "the armed sweep";
   }
 }
@@ -616,7 +630,10 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
 TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
   open();
   write_ok(standard_write(), "standard");
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions of §5
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{30.0}}}, "sweep time 30 s");
+  auto const armed = device_->run("single_sweep", {}, progress_);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
   BenchSink sink;
   std::atomic<bool> returned{false};
   std::optional<steady_time> returned_at;
@@ -653,6 +670,7 @@ public:
     {
       std::lock_guard lock{mutex_};
       frame_times_.push_back(std::chrono::steady_clock::now());
+      frame_log_.emplace_back(frame_times_.back(), frame->settings_sequence);
     }
     see(frame->settings_sequence);
   }
@@ -685,6 +703,10 @@ public:
     std::lock_guard lock{mutex_};
     return frame_times_.size();
   }
+  [[nodiscard]] std::vector<std::pair<steady_time, std::uint64_t>> frame_log() {
+    std::lock_guard lock{mutex_};
+    return frame_log_;
+  }
   [[nodiscard]] std::optional<steady_time> last_frame() {
     std::lock_guard lock{mutex_};
     return frame_times_.empty() ? std::nullopt : std::optional<steady_time>{frame_times_.back()};
@@ -707,7 +729,54 @@ public:
   std::uint64_t last_sequence_ = 0;
   std::vector<Values> values_;
   std::vector<steady_time> frame_times_;
+  std::vector<std::pair<steady_time, std::uint64_t>> frame_log_; // the arrival time and the settings sequence of every frame
 };
+
+TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
+  open();
+  write_ok(standard_write(), "standard"); // the sweep time reads back 0.02 s (§5)
+  RunnerRecorder recorder;
+  SteadyClock clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  auto const start = std::chrono::steady_clock::now();
+  runner->watch();
+  // A write of rbw 10 kHz during the run; the frames after it carry its settings sequence.
+  std::atomic<int> state{0};
+  std::atomic<std::uint64_t> write_sequence{0};
+  auto const issue = std::chrono::steady_clock::now();
+  runner->write({{Id{"rbw"}, Value{10e3}}}, [&](Result<WriteReport> report) {
+    if (report) {
+      write_sequence.store(report->settings_sequence);
+      state.store(1);
+    } else {
+      state.store(2);
+    }
+  });
+  ASSERT_TRUE(recorder.wait_for([&] { return state.load() != 0; }, 30s));
+  ASSERT_EQ(state.load(), 1) << "the write during the run failed";
+  while (seconds_since(start) < 10.0) {
+    std::this_thread::sleep_for(100ms);
+  }
+  EXPECT_GE(recorder.frames(), 20u) << "fewer than two frames per second in continuous mode";
+  // Every frame after the first one following the write carries the write's settings sequence or later (§5).
+  auto const log = recorder.frame_log();
+  std::size_t first_following = log.size();
+  for (std::size_t i = 0; i < log.size(); ++i) {
+    if (log[i].first >= issue) {
+      first_following = i;
+      break;
+    }
+  }
+  ASSERT_LT(first_following, log.size()) << "no frame arrived after the write";
+  for (std::size_t i = first_following + 1; i < log.size(); ++i) {
+    EXPECT_GE(log[i].second, write_sequence.load())
+        << "frame " << i << " carries sequence " << log[i].second << ", the write's is " << write_sequence.load();
+  }
+  EXPECT_FALSE(recorder.unresponsive_.load());
+  EXPECT_FALSE(recorder.decreased_) << "the settings sequence went down";
+  runner->close();
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_; }, 5s));
+}
 
 TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
   open();

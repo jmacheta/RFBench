@@ -104,6 +104,15 @@ struct FshOptions {
 [[nodiscard]] device::Result<std::vector<float>> parse_fsh_trace(std::string_view reply);
 
 /**
+ * Reads the reply of `TRAC:DATA? TRACE1` in `FORM REAL,32`: an IEEE definite-length block.
+ *
+ * @param reply `#4`, four digits naming 2524 bytes, the 631 levels as float32 little endian, `\n`
+ *
+ * @return the 631 levels, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<std::vector<float>> parse_fsh_real32_trace(std::string_view reply);
+
+/**
  * Reads the reply of `SYST:POW:STAT?`.
  *
  * @param reply the charge in percent, 99.1e+36 without a battery

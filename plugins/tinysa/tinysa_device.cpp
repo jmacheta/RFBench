@@ -223,8 +223,8 @@ bool value_equals(Value const &left, Value const &right) {
       left);
 }
 
-// A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels accumulate across slices; an
-// interrupted scan stays so a later call or acquire finishes it (§2b).
+// A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels are parsed from the
+// complete `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it (§2b).
 struct Scan {
   bool active = false;
   std::uint64_t sequence = 1;  // the settings sequence when the scan was sent
@@ -236,8 +236,8 @@ struct Scan {
   double wait_s = 0;           // max(estimate, 2 s), grown by 50 % each time the scan runs past it (§2b)
   wall_time wall_start{};
   Values provenance;           // the shapes_data values when the scan was sent (§6.2)
-  std::string raw;             // output bytes not yet split into lines
-  std::vector<float> levels;   // the parsed first fields, one per point
+  std::string raw;             // the block's bytes read so far
+  std::vector<float> levels;   // the parsed levels, one per point
 };
 
 // The duration of the last finished scan; the estimate for the same settings sequence is it plus 20 % (§2b).
@@ -266,7 +266,6 @@ public:
 private:
   Result<std::string> read_prompt(Progress &progress, std::chrono::milliseconds timeout);
 
-  void consume_output(std::string_view chunk);
   Result<bool> read_scan(Progress &progress); // true: the prompt arrived; false: pause or idle ended the wait
   Result<std::optional<Frame>> finish_scan(Progress &progress); // the pending scan's frame (§2b), none when no scan
   Result<void> start_scan(Progress &progress);
@@ -367,12 +366,38 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
 }
 
 Result<void> TinySaDevice::sync_input(Progress &progress) {
-  auto const written = stream_->write(std::string{"\r"});
+  // The stale-input drain (§2b, §3): read until 300 ms pass without a read returning (cap 3 s).
+  auto const drain = [this, &progress]() -> Result<void> {
+    auto const start = std::chrono::steady_clock::now();
+    auto last = start;
+    for (;;) {
+      if (auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+        return std::unexpected(Error{Code::cancelled, "tinysa: the open was ended during the drain", ""});
+      }
+      auto const now = std::chrono::steady_clock::now();
+      if (now - last >= std::chrono::milliseconds(300) || now - start >= std::chrono::seconds(3)) {
+        return {};
+      }
+      auto const got = stream_->read_until(prompt, slice);
+      if (got) {
+        last = std::chrono::steady_clock::now();
+      } else if (got.error().status == transport::Status::timeout) {
+        continue; // the bytes read stay for the `\r` read below (§2b)
+      } else {
+        return std::unexpected(to_device_error(got.error()));
+      }
+    }
+  };
+  if (auto const ok = drain(); !ok) {
+    return ok;
+  }
+  auto const written = stream_->write(std::string{"\r"}); // no device command: the shell answers the empty line with `?` (§2b)
   if (!written) {
     return std::unexpected(to_device_error(written.error()));
   }
+  // Read to the prompt; a running scan leaves the device deaf, so this waits up to 10 min and announces busy (§2b).
   auto const start = std::chrono::steady_clock::now();
-  auto waiting_for_scan = false; // the busy_until(max) of a scan the last session left running (§2b)
+  auto waiting_for_scan = false;
   for (;;) {
     if (auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
       return std::unexpected(Error{Code::cancelled, "tinysa: the open was ended during the sync", ""});
@@ -381,69 +406,49 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
       waiting_for_scan = true;
       progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for a running scan");
     }
+    if (std::chrono::steady_clock::now() >= start + scan_wait) {
+      return std::unexpected(Error{Code::timeout, "tinysa: no prompt within 10 min of opening", ""});
+    }
     auto const got = stream_->read_until(prompt, slice);
     if (got) {
       if (waiting_for_scan) {
         progress.not_busy(); // the abandoned scan's output has been read (§2b)
         waiting_for_scan = false;
       }
-      for (;;) { // 50 ms of silence after the prompt (§3)
-        if (auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
-          return std::unexpected(Error{Code::cancelled, "tinysa: the open was ended during the sync", ""});
-        }
-        auto const extra = stream_->read_until(prompt, slice);
-        if (extra) {
-          if (std::chrono::steady_clock::now() >= start + scan_wait) {
-            // the 10 min cap of §2b covers the whole sync, not just the first prompt
-            return std::unexpected(Error{Code::timeout, "tinysa: the input did not settle within 10 min of opening", ""});
-          }
-          continue; // another prompt arrived: the device still has something to say
-        }
-        if (extra.error().status == transport::Status::timeout) {
-          return Result<void>{};
-        }
-        return std::unexpected(to_device_error(extra.error()));
-      }
+      break;
     }
     if (got.error().status == transport::Status::timeout) {
-      if (std::chrono::steady_clock::now() >= start + scan_wait) {
-        return std::unexpected(Error{Code::timeout, "tinysa: no prompt within 10 min of opening", ""});
-      }
       continue;
     }
     return std::unexpected(to_device_error(got.error()));
   }
+  if (auto const ok = drain(); !ok) {
+    return ok;
+  }
+  return {};
 }
 
-// The level field of one output line: `%e` or `-:` for -100 (§2); the second number is not read (§2b).
-std::optional<float> parse_level(std::string_view line) {
-  const auto field = line.substr(0, line.find(' '));
-  if (field.starts_with("-:")) {
-    return -100.0f;
+// The levels of a scanraw reply (§2b): the groups between the first `{` and the last `}`, three bytes each — the
+// `x` byte skipped and a uint16 little endian whose value / 32 − 174 is the level in dBm.
+Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
+  const auto open = output.find('{');
+  const auto close = output.rfind('}');
+  if (open == std::string_view::npos || close == std::string_view::npos || close < open) {
+    return std::unexpected(device_error("the scanraw output has no { ... } block"));
   }
-  if (auto const level = parse_number(field); level) {
-    return static_cast<float>(*level);
+  const auto body = output.substr(open + 1, close - open - 1);
+  if (body.size() != static_cast<std::size_t>(points) * 3) {
+    return std::unexpected(device_error("the scanraw output holds " + std::to_string(body.size() / 3) +
+                                        " groups of three bytes, not " + std::to_string(points)));
   }
-  return std::nullopt;
-}
-
-void TinySaDevice::consume_output(std::string_view chunk) {
-  scan_.raw += chunk;
-  for (std::size_t start = 0;;) {
-    const auto end = scan_.raw.find('\n', start);
-    if (end == std::string::npos) {
-      scan_.raw.erase(0, start); // keep the partial line for the next slice
-      break;
-    }
-    const auto line = trim(std::string_view{scan_.raw}.substr(start, end - start));
-    start = end + 1;
-    if (line.empty()) {
-      continue;
-    }
-    if (auto const level = parse_level(line); level) {
-      scan_.levels.push_back(*level);
-    }
+  std::vector<float> levels;
+  levels.reserve(static_cast<std::size_t>(points));
+  for (std::size_t i = 0; i + 3 <= body.size(); i += 3) {
+    const auto value = static_cast<unsigned>(static_cast<unsigned char>(body[i + 1])) |
+                       (static_cast<unsigned>(static_cast<unsigned char>(body[i + 2])) << 8);
+    levels.push_back(static_cast<float>(value) / 32.0f - 174.0f);
   }
+  return levels;
 }
 
 Result<bool> TinySaDevice::read_scan(Progress &progress) {
@@ -470,14 +475,14 @@ Result<bool> TinySaDevice::read_scan(Progress &progress) {
       if (chunk.ends_with(prompt)) {
         chunk.remove_suffix(prompt.size());
       }
-      consume_output(chunk);
-      if (!scan_.raw.empty()) { // the last line may end at the prompt instead of at a newline (§2b)
-        const auto line = trim(scan_.raw);
-        scan_.raw.clear();
-        if (auto const level = parse_level(line); level) {
-          scan_.levels.push_back(*level);
-        }
+      scan_.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete (§2b)
+      auto const levels = parse_scanraw(scan_.raw, scan_.points);
+      if (!levels) {
+        scan_.active = false; // the prompt arrived, the device answers again (§4.5)
+        clear_busy(progress);
+        return std::unexpected(levels.error());
       }
+      scan_.levels = std::move(*levels);
       return true;
     }
     if (got.error().status == transport::Status::timeout) {
@@ -527,8 +532,8 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   if (estimate > busy_report_s) { // the device will be deaf for a known long time (§2b)
     set_busy(progress, scan_.scan_start + seconds_duration(estimate));
   }
-  const auto command =
-      "scan " + format_hz(scan_.start_hz) + " " + format_hz(scan_.stop_hz) + " " + std::to_string(scan_.points) + " 2";
+  // Only the three-argument form: every other option starts an endless binary stream (§2b, never send).
+  const auto command = "scanraw " + format_hz(scan_.start_hz) + " " + format_hz(scan_.stop_hz) + " " + std::to_string(scan_.points);
   auto const written = stream_->write(command + "\r");
   if (!written) {
     scan_ = Scan{};

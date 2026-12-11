@@ -13,19 +13,23 @@
   listed.
 - 115200 baud (the value is ignored by USB CDC). Address: `tinysa:<tty path>`, e.g. `tinysa:/dev/ttyACM1`;
   `?record=<file>` records the session.
-- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-200-g26fc821`, hardware V0.5.4 (MAX2871). `version` prints the
+- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-347` (2026-12-10; the P3 recordings hold the earlier build
+  `tinySA4_v1.4-200-g26fc821`), hardware V0.5.4 (MAX2871). `version` prints the
   firmware and hardware lines; the first line of `info` is the model (`tinySA ULTRA+ ZS407`).
 
 ## 2. Shell protocol
 
 - A command is a line ending with `\r`. The device echoes the command, prints its output lines ending with `\r\n`, then the
   prompt `ch> `.
+- Frequencies are sent as integers everywhere (`scanraw 90000000 110000000 450`): the firmware reads `90e6` as 90 Hz (bench,
+  2026-12-10).
 - An unknown command prints `?`. A command without its arguments prints `usage: ...` and, for many, the current value on the
   next line (`rbw` → `usage: rbw 0.2..850|auto` then `10kHz`).
 - The device processes one command at a time and reads nothing while a command runs.
-- Levels of −100 dBm are printed as `-:.000000e+01`; read them as −100.
-- The plugin waits at most 2 s for the prompt after a command (scan excepted, §3).
-- Known replies (bench unit, between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` / `HW Version:V0.5.4
+- `scan` prints levels of −100 dBm as `-:.000000e+01`; `scanraw`, which the plugin reads (§2b), gives −100 dBm as the uint16 2368.
+- The plugin waits at most 2 s for the prompt after a command (sweeps excepted, §2b).
+- Known replies (bench unit, P3 recording; between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` (the
+  2026-12-10 build answers `tinySA4_v1.4-347`, §1) / `HW Version:V0.5.4
   max2871`; `info` → `tinySA ULTRA+ ZS407` then copyright and version lines; `rbw` → `usage: rbw 0.2..850|auto` / `30kHz`
   (unit Hz, kHz or MHz); `attenuate` → `usage: attenuate 0..31|auto` / `   0`; `vbat` → `4248 mV`; `sweep` →
   `85957684 105957684 450`; `sweeptime` → `usage: sweeptime 0.003..60` / ` 500ms` (recorded P3: milliseconds below 1 s, seconds at
@@ -50,31 +54,37 @@ plugin does not offer the Basic's high input in P3.
 ## 2b. Open and acquire
 
 `Driver::open` first looks the tty up in `list_usb_serial_ports()` and returns `Error{Code::unsupported}` unless it matches
-§1. `open_tinysa` starts at the stale-input sync (§3), then sends in this order: `version`, `info`, `output off`, `mode low input`, `rbw auto`,
+§1. `open_tinysa` starts at the stale-input drain (§3): it reads with `read_until("ch> ", 50 ms)` in a loop until 300 ms pass
+without a read returning (cap 3 s), sends `\r`, reads to `ch> ` — a running scan leaves the device deaf, and this read then waits up to 10 min, calling
+`busy_until(time_point::max(), "waiting for a running scan")` after 2 s without a prompt, as the close paragraph below says — drains again (the same 300 ms rule,
+cap 3 s), and only then sends in this order: `version`, `info`, `output off`, `mode low input`, `rbw auto`,
 `attenuate auto`, `lna off`, `spur auto`, `resume`, `sweep` (prints `<start> <stop> <points>`) for the window, and `rbw`,
 `attenuate`, `sweeptime`, `vbat`, `status` for the values. `Schema::device_label` is the first line of `info` and the
-firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-200-g26fc821)`. After open the plugin's copy of start, stop, points, RBW mode and every value it sent is the source
+firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)`. After open the plugin's copy of start, stop, points, RBW mode and every value it sent is the source
 of truth; `sweep start/stop` are sent on writes so that the device display matches, but each scan passes the window
 explicitly. A write whose window would end outside the model range or with start ≥ stop rejects every window entry
 (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no window command.
 
-Acquire repeats `scan <start> <stop> <points> 2` (once per `single_sweep` when `continuous` is false; while stopped,
-`acquire` sends `vbat` when 10 s have passed since the last one, reports it with `changed` when it differs, and returns): the device sweeps, then prints `points` lines, each the level in dBm (`%e`,
-`-:.` for −100) followed by a space, a second number and a space (`-9.825000e+01 0.000000000 `), then `ch> `; the plugin
-reads the first field. The estimate is the duration of the last scan with the same settings sequence plus 20 %; before that scan it is the
+Acquire repeats `scanraw <start> <stop> <points>` (once per `single_sweep` when `continuous` is false; while stopped,
+`acquire` sends `vbat` when 10 s have passed since the last one, reports it with `changed` when it differs, and returns). Only this three-argument form: every
+other option starts an endless binary stream and is on the never-send list. The device sweeps, then answers `{`,
+`points` groups of three bytes — one `x` byte the plugin does not read (the frame's `x` grid comes from the window) and a
+uint16 little endian whose value / 32 − 174 is the level in dBm, equal to `scan`'s levels — then `}`, then `ch> ` (bench,
+2026-12-10). One frame is one `scanraw` and nothing else, unless a setting changed. The estimate is the duration of the last scan with the same settings sequence plus 20 %; before that scan it is the
 plugin's copy of the device's `sweeptime` (which the device raises to what the span and RBW need) × 1.2 + 0.5 s. Bench
 unit: `sweeptime` 23.31 s took 27.5 s, 2 s took 2.19 s, 462 ms took 0.45–0.57 s, and 4.159 s at 88–108 MHz took 8.3 s
 (recorded P3; the extensions cover that one). When it exceeds 2 s the plugin calls
-`busy_until(now + estimate)` before `scan`; when a scan runs past `now + max(estimate, 2 s)` the plugin calls `busy_until`
+`busy_until(now + estimate)` before the `scanraw`; when a scan runs past `now + max(estimate, 2 s)` the plugin calls `busy_until`
 with 50 % more, and again each time. The read waits up to 10 min; then the plugin returns `Error{Code::timeout}`. When the output of a scan for which
 `busy_until` was called has been read, the plugin calls `not_busy` unless it sends the next scan with `busy_until` at once.
 
-The scan output is read with `read_until("ch> ", 50 ms)` in a loop; partial input stays in the stream. Between slices the
+The scan output is read with `read_until("ch> ", 50 ms)` in a loop; partial input stays in the stream. The plugin parses the
+groups between `{` and `}`; a missing `}` or a group count other than `points` is `Error{Code::device_error}`. Between slices the
 plugin checks `stop_requested()` and extends `busy_until` when needed. On `pause` or `idle`, `acquire` returns at once and the
 plugin remembers the scan as pending (its expected end and settings sequence). `read`, `write` and `run` first finish a
 pending scan: they call `busy_until` with the remembered end, read the output up to the prompt, and keep the levels as a
 pending frame, which the next `acquire` delivers before starting a new scan; a write that changes a `shapes_data` value
-drops it. On `close` the plugin returns at once and the destructor does not read; the next open's stale-input sync waits for
+drops it. On `close` the plugin returns at once and the destructor does not read; the next open's stale-input drain waits for
 the scan's end (up to 10 min) and calls `busy_until(time_point::max(), "waiting for a running scan")` on the open `Progress`
 after 2 s without a prompt.
 
@@ -93,26 +103,38 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 | `reset`, `selftest`, `test`, `touchcal`, `touchtest`, `sd_delete` | reboots, self tests needing cables, touch calibration, deletes files |
 | `caloutput` with arguments, `output on`, `mode ... output` | switches an RF output on; the bench unit has an antenna on its port ([bench rules](../development/hardware_bench.md)) |
 | `wait` | blocks the shell until a sweep condition; observed to leave the device unresponsive over USB |
+| `scanraw` other than `scanraw <start> <stop> <points>` | starts an endless binary stream; the device then answers no command (bench, 2026-12-10) |
+
+## 2c. Commands per frame and per write (P5e audit)
+
+Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+ ZS407, 90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s. Each command costs
+~120 ms (echo + prompt), so the 10 % target is measured against a bare `scanraw` through the plugin's stream, not against the sweep time alone.
+
+| | Before (P5d) | After (P5e) |
+| --- | --- | --- |
+| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) |
+| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged |
+| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 5 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged |
 
 ## 3. Quirks
 
-- **Deaf during a scan.** `scan <start> <stop> <points> <outmask>` sweeps and then prints the points; with a low RBW and a wide
+- **Deaf during a scan.** `scan` and `scanraw` sweep and then print the points; with a low RBW and a wide
   span it takes minutes (the previous driver allowed 10 min), and the device answers nothing until the scan ends. An
   abandoned scan keeps running; the next command is answered only after it ends. The firmware under the tinysa.org USB ID
   (bench, 2026-12-10) ends an abandoned scan when the port is reopened: the next open succeeds within about 1 s.
 - **Stale input at open.** After a power-up the device prints a `tinySA Shell` banner, and bytes left from an earlier session
-  come back as `?` replies (`(null)?`). Open sends an empty line and reads until `ch> ` followed by 50 ms of silence before
-  the first command.
+  — scan output, even a running binary stream — can be pending; it showed as "unknown model, version answered '-9.95e+01
+  0.0'" (bench, 2026-12-10). Open drains before its first command (§2b): read until 300 ms pass without a prompt
+  (cap 3 s), send `\r`, read to `ch> `, drain again.
 - **Generator mode.** Not offered: `mode ... output` is on the never-send list (the bench unit has an antenna). On a change
   to it the firmware starts the generator at its highest level.
 - `lna` and `spur` print only their usage, not their state: the plugin sends a known value at open and reports the last value
   it sent.
 - `sweep` without arguments printed `0 900000000 450` while `frequencies` listed 432.92–434.92 MHz on the bench unit. The
-  plugin uses its own window for `scan` (§2b), so this does not affect frames. The display follows `sweep start/stop` and
-  the window survives close and reopen: the session that wrote `sweep start 98000000` and `sweep stop 98100000` left the next
-  recording's open `sweep` printing `98000000 98100000 450` (`ATinySaRunsInARunnerForSixtySeconds.jsonl`, the open just
-  after the runner test's window write; an earlier session that had written 88–108 MHz showed `88000000 108000000 450`;
-  recorded P3, bench unit).
+  plugin uses its own window for the scans (§2b), so this does not affect frames. The display follows `sweep start/stop` and
+  the window survives close and reopen: the session that wrote `sweep start 90000000` and `sweep stop 110000000` left the next
+  recording's open `sweep` printing `90000000 110000000 450` (`ATinySaRunsInARunnerForSixtySeconds.jsonl`, the open just
+  after the frame-interval test's window write; recorded P5e, bench unit).
 - RBW filter shape is not documented; the plugin reports `spectrum.enbw_ratio` 1.065 (Gaussian) and says so in the
   parameter description.
 
@@ -125,19 +147,19 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `mode` | choice | `analyzer` (low input); `generator` (low output) later | r in P3 | yes | `device.mode` | plugin copy / `mode low input` at open | P3 (read-only) |
 | `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | P3 |
 | `sweep.center`, `sweep.span` | real, Hz | | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | P3 |
-| `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scan` argument | P3 |
+| `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | P3 |
 | `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (prints e.g. `10kHz`) / `rbw <kHz>`, `rbw auto` | P3 |
 | `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto` | P3 |
 | `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>` | P3 |
 | `lna` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
-| `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scan` output unverified | later |
+| `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scanraw` output unverified | later |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
 | `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
 | `status` | text | | r | no | | `status` | P3 |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` | plugin copy; false: `acquire` scans only when armed | P3 |
 | action `single_sweep` | | | | | `spectrum.single_sweep` | arms one scan | P3 |
-| stream `spectrum` | trace, channel `trace[1]` dBm vs Hz | | | | | `scan <start> <stop> <points> 2` | P3 |
+| stream `spectrum` | trace, channel `trace[1]` dBm vs Hz | | | | | `scanraw <start> <stop> <points>` | P3 |
 | `ext_gain` | real, dB | −100–100 | rw | yes | | — / `ext_gain <dB>` | later |
 | `avoid`, `ultra`, `direct`, `lna2`, `agc` | | see usage | rw | yes | | | later |
 | `trigger`, `trigger.level` | choice; real dBm | auto, normal, single | rw | yes | | `trigger ...` | later |
@@ -149,16 +171,23 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
 
 ## 5. Tests
 
-- Unit tests replay recordings in `plugins/tinysa/tests/data/`.
+- Unit tests replay recordings in `plugins/tinysa/tests/data/`. The scan-bearing recordings
+  (`ATinySaSweepsTheFmBand`, `ATinySaScansOnceWhenArmed`, `ATinySaScanLongerThanTenSecondsReportsBusy`,
+  `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.
+  `ATinySaDrainsPendingInputAtOpen` runs on a fake stream: pending garbage, then an endless binary stream that stops at the
+  first `\r`; the open succeeds.
 - Hardware tests open `<address>?record=$RFBENCH_RECORD_DIR/<test>.jsonl` when `RFBENCH_RECORD_DIR` is set; the unit-test
   recordings in `tests/data/` are copies of these files, edited only by adding `quiet` lines. The fixture's teardown closes
   the device and runs `open_tinysa` once more (its open sends `output off`).
 - Tests of a scan in progress insert `{"dir":"quiet"}` lines before the scan's output in a copy of a recording; each makes
-  one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` after the
-  first; the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
+  one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at a stop
+  check mid-scan-2 — the count is set to the re-recorded session's quiet slices; the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
   pausing at the first would end the very scan whose busy extensions it checks.
 - Hardware tests (`rfbench_hw_tinysa`, label `hardware`): with `RFBENCH_TINYSA_ANTENNA=1` an antenna on the RF port receives
   the FM band 88–108 MHz and `ATinySaSweepsTheFmBand` expects stations there. The generator output is never switched on.
+- `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` (90–110 MHz, 450 points, sweep time 0.2 s): one bare `scanraw` is
+  measured through the plugin's stream first, then 10 frames in a `DeviceRunner`; the mean frame interval is at most
+  1.1 × that time (§2c).
 
 ### Hardware tests
 
@@ -173,5 +202,6 @@ Level 1 needs only the tinySA attached; a run whose tinySA is not found skips wi
 | `ATinySaSweepsTheFmBand` | 2: `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) |
 | `ATinySaScanLongerThanTenSecondsReportsBusy` | 1 |
 | `ATinySaScansOnceWhenArmed` | 1 |
+| `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` | 1 |
 | `ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits` | 1 |
 | `ATinySaRunsInARunnerForSixtySeconds` | 1, `hw_long` |

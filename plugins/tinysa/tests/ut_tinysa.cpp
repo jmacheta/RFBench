@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -33,8 +34,7 @@ using steady_time = std::chrono::steady_clock::time_point;
 using namespace std::chrono_literals;
 
 // The scripted Progress and Sink of the replay: it records busy states and frames; pause_after_checks makes the n-th
-// stop check return pause - with the plugin's read loop that n-th check lands right after the n-th quiet read - and
-// pause_after_frames stops acquire once n frames have arrived.
+// stop check return pause, and pause_after_frames stops acquire once n frames have arrived.
 class TestProgress final : public Sink {
 public:
   void report(double, std::string_view) override {}
@@ -633,7 +633,7 @@ TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
   ASSERT_TRUE(data != nullptr);
   EXPECT_EQ(data->size(), grid->count);
-  EXPECT_TRUE(frame.complete); // the recording holds all 450 lines (§2b)
+  EXPECT_TRUE(frame.complete); // the recording holds all 450 points (§2b)
   auto const *rbw = provenance_value(frame, "rbw");
   ASSERT_TRUE(rbw != nullptr); // every shapes_data value travels with the frame (§6.2)
   EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 10e3);
@@ -739,9 +739,9 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
 TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, 4..6 send
-  // scan 2 and its quiet slice, and check 7 pauses mid-scan-2 - the scan stays pending (§2b).
-  session->progress().pause_after_checks(7);
+  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, check 4
+  // sends scan 2, and check 6 pauses mid-scan-2 - the scan stays pending (§2b).
+  session->progress().pause_after_checks(6);
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1u);
@@ -770,7 +770,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
 TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  session->progress().pause_after_checks(7); // pause mid-scan-2, after its quiet read - it stays pending (§2b)
+  session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending (§2b)
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1u);
@@ -804,10 +804,72 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
   auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own (§4.5)
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
   EXPECT_EQ(session->progress().frames().size(), 1u);
-  // The recording ends after the one scan: a second `scan` line would fail on the replay.
+  // The recording ends after the one scan: a second `scanraw` line would fail on the replay.
   auto const again = session->device().acquire(session->progress());
   ASSERT_TRUE(again.has_value()) << "the arming was used up: " << again.error().message;
   EXPECT_EQ(session->progress().frames().size(), 1u);
+}
+
+// The fake stream of ATinySaDrainsPendingInputAtOpen (§5): the last session's pending scan output ending in its
+// `ch> ` prompt, then an endless binary stream that stops at the first `\r`; after that the stream answers the open's
+// commands in order.
+class DrainStream final : public transport::Stream {
+public:
+  DrainStream() {
+    buffer_ = "stale scan output\r\n"; // what the last session left pending (§3)
+    buffer_ += "ch> "; // the pending output ends with its prompt: read as an answer it would desync the stream
+  }
+  transport::Result<void> write(std::string_view data) override {
+    if (data == "\r") {
+      streaming_ = false;
+      buffer_ += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped (§2b)
+    } else {
+      buffer_ += answers_[answer_++];
+    }
+    return {};
+  }
+  transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
+    auto const pos = buffer_.find(delimiter);
+    if (pos != std::string::npos) {
+      std::string out = buffer_.substr(0, pos + delimiter.size());
+      buffer_.erase(0, pos + delimiter.size());
+      return out;
+    }
+    if (streaming_) {
+      buffer_.append(64, '\x7f'); // the running binary stream: input arrives, never a prompt
+    }
+    std::this_thread::sleep_for(timeout);
+    return std::unexpected(transport::Error{transport::Status::timeout, "the fake stream holds no prompt"});
+  }
+  void discard_input() override {}
+
+private:
+  bool streaming_ = true;
+  std::string buffer_;
+  std::size_t answer_ = 0;
+  std::vector<std::string> const answers_{"version\r\ntinySA4_v1.4-347\r\nch> ",
+                                          "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
+                                          "output off\r\nch> ",
+                                          "mode low input\r\nch> ",
+                                          "rbw auto\r\nch> ",
+                                          "attenuate auto\r\nch> ",
+                                          "lna off\r\nch> ",
+                                          "spur auto\r\nch> ",
+                                          "resume\r\nch> ",
+                                          "sweep\r\n88000000 108000000 450\r\nch> ",
+                                          "rbw\r\n100kHz\r\nch> ",
+                                          "attenuate\r\n30\r\nch> ",
+                                          "sweeptime\r\n192ms\r\nch> ",
+                                          "vbat\r\n4275 mV\r\nch> ",
+                                          "status\r\nready\r\nch> "};
+};
+
+TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::make_unique<DrainStream>(), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device ? "" : device.error().message);
+  EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
 }
 
 } // namespace

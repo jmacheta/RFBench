@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <thread>
@@ -528,6 +529,7 @@ public:
     {
       std::lock_guard lock{mutex_};
       ++frames_;
+      frame_times_.push_back(std::chrono::steady_clock::now());
       last_frame_ = std::move(frame);
     }
     cv_.notify_all();
@@ -554,6 +556,16 @@ public:
   [[nodiscard]] std::size_t frame_count() {
     std::lock_guard lock{mutex_};
     return frames_;
+  }
+
+  // The gaps between the arrivals of consecutive frames, in seconds (§5).
+  [[nodiscard]] std::vector<double> frame_intervals() {
+    std::lock_guard lock{mutex_};
+    std::vector<double> out;
+    for (std::size_t i = 1; i < frame_times_.size(); ++i) {
+      out.push_back(std::chrono::duration<double>(frame_times_[i] - frame_times_[i - 1]).count());
+    }
+    return out;
   }
 
   // The predicate of wait_for runs under mutex_, so waiting for frames reads frames_ here; a predicate that called
@@ -588,8 +600,40 @@ public:
   std::size_t busy_events_ = 0;
   std::size_t closes_ = 0;
   std::vector<Values> values_events_;
+  std::vector<steady_time> frame_times_;
   std::shared_ptr<Frame const> last_frame_;
 };
+
+TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
+  open();
+  expect_write_ok({{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{110e6}},
+                   {Id{"sweep.points"}, Value{std::int64_t{450}}}, {Id{"sweep_time"}, Value{0.2}}},
+                  "the 90-110 MHz window at 0.2 s");
+  // One bare scanraw through the plugin: its frame lasts from the command's write to the output's read (§2c).
+  BenchSink sink;
+  sink.pause_after_frames(1);
+  auto const acquired = device_->acquire(sink);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const bare = sink.frames();
+  ASSERT_EQ(bare.size(), 1u) << "the bare scanraw delivered no frame";
+  double const bare_s = std::chrono::duration<double>(bare[0]->time - bare[0]->time_start).count();
+  ASSERT_GT(bare_s, 0.0);
+  std::printf("[M] one bare scanraw took %.3f s\n", bare_s);
+
+  // Then 10 frames in a runner: the mean interval is at most 1.1 × that time (§5).
+  RunnerRecorder recorder;
+  SteadyClock clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  runner->watch();
+  ASSERT_TRUE(recorder.wait_frames(10, 60000ms)) << "fewer than 10 frames in the runner";
+  auto const all = recorder.frame_intervals();
+  ASSERT_GE(all.size(), 9u);
+  std::vector<double> const intervals(all.begin(), all.begin() + 9); // an 11th frame may already have arrived
+  double const mean = std::accumulate(intervals.begin(), intervals.end(), 0.0) / static_cast<double>(intervals.size());
+  std::printf("[M] the mean frame interval is %.3f s\n", mean);
+  EXPECT_LE(mean, 1.1 * bare_s) << "the mean frame interval is more than 10 % over the bare scanraw";
+  runner->close();
+}
 
 TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   open();

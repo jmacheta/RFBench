@@ -1,17 +1,20 @@
-// The FSH plugin of doc/plugins/fsh.md: SCPI over a TCP socket wrapped into the Device model. The FSH answers during a sweep, so a
-// measurement is a started INIT whose end acquire polls with *ESR? in short slices; a reply that is still outstanding when a call
-// returns stays awaited and the next call reads it first (§2d).
+// The FSH plugin of doc/plugins/fsh.md: SCPI over a TCP socket wrapped into the Device model. A continuous watch reads the FSH's
+// newest trace (INIT:CONT ON, TRAC:DATA? in REAL,32); a single measurement is a started INIT whose end acquire polls with
+// *ESR? in short slices, and a reply that is still outstanding when a call returns stays awaited and the next call reads it first (§2d).
 
 #include "fsh_device.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -200,6 +203,27 @@ bool is_spectrum_id(std::string_view id) {
          id != "sweep.points";
 }
 
+// The bytes the buffer holds once the block the header names plus its `\n` has arrived: the `#`, the digit
+// count the header gives, the count and the trailing `\n`; nullopt while the header is not readable yet or is
+// no `#` with a digit count — a reply whose first two bytes are no header is reported by the parse.
+std::optional<std::size_t> real32_block_size(std::string_view bytes) {
+  if (bytes.size() < 2 || bytes[0] != '#' || bytes[1] < '0' || bytes[1] > '9') {
+    return std::nullopt;
+  }
+  std::size_t const digits = static_cast<std::size_t>(bytes[1] - '0');
+  if (bytes.size() < 2 + digits) {
+    return std::nullopt;
+  }
+  std::size_t count = 0;
+  for (std::size_t i = 2; i < 2 + digits; ++i) {
+    if (bytes[i] < '0' || bytes[i] > '9') {
+      return std::nullopt;
+    }
+    count = count * 10 + static_cast<std::size_t>(bytes[i] - '0');
+  }
+  return count + 3 + digits;
+}
+
 // One measurement started with INIT and not yet delivered (§2d).
 struct Pending {
   steady_time start;
@@ -216,17 +240,33 @@ struct Pending {
   FshFlags flags;
 };
 
+// A trace read in progress in continuous mode (§2d): the query written, the bytes of its block read so far, and
+// the window, sequence and provenance the frame carries.
+struct TraceRead {
+  steady_time query_time;
+  std::string bytes;
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  std::uint64_t sequence = 1;
+  Values provenance;
+};
+
 enum class Await { none, esr, flags, trace };
 
 class FshDevice final : public Device {
 public:
   FshDevice(std::unique_ptr<transport::Stream> stream, FshOptions options)
-      : options_{options}, scpi_{std::move(stream), transport::ScpiDialect{"\n", "SYST:ERR?", transport::ScpiErrors::queue, 5000ms},
-                                 [this] { return current_ != nullptr && current_->stop_requested() != StopReason::none; }} {}
+      : options_{options}, raw_{stream.get()},
+        scpi_{std::move(stream), transport::ScpiDialect{"\n", "SYST:ERR?", transport::ScpiErrors::queue, 5000ms},
+              [this] { return current_ != nullptr && current_->stop_requested() != StopReason::none; }} {}
 
   ~FshDevice() override {
     if (pending_) {
       std::ignore = scpi_.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
+    }
+    if (sweeping_) {
+      std::ignore = scpi_.write("INIT:CONT OFF"); // the instrument is left as the next open found it (§2d)
     }
   }
 
@@ -276,7 +316,18 @@ private:
   void report_progress(Progress &progress);
   [[nodiscard]] double limit_s() const;
 
+  Result<void> acquire_continuous(Sink &sink);
+  Result<void> acquire_single(Sink &sink);
+  std::optional<Result<void>> continuous_stop(Sink &sink);
+  Result<void> poll_flags();
+  Result<void> start_trace();
+  Result<void> read_trace(Sink &sink);
+  Result<void> hold_trace(Progress &progress);
+  Result<std::optional<Frame>> finish_trace(std::function<std::optional<Result<void>>()> const &stop);
+  [[nodiscard]] Frame frame_of_trace(TraceRead const &t, std::vector<float> levels, wall_time when) const;
+
   FshOptions options_;
+  transport::Stream *raw_; // the stream scpi_ owns, for the block reads of §2d; declared before scpi_ so it is set first
   transport::Scpi scpi_;
   Progress *current_ = nullptr;
   Schema schema_;
@@ -297,6 +348,12 @@ private:
   Await awaiting_ = Await::none;
   steady_time await_since_{};
   std::optional<std::string> reply_; // the reply of the awaited query once read, not yet used
+
+  bool sweeping_ = false;             // the INIT:CONT ON of this watch is in effect (§2d)
+  steady_time stamp_{};               // when the last stamping command went (§2d)
+  std::optional<TraceRead> trace_;    // a trace read in progress (§2d)
+  std::optional<Frame> held_;         // a frame finished by read, write or run (§2d)
+  FshFlags last_flags_;               // the flags of the last status poll (§2d)
 };
 
 Result<std::string> FshDevice::ask(std::string_view query) {
@@ -680,6 +737,11 @@ Schema FshDevice::build_schema() const {
 
 Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   Current current{*this, progress};
+  if (trace_) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
+    if (auto const ok = hold_trace(progress); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
   if (auto const ok = settle(progress); !ok) {
     return std::unexpected{ok.error()};
   }
@@ -777,6 +839,11 @@ std::string check_entry(Id const &id, Value const &value) {
 
 Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) {
   Current current{*this, progress};
+  if (trace_) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
+    if (auto const ok = hold_trace(progress); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
   if (auto const ok = settle(progress); !ok) {
     return std::unexpected{ok.error()};
   }
@@ -940,10 +1007,17 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   if (has("continuous")) {
     continuous_ = flag("continuous");
+    if (!continuous_ && sweeping_) {
+      std::ignore = scpi_.write("INIT:CONT OFF"); // unchecked, no read-back (§2c)
+      sweeping_ = false;
+    }
   }
   if (sent) {
     if (auto const ok = read_settings(); !ok) {
       return std::unexpected{ok.error()};
+    }
+    if (sweeping_) {
+      stamp_ = std::chrono::steady_clock::now(); // the first frame after this write waits one sweep time + 100 ms (§2d)
     }
   }
   for (std::size_t i = 0; i < changes.size(); ++i) {
@@ -965,6 +1039,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   if (shapes_changed) {
     ++sequence_;
+    held_.reset(); // a write that changes a shapes_data value drops the held frame (§2c)
   }
   report.settings_sequence = sequence_;
   return report;
@@ -972,6 +1047,11 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
 
 Result<Values> FshDevice::run(Id const &action, Values const &, Progress &progress) {
   Current current{*this, progress};
+  if (trace_) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
+    if (auto const ok = hold_trace(progress); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
   if (auto const ok = settle(progress); !ok) {
     return std::unexpected{ok.error()};
   }
@@ -1206,6 +1286,95 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
 
 Result<void> FshDevice::acquire(Sink &sink) {
   Current current{*this, sink};
+  if (held_) { // a frame finished by read, write or run is delivered before the call's own work (§2d)
+    sink.frame(*held_);
+    held_.reset();
+  }
+  return continuous_ ? acquire_continuous(sink) : acquire_single(sink);
+}
+
+// The stop of §2d in the continuous mode: close ends the call with cancelled; idle turns the sweep off and ends
+// with Ok; a pause leaves the sweep running and ends with Ok. Nothing while no stop holds.
+std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
+  auto const stop = sink.stop_requested();
+  if (stop == StopReason::none) {
+    return std::nullopt;
+  }
+  if (stop == StopReason::close) {
+    return cancelled("acquire was ended by close");
+  }
+  if (stop == StopReason::idle && sweeping_) {
+    std::ignore = scpi_.write("INIT:CONT OFF"); // the watch is over; the instrument is left as the next open found it (§2d)
+    sweeping_ = false;
+  }
+  return Result<void>{};
+}
+
+// The continuous mode of §2d: the FSH sweeps with INIT:CONT ON and every pass reads its newest trace.
+Result<void> FshDevice::acquire_continuous(Sink &sink) {
+  bool mode_checked = false;
+  if (trace_) { // the call begins with a pending trace read: it is finished first, the mode check follows (§2d)
+    if (auto const ok = read_trace(sink); !ok) {
+      return fail_acquire(ok.error(), sink);
+    }
+  } else {
+    if (auto const ok = check_mode(sink); !ok) {
+      return fail_acquire(ok.error(), sink);
+    }
+    mode_checked = true;
+  }
+  for (;;) {
+    if (auto const stop = continuous_stop(sink); stop) {
+      return *stop;
+    }
+    if (!mode_checked) {
+      mode_checked = true;
+      if (auto const ok = check_mode(sink); !ok) {
+        return fail_acquire(ok.error(), sink);
+      }
+    }
+    if (std::chrono::steady_clock::now() - last_status_ >= options_.status_interval) {
+      if (auto const ok = poll_flags(); !ok) {
+        return fail_acquire(ok.error(), sink);
+      }
+    }
+    if (!sweeping_) {
+      if (auto const sent = scpi_.write("INIT:CONT ON"); !sent) {
+        return fail_acquire(lift(sent.error()), sink);
+      }
+      sweeping_ = true;
+      stamp_ = std::chrono::steady_clock::now();
+    }
+    auto const wait_s = s_.sweep_time_s + 0.1;
+    auto last_report = stamp_;
+    for (;;) {
+      if (auto const stop = continuous_stop(sink); stop) {
+        return *stop;
+      }
+      auto const now = std::chrono::steady_clock::now();
+      auto const elapsed = std::chrono::duration<double>(now - stamp_).count();
+      if (elapsed >= wait_s) {
+        break;
+      }
+      if (now - last_report >= progress_interval) {
+        last_report = now;
+        sink.report(std::min(0.99, elapsed / wait_s), "sweep");
+      }
+      auto const left = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double, std::milli>{(wait_s - elapsed) * 1000.0});
+      std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(left, slice));
+    }
+    if (auto const started = start_trace(); !started) {
+      return fail_acquire(started.error(), sink);
+    }
+    if (auto const ok = read_trace(sink); !ok) {
+      return fail_acquire(ok.error(), sink);
+    }
+  }
+}
+
+// The single measurement of §2d: one INIT at a time, its end polled with *ESR?.
+Result<void> FshDevice::acquire_single(Sink &sink) {
   bool mode_checked = false;
   for (;;) {
     if (auto const stop = sink.stop_requested(); stop != StopReason::none) {
@@ -1235,6 +1404,141 @@ Result<void> FshDevice::acquire(Sink &sink) {
       return fail_acquire(stepped.error(), sink);
     }
   }
+}
+
+// The status poll of the continuous mode (§2d step 1): the flags of the questionable status, no settings or power query.
+Result<void> FshDevice::poll_flags() {
+  auto const reply = scpi_.query("STAT:QUES?;:STAT:QUES:POW?");
+  if (!reply) {
+    return std::unexpected{lift(reply.error())};
+  }
+  auto const flags = fsh_flags(*reply);
+  if (!flags) {
+    return std::unexpected{flags.error()};
+  }
+  last_flags_ = *flags;
+  last_status_ = std::chrono::steady_clock::now();
+  return {};
+}
+
+// Writes the trace query of §2d step 4 and captures what its frame carries.
+Result<void> FshDevice::start_trace() {
+  if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
+    return std::unexpected{lift(sent.error())};
+  }
+  TraceRead t;
+  t.query_time = std::chrono::steady_clock::now();
+  t.center_hz = s_.center_hz;
+  t.span_hz = s_.span_hz;
+  t.sweep_time_s = s_.sweep_time_s;
+  t.sequence = sequence_;
+  t.provenance = provenance_now();
+  trace_ = std::move(t);
+  return {};
+}
+
+// The frame of a finished trace read (§2d step 5).
+Frame FshDevice::frame_of_trace(TraceRead const &t, std::vector<float> levels, wall_time when) const {
+  Frame frame;
+  frame.stream = "spectrum";
+  frame.settings_sequence = t.sequence;
+  frame.time_start = when;
+  frame.time = when;
+  if (t.span_hz == 0) { // zero span: the axis is time (§2d)
+    frame.x = Axis{Grid{0, t.sweep_time_s, static_cast<std::uint32_t>(trace_points)}, "s"};
+  } else {
+    frame.x = Axis{Grid{t.center_hz - t.span_hz / 2, t.center_hz + t.span_hz / 2, static_cast<std::uint32_t>(trace_points)}, "Hz"};
+  }
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBm", std::move(levels)});
+  frame.provenance = t.provenance;
+  frame.uncalibrated = last_flags_.uncalibrated;
+  frame.overload = last_flags_.overload;
+  return frame;
+}
+
+// Finishes the pending trace read (§2d step 4): reads the block and returns its frame, or nothing when stop() ends the
+// read without an error. The empty block `#10\n` (the trace is not ready yet, right after INIT:CONT ON or a settings
+// write) is asked again within the reply limit; any other bad reply is a device error.
+Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
+  auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
+    raw_->discard_input();
+    trace_.reset();
+    std::ignore = scpi_.write("FORM ASC"); // the instrument does not stay in REAL,32 (§2d)
+    return std::unexpected{std::move(error)};
+  };
+  for (;;) {
+    if (auto const ended = stop(); ended) {
+      if (!*ended) {
+        return std::unexpected{ended->error()};
+      }
+      return std::nullopt;
+    }
+    bool complete = false;
+    if (auto const needed = real32_block_size(trace_->bytes); needed) {
+      complete = trace_->bytes.size() >= *needed; // the block the header names plus its `\n` has arrived
+    } else if (trace_->bytes.size() >= 2 &&
+               (trace_->bytes[0] != '#' || trace_->bytes[1] < '0' || trace_->bytes[1] > '9')) {
+      complete = true; // no block header at all: the parse reports it
+    }
+    auto const late = std::chrono::steady_clock::now() - trace_->query_time >= reply_limit;
+    if (complete && trace_->bytes == "#10\n") {
+      if (late) {
+        return give_up(Error{Code::timeout, "fsh: no trace within 5 s", ""});
+      }
+      trace_->bytes.clear();
+      if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
+        return std::unexpected{lift(sent.error())};
+      }
+      continue;
+    }
+    if (complete) {
+      auto levels = parse_fsh_real32_trace(trace_->bytes);
+      if (!levels) {
+        return give_up(levels.error());
+      }
+      auto frame = frame_of_trace(*trace_, std::move(*levels), std::chrono::system_clock::now());
+      trace_.reset();
+      std::ignore = scpi_.write("FORM ASC");
+      return frame;
+    }
+    auto const chunk = raw_->read_until("\n", slice);
+    if (chunk) {
+      trace_->bytes += *chunk;
+    } else if (chunk.error().status != transport::Status::timeout) {
+      return std::unexpected{lift(chunk.error())};
+    } else if (late) {
+      return give_up(Error{Code::timeout, "fsh: no reply within 5 s", ""});
+    }
+  }
+}
+
+// Finishes the pending trace read in acquire: the frame goes through sink (§2d step 4).
+Result<void> FshDevice::read_trace(Sink &sink) {
+  auto const frame = finish_trace([&] { return continuous_stop(sink); });
+  if (!frame) {
+    return std::unexpected{frame.error()};
+  }
+  if (*frame) {
+    sink.frame(std::move(**frame));
+  }
+  return {};
+}
+
+// Finishes the pending trace read in read, write or run: the frame goes to held_ for the next acquire (§2d).
+Result<void> FshDevice::hold_trace(Progress &progress) {
+  auto const frame = finish_trace([&]() -> std::optional<Result<void>> {
+    if (auto ok = stopped(progress); !ok) {
+      return ok;
+    }
+    return std::nullopt;
+  });
+  if (!frame) {
+    return std::unexpected{frame.error()};
+  }
+  if (*frame) {
+    held_ = std::move(**frame);
+  }
+  return {};
 }
 
 Result<std::unique_ptr<Device>>
@@ -1398,6 +1702,38 @@ Result<std::vector<float>> parse_fsh_trace(std::string_view reply) {
   }
   if (levels.size() != static_cast<std::size_t>(trace_points)) {
     return std::unexpected{device_error("the trace has " + std::to_string(levels.size()) + " values, not 631")};
+  }
+  return levels;
+}
+
+Result<std::vector<float>> parse_fsh_real32_trace(std::string_view reply) {
+  auto const bad = [&](std::string why) {
+    return std::unexpected{device_error(why + ": the REAL,32 trace reply is no IEEE block #4 of 2524 bytes")};
+  };
+  if (reply.size() != 2531) {
+    return bad("the reply has " + std::to_string(reply.size()) + " bytes, not 2531");
+  }
+  if (!reply.starts_with("#4")) {
+    return bad("the reply does not start with #4");
+  }
+  std::size_t count = 0;
+  for (std::size_t i = 2; i < 6; ++i) {
+    if (reply[i] < '0' || reply[i] > '9') {
+      return bad("the reply's header holds no four digits");
+    }
+    count = count * 10 + static_cast<std::size_t>(reply[i] - '0');
+  }
+  if (count != 2524) {
+    return bad("the header names " + std::to_string(count) + " bytes, not 2524");
+  }
+  std::vector<float> levels;
+  levels.reserve(trace_points);
+  for (std::size_t i = 6; i + 4 <= 2531; i += 4) {
+    auto const bits = static_cast<std::uint32_t>(static_cast<unsigned char>(reply[i])) |
+                      (static_cast<std::uint32_t>(static_cast<unsigned char>(reply[i + 1])) << 8) |
+                      (static_cast<std::uint32_t>(static_cast<unsigned char>(reply[i + 2])) << 16) |
+                      (static_cast<std::uint32_t>(static_cast<unsigned char>(reply[i + 3])) << 24);
+    levels.push_back(std::bit_cast<float>(bits));
   }
   return levels;
 }

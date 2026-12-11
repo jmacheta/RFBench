@@ -82,6 +82,16 @@ Behavior:
 - `self_test` takes 5 s / `speed`, reports progress every tenth of that, and returns `result` (type `text`) `pass` (declared in `Action::results`);
   `single_sweep` arms one sweep.
 
+## Commands per frame and per write (P5e audit)
+
+The simulated devices have no device stream to talk to: there are no commands to audit. A frame is a timed wait on the
+clock (`busy_until` only past 2 s, see the behavior list above), a write is a copy plus the coercion rules, a read answers
+from the device's state.
+
+| | Per frame (`acquire`) | Per write |
+| --- | --- | --- |
+| Commands | none — a timed wait on the clock | none — a copy plus the coercion rules |
+
 Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
 `ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`, `ASimWriteAbortsAPendingSweep`,
 `ASimSelfTestCanBeCancelled`, `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`,

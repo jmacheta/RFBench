@@ -153,6 +153,15 @@ transfer and timeout sets end the write with the mapped `Error`; every other sta
 
 `TRKGEN_SetEnable(true)` and `TRKGEN_SetOutputLevel` other than by the generator rules of §4 (an RF output; at the bench it goes through 30 dB into the unit's own input, [bench rules](../development/hardware_bench.md)), `GNSS_SetAntennaPower(true)` (bias voltage; bench rule 6), `CONFIG_SetFrequencyReferenceSource(FRS_GNSS)` (it runs the GNSS receiver, SoapyRSA `user_guide.md`) and `DEVICE_Search` while the process holds a connection.
 
+### 2h. Commands per frame and per write (P5e audit)
+
+The RSA was not attached during P5e; this audit reads the plugin's code and its unit tests only.
+
+| | Per frame (`acquire`) | Per write |
+| --- | --- | --- |
+| Calls | `SPECTRUM_AcquireTrace` once, `SPECTRUM_WaitForTraceReady` in slices of at most 40 ms until ready (every slice is the stop check), `SPECTRUM_GetTrace` once, `SPECTRUM_GetTraceInfo` once — plus `SPECTRUM_SetEnable(true)` and `DEVICE_Run` once when the device is not enabled or not running (§2f step 2) | `DEVICE_Stop` when an entry needs a vendor call and an acquisition is pending or the device runs, then one Set per entry (the sweep entries share one `SPECTRUM_SetSettings`), then the read-back Gets of the first nine entries (§2e) |
+| Audit | Every call is needed: no query answers a value the plugin already knows, no two calls combine (the vendor API has no bulk read), and the transfer is binary by nature (float arrays). | Unchanged; every Get reads back a value the write may have moved (§2e step 5) |
+
 ## 3. Quirks
 
 - `CONFIG_Preset` after connecting is used instead of `ALIGN_RunAlignment`; `ALIGN_GetAlignmentNeeded` is then always true (SoapyRSA).

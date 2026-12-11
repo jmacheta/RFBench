@@ -558,6 +558,26 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
+  std::string real32 = "#42524";
+  real32.append(2524, static_cast<char>(0xC2));
+  real32 += '\n';
+  ASSERT_EQ(real32.size(), 2531u);
+  auto const real32_ok = parse_fsh_real32_trace(real32);
+  ASSERT_TRUE(real32_ok.has_value());
+  EXPECT_EQ(real32_ok->size(), 631u);
+  std::string another_header = real32;
+  another_header[1] = '3';
+  auto const bad_header = parse_fsh_real32_trace(another_header);
+  ASSERT_FALSE(bad_header.has_value());
+  EXPECT_EQ(bad_header.error().code, Code::device_error);
+  std::string wrong_count = real32;
+  wrong_count.replace(2, 4, "2525");
+  auto const bad_count = parse_fsh_real32_trace(wrong_count);
+  ASSERT_FALSE(bad_count.has_value());
+  EXPECT_EQ(bad_count.error().code, Code::device_error);
+  auto const bad_length = parse_fsh_real32_trace(real32.substr(0, 2530));
+  ASSERT_FALSE(bad_length.has_value());
+  EXPECT_EQ(bad_length.error().code, Code::device_error);
 }
 
 // ---- discovery ----
@@ -964,7 +984,7 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
 
 // ---- recorded sessions: sweeps ----
 
-TEST(Fsh, AnFshSweepBecomesAFrameAndIsPolledUntilComplete) {
+TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   Session session{"AFshSweepsOnce"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -974,12 +994,17 @@ TEST(Fsh, AnFshSweepBecomesAFrameAndIsPolledUntilComplete) {
   auto const done = session.device().acquire(sink);
   ASSERT_TRUE(done.has_value()) << done.error().message;
   auto const sent = session.log().writes_from(first);
-  ASSERT_GE(sent.size(), 5u);
+  ASSERT_GE(sent.size(), 4u);
   EXPECT_EQ(sent[0], "INST?\n");
-  EXPECT_EQ(sent[1], "*CLS;:INIT;*OPC\n");
-  EXPECT_TRUE(std::all_of(sent.begin() + 2, sent.end() - 2, [](auto const &w) { return w == "*ESR?\n"; }));
-  EXPECT_EQ(sent[sent.size() - 2], "STAT:QUES?;:STAT:QUES:POW?\n");
-  EXPECT_EQ(sent.back(), "TRAC:DATA? TRACE1\n");
+  EXPECT_EQ(sent[1], "INIT:CONT ON\n");
+  // The trace query is asked again while the device's trace is not ready (§2d step 4): the recorded session
+  // held two empty blocks before its first full one.
+  EXPECT_TRUE(std::all_of(sent.begin() + 2, sent.end() - 2,
+                          [](auto const &w) { return w == "FORM REAL,32;TRAC:DATA? TRACE1\n"; }));
+  EXPECT_EQ(sent[sent.size() - 2], "FORM ASC\n");
+  EXPECT_EQ(sent.back(), "INIT:CONT OFF\n");
+  EXPECT_EQ(session.log().count_writes("*ESR?\n", ""), 0);
+  EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 0);
   auto const frames = sink.frames();
   ASSERT_EQ(frames.size(), 1u);
   Frame const &frame = frames[0];
@@ -989,7 +1014,7 @@ TEST(Fsh, AnFshSweepBecomesAFrameAndIsPolledUntilComplete) {
   EXPECT_EQ(frame.channels[0].unit, "dBm");
   auto const &levels = std::get<std::vector<float>>(frame.channels[0].data);
   ASSERT_EQ(levels.size(), 631u);
-  EXPECT_FLOAT_EQ(levels[0], -93.87154388f);
+  EXPECT_TRUE(std::all_of(levels.begin(), levels.end(), [](float level) { return std::isfinite(level); }));
   EXPECT_EQ(frame.x.unit, "Hz");
   auto const &grid = std::get<Grid>(frame.x.points);
   EXPECT_DOUBLE_EQ(grid.start, 432.92e6);
@@ -1008,11 +1033,35 @@ TEST(Fsh, AnFshSweepBecomesAFrameAndIsPolledUntilComplete) {
   EXPECT_FALSE(frame.device_sweep_count.has_value());
 }
 
+TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff) {
+  Session session{"AFshSweepsOnce"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  sink.stop_after("FORM ASC\n", 1, StopReason::close);
+  auto const done = session.device().acquire(sink);
+  ASSERT_FALSE(done.has_value());
+  EXPECT_EQ(done.error().code, Code::cancelled);
+  EXPECT_EQ(sink.frames().size(), 1u) << "the frame of the finished read arrives before the close ends the call";
+  auto device = session.take();
+  device.reset(); // the destructor writes INIT:CONT OFF — the replay's last tx line (§2d)
+  auto const entries = session.log().entries();
+  ASSERT_FALSE(entries.empty());
+  EXPECT_TRUE(entries.back().write);
+  EXPECT_EQ(entries.back().data, "INIT:CONT OFF\n");
+}
+
 TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
   Session session{"AFshSweepsInZeroSpanAndWithAnAverage"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
+  session.write({{Id{"continuous"}, Value{false}}});
   session.write({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}});
+  auto arm = [&] {
+    auto sink = session.fresh_sink();
+    ASSERT_TRUE(session.device().run("single_sweep", {}, sink).has_value());
+  };
+  arm();
   auto first = session.fresh_sink();
   first.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(first).has_value());
@@ -1029,6 +1078,7 @@ TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
                  {Id{"sweep_time.auto"}, Value{true}},
                  {Id{"trace[1].mode"}, Value{std::string{"average"}}},
                  {Id{"trace[1].average_count"}, Value{std::int64_t{4}}}});
+  arm();
   auto second = session.fresh_sink();
   second.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(second).has_value());
@@ -1040,16 +1090,24 @@ TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 2) << "one INIT per frame, also for the average of 4 sweeps";
 }
 
-// The phases of AFshSweepOfTenSecondsReportsProgress; each runs on the state the earlier ones left.
+// The phases of AFshSweepOfTenSecondsReportsProgress; each runs on the state the earlier ones left. As the hardware
+// test does, the session is a single-measurement one (`continuous` false) and every measurement is armed with
+// `single_sweep` — a call that sends nothing.
 struct TenSeconds {
   explicit TenSeconds(Session &session) : session_{session} {}
 
   void start() {
     session_.write(standard_write());
+    session_.write({{Id{"continuous"}, Value{false}}});
     last_ = session_.write({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{10.0}}}).settings_sequence;
+  }
+  void arm() {
+    auto sink = session_.fresh_sink();
+    EXPECT_TRUE(session_.device().run("single_sweep", {}, sink).has_value());
   }
   // Phase 1: one frame.
   std::unique_ptr<TestSink> phase1() {
+    arm();
     auto sink = std::make_unique<TestSink>(session_.log_ptr());
     sink->idle_after_frames(1);
     EXPECT_TRUE(session_.device().acquire(*sink).has_value());
@@ -1058,6 +1116,7 @@ struct TenSeconds {
   // The pause of a phase: acquire returns after the k-th poll of the measurement and leaves it pending; k is the last poll the
   // recording kept before the hardware test's next call (10 in phase 2, 20 in phase 3), or any earlier one (phase 4).
   void pause(int k) {
+    arm();
     auto sink = session_.fresh_sink();
     sink.stop_after("*ESR?\n", k, StopReason::pause, "*CLS;:INIT;*OPC\n");
     auto const done = session_.device().acquire(sink);
@@ -1083,6 +1142,7 @@ struct TenSeconds {
     auto const before = session_.log().size();
     auto report = session_.write({{Id{"rbw"}, Value{10e3}}});
     aborts_ = session_.log().writes_from(before);
+    arm(); // the write aborted the measurement; the hardware test re-arms before the next acquire
     return {report, frame()};
   }
   Session &session_;
@@ -1180,22 +1240,27 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
   auto paused = session.fresh_sink();
-  paused.stop_after("*ESR?\n", 1, StopReason::pause);
+  paused.stop_after("FORM REAL,32;TRAC:DATA? TRACE1\n", 1, StopReason::pause);
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(paused);
-  EXPECT_LT(seconds_since(begin), 0.05);
+  // The call ran the step-3 wait (~120 ms at the recorded sweep time) before the query write, and the pause
+  // ended it at the first stop check after that write: the block read has not started.
+  EXPECT_GE(seconds_since(begin), 0.1);
   ASSERT_TRUE(done.has_value()) << done.error().message;
   EXPECT_TRUE(paused.frames().empty());
+  auto const before = session.log().entries();
+  ASSERT_FALSE(before.empty());
+  EXPECT_TRUE(before.back().write);
+  EXPECT_EQ(before.back().data, "FORM REAL,32;TRAC:DATA? TRACE1\n");
   auto const mark = session.log().size();
   auto resumed = session.fresh_sink();
   resumed.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(resumed).has_value());
   auto const entries = session.log().entries();
   ASSERT_GT(entries.size(), mark);
-  EXPECT_FALSE(entries[mark].write) << "no second *ESR? before the awaited reply";
-  EXPECT_EQ(entries[mark].data, "0\n");
+  EXPECT_FALSE(entries[mark].write) << "the pending query is read, not re-written before its reply";
   EXPECT_EQ(resumed.frames().size(), 1u);
-  EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 1);
+  EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 1);
   EXPECT_LE(longest_gap_ms(resumed.stop_times()), 60.0) << "stop checks are at most 50 ms apart";
 }
 
@@ -1203,7 +1268,10 @@ TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
   Session session{"AFshCloseDuringASweepReturnsWithin200Ms"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
+  session.write({{Id{"continuous"}, Value{false}}});
   session.write({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{30.0}}});
+  auto arm_sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm_sink).has_value());
   auto sink = session.fresh_sink();
   sink.stop_after("*ESR?\n", 1, StopReason::close);
   auto const begin = std::chrono::steady_clock::now();
@@ -1261,25 +1329,33 @@ TEST(Fsh, AnUnchangedStatusReportsNothing) {
 TEST(Fsh, AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort) {
   FshOptions options = Session::default_options();
   options.sweep_limit_floor = 0ms;
-  Session session{"AFshSweepsOnce.late", options};
+  Session session{"AFshSweepsInZeroSpanAndWithAnAverage.late", options};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  session.write({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}});
+  auto arm_sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm_sink).has_value());
   auto sink = session.fresh_sink();
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(sink);
   double const took = seconds_since(begin);
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::timeout) << done.error().message;
-  double const two_t = 2 * (0.02 + 0.3);
+  double const two_t = 2 * (0.1 + 0.3);
   EXPECT_GE(took, two_t);
   EXPECT_LE(took, two_t + 0.11);
   EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 0) << "a late sweep is not aborted";
 }
 
 TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
-  Session session{"AFshSweepsOnce.lostreply"};
+  Session session{"AFshSweepsInZeroSpanAndWithAnAverage.lostreply"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  session.write({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}});
+  auto arm_sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm_sink).has_value());
   auto sink = session.fresh_sink();
   auto const begin = std::chrono::steady_clock::now();
   auto const done = session.device().acquire(sink);
@@ -1297,10 +1373,11 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
 }
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
-  std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "FORM ASC",
-                                       "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM", "*CLS;:INIT;*OPC", "*ESR?",
-                                       "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR", "SYST:POW:SOUR?", "SYST:POW:STAT?",
-                                       "SYST:ERR?", std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
+  std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "INIT:CONT ON",
+                                       "FORM ASC", "FORM REAL,32;TRAC:DATA? TRACE1", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM",
+                                       "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
+                                       "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
+                                       std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
   std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
                                                "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ", "SWE:COUN "};
@@ -1323,7 +1400,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
       bool const known = std::ranges::find(exact, command) != exact.end() ||
                          std::ranges::any_of(with_argument, [&](auto const &prefix) { return command.starts_with(prefix) && command.size() > prefix.size(); });
       EXPECT_TRUE(known) << entry.path().filename() << " sends '" << command << "'";
-      for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM", "MMEM", "INIT:CONT ON", "SOUR:"}) {
+      for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM", "MMEM", "SOUR:"}) {
         if (command.starts_with(never)) {
           EXPECT_EQ(command, "SOUR:TG:POW -40") << "a forbidden command: " << command;
         }
