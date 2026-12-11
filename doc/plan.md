@@ -335,7 +335,9 @@ report.
 
 ### P5j — Web UI responsiveness under a fast stream
 
-- [ ] Not started.
+- [x] Done: 52992df. Measured: the ~2 s clicks were the pre-P5i-r1 4900 trace frames/s and are gone; every request
+  waited ~42 ms for a delayed ACK (civetweb Nagle on), now 0.4–1.4 ms; a click shows its value in 59–97 ms with the LimeSDR
+  at 2 and 50 MS/s. Deviation: unwatched `iq` blocks are still produced (~41% of one core at 50 MS/s); P5g owns that cost.
 
 The owner's report (2026-12-11): with the LimeSDR open every click takes ~2 s and the plot is much slower than in typical
 SDR applications. Exploration first: measure where the time goes on the path plugin → runner → server encoder → WebSocket →
