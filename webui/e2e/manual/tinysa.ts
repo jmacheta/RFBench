@@ -61,7 +61,8 @@ try {
     });
   });
   await page.goto(base);
-  await page.getByRole("button", { name: "Discover" }).click();
+  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const row = page.getByRole("row").filter({ hasText: "tinysa:" });
   // A scan of a previous session can still be in the device's output; its version query then reads scan lines, so
   // the open is retried until the device answers cleanly (the bench hardware tests see the same state).

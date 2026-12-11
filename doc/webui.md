@@ -27,9 +27,26 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 - The app header holds the title and the colour scheme switch: auto, light, dark. Auto follows the system's
   `prefers-color-scheme` and is the default; a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
-- **Devices**: the result of discovery and the open devices; open a device; shows who controls each.
+- **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each.
+  - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
+    next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
+    one `devices.discover` on the bench (2026-12-11, `rfb devices --log-level debug`, one plugin per run and every plugin
+    in one run): sim 1 ms, tinySA 2 ms (its sysfs scan), FSH 80 ms at a configured address (`*IDN?` over the LAN),
+    soapy 21 ms (SoapySDR enumerates its drivers), and 80 ms with all of them in one run — the round waits for the
+    slowest driver under the server's shared 5 s deadline. The interval is 25 times the slowest driver, so a page never
+    asks for a discovery the server is still answering.
+  - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
+    and the interval ("every 2 s"); there is no Discover button.
+  - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
+    `serial`, `FSH20 · 655/030`); the address stands under it as a detail. An open device row has a Close button that
+    sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
+  - Each finished round is kept in `localStorage` under `rfb.discovered` (`webui/src/lib/discovered.ts`), so the device
+    screen can name its device by the same display name: `devices.list` carries no serial and the screen must not run a
+    discovery of its own.
 - **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
-  - the top bar: the device id, the link back to the list, "Take control"/"Release control" and "Refresh";
+  - the top bar: the display name of the device — the `label` and short serial of the discovery cached at its address,
+    the schema's `device_label` when nothing is cached, the session id as a tooltip — the link back to the list,
+    "Take control"/"Release control" and "Refresh";
   - the settings line: the current settings (center/span or start/stop, RBW, reference level, sweep time) and the
     device state (continuous or armed), in the monospace readout form;
   - the status strip: the busy countdown, every running operation with its progress and its Cancel button, and the
@@ -77,7 +94,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above; `m` as mega in a `Hz` unit and
   as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above),
   `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing), `groups.test.ts` the
-  tag-to-softkey-group mapping and `settings.test.ts` the settings line.
+  tag-to-softkey-group mapping, `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
+  short serial, a label alone, a serial alone, the fallback), `discovered.test.ts` the `localStorage` cache of the last
+  discovery round (recall by address, nothing for an unknown address or unreadable text) and `discovery.test.ts` the
+  discovery schedule on fake timers (one call at a time, the next one an interval after the previous ended, a failed call
+  keeps the schedule, and nothing runs once the list page is left).
 - Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
   100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; `responsiveness.spec.ts` runs the sim at its
@@ -86,7 +107,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status
   strip shows a running operation with every group closed, and a group with more fields than fit scrolls in the sidebar
   instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
-  survives a reload.
+  survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
+  the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.
 - `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not
   part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);

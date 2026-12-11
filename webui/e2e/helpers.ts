@@ -10,7 +10,7 @@ import { expect, type Page } from "@playwright/test";
  */
 async function openSim(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "Discover" }).click();
+  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the specs never click a button.
   // The discovered devices table only: an earlier spec may leave the sim open, and its "Open devices" row would
   // otherwise match the same filter and break the strict mode.
   const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });

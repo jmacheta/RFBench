@@ -58,9 +58,10 @@ try {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       // The device list in this scheme and viewport.
       await page.goto(`${base}/?scheme=${scheme}`);
-      await page.getByRole("button", { name: "Discover" }).click();
+      // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
       // The discovered devices table only: an earlier run may leave the sim open, and its row would match too.
       const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+      await discovered.waitFor({ timeout: 10_000 });
       await discovered.getByRole("row").filter({ hasText: "sim:analyzer" }).first().waitFor({ timeout: 10_000 });
       // The pointer stays where the last click left it and would hover a key in the next screenshot.
       await page.mouse.move(2, 2);

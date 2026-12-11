@@ -89,7 +89,8 @@ try {
   }
 
   await page.goto(base);
-  await page.getByRole("button", { name: "Discover" }).click();
+  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
 
   // The tinySA: open (a scan of a previous session can still be in its output, so the open is retried), take control,
   // sweep the FM band where the antenna picks up stations, then the screenshot with the fixed level axis.
@@ -121,7 +122,8 @@ try {
 
   // The FSH: open and watch; the continuous watch streams frames on its own, no write is needed.
   await page.goto(base);
-  await page.getByRole("button", { name: "Discover" }).click();
+  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const fshRow = page.getByRole("row").filter({ hasText: "fsh:" });
   await fshRow.getByRole("button", { name: /Open fsh:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 10000 });

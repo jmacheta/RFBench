@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { displayName } from "./name";
+
+describe("displayName", () => {
+  it("names a device by its label and the last six characters of its serial", () => {
+    expect(displayName("R&S FSH20", "120655/030", "fsh:192.168.11.117")).toBe("R&S FSH20 · 55/030");
+    expect(displayName("tinySA4", "0483:5740", "tinysa:/dev/ttyACM1")).toBe("tinySA4 · 3:5740");
+  });
+
+  it("keeps a serial of six characters or fewer whole", () => {
+    expect(displayName("Simulated analyzer", "sim-1", "sim:analyzer")).toBe("Simulated analyzer · sim-1");
+  });
+
+  it("names a device without a serial by its label alone", () => {
+    expect(displayName("tinySA4", undefined, "tinysa:/dev/ttyACM1")).toBe("tinySA4");
+    expect(displayName("tinySA4", "", "tinysa:/dev/ttyACM1")).toBe("tinySA4");
+  });
+
+  it("names a device without a label by its short serial alone", () => {
+    expect(displayName(undefined, "0009070602503135", "soapy:driver=lime")).toBe("503135");
+  });
+
+  it("falls back to the address, then to the id, when a device has neither a label nor a serial", () => {
+    expect(displayName(undefined, undefined, "sim:analyzer")).toBe("sim:analyzer");
+    expect(displayName("", "   ", "d1")).toBe("d1");
+  });
+});

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { rememberDiscovered } from "./lib/discovered";
+  import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
+  import { displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
 
   let { client }: { client: ProtocolClient } = $props();
@@ -10,8 +13,8 @@
     address: string;
     label?: string;
     serial?: string;
-    in_use?: boolean;
-    open?: boolean;
+    in_use: boolean;
+    open: boolean;
   }
 
   /** One open device of `devices.list` (doc/protocol.md). */
@@ -22,53 +25,103 @@
     controller?: string | null;
   }
 
+  /** The params of the `device.closed` event (doc/protocol.md). */
+  interface ClosedEvent {
+    device: string;
+    reason?: { code: string; message: string } | null;
+  }
+
   let discovered = $state<FoundDevice[] | null>(null);
   let openDevices = $state<OpenDevice[]>([]);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
+  let opening = $state(false);
+  let updatedAt = $state<string | null>(null);
 
   /** Loads the open devices and with them who controls each. */
   const listOpen = async (): Promise<void> => {
-    try {
-      const result = await client.request<{ devices: OpenDevice[] }>("devices.list");
-      openDevices = result.devices;
-    } catch (reason) {
-      error = errorMessage(reason);
-    }
+    const result = await client.request<{ devices: OpenDevice[] }>("devices.list");
+    openDevices = result.devices;
   };
 
-  onMount(listOpen);
-
   /** One discovery round; the server gives it a 5 s deadline (doc/server.md#threads). */
-  const discover = async (): Promise<void> => {
+  const discoverOnce = async (): Promise<void> => {
     busy = true;
     error = null;
     try {
       const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
       discovered = result.devices;
-      await listOpen();
-    } catch (reason) {
-      error = errorMessage(reason);
+      // The device screen names its device by the same display name, and it must not run a discovery of its own.
+      rememberDiscovered(result.devices);
+    } finally {
+      busy = false;
     }
-    busy = false;
   };
 
   /** Opens a device and goes to its screen; an address that is open returns its id (doc/protocol.md). */
   const open = async (address: string): Promise<void> => {
-    busy = true;
+    opening = true;
     error = null;
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
       window.location.hash = `#/device/${result.device}`;
     } catch (reason) {
       error = errorMessage(reason);
+    } finally {
+      opening = false;
     }
-    busy = false;
+  };
+
+  /** Closes an open device; its `device.closed` event and the list answer both take it out of the table. */
+  const close = async (device: string): Promise<void> => {
+    error = null;
+    try {
+      await client.request("device.close", { device });
+    } catch (reason) {
+      error = errorMessage(reason);
+    }
+    try {
+      await listOpen();
+    } catch (reason) {
+      error = errorMessage(reason);
+    }
   };
 
   /** The client id that controls the address, when an open device has one. */
   const controllerOf = (address: string): string | null =>
     openDevices.find((entry) => entry.address === address)?.controller ?? null;
+
+  // `devices.list` carries no serial, so an open device is named by the serial the last discovery found at its address.
+  const serialOf = (address: string): string | undefined =>
+    discovered?.find((device) => device.address === address)?.serial;
+
+  const nameOf = (entry: OpenDevice): string => displayName(entry.label, serialOf(entry.address), entry.address);
+
+  onMount(() => {
+    // The open devices are listed whatever discovery does, so a failed round still shows them.
+    listOpen().catch((reason: unknown) => {
+      error = errorMessage(reason);
+    });
+    // Discovery runs on its own while the list is shown (doc/plan.md#p5n); leaving the page stops it.
+    const stop = scheduleDiscovery(
+      discoverOnce,
+      () => {
+        updatedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+      },
+      (reason) => {
+        error = errorMessage(reason);
+      },
+    );
+    const offClosed = client.on("device.closed", (params) => {
+      const event = params as ClosedEvent;
+      openDevices = openDevices.filter((entry) => entry.device !== event.device);
+    });
+    return () => {
+      stop();
+      offClosed();
+    };
+  });
 </script>
 
 <!-- The block wrapper keeps the buttons at their content width inside the flex column of the app. -->
@@ -77,17 +130,23 @@
   {#if error !== null}
     <p role="alert">{error}</p>
   {/if}
-  <button onclick={discover} disabled={busy}>Discover</button>
+  <p class="discovery-state" role="status">
+    {#if busy}
+      <span class="discovery-busy" aria-label="Discovering devices">Discovering…</span>
+    {/if}
+    {#if updatedAt !== null}
+      <span class="discovery-updated">last updated {updatedAt}</span>
+    {/if}
+    <span class="discovery-interval">every {discover_interval_ms / 1000} s</span>
+  </p>
 {#if discovered === null}
-  <p>Press Discover to list the devices the plugins find.</p>
+  <p>Looking for the devices the plugins find…</p>
 {:else}
   <table>
     <caption>Discovered devices</caption>
     <thead>
       <tr>
-        <th>Address</th>
-        <th>Label</th>
-        <th>Serial</th>
+        <th>Device</th>
         <th>In use</th>
         <th>Controller</th>
         <th>Actions</th>
@@ -96,13 +155,14 @@
     <tbody>
       {#each discovered as device (device.address)}
         <tr>
-          <td>{device.address}</td>
-          <td>{device.label ?? ""}</td>
-          <td>{device.serial ?? ""}</td>
+          <td>
+            <span class="device-name">{displayName(device.label, device.serial, device.address)}</span>
+            <span class="device-detail">{device.address}</span>
+          </td>
           <td>{device.in_use ? "yes" : "no"}</td>
           <td>{controllerOf(device.address) ?? "—"}</td>
           <td>
-            <button aria-label={`Open ${device.address}`} onclick={() => open(device.address)} disabled={busy}>
+            <button aria-label={`Open ${device.address}`} onclick={() => open(device.address)} disabled={opening}>
               Open
             </button>
           </td>
@@ -121,18 +181,23 @@
     <thead>
       <tr>
         <th>Device</th>
-        <th>Address</th>
-        <th>Label</th>
         <th>Controller</th>
+        <th>Actions</th>
       </tr>
     </thead>
     <tbody>
       {#each openDevices as entry (entry.device)}
         <tr>
-          <td><a href={`#/device/${entry.device}`}>{entry.device}</a></td>
-          <td>{entry.address}</td>
-          <td>{entry.label ?? ""}</td>
+          <td title={entry.device}>
+            <a href={`#/device/${entry.device}`}>{nameOf(entry)}</a>
+            <span class="device-detail">{entry.address}</span>
+          </td>
           <td>{entry.controller ?? "—"}</td>
+          <td>
+            <button aria-label={`Close ${nameOf(entry)}`} onclick={() => close(entry.device)}>
+              Close
+            </button>
+          </td>
         </tr>
       {/each}
     </tbody>
@@ -152,5 +217,25 @@
   }
   td a {
     font-weight: 600;
+  }
+  .discovery-state {
+    display: flex;
+    gap: 1rem;
+    align-items: baseline;
+    color: var(--text-dim);
+    font-size: 0.85em;
+    margin: 0 0 var(--gap);
+  }
+  .discovery-busy {
+    font-weight: 600;
+  }
+  .device-name {
+    display: block;
+    font-weight: 600;
+  }
+  .device-detail {
+    display: block;
+    color: var(--text-dim);
+    font-size: 0.85em;
   }
 </style>

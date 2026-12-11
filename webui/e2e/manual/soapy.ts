@@ -60,7 +60,8 @@ try {
   });
 
   await page.goto(base);
-  await page.getByRole("button", { name: "Discover" }).click();
+  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const row = page.getByRole("row").filter({ hasText: "soapy:" });
   await row.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20000 });

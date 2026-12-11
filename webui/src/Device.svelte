@@ -3,7 +3,9 @@
   import Panel from "./Panel.svelte";
   import Plot from "./Plot.svelte";
   import SoftkeyBar from "./SoftkeyBar.svelte";
+  import { recallDiscovered, type DiscoveredDevice } from "./lib/discovered";
   import { errorMessage, formatQuantity, formatValue } from "./lib/format";
+  import { displayName } from "./lib/name";
   import { settingsEntries } from "./lib/settings";
   import type { ActionModel, JsonValue, SchemaJson } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
@@ -70,6 +72,10 @@
   let units = $state<Record<string, string>>({});
   let error = $state<string | null>(null);
   let refreshing = $state(false);
+  // The address `devices.list` gave this device and what the last discovery found at it; together they name the device
+  // by the display name of doc/plan.md#p5n, because `devices.list` carries no serial.
+  let address = $state<string | null>(null);
+  let discovered = $state<DiscoveredDevice | null>(null);
   // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#screens).
   let lastWriteSequence = $state(0);
   let busy = $state<{ until: string | null } | null>(null);
@@ -93,6 +99,12 @@
 
   const traceStreams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace"));
   const hasControl = $derived(controller !== undefined && controller === clientId);
+  // The heading names the device by its display name, the session id only as a tooltip on it (doc/plan.md#p5n).
+  const deviceName = $derived(
+    discovered !== null
+      ? displayName(discovered.label, discovered.serial, address ?? deviceId)
+      : (schema?.device_label ?? deviceId),
+  );
 
   // The settings line above the plot (doc/plan.md#p5l): the current settings, values in the SI-prefix form.
   const settings = $derived(schema === null ? [] : settingsEntries(schema, values));
@@ -309,15 +321,18 @@
         error = errorMessage(reason);
       });
     // The server does not replay the control holder on watch, so the screen asks devices.list once on entry; a
-    // device.control event that already arrived wins over the answer.
+    // device.control event that already arrived wins over the answer. The answer also gives the address, which names
+    // the device together with what the last discovery cached at it.
     client
-      .request<{ devices: { device: string; controller: string | null }[] }>("devices.list")
+      .request<{ devices: { device: string; address: string; controller: string | null }[] }>("devices.list")
       .then((result) => {
-        if (sawControlEvent) {
+        const entry = result.devices.find((device) => device.device === deviceId);
+        if (entry === undefined) {
           return;
         }
-        const entry = result.devices.find((device) => device.device === deviceId);
-        if (entry !== undefined) {
+        address = entry.address;
+        discovered = recallDiscovered(entry.address);
+        if (!sawControlEvent) {
           controller = entry.controller ?? null;
         }
       })
@@ -361,7 +376,7 @@
 
 <div class="device-screen">
   <div class="device-topbar">
-    <h2>Device {deviceId}</h2>
+    <h2 title={deviceId}>{deviceName}</h2>
     <a href="#/">All devices</a>
     <span class="spacer"></span>
     {#if hasControl}

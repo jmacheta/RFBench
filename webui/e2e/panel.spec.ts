@@ -120,8 +120,9 @@ test("control survives leaving and re-entering the device screen", async ({ page
   await openAndTakeControl(page);
   // Leaving unwatches but does not release control; the server sends no device.control when watching again.
   await page.getByRole("link", { name: "All devices" }).click();
-  await expect(page.getByRole("button", { name: "Discover" })).toBeVisible();
-  await page.getByRole("link", { name: "d1", exact: true }).click();
+  await expect(page.getByRole("table").filter({ hasText: "Open devices" })).toBeVisible();
+  // The list names a device by its display name, not by its session id (doc/plan.md#p5n).
+  await page.getByRole("link", { name: "Simulated analyzer · sim-1" }).click();
   await expect(page).toHaveURL(/#\/device\//);
   // The panel bootstraps the holder from devices.list, so this client is still the controller and stays writable.
   await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
