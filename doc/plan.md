@@ -286,7 +286,11 @@ Verification: hardware tests measure frames/s through a `DeviceRunner` and asser
 
 ### P5f — Value input and frequency edges
 
-- [ ] Not started.
+- [x] Done: 299b56d. `parseQuantity`/`formatQuantity` (prefixes, exponents, `m` = mega in Hz); edge coercion in sim,
+  tinySA, FSH, RSA; `spectrum.display_range` tag; tinySA `ref_level`/`display.range` from `trace`, FSH `display.range`,
+  RSA/sim plugin-side; fixed level axis with Autoscale. Unit 285/285, asan/tsan pass; hardware tinySA 11/11, FSH 14/14.
+  Deviations: the tinySA scale rounds up to {0.5, 1, 2, 5, 10, 20} dB/div, so a range of 80 dB reads back 100; the FSH
+  also answers short trace blocks while the trace fills, re-asked like the empty one. The reopen bug was not seen again.
 
 Owner feedback after P5c. Scope:
 - Number fields accept SI prefixes: `p n u µ m k M G T`; in a field whose unit is `Hz`, `m` and `M` both mean mega (the
