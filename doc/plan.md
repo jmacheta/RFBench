@@ -310,7 +310,11 @@ Verification: Vitest of the prefix parser and formatter; unit tests of the edge 
 
 ### P5i — SDR plugin (SoapySDR), LimeSDR first
 
-- [ ] Not started.
+- [x] Done: 0982e6e. 18 unit and 7 hardware tests. Measured: 50 MS/s CF32 (400 MB/s) sustained, 61.44 MS/s not; CS16
+  converted in the plugin reaches 25 MS/s, so CF32 is kept. Deviations: streams are set up with `skipCal=true` (SoapyLMS7
+  would otherwise run a calibration that uses the chip's TX loopback); gaps come from timestamp jumps because SoapyLMS7 never
+  reports an overflow from `readStream`; the trace is bounded to 30 frames/s; the sample-rate write does not rebuild the stream
+  (SoapyLMS7 restarts it itself).
 
 The owner's choice (2026-12-10): the LimeSDR-USB on the bench (USB 3.0, `1d50:6108`) is the source of large IQ streams for
 P5g while the RSA is unavailable. Installed: SoapySDR 0.8.1 with `soapysdr0.8-module-lms7` (LimeSuite 23.11).
@@ -328,6 +332,52 @@ Scope:
   the highest rate the USB link sustains without overflow (measured and reported), close within 200 ms.
 Verification: unit tests on a fake of the Soapy device interface; the hardware tests; the measured maximum rate in the step
 report.
+
+### P5j — Web UI responsiveness under a fast stream
+
+- [ ] Not started.
+
+The owner's report (2026-12-11): with the LimeSDR open every click takes ~2 s and the plot is much slower than in typical
+SDR applications. Exploration first: measure where the time goes on the path plugin → runner → server encoder → WebSocket →
+browser decode → plot (frames/s and latency at each stage, the browser's main-thread time per frame from a Playwright
+performance trace), with the LimeSDR at 2 MS/s and at its highest sustained rate, then fix what the numbers show. Targets: a
+click's write shows its result within 200 ms; the plot redraws at the display's rate (at most once per animation frame,
+latest frame only); a command never waits behind frames. Report: each stage's numbers before and after.
+
+### P5k — FSH refresh rate, second pass
+
+- [ ] Not started.
+
+The owner's report (2026-12-11): the FSH in continuous mode (~8 frames/s since P5e) still updates slower than its own screen.
+Exploration first: the screen's sweep rate at the same settings, the round trip over the VPN, the time of one `TRAC:DATA?`
+in `REAL,32`, and what bounds the plugin's frame rate (trace log); try only documented SCPI ways to read each new sweep
+sooner (pipelining the next query, a sweep-done status, fewer points) and keep what measurably helps. Bench rules of
+hardware_bench.md and fsh.md hold. Report: frames/s of the plugin vs sweeps/s of the screen, before and after.
+
+### P5l — Web UI visual design
+
+- [ ] Not started.
+
+The owner's request (2026-12-11): the UI has no styling and is not attractive; the device panel should look like a spectrum
+analyzer's screen. Layout (owner):
+- The spectrum plot is the center of the view.
+- Above the plot: the current settings (center/span or start/stop, RBW/VBW, reference level, sweep time, device state).
+- Below the plot: a softkey-style menu grouped by function, as on an analyzer's front panel: a key opens its group's options
+  (Frequency: start, stop, center, span; Bandwidth: RBW, VBW; Amplitude: reference level, range; Sweep; …). The FSH20's
+  menu structure is a good model; it need not be identical. The groups come from the parameters' tags, so every plugin fits.
+- Room for what later steps add: several traces, markers, measurements (P6, P7b).
+- A dark/light colour scheme switch (remembered by the browser, the system's preference by default).
+Decision gate: two or three design proposals within this layout (Playwright screenshots of the device list and a device
+panel with a plot on the sim, both schemes) for the owner to choose from; then the chosen design over the whole UI, with the
+existing Playwright tests still passing and plain CSS (no new UI framework unless the owner picks one).
+
+### P5m — Waterfall
+
+- [ ] Not started.
+
+The owner's idea (2026-12-11): a waterfall (spectrogram) of the trace stream under the spectrum plot, switchable per plot,
+drawn in the browser from the frames already received (canvas, one row per frame, colour scale tied to the level axis).
+Proposal and owner decision in P5l's gate; built after P5l.
 
 ### P5g — Data path throughput
 
