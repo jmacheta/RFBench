@@ -360,7 +360,9 @@ hardware_bench.md and fsh.md hold. Report: frames/s of the plugin vs sweeps/s of
 
 ### P5l — Web UI visual design
 
-- [ ] Not started.
+- [x] Done: 8f852b0. Three proposals went to the owner, who chose C (left sidebar of softkeys, dense). Deviations: the
+  softkeys come from parameter tags (`webui/src/lib/groups.ts`); the Playwright specs open a group before touching a
+  parameter (helper `openGroup`); operation progress is in a status strip under the settings line.
 
 The owner's request (2026-12-11): the UI has no styling and is not attractive; the device panel should look like a spectrum
 analyzer's screen. Layout (owner):
@@ -374,6 +376,38 @@ analyzer's screen. Layout (owner):
 Decision gate: two or three design proposals within this layout (Playwright screenshots of the device list and a device
 panel with a plot on the sim, both schemes) for the owner to choose from; then the chosen design over the whole UI, with the
 existing Playwright tests still passing and plain CSS (no new UI framework unless the owner picks one).
+
+### P5n — Device list: live discovery, closing, readable names
+
+- [ ] Not started.
+
+The owner's request (2026-12-11): the device list page discovers by itself instead of with a button; an open device can be
+released from the list; devices are shown by a readable name, not by the session id (`d1`). Scope: `devices.discover`
+repeated while the list page is shown (an interval that keeps every plugin's discovery cheap: measured per plugin, and
+never one call before the previous one ended); a Close button per open device (`device.close`, protocol.md); every view
+names a device by its `label` plus a short serial (`FSH20 · 120655`), the id only as a detail. Verification: Vitest for the
+naming and the scheduling helpers; Playwright on the sim: a device appears without a click, Close releases it.
+
+### P5o — Spectrum analyzer features: survey (documents only)
+
+- [ ] Not started.
+
+The owner's request (2026-12-11): the FSH20 lacks functions that matter on an analyzer (transducers, the units of the
+level axis, the GPS position, …). From the manuals of several analyzers (R&S FSH4/8/13/20 SCPI and operating manual,
+Siglent SSA3000X Plus, Rigol DSA800, Keysight FieldFox; the tinySA and RSA docs in the repository) a document
+`doc/analyzer_features.md`: what analyzers offer over remote control, grouped as on their front panels (Frequency, Span,
+Amplitude incl. units and transducers, Bandwidth, Sweep, Trace, Marker, Measurements, Limit lines, Input, System incl.
+GPS); per function: which of our devices has it (command), whether the device model can express it today (tag, kind) or
+what it needs (a new tag, a list parameter, a position value, …), and whether it belongs to layer 1 (device) or layer 2.
+It ends with a proposed order of the next plugin steps. The owner decides on the document. Read-only queries of documented
+FSH commands may confirm what the bench FSH20 (V3.50) supports.
+
+### P5p — FSH functions from the survey
+
+- [ ] Not started.
+
+Scope from P5o after the owner's decision; at least the level unit (`UNIT:POW`), transducer selection and the GPS
+position, each with its bench check.
 
 ### P5m — Waterfall
 
