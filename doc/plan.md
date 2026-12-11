@@ -414,10 +414,10 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
   `SYST:POS:GPS:CORR:FREQ?`). So: the receiver switch and its information screen as parameters (as at the front panel);
   position, fix and satellites as read-only values with the tag `device.position` on the group, so layer 2 and recordings
   carry the position with each frame's provenance; the frequency correction as a read-only value.
-- One shared abstraction, minimal glue: the web UI stays driven by tags and kinds only (no device-specific UI code); the
-  SCPI analyzers share their code (the FSH's settings query, command table and continuous read become a common SCPI
-  analyzer layer before a second SCPI analyzer plugin is written); a new function is a new tag in device_model.md
-  once, then a line per plugin.
+- One shared abstraction where the user sees it: every device is used the same way. The same function has the same tag,
+  parameter id, label, unit and behaviour on every plugin (device_model.md defines it once), and the web UI is driven by
+  tags and kinds only, with no device-specific UI code. Inside, each plugin keeps its own command handling (its own SCPI
+  code); no shared SCPI layer and no SCPI translation language (owner, 2026-12-11).
 
 | Section | Scope | State |
 | --- | --- | --- |
