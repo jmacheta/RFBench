@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Panel from "./Panel.svelte";
   import Plot from "./Plot.svelte";
-  import { errorMessage, formatValue } from "./lib/format";
+  import { errorMessage, formatQuantity, formatValue } from "./lib/format";
   import type { JsonValue, SchemaJson } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -167,7 +167,7 @@
         <p>No trace streams.</p>
       {:else}
         {#each traceStreams as stream (stream.id)}
-          <Plot {client} deviceId={deviceId} {stream} {schema} {lastWriteSequence} />
+          <Plot {client} deviceId={deviceId} {stream} {schema} {lastWriteSequence} {values} />
         {/each}
       {/if}
     {/if}
@@ -179,7 +179,7 @@
   <ul aria-label="Device values">
     {#each ids as id (id)}
       <li>
-        {id} = {formatValue(values[id])}{units[id] === undefined || units[id] === "" ? "" : ` ${units[id]}`}
+        {id} = {typeof values[id] === "number" ? formatQuantity(values[id], units[id] ?? "") : formatValue(values[id])}
       </li>
     {/each}
   </ul>

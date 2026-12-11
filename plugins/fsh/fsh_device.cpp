@@ -45,7 +45,10 @@ constexpr unsigned error_bits = 0x3CU;     // *ESR? query, device, execution and
 constexpr double sweep_overhead_s = 0.3;   // added to every sweep of the estimate T (§2d)
 constexpr std::string_view settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?";
+    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?";
+constexpr std::string_view continuous_poll =
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?"; // the status poll of §2d step 1, one round trip
+constexpr double min_span_hz = 10;                                 // the smallest span the FSH accepts (§2c, bench 2026-12-11)
 constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
@@ -192,11 +195,12 @@ bool same_value(Value const &requested, Value const &read_back) {
 }
 
 // The ids of the parameters, in schema order.
-constexpr std::array<std::string_view, 24> readable{
+constexpr std::array<std::string_view, 25> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
-    "trace[1].average_count", "ref_level",  "ref_level.offset", "attenuation",      "attenuation.auto", "preamp",
-    "sweep_time",    "sweep_time.auto",     "continuous",       "options",          "power_source",  "battery_percent"};
+    "trace[1].average_count", "ref_level",  "ref_level.offset", "display.range",    "attenuation",   "attenuation.auto",
+    "preamp",        "sweep_time",          "sweep_time.auto",  "continuous",       "options",       "power_source",
+    "battery_percent"};
 
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
@@ -308,6 +312,7 @@ private:
 
   Result<void> check_mode(Sink &sink);
   Result<void> poll_status(Sink &sink);
+  void report_changes(Sink &sink, Values const &before); // the values that differ from `before` go to changed (§6.1)
   Result<void> start_measurement(Sink &sink);
   Result<void> step_measurement(Sink &sink);
   Result<void> step_lost(Sink &sink);
@@ -319,7 +324,7 @@ private:
   Result<void> acquire_continuous(Sink &sink);
   Result<void> acquire_single(Sink &sink);
   std::optional<Result<void>> continuous_stop(Sink &sink);
-  Result<void> poll_flags();
+  Result<void> poll_continuous(Sink &sink);
   Result<void> start_trace();
   Result<void> read_trace(Sink &sink);
   Result<void> hold_trace(Progress &progress);
@@ -556,6 +561,9 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "ref_level.offset") {
     return Value{s_.ref_level_offset_db};
   }
+  if (id == "display.range") {
+    return Value{s_.display_range_db};
+  }
   if (id == "attenuation") {
     return Value{s_.attenuation_db};
   }
@@ -691,6 +699,11 @@ Schema FshDevice::build_schema() const {
   auto offset = real_parameter("ref_level.offset", "Level offset", "a gain or loss in front of the input that the levels include.", "dB", "", true);
   offset.ranges = {Range{-200, 200, 0}};
   out.push_back(std::move(offset));
+  auto display_range =
+      real_parameter("display.range", "Display range", "the level span from the reference level down.", "dB", "spectrum.display_range",
+                     false);
+  display_range.ranges = {Range{1, 150, 0}};
+  out.push_back(std::move(display_range));
   auto attenuation = real_parameter("attenuation", "Attenuation", "the input attenuation.", "dB", "spectrum.attenuation", true);
   attenuation.ranges = {Range{0, 40, 5}};
   out.push_back(std::move(attenuation));
@@ -796,7 +809,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
 // What is wrong with a requested value, "" when nothing.
 std::string check_entry(Id const &id, Value const &value) {
   static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
-                                                "ref_level", "ref_level.offset", "attenuation", "sweep_time"};
+                                                "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time"};
   static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous"};
   if (id == "options" || id == "power_source" || id == "battery_percent") {
     return id + " is read-only";
@@ -864,9 +877,13 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   auto const flag = [&](char const *id) { return std::get<bool>(entry(id)); };
   auto const on_off = [&](char const *id) { return flag(id) ? "ON" : "OFF"; };
 
-  // The window acts in request order on the center and span of the last settings query (§2c).
+  // The window acts in request order on the center and span of the last settings query (§2c). An edge entry that
+  // would leave the span negative collapses the window onto the written edge — 10 Hz the smallest span the FSH
+  // accepts; a negative sweep.span rejects every window entry, there is no edge to keep.
   double center = s_.center_hz;
   double span = s_.span_hz;
+  bool window_coerced = false;
+  bool window_rejected = false;
   std::vector<std::size_t> window;
   for (std::size_t i = 0; i < changes.size(); ++i) {
     auto const &id = changes[i].first;
@@ -878,19 +895,35 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     double const start = center - span / 2;
     double const stop = center + span / 2;
     if (id == "sweep.start") {
-      span = stop - wanted;
-      center = (wanted + stop) / 2;
+      if (wanted > stop) { // the written edge wins, the other edge moves toward it (§2c)
+        span = min_span_hz;
+        center = wanted + min_span_hz / 2;
+        window_coerced = true;
+      } else {
+        span = stop - wanted;
+        center = (wanted + stop) / 2;
+        window_coerced = false; // a later edge entry that lands as written ends the collapse
+      }
     } else if (id == "sweep.stop") {
-      span = wanted - start;
-      center = (start + wanted) / 2;
+      if (wanted < start) {
+        span = min_span_hz;
+        center = wanted - min_span_hz / 2;
+        window_coerced = true;
+      } else {
+        window_coerced = false; // a later edge entry that lands as written ends the collapse
+        span = wanted - start;
+        center = (start + wanted) / 2;
+      }
     } else if (id == "sweep.center") {
       center = wanted;
     } else {
+      if (wanted < 0) {
+        window_rejected = true;
+      }
       span = wanted;
     }
   }
-  bool const window_ok = span >= 0;
-  if (!window_ok) {
+  if (window_rejected) {
     for (std::size_t const i : window) {
       results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, changes[i].first + ": the window must end above its start"};
       valid.erase(changes[i].first);
@@ -914,7 +947,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       commands.push_back(std::move(command));
     }
   };
-  if (window_ok && !window.empty()) {
+  if (!window_rejected && !window.empty()) {
     add("FREQ:SPAN " + format("%.3f", span), {"sweep.start", "sweep.stop", "sweep.span"});
     add("FREQ:CENT " + format("%.3f", center), {"sweep.start", "sweep.stop", "sweep.center"});
   }
@@ -948,6 +981,9 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   if (has("ref_level")) {
     add("DISP:TRAC:Y:RLEV " + format("%g", number("ref_level")), {"ref_level"});
   }
+  if (has("display.range")) {
+    add("DISP:TRAC:Y " + format("%g", number("display.range")), {"display.range"});
+  }
   if (has("attenuation.auto") && !flag("attenuation.auto")) {
     add("INP:ATT:AUTO OFF", {"attenuation.auto"});
   }
@@ -967,7 +1003,13 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   Values const before = snapshot();
   bool sent = false;
   bool shapes_sent = false;
-  bool const shapes_entry = std::ranges::any_of(valid, [](auto const &item) { return item.first != "continuous"; });
+  // The schema's shapes_data flag tells which ids move the sequence or drop a measurement (§2c); the display range
+  // and continuous shape no data.
+  auto const is_shapes = [this](std::string_view id) {
+    auto const parameter = std::ranges::find(schema_.parameters, id, &Parameter::id);
+    return parameter != schema_.parameters.end() && parameter->shapes_data;
+  };
+  bool const shapes_entry = std::ranges::any_of(valid, [this, &is_shapes](auto const &item) { return is_shapes(item.first); });
   if (pending_ && shapes_entry) { // the write drops the measurement (§4.2)
     if (auto const aborted = send("ABOR"); !aborted) {
       return std::unexpected{aborted.error()};
@@ -995,7 +1037,11 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   for (Command const &command : commands) {
     auto const done = scpi_.command(command.text);
-    sent = shapes_sent = true;
+    sent = true;
+    // The sequence rises for a command of a shapes_data parameter only; the display range command shapes no data (§2c).
+    shapes_sent = shapes_sent || std::ranges::any_of(
+                                     command.entries,
+                                     [this, &changes, &is_shapes](std::size_t i) { return is_shapes(changes[i].first); });
     if (!done) {
       if (done.error().status != transport::Status::device) {
         return std::unexpected{lift(done.error())};
@@ -1025,7 +1071,11 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       continue;
     }
     results[i].value = value_of(changes[i].first);
-    if (!same_value(changes[i].second, results[i].value)) {
+    if (window_coerced && std::ranges::find(window, i) != window.end()) {
+      // The entries of a coerced window write report the window the FSH holds, whatever the read-back equality
+      // would say (§2c).
+      results[i].outcome = Outcome::coerced;
+    } else if (!same_value(changes[i].second, results[i].value)) {
       results[i].outcome = Outcome::coerced;
     }
   }
@@ -1034,7 +1084,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   for (std::size_t i = 0; i < after.size(); ++i) {
     if (!value_equals(before[i].second, after[i].second)) {
       report.changed.push_back(after[i]);
-      shapes_changed = shapes_changed || after[i].first != "continuous";
+      shapes_changed = shapes_changed || is_shapes(after[i].first);
     }
   }
   if (shapes_changed) {
@@ -1094,15 +1144,7 @@ Result<void> FshDevice::check_mode(Sink &sink) {
   return std::unexpected{device_error(mode_message(*reply), "mode")};
 }
 
-Result<void> FshDevice::poll_status(Sink &sink) {
-  Values const before = snapshot();
-  if (auto const ok = read_settings(); !ok) {
-    return ok;
-  }
-  if (auto const ok = read_power(); !ok) {
-    return ok;
-  }
-  last_status_ = std::chrono::steady_clock::now();
+void FshDevice::report_changes(Sink &sink, Values const &before) {
   Values changed;
   bool shapes = false;
   auto const after = snapshot();
@@ -1115,10 +1157,22 @@ Result<void> FshDevice::poll_status(Sink &sink) {
   }
   if (!changed.empty()) {
     if (shapes) {
-      ++sequence_;
+      ++sequence_; // a shapes_data value changed on the device (§6.1)
     }
     sink.changed(std::move(changed), sequence_);
   }
+}
+
+Result<void> FshDevice::poll_status(Sink &sink) {
+  Values const before = snapshot();
+  if (auto const ok = read_settings(); !ok) {
+    return ok;
+  }
+  if (auto const ok = read_power(); !ok) {
+    return ok;
+  }
+  last_status_ = std::chrono::steady_clock::now();
+  report_changes(sink, before);
   return {};
 }
 
@@ -1334,7 +1388,7 @@ Result<void> FshDevice::acquire_continuous(Sink &sink) {
       }
     }
     if (std::chrono::steady_clock::now() - last_status_ >= options_.status_interval) {
-      if (auto const ok = poll_flags(); !ok) {
+      if (auto const ok = poll_continuous(sink); !ok) {
         return fail_acquire(ok.error(), sink);
       }
     }
@@ -1406,18 +1460,23 @@ Result<void> FshDevice::acquire_single(Sink &sink) {
   }
 }
 
-// The status poll of the continuous mode (§2d step 1): the flags of the questionable status, no settings or power query.
-Result<void> FshDevice::poll_flags() {
-  auto const reply = scpi_.query("STAT:QUES?;:STAT:QUES:POW?");
+// The status poll of the continuous mode (§2d step 1): the flags, the reference level and the display range in one
+// round trip, so a front-panel change reaches the plot; no settings or power query.
+Result<void> FshDevice::poll_continuous(Sink &sink) {
+  Values const before = snapshot();
+  auto const reply = scpi_.query(continuous_poll);
   if (!reply) {
     return std::unexpected{lift(reply.error())};
   }
-  auto const flags = fsh_flags(*reply);
-  if (!flags) {
-    return std::unexpected{flags.error()};
+  auto const poll = parse_fsh_poll(*reply);
+  if (!poll) {
+    return std::unexpected{poll.error()};
   }
-  last_flags_ = *flags;
+  last_flags_ = poll->flags;
+  s_.ref_level_dbm = poll->ref_level_dbm;
+  s_.display_range_db = poll->display_range_db;
   last_status_ = std::chrono::steady_clock::now();
+  report_changes(sink, before);
   return {};
 }
 
@@ -1457,8 +1516,9 @@ Frame FshDevice::frame_of_trace(TraceRead const &t, std::vector<float> levels, w
 }
 
 // Finishes the pending trace read (§2d step 4): reads the block and returns its frame, or nothing when stop() ends the
-// read without an error. The empty block `#10\n` (the trace is not ready yet, right after INIT:CONT ON or a settings
-// write) is asked again within the reply limit; any other bad reply is a device error.
+// read without an error. The empty block `#10\n` and any other complete block that is no 631-point trace (the device's
+// trace is not ready yet, right after INIT:CONT ON or a settings write) are asked again within the reply limit; a
+// reply that stays invalid until the limit is a device error.
 Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional<Result<void>>()> const &stop) {
   auto const give_up = [this](Error error) -> Result<std::optional<Frame>> {
     raw_->discard_input();
@@ -1481,20 +1541,22 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
       complete = true; // no block header at all: the parse reports it
     }
     auto const late = std::chrono::steady_clock::now() - trace_->query_time >= reply_limit;
-    if (complete && trace_->bytes == "#10\n") {
-      if (late) {
-        return give_up(Error{Code::timeout, "fsh: no trace within 5 s", ""});
-      }
-      trace_->bytes.clear();
-      if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
-        return std::unexpected{lift(sent.error())};
-      }
-      continue;
-    }
     if (complete) {
       auto levels = parse_fsh_real32_trace(trace_->bytes);
       if (!levels) {
-        return give_up(levels.error());
+        // The empty block `#10` or a short block: the trace is not ready yet; ask again within the limit (§2d step 4).
+        bool const not_ready = trace_->bytes.starts_with('#') && trace_->bytes.size() < 2531;
+        if (!not_ready) {
+          return give_up(levels.error());
+        }
+        if (late) {
+          return give_up(Error{Code::timeout, "fsh: no trace within 5 s", ""});
+        }
+        trace_->bytes.clear();
+        if (auto const sent = scpi_.write("FORM REAL,32;TRAC:DATA? TRACE1"); !sent) {
+          return std::unexpected{lift(sent.error())};
+        }
+        continue;
       }
       auto frame = frame_of_trace(*trace_, std::move(*levels), std::chrono::system_clock::now());
       trace_.reset();
@@ -1514,7 +1576,7 @@ Result<std::optional<Frame>> FshDevice::finish_trace(std::function<std::optional
 
 // Finishes the pending trace read in acquire: the frame goes through sink (§2d step 4).
 Result<void> FshDevice::read_trace(Sink &sink) {
-  auto const frame = finish_trace([&] { return continuous_stop(sink); });
+  auto frame = finish_trace([&] { return continuous_stop(sink); });
   if (!frame) {
     return std::unexpected{frame.error()};
   }
@@ -1526,7 +1588,7 @@ Result<void> FshDevice::read_trace(Sink &sink) {
 
 // Finishes the pending trace read in read, write or run: the frame goes to held_ for the next acquire (§2d).
 Result<void> FshDevice::hold_trace(Progress &progress) {
-  auto const frame = finish_trace([&]() -> std::optional<Result<void>> {
+  auto frame = finish_trace([&]() -> std::optional<Result<void>> {
     if (auto ok = stopped(progress); !ok) {
       return ok;
     }
@@ -1625,11 +1687,11 @@ bool is_fsh_idn(std::string_view reply) { return read_idn(reply).has_value(); }
 Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   auto const bad = [&](std::string why) { return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")}; };
   auto const parts = split(reply, ';');
-  if (parts.size() != 20) {
-    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 20");
+  if (parts.size() != 21) {
+    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 21");
   }
-  std::array<double, 20> n{};
-  for (std::size_t const i : {0U, 1U, 2U, 3U, 4U, 5U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 18U}) {
+  std::array<double, 21> n{};
+  for (std::size_t const i : {0U, 1U, 2U, 3U, 4U, 5U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 18U, 20U}) {
     auto const value = parse_number(parts[i]);
     if (!value) {
       return bad("field " + std::to_string(i + 1) + " of the settings reply is no number");
@@ -1660,6 +1722,7 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   s.sweep_count = std::llround(n[8]);
   s.ref_level_dbm = n[9];
   s.ref_level_offset_db = n[10];
+  s.display_range_db = n[20];
   s.attenuation_db = n[11];
   s.attenuation_auto = n[12] != 0;
   s.preamp = n[13] != 0;
@@ -1670,6 +1733,30 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   s.impedance_ohm = n[18];
   s.reference = std::string{parts[19]};
   return s;
+}
+
+// The flags of two questionable-status numbers (§2d); the status poll and the single measurement share it.
+FshFlags flags_of(double questionable_number, double power_number) {
+  auto const questionable = static_cast<std::uint32_t>(questionable_number);
+  auto const power = static_cast<std::uint32_t>(power_number);
+  return FshFlags{(questionable & ((1U << 10U) | (1U << 4U))) != 0, (power & (1U << 2U)) != 0};
+}
+
+Result<FshPoll> parse_fsh_poll(std::string_view reply) {
+  auto const parts = split(reply, ';');
+  if (parts.size() != 4) {
+    return std::unexpected{device_error("the status poll reply has " + std::to_string(parts.size()) +
+                                        " fields, not 4: '" + std::string{reply} + "'")};
+  }
+  std::array<double, 4> n{};
+  for (std::size_t i = 0; i < 4; ++i) {
+    auto const value = parse_number(parts[i]);
+    if (!value || (i < 2 && *value < 0)) {
+      return std::unexpected{device_error("the status poll reply is not four numbers: '" + std::string{reply} + "'")};
+    }
+    n[i] = *value;
+  }
+  return FshPoll{flags_of(n[0], n[1]), n[2], n[3]};
 }
 
 Result<FshFlags> fsh_flags(std::string_view reply) {
@@ -1685,9 +1772,7 @@ Result<FshFlags> fsh_flags(std::string_view reply) {
     }
     n[i] = *value;
   }
-  auto const questionable = static_cast<std::uint32_t>(n[0]);
-  auto const power = static_cast<std::uint32_t>(n[1]);
-  return FshFlags{(questionable & ((1U << 10U) | (1U << 4U))) != 0, (power & (1U << 2U)) != 0};
+  return flags_of(n[0], n[1]);
 }
 
 Result<std::vector<float>> parse_fsh_trace(std::string_view reply) {

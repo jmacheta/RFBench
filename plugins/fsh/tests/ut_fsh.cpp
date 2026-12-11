@@ -384,7 +384,7 @@ Values standard_write() {
 
 constexpr char const *settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
-    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n";
+    "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n";
 
 // A TCP server on the loopback interface that answers `*IDN?` with `reply` (never when it is empty), counts the connections and keeps
 // every line it received.
@@ -518,18 +518,21 @@ TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
 TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   std::string const example =
       "1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50."
-      "000000;INT";
+      "000000;INT;100.000000";
   auto const good = parse_fsh_settings(example);
   ASSERT_TRUE(good.has_value());
   EXPECT_DOUBLE_EQ(good->center_hz, 1e9);
   EXPECT_EQ(good->detector, "RMS");
   EXPECT_TRUE(good->sweep_time_auto);
-  auto const cut = example.substr(0, example.rfind(';')); // 19 fields
+  EXPECT_DOUBLE_EQ(good->display_range_db, 100); // field 21
+  auto const cut = example.substr(0, example.rfind(';')); // 20 fields: the shape before the display range joined
   std::string wrong_number = example;
   wrong_number.replace(0, 1, "x");
   std::string wrong_detector = example;
   wrong_detector.replace(wrong_detector.find("RMS"), 3, "XYZ");
-  for (auto const &reply : {cut, wrong_number, wrong_detector}) {
+  std::string wrong_range = example;
+  wrong_range.replace(wrong_range.rfind(';') + 1, 3, "x");
+  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range}) {
     auto const parsed = parse_fsh_settings(reply);
     ASSERT_FALSE(parsed.has_value()) << reply;
     EXPECT_EQ(parsed.error().code, Code::device_error);
@@ -558,6 +561,14 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
+  auto const poll = parse_fsh_poll("1024;4;-30;100"); // the continuous status poll of §2d step 1
+  ASSERT_TRUE(poll.has_value());
+  EXPECT_TRUE(poll->flags.uncalibrated);
+  EXPECT_TRUE(poll->flags.overload);
+  EXPECT_DOUBLE_EQ(poll->ref_level_dbm, -30);
+  EXPECT_DOUBLE_EQ(poll->display_range_db, 100);
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30").has_value());   // three fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100").has_value()); // no number in field 3
   std::string real32 = "#42524";
   real32.append(2524, static_cast<char>(0xC2));
   real32 += '\n';
@@ -963,9 +974,7 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
   auto const first = session.log().size();
-  Values changes{{Id{"sweep.start"}, Value{2e9}},
-                 {Id{"sweep.stop"}, Value{1e9}},
-                 {Id{"mode"}, Value{std::string{"network_analyzer"}}},
+  Values changes{{Id{"mode"}, Value{std::string{"network_analyzer"}}},
                  {Id{"options"}, Value{std::string{"x"}}},
                  {Id{"foo"}, Value{1.0}},
                  {Id{"rbw"}, Value{std::string{"x"}}}};
@@ -975,11 +984,139 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_FALSE(result.message.empty()) << result.id;
   }
-  EXPECT_NE(report.results[0].message.find("the window must end above its start"), std::string::npos);
-  EXPECT_NE(report.results[2].message.find("only the analyzer mode can be entered (P7a)"), std::string::npos);
+  EXPECT_NE(report.results[0].message.find("only the analyzer mode can be entered (P7a)"), std::string::npos);
   EXPECT_EQ(session.log().size(), first) << "the plugin sent or read something";
   EXPECT_TRUE(report.changed.empty());
   EXPECT_EQ(report.settings_sequence, 1u);
+}
+
+// fsh.md §5: the display range writes and reads back as field 21 of the settings query; it shapes no data, so the
+// sequence stands (§2c).
+TEST(Fsh, AnFshWritesAndReadsBackTheDisplayRange) {
+  Session session{"AFshWritesAndReadsBackTheDisplayRange"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const before = session.read({Id{"display.range"}});
+  ASSERT_TRUE(find(before, "display.range") != nullptr);
+  double const range0 = std::get<double>(*find(before, "display.range"));
+  auto const first = session.log().size();
+  auto const report = session.write({{Id{"display.range"}, Value{50.0}}});
+  ASSERT_EQ(report.results.size(), 1u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 50.0);
+  EXPECT_EQ(report.settings_sequence, 1u); // the display range shapes no data: the sequence stands
+  EXPECT_EQ(session.log().writes_from(first), (std::vector<std::string>{"DISP:TRAC:Y 50\n", settings_query_text}));
+  ASSERT_EQ(report.changed.size(), 1u);
+  EXPECT_EQ(report.changed[0].first, Id{"display.range"});
+  EXPECT_DOUBLE_EQ(std::get<double>(report.changed[0].second), 50.0);
+  auto const after = session.read({Id{"display.range"}}); // the hardware test reads it back before restoring (§5)
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "display.range")), 50.0);
+  // What the session read at its start goes back and reads back.
+  auto const restore = session.write({{Id{"display.range"}, Value{range0}}});
+  ASSERT_EQ(restore.results.size(), 1u);
+  EXPECT_EQ(restore.results[0].outcome, Outcome::applied) << restore.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(restore.results[0].value), range0);
+  auto const back = session.read({Id{"display.range"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "display.range")), range0);
+}
+
+// fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
+// smallest span the FSH accepts; the read-back equals the collapsed window (§2c).
+TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
+  Session session{"AFshCoercesAWindowWithStartAboveStop"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const before = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  ASSERT_TRUE(find(before, "sweep.start") != nullptr && find(before, "sweep.stop") != nullptr);
+  double const start0 = std::get<double>(*find(before, "sweep.start"));
+  double const stop0 = std::get<double>(*find(before, "sweep.stop"));
+
+  auto const first = session.log().size();
+  auto const above = session.write({{Id{"sweep.start"}, Value{stop0 + 10e6}}});
+  ASSERT_EQ(above.results.size(), 1u);
+  EXPECT_EQ(above.results[0].outcome, Outcome::coerced) << above.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(above.results[0].value), stop0 + 10e6); // the read-back start of the collapsed window
+  auto const sent = session.log().writes_from(first);
+  ASSERT_EQ(sent.size(), 3u);
+  EXPECT_EQ(sent[0], "FREQ:SPAN 10.000\n"); // the window collapses onto the written edge, span 10 Hz
+  EXPECT_TRUE(sent[1].starts_with("FREQ:CENT "));
+  EXPECT_EQ(sent[2], settings_query_text);
+  auto const collapsed = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(collapsed, "sweep.start")), stop0 + 10e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(collapsed, "sweep.stop")), stop0 + 10e6 + 10);
+
+  auto const second_mark = session.log().size();
+  auto const below = session.write({{Id{"sweep.stop"}, Value{start0}}});
+  ASSERT_EQ(below.results.size(), 1u);
+  EXPECT_EQ(below.results[0].outcome, Outcome::coerced) << below.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(below.results[0].value), start0);
+  auto const sent2 = session.log().writes_from(second_mark);
+  ASSERT_EQ(sent2.size(), 3u);
+  EXPECT_EQ(sent2[0], "FREQ:SPAN 10.000\n");
+  auto const low = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.start")), start0 - 10);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.stop")), start0);
+
+  // A negative sweep.span rejects every window entry and sends no window command (§2c).
+  auto const third_mark = session.log().size();
+  auto const negative = session.write({{Id{"sweep.span"}, Value{-5e6}}});
+  ASSERT_EQ(negative.results.size(), 1u);
+  EXPECT_EQ(negative.results[0].outcome, Outcome::rejected);
+  EXPECT_NE(negative.results[0].message.find("the window must end above its start"), std::string::npos);
+  EXPECT_EQ(session.log().size(), third_mark) << "the rejected write sent something";
+
+  // The window goes back to what the session found.
+  auto const restore = session.write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}});
+  ASSERT_EQ(restore.results.size(), 2u);
+  for (auto const &result : restore.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const back = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "sweep.start")), start0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "sweep.stop")), stop0);
+}
+
+// fsh.md §5: the continuous status poll reads the flags and the two display values in one round trip; the poll that
+// reads a front-panel change reports it through changed with the sequence raised by one, the next reports nothing
+// (§2d step 1). The hardware session of the same name holds the watches the replay runs.
+TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
+  FshOptions options;
+  options.status_interval = 300ms; // the hardware test's value
+  Session session{"AFshContinuousStatusPollSeesADisplayChange", options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const before = session.read({Id{"ref_level"}, Id{"display.range"}});
+  ASSERT_TRUE(find(before, "ref_level") != nullptr && find(before, "display.range") != nullptr);
+
+  std::this_thread::sleep_for(400ms); // the poll is due at the first watch
+  auto first = session.fresh_sink();
+  first.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  EXPECT_TRUE(first.changed().empty()) << "the first poll reads the values the session found";
+  auto const frames = first.frames();
+  ASSERT_EQ(frames.size(), 1u);
+  auto const sequence = frames[0].settings_sequence;
+
+  // The hardware session changed DISP:TRAC:Y:RLEV to -40 and DISP:TRAC:Y to 80 on a second connection between the
+  // watches; the recording's second poll answers the changed values.
+  std::this_thread::sleep_for(400ms);
+  auto middle = session.fresh_sink();
+  middle.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(middle).has_value());
+  auto const changed = middle.changed();
+  ASSERT_EQ(changed.size(), 1u) << "the poll that reads the change reports it once";
+  EXPECT_EQ(changed[0].second, sequence + 1) << "ref_level is shapes_data: the sequence rises first (§6.1)";
+  ASSERT_TRUE(find(changed[0].first, "ref_level") != nullptr);
+  ASSERT_TRUE(find(changed[0].first, "display.range") != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "ref_level")), -40.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "display.range")), 80.0);
+  auto const middle_frames = middle.frames();
+  ASSERT_EQ(middle_frames.size(), 1u);
+  EXPECT_EQ(middle_frames[0].settings_sequence, sequence + 1);
+
+  std::this_thread::sleep_for(400ms);
+  auto third = session.fresh_sink();
+  third.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(third).has_value());
+  EXPECT_TRUE(third.changed().empty()) << "the next poll, unchanged, reports nothing";
+  ASSERT_EQ(third.frames().size(), 1u);
 }
 
 // ---- recorded sessions: sweeps ----
@@ -1133,7 +1270,7 @@ struct TenSeconds {
   void phase2() {
     pause(10);
     auto const values = session_.read();
-    EXPECT_EQ(values.size(), 24u);
+    EXPECT_EQ(values.size(), 25u); // the readable set grew with display.range (P5f)
     EXPECT_EQ(frame().size(), 1u);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
@@ -1377,10 +1514,12 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                        "FORM ASC", "FORM REAL,32;TRAC:DATA? TRACE1", "UNIT:POW DBM", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
+                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?",
                                        std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
   std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
-                                               "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ", "SWE:COUN "};
+                                               "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
+                                               "SWE:COUN "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {

@@ -2,9 +2,9 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { frameToPlotData, isStale, plotProvenance, type PlotData } from "./lib/plot";
+  import { frameToPlotData, isStale, levelAxis, plotProvenance, type PlotData } from "./lib/plot";
   import type { DecodedFrame, ProtocolClient } from "./lib/protocol";
-  import type { SchemaJson, SchemaStream } from "./lib/panel";
+  import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
 
   let {
     client,
@@ -12,24 +12,30 @@
     stream,
     schema,
     lastWriteSequence,
+    values,
   }: {
     client: ProtocolClient;
     deviceId: string;
     stream: SchemaStream;
     schema: SchemaJson;
     lastWriteSequence: number;
+    values: Record<string, JsonValue>;
   } = $props();
 
   /** The last frame of this stream; the plot shows it until the next one arrives. */
   let frame = $state<DecodedFrame | null>(null);
   let container = $state<HTMLDivElement | null>(null);
-  // The uPlot instance and the channel ids it was built with: a changed channel set rebuilds it.
+  // The uPlot instance and the key it was built with (units and level axis): either one changes rebuilds it.
   let plot: uPlot | null = null;
-  let plotChannelIds = "";
+  let plotKey = "";
   let observer: ResizeObserver | null = null;
+  // The "Autoscale" checkbox of doc/webui.md#screens: UI only, off by default, so the level axis stays fixed.
+  let autoscale = $state(false);
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
+  // The fixed y range from the device's display values; null when Autoscale is on or the device lacks both tags.
+  const level = $derived(autoscale ? null : levelAxis(values, schema));
 
   onMount(() => {
     const off = client.on("frame", (params) => {
@@ -52,7 +58,7 @@
       observer?.disconnect();
       plot?.destroy();
       plot = null;
-      plotChannelIds = "";
+      plotKey = "";
     };
   });
 
@@ -66,39 +72,50 @@
     if (data === null) {
       return;
     }
-    // The axes are built with the plot: a new unit (MHz to GHz, another channel unit) rebuilds it.
-    const channelIds = [data.xUnit, ...data.series.map((series) => `${series.id}:${series.unit}`)].join(",");
-    if (plot === null || channelIds !== plotChannelIds) {
+    // The axes are built with the plot: a new unit (MHz to GHz, another channel unit) or another level axis rebuilds it.
+    const key = [
+      data.xUnit,
+      ...data.series.map((series) => `${series.id}:${series.unit}`),
+      level === null ? "auto" : `${level.min},${level.max}`,
+    ].join("|");
+    if (plot === null || key !== plotKey) {
       plot?.destroy();
-      plotChannelIds = channelIds;
-      plot = new uPlot(plotOptions(data, el.clientWidth, el.clientHeight), uPlotData(data), el);
+      plotKey = key;
+      plot = new uPlot(plotOptions(data, el.clientWidth, el.clientHeight, level), uPlotData(data), el);
     } else {
       plot.setData(uPlotData(data));
     }
     // The x scale snaps to the data extent (uPlot pads only y), so these are the window the axis shows.
     el.dataset.xMin = String(plot.scales.x.min ?? "");
     el.dataset.xMax = String(plot.scales.x.max ?? "");
+    el.dataset.yMin = String(plot.scales.y.min ?? "");
+    el.dataset.yMax = String(plot.scales.y.max ?? "");
   });
 
   /** The line colours of the channels in order; uPlot has no palette of its own and an unset stroke is invisible. */
   const series_colors = ["#0057b8", "#c43e1c", "#1e7d32", "#7a3ea0"];
 
   /**
-   * The uPlot options of one stream: the x axis with the scaled unit as its label, the y axis with the channel unit,
-   * and one series per channel.
+   * The uPlot options of one stream: the x axis with the scaled unit as its label, the y axis with the channel unit
+   * and, when the level axis holds one, the fixed display range, and one series per channel.
    *
    * @param data the plot data of the frame
    * @param width the container width in CSS pixels
    * @param height the container height in CSS pixels
+   * @param axis the fixed y range, or null to scale to the data
    *
    * @return the uPlot options
    */
-  function plotOptions(data: PlotData, width: number, height: number): uPlot.Options {
+  function plotOptions(data: PlotData, width: number, height: number, axis: { min: number; max: number } | null): uPlot.Options {
+    const scales: uPlot.Scales = { x: { time: false } };
+    if (axis !== null) {
+      scales.y = { range: [axis.min, axis.max] };
+    }
     return {
       width,
       height,
       // uPlot's x scale is a time scale by default; a spectrum's x axis is a frequency, not a timestamp.
-      scales: { x: { time: false } },
+      scales,
       // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
       legend: { show: false },
       series: [
@@ -126,7 +143,13 @@
 </script>
 
 <figure class="plot">
-  <figcaption>{stream.label === undefined || stream.label === "" ? stream.id : stream.label}</figcaption>
+  <figcaption>
+    {stream.label === undefined || stream.label === "" ? stream.id : stream.label}
+    <label class="autoscale">
+      <input type="checkbox" checked={autoscale} onchange={(event) => (autoscale = event.currentTarget.checked)} />
+      Autoscale
+    </label>
+  </figcaption>
   <div bind:this={container} class="plot-canvas" data-stream={stream.id} data-stale={stale ? "true" : "false"}></div>
   <p class="provenance">{provenanceText}</p>
 </figure>
@@ -145,5 +168,10 @@
   .provenance {
     font-size: 0.85em;
     overflow-wrap: anywhere;
+  }
+  .autoscale {
+    float: right;
+    font-weight: normal;
+    font-size: 0.85em;
   }
 </style>

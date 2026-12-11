@@ -204,6 +204,15 @@ public:
   carried out at all (device gone, timeout, I/O error).
 - After applying, the plugin reads back what the changes can affect and reports it in `changed` with the device's actual
   values; an entry the device rounded is `coerced` (RBW 4 kHz → 3 kHz).
+- A write that would leave `sweep.start` above `sweep.stop` (or `sweep.stop` below `sweep.start`) is `coerced`, not
+  `rejected`: the written edge wins, the other edge moves toward it as closely as the smallest span the device accepts in
+  its current sweep mode allows, and the window entries are `coerced` with the window the device holds, whatever a
+  read-back of an entry's own value would say. The plugin computes the window by applying the entries in request order
+  (it may send the device's commands in another order), collapsing at the entry that inverts the window, so a write that
+  moves both edges ends on the edge written last; a later edge entry that lands as written ends the collapse, and the
+  write is then `applied` as usual; a write that inverts the window without a written edge entry (a
+  negative `sweep.span`) is `rejected` — there is no edge to keep. A device that has its own rule
+  for this follows its own rule; its plugin document states it.
 - Whatever can be set is attempted: there are no limits beyond the device's own. The plugin rejects only values the device
   would silently misinterpret, with the reason.
 - If a sweep started by an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts
@@ -277,6 +286,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.average_count` | integer | sweeps averaged by the device |
 | `spectrum.sweep_time` | real, s | sweep time |
 | `spectrum.ref_level` | real, dBm | reference level |
+| `spectrum.display_range` | real, dB | the level span of the display, from the reference level down |
 | `spectrum.attenuation` | real, dB | input attenuation |
 | `spectrum.preamp` | boolean | preamplifier or LNA |
 | `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |

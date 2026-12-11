@@ -1,7 +1,9 @@
 #ifndef RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 #define RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -12,6 +14,15 @@
 // tinysa_device.cpp; tests reach it through open_tinysa with a replay stream.
 
 namespace rfbench::plugins::tinysa {
+
+/**
+ * Takes the `trace` reply apart (tinysa.md §2).
+ *
+ * @param text the reply body `<n>: dBm <reflevel> <scale> `, plain decimals
+ *
+ * @return the reference level in dBm and the scale in dB per division, nullopt when the text is not that shape
+ */
+[[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
 
 /**
  * Opens a tinySA over a stream the caller chose: the real device through Driver::open, a test through transport::replay.

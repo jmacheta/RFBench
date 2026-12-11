@@ -819,4 +819,131 @@ TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_; }, 5s));
 }
 
+// fsh.md §5: the display range writes and reads back; it shapes no data, so the sequence stands (§2c).
+TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
+  open();
+  auto const before = device_->read({Id{"display.range"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  ASSERT_NE(find(*before, "display.range"), nullptr);
+  double const range0 = std::get<double>(*find(*before, "display.range"));
+
+  auto const report = write({{Id{"display.range"}, Value{50.0}}}, "display.range 50");
+  ASSERT_EQ(report.results.size(), 1u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 50.0); // field 21 of the read-back query
+  EXPECT_EQ(report.settings_sequence, 1u); // the display range shapes no data: the sequence stands
+
+  auto const after = device_->read({Id{"display.range"}}, progress_);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "display.range")), 50.0);
+
+  write_ok({{Id{"display.range"}, Value{range0}}}, "restore the display range");
+  auto const back = device_->read({Id{"display.range"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
+}
+
+// fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
+// smallest span the FSH accepts (§2c); the window goes back to what the session found.
+TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
+  open();
+  auto const before = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  double const start0 = std::get<double>(*find(*before, "sweep.start"));
+  double const stop0 = std::get<double>(*find(*before, "sweep.stop"));
+
+  auto const above = write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, "start above stop");
+  ASSERT_EQ(above.results.size(), 1u);
+  EXPECT_EQ(above.results[0].outcome, Outcome::coerced) << above.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(above.results[0].value), stop0 + 10e6);
+  auto const collapsed = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(collapsed.has_value()) << collapsed.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*collapsed, "sweep.start")), stop0 + 10e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*collapsed, "sweep.stop")), stop0 + 10e6 + 10);
+
+  auto const below = write({{Id{"sweep.stop"}, Value{start0}}}, "stop below start");
+  ASSERT_EQ(below.results.size(), 1u);
+  EXPECT_EQ(below.results[0].outcome, Outcome::coerced) << below.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(below.results[0].value), start0);
+  auto const low = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(low.has_value()) << low.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*low, "sweep.start")), start0 - 10);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*low, "sweep.stop")), start0);
+
+  write_ok({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, "restore the window");
+  auto const back = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.start")), start0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.stop")), stop0);
+}
+
+// fsh.md §5: the continuous status poll reads the flags and the two display values in one round trip; a front-panel
+// change reaches the plot through changed, the sequence raised by one (ref_level is shapes_data, §2d step 1).
+TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
+  open(300ms);
+  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  double const ref0 = std::get<double>(*find(*before, "ref_level"));
+  double const range0 = std::get<double>(*find(*before, "display.range"));
+  std::printf("[M] display values at the start: ref_level %s, display.range %s\n",
+              show(*find(*before, "ref_level")).c_str(), show(*find(*before, "display.range")).c_str());
+  auto const scpi_number = [](double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%g", value);
+    return std::string{buffer};
+  };
+
+  // The first watch: the poll reads the values the session found and reports nothing.
+  std::this_thread::sleep_for(400ms);
+  BenchSink first;
+  first.idle_after_frames(1);
+  first.stop_in(20s);
+  auto const first_done = device_->acquire(first);
+  ASSERT_TRUE(first_done.has_value()) << (first_done ? "" : first_done.error().message);
+  ASSERT_EQ(first.frames().size(), 1u);
+  EXPECT_TRUE(first.changed().empty()) << "the first poll reports the values as found";
+  auto const sequence = first.frames()[0]->settings_sequence;
+
+  // A second connection changes the display values (M5: the FSH accepts it while one connection is open).
+  {
+    auto second = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    ASSERT_TRUE(second.has_value()) << second.error().message;
+    ASSERT_TRUE(second->write("DISP:TRAC:Y:RLEV -40\n").has_value());
+    ASSERT_TRUE(second->write("DISP:TRAC:Y 80\n").has_value());
+  }
+
+  std::this_thread::sleep_for(400ms);
+  BenchSink middle;
+  middle.idle_after_frames(1);
+  middle.stop_in(20s);
+  auto const middle_done = device_->acquire(middle);
+  ASSERT_TRUE(middle_done.has_value()) << (middle_done ? "" : middle_done.error().message);
+  auto const changed = middle.changed();
+  ASSERT_EQ(changed.size(), 1u) << "the poll that reads the change reports it once";
+  ASSERT_NE(find(changed[0], "ref_level"), nullptr);
+  ASSERT_NE(find(changed[0], "display.range"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "ref_level")), -40.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "display.range")), 80.0);
+  ASSERT_EQ(middle.frames().size(), 1u);
+  EXPECT_EQ(middle.frames()[0]->settings_sequence, sequence + 1) << "ref_level is shapes_data: the sequence rises first";
+
+  // The next poll, unchanged, reports nothing.
+  std::this_thread::sleep_for(400ms);
+  BenchSink third;
+  third.idle_after_frames(1);
+  third.stop_in(20s);
+  auto const third_done = device_->acquire(third);
+  ASSERT_TRUE(third_done.has_value()) << (third_done ? "" : third_done.error().message);
+  EXPECT_TRUE(third.changed().empty()) << "the next poll reports nothing";
+  ASSERT_EQ(third.frames().size(), 1u);
+
+  // The display values go back to what the session found (bench rules: leave them as found).
+  {
+    auto restore = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    ASSERT_TRUE(restore.has_value()) << restore.error().message;
+    ASSERT_TRUE(restore->write("DISP:TRAC:Y:RLEV " + scpi_number(ref0) + "\n").has_value());
+    ASSERT_TRUE(restore->write("DISP:TRAC:Y " + scpi_number(range0) + "\n").has_value());
+  }
+}
+
 } // namespace

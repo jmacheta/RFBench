@@ -3,6 +3,8 @@
  * actions the panel renders, plus the text → value conversion of an edited field. Pure functions, no Svelte.
  */
 
+import { formatQuantity, parseQuantity } from "./format";
+
 /** A JSON value as doc/protocol.md#json-encoding-of-model-types encodes a device value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -199,7 +201,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     // The allowed values become a select beside the field; the field stays typeable so the device can coerce a value
     // outside them (the sim coerces RBW this way).
     for (const value of parameter.allowed ?? []) {
-      model.options.push({ value, label: String(value) });
+      model.options.push({ value, label: formatQuantity(value, parameter.unit ?? "") });
     }
   } else if (kind === "select") {
     for (const choice of parameter.choices ?? []) {
@@ -294,7 +296,8 @@ export function buildPanel(schema: SchemaJson): PanelModel {
 }
 
 /**
- * Converts the text of an edited field to the value the protocol sends for the parameter's type.
+ * Converts the text of an edited field to the value the protocol sends for the parameter's type. A number field takes
+ * an SI prefix and an optional unit (doc/webui.md#screens) through {@link parseQuantity}.
  *
  * @param parameter the parameter whose field was edited
  * @param text the text of the field
@@ -310,15 +313,15 @@ export function convertText(parameter: ParameterModel, text: string): JsonValue 
       }
       return trimmed === "false" ? false : null;
     case "number": {
-      if (trimmed === "") {
+      const value = parseQuantity(trimmed, parameter.unit);
+      if (value === null) {
         return null;
       }
       if (parameter.type === "integer") {
-        // The protocol sends an integer as a JSON integer; a fraction or a non-number is invalid text.
-        return /^-?\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed)) ? Number(trimmed) : null;
+        // The protocol sends an integer as a JSON integer; a fraction, even after the prefix, is invalid text.
+        return Number.isSafeInteger(value) ? value : null;
       }
-      const value = Number(trimmed);
-      return Number.isFinite(value) ? value : null;
+      return value;
     }
     case "select":
     case "text":

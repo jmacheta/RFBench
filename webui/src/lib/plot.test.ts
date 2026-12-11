@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameToPlotData, isStale, plotProvenance } from "./plot";
+import { frameToPlotData, isStale, levelAxis, plotProvenance } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -109,7 +109,7 @@ describe("frameToPlotData", () => {
 describe("plotProvenance", () => {
   it("writes label value unit entries with the labels and units of the schema", () => {
     const line = plotProvenance({ "sweep.start": 88e6, "sweep.span": 20e6, rbw: 3000, detector: "peak" }, spectrumSchema);
-    expect(line).toBe("Start 88000000 Hz, Span 20000000 Hz, RBW 3000 Hz, Detector peak");
+    expect(line).toBe("Start 88 MHz, Span 20 MHz, RBW 3 kHz, Detector peak");
   });
 
   it("shows an id the schema does not hold as its id without a unit", () => {
@@ -129,5 +129,43 @@ describe("isStale", () => {
     [5, 5, false],
   ])("frame sequence %i against last write %i is stale %s", (frameSequence, writeSequence, stale) => {
     expect(isStale(frameSequence, writeSequence)).toBe(stale);
+  });
+});
+
+describe("levelAxis", () => {
+  // A schema with both tags, and the RSA's shape: the reference level named reference_level, found by tag (doc/plugins/rsa.md).
+  const tagged: SchemaJson = {
+    device_label: "An analyzer",
+    parameters: [
+      { id: "ref_level", label: "Reference level", unit: "dBm", tag: "spectrum.ref_level" },
+      { id: "display.range", label: "Display range", unit: "dB", tag: "spectrum.display_range" },
+    ],
+  };
+  const rsa_like: SchemaJson = {
+    device_label: "An RSA",
+    parameters: [{ id: "reference_level", unit: "dBm", tag: "spectrum.ref_level" }, { id: "display.range", unit: "dB", tag: "spectrum.display_range" }],
+  };
+  const no_range: SchemaJson = {
+    device_label: "A device without the tag",
+    parameters: [{ id: "ref_level", unit: "dBm", tag: "spectrum.ref_level" }],
+  };
+
+  it("spans ref_level minus display_range up to ref_level", () => {
+    expect(levelAxis({ ref_level: -30, "display.range": 100 }, tagged)).toEqual({ min: -130, max: -30 });
+  });
+
+  it("finds the values by tag, never by id", () => {
+    expect(levelAxis({ reference_level: -20, "display.range": 80 }, rsa_like)).toEqual({ min: -100, max: -20 });
+  });
+
+  it("returns null when the device does not carry both tags", () => {
+    expect(levelAxis({ ref_level: -30 }, no_range)).toBeNull();
+  });
+
+  it("returns null when a value is missing or no number", () => {
+    expect(levelAxis({}, tagged)).toBeNull();
+    expect(levelAxis({ ref_level: -30 }, tagged)).toBeNull();
+    expect(levelAxis({ ref_level: "x", "display.range": 100 }, tagged)).toBeNull();
+    expect(levelAxis({ ref_level: null, "display.range": 100 }, tagged)).toBeNull();
   });
 });

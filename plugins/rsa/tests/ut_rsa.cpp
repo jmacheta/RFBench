@@ -650,7 +650,6 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
     EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
     EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
   };
-  rejected_without_call({{Id{"sweep.start"}, Value{2e9}}, {Id{"sweep.stop"}, Value{1e9}}}, {"sweep.start", "sweep.stop"});
   rejected_without_call({{Id{"sweep.center"}, Value{2e9}}, {Id{"sweep.span"}, Value{8e9}}}, {"sweep.center", "sweep.span"});
   rejected_without_call({{Id{"sweep.center"}, Value{8e9}}}, {"sweep.center"});
   rejected_without_call({{Id{"sweep.center"}, Value{1e3}}, {Id{"sweep.span"}, Value{1e6}}}, {"sweep.center", "sweep.span"});
@@ -672,6 +671,66 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetCenterFreq(1000000)"));
   EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetSettings(span=4000000"));
   EXPECT_EQ(result_for(report, "sweep.span").outcome, Outcome::applied);
+}
+
+// §2e: an edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it,
+// the span is minSpan; the sweep call is sent. The library's own rule is unmeasured (the RSA was not attached).
+TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
+  open();
+  // A start above the stop collapses the window onto the written start, span minSpan (the fake's 1000 Hz).
+  fake().clear_calls();
+  auto const above = written({{Id{"sweep.start"}, Value{2e9}}});
+  EXPECT_EQ(result_for(above, "sweep.start").outcome, Outcome::coerced) << result_for(above, "sweep.start").message;
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(above, "sweep.start").value), 2e9);
+  EXPECT_TRUE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq(2000000500)")) << "the sweep call is sent";
+  EXPECT_TRUE(contains(mutating(fake().calls()), "SPECTRUM_SetSettings(span=1000"));
+  auto const now = values({"sweep.start", "sweep.stop", "sweep.span"});
+  EXPECT_DOUBLE_EQ(real(now, "sweep.start"), 2e9);
+  EXPECT_DOUBLE_EQ(real(now, "sweep.stop"), 2e9 + 1000);
+  EXPECT_DOUBLE_EQ(real(now, "sweep.span"), 1000);
+
+  // A stop below the start collapses the window onto the written stop.
+  ASSERT_EQ(written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}}).results.size(), 2u);
+  fake().clear_calls();
+  auto const below = written({{Id{"sweep.stop"}, Value{1e9}}});
+  EXPECT_EQ(result_for(below, "sweep.stop").outcome, Outcome::coerced) << result_for(below, "sweep.stop").message;
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(below, "sweep.stop").value), 1e9);
+  EXPECT_TRUE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq(999999500)"));
+  auto const low = values({"sweep.start", "sweep.stop", "sweep.span"});
+  EXPECT_DOUBLE_EQ(real(low, "sweep.start"), 1e9 - 1000);
+  EXPECT_DOUBLE_EQ(real(low, "sweep.stop"), 1e9);
+  EXPECT_DOUBLE_EQ(real(low, "sweep.span"), 1000);
+
+  // A coerced window whose center falls outside the library's ranges rejects every sweep entry (§2e).
+  fake().clear_calls();
+  auto const outside = written({{Id{"sweep.start"}, Value{7.5e9 + 4}}}); // inside the edge range, past the max center
+  EXPECT_EQ(result_for(outside, "sweep.start").outcome, Outcome::rejected) << result_for(outside, "sweep.start").message;
+  EXPECT_FALSE(contains(mutating(fake().calls()), "SPECTRUM_Set")) << "no sweep call";
+  EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
+}
+
+// §4: the display range is plugin-side: the default 100, a write that makes no vendor call, and a value outside
+// 10-200 rejected.
+TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
+  open();
+  auto const initial = values({"display.range"});
+  ASSERT_EQ(initial.size(), 1u);
+  EXPECT_DOUBLE_EQ(real(initial, "display.range"), 100); // the default
+
+  fake().clear_calls();
+  auto const report = written({{Id{"display.range"}, Value{50.0}}});
+  EXPECT_EQ(result_for(report, "display.range").outcome, Outcome::applied) << result_for(report, "display.range").message;
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "display.range").value), 50.0);
+  EXPECT_TRUE(fake().calls().empty()) << "the display range makes no vendor call";
+  auto const now = values({"display.range"});
+  EXPECT_DOUBLE_EQ(real(now, "display.range"), 50.0);
+
+  fake().clear_calls();
+  auto const outside = written({{Id{"display.range"}, Value{201.0}}});
+  EXPECT_EQ(result_for(outside, "display.range").outcome, Outcome::rejected);
+  EXPECT_TRUE(fake().calls().empty()) << "the rejected write makes no vendor call";
+  auto const back = values({"display.range"});
+  EXPECT_DOUBLE_EQ(real(back, "display.range"), 50.0); // the rejected write moves nothing
 }
 
 TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWriteIsApplied) {

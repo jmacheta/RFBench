@@ -352,6 +352,7 @@ private:
 
   State s_;
   std::optional<double> generator_copy_; // the level the library cannot report while the output is off
+  double display_range_db_ = 100;        // the plugin-side display range; the library has none (§4)
   bool continuous_ = true;
   bool armed_ = false;
   bool spectrum_enabled_ = false;
@@ -479,6 +480,9 @@ Value RsaDevice::value_of(Id const &id) const {
   }
   if (id == "reference_level") {
     return Value{s_.reference_dbm};
+  }
+  if (id == "display.range") {
+    return Value{display_range_db_};
   }
   if (id == "attenuation.auto") {
     return Value{s_.auto_attenuation};
@@ -612,6 +616,10 @@ Schema RsaDevice::build_schema() const {
                         Access::read_write, "dBm", true, "spectrum.ref_level");
   reference.ranges = {Range{-130, 30, 0}};
   list.push_back(std::move(reference));
+  auto display_range = make("display.range", "Display range", "the level span from the reference level down.", Type::real,
+                            Access::read_write, "dB", false, "spectrum.display_range");
+  display_range.ranges = {Range{10, 200, 0}};
+  list.push_back(std::move(display_range));
   list.push_back(make("attenuation.auto", "Auto attenuation", "the library picks the input attenuator from the reference level.",
                       Type::boolean, Access::read_write, "", true, ""));
   list.back().auto_of = "attenuation";
@@ -977,6 +985,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
   std::vector<Op> ops;
   std::vector<std::size_t> sweep_entries;
   std::string sweep_problem;
+  bool window_coerced = false; // an edge entry collapsed the window onto the written edge (§2e)
   Op *center_op = nullptr;
   Op *settings_op = nullptr;
   auto add_to = [&](Op *&slot, OpKind kind, std::size_t index) {
@@ -1028,12 +1037,26 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
       }
       if (id == "sweep.start") {
         work_start = *number;
+        if (work_start > work_stop) { // the written edge wins; the other moves toward it, minSpan the smallest span (§2e)
+          work_span = limits_.minSpan;
+          work_stop = work_start + work_span;
+          window_coerced = true;
+        } else {
+          work_span = work_stop - work_start;
+          window_coerced = false; // a later edge entry that lands as written ends the collapse
+        }
         work_center = (work_start + work_stop) / 2;
-        work_span = work_stop - work_start;
       } else if (id == "sweep.stop") {
         work_stop = *number;
+        if (work_stop < work_start) {
+          work_span = limits_.minSpan;
+          work_start = work_stop - work_span;
+          window_coerced = true;
+        } else {
+          work_span = work_stop - work_start;
+          window_coerced = false; // a later edge entry that lands as written ends the collapse
+        }
         work_center = (work_start + work_stop) / 2;
-        work_span = work_stop - work_start;
       } else if (id == "sweep.center") {
         work_center = *number;
         work_start = work_center - work_span / 2;
@@ -1070,6 +1093,12 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         reject("reference_level is outside -130 to 30 dBm");
       } else {
         add_op(OpKind::reference, i, *number, false);
+      }
+    } else if (id == "display.range") {
+      if (!number || !in_range(*number, 10, 200)) {
+        reject("display.range is outside 10 to 200 dB");
+      } else {
+        add_op(OpKind::no_call, i, *number, false); // the plugin keeps the value; the library has none (§4)
       }
     } else if (id == "attenuation.auto") {
       if (flag == nullptr) {
@@ -1242,6 +1271,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
     case OpKind::no_call:
       if (changes[op.entries.front()].first == "continuous") {
         continuous_ = op.flag;
+      } else {
+        display_range_db_ = op.number; // the plugin-side display range (§4)
       }
       break;
     }
@@ -1301,6 +1332,10 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
     if (rejected[i]) {
       result.outcome = Outcome::rejected;
       result.message = *rejected[i];
+    } else if (window_coerced && std::ranges::find(sweep_entries, i) != sweep_entries.end()) {
+      // The entries of a coerced window write report the window the library holds, whatever the read-back equality
+      // of §2e step 5 would say.
+      result.outcome = Outcome::coerced;
     } else if (same_as_requested(id, requested, result.value)) {
       result.outcome = Outcome::applied;
     } else {

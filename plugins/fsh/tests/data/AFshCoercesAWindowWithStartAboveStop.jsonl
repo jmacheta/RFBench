@@ -1,0 +1,61 @@
+{"rfbench_serial_recording":1}
+{"t":3.5e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.048043,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.048129,"dir":"tx","data":"*OPT?\n"}
+{"t":0.090644,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.090783,"dir":"tx","data":"*CLS\n"}
+{"t":0.090801,"dir":"tx","data":"INST?\n"}
+{"t":0.139074,"dir":"rx","data":"SAN\n"}
+{"t":0.139173,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":0.139188,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.450818,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.450899,"dir":"tx","data":"FORM ASC\n"}
+{"t":0.450914,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.52871,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.528798,"dir":"tx","data":"UNIT:POW DBM\n"}
+{"t":0.528812,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.625659,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.625793,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":0.625807,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.688038,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.68814,"dir":"tx","data":"TRIG:SOUR IMM\n"}
+{"t":0.688155,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.012909,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.012994,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":1.422507,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":1.422612,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":1.46243,"dir":"rx","data":"ADAP\n"}
+{"t":1.462513,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":1.502498,"dir":"rx","data":"99.1e+36\n"}
+{"t":1.502649,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":1.80154,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":1.801744,"dir":"tx","data":"FREQ:SPAN 10.000\n"}
+{"t":1.801767,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.446202,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.446278,"dir":"tx","data":"FREQ:CENT 444920005.000\n"}
+{"t":2.446295,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.856084,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.856163,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":3.265516,"dir":"rx","data":"444920005.000000;10.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.030000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":3.265683,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":3.564678,"dir":"rx","data":"444920005.000000;10.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.030000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":3.564832,"dir":"tx","data":"FREQ:SPAN 10.000\n"}
+{"t":3.564848,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.658726,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.658826,"dir":"tx","data":"FREQ:CENT 432919995.000\n"}
+{"t":3.658839,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.982502,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.982596,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":4.310107,"dir":"rx","data":"432919995.000000;10.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.030000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":4.310219,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":4.621217,"dir":"rx","data":"432919995.000000;10.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.030000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":4.6214,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
+{"t":4.62142,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":5.211505,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":5.211642,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
+{"t":5.211659,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":5.620985,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":5.621128,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":5.928009,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}
+{"t":5.928137,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?\n"}
+{"t":6.235274,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.161000;1;IMM;NEG;50.000000;INT;100.000000\n"}

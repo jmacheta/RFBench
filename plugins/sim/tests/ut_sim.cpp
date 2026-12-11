@@ -621,7 +621,7 @@ TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   EXPECT_EQ(first.error().code, Code::io_error);
   auto const second = (*device)->read({}, progress);
   EXPECT_TRUE(second.has_value()); // only the first read fails (sim.md)
-  EXPECT_EQ(second->size(), 18u);   // the analyzer's readable values
+  EXPECT_EQ(second->size(), 20u);   // the analyzer's readable values
 }
 
 // A Sink that asks for idle as its frame is delivered: exercises a stop arriving between one sweep's delivery and
@@ -707,38 +707,83 @@ TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {
   EXPECT_EQ((*applied)->results[0].outcome, Outcome::applied);
 }
 
-TEST_F(Sim, ASimWindowWithStartAboveStopIsRejected) {
-  // start 200 MHz with stop 100 MHz: every window entry of the write is rejected and the window stands (sim.md).
+TEST_F(Sim, ASimWindowWithStartAboveStopIsCoerced) {
+  // A window ending with start equal to stop is a zero-span window and applies (sim.md).
+  auto zero = post_write(*runner_, {{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{100e6}}});
+  auto const zero_result = zero.finish();
+  ASSERT_TRUE(post_ok(zero_result, "the zero-span window"));
+  for (auto const &res : (*zero_result)->results) {
+    EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
+  }
+
+  // start 200 MHz with stop 100 MHz: both entries are coerced and the window collapses onto the edge written last
+  // (sim.md, device model §4.2: the written edge wins, the other edge moves to it, the sim's smallest span is 0).
   auto write = post_write(*runner_, {{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{100e6}}});
   auto const result = write.finish();
   ASSERT_TRUE(post_ok(result, "the start-above-stop window"));
   ASSERT_EQ((*result)->results.size(), 2u);
   for (auto const &res : (*result)->results) {
-    EXPECT_EQ(res.outcome, Outcome::rejected) << res.id;
+    EXPECT_EQ(res.outcome, Outcome::coerced) << res.id;
     EXPECT_FALSE(res.message.empty()) << res.id;
+    EXPECT_DOUBLE_EQ(real_value(res.value), 100e6) << res.id; // the window the device holds
   }
   auto read = post_read(*runner_, {Id{"sweep.start"}, Id{"sweep.stop"}});
   auto const back = read.finish();
   ASSERT_TRUE(post_ok(back, "read the window"));
-  EXPECT_DOUBLE_EQ(real_value(back->value()[0].second), 88e6); // the default window stands
-  EXPECT_DOUBLE_EQ(real_value(back->value()[1].second), 108e6);
+  EXPECT_DOUBLE_EQ(real_value(back->value()[0].second), 100e6); // the collapsed window stands at 100 MHz
+  EXPECT_DOUBLE_EQ(real_value(back->value()[1].second), 100e6);
 
-  auto zero = post_write(*runner_, {{Id{"sweep.span"}, Value{0.0}}}); // a zero span ends the window with start at stop
-  auto const zero_result = zero.finish();
-  ASSERT_TRUE(post_ok(zero_result, "the zero span"));
-  ASSERT_EQ((*zero_result)->results.size(), 1u);
-  EXPECT_EQ((*zero_result)->results[0].outcome, Outcome::rejected);
-
-  auto valid = post_write(*runner_, {{Id{"sweep.span"}, Value{2e6}}}); // a window ending with start below stop applies
-  auto const valid_result = valid.finish();
-  ASSERT_TRUE(post_ok(valid_result, "the valid window"));
-  ASSERT_EQ((*valid_result)->results.size(), 1u);
-  EXPECT_EQ((*valid_result)->results[0].outcome, Outcome::applied);
+  // A stop below the start alone collapses the window onto the written stop (span 0).
+  auto stop_below = post_write(*runner_, {{Id{"sweep.stop"}, Value{80e6}}});
+  auto const stop_result = stop_below.finish();
+  ASSERT_TRUE(post_ok(stop_result, "the stop-below-start window"));
+  EXPECT_EQ((*stop_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*stop_result)->results[0].value), 80e6);
   auto final_read = post_read(*runner_, {Id{"sweep.start"}, Id{"sweep.stop"}});
   auto const final_back = final_read.finish();
-  ASSERT_TRUE(post_ok(final_back, "read the window"));
-  EXPECT_DOUBLE_EQ(real_value(final_back->value()[0].second), 97e6); // center 98 MHz, span 2 MHz
-  EXPECT_DOUBLE_EQ(real_value(final_back->value()[1].second), 99e6);
+  ASSERT_TRUE(post_ok(final_back, "read the collapsed window"));
+  EXPECT_DOUBLE_EQ(real_value(final_back->value()[0].second), 80e6);
+  EXPECT_DOUBLE_EQ(real_value(final_back->value()[1].second), 80e6);
+
+  // Start then stop above the window: the start collapses it for a moment, the stop lands as written, both apply.
+  auto moved = post_write(*runner_, {{Id{"sweep.start"}, Value{300e6}}, {Id{"sweep.stop"}, Value{400e6}}});
+  auto const moved_result = moved.finish();
+  ASSERT_TRUE(post_ok(moved_result, "the moved window"));
+  for (auto const &res : (*moved_result)->results) {
+    EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
+  }
+}
+
+TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
+  // The defaults put the default trace inside the axis −120…−20 dBm (sim.md).
+  auto read = post_read(*runner_, {Id{"ref_level"}, Id{"display.range"}});
+  auto const defaults = read.finish();
+  ASSERT_TRUE(post_ok(defaults, "read the display values"));
+  EXPECT_DOUBLE_EQ(real_value(defaults->value()[0].second), -20);
+  EXPECT_DOUBLE_EQ(real_value(defaults->value()[1].second), 100);
+
+  auto write = post_write(*runner_, {{Id{"ref_level"}, Value{0.0}}, {Id{"display.range"}, Value{150.0}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "the display values"));
+  for (auto const &res : (*result)->results) {
+    EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
+  }
+  EXPECT_EQ((*result)->settings_sequence, 1u); // plugin-side: no shapes_data value changed, the counter stands
+  auto back = post_read(*runner_, {Id{"ref_level"}, Id{"display.range"}});
+  auto const values = back.finish();
+  ASSERT_TRUE(post_ok(values, "read the display values back"));
+  EXPECT_DOUBLE_EQ(real_value(values->value()[0].second), 0);
+  EXPECT_DOUBLE_EQ(real_value(values->value()[1].second), 150);
+
+  // A display.range outside 10-200 is rejected; ref_level takes any number.
+  auto outside = post_write(*runner_, {{Id{"display.range"}, Value{201.0}}});
+  auto const outside_result = outside.finish();
+  ASSERT_TRUE(post_ok(outside_result, "the display.range outside the range"));
+  EXPECT_EQ((*outside_result)->results[0].outcome, Outcome::rejected);
+  auto any_number = post_write(*runner_, {{Id{"ref_level"}, Value{-137.5}}});
+  auto const any_result = any_number.finish();
+  ASSERT_TRUE(post_ok(any_result, "any reference level"));
+  EXPECT_EQ((*any_result)->results[0].outcome, Outcome::applied);
 }
 
 TEST_F(Sim, ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep) {

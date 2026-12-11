@@ -13,7 +13,7 @@
   listed.
 - 115200 baud (the value is ignored by USB CDC). Address: `tinysa:<tty path>`, e.g. `tinysa:/dev/ttyACM1`;
   `?record=<file>` records the session.
-- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-347` (2026-12-10; the P3 recordings hold the earlier build
+- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-347-gb87432b` (2026-12-10; the P3 recordings hold the earlier build
   `tinySA4_v1.4-200-g26fc821`), hardware V0.5.4 (MAX2871). `version` prints the
   firmware and hardware lines; the first line of `info` is the model (`tinySA ULTRA+ ZS407`).
 
@@ -29,13 +29,21 @@
 - `scan` prints levels of −100 dBm as `-:.000000e+01`; `scanraw`, which the plugin reads (§2b), gives −100 dBm as the uint16 2368.
 - The plugin waits at most 2 s for the prompt after a command (sweeps excepted, §2b).
 - Known replies (bench unit, P3 recording; between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` (the
-  2026-12-10 build answers `tinySA4_v1.4-347`, §1) / `HW Version:V0.5.4
+  2026-12-10 build answers `tinySA4_v1.4-347-gb87432b`, §1) / `HW Version:V0.5.4
   max2871`; `info` → `tinySA ULTRA+ ZS407` then copyright and version lines; `rbw` → `usage: rbw 0.2..850|auto` / `30kHz`
   (unit Hz, kHz or MHz); `attenuate` → `usage: attenuate 0..31|auto` / `   0`; `vbat` → `4248 mV`; `sweep` →
   `85957684 105957684 450`; `sweeptime` → `usage: sweeptime 0.003..60` / ` 500ms` (recorded P3: milliseconds below 1 s, seconds at
   or above 1 s (` 500ms`, `    2s`, `   30s`, `23.31s`); a written time below the span's minimum is raised and prints the
   raised value: `sweeptime 0.5` at 88–108 MHz with RBW 10 kHz read back `4.159s`); `status` →
-  `Resumed` (recorded P3, while the device runs).
+  `Resumed` (recorded P3, while the device runs); `trace` → `1: dBm -20.000000000 10.000000000 ` (bench, 2026-12-11):
+  trace 1, unit dBm, then the reference level in dBm (the top of the screen) and the scale in dB per division, plain
+  decimals with nine digits.
+- `trace reflevel <dBm>` and `trace scale <dB/div>` write the two values; numbers go as plain decimals (`-20`, `10`), never
+  `e` notation. `trace reflevel` takes any number and reads it back unchanged (bench, 2026-12-11: −200 to 100, decimals);
+  `trace scale` rounds the written scale up to the ladder {0.5, 1, 2, 5, 10, 20} and clamps it at 20, whatever the
+  reference level is (bench, 2026-12-11: 3 and 4 read back 5, 8 reads back 10, 25 to 200 read back 20). The plugin sends
+  no other `trace` form: `trace store`, `trace clear`, `trace subtract` and a unit change are not offered. Each command
+  costs ~120 ms.
 
 ## 2a. Models
 
@@ -59,14 +67,25 @@ without a read returning (cap 3 s), sends `\r`, reads to `ch> ` — a running sc
 `busy_until(time_point::max(), "waiting for a running scan")` after 2 s without a prompt, as the close paragraph below says — drains again (the same 300 ms rule,
 cap 3 s), and only then sends in this order: `version`, `info`, `output off`, `mode low input`, `rbw auto`,
 `attenuate auto`, `lna off`, `spur auto`, `resume`, `sweep` (prints `<start> <stop> <points>`) for the window, and `rbw`,
-`attenuate`, `sweeptime`, `vbat`, `status` for the values. `Schema::device_label` is the first line of `info` and the
-firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)`. After open the plugin's copy of start, stop, points, RBW mode and every value it sent is the source
+`attenuate`, `sweeptime`, `trace`, `vbat`, `status` for the values. `Schema::device_label` is the first line of `info` and the
+firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)`. After open the plugin's copy of start, stop, points, RBW mode, the reference level, the display range and every value it sent is the source
 of truth; `sweep start/stop` are sent on writes so that the device display matches, but each scan passes the window
-explicitly. A write whose window would end outside the model range or with start ≥ stop rejects every window entry
-(`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no window command.
+explicitly. The reference level and the display range are read from `trace` at open, whenever `read` asks for either id (a
+refresh), after a write that touches them, and in the periodic status read next to `vbat` while stopped — never per frame.
+A write whose window would end outside the model range rejects every window entry (`sweep.start`, `sweep.stop`,
+`sweep.center`, `sweep.span`) of that write and sends no window command. A window entry that would leave start above stop
+is `coerced`, not rejected: the written edge wins and the other edge moves to it — the device's own rule (bench,
+2026-12-11: `sweep start 118000000` with stop 108000000 reads back `118000000 118000000 450`; `sweep stop 108000000`
+with start 118000000 reads back `108000000 108000000 450`) — so the span becomes 0, the smallest the device accepts; a
+zero-span window stands and `scanraw` answers it (bench, 2026-12-11: `scanraw 88000000 88000000 10` printed 10 groups in
+0.2 s). A write that ends with start equal to stop applies as a zero-span window. The entries apply in request order,
+collapsing at the entry that inverts the window, so a write that moves both edges ends on the edge written last (device
+model §4.2). A `sweep.span` entry with a negative span rejects every window entry — there is no edge to keep. The window
+entries of a coerced write are `coerced` with the window the device holds; the model-range check applies to the coerced
+window, so a written edge outside the model range rejects the write even when it also inverted it.
 
 Acquire repeats `scanraw <start> <stop> <points>` (once per `single_sweep` when `continuous` is false; while stopped,
-`acquire` sends `vbat` when 10 s have passed since the last one, reports it with `changed` when it differs, and returns). Only this three-argument form: every
+`acquire` sends `vbat` and `trace` when 10 s have passed since the last one, reports the values that differ with `changed`, and returns). Only this three-argument form: every
 other option starts an endless binary stream and is on the never-send list. The device sweeps, then answers `{`,
 `points` groups of three bytes — one `x` byte the plugin does not read (the frame's `x` grid comes from the window) and a
 uint16 little endian whose value / 32 − 174 is the level in dBm, equal to `scan`'s levels — then `}`, then `ch> ` (bench,
@@ -116,6 +135,9 @@ Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+
 | Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged |
 | Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 5 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged |
 
+The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
+`trace` read-back; the per-frame cost stays one `scanraw`.
+
 ## 3. Quirks
 
 - **Deaf during a scan.** `scan` and `scanraw` sweep and then print the points; with a low RBW and a wide
@@ -146,13 +168,15 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `mode` | choice | `analyzer` (low input); `generator` (low output) later | r in P3 | yes | `device.mode` | plugin copy / `mode low input` at open | P3 (read-only) |
 | `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | P3 |
-| `sweep.center`, `sweep.span` | real, Hz | | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | P3 |
+| `sweep.center`, `sweep.span` | real, Hz | center: the model range; span: 0 to the model's width | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | P3 |
 | `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | P3 |
 | `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (prints e.g. `10kHz`) / `rbw <kHz>`, `rbw auto` | P3 |
 | `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto` | P3 |
 | `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>` | P3 |
 | `lna` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
+| `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
+| `display.range` | real, dB | 5–200; allowed 5, 10, 20, 50, 100, 200 — a value outside the list is sent and the device rounds the scale up to the ladder (§2) | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
 | `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scanraw` output unverified | later |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
 | `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
@@ -171,7 +195,13 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
 
 ## 5. Tests
 
-- Unit tests replay recordings in `plugins/tinysa/tests/data/`. The scan-bearing recordings
+- Unit tests replay recordings in `plugins/tinysa/tests/data/`. `ATinySaWritesAndReadsBackTheDisplayValues` writes
+  `ref_level` −30 and `display.range` 80, reads back −30 and 100 (the device rounds the scale 8 up to 10, §2), restores
+  what it read at the start and reads the restored values back; `ATinySaCoercesAWindowWithStartAboveStop` writes
+  `sweep.start` above `sweep.stop` and `sweep.stop` below `sweep.start`, both `coerced` onto the written edge with span 0
+  (§2b), and restores the window. Both are new recordings: the display writes and the coerced window writes replay on them
+  in the unit tests, and the `trace` parse itself is a pure-function test. Every file in `tests/data/` is recorded by its
+  hardware test with the open sequence that reads `trace`, and the `quiet`-line edits are applied to those files. The scan-bearing recordings
   (`ATinySaSweepsTheFmBand`, `ATinySaScansOnceWhenArmed`, `ATinySaScanLongerThanTenSecondsReportsBusy`,
   `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.
   `ATinySaDrainsPendingInputAtOpen` runs on a fake stream: pending garbage, then an endless binary stream that stops at the
@@ -205,3 +235,5 @@ Level 1 needs only the tinySA attached; a run whose tinySA is not found skips wi
 | `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` | 1 |
 | `ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits` | 1 |
 | `ATinySaRunsInARunnerForSixtySeconds` | 1, `hw_long` |
+| `ATinySaWritesAndReadsBackTheDisplayValues` | 1 |
+| `ATinySaCoercesAWindowWithStartAboveStop` | 1 |

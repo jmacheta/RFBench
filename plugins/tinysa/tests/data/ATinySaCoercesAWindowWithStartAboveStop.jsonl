@@ -1,0 +1,53 @@
+{"rfbench_serial_recording":1}
+{"t":0.338844,"dir":"tx","data":"\r"}
+{"t":0.340419,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.680272,"dir":"tx","data":"version\r"}
+{"t":0.682521,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.682617,"dir":"tx","data":"info\r"}
+{"t":0.685601,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.685739,"dir":"tx","data":"output off\r"}
+{"t":0.687456,"dir":"rx","data":"output off\r\nch> "}
+{"t":0.687555,"dir":"tx","data":"mode low input\r"}
+{"t":0.813469,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":0.813568,"dir":"tx","data":"rbw auto\r"}
+{"t":0.935476,"dir":"rx","data":"rbw auto\r\nch> "}
+{"t":0.935575,"dir":"tx","data":"attenuate auto\r"}
+{"t":0.953476,"dir":"rx","data":"attenuate auto\r\nch> "}
+{"t":0.953577,"dir":"tx","data":"lna off\r"}
+{"t":1.066458,"dir":"rx","data":"lna off\r\nch> "}
+{"t":1.066549,"dir":"tx","data":"spur auto\r"}
+{"t":1.188086,"dir":"rx","data":"spur auto\r\nch> "}
+{"t":1.188145,"dir":"tx","data":"resume\r"}
+{"t":1.311088,"dir":"rx","data":"resume\r\nch> "}
+{"t":1.311138,"dir":"tx","data":"sweep\r"}
+{"t":1.433484,"dir":"rx","data":"sweep\r\n88000000 108000000 450\r\nch> "}
+{"t":1.433595,"dir":"tx","data":"rbw\r"}
+{"t":1.451493,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n100kHz\r\nch> "}
+{"t":1.451599,"dir":"tx","data":"attenuate\r"}
+{"t":1.455485,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  30\r\nch> "}
+{"t":1.455591,"dir":"tx","data":"sweeptime\r"}
+{"t":1.459507,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 500ms\r\nch> "}
+{"t":1.459606,"dir":"tx","data":"trace\r"}
+{"t":1.463501,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.463605,"dir":"tx","data":"vbat\r"}
+{"t":1.466471,"dir":"rx","data":"vbat\r\n4277 mV\r\nch> "}
+{"t":1.466569,"dir":"tx","data":"status\r"}
+{"t":1.468476,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":1.468599,"dir":"tx","data":"sweep stop 118000000\r"}
+{"t":1.470487,"dir":"rx","data":"sweep stop 118000000\r\nch> "}
+{"t":1.470582,"dir":"tx","data":"sweep start 118000000\r"}
+{"t":1.592489,"dir":"rx","data":"sweep start 118000000\r\nch> "}
+{"t":1.592606,"dir":"tx","data":"sweeptime\r"}
+{"t":1.745072,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 1.8ms\r\nch> "}
+{"t":1.745152,"dir":"tx","data":"sweep start 88000000\r"}
+{"t":1.896463,"dir":"rx","data":"sweep start 88000000\r\nch> "}
+{"t":1.896569,"dir":"tx","data":"sweep stop 88000000\r"}
+{"t":2.018494,"dir":"rx","data":"sweep stop 88000000\r\nch> "}
+{"t":2.018593,"dir":"tx","data":"sweeptime\r"}
+{"t":2.171446,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 1.8ms\r\nch> "}
+{"t":2.171553,"dir":"tx","data":"sweep start 88000000\r"}
+{"t":2.322078,"dir":"rx","data":"sweep start 88000000\r\nch> "}
+{"t":2.322127,"dir":"tx","data":"sweep stop 108000000\r"}
+{"t":2.475104,"dir":"rx","data":"sweep stop 108000000\r\nch> "}
+{"t":2.475156,"dir":"tx","data":"sweeptime\r"}
+{"t":2.597434,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 192ms\r\nch> "}

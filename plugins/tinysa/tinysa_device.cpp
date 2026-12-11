@@ -37,6 +37,7 @@ constexpr auto scan_wait = std::chrono::minutes(10);              // the longest
 constexpr auto sync_deaf_after = std::chrono::milliseconds(2000); // open: no prompt this long means a scan runs (§2b)
 constexpr auto vbat_every = std::chrono::seconds(10);             // the battery poll while stopped (§2b)
 constexpr double busy_report_s = 2.0; // an estimate above this announces busy before the scan (§2b)
+constexpr double display_divisions = 10; // the screen's vertical divisions; the display range is the scale times this (§2)
 
 // The plugin's view of the models of §2a; the identity fixes the ranges and the RBW ladder.
 enum class Model { ultra_zs407, ultra_other, basic };
@@ -153,6 +154,20 @@ std::string format_khz(double hz) {
 std::string format_seconds(double seconds) {
   char buffer[32];
   std::snprintf(buffer, sizeof(buffer), "%.3f", seconds);
+  std::string text{buffer};
+  while (text.ends_with('0')) {
+    text.pop_back();
+  }
+  if (text.ends_with('.')) {
+    text.pop_back();
+  }
+  return text;
+}
+
+// A number as the trace commands take it: a plain decimal with at most six decimals, never `e` notation (§2).
+std::string format_plain(double value) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.6f", value);
   std::string text{buffer};
   while (text.ends_with('0')) {
     text.pop_back();
@@ -281,6 +296,7 @@ private:
   Result<void> refresh_rbw(Progress &);
   Result<void> refresh_attenuation(Progress &);
   Result<void> refresh_sweep_time(Progress &);
+  Result<void> refresh_trace(Progress &);
 
   void set_busy(Progress &progress, steady_time until) {
     busy_announced_ = true;
@@ -307,6 +323,8 @@ private:
   double attenuation_db_ = 0;
   bool attenuation_auto_ = true;
   double sweep_time_s_ = 0;
+  double ref_level_dbm_ = 0;     // the top of the screen, read from `trace` (§2b)
+  double scale_db_per_div_ = 0;  // the vertical scale, read from `trace`; the display range is it times display_divisions
   bool lna_ = false;
   std::string spur_ = "auto";
   bool continuous_ = true;
@@ -602,6 +620,18 @@ Result<void> TinySaDevice::refresh_sweep_time(Progress &progress) {
   return Result<void>{};
 }
 
+Result<void> TinySaDevice::refresh_trace(Progress &progress) {
+  auto const body = ask("trace", progress);
+  if (!body) {
+    return std::unexpected(body.error());
+  }
+  if (auto const trace = parse_trace(value_line(*body)); trace) {
+    ref_level_dbm_ = (*trace)[0];
+    scale_db_per_div_ = (*trace)[1];
+  }
+  return Result<void>{}; // text the plugin cannot parse keeps the last copy (§2)
+}
+
 Value TinySaDevice::value_of(Id const &id) const {
   if (id == "mode") {
     return Value{std::string{"analyzer"}};
@@ -635,6 +665,12 @@ Value TinySaDevice::value_of(Id const &id) const {
   }
   if (id == "sweep_time") {
     return Value{sweep_time_s_};
+  }
+  if (id == "ref_level") {
+    return Value{ref_level_dbm_};
+  }
+  if (id == "display.range") {
+    return Value{scale_db_per_div_ * display_divisions};
   }
   if (id == "lna") {
     return Value{lna_};
@@ -766,6 +802,15 @@ Schema TinySaDevice::build_schema() const {
   spur.choices = {Choice{"off", "Off", ""}, Choice{"on", "On", ""}, Choice{"auto", "Auto", ""}};
   schema.parameters.push_back(std::move(spur));
 
+  auto ref_level = real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level",
+                        false);
+  schema.parameters.push_back(std::move(ref_level));
+  auto display_range =
+      real("display.range", "Display range", "the level span from the reference level down.", "dB", "spectrum.display_range",
+           false);
+  display_range.ranges = {Range{5, 200, 0}};
+  schema.parameters.push_back(std::move(display_range));
+
   auto enbw = real(
       "enbw_ratio", "ENBW ratio", "equivalent noise bandwidth divided by RBW; the Gaussian 1.065 is assumed.", "", "spectrum.enbw_ratio", false);
   enbw.access = Access::read;
@@ -839,6 +884,7 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
   double const rbw_before = rbw_hz_;
   double const attenuation_before = attenuation_db_;
   double const sweep_time_before = sweep_time_s_;
+  bool trace_refreshed = false; // the two display ids share one `trace` read (§2b)
   Values out;
   for (Id const &id : wanted) {
     const Parameter *parameter = find_parameter(schema_, id);
@@ -856,6 +902,13 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
     } else if (id == "sweep_time") {
       if (auto const error = refresh_sweep_time(progress); !error) {
         return std::unexpected(error.error());
+      }
+    } else if (id == "ref_level" || id == "display.range") {
+      if (!trace_refreshed) {
+        if (auto const error = refresh_trace(progress); !error) {
+          return std::unexpected(error.error());
+        }
+        trace_refreshed = true;
       }
     } else if (id == "battery") {
       auto const body = ask("vbat", progress);
@@ -897,7 +950,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   }
 
   // The values a write can move, with the values they hold now; the report compares them afterwards (§4.2).
-  const std::array<char const *, 13> trackable = {"sweep.start",
+  const std::array<char const *, 15> trackable = {"sweep.start",
                                                   "sweep.stop",
                                                   "sweep.center",
                                                   "sweep.span",
@@ -907,6 +960,8 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
                                                   "attenuation",
                                                   "attenuation.auto",
                                                   "sweep_time",
+                                                  "ref_level",
+                                                  "display.range",
                                                   "lna",
                                                   "spur_removal",
                                                   "continuous"};
@@ -915,10 +970,14 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     before.emplace_back(Id{id}, value_of(Id{id}));
   }
 
-  // The window: all start/stop/center/span entries set one candidate; it goes to the device only when it is valid (§4.2).
+  // The window: all start/stop/center/span entries set one candidate, applied in request order; an entry that would
+  // invert it collapses the window onto the written edge — the device's own rule (§2b, device model §4.2). A negative
+  // span inverts without an edge to keep and rejects every window entry.
   double candidate_start = start_hz_;
   double candidate_stop = stop_hz_;
   bool candidate_valid_types = true;
+  bool candidate_coerced = false;
+  bool candidate_rejected = false;
   std::vector<std::size_t> window_indices;
   for (std::size_t i = 0; i < changes.size(); ++i) {
     auto const &[id, value] = changes[i];
@@ -944,16 +1003,32 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       candidate_start = middle - *wanted / 2;
       candidate_stop = middle + *wanted / 2;
     }
+    if (candidate_start > candidate_stop) { // the entry inverted the window
+      if (id == "sweep.start") {
+        candidate_stop = candidate_start; // the written edge wins, the other edge moves to it
+        candidate_coerced = true;
+      } else if (id == "sweep.stop") {
+        candidate_start = candidate_stop;
+        candidate_coerced = true;
+      } else {
+        candidate_rejected = true; // a negative span: there is no edge to keep (§2b)
+      }
+    } else if (id == "sweep.start" || id == "sweep.stop") {
+      candidate_coerced = false; // a later edge entry that lands as written ends the collapse
+    }
   }
   bool window_applied = false;
   if (!window_indices.empty()) {
-    bool const valid = candidate_valid_types && candidate_start >= model.f_min_hz && candidate_stop <= model.f_max_hz &&
-                       candidate_start < candidate_stop;
+    // The model range applies to the coerced window too: a written edge outside it rejects the write (§2b).
+    bool const valid =
+        candidate_valid_types && !candidate_rejected && candidate_start >= model.f_min_hz && candidate_stop <= model.f_max_hz;
     if (!valid) {
-      std::string const message = candidate_valid_types
-                                      ? "the window must stay inside " + format_hz(model.f_min_hz) + "-" +
-                                            format_hz(model.f_max_hz) + " Hz with start below stop"
-                                      : "start, stop, center and span want numbers";
+      std::string const message = !candidate_valid_types
+                                      ? "start, stop, center and span want numbers"
+                                      : candidate_rejected
+                                          ? "a negative span leaves no edge to keep"
+                                          : "the window must stay inside " + format_hz(model.f_min_hz) + "-" +
+                                                format_hz(model.f_max_hz) + " Hz";
       for (std::size_t const i : window_indices) {
         results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, message}; // stays rejected (§4.2)
       }
@@ -1007,12 +1082,15 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   bool read_back_rbw = false;
   bool read_back_attenuation = false;
   bool read_back_sweep_time = false;
+  bool read_back_trace = false;
   std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ (§4.2 coerced)
   for (std::size_t i = 0; i < changes.size(); ++i) {
     auto const &[id, value] = changes[i];
     if (std::ranges::find(window_indices, i) != window_indices.end()) {
       if (window_applied) {
-        results[i] = WriteResult{id, Outcome::applied, value_of(id), ""}; // the invalid window kept its rejection
+        // The entries of a coerced write report the window the device holds (§2b, device model §4.2).
+        results[i] = WriteResult{id, candidate_coerced ? Outcome::coerced : Outcome::applied, value_of(id),
+                                 candidate_coerced ? "the window collapsed onto the written edge" : ""};
       }
       continue; // the window was applied above
     }
@@ -1110,6 +1188,36 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
         round_check.emplace_back(i, *wanted);
         results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
       }
+    } else if (id == "ref_level") {
+      auto const wanted = parse_scalar_real(value);
+      if (!wanted) {
+        results[i].message = "not a number";
+        continue;
+      }
+      auto const sent = send("trace reflevel " + format_plain(*wanted), i);
+      if (!sent) {
+        return std::unexpected(sent.error());
+      }
+      if (*sent) {
+        read_back_trace = true;
+        round_check.emplace_back(i, *wanted); // the device reads the level back unchanged (§2), checked all the same
+        results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
+      }
+    } else if (id == "display.range") {
+      auto const wanted = parse_scalar_real(value);
+      if (!wanted || *wanted < 5 || *wanted > 200) {
+        results[i].message = "outside 5-200 dB";
+        continue;
+      }
+      auto const sent = send("trace scale " + format_plain(*wanted / display_divisions), i);
+      if (!sent) {
+        return std::unexpected(sent.error());
+      }
+      if (*sent) {
+        read_back_trace = true;
+        round_check.emplace_back(i, *wanted); // the device rounds the scale up to its ladder (§2)
+        results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
+      }
     } else if (id == "lna") {
       auto const wanted = std::get_if<bool>(&value);
       if (!wanted) {
@@ -1174,6 +1282,11 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       return std::unexpected(error.error());
     }
   }
+  if (read_back_trace) {
+    if (auto const error = refresh_trace(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  }
   for (WriteResult &result : results) {
     if (result.outcome != Outcome::rejected && result.value.index() == 0) {
       result.value = value_of(result.id); // the value as read back
@@ -1190,8 +1303,8 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     Value new_value = value_of(id);
     if (!value_equals(new_value, old_value)) {
       report.changed.emplace_back(id, std::move(new_value));
-      if (id != "continuous") {
-        shapes_changed = true; // every other tracked parameter is shapes_data (§4)
+      if (id != "continuous" && id != "ref_level" && id != "display.range") {
+        shapes_changed = true; // every other tracked parameter is shapes_data (§4); the display values shape no data
       }
     }
   }
@@ -1264,16 +1377,33 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
     }
     if (armed_) {
       armed_ = false; // one scan for the single_sweep action (§4.5)
-    } else if (!continuous_) { // stopped: poll the battery when due and return; the runner calls again after 1 s (§2b)
+    } else if (!continuous_) { // stopped: poll the battery and the display values when due, and return (§2b)
       if (std::chrono::steady_clock::now() >= last_vbat_ + vbat_every) {
         auto const body = ask("vbat", sink);
         if (!body) {
           return std::unexpected(body.error());
         }
         last_vbat_ = std::chrono::steady_clock::now();
+        Values changed;
         if (auto const volts = parse_with_unit(value_line(*body)); volts && *volts != battery_v_) {
           battery_v_ = *volts;
-          sink.changed({{Id{"battery"}, Value{battery_v_}}}, settings_sequence_);
+          changed.emplace_back(Id{"battery"}, Value{battery_v_});
+        }
+        auto const trace = ask("trace", sink); // the display values ride the same poll (§2b)
+        if (!trace) {
+          return std::unexpected(trace.error());
+        }
+        if (auto const parsed = parse_trace(value_line(*trace)); parsed) {
+          double const new_range = (*parsed)[1] * display_divisions;
+          if ((*parsed)[0] != ref_level_dbm_ || new_range != scale_db_per_div_ * display_divisions) {
+            ref_level_dbm_ = (*parsed)[0];
+            scale_db_per_div_ = (*parsed)[1];
+            changed.emplace_back(Id{"ref_level"}, Value{ref_level_dbm_});
+            changed.emplace_back(Id{"display.range"}, Value{new_range});
+          }
+        }
+        if (!changed.empty()) {
+          sink.changed(std::move(changed), settings_sequence_);
         }
       }
       return Result<void>{};
@@ -1362,6 +1492,18 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   device->sweep_time_s_ = parse_with_unit(value_line(*sweeptime)).value_or(0);
 
+  auto const trace = device->ask("trace", progress); // the reference level and the display range (§2b)
+  if (!trace) {
+    return std::unexpected(trace.error());
+  }
+  auto const display = parse_trace(value_line(*trace));
+  if (!display) {
+    return std::unexpected(device_error("the trace reply is not '<n>: dBm <reflevel> <scale>': '" +
+                                        std::string{value_line(*trace)} + "'"));
+  }
+  device->ref_level_dbm_ = (*display)[0];
+  device->scale_db_per_div_ = (*display)[1];
+
   auto const vbat = device->ask("vbat", progress);
   if (!vbat) {
     return std::unexpected(vbat.error());
@@ -1380,6 +1522,30 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
 }
 
 } // namespace
+
+std::optional<std::array<double, 2>> parse_trace(std::string_view text) {
+  text = trim(text);
+  const auto colon = text.find(':');
+  if (colon == std::string_view::npos || !parse_number(text.substr(0, colon))) {
+    return std::nullopt;
+  }
+  text = trim(text.substr(colon + 1));
+  const auto unit_end = text.find(' ');
+  if (unit_end == std::string_view::npos || trim(text.substr(0, unit_end)) != "dBm") {
+    return std::nullopt;
+  }
+  text = trim(text.substr(unit_end + 1));
+  const auto ref_end = text.find(' ');
+  auto const ref = parse_number(ref_end == std::string_view::npos ? text : text.substr(0, ref_end));
+  if (!ref) {
+    return std::nullopt;
+  }
+  auto const scale = parse_number(trim(ref_end == std::string_view::npos ? std::string_view{} : text.substr(ref_end + 1)));
+  if (!scale) {
+    return std::nullopt;
+  }
+  return std::array<double, 2>{{*ref, *scale}};
+}
 
 Result<std::unique_ptr<Device>> open_tinysa(std::unique_ptr<Stream> stream, Host &host, Progress &progress) {
   return TinySaDevice::open_device(std::move(stream), host, progress);

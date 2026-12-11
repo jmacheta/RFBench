@@ -33,6 +33,8 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 | `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
 | `trace_mode` | choice | `clear_write`, `max_hold`, `average` | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
+| `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` |
+| `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | no | `generator.*` |
@@ -49,15 +51,20 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 Behavior:
 
 - Defaults after open: analyzer mode, 88–108 MHz, 1001 points, RBW auto, detector `peak`, trace mode `clear_write`, sweep
-  time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off.
+  time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off, reference level −20 dBm, display range
+  100 dB. The two display defaults are plugin-side values that put the default trace inside the axis −120…−20 dBm: the
+  tone peaks at −40 dBm and the noise floor sits at −119 dBm (RBW 30 kHz from span / 500, coerced to the ladder).
+  `display.range` outside 10–200 is `rejected`; `ref_level` takes any number.
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace_mode`, `sweep_time`, `sweep_time.auto`,
-  `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `ref_level`, `display.range`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
-  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write whose window would end with
-  start ≥ stop rejects every window entry (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write.
+  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write that would leave `sweep.start`
+  above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it
+  — the sim's smallest span is 0, so the window collapses onto the written edge; a window ending with start equal to stop
+  is a zero-span window and applies. The window entries of a coerced write are `coerced` with the window the device holds.
 - A sweep lasts `max(sweep_time / speed, 10 ms)` on the clock (timed waits, device model §8). `acquire` calls
   `busy_until(start + that duration)` only when the duration exceeds 2 s, like the tinySA. IQ blocks are not scaled by
   `speed`: they come at the real sample rate (4096 samples at 1 MS/s = 4.1 ms). On `pause` or
@@ -97,5 +104,8 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `ASimSelfTestCanBeCancelled`, `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`,
 `ASimIqOverflowSetsGap`, `ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
 `ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimBusyEndsWhenTheSweepEnds`,
-`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`; P3b:
-`ASimWindowWithStartAboveStopIsRejected`.
+`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`; P5f:
+`ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
+`coerced` onto the written edge with span 0; a zero-span window applies),
+`ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
+`display.range` outside 10–200 is rejected).

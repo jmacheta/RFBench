@@ -228,6 +228,40 @@ const simAnalyzer: SchemaJson = {
       log_scale: false,
     },
     {
+      id: "ref_level",
+      label: "Reference level",
+      description: "The top of the display, in dBm; a plugin-side value of the simulator.",
+      type: "real",
+      access: "read_write",
+      unit: "dBm",
+      ranges: [],
+      allowed: [],
+      choices: [],
+      columns: [],
+      shapes_data: false,
+      tag: "spectrum.ref_level",
+      group: "spectrum",
+      auto_of: "",
+      log_scale: false,
+    },
+    {
+      id: "display.range",
+      label: "Display range",
+      description: "The level span of the display from the reference level down, in dB.",
+      type: "real",
+      access: "read_write",
+      unit: "dB",
+      ranges: [{ min: 10, max: 200, step: 0 }],
+      allowed: [],
+      choices: [],
+      columns: [],
+      shapes_data: false,
+      tag: "spectrum.display_range",
+      group: "spectrum",
+      auto_of: "",
+      log_scale: false,
+    },
+    {
       id: "trace[2].enabled",
       label: "Trace 2",
       description: "Adds a second channel with the sample detector to every frame.",
@@ -486,6 +520,8 @@ describe("buildPanel", () => {
       "detector",
       "trace_mode",
       "sweep_time",
+      "ref_level",
+      "display.range",
       "trace[2].enabled",
       "continuous",
     ]);
@@ -536,6 +572,8 @@ describe("buildPanel", () => {
     ["sweep.points", "number"],
     ["rbw", "number"],
     ["sweep_time", "number"],
+    ["ref_level", "number"],
+    ["display.range", "number"],
     ["tone.frequency", "number"],
     ["tone.level", "number"],
     ["continuous", "switch"],
@@ -553,11 +591,8 @@ describe("buildPanel", () => {
       { value: "generator", label: "generator" },
       { value: "iq", label: "iq" },
     ]);
-    expect(findParameter(model, "rbw")?.options).toEqual(
-      [10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000].map((value) => ({
-        value,
-        label: String(value),
-      })),
+    expect(findParameter(model, "rbw")?.options?.map((option) => option.label)).toEqual(
+      ["10 Hz", "30 Hz", "100 Hz", "300 Hz", "1 kHz", "3 kHz", "10 kHz", "30 kHz", "100 kHz", "300 kHz", "1 MHz", "3 MHz"],
     );
   });
 
@@ -622,10 +657,16 @@ describe("convertText", () => {
     expect(conv("sweep.points", "1001")).toBe(1001);
     expect(conv("sweep.points", "-5")).toBe(-5);
     expect(conv("sweep.points", "1.5")).toBeNull();
-    expect(conv("sweep.points", "1e3")).toBeNull();
+    expect(conv("sweep.points", "1e3")).toBe(1000);
     expect(conv("sweep.points", "abc")).toBeNull();
     expect(conv("sweep.points", "")).toBeNull();
     expect(conv("sweep.points", "99999999999999999999")).toBeNull();
+  });
+
+  it("converts a prefixed integer text and rejects a fraction it leaves", () => {
+    expect(conv("sweep.points", "1.5k")).toBe(1500); // the prefix makes it whole
+    expect(conv("sweep.points", "0.5k")).toBe(500);
+    expect(conv("sweep.points", "1.2345k")).toBeNull(); // 1234.5 is no count
   });
 
   it("converts real text and marks text that is not a finite number", () => {
@@ -636,6 +677,17 @@ describe("convertText", () => {
     expect(conv("rbw", "")).toBeNull();
     expect(conv("rbw", "nan")).toBeNull();
     expect(conv("rbw", "Infinity")).toBeNull();
+  });
+
+  it("converts prefixed and unit-carrying number text (doc/webui.md#screens)", () => {
+    expect(conv("sweep.center", "100M")).toBe(100e6);
+    expect(conv("sweep.center", "433.92 M")).toBe(433.92e6);
+    expect(conv("rbw", "30 kHz")).toBe(30000);
+    expect(conv("tone.level", "-30")).toBe(-30);
+    expect(conv("tone.level", "-30 dBm")).toBe(-30);
+    expect(conv("tone.level", "1k dBm")).toBeNull(); // a dB unit takes no prefix
+    expect(conv("sweep.start", "100 MHz")).toBe(100e6);
+    expect(conv("sweep.start", "100 s")).toBeNull(); // the unit text has to be the parameter's unit
   });
 
   it("converts boolean text and marks anything else", () => {

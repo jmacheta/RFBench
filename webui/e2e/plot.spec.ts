@@ -11,6 +11,10 @@ test("a span write moves the x axis to the new window and the plot ends fresh", 
   if (!(await rbwAuto.isChecked())) {
     await rbwAuto.click();
   }
+  // The center goes back to the sim's default (98 MHz) whatever an earlier spec left it at, so the window is 88–108 MHz.
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("98M");
+  await center.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
   // A plot appears within 10 s: the schema renders it and the first frame fills it.
   await expect(plot).toBeVisible({ timeout: 10_000 });
@@ -45,4 +49,25 @@ test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) 
   await expect.poll(left, { timeout: 5_000 }).toBeLessThan(before);
   // Auto goes back on so the device keeps its fast sweeps for the tests that follow.
   await auto.click();
+});
+
+test("fixes the y axis to the display range, follows a ref_level write and Autoscale releases it", async ({ page }) => {
+  await openAndTakeControl(page);
+  const plot = page.locator('[data-stream="spectrum"]');
+  await expect(plot).toBeVisible({ timeout: 10_000 });
+  // The sim's defaults: reference level −20 dBm, display range 100 dB, so the axis is −120…−20 (doc/plugins/sim.md).
+  await expect(plot).toHaveAttribute("data-y-min", "-120", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-y-max", "-20");
+  // A write of ref_level moves the axis with it (doc/webui.md#screens).
+  const refLevel = page.getByLabel("Reference level", { exact: true });
+  await refLevel.fill("0");
+  await refLevel.press("Enter");
+  await expect(plot).toHaveAttribute("data-y-min", "-100", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-y-max", "0");
+  // Autoscale lets uPlot scale to the data; unchecking restores the fixed axis.
+  const autoscale = page.getByRole("checkbox", { name: "Autoscale" });
+  await autoscale.check();
+  await expect(plot).not.toHaveAttribute("data-y-min", "-100", { timeout: 10_000 });
+  await autoscale.uncheck();
+  await expect(plot).toHaveAttribute("data-y-min", "-100", { timeout: 10_000 });
 });

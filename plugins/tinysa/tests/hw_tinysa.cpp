@@ -260,7 +260,7 @@ TEST_F(TinySaHardware, ATinySaOpens) {
   EXPECT_NE(schema.device_label.find("tinySA"), std::string::npos) << schema.device_label;
   EXPECT_NE(schema.device_label.find('('), std::string::npos) << "model (firmware)" << schema.device_label; // §2b
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.points", "rbw", "attenuation", "sweep_time",
-                         "lna", "spur_removal", "battery", "status", "continuous"}) {
+                         "lna", "spur_removal", "ref_level", "display.range", "battery", "status", "continuous"}) {
     EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
                             [&](Parameter const &p) { return p.id == id; }))
         << "no parameter " << id;
@@ -408,6 +408,76 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   float const median = levels[levels.size() / 2];
   float const highest = *std::ranges::max_element(*data);
   EXPECT_GE(highest, median + 15.0f) << "no FM station 15 dB above the median of 88-108 MHz";
+}
+
+// tinysa.md §5: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads
+// back 100 (§2). The unit test of the same name replays this session.
+TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
+  open();
+  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  double const ref0 = std::get<double>(before->at(0).second);
+  double const range0 = std::get<double>(before->at(1).second);
+
+  auto const report = device_->write({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}}, progress_);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  ASSERT_EQ(report->results.size(), 2u);
+  EXPECT_EQ(report->results[0].outcome, Outcome::applied) << report->results[0].message; // the level reads back unchanged
+  EXPECT_DOUBLE_EQ(std::get<double>(report->results[0].value), -30);
+  EXPECT_EQ(report->results[1].outcome, Outcome::coerced) << report->results[1].message; // scale 8 rounds up to 10
+  EXPECT_DOUBLE_EQ(std::get<double>(report->results[1].value), 100);
+
+  // The settings go back to what the session found (bench rules: leave them as found).
+  auto const restore = device_->write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}}, progress_);
+  ASSERT_TRUE(restore.has_value()) << restore.error().message;
+  for (auto const &result : restore->results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const back = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), ref0);
+  EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), range0);
+}
+
+// tinysa.md §5: a window entry that would leave start above stop is coerced onto the written edge with span 0 (§2b).
+// The unit test of the same name replays this session.
+TEST_F(TinySaHardware, ATinySaCoercesAWindowWithStartAboveStop) {
+  open();
+  auto const before = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  double const start0 = std::get<double>(before->at(0).second);
+  double const stop0 = std::get<double>(before->at(1).second);
+
+  auto const above = device_->write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, progress_);
+  ASSERT_TRUE(above.has_value()) << above.error().message;
+  ASSERT_EQ(above->results.size(), 1u);
+  EXPECT_EQ(above->results[0].outcome, Outcome::coerced) << above->results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(above->results[0].value), stop0 + 10e6);
+  auto const collapsed = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(collapsed.has_value()) << collapsed.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(collapsed->at(0).second), stop0 + 10e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(collapsed->at(1).second), stop0 + 10e6); // the span is 0, the device's smallest
+
+  auto const below = device_->write({{Id{"sweep.stop"}, Value{start0}}}, progress_);
+  ASSERT_TRUE(below.has_value()) << below.error().message;
+  ASSERT_EQ(below->results.size(), 1u);
+  EXPECT_EQ(below->results[0].outcome, Outcome::coerced) << below->results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(below->results[0].value), start0);
+  auto const low = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(low.has_value()) << low.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(low->at(0).second), start0);
+  EXPECT_DOUBLE_EQ(std::get<double>(low->at(1).second), start0);
+
+  // The window goes back to what the session found (bench rules: leave them as found).
+  auto const restore = device_->write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, progress_);
+  ASSERT_TRUE(restore.has_value()) << restore.error().message;
+  for (auto const &result : restore->results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const back = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), start0);
+  EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
 }
 
 TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {

@@ -23,7 +23,7 @@ struct FshLocator {
   std::uint16_t port = 5555;
 };
 
-// The 20 values of the settings query, in the order of fsh.md §2.
+// The 21 values of the settings query, in the order of fsh.md §2.
 struct FshSettings {
   double center_hz = 0;
   double span_hz = 0;
@@ -36,6 +36,7 @@ struct FshSettings {
   std::int64_t sweep_count = 1;
   double ref_level_dbm = 0;
   double ref_level_offset_db = 0;
+  double display_range_db = 0;
   double attenuation_db = 0;
   bool attenuation_auto = false;
   bool preamp = false;
@@ -51,6 +52,13 @@ struct FshSettings {
 struct FshFlags {
   bool uncalibrated = false;
   bool overload = false;
+};
+
+// What the continuous status poll reads in one line (fsh.md §2d step 1).
+struct FshPoll {
+  FshFlags flags;
+  double ref_level_dbm = 0;
+  double display_range_db = 0;
 };
 
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
@@ -79,11 +87,20 @@ struct FshOptions {
 /**
  * Takes the reply of the settings query apart.
  *
- * @param reply the 20 values separated by `;`
+ * @param reply the 21 values separated by `;`
  *
  * @return the settings, or Code::device_error naming the reply
  */
 [[nodiscard]] device::Result<FshSettings> parse_fsh_settings(std::string_view reply);
+
+/**
+ * Takes the reply of the continuous status poll apart.
+ *
+ * @param reply the two status flags, the reference level in dBm and the display range in dB, separated by `;`
+ *
+ * @return the flags and the two display values, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<FshPoll> parse_fsh_poll(std::string_view reply);
 
 /**
  * Reads the flags of the reply to `STAT:QUES?;:STAT:QUES:POW?`.

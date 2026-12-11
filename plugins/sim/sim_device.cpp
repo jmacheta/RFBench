@@ -165,6 +165,8 @@ private:
   std::string trace_mode_ = "clear_write";
   double sweep_time_s_ = 0; // resolved by recompute_derived() from span and RBW when sweep_time_auto_
   bool sweep_time_auto_ = true;
+  double ref_level_dbm_ = -20;    // top of the display's level axis; plugin-side, shapes no data (sim.md)
+  double display_range_db_ = 100; // level span from the reference level down; plugin-side
   bool trace2_ = false;
   bool continuous_ = true;
   // signal and generator settings
@@ -251,7 +253,7 @@ Choice option(std::string_view id) {
   return Choice{std::string{id}, std::string{id}, std::string{id}};
 }
 
-// The entries of one write that move the sweep window; together they must end with start below stop (sim.md).
+// The entries of one write that move the sweep window; an inverted window is coerced onto the written edge (sim.md).
 bool is_window_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
 }
@@ -290,6 +292,8 @@ constexpr std::array specs = {
     Spec{"trace_mode", Type::choice, true, false, true, false, false},
     Spec{"sweep_time", Type::real, true, false, true, false, false},
     Spec{"sweep_time.auto", Type::boolean, true, false, true, false, false},
+    Spec{"ref_level", Type::real, false, false, true, false, false},
+    Spec{"display.range", Type::real, false, false, true, false, false},
     Spec{"trace[2].enabled", Type::boolean, true, false, true, false, false},
     Spec{"continuous", Type::boolean, false, false, true, false, false},
     Spec{"tone.frequency", Type::real, false, false, true, true, true},
@@ -484,6 +488,15 @@ Schema SimDevice::schema_for(Mode mode) const {
     sweep_time_auto.auto_of = "sweep_time";
     sweep_time_auto.shapes_data = true;
     add(sweep_time_auto);
+    Parameter ref_level = param("ref_level", "Reference level", Type::real, "dBm", "spectrum");
+    ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
+    ref_level.tag = "spectrum.ref_level";
+    add(ref_level);
+    Parameter display_range = param("display.range", "Display range", Type::real, "dB", "spectrum");
+    display_range.description = "Level span from the reference level down; the plot's y axis follows it.";
+    display_range.ranges = {{10, 200, 0}};
+    display_range.tag = "spectrum.display_range";
+    add(display_range);
     Parameter trace2 = param("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
     trace2.description = "Adds a second channel with the sample detector to every frame.";
     trace2.shapes_data = true;
@@ -611,6 +624,12 @@ Value SimDevice::value_of(Id const &id) const {
   }
   if (id == "sweep_time.auto") {
     return Value{sweep_time_auto_};
+  }
+  if (id == "ref_level") {
+    return Value{ref_level_dbm_};
+  }
+  if (id == "display.range") {
+    return Value{display_range_db_};
   }
   if (id == "trace[2].enabled") {
     return Value{trace2_};
@@ -985,32 +1004,40 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     touch(id); // the side effects of a change land on these (sim.md)
   }
 
-  // The window this write would end with: its window entries applied in order on the current window; entries the
-  // branches below reject move nothing. A window ending with start at or above stop rejects them all (sim.md).
-  bool window_invalid = false;
-  {
-    double candidate_start = start_hz_;
-    double candidate_stop = stop_hz_;
-    for (auto const &[id, value] : changes) {
-      auto const wanted = as_real(value);
-      if (!is_window_id(id) || !wanted || *wanted < 0 || *wanted > 6e9) {
-        continue;
-      }
-      if (id == "sweep.start") {
-        candidate_start = *wanted;
-      } else if (id == "sweep.stop") {
-        candidate_stop = *wanted;
-      } else if (id == "sweep.center") { // the center keeps the current span, clamped to the schema range
-        double const width = candidate_stop - candidate_start;
-        candidate_start = std::clamp(*wanted - width / 2, 0.0, 6e9);
-        candidate_stop = std::clamp(*wanted + width / 2, 0.0, 6e9);
-      } else { // the span keeps the current center
-        double const middle = (candidate_start + candidate_stop) / 2;
-        candidate_start = std::clamp(middle - *wanted / 2, 0.0, 6e9);
-        candidate_stop = std::clamp(middle + *wanted / 2, 0.0, 6e9);
-      }
+  // The window this write would end with: its window entries applied in request order on the current window; entries
+  // the branches below reject move nothing. An edge entry that would invert the window wins and the other edge
+  // collapses onto it — the sim's smallest span is 0 (sim.md, device model §4.2).
+  double window_start = start_hz_;
+  double window_stop = stop_hz_;
+  bool window_coerced = false;
+  for (auto const &[id, value] : changes) {
+    auto const wanted = as_real(value);
+    if (!is_window_id(id) || !wanted || *wanted < 0 || *wanted > 6e9) {
+      continue;
     }
-    window_invalid = candidate_start >= candidate_stop;
+    if (id == "sweep.start") {
+      window_start = *wanted;
+    } else if (id == "sweep.stop") {
+      window_stop = *wanted;
+    } else if (id == "sweep.center") { // the center keeps the current span, clamped to the schema range
+      double const width = window_stop - window_start;
+      window_start = std::clamp(*wanted - width / 2, 0.0, 6e9);
+      window_stop = std::clamp(*wanted + width / 2, 0.0, 6e9);
+    } else { // the span keeps the current center
+      double const middle = (window_start + window_stop) / 2;
+      window_start = std::clamp(middle - *wanted / 2, 0.0, 6e9);
+      window_stop = std::clamp(middle + *wanted / 2, 0.0, 6e9);
+    }
+    if (window_start > window_stop) { // only an edge entry can invert the window; it wins, the other edge moves to it
+      if (id == "sweep.start") {
+        window_stop = window_start;
+      } else {
+        window_start = window_stop;
+      }
+      window_coerced = true;
+    } else if (id == "sweep.start" || id == "sweep.stop") {
+      window_coerced = false; // a later edge entry that lands as written ends the collapse
+    }
   }
 
   for (auto const &[id, value] : changes) {
@@ -1044,32 +1071,49 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       } else if ((id.starts_with("sweep.") || id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") &&
                  (*wanted < 0 || *wanted > 6e9)) {
         result.message = "outside 0-6 GHz";
-      } else if (is_window_id(id) && window_invalid) {
-        result.message = "the window would end with start at or above stop";
-      } else if (id == "sweep.start") {
-        start_hz_ = *wanted;
+      } else if (is_window_id(id)) {
+        if (window_coerced) {
+          // The window entries of a coerced write report the window the device holds, not their own value (§4.2).
+          double const ends_with = id == "sweep.start"    ? window_start
+                                   : id == "sweep.stop"   ? window_stop
+                                   : id == "sweep.center" ? (window_start + window_stop) / 2
+                                                          : window_stop - window_start;
+          result = {id, Outcome::coerced, Value{ends_with}, "the window collapsed onto the written edge"};
+        } else if (id == "sweep.start") {
+          start_hz_ = *wanted;
+          result = {id, Outcome::applied, value, ""};
+        } else if (id == "sweep.stop") {
+          stop_hz_ = *wanted;
+          result = {id, Outcome::applied, value, ""};
+        } else if (id == "sweep.center") {
+          double const span = stop_hz_ - start_hz_;
+          auto const raw_start = *wanted - span / 2; // the derived window stays inside 0-6 GHz (the schema range)
+          auto const raw_stop = *wanted + span / 2;
+          start_hz_ = std::clamp(raw_start, 0.0, 6e9);
+          stop_hz_ = std::clamp(raw_stop, 0.0, 6e9);
+          bool const moved = start_hz_ != raw_start || stop_hz_ != raw_stop; // §4.2: report the value as read back
+          result = {id, moved ? Outcome::coerced : Outcome::applied, Value{(start_hz_ + stop_hz_) / 2},
+                    moved ? "the window was clamped to 0-6 GHz" : ""};
+        } else {
+          double const center = (start_hz_ + stop_hz_) / 2;
+          auto const raw_start = center - *wanted / 2;
+          auto const raw_stop = center + *wanted / 2;
+          start_hz_ = std::clamp(raw_start, 0.0, 6e9);
+          stop_hz_ = std::clamp(raw_stop, 0.0, 6e9);
+          bool const moved = start_hz_ != raw_start || stop_hz_ != raw_stop;
+          result = {id, moved ? Outcome::coerced : Outcome::applied, Value{stop_hz_ - start_hz_},
+                    moved ? "the window was clamped to 0-6 GHz" : ""};
+        }
+      } else if (id == "ref_level") {
+        ref_level_dbm_ = *wanted;
         result = {id, Outcome::applied, value, ""};
-      } else if (id == "sweep.stop") {
-        stop_hz_ = *wanted;
-        result = {id, Outcome::applied, value, ""};
-      } else if (id == "sweep.center") {
-        double const span = stop_hz_ - start_hz_;
-        auto const raw_start = *wanted - span / 2; // the derived window stays inside 0-6 GHz (the schema range)
-        auto const raw_stop = *wanted + span / 2;
-        start_hz_ = std::clamp(raw_start, 0.0, 6e9);
-        stop_hz_ = std::clamp(raw_stop, 0.0, 6e9);
-        bool const moved = start_hz_ != raw_start || stop_hz_ != raw_stop; // §4.2: report the value as read back
-        result = {id, moved ? Outcome::coerced : Outcome::applied, Value{(start_hz_ + stop_hz_) / 2},
-                  moved ? "the window was clamped to 0-6 GHz" : ""};
-      } else if (id == "sweep.span") {
-        double const center = (start_hz_ + stop_hz_) / 2;
-        auto const raw_start = center - *wanted / 2;
-        auto const raw_stop = center + *wanted / 2;
-        start_hz_ = std::clamp(raw_start, 0.0, 6e9);
-        stop_hz_ = std::clamp(raw_stop, 0.0, 6e9);
-        bool const moved = start_hz_ != raw_start || stop_hz_ != raw_stop;
-        result = {id, moved ? Outcome::coerced : Outcome::applied, Value{stop_hz_ - start_hz_},
-                  moved ? "the window was clamped to 0-6 GHz" : ""};
+      } else if (id == "display.range") {
+        if (*wanted < 10 || *wanted > 200) {
+          result.message = "outside 10-200";
+        } else {
+          display_range_db_ = *wanted;
+          result = {id, Outcome::applied, value, ""};
+        }
       } else if (id == "sweep_time") {
         if (*wanted < 0.01 || *wanted > 600) {
           result.message = "outside 0.01-600 s";
@@ -1156,6 +1200,10 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     report.results.push_back(std::move(result));
   }
 
+  if (window_coerced) {
+    start_hz_ = window_start; // the collapsed window lands as one window; the entries above only reported it
+    stop_hz_ = window_stop;
+  }
   recompute_derived(); // the auto values follow the applied changes
   bool shapes_changed = false;
   bool schema_changed = false;

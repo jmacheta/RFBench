@@ -15,9 +15,42 @@ test("coerces an RBW outside the ladder and shows the coerced value and outcome"
   await expect(rbw).toBeEnabled();
   await rbw.fill("4000");
   await rbw.press("Enter");
-  // The sim coerces 4 kHz to the nearest ladder step, 3 kHz, and the response carries the outcome.
-  await expect(rbw).toHaveValue("3000");
+  // The sim coerces 4 kHz to the nearest ladder step, 3 kHz, and the field shows the read-back with its prefix.
+  await expect(rbw).toHaveValue("3 kHz");
   await expect(page.getByText(/coerced/)).toBeVisible();
+});
+
+test("a number field takes an SI prefix and sends the number it stands for", async ({ page }) => {
+  // Records the strings the page sends on its WebSocket, to prove the value of the write (doc/webui.md#tests).
+  await page.addInitScript(() => {
+    const holder = window as unknown as { sentTexts: string[] };
+    holder.sentTexts = [];
+    const originalSend = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+      if (typeof data === "string") {
+        holder.sentTexts.push(data);
+      }
+      return originalSend.call(this, data);
+    };
+  });
+  await openAndTakeControl(page);
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("100M");
+  await center.press("Enter");
+  // The field shows the read-back with its prefix (doc/webui.md#screens).
+  await expect(center).toHaveValue("100 MHz", { timeout: 10_000 });
+  const sent = await page.evaluate(() => {
+    const holder = window as unknown as { sentTexts: string[] };
+    for (const text of holder.sentTexts) {
+      const message = JSON.parse(text) as { method?: string; params?: { changes?: [string, unknown][] } };
+      const change = message.params?.changes?.find(([id]) => id === "sweep.center");
+      if (message.method === "device.write" && change !== undefined) {
+        return change[1];
+      }
+    }
+    return null;
+  });
+  expect(sent).toBe(100000000);
 });
 
 test("runs self_test, shows its progress and ends it as cancelled", async ({ page }) => {
@@ -64,7 +97,7 @@ test("a second context sees the first's changes, is read-only and cannot take co
   const toneA = pageA.getByLabel("Tone frequency", { exact: true });
   await toneA.fill("101000000");
   await toneA.press("Enter");
-  await expect(toneB).toHaveValue("101000000", { timeout: 5000 });
+  await expect(toneB).toHaveValue("101 MHz", { timeout: 5000 });
 
   await contextA.close();
   await contextB.close();

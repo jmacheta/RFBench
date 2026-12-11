@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertText, type JsonValue, type ParameterModel } from "./lib/panel";
-  import { errorMessage, formatValue } from "./lib/format";
+  import { errorMessage, formatQuantity, formatValue } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {
@@ -77,14 +77,14 @@
     return mirrors[id] ?? null;
   }
 
-  /** The text of one id's field: what is typed, else the value as the protocol encodes it. */
+  /** The text of one id's field: what is typed, else the value with its SI prefix (doc/webui.md#screens). */
   function fieldText(id: string): string {
     if (drafts[id] !== undefined) {
       return drafts[id];
     }
     const current = value;
     if (typeof current === "number") {
-      return String(current);
+      return formatQuantity(current, parameter.unit);
     }
     return typeof current === "string" ? current : "";
   }
@@ -244,8 +244,10 @@
       onblur={() => commitText(parameter.id, parameter)}
     />
   {:else}
+    <!-- The field takes SI-prefixed text (`100 MHz`), which a number input would not accept. -->
     <input
-      type="number"
+      type="text"
+      inputmode="decimal"
       id={fieldId}
       value={fieldText(parameter.id)}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
@@ -285,7 +287,8 @@
       </select>
     {/if}
   {/if}
-  {#if parameter.unit !== ""}
+  <!-- The number field carries its unit in its text (`100 MHz`), so only the other controls get the unit beside them. -->
+  {#if parameter.unit !== "" && parameter.kind !== "number"}
     <span class="unit">{parameter.unit}</span>
   {/if}
   {#if auto !== null}

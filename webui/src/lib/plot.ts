@@ -4,9 +4,9 @@
  * Pure functions, no Svelte and no uPlot.
  */
 
-import { formatValue } from "./format";
+import { formatQuantity, formatValue } from "./format";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
-import type { SchemaJson } from "./panel";
+import type { JsonValue, SchemaJson } from "./panel";
 
 /** One plotted channel: its id, the unit of its y axis and its values. */
 export interface PlotSeries {
@@ -136,6 +136,9 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
       const parameter = parameters.get(id);
       const label = parameter === undefined || parameter.label === undefined || parameter.label === "" ? id : parameter.label;
       const unit = parameter?.unit ?? "";
+      if (typeof value === "number") {
+        return `${label} ${formatQuantity(value, unit)}`;
+      }
       return unit === "" ? `${label} ${formatValue(value)}` : `${label} ${formatValue(value)} ${unit}`;
     })
     .join(", ");
@@ -151,4 +154,34 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
  */
 export function isStale(frameSettingsSequence: number, lastWriteSequence: number): boolean {
   return frameSettingsSequence < lastWriteSequence;
+}
+
+/** The number a level-axis value holds, null when it is missing or not a finite number. */
+function levelNumber(value: JsonValue | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The fixed level axis of a plot (doc/webui.md#screens): `ref_level − display_range … ref_level`, from the device
+ * values whose parameters carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
+ *
+ * @param values the device values by id
+ * @param schema the device schema
+ *
+ * @return the y range, or null when the device does not carry both tags or a value is missing or not a number
+ */
+export function levelAxis(values: Record<string, JsonValue | undefined>, schema: SchemaJson): { min: number; max: number } | null {
+  let ref: number | null = null;
+  let range: number | null = null;
+  for (const parameter of schema.parameters ?? []) {
+    if (parameter.tag === "spectrum.ref_level") {
+      ref = levelNumber(values[parameter.id]);
+    } else if (parameter.tag === "spectrum.display_range") {
+      range = levelNumber(values[parameter.id]);
+    }
+  }
+  if (ref === null || range === null) {
+    return null;
+  }
+  return { min: ref - range, max: ref };
 }

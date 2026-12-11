@@ -1,61 +1,63 @@
 {"rfbench_serial_recording":1}
-{"t":0.33977,"dir":"tx","data":"\r"}
-{"t":0.340573,"dir":"rx","data":"\r\n?\r\nch> "}
-{"t":0.680293,"dir":"tx","data":"version\r"}
-{"t":0.682254,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
-{"t":0.682268,"dir":"tx","data":"info\r"}
-{"t":0.684353,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
-{"t":0.684387,"dir":"tx","data":"output off\r"}
-{"t":0.685229,"dir":"rx","data":"output off\r\nch> "}
-{"t":0.685237,"dir":"tx","data":"mode low input\r"}
-{"t":0.807701,"dir":"rx","data":"mode low input\r\nch> "}
-{"t":0.807768,"dir":"tx","data":"rbw auto\r"}
-{"t":0.929875,"dir":"rx","data":"rbw auto\r\nch> "}
-{"t":0.929987,"dir":"tx","data":"attenuate auto\r"}
-{"t":0.947677,"dir":"rx","data":"attenuate auto\r\nch> "}
-{"t":0.947744,"dir":"tx","data":"lna off\r"}
-{"t":1.061803,"dir":"rx","data":"lna off\r\nch> "}
-{"t":1.061899,"dir":"tx","data":"spur auto\r"}
-{"t":1.183776,"dir":"rx","data":"spur auto\r\nch> "}
-{"t":1.183884,"dir":"tx","data":"resume\r"}
-{"t":1.305803,"dir":"rx","data":"resume\r\nch> "}
-{"t":1.305912,"dir":"tx","data":"sweep\r"}
-{"t":1.427803,"dir":"rx","data":"sweep\r\n88050000 108050000 450\r\nch> "}
-{"t":1.42791,"dir":"tx","data":"rbw\r"}
-{"t":1.445516,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n100kHz\r\nch> "}
-{"t":1.445579,"dir":"tx","data":"attenuate\r"}
-{"t":1.449507,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  30\r\nch> "}
-{"t":1.449538,"dir":"tx","data":"sweeptime\r"}
-{"t":1.453753,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 192ms\r\nch> "}
-{"t":1.453812,"dir":"tx","data":"vbat\r"}
-{"t":1.457701,"dir":"rx","data":"vbat\r\n4275 mV\r\nch> "}
-{"t":1.45776,"dir":"tx","data":"status\r"}
-{"t":1.458569,"dir":"rx","data":"status\r\nResumed\r\nch> "}
-{"t":1.45865,"dir":"tx","data":"sweep start 88000000\r"}
-{"t":1.461735,"dir":"rx","data":"sweep start 88000000\r\nch> "}
-{"t":1.461795,"dir":"tx","data":"sweep stop 108000000\r"}
-{"t":1.583782,"dir":"rx","data":"sweep stop 108000000\r\nch> "}
-{"t":1.583899,"dir":"tx","data":"rbw 10\r"}
-{"t":1.706638,"dir":"rx","data":"rbw 10\r\nch> "}
-{"t":1.706711,"dir":"tx","data":"rbw 10\r"}
-{"t":1.829627,"dir":"rx","data":"rbw 10\r\nch> "}
-{"t":1.829692,"dir":"tx","data":"attenuate 0\r"}
-{"t":1.847726,"dir":"rx","data":"attenuate 0\r\nch> "}
-{"t":1.847844,"dir":"tx","data":"attenuate 0\r"}
-{"t":1.970702,"dir":"rx","data":"attenuate 0\r\nch> "}
-{"t":1.970819,"dir":"tx","data":"sweeptime 0.5\r"}
-{"t":2.084779,"dir":"rx","data":"sweeptime 0.5\r\nch> "}
-{"t":2.08489,"dir":"tx","data":"lna off\r"}
-{"t":2.207703,"dir":"rx","data":"lna off\r\nch> "}
-{"t":2.207771,"dir":"tx","data":"spur auto\r"}
-{"t":2.33082,"dir":"rx","data":"spur auto\r\nch> "}
-{"t":2.330949,"dir":"tx","data":"rbw\r"}
-{"t":2.453855,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
-{"t":2.453953,"dir":"tx","data":"attenuate\r"}
-{"t":2.471836,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
-{"t":2.471939,"dir":"tx","data":"sweeptime\r"}
-{"t":2.475519,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
-{"t":2.475612,"dir":"tx","data":"scanraw 88000000 108000000 450\r"}
+{"t":0.340002,"dir":"tx","data":"\r"}
+{"t":0.341477,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.681041,"dir":"tx","data":"version\r"}
+{"t":0.683022,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.683052,"dir":"tx","data":"info\r"}
+{"t":0.685084,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.685139,"dir":"tx","data":"output off\r"}
+{"t":0.685989,"dir":"rx","data":"output off\r\nch> "}
+{"t":0.686016,"dir":"tx","data":"mode low input\r"}
+{"t":0.808381,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":0.808473,"dir":"tx","data":"rbw auto\r"}
+{"t":0.930028,"dir":"rx","data":"rbw auto\r\nch> "}
+{"t":0.930087,"dir":"tx","data":"attenuate auto\r"}
+{"t":0.948272,"dir":"rx","data":"attenuate auto\r\nch> "}
+{"t":0.94833,"dir":"tx","data":"lna off\r"}
+{"t":1.062386,"dir":"rx","data":"lna off\r\nch> "}
+{"t":1.062486,"dir":"tx","data":"spur auto\r"}
+{"t":1.184394,"dir":"rx","data":"spur auto\r\nch> "}
+{"t":1.18449,"dir":"tx","data":"resume\r"}
+{"t":1.306346,"dir":"rx","data":"resume\r\nch> "}
+{"t":1.30643,"dir":"tx","data":"sweep\r"}
+{"t":1.427969,"dir":"rx","data":"sweep\r\n88000000 108000000 450\r\nch> "}
+{"t":1.428016,"dir":"tx","data":"rbw\r"}
+{"t":1.446019,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n100kHz\r\nch> "}
+{"t":1.446047,"dir":"tx","data":"attenuate\r"}
+{"t":1.450001,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  30\r\nch> "}
+{"t":1.450029,"dir":"tx","data":"sweeptime\r"}
+{"t":1.454094,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 192ms\r\nch> "}
+{"t":1.45415,"dir":"tx","data":"trace\r"}
+{"t":1.458337,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.458398,"dir":"tx","data":"vbat\r"}
+{"t":1.462298,"dir":"rx","data":"vbat\r\n4276 mV\r\nch> "}
+{"t":1.462356,"dir":"tx","data":"status\r"}
+{"t":1.463326,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":1.463403,"dir":"tx","data":"sweep start 88000000\r"}
+{"t":1.466295,"dir":"rx","data":"sweep start 88000000\r\nch> "}
+{"t":1.466354,"dir":"tx","data":"sweep stop 108000000\r"}
+{"t":1.58841,"dir":"rx","data":"sweep stop 108000000\r\nch> "}
+{"t":1.588557,"dir":"tx","data":"rbw 10\r"}
+{"t":1.711033,"dir":"rx","data":"rbw 10\r\nch> "}
+{"t":1.711101,"dir":"tx","data":"rbw 10\r"}
+{"t":1.833393,"dir":"rx","data":"rbw 10\r\nch> "}
+{"t":1.83353,"dir":"tx","data":"attenuate 0\r"}
+{"t":1.85242,"dir":"rx","data":"attenuate 0\r\nch> "}
+{"t":1.85255,"dir":"tx","data":"attenuate 0\r"}
+{"t":1.97511,"dir":"rx","data":"attenuate 0\r\nch> "}
+{"t":1.975173,"dir":"tx","data":"sweeptime 0.5\r"}
+{"t":2.089374,"dir":"rx","data":"sweeptime 0.5\r\nch> "}
+{"t":2.089445,"dir":"tx","data":"lna off\r"}
+{"t":2.212531,"dir":"rx","data":"lna off\r\nch> "}
+{"t":2.212645,"dir":"tx","data":"spur auto\r"}
+{"t":2.335529,"dir":"rx","data":"spur auto\r\nch> "}
+{"t":2.335764,"dir":"tx","data":"rbw\r"}
+{"t":2.45844,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":2.458502,"dir":"tx","data":"attenuate\r"}
+{"t":2.476316,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":2.476416,"dir":"tx","data":"sweeptime\r"}
+{"t":2.480478,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
+{"t":2.480601,"dir":"tx","data":"scanraw 88000000 108000000 450\r"}
 {"dir":"quiet"}
 {"dir":"quiet"}
 {"dir":"quiet"}
@@ -176,4 +178,4 @@
 {"dir":"quiet"}
 {"dir":"quiet"}
 {"dir":"quiet"}
-{"t":10.678283,"dir":"rx","hex":"7363616e72617720383830303030303020313038303030303030203435300d0a7b78c80778c80778280878c80778c80778580878f80778480878380878e80778280878b80778180878c80778c80778480878e80778580878380878180878f80778f80778180878f80778e80778c80878180878480878e80778f80778880878780978380a78580878f80778180878b80778280878c80878f80778c80778190878390878e90778190878790878190878890878e90778190878e90778c90778c90778e90778190878f90778b90778190878f90878290878c90778990778b90778190878690878490878190878c90778f90778190878090878e90778190878e90778390878190878190878290878290878e90778990778190878190878f90778c90778b90778f90778f90778e90778290878690878190878c90778190878b907781908782a08785a0878ea0778ba07782a0878ca08781a09781a08782a0878ca07781a08783a08789a0778ba07787a08786a0878ea0778ea0778ea07787a0878fa0778ca07785a0878ea07782a08787a08787a08780a0878ca0778fa0778fa07783a08782a08781a08784a08781a08783a08780a0878fa0778ea0778ba07783a08783a0878ea0778fa07789a08785a08781a0878fa0778fa0778fa07784a08784a08782a08781b08781b0878cb07787b08789b07782b08782b08785b08781b0878cb0778cb07781b0978eb08785b0878eb0778cb07781b08784b08781b0878bb07781b0878bb0778fb0778cb07782b08786b08788b08787b0878ab0878cb09780b0c782b0a78cb08786b08789b0878bb08784b0878fb07781b08786b08786b08782b08781b08780b0878db07782b0b782b0b786b08787b0878bb07784b08788b08784b08781b08781b08781b0878dc08781c0b78bc0878fc07784c08786c08785c0878ec07781c08781c08785c0878fc0778bc0978fc09785c0878cc07782c0878ac08785c08783c08781c08782c0878ec07784c0878ec07785c0878cc0a784c08785c08782c08786c0878ec07787c0878ec07781c0878ec07787c08785c08784c0878ac08782c0878fc07785c0878fc0778fc07782c08789c08784c0878fc07785c0a784c0c782c0c78cc09785c08782d08781d08787d08787d0878ed07786d08785d08784d0878fd07784d09789d0c78ad09787d0878cd07784d08784d0878ad08788d07782d08781d08782d08789d09781d0a78fd0778bd0778fd07784d0878fd07781d0878ed07785d08785d08786d0978ed0978fd07782d08782d0878cd07781d0978ed0a781d0b787d0878fd07781d0878fd07781d0b786d0b78fd0878fd07783d08788d07781d08789d0878fd07787d08787d0a789e08785e08787e08781e08781e08784e08780e08787e08780e09783e08780e08781e08785e0878de07786e08782e0878de07784e0878ae09789e0a786e0a784e0878fe0778ee07784e0878fe07780e08787e0878be0878be08786e08782e08780e08789e08785e0878fe07784e08783e08788e0878fe08788e09780e08786e08785e0878fe0778ee0a781e0b786e0978ce0778fe07782e0878ae08783e08786e08782f0878cf07788f08782f08785f08788f08783f08781f0878ef0778ef08783f0a785f0a785f0878ff0778ff07782f08783f08781f08783f08784f08788f08785f08786f08781f0878ff07783f0878af08784f08781f0878ff08782f08782f08784f0878cf07784f08782f0878ef08780f0a786f0a787f08785f08788f08787f08780f0978af0878cf08789f08780f09787f08783f08787f0878cf08786f0878ff07787f0878400878200878a00878d00978500878400878900878800878500878400878c00878d00878600878700878700878600878a0087850087820087860087850087800097820097870097850097d63683e20"}
+{"t":10.68122,"dir":"rx","hex":"7363616e72617720383830303030303020313038303030303030203435300d0a7b78e80778580878480878f80778480878c80778e80778980778880878b80778c80778c80778b80778180878280878380878180878180878c80778280878e80778e80778f80778b80778480878780878480878980778b80778f80778c80778a80a78580a78b80878080878180878e80778f80778280878c80778f90778590878b90778e90778090878490878190878490878190878990878e90778b90778f90778290878490878c90778090878090878790978490978190878e90778c90778590878690878590878c90778090878f90778c90778f90778190878190878290878c90778990778c90778190878990878590878190878290878f90778290878590878c90778690878790878f90778e90778f90778590878690878290878f90778ea0778fa0778fa07785a08781a08782a08789a09789a09784a0878fa07783a0878ea0778fa0778fa0778ea07785a08785a0878ea07781a08783a08780a08782a0878ca0778ca0778fa0778fa07784a0878fa0778fa0778ba07786a08789a07782a08787a08781a08787a0878ca07784a08781a08785a0878ca07785a08781a08783a0878ea07783a0878fa07787a08786a0878ca07781a08781a0878fa0778ba07787a0878ca07789b08785b08786b08781b08782b0878eb07786b0878fb07780b08788b07781b0978db09783b08781b0878cb07781b08781b0878cb0778eb07782b0878eb07782b08781b08781b08782b08785b08781b0978db08789b0a78eb0b786b0a78eb0878ab08788b08783b08785b08782b08787b08782b08782b08781b0878bb0778eb07788b08785b0978eb0a781b0a787b08785b08780b08788b08787b08781b08788b0778fb07781c09780c0a78dc0a786c08786c08785c0878ec07781c0878fc0778fc07781c0878ec0878ac09789c09783c08784c08784c08785c08785c08788c08782c0878fc07781c08784c08785c08788c0878ec0a78cc08782c08786c08787c08782c08785c08780c0878ec07786c08783c0878cc07784c08782c08781c08788c0878fc07781c08780c0878fc07782c08783c08787c08783c0878ac0c78cc0c785c08781c0878cd07782d0878fd07786d0878ed0778cd07782d08784d08783d08789d0878ad0c78fd08785d0878cd07789d08782d0878fd07782d0878fd0778ed07780d0978ed09782d0a784d08787d08785d08784d0878cd07782d0878ed07784d0878ed07782d0a78bd09784d0878ed07782d08782d08780d08783d0b786d09784d08788d08789d08781d0878ed0978bd0b78dd0978ed07781d0878fd0778cd08783d08784d08783d0978ad0a780e09785e08782e08785e08781e08785e08786e08785e08788e08785e08786e08781e08785e08785e08781e08784e08783e08784e08786e08783e0b787e09785e08786e08785e0878ce0778fe07784e08785e08784e0878fe07784e08788e08785e08786e08784e08783e08785e08783e08782e0878ee0978de09784e08784e08781e08783e08785e0978de0a78ee0878fe07782e0878ee07785e0878be0778fe0778ce07781f0878cf07787f08787f0878ff07781f08783f08784f08783f09783f0a786f0a780f08782f08789f07787f08782f08785f08785f08788f08787f08788f08782f08781f0878af08782f0878ef07783f0878ef07781f08788f08784f0878bf08789f08783f08788f08789f0878cf0a78bf09785f08780f08786f0878bf0878ff0878bf0878af08789f08785f08787f08787f08782f0878cf08782f08783f08783f08782f0878f00778a00978000978500878200878300878600878a00878f00878300878a00878300878600878a00878900878600878500878d0077800087890087860097810097880097880097d63683e20"}
