@@ -408,7 +408,8 @@ FSH commands may confirm what the bench FSH20 (V3.50) supports.
 
 The owner's goal (2026-12-11): every function a user reaches at the instrument's front panel is reachable remotely, done
 incrementally, one section per step, in the order of doc/analyzer_features.md "Proposed next steps". The owner's decisions:
-- Every documented query is allowed (hardware_bench.md rule 8); transducer names are listed with `MMEM:CAT?`.
+- Every documented query is allowed (hardware_bench.md rule 8); transducer names are listed with `MMEM:CAT?`, whose read uses `MMEM:CDIR` only to
+  `\Public\Transducers` and back to the directory `MMEM:CDIR?` read before it, in the same round trip as the catalog query (owner, 2026-12-11).
 - GPS (decided for the owner from the survey): the FSH and the FieldFox use GPS to geotag results, to show position and
   fix for drive tests and interference hunting, and to correct the frequency reference (FSH
   `SYST:POS:GPS:CORR:FREQ?`). So: the receiver switch and its information screen as parameters (as at the front panel);
@@ -422,7 +423,7 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 | Section | Scope | State |
 | --- | --- | --- |
 | P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close leaves it as the session set it | [x] see below |
-| P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer | [ ] |
+| P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer; the Transducers softkey group of webui.md via the `correction.transducer` tag (`groups.ts`) | [ ] |
 | P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [ ] |
 | P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
 | P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started | [ ] |
@@ -445,6 +446,32 @@ driver list (no new plugin); discovery over USB and the network (`soapy:driver=p
 schema from the device's ranges; receive only (TX under rule 2 later, with the LibreVNA as the signal source); its
 calibration behaviour checked from the SoapyPlutoSDR source like the LimeSDR's; hardware tests as in P5i; the maximum
 sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
+
+### P5s — SDRs as spectrum analyzers
+
+- [ ] Not started.
+
+The owner's report (2026-12-12): on the LimeSDR and the LibreSDR the plot rescales on every frame (the soapy schema has no
+`spectrum.ref_level`/`spectrum.display_range`, so the plot has no fixed level axis and the Autoscale switch has nothing to
+turn off), and the Frequency group holds only the center frequency. An SDR is used like an analyzer (consistency rule of
+P5p): the same ids, tags, labels and units as the FSH and the tinySA.
+
+- **P5s1** — level axis and window. `ref_level` (dBFS) and `display.range` (dB) as plugin-side display values (as in the
+  sim); `start`/`stop`/`center`/`span` and `rbw` with the analyzers' tags. The plugin places the LO outside the displayed
+  window (offset by half the span plus a guard), samples wide enough to hold the window, and crops the FFT to it, so the LO
+  leakage (DC spike) and the IQ images of in-window signals fall outside the plot; RBW sets the FFT size. Spans up to what
+  one capture holds. Web UI: a device without level tags keeps a stable axis (not per-frame) unless Autoscale is on.
+- **P5s2** — wide spans: a span wider than one capture is swept in LO steps (each placed as in P5s1) and stitched into
+  one trace frame, with the sweep progress of the other analyzers.
+
+### P5t — Repository quality reviews (repeated)
+
+- [ ] Not started.
+
+The owner's request (2026-12-12): Strata reviews the whole repository, at least a few times over the plan: one review of
+the code (quality, agreement with plan.md and the documents, good practice) and a separate one of the documentation. Each
+is a fix loop with a fresh reviewer every round. Important defects that the loop confirms (not refuted) are not fixed by
+Strata: they go to Claude in the report for a decision. Runs after P5s1 and then between larger steps.
 
 ### P5r — LibreVNA plugin
 
