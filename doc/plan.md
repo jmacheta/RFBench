@@ -348,7 +348,9 @@ latest frame only); a command never waits behind frames. Report: each stage's nu
 
 ### P5k — FSH refresh rate, second pass
 
-- [ ] Not started.
+- [x] Done: 5fb0a71. Measured: 10–11 → 13–17 frames/s (`FORM REAL,32` held while streaming, one round trip per
+  frame); the FSH itself delivers 3.5–4 distinct traces/s at the default settings, so the plot is no longer the limit.
+  Pipelining (17.9 frames/s, no more distinct traces) was not kept; the FSH documents no sweep-done query and no point count.
 
 The owner's report (2026-12-11): the FSH in continuous mode (~8 frames/s since P5e) still updates slower than its own screen.
 Exploration first: the screen's sweep rate at the same settings, the round trip over the VPN, the time of one `TRAC:DATA?`
