@@ -395,8 +395,23 @@ constexpr char const *settings_query_text =
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?\n";
 
-// A TCP server on the loopback interface that answers `*IDN?` with `reply` (never when it is empty), counts the connections and keeps
-// every line it received.
+// The six transducer ids of fsh.md §4, in schema order; the hardware test reads them in one targeted read.
+std::vector<Id> const transducer_ids{
+    Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"}, Id{"correction.transducer[1].unit"},
+    Id{"correction.transducer[2].state"}, Id{"correction.transducer[2].select"}, Id{"correction.transducer[2].unit"}};
+
+// The parameter of a schema with this id.
+Parameter const &parameter_of(Schema const &schema, std::string_view id) {
+  for (Parameter const &p : schema.parameters) {
+    if (p.id == id) {
+      return p;
+    }
+  }
+  ADD_FAILURE() << "the schema holds no " << id;
+  static Parameter const fallback{};
+  return fallback;
+}
+
 class Loopback {
 public:
   explicit Loopback(std::string reply) : reply_{std::move(reply)} {
@@ -524,6 +539,24 @@ TEST(Fsh, AnIdnReplyIsAnFshOnlyForTheFourModels) {
   EXPECT_FALSE(is_fsh_idn("Rohde&Schwarz,FSH5,1,V1"));
 }
 
+// The catalog reply of the bench FSH (2026-12-11): two disk numbers, then 9 fields per file; one name holds a space.
+std::string const bench_catalog_reply =
+    "8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,"
+    "HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,"
+    "FSH-Z38,sectrd,214,2023,07,25,13,14,48,"
+    "RFEX_Dummy,isotrd,251,2023,07,25,13,14,48";
+
+// The file names of one extension of a parsed catalog, as the `.select` choice ids of fsh.md §4.
+std::vector<std::string> ids_of(std::vector<FshTransducerFile> const &files, std::string_view extension) {
+  std::vector<std::string> out;
+  for (auto const &f : files) {
+    if (f.extension == extension) {
+      out.push_back(f.name + "." + std::string{f.extension});
+    }
+  }
+  return out;
+}
+
 TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   std::string const example =
       "1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50."
@@ -603,6 +636,20 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   auto const bad_length = parse_fsh_real32_trace(real32.substr(0, 2530));
   ASSERT_FALSE(bad_length.has_value());
   EXPECT_EQ(bad_length.error().code, Code::device_error);
+  // fsh.md §5: the transducer catalog parses to its files; a one-field reply, a field count after the disk
+  // numbers that is no multiple of nine and a non-number size are device errors.
+  auto const catalog = parse_fsh_transducer_catalog(bench_catalog_reply);
+  ASSERT_TRUE(catalog.has_value());
+  EXPECT_EQ(catalog->size(), 4u);
+  EXPECT_EQ((*catalog)[1].name, "HA-Z350 700-4000");
+  EXPECT_EQ((*catalog)[1].extension, "pritrd");
+  EXPECT_EQ((*catalog)[3].extension, "isotrd");
+  for (auto const &bad : {std::string{"8269824"}, std::string{"1,2,3,pritrd,4,2023,07,25,13,14"},
+                          std::string{"1,2,pritrd,4,x,2023,07,25,13,14"}}) {
+    auto const parsed = parse_fsh_transducer_catalog(bad);
+    ASSERT_FALSE(parsed.has_value()) << bad;
+    EXPECT_EQ(parsed.error().code, Code::device_error);
+  }
 }
 
 // ---- discovery ----
@@ -996,8 +1043,8 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
                  {Id{"options"}, Value{std::string{"x"}}},
                  {Id{"foo"}, Value{1.0}},
                  {Id{"rbw"}, Value{std::string{"x"}}},
-                 {Id{"unit.power"}, Value{std::string{"DUVM"}}} // a field unit is not one of the choices (§4)
-                };
+                 {Id{"unit.power"}, Value{std::string{"DUVM"}}}, // a field unit is not one of the choices (§4)
+                 {Id{"correction.transducer[1].select"}, Value{std::string{"NOPE.pritrd"}}}};
   auto const report = session.write(changes);
   ASSERT_EQ(report.results.size(), changes.size());
   for (auto const &result : report.results) {
@@ -1005,6 +1052,7 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
     EXPECT_FALSE(result.message.empty()) << result.id;
   }
   EXPECT_NE(report.results[0].message.find("only the analyzer mode can be entered (P7a)"), std::string::npos);
+  EXPECT_NE(report.results.back().message.find("not a factor the FSH holds"), std::string::npos) << report.results.back().message;
   EXPECT_EQ(session.log().size(), first) << "the plugin sent or read something";
   EXPECT_TRUE(report.changed.empty());
   EXPECT_EQ(report.settings_sequence, 1u);
@@ -1145,6 +1193,217 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
       EXPECT_NEAR(p.ranges[0].max, 7.071312, 1e-6);      // 10^((30 − 13.01)/20) V
     }
   }
+}
+
+// fsh.md §5 (P5p2): the open reads the transducer catalog and the state in its order (§2b step 6); read({}) re-reads
+// the catalog and the state, and the targeted read of the six ids queries the state only — no MMEM in its writes.
+TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
+  Session session{"AFshSelectsAndSwitchesATransducerFactor"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<std::string> const open_head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", "INIT:CONT OFF\n", "FORM ASC\n",
+                                           "FREQ:MODE SWE\n", "TRIG:SOUR IMM\n", settings_query_text, "SYST:POW:SOUR?\n",
+                                           "SYST:POW:STAT?\n", "MMEM:CDIR?\n", "MMEM:CDIR '\\Public\\Transducers'\n", "MMEM:CAT?\n",
+                                           "MMEM:CDIR '\\Public'\n", "CORR:TRAN1:SEL?\n", "CORR:TRAN2:SEL?\n",
+                                           "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
+  auto const sent = session.log().writes_from(0);
+  ASSERT_GE(sent.size(), open_head.size());
+  EXPECT_TRUE(std::equal(open_head.begin(), open_head.end(), sent.begin())) << "the open sent the §2b step-6 read out of its order";
+  // The recording's own catalog (83 pritrd, 4 sectrd, 5 isotrd), taken from its MMEM:CAT? reply.
+  std::string const catalog_reply = [&] {
+    auto const &entries = session.log().entries();
+    for (std::size_t i = 1; i < entries.size(); ++i) {
+      if (!entries[i].write && entries[i - 1].write && entries[i - 1].data == "MMEM:CAT?\n") {
+        return entries[i].data;
+      }
+    }
+    ADD_FAILURE() << "the open never read the catalog";
+    return std::string{};
+  }();
+  auto const catalog = parse_fsh_transducer_catalog(catalog_reply).value();
+  auto const primaries = ids_of(catalog, "pritrd");
+  auto const secondaries = ids_of(catalog, "sectrd");
+  auto const check = [&](std::string_view number, std::vector<std::string> const &expected) {
+    auto const choices = parameter_of(session.device().schema(), "correction.transducer[" + std::string{number} + "].select").choices;
+    ASSERT_EQ(choices.size(), expected.size());
+    EXPECT_NE(std::ranges::find(choices, expected[0], &Choice::id), choices.end()) << expected[0] << " is not a choice";
+    EXPECT_EQ(std::ranges::find(choices, std::string{"FSH-Z38.sectrd"}, &Choice::id) == choices.end(), number == "1")
+        << "the lists mix the extensions";
+    for (auto const &choice : choices) {
+      EXPECT_EQ(choice.id, choice.label + "." + (number == "1" ? "pritrd" : "sectrd")) << "the label is not the file name";
+      EXPECT_TRUE(choice.id.ends_with("pritrd") == (number == "1")) << "the list holds the other extension: " << choice.id;
+      EXPECT_TRUE(choice.id != "RFEX_Dummy.isotrd") << "the list holds an isotrd: " << choice.id;
+    }
+  };
+  check("1", primaries);
+  check("2", secondaries);
+  auto const mark = session.log().size();
+  auto const targeted = session.read(transducer_ids); // the targeted read: the state queries only, no new catalog
+  auto const targeted_sent = session.log().writes_from(mark);
+  std::vector<std::string> const targeted_expected{"CORR:TRAN1:SEL?\n", "CORR:TRAN2:SEL?\n",
+                                                   "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
+  EXPECT_EQ(targeted_sent, targeted_expected);
+  EXPECT_TRUE(std::ranges::none_of(targeted_sent, [](std::string const &w) { return w.starts_with("MMEM"); }));
+  for (auto const &id : transducer_ids) {
+    EXPECT_NE(find(targeted, id), nullptr) << "the targeted read lacks " << id;
+  }
+}
+
+// fsh.md §5 (P5p2): with both SEL? replies "" the open sent no state queries, the values carry no selection, and a
+// .state write is rejected and sends nothing (§2c, §3).
+TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
+  Session session{"AFshOpens.notransducers"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  for (auto const &w : session.log().writes_from(0)) {
+    EXPECT_TRUE(w.find("CORR:TRAN1:STAT") == std::string::npos && w.find("CORR:TRAN2:STAT") == std::string::npos
+                && w.find("CORR:TRAN1:UNIT") == std::string::npos && w.find("CORR:TRAN2:UNIT") == std::string::npos)
+        << "a state query went out while nothing is selected: " << w;
+  }
+  auto const values = session.read();
+  EXPECT_FALSE(std::get<bool>(*find(values, "correction.transducer[1].state")));
+  EXPECT_FALSE(std::get<bool>(*find(values, "correction.transducer[2].state")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "correction.transducer[1].select")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "correction.transducer[2].select")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "correction.transducer[1].unit")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "correction.transducer[2].unit")));
+  auto const mark = session.log().size();
+  auto const report = session.write({{Id{"correction.transducer[1].state"}, Value{true}}});
+  ASSERT_EQ(report.results.size(), 1u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected) << report.results[0].message;
+  EXPECT_NE(report.results[0].message.find("no factor is selected"), std::string::npos) << report.results[0].message;
+  EXPECT_EQ(session.log().size(), mark) << "the rejected write sent or read something";
+}
+
+// fsh.md §5 (P5p2): the hardware test's calls on the transducers: found values, the .select write, the combined
+// write (SEL → ON → UNIT:POW DUVM), the frame in the factor's unit, the state off, the secondary, the restore.
+TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
+  Session session{"AFshSelectsAndSwitchesATransducerFactor"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const found = session.read(transducer_ids);
+  EXPECT_EQ(std::get<std::string>(*find(found, "correction.transducer[1].select")), "HE200A-500-3000.pritrd");
+  EXPECT_EQ(std::get<std::string>(*find(found, "correction.transducer[2].select")), "FSH-Z38.sectrd");
+  EXPECT_FALSE(std::get<bool>(*find(found, "correction.transducer[1].state"))) << "the found factors are selected but off";
+  EXPECT_FALSE(std::get<bool>(*find(found, "correction.transducer[2].state"))) << "the found factors are selected but off";
+  EXPECT_EQ(std::get<std::string>(*find(found, "correction.transducer[1].unit")), "DBVM");
+  EXPECT_EQ(std::get<std::string>(*find(found, "correction.transducer[2].unit")), "DB");
+  session.write(standard_write());
+  auto const level = session.read({Id{"ref_level"}, Id{"unit.power"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(level, "ref_level")), -30.0);
+  EXPECT_EQ(std::get<std::string>(*find(level, "unit.power")), "DBM");
+
+  // The selection write: applied, the written file name read back, no schema change (the axis stands).
+  auto const select_mark = session.log().size();
+  auto const sel_report = session.write({{Id{"correction.transducer[1].select"}, Value{std::string{"HE200A-500-3000.pritrd"}}}});
+  ASSERT_EQ(sel_report.results.size(), 1u);
+  EXPECT_EQ(sel_report.results[0].outcome, Outcome::applied) << sel_report.results[0].message;
+  EXPECT_EQ(std::get<std::string>(sel_report.results[0].value), "HE200A-500-3000.pritrd");
+  EXPECT_FALSE(sel_report.schema_changed);
+  std::vector<std::string> const select_expected{"CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n",
+                                                 "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?\n", settings_query_text};
+  EXPECT_EQ(session.log().writes_from(select_mark), select_expected);
+
+  // The combined write, the reverse of the §2c order: SEL before ON before UNIT:POW DUVM.
+  auto const combo_mark = session.log().size();
+  auto const combo = session.write({{Id{"unit.power"}, Value{std::string{"DUVM"}}},
+                                    {Id{"correction.transducer[1].state"}, Value{true}},
+                                    {Id{"correction.transducer[1].select"}, Value{std::string{"HE200A-500-3000.pritrd"}}}});
+  ASSERT_EQ(combo.results.size(), 3u);
+  for (auto const &r : combo.results) {
+    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  }
+  EXPECT_TRUE(combo.schema_changed) << "the factor moved the axis to DUVM";
+  ASSERT_NE(find(combo.changed, "unit.power"), nullptr);
+  ASSERT_NE(find(combo.changed, "ref_level"), nullptr) << "the factor shifted the reference level (M14)";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(combo.changed, "ref_level")), 107.5);
+  EXPECT_EQ(std::get<std::string>(*find(combo.changed, "unit.power")), "DUVM");
+  auto const combo_sent = session.log().writes_from(combo_mark);
+  ASSERT_GE(combo_sent.size(), 5u);
+  EXPECT_EQ(combo_sent[0], "CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n");
+  EXPECT_EQ(combo_sent[1], "CORR:TRAN1 ON\n");
+  EXPECT_EQ(combo_sent[2], "UNIT:POW DUVM\n");
+  EXPECT_EQ(combo_sent[3], "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?\n");
+  EXPECT_EQ(combo_sent[4], settings_query_text);
+  auto const unit_after = session.read({Id{"unit.power"}});
+  EXPECT_EQ(std::get<std::string>(*find(unit_after, "unit.power")), "DUVM") << "the factor moved the axis (M14)";
+  auto const unit_choices = parameter_of(session.device().schema(), "unit.power").choices;
+  ASSERT_EQ(unit_choices.size(), 3u);
+  EXPECT_EQ(unit_choices[0].id, "DUVM");
+  EXPECT_EQ(unit_choices[1].id, "V_M");
+  EXPECT_EQ(unit_choices[2].id, "W_M2");
+  auto const level_parameter = parameter_of(session.device().schema(), "ref_level");
+  EXPECT_EQ(level_parameter.unit, "dBµV/m");
+  EXPECT_TRUE(level_parameter.ranges.empty()) << "the field units have no range (fsh.md §4)";
+
+  // One continuous frame whose channel unit is dBµV/m and whose provenance carries the six transducer ids.
+  auto frame_sink = session.fresh_sink();
+  frame_sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(frame_sink).has_value());
+  auto const frames = frame_sink.frames();
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0].channels[0].unit, "dBµV/m");
+  for (auto const &id : transducer_ids) {
+    EXPECT_NE(find(frames[0].provenance, id), nullptr) << "provenance lacks " << id;
+  }
+
+  // Switching the factor off restores the axis and the five choices.
+  auto const off_mark = session.log().size();
+  auto const off = session.write({{Id{"correction.transducer[1].state"}, Value{false}}});
+  ASSERT_EQ(off.results.size(), 1u);
+  EXPECT_EQ(off.results[0].outcome, Outcome::applied) << off.results[0].message;
+  EXPECT_TRUE(off.schema_changed) << "turning the factor off reverts the axis to DBM — the instrument drops the correction (Units rule)";
+  std::vector<std::string> const off_expected{"CORR:TRAN1 OFF\n", "CORR:TRAN1:STAT?\n", settings_query_text};
+  EXPECT_EQ(session.log().writes_from(off_mark), off_expected);
+  auto const five_choices = parameter_of(session.device().schema(), "unit.power").choices;
+  EXPECT_EQ(five_choices.size(), 5u);
+  EXPECT_EQ(std::get<std::string>(*find(off.changed, "unit.power")), "DBM");
+  auto const unit_back = session.read({Id{"unit.power"}});
+  EXPECT_EQ(std::get<std::string>(*find(unit_back, "unit.power")), "DBM") << "the factor off restores the axis";
+
+  // The secondary FSH-Z38: select, on, off; the axis stays.
+  auto const second_select = session.write({{Id{"correction.transducer[2].select"}, Value{std::string{"FSH-Z38.sectrd"}}}});
+  ASSERT_EQ(second_select.results.size(), 1u);
+  EXPECT_EQ(second_select.results[0].outcome, Outcome::applied) << second_select.results[0].message;
+  EXPECT_EQ(std::get<std::string>(second_select.results[0].value), "FSH-Z38.sectrd");
+  auto const second_on = session.write({{Id{"correction.transducer[2].state"}, Value{true}}});
+  ASSERT_EQ(second_on.results.size(), 1u);
+  EXPECT_EQ(second_on.results[0].outcome, Outcome::applied) << second_on.results[0].message;
+  auto const unit_mid = session.read({Id{"unit.power"}});
+  EXPECT_EQ(std::get<std::string>(*find(unit_mid, "unit.power")), "DBM") << "a dB secondary leaves the axis";
+  auto const second_off = session.write({{Id{"correction.transducer[2].state"}, Value{false}}});
+  ASSERT_EQ(second_off.results.size(), 1u);
+  EXPECT_EQ(second_off.results[0].outcome, Outcome::applied) << second_off.results[0].message;
+
+  // Restore what the session found: the selection found — re-selected when it is a catalog id — and the state, the
+  // unit.power and the ref_level found at the start.
+  auto const restore1 = session.write({{Id{"correction.transducer[1].select"}, Value{std::string{"HE200A-500-3000.pritrd"}}},
+                                       {Id{"correction.transducer[1].state"}, Value{false}}});
+  ASSERT_EQ(restore1.results.size(), 2u);
+  for (auto const &r : restore1.results) {
+    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  }
+  auto const restore2 = session.write({{Id{"correction.transducer[2].select"}, Value{std::string{"FSH-Z38.sectrd"}}},
+                                       {Id{"correction.transducer[2].state"}, Value{false}}});
+  ASSERT_EQ(restore2.results.size(), 2u);
+  for (auto const &r : restore2.results) {
+    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  }
+  auto const restore3 = session.write({{Id{"unit.power"}, Value{std::string{"DBM"}}}, {Id{"ref_level"}, Value{-30.0}}});
+  ASSERT_EQ(restore3.results.size(), 2u);
+  for (auto const &r : restore3.results) {
+    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  }
+  // The restored read of the hardware test: the two selections and states plus the axis it restores (the settings query).
+  std::vector<Id> restore_watch = transducer_ids;
+  restore_watch.push_back(Id{"unit.power"});
+  restore_watch.push_back(Id{"ref_level"});
+  auto const restored = session.read(restore_watch);
+  EXPECT_EQ(std::get<std::string>(*find(restored, "correction.transducer[1].select")), "HE200A-500-3000.pritrd");
+  EXPECT_FALSE(std::get<bool>(*find(restored, "correction.transducer[1].state")));
+  EXPECT_EQ(std::get<std::string>(*find(restored, "correction.transducer[1].unit")), "DBVM");
+  EXPECT_EQ(std::get<std::string>(*find(restored, "correction.transducer[2].select")), "FSH-Z38.sectrd");
+  EXPECT_FALSE(std::get<bool>(*find(restored, "correction.transducer[2].state")));
+  EXPECT_EQ(std::get<std::string>(*find(restored, "correction.transducer[2].unit")), "DB");
+  EXPECT_EQ(std::get<std::string>(*find(restored, "unit.power")), "DBM");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(restored, "ref_level")), -30.0);
 }
 
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
@@ -1394,7 +1653,7 @@ struct TenSeconds {
     return sink;
   }
   // The pause of a phase: acquire returns after the k-th poll of the measurement and leaves it pending; k is the last poll the
-  // recording kept before the hardware test's next call (26 in phase 2, 28 in phase 3), or any earlier one (phase 4).
+  // recording kept before the hardware test's next call (23 in phase 2, 23 in phase 3), or any earlier one (phase 4).
   void pause(int k) {
     arm();
     auto sink = session_.fresh_sink();
@@ -1411,14 +1670,14 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(26);
+    pause(23);
     auto const values = session_.read();
-    EXPECT_EQ(values.size(), 26u); // the readable set grew with display.range (P5f) and unit.power (P5p1)
+    EXPECT_EQ(values.size(), 32u); // the readable set grew with display.range (P5f), unit.power (P5p1) and the six transducer ids (P5p2)
     EXPECT_EQ(frame().size(), 1u);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
-    pause(28);
+    pause(23);
     auto const before = session_.log().size();
     auto report = session_.write({{Id{"rbw"}, Value{10e3}}});
     aborts_ = session_.log().writes_from(before);
@@ -1469,7 +1728,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(26);
+  run.pause(23);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
@@ -1660,12 +1919,17 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                        "FORM ASC", "FORM REAL,32", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
+                                       "MMEM:CDIR?", "MMEM:CAT?", "CORR:TRAN1:SEL?", "CORR:TRAN2:SEL?",
+                                       "CORR:TRAN1:STAT?", "CORR:TRAN2:STAT?",
+                                       "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?", "CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
+                                       "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
                                        "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?",
                                        std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
   std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
                                                "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
-                                               "SWE:COUN ", "UNIT:POW "};
+                                               "SWE:COUN ", "UNIT:POW ", "MMEM:CDIR ", "CORR:TRAN1:SEL ", "CORR:TRAN2:SEL ",
+                                               "CORR:TRAN1 ", "CORR:TRAN2 "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {
@@ -1685,7 +1949,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
       bool const known = std::ranges::find(exact, command) != exact.end() ||
                          std::ranges::any_of(with_argument, [&](auto const &prefix) { return command.starts_with(prefix) && command.size() > prefix.size(); });
       EXPECT_TRUE(known) << entry.path().filename() << " sends '" << command << "'";
-      for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM", "MMEM", "SOUR:"}) {
+      for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM", "SOUR:"}) {
         if (command.starts_with(never)) {
           EXPECT_EQ(command, "SOUR:TG:POW -40") << "a forbidden command: " << command;
         }

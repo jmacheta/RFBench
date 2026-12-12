@@ -923,6 +923,160 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
 
+// fsh.md §5 (P5p2): the transducer selection, state and unit; the field-strength factor moves the axis and
+// the frame unit (M13, M14); the test restores the selection, the state and the unit it found.
+TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
+  open();
+  // The found transducer values, through the targeted read of §2c (the state queries, no new catalog).
+  auto const found = device_->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
+                                    Id{"correction.transducer[1].unit"}, Id{"correction.transducer[2].state"},
+                                    Id{"correction.transducer[2].select"}, Id{"correction.transducer[2].unit"}},
+                                   progress_);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  auto const text_of = [](Values const &values, char const *id) -> std::string {
+    auto const *value = find(values, id);
+    return value != nullptr && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string{};
+  };
+  std::string const sel1_0 = text_of(found.value(), "correction.transducer[1].select");
+  std::string const unit1_0 = text_of(found.value(), "correction.transducer[1].unit");
+  std::string const sel2_0 = text_of(found.value(), "correction.transducer[2].select");
+  std::string const unit2_0 = text_of(found.value(), "correction.transducer[2].unit");
+  std::printf("[M13] found: [1] %s state %s unit %s; [2] %s state %s unit %s\n", sel1_0.c_str(),
+              show(*find(found.value(), "correction.transducer[1].state")).c_str(), unit1_0.c_str(), sel2_0.c_str(),
+              show(*find(found.value(), "correction.transducer[2].state")).c_str(), unit2_0.c_str());
+  write_ok(standard_write(), "standard");
+  auto const level = device_->read({Id{"ref_level"}, Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(level.has_value()) << level.error().message;
+  double const rlev0 = std::get<double>(*find(level.value(), "ref_level"));
+  std::string const unit0 = std::get<std::string>(*find(level.value(), "unit.power"));
+
+  // The primary factor: HE200A-500-3000.pritrd when the catalog holds it, else the first DBVM one.
+  auto const choices_of = [&](char const *id) {
+    for (Parameter const &p : device_->schema().parameters) {
+      if (p.id == id) {
+        return p.choices;
+      }
+    }
+    return std::vector<Choice>{};
+  };
+  auto const primaries = choices_of("correction.transducer[1].select");
+  std::string chosen;
+  for (Choice const &c : primaries) {
+    if (c.id == "HE200A-500-3000.pritrd") {
+      chosen = c.id;
+      break;
+    }
+  }
+  if (chosen.empty()) {
+    for (Choice const &c : primaries) { // the catalog carries no unit: select the candidates and read .unit (M14)
+      auto const probe = write({{Id{"correction.transducer[1].select"}, Value{c.id}}}, ("probe " + c.id).c_str());
+      if (probe.results.at(0).outcome == Outcome::rejected) {
+        continue;
+      }
+      auto const unit = device_->read({Id{"correction.transducer[1].unit"}}, progress_);
+      ASSERT_TRUE(unit.has_value()) << unit.error().message;
+      if (text_of(unit.value(), "correction.transducer[1].unit") == "DBVM") {
+        chosen = c.id;
+        break;
+      }
+    }
+  }
+  ASSERT_FALSE(chosen.empty()) << "no DBVM primary factor in the catalog";
+  std::printf("[M14] the chosen primary: %s\n", chosen.c_str());
+
+  // The selection write: applied, the written file name read back, no schema change (the axis stands).
+  auto const sel_report = write({{Id{"correction.transducer[1].select"}, Value{chosen}}}, "select");
+  ASSERT_EQ(sel_report.results.size(), 1u);
+  EXPECT_EQ(sel_report.results[0].outcome, Outcome::applied) << sel_report.results[0].message;
+  EXPECT_EQ(show(sel_report.results[0].value), chosen);
+  EXPECT_FALSE(sel_report.schema_changed);
+
+  // The combined write, the reverse of the §2c order: SEL before ON before UNIT:POW, and DUVM accepted
+  // only because the factor is on first (M14).
+  auto const combo = write({{Id{"unit.power"}, Value{std::string{"DUVM"}}},
+                            {Id{"correction.transducer[1].state"}, Value{true}},
+                            {Id{"correction.transducer[1].select"}, Value{chosen}}},
+                           "combined");
+  ASSERT_EQ(combo.results.size(), 3u);
+  for (auto const &r : combo.results) {
+    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  }
+  EXPECT_TRUE(combo.schema_changed) << "the factor moved the axis to DUVM";
+  ASSERT_NE(find(combo.changed, "unit.power"), nullptr);
+  ASSERT_NE(find(combo.changed, "ref_level"), nullptr) << "the factor shifted the reference level (M14)";
+  std::printf("[M14] ref_level after the factor: %s\n", show(*find(combo.changed, "ref_level")).c_str());
+  auto const unit_after = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(unit_after.has_value()) << unit_after.error().message;
+  EXPECT_EQ(show(*find(unit_after.value(), "unit.power")), "DUVM");
+  auto const frames = measure(1, 20s);
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0]->channels[0].unit, "dBµV/m") << "the frame comes in the transducer's unit (M14)";
+  for (char const *id : {"correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
+                         "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit"}) {
+    EXPECT_NE(find(frames[0]->provenance, id), nullptr) << "provenance lacks " << id;
+  }
+
+  // Switching the factor off restores the axis and the five choices.
+  write_ok({{Id{"correction.transducer[1].state"}, Value{false}}}, "state off");
+  auto const unit_back = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(unit_back.has_value()) << unit_back.error().message;
+  EXPECT_EQ(show(*find(unit_back.value(), "unit.power")), unit0);
+
+  // The secondary FSH-Z38: select, on, off; the axis stays.
+  auto const secondaries = choices_of("correction.transducer[2].select");
+  std::string secondary;
+  for (Choice const &c : secondaries) {
+    if (c.id == "FSH-Z38.sectrd") {
+      secondary = c.id;
+      break;
+    }
+  }
+  if (secondary.empty() && !secondaries.empty()) {
+    secondary = secondaries.front().id;
+  }
+  ASSERT_FALSE(secondary.empty()) << "no secondary factor in the catalog";
+  write_ok({{Id{"correction.transducer[2].select"}, Value{secondary}}}, "secondary select");
+  write_ok({{Id{"correction.transducer[2].state"}, Value{true}}}, "secondary on");
+  auto const unit_mid = device_->read({Id{"unit.power"}}, progress_);
+  ASSERT_TRUE(unit_mid.has_value()) << unit_mid.error().message;
+  EXPECT_EQ(show(*find(unit_mid.value(), "unit.power")), unit0) << "a dB secondary leaves the axis";
+  write_ok({{Id{"correction.transducer[2].state"}, Value{false}}}, "secondary off");
+
+  // Restore what the session found (bench rules): the selections — re-selected when they are catalog ids,
+  // left selected-but-off and said aloud when they are none — the states, the unit and the reference level.
+  auto const in_choices = [](std::vector<Choice> const &choices, std::string_view id) {
+    return std::ranges::any_of(choices, [&](Choice const &c) { return c.id == id; });
+  };
+  if (!sel1_0.empty() && in_choices(primaries, sel1_0)) {
+    write_ok({{Id{"correction.transducer[1].select"}, Value{sel1_0}}, {Id{"correction.transducer[1].state"}, Value{false}}},
+             "restore the primary selection");
+  } else {
+    std::printf("[M13] the primary selection found (%s) is not a catalog id; the factor %s stays selected and off — there is no deselect\n",
+                sel1_0.empty() ? "nothing" : sel1_0.c_str(), chosen.c_str());
+    write_ok({{Id{"correction.transducer[1].state"}, Value{false}}}, "the chosen factor off");
+  }
+  if (!sel2_0.empty() && in_choices(secondaries, sel2_0)) {
+    write_ok({{Id{"correction.transducer[2].select"}, Value{sel2_0}}, {Id{"correction.transducer[2].state"}, Value{false}}},
+             "restore the secondary selection");
+  } else {
+    std::printf("[M13] the secondary selection found (%s) is not a catalog id; %s stays selected and off\n",
+                sel2_0.empty() ? "nothing" : sel2_0.c_str(), secondary.c_str());
+    write_ok({{Id{"correction.transducer[2].state"}, Value{false}}}, "the secondary off");
+  }
+  write_ok({{Id{"unit.power"}, Value{unit0}}, {Id{"ref_level"}, Value{rlev0}}}, "restore the unit and the level");
+  auto const restored = device_->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
+                                       Id{"correction.transducer[2].state"}, Id{"correction.transducer[2].select"},
+                                       Id{"unit.power"}, Id{"ref_level"}},
+                                      progress_);
+  ASSERT_TRUE(restored.has_value()) << restored.error().message;
+  std::printf("[M13] restored: [1] %s %s; [2] %s %s; unit %s; ref_level %s\n",
+              show(*find(restored.value(), "correction.transducer[1].select")).c_str(),
+              show(*find(restored.value(), "correction.transducer[1].state")).c_str(),
+              show(*find(restored.value(), "correction.transducer[2].select")).c_str(),
+              show(*find(restored.value(), "correction.transducer[2].state")).c_str(),
+              show(*find(restored.value(), "unit.power")).c_str(), show(*find(restored.value(), "ref_level")).c_str());
+}
+
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
 // smallest span the FSH accepts (§2c); the window goes back to what the session found.
 TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {

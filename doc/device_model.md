@@ -292,6 +292,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.preamp` | boolean | preamplifier or LNA |
 | `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |
 | `spectrum.single_sweep` | action | arm one sweep; its frame comes from `acquire` |
+| `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
 | `device.mode` | choice | the device's mode; a change changes the schema |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator |
 
@@ -310,6 +311,15 @@ the unit strings of the schema follow, so clients re-read them. Differences stay
 `spectrum.display_range`, `ref_level.offset`, attenuation, the ENBW ratio; a limit threshold in dB stays dB. A device
 without a unit command has no such parameter and stays in dBm; layer 2 reads the unit from the frame and does not assume
 dBm.
+
+**Transducers.** A device that holds transducer factors carries, per transducer `c`, the parameters
+`correction.transducer[c].state` (boolean: the factor is applied to the measurement), `correction.transducer[c].select`
+(choice: the factor the device holds — its choices are the factor names the device reports, read at open and on a
+refresh, and the label of a choice carries no extension) and `correction.transducer[c].unit` (read-only text: the unit
+of the selected factor). All three carry the tag `correction.transducer` and are `shapes_data`: the factor moves every
+level, and with a field-strength factor the unit of the axis and of the frames follows it (Units above). A state or
+select change that changes the level unit or the unit choices is a schema change (`WriteReport::schema_changed`, §7;
+`Sink::schema_changed()` in `acquire`, §4.3). A device without transducers has none of these parameters.
 
 ## 6. Frames
 

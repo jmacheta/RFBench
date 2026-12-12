@@ -63,6 +63,13 @@ struct FshPoll {
   std::string unit;         // the level unit, the manual's spelling
 };
 
+// One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers` (fsh.md §3): the name and the
+// extension, `pritrd` for a primary factor, `sectrd` for a secondary, `isotrd` for an isotropic one.
+struct FshTransducerFile {
+  std::string name;
+  std::string extension;
+};
+
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct FshOptions {
   std::chrono::milliseconds status_interval{10000}, sweep_limit_floor{60000}, mode_switch_limit{18000};
@@ -139,6 +146,16 @@ struct FshOptions {
  * @return the percent, nothing when there is no battery, or Code::device_error for a number outside 0-100
  */
 [[nodiscard]] device::Result<std::optional<double>> parse_fsh_charge(std::string_view reply);
+
+/**
+ * Takes the reply of `MMEM:CAT?` in the transducer directory apart: the two disk numbers, then name, extension,
+ * size, date and time per file (fsh.md §3).
+ *
+ * @param reply one line, the fields separated by `,`
+ *
+ * @return the files, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<std::vector<FshTransducerFile>> parse_fsh_transducer_catalog(std::string_view reply);
 
 /**
  * Opens an FSH over a stream the caller chose: the real device through Driver::open, a test through transport::replay. Checks the

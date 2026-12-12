@@ -54,8 +54,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - the Details pane under the work area when the Details key is pressed: the device's values as a plain list, and
     the provenance of the shown frame under every plot.
   - The panel is built from the schema: the softkey keys are the groups of the parameters' tags (Frequency, Bandwidth,
-    Amplitude, Sweep, and More for everything a tag does not name), as on an analyzer's menu; a key opens only its
-    group's fields, the same key or Escape closes it.
+    Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key opens
+    only its group's fields, the same key or Escape closes it.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
     (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
@@ -84,17 +84,27 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   no more than the display's rate.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
-  checkbox per plot (off by default) lets uPlot scale to the data instead; a device that does not carry both tags autoscales.
+  checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
+  stable level axis (P5s1): the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
+  on or the frame's x window changes — generic, no device-specific code.
   The level unit is the schema's: the settings line and the reference-level field show the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
+- **Transducers**: the parameters tagged `correction.transducer` (device model §5) sit in the Transducers group — the
+  factor selection as a select of the device's factor names, the state as a switch, the unit as read-only text. Nothing
+  is device-specific: the Transducers key is always present, and for a device without the tag it is empty and shows no
+  fields; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
+  factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
+  visible in the Details pane.
 
 ## Tests
 
 - Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above; `m` as mega in a `Hz` unit and
   as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above),
-  `plot.test.ts` the level-axis helper (the two tags → the range, or null when a tag is missing), `groups.test.ts` the
-  tag-to-softkey-group mapping, `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
+  `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
+  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `groups.test.ts` the
+  tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
+  it keeping the key empty), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback) and `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left).

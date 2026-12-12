@@ -2,7 +2,7 @@
 
 Step P7a implements the spectrum analyzer mode and the device settings; step P7b the tracking generator, the network analyzer mode, markers and native measurements. Facts
 marked "v1" come from `attic/v1/plugins/fsh/fsh_plugin.cpp` and `attic/v1/tests/data/fsh_*.jsonl`, a source of facts only. Facts marked M1–M9 are measured by the P7a
-hardware tests and M10–M12 by the P5p1 hardware tests, written into the place §5 names before the code relies on them.
+hardware tests, M10–M12 by the P5p1 hardware tests and M13–M14 by the P5p2 hardware test, written into the place §5 names before the code relies on them.
 
 ## 1. Identity and connection
 
@@ -68,6 +68,14 @@ hardware tests and M10–M12 by the P5p1 hardware tests, written into the place 
 | `FORM REAL,32` | the trace format the continuous watch holds across its frames (§2d): written once when the watch starts reading traces and the instrument is not already in it; `FORM ASC` is written when the watch ends (idle, close) or a read is abandoned |
 | `ABOR` | ends the running measurement |
 | `SYST:POW:SOUR?`; `SYST:POW:STAT?` | `ADAP` or `BATT`; charge in percent, `99.1e+36` when none |
+| `MMEM:CDIR?` | the current directory, quoted: `"\Public"` (bench 2026-12-11) |
+| `MMEM:CDIR '<dir>'` | changes the current directory; the plugin sends it only to `\Public\Transducers` and back to the directory `MMEM:CDIR?` read before it, in the same round trip as the catalog query (§2b) |
+| `MMEM:CAT?` | in the Transducers directory: the two disk numbers, then 9 fields per file — name, extension, size, modification date (year, month, day) and time (hour, minute, second) (§3); 92 files on the bench: 83 `pritrd`, 4 `sectrd`, 5 `isotrd` |
+| `CORR:TRAN<c>:SEL '<name>.<ext>'` | selects the transducer factor `<c>` (1 primary, 2 secondary) by file name, quoted (§3); a name that does not exist creates a new factor (K40) — the plugin sends only names from the catalog just read |
+| `CORR:TRAN<c> ON`, `CORR:TRAN<c> OFF` | switches the factor on and off; a factor must be selected first (K40) |
+| `CORR:TRAN<c>:SEL?` | `""` when no factor is selected, else the factor's label, quoted — the label need not be the file name (§3) |
+| `CORR:TRAN<c>:STAT?`; `CORR:TRAN<c>?` | `0` or `1`; **no reply when no factor is selected** — never sent in that state (§3) |
+| `CORR:TRAN<c>:UNIT?` | the factor's unit by SCPI name (`DBVM`, `DBAM`, `DB`; §3); **no reply when no factor is selected** |
 | `SYST:ERR?` | the error query of `Scpi::command` |
 
 The settings query, fields numbered 1–22:
@@ -84,8 +92,15 @@ booleans `0` or `1`. Pure function `parse_fsh_settings` (`Result<FshSettings>`):
 18, 20) or outside the manual's unit list (field 22) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 have no parameter in P7a.
 
 **Never send:** `*RST`, `SYST:PRES` (reset the setup); any `INST` but `INST SAN` (the network analyzer runs the generator); `SYST:COMM:*` (changes the
-network address), `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …; queries such as `MMEM:CAT?` are allowed, hardware_bench.md rule 8); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` was on this
+network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` was on this
 list until P5e: the continuous watch (§2d) sends it and turns it off at idle and close, so the instrument is left as the next open found it.
+
+Any other `MMEM` command stays forbidden. The transducer read of P5p2 is allowed and scoped: its queries (`MMEM:CDIR?`, `MMEM:CAT?`, `SEL?`, `STAT?`,
+`UNIT?`) are allowed by hardware_bench.md rule 8, and the owner's transducer decision (plan P5p) allows the two `MMEM:CDIR` writes — only to
+`\Public\Transducers` and back to the directory `MMEM:CDIR?` read before it, in the same round trip as the catalog query (`MMEM:CDIR` changes the working
+directory only, no file). `CORR:TRAN<c>:SEL` only with a file name from the catalog just read — never with any other text and never `SEL ''`, for a name
+the FSH does not hold creates a new factor (K40). The `STAT?` and `UNIT?` queries are never sent while no factor is selected (§3): they get no reply in
+that state and hang the connection.
 
 ## 2a. Models
 
@@ -106,9 +121,20 @@ Sequence (each a checked `Scpi::command` unless noted; a queue error fails open 
 4. `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM` (a sweep waiting for a trigger never ends). No `UNIT:POW` is written:
    the open reads the level unit as field 22 of the settings query and the instrument keeps the unit it had.
 5. The settings query; `SYST:POW:SOUR?`; `SYST:POW:STAT?` (queries).
+6. The transducer read (§3): `MMEM:CDIR?` (query — the directory the catalog read returns to); `MMEM:CDIR '\Public\Transducers'` (checked);
+   `MMEM:CAT?` (query — the factor catalog, which the FSH answers on one line: the bench's 92 files arrived as a single reply, 2026-12-11; `Scpi::query`
+   reads it); `MMEM:CDIR '<the directory of the first query>'` (checked, in the same round trip as the catalog query);
+   `CORR:TRAN1:SEL?` and `CORR:TRAN2:SEL?` (one query each: a factor's label may hold the `;` that separates replies); then
+   `CORR:TRAN<c>:STAT?;:CORR:TRAN<c>:UNIT?` for each selected transducer only, in one line (these two queries get no reply while no factor is
+   selected and hang the connection — §3). Pure function `parse_fsh_transducer_catalog` (`Result<std::vector<FshTransducerFile>>`,
+   `struct FshTransducerFile { std::string name; std::string extension; }`): a reply with fewer than two fields, a field count after the two disk
+   numbers that is no multiple of nine, or a non-number size field is `Error{Code::device_error}` naming the reply. A checked command that fails, or a
+   query with no reply or an unparseable reply, fails open with `Error{Code::device_error}` like the rest of open.
 
-After open: `Schema::device_label` is `R&S <model> (<firmware>)`, e.g. `R&S FSH20 (V3.50)`; `continuous` true; nothing pending; settings sequence 1. Other settings stay as
-the FSH kept them between sessions (`fsh_settings.jsonl` line 22 opens at 433.92 MHz, span 2 MHz, RBW 30 kHz auto; `fsh_spectrum.jsonl` line 22 at the factory state).
+After open: `Schema::device_label` is `R&S <model> (<firmware>)`, e.g. `R&S FSH20 (V3.50)`; `continuous` true; nothing pending; settings sequence 1; the
+`correction.transducer[1|2].select` choices are the catalog's factor names (§3, §4). Other settings stay as
+the FSH kept them between sessions (`fsh_settings.jsonl` line 22 opens at 433.92 MHz, span 2 MHz, RBW 30 kHz auto; `fsh_spectrum.jsonl` line 22 at the factory state);
+the transducer selection and state persist between sessions too, and open reads them and leaves them (§3).
 
 **Mode switch** (v1 `fsh_plugin.cpp:887–925`, `:715–745`; also run by a write of `mode` = `analyzer`):
 
@@ -128,16 +154,19 @@ failed write. The unit is not among them: close leaves what the user chose, like
 ## 2c. Read, write, run
 
 - `read(ids)` queries the device: the settings query for the spectrum values, `INST?` for `mode`, the two power queries. `continuous`, `options` and `sweep.points` come
-  from the plugin's copy. In single measurement a pending measurement stays pending; in continuous mode `read` first finishes a pending trace read and keeps its
+  from the plugin's copy. The read of every id (the refresh and the read at the start of a watch) re-reads the transducer catalog and state of §2b step 6; a read
+  that names a `correction.transducer` id queries the state (`SEL?`, then `STAT?`/`UNIT?` for the selected transducers) and matches it against the catalog the
+  open or the last refresh read, without a new catalog. In single measurement a pending measurement stays pending; in continuous mode `read` first finishes a pending trace read and keeps its
   frame in `held` (§2d). `INST?` other than `SAN` is `Error{Code::device_error}` with the message of §2d's mode check.
 - Every `Device` method first reads an awaited reply (§2d) and keeps it for `acquire`: reading `*ESR?` clears the register, so a dropped reply loses the end.
 - `write` applies the entries in the order below; results are in request order. An entry is `rejected` with a message naming the id and the reason when its id is
   unknown or read-only, its value has the wrong type, is not finite or is outside its choices, or it is `sweep.points` other than 631 (`the FSH sweeps 631 points`). A
   refused command makes its entries `rejected` with the `Scpi::command` message (`'<command>': the instrument reports <entry>`). The write continues with the other
   entries and returns `Error` only for a transport failure.
-- Order (v1 `fsh_plugin.cpp:1069–1124`, mode first): (1) `mode`; (2) `unit.power`; (3) the window; (4) `rbw.auto`, `rbw`; (5) `vbw.auto`, `vbw`; (6) `trace[1].mode`,
-  `trace[1].average_count`, then `detector` (the trace mode couples the detector); (7) `attenuation.auto` = true; (8) `ref_level.offset`, `ref_level` (with automatic
-  attenuation the level sets the attenuation), `display.range`; (9) `attenuation.auto` = false, `attenuation`; (10) `preamp`; (11) `sweep_time.auto`, `sweep_time`; (12) `continuous`:
+- Order (v1 `fsh_plugin.cpp:1069–1124`, mode first): (1) `mode`; (2) the transducers — for `c` = 1 then 2, `.select` before `.state` whatever the request
+  order (the FSH needs the selection before the switch, K40); (3) `unit.power`; (4) the window; (5) `rbw.auto`, `rbw`; (6) `vbw.auto`, `vbw`; (7) `trace[1].mode`,
+  `trace[1].average_count`, then `detector` (the trace mode couples the detector); (8) `attenuation.auto` = true; (9) `ref_level.offset`, `ref_level` (with automatic
+  attenuation the level sets the attenuation), `display.range`; (10) `attenuation.auto` = false, `attenuation`; (11) `preamp`; (12) `sweep_time.auto`, `sweep_time`; (13) `continuous`:
   copy; `false` sends `INIT:CONT OFF` when the FSH sweeps continuously (unchecked, no read-back) and clears the `sweeping` state, `true` sends nothing — `acquire`
   starts the sweep (§2d). A write
   that sent settings commands while the FSH sweeps continuously stamps the time (a mode switch stamps too): the first frame after it waits one sweep time plus 100 ms (§2d).
@@ -146,6 +175,18 @@ failed write. The unit is not among them: close leaves what the user chose, like
   −30 dBm), so `changed` carries `ref_level` with the converted value and the sequence rises once. A write that applies a unit
   change is a schema change (`schema_changed` true; a write of the unit the instrument already holds changes nothing): the
   schema's `ref_level` unit string and the frame unit follow the selection (device model §5 Units).
+- **Transducers.** `.select` sends `CORR:TRAN<c>:SEL '<id>'` with the id, the file name from the catalog the open or the last refresh read (§2b, §3); an id
+  outside that transducer's list is `rejected` with the reason and sends nothing — the FSH creates a new factor for a name it does not hold (K40). `.state` sends
+  `CORR:TRAN<c> ON|OFF`; a `.state` entry while no factor is selected is `rejected` and sends nothing: the plugin sends no transducer command in that state, for
+  the instrument answers the state queries with an execution error there and hangs the connection (§3). After the commands, every transducer that received one is
+  read back in one line — `STAT?` and `UNIT?` after a `.select` entry, `STAT?` after a `.state` entry (safe: a factor is selected then) — into the plugin's copy.
+  The read-back of `.select` is the plugin's copy, the written file name: `SEL?` answers the factor's label, which need not be the file name (§3), so the device
+  does not report the selection the way the schema carries it. The transducers come before `unit.power`: a field-strength factor switched on moves the axis to its
+  unit (§3), so a unit written in the same request is the one the factor leaves the instrument in; a `unit.power` entry of such a write is checked against the
+  manual's whole list, for the switch may move the axis and the instrument refuses what its final state does not accept (§3). A `CORR:TRAN` command is a settings command: a write that sent
+  one ends with the one settings query of the read-back bullet, so the axis unit, the `ref_level` the factor shifted (M14) and the schema's choices follow it. A
+  write that sent a transducer command is a schema change when the axis unit moved and the `unit.power` choices with it (§4); the sequence rises for the
+  `shapes_data` values as for any other.
 - **Pairs.** In each pair the auto entry's command precedes the value's: `…:AUTO OFF` then the value. A lone value sends only the value command; the FSH then switches
   the value's auto switch off (M1, measured for RBW, VBW, attenuation and sweep time). `BAND:AUTO OFF`, `BAND:VID:AUTO OFF`, `INP:ATT:AUTO OFF` and `SWE:TIME:AUTO OFF` are accepted.
 - **Window.** `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` act in request order on (center, span) of the last settings query: `start` keeps the stop, `stop`
@@ -165,7 +206,8 @@ failed write. The unit is not among them: close leaves what the user chose, like
 - **Read-back.** A write that sent a settings command (the unchecked `INIT:CONT` commands, `INST?` and an all-rejected write are none) ends with one settings query. An entry whose read-back differs from the request is `coerced` with the
   read-back; numbers are equal when `|a − b| ≤ 1e-6 + 1e-9·|a|`. `changed` has every value that differs from the copy before the write. The settings sequence rises by
   one when the write sent a command for a `shapes_data` parameter or a `shapes_data` value changed; `schema_changed` is true when the write applied a `unit.power` change
-  and false otherwise (one static range per row; the attenuation range does not depend on the preamp, M2).
+  or a transducer command moved the axis unit and the `unit.power` choices with it (Transducers above), and false otherwise (one static range per row; the attenuation
+  range does not depend on the preamp, M2).
 - Off-step values (RBW 4 kHz, attenuation 7 dB) are sent as given (device model §4.2); the FSH rounds them (v1 `fsh_plugin.cpp:1013`; M2: RBW 4 kHz reads back 3 kHz, attenuation 7 dB reads back 5 dB, both `coerced`). A value out of the FSH's range is refused with
   a queue entry: span 30 GHz gives `-222,"Data out of range;Span[0] out of range."` (not clamped; the entry is `rejected`, `FREQ:CENT` is still applied), a manual sweep time of 0.01 s
   or less gives `-222,"Data out of range;SweepTime[0] out of range."` (M2, M3). With the preamp on, 40 dB attenuation is accepted.
@@ -185,6 +227,11 @@ the start of the call or — when the call begins with a pending `trace` read �
 status poll or query; a pass that ends on a stop reason does not run it. Not `SAN`:
 `sink.changed({mode})` (no `schema_changed`:
 the schema is mode-independent), then `Error{Code::device_error}`, message `the FSH is in the mode <reply>; write mode analyzer to return`.
+
+**Transducers and the polls.** No status poll sends a transducer query. A front-panel transducer change that moves the axis — a field-strength factor
+switched on or off (§3) — reaches the schema through the `UNIT:POW?` the poll already reads, and the `unit.power` choices follow the axis unit (§4); a change
+that does not move the axis (a selection swap, a `dB` factor switched on) is seen by the next `read({})`, the read at the start of a watch and the Refresh
+button (§2c).
 
 ### Continuous mode
 
@@ -290,8 +337,9 @@ Measured on the bench through `rfb serve --log-level trace` (P5d, P5k); FSH20 V3
 | --- | --- | --- |
 | Per frame, continuous | `*CLS;:INIT;*OPC` + 4–5 × `*ESR?` + `STAT:QUES?;:STAT:QUES:POW?` + `TRAC:DATA? TRACE1` in ASCII: 7–8 writes, 6–7 round trips, ~1.05 s per frame | P5e: `FORM REAL,32;TRAC:DATA? TRACE1` + `FORM ASC`: 2 writes, 1 round trip (~0.09 s read) per frame, 7.8–10.9 frames/s. P5k: `TRAC:DATA? TRACE1` with the watch holding `FORM REAL,32`: 1 write, 1 round trip (median 53–67 ms on the bench) per frame, `FORM REAL,32` once per watch; measured 13.0–16.8 frames/s on the owner's unit and 17.9–18.9 on the bench unit |
 | Per frame, single measurement | as before | unchanged |
-| Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?`, 1 round trip; single: unchanged |
-| Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c) |
+| Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?`, 1 round trip; single: unchanged; no poll reads a transducer query (§2d) |
+| Per open and per `read({})` | the open's settings and power queries; the read's settings query + `INST?` + power queries | plus the transducer read of §2b step 6 at open and at the read of every id: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR`: 4 round trips) + `SEL?` ×2 + one state line when a factor is selected (§2c, §3) |
+| Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c); a transducer write adds its `CORR:TRAN` commands and one read-back line (§2c) |
 
 The continuous status poll reads `;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?` with the flags (one round trip, five values), the
 settings query reads `DISP:TRAC:Y?` and `UNIT:POW?` as its fields 21 and 22 (one round trip, 22 values); neither adds a command per
@@ -310,6 +358,43 @@ frame.
   −30 dBm reads back 76.99 dBµV, 7.071e-3 V, 1e-6 W and back to −30 dBm); the display range stays dB. The field units `DUVM`, `DUAM`,
   `V_M`, `W_M2` of the manual's list are refused with `-221,"Settings conflict;Unit not supported for current..."` while no transducer
   makes them available (bench 2026-12-11; P5p2); the schema's choices are the five the instrument accepts in its current state.
+- **Transducer catalog (P5p2).** The FSH holds the transducer factors as files in `\Public\Transducers` (`MMEM:CDIR?` answers
+  `"\Public"` on the bench); `MMEM:CAT?` there answers the two disk numbers first, then 9 fields per file — name, extension, size, modification date
+  (year, month, day) and time (hour, minute, second) — on one line, the fields separated by `,` (bench 2026-12-11: the 92-file catalog arrived as
+  one `,`-separated reply line; `Scpi::query` reads it). The bench catalog (2026-12-11) holds 92 files: 83 `pritrd` (primary factors),
+  4 `sectrd` (secondary: `FSH-Z38`, `PreAmp`, `RAM`, `TSEMFZ2 example`) and 5 `isotrd` (isotropic factors: `RFEX_Dummy`, `TS-EMF_Example`,
+  `TSEMF-B1_typical`, `TSEMF-B2_typical`, `TSEMF-B3_typical`); names hold spaces (`HA-Z350 700-4000`, `HL300 450-8000`). The plugin lists the
+  `pritrd` files as the choices of `correction.transducer[1].select` and the `sectrd` files as those of `[2]` (id `<name>.<ext>`, label `<name>`),
+  and sends neither the `isotrd` files nor a name the catalog does not hold: `SELect` creates a new factor for a name that does not exist (K40).
+- **Transducer state table** (bench FSH20 V3.50, 2026-12-11; the same for `CORR:TRAN1` and `CORR:TRAN2`):
+
+  | State | `SEL?` | `STAT?` (and `CORR:TRAN<c>?`) | `UNIT?` |
+  | --- | --- | --- | --- |
+  | no factor selected | `""` | no reply: the instrument logs `-200,"Execution error"` and the connection stays stuck — later queries time out — until it is reopened; a `SYST:ERR?` on the new connection may read `-410,"Query interrupted"` | no reply (the same) |
+  | selected, off | the factor's label, quoted: `"HE200A-500-3000"`, `"CBL6111 "`, `"R&S HFH2-Z2 "` | `0` | the factor's unit: `DBVM`, `DBAM` |
+  | selected, on | the label | `1` | the unit |
+
+  The plugin never sends `STAT?` or `UNIT?` while `SEL?` answers `""` (§2b, §2c); the two `SEL?` queries go one per round trip, because a label may hold
+  the `;` that separates replies. A combined state line separates its queries with `;:` as the settings query does: the FSH drops a query that follows a
+  bare `;` (bench 2026-12-11: `CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?` answered three values, the second state query
+  gone; with `;:` throughout, four). `SEL?` answers the factor's label, which need not be the file name (`HFH2-Z2.pritrd` holds the label `R&S HFH2-Z2 `):
+  the plugin trims the reply's quotes and whitespace and matches it against the catalog names exactly; a label that matches none is reported as the
+  selection's value as it stands, and the web UI shows a choice value outside its choices as an empty select, the value staying in the Details pane
+  ([webui.md](../webui.md)). The file name a write selects is the plugin's copy and its read-back (§2c). The error queue belongs to the instrument, not
+  to the connection: entries a stuck query left survive reopening (bench 2026-12-11), so a probe's next `SYST:ERR?` may read a stale `-410`; the plugin
+  leaves no entries behind, for it never sends a query that hangs, and the open's `*CLS` clears the queue (§2).
+- **Unit interplay with a transducer** (bench 2026-12-11; K40op §3.4.1). A `DBVM` (dBµV/m) primary switched on puts the axis in `DUVM` and shifts the
+  reference level by the factor's maximum value (−30 dBm reads 107.5 dBµV/m with `HE200A-500-3000`); the instrument then accepts `UNIT:POW DUVM`,
+  `V_M` and `W_M2` and refuses the other six with `-221,"Settings conflict;Unit not supported for current..."`. Switching it off restores the axis
+  (`DBM`) and the reference level (−30). A `DBAM` (dBµA/m) primary fixes the axis in `DUAM` (−30 dBm reads 45.89 dBµA/m with `HFH2-Z2`) and accepts
+  `UNIT:POW DUAM` only. A `DB` secondary (`FSH-Z38`) leaves the axis untouched and the five units selectable, but shifts the reference level by the
+  factor's value like any transducer (−30 dBm reads −22.44 dBm with `FSH-Z38`, bench 2026-12-11); the field units stay refused. Without a
+  transducer the five units are the ones the instrument accepts (M10). The schema's `unit.power` choices follow the axis unit the settings query and the
+  status poll read (§4): `DUVM`, `V_M` or `W_M2` → those three; `DUAM` → `DUAM`; otherwise the five. K40op §3.4.1 deactivates V and W with a `dB`
+  transducer; the bench FSH V3.50 accepts them with a `dB` secondary — the schema offers the five, and an instrument that refuses one answers `-221`
+  (the entry `rejected` with the queue message). No `DB` or `W_M2` primary exists in the bench catalog; a `W_M2` axis is offered the `DUVM` family.
+- **The transducer selection persists between sessions** like every other setting (§2b): open reads it and leaves it. There is no documented deselect,
+  so a factor stays selected once chosen; the plugin and the hardware tests leave a selected factor switched off (§5).
 
 ## 4. Schema
 
@@ -327,13 +412,16 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `detector` | choice | `auto_peak` (`APE`, tag_value `peak`: positive peaks only, v1), `peak` (`POS`), `neg_peak` (`NEG`), `sample` (`SAMP`), `rms` (`RMS`) | rw | yes | `spectrum.detector` | field 7 / `DET` | P7a |
 | `trace[1].mode` | choice | `clear_write` (`WRIT`), `max_hold` (`MAXH`), `min_hold` (`MINH`), `average` (`AVER`) | rw | yes | `spectrum.trace_mode` | field 8 / `DISP:TRAC:MODE` | P7a |
 | `trace[1].average_count` | integer | 1–999 (v1) | rw | yes | `spectrum.average_count` | field 9 / `SWE:COUN` | P7a |
-| `unit.power` | choice | `DBM`, `DBUV`, `DBMV`, `V`, `W` — the id is the manual's spelling and what is sent; `label` and `tag_value` the symbol the instrument shows: dBm, dBµV, dBmV, V, W (§3) | rw | yes | `spectrum.level_unit` | field 22 / `UNIT:POW`; a write is a schema change (§2c) | P5p1 |
-| `ref_level`, `ref_level.offset` | real, the level unit; dB | −120 to 30 dBm, converted with the unit like the value (display only, not enforced; the field takes the converted number, §3); −200 to 200 (v1) | rw | yes | `spectrum.ref_level` | fields 10, 11 / `DISP:TRAC:Y:RLEV`, `…:OFFS`; the `unit` string and the range follow `unit.power` | P7a, P5p1 |
+| `unit.power` | choice | the five `DBM`, `DBUV`, `DBMV`, `V`, `W` without a field-strength transducer on; `DUVM`, `V_M`, `W_M2` with a `DBVM` one on; `DUAM` with a `DBAM` one on (§3) — the id is the manual's spelling and what is sent; `label` and `tag_value` the symbol the instrument shows: dBm, dBµV, dBmV, V, W, dBµV/m, V/m, W/m², dBµA/m | rw | yes | `spectrum.level_unit` | field 22 / `UNIT:POW`; a write is a schema change (§2c); the choices follow the axis unit (§3) | P5p1, P5p2 |
+| `ref_level`, `ref_level.offset` | real, the level unit; dB | −120 to 30 dBm, converted with the unit like the value (display only, not enforced; the field takes the converted number, §3); no range in the field units `DUVM`, `V_M`, `W_M2`, `DUAM`, whose conversion to dBm depends on the factor the device holds (§3); offset −200 to 200 (v1) | rw | yes | `spectrum.ref_level` | fields 10, 11 / `DISP:TRAC:Y:RLEV`, `…:OFFS`; the `unit` string and the range follow `unit.power` | P7a, P5p1, P5p2 |
 | `display.range` | real, dB | 1 to 150 (measured 2026-12-11; the FSH rounds to whole dB) | rw | no | `spectrum.display_range` | field 21 / `DISP:TRAC:Y` | P5f |
 | `attenuation`, `attenuation.auto` | real, dB; boolean | 0 to 40, step 5 (v1; the same with the preamp, M2) | rw | yes | `spectrum.attenuation` | fields 12, 13 / `INP:ATT`, `INP:ATT:AUTO` | P7a |
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | field 14 / `INP:GAIN:STAT` | P7a |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | min 0.02 s in auto, manual below 0.02 s refused (M3), max 1000 (v1) | rw | yes | `spectrum.sweep_time` | fields 15, 16 / `SWE:TIME`, `SWE:TIME:AUTO` | P7a |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; false: `INIT:CONT OFF` while sweeping, measures only when armed; true: `acquire` reads the continuously running sweep (§2d) | P7a |
+| `correction.transducer[1].state`, `correction.transducer[2].state` | boolean | false while no factor is selected | rw | yes | `correction.transducer` | `CORR:TRAN<c> ON/OFF`, `STAT?` read-back; a write while no factor is selected is rejected and sends nothing (§2c) | P5p2 |
+| `correction.transducer[1].select`, `correction.transducer[2].select` | choice | the factor file names the catalog holds: `pritrd` for [1], `sectrd` for [2]; id `<name>.<ext>`, label `<name>`; no value while nothing is selected (§3) | rw | yes | `correction.transducer` | `CORR:TRAN<c>:SEL '<name>.<ext>'`; an id outside the list is rejected and sends nothing; the read-back is the plugin's copy (§2c) | P5p2 |
+| `correction.transducer[1].unit`, `correction.transducer[2].unit` | text | the factor's unit by SCPI name: `DBVM`, `DBAM`, `DB` (§3) | r | yes | `correction.transducer` | `CORR:TRAN<c>:UNIT?`; nothing selected: no value | P5p2 |
 | `options`; `power_source` | text; choice | `mains` (`ADAP`), `battery` (`BATT`) | r | no | | `*OPT?` at open; `SYST:POW:SOUR?` | P7a |
 | `battery_percent` | real, % | 0–100; `std::monostate` when none | r | no | | `SYST:POW:STAT?` | P7a |
 | stream `spectrum` | `trace[1]` in the level unit vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT OFF` at idle/close; armed: `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a, P5p1 |
@@ -351,8 +439,12 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
   at its kept level: at most 0 dBm (v1 range), −10 dBm at port 1 (rule 1). In `SAN` the generator is off.
 - Every fixture's teardown, also on failure, closes the device. The network-mode test's teardown then opens with `open_fsh` once more (its mode switch leaves `SAN`,
   generator off) and closes (rule 4).
+- P5p2 selects and switches transducer factors on the bench FSH: `SEL` only with a file name from the catalog just read (a name the FSH does not hold would
+  create a factor, K40), `MMEM:CDIR` only to `\Public\Transducers` and back (§2), and no `STAT?`/`UNIT?` query while no factor is selected (§3). The test
+  restores the selection, the state and the level unit it found; there is no documented deselect, so a factor the test selected stays selected and switched
+  off, and the test says so (bench rules).
 
-### Measurements recorded in P7a and P5p1
+### Measurements recorded in P7a, P5p1 and P5p2
 
 | Id | Question | Test | Lands in |
 | --- | --- | --- | --- |
@@ -367,6 +459,8 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | M10 | Which units of the manual's list the bench FSH accepts in `SAN` without a transducer (the field units refused: a raw-SCPI probe, bench 2026-12-11) | `AFshWritesAndReadsBackTheLevelUnit` | §3 (five accepted, the field units refused), §4 (the choices) |
 | M11 | The reference level the instrument converts to when the unit changes | same | §2c, §3 (−30 dBm reads back 76.99 dBµV, 7.071e-3 V, 1e-6 W) |
 | M12 | The trace's numbers come in the selected unit: each unit's frame median follows the dBm median by that unit's conversion (§3) | same | §2d (Frame) |
+| M13 | Which transducer queries answer in which state; the catalog format; `SEL?` answers the factor's label, not the file name (raw-SCPI probes, bench 2026-12-11) | `AFshSelectsAndSwitchesATransducerFactor` (its open and writes run the state table) | §3 (state table), §2b |
+| M14 | Which units the instrument accepts with a `DBVM`, `DBAM` or `DB` transducer on; the axis and reference level a field-strength factor moves (raw-SCPI probes, bench 2026-12-11) | same (it confirms the `DBVM` path: axis `DUVM`, the three choices, the frame unit) | §3, §4 |
 
 ### Unit tests (suite `Fsh`, `rfbench_ut_fsh`)
 
@@ -379,7 +473,9 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
   0 ms read; the continuous trace block is read from
   the stream directly in 50 ms `read_until("\n")` slices, where one quiet line times out a whole chunk read — a chunk is recorded as one `rx` line and quiet lines
   sit between the chunks, or before the block when it arrives as one `rx`); (b) deleting
-  unanswered `INST?` polls of a mode switch beyond the first two (each kept one costs 1 s); (c) the one reply edit of `AnFshPollsStatusAtItsInterval`. Replay requires
+  unanswered `INST?` polls of a mode switch beyond the first two (each kept one costs 1 s); (c) the one reply edit of `AnFshPollsStatusAtItsInterval`; (d)
+  `AFshOpens.notransducers` sets the open's two `SEL?` replies to `""` and removes the state line that follows them — the bench holds a selection since the
+  P5p2 probes, and the edit is the state with nothing selected, which proves the open sends no query that hangs (§3). Replay requires
   every write to equal the next `tx` line, so a test that ends without `Error` proves the plugin sent the recorded lines.
 - **Calls.** A replay test opens with `open_fsh` on the replay stream and makes its hardware test's `Device` calls in the same order with the same `FshOptions`, up to its
   checks; calls that send nothing may be added. A spy `Stream` in `ut_fsh.cpp` wraps the replay and logs every write and reply; "sent" means its log.
@@ -392,7 +488,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `TheFshModuleLoads` | none | `PluginLibrary::load` of `rfbench_plugin_fsh`; `discover` of an empty context lists nothing |
 | `AnFshAddressIsParsedOrRejected` | none | `h` → port 5555, `h:6000` → 6000; empty host, `h:`, `h:x`, `h:0`, `h:65536`, `a:b:c`, `fsh:h?speed=2` → `invalid_argument` |
 | `AnIdnReplyIsAnFshOnlyForTheFourModels` | none | the bench reply holds; `Keysight Technologies,N9320B,CN0000,A.01`, `Rohde&Schwarz,FSH20,1` and `Rohde&Schwarz,FSH5,1,V1` do not |
-| `FshRepliesOfAnotherShapeAreDeviceErrors` | none | `parse_fsh_settings` of the §2 example with 21 fields, `x` in field 1, `XYZ` in field 7, `x` in field 21, `XYZ` in field 22 → `device_error`; 630 trace values and `SYST:POW:STAT?` `150` → `device_error`; `parse_fsh_real32_trace` of a reply with another header, a byte count other than 2524 and a length other than 2531 bytes → `device_error`; `fsh_flags("1024;4")` both flags, `"16;0"` uncalibrated only, `"0;0"` none; `parse_fsh_poll("1024;4;-30;100;DBUV")` both flags, −30 in the level unit, 100 dB, unit `DBUV`; four fields, no number in field 3 and no unit in field 5 → `device_error` |
+| `FshRepliesOfAnotherShapeAreDeviceErrors` | none | `parse_fsh_settings` of the §2 example with 21 fields, `x` in field 1, `XYZ` in field 7, `x` in field 21, `XYZ` in field 22 → `device_error`; 630 trace values and `SYST:POW:STAT?` `150` → `device_error`; `parse_fsh_real32_trace` of a reply with another header, a byte count other than 2524 and a length other than 2531 bytes → `device_error`; `fsh_flags("1024;4")` both flags, `"16;0"` uncalibrated only, `"0;0"` none; `parse_fsh_poll("1024;4;-30;100;DBUV")` both flags, −30 in the level unit, 100 dB, unit `DBUV`; four fields, no number in field 3 and no unit in field 5 → `device_error`; `parse_fsh_transducer_catalog` of a reply with the bench's fields (names with spaces, `pritrd`, `sectrd`, `isotrd`) parses to its files, and a one-field reply, a field count after the disk numbers that is no multiple of nine and a non-number size → `device_error` |
 | `AnFshAtAConfiguredAddressIsDiscovered` | loopback | one entry: label `R&S FSH20`, serial `120655/030`, `in_use` false; the server got only `*IDN?`; `fsh:LOCALHOST:<p>` and `fsh:localhost:<p>` together: one entry, one connection |
 | `AConfiguredAddressThatIsNoFshOrSilentIsNotListed` | loopback | Keysight reply, closed port, silent server (deadline now + 1 s): nothing listed; returns within deadline + 0.2 s |
 | `AnOpenFshIsListedInUseWithoutConnecting` | loopback | address in `context.open`: `in_use` true, label `R&S FSH`, zero connections |
@@ -405,10 +501,13 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshWritesAndReadsBackEverySetting` | `AFshReadsBackEverySetting` | each write: outcome and value as the recorded read-back (M2 values); `changed` holds the read-back differences; the sequence rises by one per write with a `shapes_data` command, not for `continuous` or `mode` `analyzer` |
 | `AnFshSpanBeyondTheModelIsReportedAsTheFshAnswers` | same, its last write | `sweep.span` 30 GHz with `sweep.center` 433.92 MHz: per M2, `rejected` with the `Scpi::command` message and the center `applied`, or `coerced`; no `Error` |
 | `AnFshWriteAppliesEntriesInTheDocumentedOrder` | `AFshWritesEverySettingInOneWrite` | sent commands in the §2c order (`UNIT:POW DBUV` between `INST?` and the window); results in request order |
-| `AnFshWriteThePluginRefusesSendsNothing` | `AFshOpens` | after open, one write: `mode` `network_analyzer`, `options`, `foo`, `rbw` `"x"`, `unit.power` `DUVM`: all `rejected`, nothing sent |
+| `AnFshWriteThePluginRefusesSendsNothing` | `AFshOpens` | after open, one write: `mode` `network_analyzer`, `options`, `foo`, `rbw` `"x"`, `unit.power` `DUVM`, `correction.transducer[1].select` `NOPE.pritrd`: all `rejected`, nothing sent |
 | `AnFshWritesAndReadsBackTheDisplayRange` | `AFshWritesAndReadsBackTheDisplayRange` | write `display.range` 50: `applied`, the read-back 50; the write's settings-query read-back carries field 21 |
 | `AnFshReadsTheLevelUnitAtOpen` | `AFshWritesAndReadsBackTheLevelUnit` | after the standard write, the read of `unit.power` has the value field 22 of the recording's settings replies holds (`DBM`); the schema's `ref_level` unit is `dBm` and `unit.power` carries the five choices with the symbols as `tag_value`s; the replay itself proves the open wrote no `UNIT:POW`, for every write must equal the next recorded line |
 | `AnFshWritesTheLevelUnitAndTheSchemaChanges` | same | the hardware test's calls in its order: write `unit.power` `DBM` (the unit the session holds): `applied`, `schema_changed` false, the sequence rises by one (the write sent a command for a `shapes_data` parameter, §2c); its frame has the channel unit `dBm`; write `DBUV`: `applied` with the read-back `DBUV`, `schema_changed` true, the schema's `ref_level` unit `dBµV` and its range −13.01 to 136.99 (the dBm range + 106.99, §4), `changed` carries `ref_level` 76.99 (M11); its frame has the channel unit `dBµV`, `unit.power` in the provenance, the write's settings sequence, and its median within 3 dB of the dBm frame's median plus 106.99; write `DBMV` (to keep the replay in the recording's order), then `V`: the schema's `ref_level` unit `V` and its range 2.236e-7 to 7.071 (the linear conversion of −120 and 30 dBm, §4) |
+| `AnFshTransducerCatalogIsReadAtOpen` | `AFshSelectsAndSwitchesATransducerFactor` | the open sent the §2b step-6 read in its order (`MMEM:CDIR?`, `MMEM:CDIR '\Public\Transducers'`, `MMEM:CAT?`, `MMEM:CDIR '\Public'`, `SEL?` ×2, the state line); the schema's `.select` choices are the catalog's `pritrd`/`sectrd` names — id `<name>.<ext>`, label `<name>` — and the five `isotrd` files are in neither list; `read({})` re-reads the catalog and the state; the targeted read of the transducer ids sends the state queries only — no `MMEM` in its writes |
+| `AnFshOpensWithNothingSelectedSendsNoStateQueries` | `AFshOpens.notransducers`, (d) | the open with both `SEL?` replies `""` sent no `CORR:TRAN…:STAT?` or `…:UNIT?` (the spy's writes hold none); `.state` false, `.select` and `.unit` no value; a `.state` write is `rejected` and sends nothing (§2c) |
+| `AFshSelectsATransducerFactorAndSwitchesItOn` | `AFshSelectsAndSwitchesATransducerFactor` | the hardware test's calls in its order: the targeted read holds the found values; the `.select` write `applied` with the written file name read back and `schema_changed` false (the axis stands); the combined write all `applied`, the commands sent `SEL` → `ON` → `UNIT:POW DUVM` (§2c order, the request's reverse), `schema_changed` true, `changed` carrying the shifted `ref_level` and `unit.power` (M14); the schema's `unit.power` choices `DUVM`, `V_M`, `W_M2` and `ref_level` unit `dBµV/m` with no range; the frame's channel unit `dBµV/m` and the six transducer ids in the provenance; the `[1].state` false write restores the axis and the five choices; the secondary select, on and off `applied` with the axis untouched; the found selection, state and unit go back |
 | `AnFshWindowWithStartAboveStopIsCoerced` | `AFshCoercesAWindowWithStartAboveStop` | write `sweep.start` above `sweep.stop`: the entries `coerced`, `FREQ:SPAN 10.000` and `FREQ:CENT` sent with the window collapsed onto the written edge (span 10 Hz); write `sweep.stop` below `sweep.start`: coerced likewise; the read-back equals the collapsed window |
 | `AnFshContinuousStatusPollReportsADisplayChange` | `AFshContinuousStatusPollSeesADisplayChange` | replay with the test's `status_interval`: the poll that reads the changed `DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?` values reports `changed` with `ref_level` 66.99 (−40 dBm converted, M11), `display.range` and `unit.power` `DBUV`, the sequence raised by one (`ref_level` is `shapes_data`) and one `schema_changed`; the frame of that watch carries the channel unit `dBµV`; the next poll, unchanged, reports nothing |
 | `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, `FORM REAL,32`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`, `INIT:CONT OFF` (idle); 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT OFF` (idle) |
@@ -423,7 +522,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshPollsStatusAtItsInterval` | `AFshOpens.status`, (c) fields 10 and 22 of the status poll's settings reply set to `-20` and `DBUV` | first `acquire`: sent `INST?`, settings query, power queries; `changed` has `ref_level` −20 and `unit.power` `DBUV` with sequence 2 and one `schema_changed`; second: only `INST?`, no `changed`. Plain `AFshOpens` (`AnUnchangedStatusReportsNothing`): first `acquire` reports no `changed` |
 | `AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort` | `AFshSweepsInZeroSpanAndWithAnAverage.late`, (a) 102 lines before the first measurement's first `*ESR?` reply | `sweep_limit_floor` 0, T = read-back sweep time + 0.3 s (0.4 s at 0.1 s): `timeout` after 2T to 2T + 0.11 s; no `ABOR` in the spy before the device is destroyed |
 | `AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement` | `AFshSweepsInZeroSpanAndWithAnAverage.lostreply`, (a) 800 lines after the first measurement's `STAT:QUES?` write | first `acquire`: `timeout` after 5 s to 5.2 s; second `acquire`: its first write is `INST?` (no `*ESR?` poll) |
-| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y`, `UNIT:POW ` and the five-value continuous status poll as well) and none of "never send" |
+| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y`, `UNIT:POW `, the five-value continuous status poll, the `MMEM:CDIR?`/`MMEM:CDIR `/`MMEM:CAT?` and `CORR:TRAN…` commands of §2b step 6 as well) and none of "never send" |
 | `ATraceHostSeesEveryExchange`, `AHostBelowTraceSeesNoExchange` (suite `FshTrace`) | `AFshOpens` | a host that keeps `trace` sees `> ` and `< ` lines; a host below `trace` sees no traffic line |
 
 ### Hardware tests (suite `FshHardware`, `rfbench_hw_fsh`)
@@ -453,5 +552,6 @@ Every test is level 1: it needs only the FSH at `RFBENCH_FSH_HOST` (plan P5h; P7
 | `AFshRunsInARunnerForSixtySeconds` (`hw_long`) | 1 | standard write, then a `DeviceRunner` (the frames of the first 15 s are continuous reads): ≥ 1 frame within 15 s; a `write` of `rbw` 10 kHz during acquisition delivers its values (the `rbw` write drops a frame held from a read it interrupted); at 15 s `continuous` false: no frame from a new measurement until 55 s — a frame held from a read in progress may arrive right after this write, because `continuous` is no `shapes_data` value; never `unresponsive`; the settings sequence never decreases |
 | `AFshWritesAndReadsBackTheDisplayRange` | 1 | write `display.range` 50: read back 50 (`applied`); restore the value read at the start and read it back |
 | `AFshWritesAndReadsBackTheLevelUnit` | 1 | open (the unit is read, none written); standard write; read the unit found; for each unit of the list (`DBM`, `DBUV`, `DBMV`, `V`, `W`, M10): write `unit.power`, expect `applied` and the read-back, and one continuous frame whose channel unit is the symbol and whose median converted back to dBm lies within 3 dB of the dBm frame's median; when the written unit differs from the one found: `schema_changed` and `changed` carrying the converted `ref_level` (M11); restore the unit found at the start and read it back |
+| `AFshSelectsAndSwitchesATransducerFactor` | 1 | open (the catalog and the transducer state are read, §2b); standard write; a **targeted read** of the six `correction.transducer` ids — the selection, state and unit found (§2c's targeted path, no new catalog); the primary factor to switch: `HE200A-500-3000.pritrd` when the catalog holds it (the bench's, 2026-12-11), else the first primary choice whose `.unit` reads `DBVM`, found by selecting the candidates one by one and reading `.unit` (M14: the catalog carries no unit); write `.select` → `applied`, the written file name read back, `schema_changed` false (the axis stands); one **combined write**, request order `{unit.power: DUVM, [1].state: true, [1].select: <the chosen>}` — the reverse of the §2c order — all `applied`, the commands sent `SEL` before `ON` before `UNIT:POW DUVM` (DUVM is accepted only because the factor is on first), `schema_changed` true, `changed` carrying a `ref_level` in `dBµV/m` — the factor's shift, logged as M14 (−30 dBm reads 107.5 dBµV/m with `HE200A-500-3000`) — and `unit.power`; read `unit.power` `DUVM`; one continuous frame whose channel unit is `dBµV/m` and whose provenance carries the six transducer ids; write `[1].state` false: the axis and the five choices come back; the secondary `FSH-Z38` (a catalog choice): select, on, off — `applied`, the axis untouched; **restore**: the selection found — re-selected when it is one of the catalog's ids, and left selected-but-off, said aloud, when it is none (nothing selected or a label the catalog does not name: there is no documented deselect) — the state, the `unit.power` of the axis and the `ref_level` found at the start, and reads them back |
 | `AFshCoercesAWindowWithStartAboveStop` | 1 | write `sweep.start` above `sweep.stop`: the entries `coerced`, the FSH holds the window [start, start + 10 Hz]; write `sweep.stop` below `sweep.start`: `coerced`, it holds [stop − 10 Hz, stop]; restore the window |
 | `AFshContinuousStatusPollSeesADisplayChange` | 1 | `status_interval` 300 ms, a continuous watch: after the first poll a second raw connection writes `DISP:TRAC:Y:RLEV -40`, `DISP:TRAC:Y 80` and `UNIT:POW DBUV`; the next poll reports all three with `changed` (the reference level converted to 66.99 dBµV, M11), the sequence raised by one; restore the unit first, then both values |

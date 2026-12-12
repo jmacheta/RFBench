@@ -51,17 +51,17 @@ constexpr std::string_view settings_query =
 constexpr std::string_view continuous_poll =
     "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?"; // the status poll of §2d step 1, one round trip
 constexpr double min_span_hz = 10;                                 // the smallest span the FSH accepts (§2c, bench 2026-12-11)
+constexpr std::string_view transducer_dir = "\\Public\\Transducers"; // the factor directory of §2b step 6 (fsh.md §3)
 constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
     {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
-// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). The schema's choices
-// are the first five, the ones the bench FSH accepts in SAN without a transducer (M10); the rest parse until P5p2.
+// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). Which of
+// them the schema offers follows the axis unit (unit_names, fsh.md §3).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
-constexpr std::size_t selectable_units = 5;
 
 std::string_view trim(std::string_view text) {
   auto const space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -72,6 +72,15 @@ std::string_view trim(std::string_view text) {
     text.remove_suffix(1);
   }
   return text;
+}
+
+// A string reply without its surrounding quotes and whitespace: `""` for no factor selected, `"label"` for one (fsh.md §3).
+std::string_view unquote(std::string_view text) {
+  text = trim(text);
+  if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+    text = text.substr(1, text.size() - 2);
+  }
+  return trim(text);
 }
 
 std::vector<std::string_view> split(std::string_view text, char separator) {
@@ -226,16 +235,18 @@ bool same_value(Value const &requested, Value const &read_back) {
 }
 
 // The ids of the parameters, in schema order.
-constexpr std::array<std::string_view, 26> readable{
+constexpr std::array<std::string_view, 32> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
     "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
-    "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",    "options",
-    "power_source",  "battery_percent"};
+    "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",
+    "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
+    "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
+    "options",       "power_source",        "battery_percent"};
 
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
-         id != "sweep.points";
+         id != "sweep.points" && !id.starts_with("correction.transducer");
 }
 
 // The bytes the buffer holds once the block the header names plus its `\n` has arrived: the `#`, the digit
@@ -289,6 +300,15 @@ struct TraceRead {
   Values provenance;
 };
 
+// The plugin's copy of one transducer (fsh.md §2c, §3): the selection, the state and the unit the last
+// read holds. `select` is "" while no factor is selected, a file name the catalog holds or — when the
+// device's label matches no catalog name — the label as the device answered it.
+struct TransducerState {
+  std::string select;
+  bool state = false;
+  std::optional<std::string> unit;
+};
+
 enum class Await { none, esr, flags, trace };
 
 class FshDevice final : public Device {
@@ -337,11 +357,18 @@ private:
   Result<void> read_settings();
   Result<void> read_power();
   Result<std::string> read_mode();
+  Result<void> read_transducer_state();
+  Result<void> read_transducers();
   Result<void> mode_switch(Progress &progress, bool generator_first);
   Result<void> wait_for(Progress &progress, std::chrono::steady_clock::duration duration);
   Result<void> settle(Progress &progress);
   [[nodiscard]] Result<void> stopped(Progress &progress) const;
 
+  [[nodiscard]] std::string match_selection(std::string_view label) const;
+  [[nodiscard]] std::vector<Choice> factor_choices(std::size_t c) const;
+  [[nodiscard]] bool holds_factor(std::size_t c, std::string_view name) const;
+  [[nodiscard]] std::vector<std::string_view> unit_names() const;
+  [[nodiscard]] std::string check_entry(Id const &id, Value const &value, bool write_selects = false, bool state_write = false) const;
   [[nodiscard]] Value value_of(Id const &id) const;
   [[nodiscard]] Values snapshot() const;
   [[nodiscard]] Values provenance_now() const;
@@ -378,6 +405,8 @@ private:
   std::string options_text_;
   double top_hz_ = 20e9;
   FshSettings s_;
+  std::vector<FshTransducerFile> transducer_catalog_; // the `MMEM:CAT?` files of §2b step 6 (fsh.md §3)
+  std::array<TransducerState, 2> transducers_;        // the plugin's copy of the two transducers (fsh.md §2c)
   std::string mode_ = "analyzer";
   std::string power_source_ = "mains";
   std::optional<double> battery_;
@@ -475,6 +504,93 @@ Result<void> FshDevice::read_power() {
 
 Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
 
+// The state half of the transducer read (§2b step 6): the two selections, then the state and unit of the
+// selected factors in one line. The state queries go only for a selected transducer: they get no reply
+// while no factor is selected and hang the connection (fsh.md §3).
+Result<void> FshDevice::read_transducer_state() {
+  std::size_t selected = 0;
+  for (std::size_t c = 0; c < 2; ++c) {
+    auto const sel = ask(c == 0 ? "CORR:TRAN1:SEL?" : "CORR:TRAN2:SEL?");
+    if (!sel) {
+      return std::unexpected{sel.error()};
+    }
+    auto &t = transducers_[c];
+    t.select = match_selection(unquote(*sel));
+    t.state = !t.select.empty();
+    t.unit.reset();
+    if (t.state) {
+      ++selected;
+    }
+  }
+  if (selected == 0) {
+    return {};
+  }
+  std::string line;
+  for (std::size_t c = 0; c < 2; ++c) {
+    if (!transducers_[c].state) {
+      continue;
+    }
+    // The `;:` separator as in the settings query: the FSH drops a query that follows a bare `;` (fsh.md §3).
+    if (!line.empty()) {
+      line += ";:";
+    }
+    line += std::string{c == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"} + ";:" +
+            (c == 0 ? "CORR:TRAN1:UNIT?" : "CORR:TRAN2:UNIT?");
+  }
+  auto const reply = ask(line);
+  if (!reply) {
+    return std::unexpected{reply.error()};
+  }
+  auto const values = split(*reply, ';');
+  if (values.size() != 2 * selected) {
+    return std::unexpected{device_error("the transducer state reply has " + std::to_string(values.size()) +
+                                        " values, not " + std::to_string(2 * selected) + ": '" + *reply + "'")};
+  }
+  std::size_t i = 0;
+  for (std::size_t c = 0; c < 2; ++c) {
+    if (!transducers_[c].state) {
+      continue;
+    }
+    auto const on = parse_number(values[i++]);
+    if (!on || (*on != 0 && *on != 1)) {
+      return std::unexpected{device_error("the transducer state reply holds '" + std::string{values[i - 1]} + "', no 0 or 1")};
+    }
+    transducers_[c].state = *on != 0;
+    auto const unit = trim(values[i++]);
+    if (unit.empty()) {
+      return std::unexpected{device_error("the transducer state reply holds no unit: '" + *reply + "'")};
+    }
+    transducers_[c].unit = std::string{unit};
+  }
+  return {};
+}
+
+// The transducer read of §2b step 6: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR`
+// back, in the same round trip as the catalog query), then the state.
+Result<void> FshDevice::read_transducers() {
+  auto const dir = ask("MMEM:CDIR?");
+  if (!dir) {
+    return std::unexpected{dir.error()};
+  }
+  std::string const original{unquote(*dir)};
+  if (auto const sent = send("MMEM:CDIR '" + std::string{transducer_dir} + "'"); !sent) {
+    return std::unexpected{sent.error()};
+  }
+  auto const catalog = ask("MMEM:CAT?");
+  if (!catalog) {
+    return std::unexpected{catalog.error()};
+  }
+  auto const parsed = parse_fsh_transducer_catalog(*catalog);
+  if (!parsed) {
+    return std::unexpected{parsed.error()};
+  }
+  transducer_catalog_ = std::move(*parsed);
+  if (auto const back = send("MMEM:CDIR '" + original + "'"); !back) {
+    return std::unexpected{back.error()};
+  }
+  return read_transducer_state();
+}
+
 std::string mode_message(std::string_view reply) {
   return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return";
 }
@@ -553,6 +669,53 @@ Result<void> FshDevice::settle(Progress &progress) {
   return {};
 }
 
+// The selection a `SEL?` reply names: the file name when the label is one of the catalog's names, else
+// the label as the device answered it (fsh.md §3).
+std::string FshDevice::match_selection(std::string_view label) const {
+  for (auto const &f : transducer_catalog_) {
+    if (f.name == label) {
+      return f.name + "." + f.extension;
+    }
+  }
+  return std::string{label};
+}
+
+// The choices of one transducer's `.select`: the catalog files of its list, `pritrd` for [1], `sectrd`
+// for [2]; the id is the file name, the label the name without the extension (fsh.md §3, §4).
+std::vector<Choice> FshDevice::factor_choices(std::size_t c) const {
+  std::string_view const extension = c == 0 ? "pritrd" : "sectrd";
+  std::vector<Choice> out;
+  for (auto const &f : transducer_catalog_) {
+    if (f.extension == extension) {
+      out.push_back(Choice{f.name + "." + f.extension, f.name, ""});
+    }
+  }
+  return out;
+}
+
+bool FshDevice::holds_factor(std::size_t c, std::string_view name) const {
+  std::string_view const extension = c == 0 ? "pritrd" : "sectrd";
+  for (auto const &f : transducer_catalog_) {
+    if (f.extension == extension && f.name + "." + f.extension == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The units the instrument accepts with the axis in its current unit (fsh.md §3, bench 2026-12-11): the
+// five without a field-strength transducer, the dBµV/m family with a dBµV/m axis, dBµA/m alone with a
+// dBµA/m axis.
+std::vector<std::string_view> FshDevice::unit_names() const {
+  if (s_.unit == "DUAM") {
+    return {"DUAM"};
+  }
+  if (s_.unit == "DUVM" || s_.unit == "V_M" || s_.unit == "W_M2") {
+    return {"DUVM", "V_M", "W_M2"};
+  }
+  return {"DBM", "DBUV", "DBMV", "V", "W"};
+}
+
 Value FshDevice::value_of(Id const &id) const {
   if (id == "mode") {
     return Value{mode_};
@@ -622,6 +785,20 @@ Value FshDevice::value_of(Id const &id) const {
   }
   if (id == "continuous") {
     return Value{continuous_};
+  }
+  if (id == "correction.transducer[1].state" || id == "correction.transducer[2].state") {
+    auto const c = id == "correction.transducer[1].state" ? std::size_t{0} : std::size_t{1};
+    return Value{transducers_[c].state};
+  }
+  if (id == "correction.transducer[1].select" || id == "correction.transducer[2].select") {
+    auto const c = id == "correction.transducer[1].select" ? std::size_t{0} : std::size_t{1};
+    auto const &select = transducers_[c].select;
+    return select.empty() ? Value{} : Value{select};
+  }
+  if (id == "correction.transducer[1].unit" || id == "correction.transducer[2].unit") {
+    auto const c = id == "correction.transducer[1].unit" ? std::size_t{0} : std::size_t{1};
+    auto const &unit = transducers_[c].unit;
+    return unit ? Value{*unit} : Value{};
   }
   if (id == "options") {
     return Value{options_text_};
@@ -734,14 +911,18 @@ Schema FshDevice::build_schema() const {
   out.push_back(std::move(count));
 
   std::vector<Choice> unit_choices;
-  for (std::size_t i = 0; i < selectable_units; ++i) {
-    unit_choices.push_back(Choice{std::string{units[i].first}, std::string{units[i].second}, std::string{units[i].second}});
+  for (auto const name : unit_names()) { // the choices follow the axis unit, and with it the transducer state (fsh.md §3)
+    unit_choices.push_back(Choice{std::string{name}, std::string{unit_label(name)}, std::string{unit_label(name)}});
   }
   out.push_back(choice_parameter("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.",
                                  "spectrum.level_unit", std::move(unit_choices)));
   auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
                               std::string{unit_label(s_.unit)}, "spectrum.ref_level", true);
-  level.ranges = {Range{from_dbm(-120, s_.unit), from_dbm(30, s_.unit), 0}}; // the range follows the unit, like the value (fsh.md §4)
+  if (s_.unit != "DUVM" && s_.unit != "V_M" && s_.unit != "W_M2" && s_.unit != "DUAM") {
+    // The range follows the unit, like the value (fsh.md §4); the field units have none: their conversion to
+    // dBm depends on the factor the device holds (fsh.md §3).
+    level.ranges = {Range{from_dbm(-120, s_.unit), from_dbm(30, s_.unit), 0}};
+  }
   out.push_back(std::move(level));
   auto offset = real_parameter("ref_level.offset", "Level offset", "a gain or loss in front of the input that the levels include.", "dB", "", true);
   offset.ranges = {Range{-200, 200, 0}};
@@ -762,6 +943,23 @@ Schema FshDevice::build_schema() const {
   out.push_back(std::move(sweep_time));
   out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "the FSH picks the sweep time.", "", true, "sweep_time"));
   out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false));
+
+  for (std::size_t c = 0; c < 2; ++c) { // the two transducers of fsh.md §4, in schema order state, select, unit
+    auto const number = std::to_string(c + 1);
+    auto const which = std::string{c == 0 ? "Primary" : "Secondary"};
+    out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on",
+                                 "the " + std::string{c == 0 ? "primary" : "secondary"} + " transducer factor is applied.",
+                                 "correction.transducer", true));
+    out.push_back(choice_parameter("correction.transducer[" + number + "].select", which + " factor",
+                                   "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+                                   "correction.transducer", factor_choices(c)));
+    auto unit = real_parameter("correction.transducer[" + number + "].unit", which + " unit",
+                               "the unit of the selected factor; nothing while no factor is selected.", "",
+                               "correction.transducer", true);
+    unit.type = Type::text;
+    unit.access = Access::read;
+    out.push_back(std::move(unit));
+  }
 
   Parameter options;
   options.id = "options";
@@ -814,6 +1012,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   bool need_settings = false;
   bool need_mode = false;
   bool need_power = false;
+  bool need_transducers = false;
   for (Id const &id : wanted) {
     if (std::ranges::find(readable, id) == readable.end()) {
       return std::unexpected{Error{Code::invalid_argument, "fsh: not a readable parameter", id}};
@@ -821,6 +1020,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
     need_settings = need_settings || is_spectrum_id(id);
     need_mode = need_mode || id == "mode";
     need_power = need_power || id == "power_source" || id == "battery_percent";
+    need_transducers = need_transducers || id.starts_with("correction.transducer");
   }
   Values const before = provenance_now();
   if (need_mode) {
@@ -843,6 +1043,13 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
       return std::unexpected{ok.error()};
     }
   }
+  if (need_transducers) {
+    // The read of every id re-reads the catalog and the state; a targeted read queries the state against
+    // the catalog the open or the last refresh read (§2c).
+    if (auto const ok = wanted.empty() ? read_transducers() : read_transducer_state(); !ok) {
+      return std::unexpected{ok.error()};
+    }
+  }
   if (!std::ranges::equal(before, provenance_now(), [](auto const &a, auto const &b) { return value_equals(a.second, b.second); })) {
     ++sequence_; // a shaping value changed on the device (§6.1)
   }
@@ -853,13 +1060,34 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   return out;
 }
 
-// What is wrong with a requested value, "" when nothing.
-std::string check_entry(Id const &id, Value const &value) {
+// What is wrong with a requested value, "" when nothing (fsh.md §2c). `write_selects` and `state_write` describe
+// the rest of the write: a `.state` entry whose factor the same write selects first, and a `unit.power` entry whose
+// transducer the write switches — the axis may move, so its unit goes against the manual's list.
+std::string FshDevice::check_entry(Id const &id, Value const &value, bool write_selects, bool state_write) const {
   static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
                                                 "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time"};
   static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous"};
   if (id == "options" || id == "power_source" || id == "battery_percent") {
     return id + " is read-only";
+  }
+  if (id.starts_with("correction.transducer")) {
+    auto const c = id.starts_with("correction.transducer[1]") ? std::size_t{0} : std::size_t{1};
+    if (id.ends_with(".unit")) {
+      return id + " is read-only";
+    }
+    if (id.ends_with(".state")) {
+      if (!std::holds_alternative<bool>(value)) {
+        return id + ": true or false is expected";
+      }
+      // The plugin sends no transducer command while no factor is selected: the instrument answers the
+      // state queries with an execution error there and hangs the connection (fsh.md §3).
+      return transducers_[c].select.empty() && !write_selects ? id + ": no factor is selected; select one first" : "";
+    }
+    auto const *text = std::get_if<std::string>(&value);
+    if (text == nullptr) {
+      return id + ": a factor name is expected";
+    }
+    return holds_factor(c, *text) ? "" : id + ": not a factor the FSH holds";
   }
   if (reals.contains(id)) {
     auto const number = real_of(value);
@@ -895,12 +1123,13 @@ std::string check_entry(Id const &id, Value const &value) {
     return text != nullptr && find_scpi(trace_modes, *text) ? "" : id + ": not one of the trace modes";
   }
   if (id == "unit.power") {
-    for (std::size_t i = 0; i < selectable_units; ++i) {
-      if (text != nullptr && units[i].first == *text) {
-        return "";
-      }
+    if (state_write) {
+      // The write switches a transducer and the axis may move to its unit, so the manual's whole list goes
+      // and the instrument refuses what its final state does not accept (§2c, fsh.md §3).
+      return text != nullptr && find_name(units, *text) ? "" : id + ": not one of the units";
     }
-    return id + ": not one of the units";
+    auto const allowed = unit_names();
+    return text != nullptr && std::ranges::find(allowed, *text) != allowed.end() ? "" : id + ": not one of the units";
   }
   return id + ": no such parameter";
 }
@@ -917,11 +1146,30 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   WriteReport report;
   auto &results = report.results;
+  bool const state_write = std::ranges::any_of(changes, [](auto const &entry) {
+    return entry.first.starts_with("correction.transducer") && entry.first.ends_with(".state");
+  });
   std::map<std::string, std::size_t> valid; // id -> index of the entries the plugin accepts
+  std::vector<std::size_t> deferred;        // the transducer .state entries: validated after the selections (§2c)
   for (std::size_t i = 0; i < changes.size(); ++i) {
     auto const &[id, value] = changes[i];
-    auto const problem = check_entry(id, value);
+    if (id.starts_with("correction.transducer") && id.ends_with(".state")) {
+      deferred.push_back(i);
+      results.push_back(WriteResult{id, Outcome::applied, Value{}, ""}); // the placeholder; the pass below sets it
+      continue;
+    }
+    auto const problem = check_entry(id, value, false, state_write);
     results.push_back(WriteResult{id, problem.empty() ? Outcome::applied : Outcome::rejected, Value{}, problem});
+    if (problem.empty()) {
+      valid[id] = i;
+    }
+  }
+  for (std::size_t i : deferred) {
+    auto const &[id, value] = changes[i];
+    auto const select_id =
+        "correction.transducer[" + std::to_string(id.starts_with("correction.transducer[1]") ? 1 : 2) + "].select";
+    auto const problem = check_entry(id, value, valid.contains(select_id));
+    results[i] = WriteResult{id, problem.empty() ? Outcome::applied : Outcome::rejected, Value{}, problem};
     if (problem.empty()) {
       valid[id] = i;
     }
@@ -989,10 +1237,12 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   struct Command {
     std::string text;
     std::vector<std::size_t> entries;
+    int transducer = -1;    // 0 or 1: the command belongs to this transducer (§2c)
+    bool is_select = false; // a SELect command rather than a state one
   };
   std::vector<Command> commands;
-  auto const add = [&](std::string text, std::initializer_list<char const *> ids) {
-    Command command{std::move(text), {}};
+  auto const add = [&](std::string text, std::initializer_list<char const *> ids, int transducer = -1, bool is_select = false) {
+    Command command{std::move(text), {}, transducer, is_select};
     for (auto const *id : ids) {
       if (has(id)) {
         command.entries.push_back(valid.at(id));
@@ -1002,6 +1252,22 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       commands.push_back(std::move(command));
     }
   };
+  // The transducers of §2c position (2): SELect before the state whatever the request order, and both
+  // before unit.power — a field-strength factor moved the axis when it is switched on (§3).
+  if (has("correction.transducer[1].select")) {
+    add("CORR:TRAN1:SEL '" + std::get<std::string>(entry("correction.transducer[1].select")) + "'",
+        {"correction.transducer[1].select"}, 0, true);
+  }
+  if (has("correction.transducer[1].state")) {
+    add(std::string{"CORR:TRAN1 "} + on_off("correction.transducer[1].state"), {"correction.transducer[1].state"}, 0);
+  }
+  if (has("correction.transducer[2].select")) {
+    add("CORR:TRAN2:SEL '" + std::get<std::string>(entry("correction.transducer[2].select")) + "'",
+        {"correction.transducer[2].select"}, 1, true);
+  }
+  if (has("correction.transducer[2].state")) {
+    add(std::string{"CORR:TRAN2 "} + on_off("correction.transducer[2].state"), {"correction.transducer[2].state"}, 1);
+  }
   if (has("unit.power")) {
     add("UNIT:POW " + std::get<std::string>(entry("unit.power")), {"unit.power"});
   }
@@ -1093,6 +1359,8 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       mode_ = "analyzer";
     }
   }
+  std::array<bool, 2> sel_sent{false, false};   // the SEL commands the FSH accepted (§2c)
+  std::array<bool, 2> state_sent{false, false}; // the state commands it accepted
   for (Command const &command : commands) {
     auto const done = scpi_.command(command.text);
     sent = true;
@@ -1106,6 +1374,67 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       }
       for (std::size_t const i : command.entries) {
         results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, lift(done.error()).message};
+      }
+    } else if (command.transducer >= 0) {
+      if (command.is_select) {
+        sel_sent[static_cast<std::size_t>(command.transducer)] = true;
+      } else {
+        state_sent[static_cast<std::size_t>(command.transducer)] = true;
+      }
+    }
+  }
+  // The read-back of §2c: the written file names of the accepted SEL commands, then STAT? after a .state
+  // entry and STAT? plus UNIT? after a .select entry, in one line (safe: a factor is selected then).
+  if (sel_sent[0]) {
+    transducers_[0].select = std::get<std::string>(entry("correction.transducer[1].select"));
+  }
+  if (sel_sent[1]) {
+    transducers_[1].select = std::get<std::string>(entry("correction.transducer[2].select"));
+  }
+  std::string line;
+  std::vector<std::size_t> read_back;
+  for (std::size_t c = 0; c < 2; ++c) {
+    if (!sel_sent[c] && !state_sent[c]) {
+      continue;
+    }
+    read_back.push_back(c);
+    if (!line.empty()) {
+      line += ";:"; // the separator of the settings query: a bare `;` drops the query that follows (fsh.md §3)
+    }
+    line += std::string{c == 0 ? "CORR:TRAN1:STAT?" : "CORR:TRAN2:STAT?"};
+    if (sel_sent[c]) {
+      line += ";:" + std::string{c == 0 ? "CORR:TRAN1:UNIT?" : "CORR:TRAN2:UNIT?"};
+    }
+  }
+  if (!line.empty()) {
+    auto const reply = ask(line);
+    if (!reply) {
+      return std::unexpected{reply.error()};
+    }
+    auto const values = split(*reply, ';');
+    std::size_t expected = 0;
+    for (std::size_t c : read_back) {
+      expected += sel_sent[c] ? std::size_t{2} : std::size_t{1};
+    }
+    if (values.size() != expected) {
+      return std::unexpected{device_error("the transducer read-back reply has " + std::to_string(values.size()) +
+                                          " values, not " + std::to_string(expected) + ": '" + *reply + "'")};
+    }
+    std::size_t i = 0;
+    for (std::size_t c : read_back) {
+      auto const on = parse_number(values[i]);
+      if (!on || (*on != 0 && *on != 1)) {
+        return std::unexpected{device_error("the transducer read-back holds '" + std::string{values[i]} + "', no 0 or 1")};
+      }
+      transducers_[c].state = *on != 0;
+      ++i;
+      if (sel_sent[c]) {
+        auto const unit = trim(values[i]);
+        if (unit.empty()) {
+          return std::unexpected{device_error("the transducer read-back holds no unit: '" + *reply + "'")};
+        }
+        transducers_[c].unit = std::string{unit};
+        ++i;
       }
     }
   }
@@ -1743,6 +2072,9 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
   if (auto const ok = device->read_power(); !ok) {
     return std::unexpected{ok.error()};
   }
+  if (auto const ok = device->read_transducers(); !ok) { // §2b step 6: the catalog, the selections, the states
+    return std::unexpected{ok.error()};
+  }
   device->schema_ = device->build_schema();
   device->last_status_ = std::chrono::steady_clock::now();
   host.log(Level::info, "fsh: opened " + device->schema_.device_label);
@@ -1934,6 +2266,25 @@ Result<std::optional<double>> parse_fsh_charge(std::string_view reply) {
     return std::unexpected{device_error("SYST:POW:STAT? answers " + std::string{reply} + ", outside 0-100")};
   }
   return std::optional<double>{*value};
+}
+
+Result<std::vector<FshTransducerFile>> parse_fsh_transducer_catalog(std::string_view reply) {
+  auto const bad = [&](std::string why) { return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")}; };
+  auto const parts = split(reply, ',');
+  if (parts.size() < 2) {
+    return bad("the catalog reply has " + std::to_string(parts.size()) + " fields, not the two disk numbers and the files");
+  }
+  if ((parts.size() - 2) % 9 != 0) {
+    return bad("the catalog reply holds " + std::to_string(parts.size() - 2) + " fields after the disk numbers, not a multiple of nine");
+  }
+  std::vector<FshTransducerFile> files;
+  for (std::size_t i = 2; i < parts.size(); i += 9) {
+    if (!parse_number(parts[i + 2])) {
+      return bad("the file '" + std::string{parts[i]} + "' holds '" + std::string{parts[i + 2]} + "', no size");
+    }
+    files.push_back(FshTransducerFile{std::string{parts[i]}, std::string{parts[i + 1]}});
+  }
+  return files;
 }
 
 Result<std::unique_ptr<Device>>

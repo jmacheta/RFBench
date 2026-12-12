@@ -43,6 +43,11 @@ const group_order: { id: string; label: string; tags: string[] }[] = [
     label: "Sweep",
     tags: ["spectrum.sweep_time", "spectrum.continuous", "spectrum.single_sweep"],
   },
+  {
+    id: "transducers",
+    label: "Transducers",
+    tags: ["correction.transducer"],
+  },
 ];
 
 /** The key of the parameters and actions no tag maps onto a group. */
