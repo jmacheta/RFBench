@@ -539,12 +539,35 @@ open had to change. Today the tinySA open sets RBW and attenuation to auto, LNA 
   unverified (not attached). FSH stays in single sweep after close (`INIT:CONT` has no query). Hardware tinySA 13/13,
   FSH 17/17, asan/tsan 319/319.
 
-### P5y-r1 — FSH sweeps after close; soapy open keeps its LO (after P5v3)
+### P5z — Open and close change nothing; full control (after P5v3)
 
-The owner's decisions (2026-12-12): FSH close leaves `INIT:CONT ON` (the continuous state has no query; continuous is
-the front panel's normal state). The soapy open places the window so the LO it read stays where it is and writes no
-frequency, so repeated open/close no longer walks the frequency down.
+The owner's rules (2026-12-12), replacing P5y's safety class and P5y-r1: open only reads and close only ends the session;
+neither changes the device's state, outputs included. The plugin has full, autonomous control: each operation sends what
+it needs when it runs (an acquisition sets the sweep mode it needs, not open). Bench limits are rules for tests and
+agents, never plugin code: generator levels range over the device's own limits, generator modes are offered.
+- Every plugin: move each state-changing command of open (tinySA `output off`, `mode low input`; FSH `INIT:CONT OFF`,
+  `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM`; RSA preset; LibreVNA) into the operation that needs it, and close
+  writes nothing but the end of the session; where an operation changed a sweep state for itself (FSH continuous),
+  its end puts that state back.
+- Remove bench limits from code: RSA `generator.level` clamp, FSH `SOUR:TG:POW -40`, the tinySA generator mode is
+  offered; device_model.md loses "a safety limit stays a limit" and the safety class of open.
+- Soapy: open writes no frequency (the window is placed around the LO it reads), so open/close does not move it.
+- [ ] Not started.
 
+### P5h2 — Hardware test tiers
+
+The owner's rules (2026-12-12): a test never assumes a device configuration; it writes the state it needs first. Basic
+tests (label `hardware`): discovery, open, read, write and read back, frames arrive — communication only. Advanced tests
+(label `hardware_rf`, run only when `RFBENCH_RF_SETUP` names the cabling): measurements over a known RF path (S21 on a
+thru, a generator into an analyzer). In production no test needs two devices at once; today's cross-device tests may
+stay until their replacements exist.
+- [ ] Not started.
+
+### P5ws — Workspace: panels and tabs in the web UI
+
+The owner's idea (2026-12-12): tabs or a window system of draggable, resizable panels, so several views of one or more
+devices sit side by side (for the VNA: VSWR, magnitude/phase and Smith chart at once); the waterfall gets display
+settings. Proposal and owner decision first; before the VNA views.
 - [ ] Not started.
 
 ### P5w — Repository cleanup (after P5r)
