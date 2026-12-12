@@ -265,11 +265,11 @@ unsigned groups_of(std::string_view id) {
       {"sweep.points", g_settings},
       {"rbw", g_settings},
       {"window", g_settings},
-      {"reference_level", g_reference},
+      {"ref_level", g_reference},
       {"attenuation.auto", g_auto},
       {"attenuation", g_attenuation},
       {"preamp", g_preamp},
-      {"trace[1].detector", g_detector},
+      {"detector", g_detector},
       {"generator.output", g_generator},
       {"generator.level", g_generator},
       {"status.over_temperature", g_over_temperature},
@@ -406,7 +406,7 @@ Result<void> RsaDevice::refresh(unsigned groups) {
     RSA_TRY(check("SPECTRUM_GetSettings", api_.SPECTRUM_GetSettings(&s_.settings)));
   }
   if (groups & g_reference) {
-    RSA_TRY(check("CONFIG_GetReferenceLevel", api_.CONFIG_GetReferenceLevel(&s_.reference_dbm), "reference_level"));
+    RSA_TRY(check("CONFIG_GetReferenceLevel", api_.CONFIG_GetReferenceLevel(&s_.reference_dbm), "ref_level"));
   }
   if (groups & g_auto) {
     RSA_TRY(check("CONFIG_GetAutoAttenuationEnable", api_.CONFIG_GetAutoAttenuationEnable(&s_.auto_attenuation), "attenuation.auto"));
@@ -422,7 +422,7 @@ Result<void> RsaDevice::refresh(unsigned groups) {
   if (groups & g_detector) {
     bool enabled = false;
     v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
-    RSA_TRY(check("SPECTRUM_GetTraceType", api_.SPECTRUM_GetTraceType(v::SpectrumTrace1, &enabled, &detector), "trace[1].detector"));
+    RSA_TRY(check("SPECTRUM_GetTraceType", api_.SPECTRUM_GetTraceType(v::SpectrumTrace1, &enabled, &detector), "detector"));
     s_.detector = detector;
   }
   if ((groups & g_generator) && generator_installed_) {
@@ -478,7 +478,7 @@ Value RsaDevice::value_of(Id const &id) const {
   if (id == "window") {
     return Value{name_of(windows, set.window)};
   }
-  if (id == "reference_level") {
+  if (id == "ref_level") {
     return Value{s_.reference_dbm};
   }
   if (id == "display.range") {
@@ -493,7 +493,7 @@ Value RsaDevice::value_of(Id const &id) const {
   if (id == "preamp") {
     return Value{s_.preamp};
   }
-  if (id == "trace[1].detector") {
+  if (id == "detector") {
     return Value{name_of(detectors, s_.detector)};
   }
   if (id == "generator.output") {
@@ -612,7 +612,7 @@ Schema RsaDevice::build_schema() const {
     window.choices.push_back(Choice{named.id, named.label, ""});
   }
   list.push_back(std::move(window));
-  auto reference = make("reference_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
+  auto reference = make("ref_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
                         Access::read_write, "dBm", true, "spectrum.ref_level");
   reference.ranges = {Range{-130, 30, 0}};
   list.push_back(std::move(reference));
@@ -629,16 +629,16 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(attenuation));
   list.push_back(make("preamp", "Preamp", "the RF preamplifier; it lowers the noise floor by about 20 dB (not below a reference level of -50 dBm).",
                       Type::boolean, Access::read_write, "", true, "spectrum.preamp"));
-  auto detector = make("trace[1].detector", "Detector", "what trace 1 holds per point.", Type::choice, Access::read_write, "", true,
+  auto detector = make("detector", "Detector", "what trace 1 holds per point.", Type::choice, Access::read_write, "", true,
                        "spectrum.detector");
   for (Named const &named : detectors) {
     detector.choices.push_back(Choice{named.id, named.label, named.id});
   }
   list.push_back(std::move(detector));
   if (generator_installed_) {
-    list.push_back(make("generator.output", "Tracking generator", "the tracking generator output; it is off after open and at close.",
+    list.push_back(make("generator.output", "Output", "the tracking generator output; it is off after open and at close.",
                         Type::boolean, Access::read_write, "", true, "generator.output"));
-    auto level = make("generator.level", "Generator level", "the output level, at most -3 dBm; the library clamps levels below -43 dBm.",
+    auto level = make("generator.level", "Level", "the output level, at most -3 dBm; the library clamps levels below -43 dBm.",
                        Type::real, Access::read_write, "dBm", true, "generator.level");
     level.ranges = {Range{std::numeric_limits<double>::lowest(), -3, 0}};
     list.push_back(std::move(level));
@@ -1088,9 +1088,9 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         work_window = static_cast<v::SpectrumWindows>(named->value);
         add_to(settings_op, OpKind::settings, i);
       }
-    } else if (id == "reference_level") {
+    } else if (id == "ref_level") {
       if (!number || !in_range(*number, -130, 30)) {
-        reject("reference_level is outside -130 to 30 dBm");
+        reject("ref_level is outside -130 to 30 dBm");
       } else {
         add_op(OpKind::reference, i, *number, false);
       }
@@ -1121,7 +1121,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
       } else {
         add_op(OpKind::preamp, i, 0, *flag);
       }
-    } else if (id == "trace[1].detector") {
+    } else if (id == "detector") {
       Named const *named = text != nullptr ? find_named(detectors, *text) : nullptr;
       if (named == nullptr) {
         reject("not one of the detector choices");
@@ -1268,13 +1268,16 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
     case OpKind::keep_level:
       generator_copy_ = op.number;
       break;
-    case OpKind::no_call:
-      if (changes[op.entries.front()].first == "continuous") {
+    case OpKind::no_call: {
+      // The op is dispatched by its entry id: a generator.output entry while the output is on changes nothing (§4).
+      std::string_view const entry = changes[op.entries.front()].first;
+      if (entry == "continuous") {
         continuous_ = op.flag;
-      } else {
+      } else if (entry == "display.range") {
         display_range_db_ = op.number; // the plugin-side display range (§4)
       }
       break;
+    }
     }
     if (status == v::noError) {
       if (op.kind == OpKind::generator_level) {

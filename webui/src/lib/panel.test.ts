@@ -173,7 +173,7 @@ const simAnalyzer: SchemaJson = {
       log_scale: false,
     },
     {
-      id: "trace_mode",
+      id: "trace[1].mode",
       label: "Trace mode",
       description: "Device-side trace processing; frames arrive already held.",
       type: "choice",
@@ -348,7 +348,7 @@ const simAnalyzer: SchemaJson = {
     },
     {
       id: "enbw_ratio",
-      label: "ENBW/RBW",
+      label: "ENBW ratio",
       description: "Equivalent noise bandwidth divided by RBW.",
       type: "real",
       access: "read",
@@ -518,7 +518,7 @@ describe("buildPanel", () => {
       "sweep.points",
       "rbw",
       "detector",
-      "trace_mode",
+      "trace[1].mode",
       "sweep_time",
       "ref_level",
       "display.range",
@@ -564,7 +564,7 @@ describe("buildPanel", () => {
   it.each([
     ["mode", "select"],
     ["detector", "select"],
-    ["trace_mode", "select"],
+    ["trace[1].mode", "select"],
     ["sweep.start", "number"],
     ["sweep.stop", "number"],
     ["sweep.center", "number"],

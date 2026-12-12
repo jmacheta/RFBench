@@ -678,7 +678,7 @@ Value TinySaDevice::value_of(Id const &id) const {
   if (id == "display.range") {
     return Value{scale_db_per_div_ * display_divisions};
   }
-  if (id == "lna") {
+  if (id == "preamp") {
     return Value{lna_};
   }
   if (id == "spur_removal") {
@@ -734,7 +734,7 @@ Schema TinySaDevice::build_schema() const {
   mode.access = Access::read;
   mode.shapes_data = true;
   mode.tag = "device.mode";
-  mode.choices = {Choice{"analyzer", "Analyzer (low input)", ""}};
+  mode.choices = {Choice{"analyzer", "Spectrum analyzer", ""}};
   schema.parameters.push_back(std::move(mode));
 
   auto start = real("sweep.start", "Start", "the low edge of the sweep window.", "Hz", "spectrum.start", true);
@@ -791,8 +791,8 @@ Schema TinySaDevice::build_schema() const {
   schema.parameters.push_back(std::move(sweep_time));
 
   Parameter lna;
-  lna.id = "lna";
-  lna.label = "LNA";
+  lna.id = "preamp";
+  lna.label = "Preamp";
   lna.description = "the low-noise amplifier at the input; the device does not report its state.";
   lna.type = Type::boolean;
   lna.shapes_data = true;
@@ -968,7 +968,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
                                                   "sweep_time",
                                                   "ref_level",
                                                   "display.range",
-                                                  "lna",
+                                                  "preamp",
                                                   "spur_removal",
                                                   "continuous"};
   Values before;
@@ -1224,7 +1224,7 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
         round_check.emplace_back(i, *wanted); // the device rounds the scale up to its ladder (§2)
         results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
       }
-    } else if (id == "lna") {
+    } else if (id == "preamp") {
       auto const wanted = std::get_if<bool>(&value);
       if (!wanted) {
         results[i].message = "not a boolean";

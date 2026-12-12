@@ -486,9 +486,9 @@ TEST_F(Sim, ASimFrameCarriesProvenanceAndSequence) {
   EXPECT_EQ(first.settings_sequence, 1u);
   ASSERT_TRUE(first.device_sweep_count.has_value());
   EXPECT_EQ(*first.device_sweep_count, 1u);
-  for (char const *id : {"mode",     "sweep.start", "sweep.stop",      "sweep.center", "sweep.span",
-                         "sweep.points", "rbw",       "rbw.auto",        "detector",     "trace_mode",
-                         "sweep_time", "sweep_time.auto", "trace[2].enabled"}) {
+  for (char const *id : {"mode",         "sweep.start", "sweep.stop",      "sweep.center", "sweep.span",
+                         "sweep.points", "rbw",         "rbw.auto",        "detector",     "trace[1].mode",
+                         "sweep_time",   "sweep_time.auto",               "trace[2].enabled"}) {
     EXPECT_TRUE(value_of(first.provenance, id).has_value()) << "provenance lacks " << id;
   }
   EXPECT_DOUBLE_EQ(real_value(*value_of(first.provenance, "sweep.start")), 88e6);
@@ -762,6 +762,32 @@ TEST_F(Sim, ASimWindowWithStartAboveStopIsCoerced) {
   for (auto const &res : (*moved_result)->results) {
     EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
   }
+}
+
+TEST_F(Sim, ASimNegativeSpanRejectsEveryWindowEntry) {
+  // A negative sweep.span inverts the window without a written edge entry to keep: every window entry of the write
+  // is rejected and the window stands (device model §4.2, sim.md).
+  auto alone = post_write(*runner_, {{Id{"sweep.span"}, Value{-2e6}}});
+  auto const alone_result = alone.finish();
+  ASSERT_TRUE(post_ok(alone_result, "the negative span"));
+  ASSERT_EQ((*alone_result)->results.size(), 1u);
+  EXPECT_EQ((*alone_result)->results[0].outcome, Outcome::rejected);
+  EXPECT_EQ((*alone_result)->results[0].message, "the window must end above its start");
+
+  auto mixed = post_write(*runner_, {{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.span"}, Value{-2e6}}});
+  auto const mixed_result = mixed.finish();
+  ASSERT_TRUE(post_ok(mixed_result, "the edge and the negative span"));
+  ASSERT_EQ((*mixed_result)->results.size(), 2u);
+  for (auto const &res : (*mixed_result)->results) {
+    EXPECT_EQ(res.outcome, Outcome::rejected) << res.id;
+    EXPECT_EQ(res.message, "the window must end above its start") << res.id;
+  }
+  EXPECT_TRUE((*mixed_result)->changed.empty()) << "nothing moved";
+  auto read = post_read(*runner_, {Id{"sweep.start"}, Id{"sweep.stop"}});
+  auto const back = read.finish();
+  ASSERT_TRUE(post_ok(back, "read the window"));
+  EXPECT_DOUBLE_EQ(real_value(back->value()[0].second), 88e6); // the default window stands
+  EXPECT_DOUBLE_EQ(real_value(back->value()[1].second), 108e6);
 }
 
 TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {

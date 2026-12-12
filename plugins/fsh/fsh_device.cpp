@@ -362,6 +362,7 @@ private:
   Result<void> mode_switch(Progress &progress, bool generator_first);
   Result<void> wait_for(Progress &progress, std::chrono::steady_clock::duration duration);
   Result<void> settle(Progress &progress);
+  void abandon_reply();
   [[nodiscard]] Result<void> stopped(Progress &progress) const;
 
   [[nodiscard]] std::string match_selection(std::string_view label) const;
@@ -645,6 +646,19 @@ Result<void> FshDevice::mode_switch(Progress &progress, bool generator_first) {
   return {};
 }
 
+// What an abandoned awaited reply leaves of the measurement (§2d): *ESR? may still be running, so the measurement is
+// lost and step_lost polls it to its end; once the flags or the trace were asked for, bit 0 is cleared and the next
+// acquire starts a new measurement.
+void FshDevice::abandon_reply() {
+  if (std::exchange(awaiting_, Await::none) == Await::esr) {
+    if (pending_) {
+      pending_->lost = true;
+    }
+  } else {
+    pending_.reset();
+  }
+}
+
 // Reads the reply of an awaited query and keeps it for acquire (§2c).
 Result<void> FshDevice::settle(Progress &progress) {
   while (awaiting_ != Await::none && !reply_) {
@@ -656,10 +670,7 @@ Result<void> FshDevice::settle(Progress &progress) {
       reply_ = *reply;
     } else if (reply.error().status == transport::Status::timeout) {
       if (std::chrono::steady_clock::now() - await_since_ >= reply_limit) {
-        awaiting_ = Await::none;
-        if (pending_) {
-          pending_->lost = true;
-        }
+        abandon_reply();
         return std::unexpected{Error{Code::timeout, "fsh: no reply within 5 s", ""}};
       }
     } else {
@@ -1722,12 +1733,7 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
     } else if (got.error().status != transport::Status::timeout) {
       return std::unexpected{lift(got.error())};
     } else if (std::chrono::steady_clock::now() - await_since_ >= reply_limit) {
-      // *ESR? bit 0 is already cleared once the flags or trace were asked for: nothing is left to poll (§2d)
-      if (std::exchange(awaiting_, Await::none) == Await::esr) {
-        pending_->lost = true;
-      } else {
-        pending_.reset();
-      }
+      abandon_reply();
       return std::unexpected{Error{Code::timeout, "fsh: no reply within 5 s", ""}};
     }
   }

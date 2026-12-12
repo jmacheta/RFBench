@@ -590,11 +590,11 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
       {"sweep.points", Value{std::int64_t{4001}}, "points=4001"},
       {"rbw", Value{3e3}, "rbw=3000"},
       {"window", Value{std::string{"hann"}}, "window=5"},
-      {"reference_level", Value{-30.0}, "CONFIG_SetReferenceLevel(-30)"},
+      {"ref_level", Value{-30.0}, "CONFIG_SetReferenceLevel(-30)"},
       {"attenuation.auto", Value{false}, "CONFIG_SetAutoAttenuationEnable(0)"},
       {"attenuation", Value{10.0}, "CONFIG_SetRFAttenuator(-10)"},
       {"preamp", Value{true}, "CONFIG_SetRFPreampEnable(1)"},
-      {"trace[1].detector", Value{std::string{"rms"}}, "SPECTRUM_SetTraceType(0,1,2)"},
+      {"detector", Value{std::string{"rms"}}, "SPECTRUM_SetTraceType(0,1,2)"},
       {"continuous", Value{false}, ""},
   };
   for (Row const &row : rows) {
@@ -661,9 +661,9 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
 
   // an invalid sweep does not stop the other entries
   fake().clear_calls();
-  report = written({{Id{"sweep.center"}, Value{8e9}}, {Id{"reference_level"}, Value{-20.0}}});
+  report = written({{Id{"sweep.center"}, Value{8e9}}, {Id{"ref_level"}, Value{-20.0}}});
   EXPECT_EQ(result_for(report, "sweep.center").outcome, Outcome::rejected);
-  EXPECT_EQ(result_for(report, "reference_level").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::applied);
 
   // a center and span whose start falls below 0 are sent
   fake().clear_calls();
@@ -733,6 +733,22 @@ TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   EXPECT_DOUBLE_EQ(real(back, "display.range"), 50.0); // the rejected write moves nothing
 }
 
+// A second `generator.output: true` while the output is already on changes nothing: the display range stands in the
+// read and out of `changed` (the no-call op is dispatched by its entry id, §4).
+TEST_F(Rsa, ARsaWritingGeneratorOutputOnAgainKeepsTheDisplayRange) {
+  open();
+  written({{Id{"generator.level"}, Value{-25.0}}});
+  auto report = written({{Id{"generator.output"}, Value{true}}});
+  ASSERT_EQ(result_for(report, "generator.output").outcome, Outcome::applied);
+  written({{Id{"display.range"}, Value{50.0}}});
+  fake().clear_calls();
+  report = written({{Id{"generator.output"}, Value{true}}});
+  EXPECT_EQ(result_for(report, "generator.output").outcome, Outcome::applied);
+  EXPECT_TRUE(fake().calls().empty()) << "the output is already on: no vendor call, no read-back";
+  EXPECT_DOUBLE_EQ(real(values({"display.range"}), "display.range"), 50.0);
+  EXPECT_EQ(find(report.changed, "display.range"), nullptr) << "the display range did not change";
+}
+
 TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWriteIsApplied) {
   open();
   fake().clear_calls();
@@ -755,7 +771,7 @@ TEST_F(Rsa, ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings) 
   open();
   ASSERT_TRUE(acquire_until(1).has_value()); // spectrum enabled, device running
   fake().clear_calls();
-  auto const report = written({{Id{"reference_level"}, Value{-20.0}},
+  auto const report = written({{Id{"ref_level"}, Value{-20.0}},
                                {Id{"sweep.span"}, Value{1e6}},
                                {Id{"rbw"}, Value{1e3}},
                                {Id{"preamp"}, Value{true}},
@@ -806,8 +822,8 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
   // the other calls of the write are still made
   fake().fail("CONFIG_SetReferenceLevel", 302);
   fake().clear_calls();
-  auto const report = written({{Id{"reference_level"}, Value{-20.0}}, {Id{"preamp"}, Value{true}}});
-  EXPECT_EQ(result_for(report, "reference_level").outcome, Outcome::rejected);
+  auto const report = written({{Id{"ref_level"}, Value{-20.0}}, {Id{"preamp"}, Value{true}}});
+  EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(report, "preamp").outcome, Outcome::applied);
 
   // these statuses end the write with the mapped Error
@@ -821,9 +837,9 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
 
 TEST_F(Rsa, ARsaWriteReportsSideEffectsAndRaisesTheSettingsSequenceOncePerChangingWrite) {
   open();
-  auto report = written({{Id{"reference_level"}, Value{-10.0}}});
+  auto report = written({{Id{"ref_level"}, Value{-10.0}}});
   EXPECT_EQ(report.settings_sequence, 2u);
-  EXPECT_NE(find(report.changed, "reference_level"), nullptr);
+  EXPECT_NE(find(report.changed, "ref_level"), nullptr);
   ASSERT_NE(find(report.changed, "attenuation"), nullptr) << "the automatic attenuator follows the reference level";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "attenuation")), 6.0);
 
@@ -1108,7 +1124,7 @@ TEST_F(Rsa, ARsaWriteDuringAnAcquisitionStopsItAndDropsTheFrame) {
   ASSERT_TRUE(dev().acquire(probe_).has_value());
   fake().clear_calls();
   fake().ready_after = 0;
-  written({{Id{"reference_level"}, Value{-20.0}}});
+  written({{Id{"ref_level"}, Value{-20.0}}});
   EXPECT_EQ(mutating(fake().calls())[0], "DEVICE_Stop");
   EXPECT_TRUE(probe_.frames().empty());
   ASSERT_TRUE(acquire_until(1).has_value());
@@ -1274,7 +1290,7 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
   // inside write: the rejecting set rejects, the end set ends the write, other statuses reject with the vendor text
   for (Row const &row : rows) {
     fake().fail("CONFIG_SetReferenceLevel", row.status);
-    auto const report = write({{Id{"reference_level"}, Value{-20.0}}});
+    auto const report = write({{Id{"ref_level"}, Value{-20.0}}});
     bool const ends = row.code == Code::disconnected || row.code == Code::unsupported || row.code == Code::timeout || row.code == Code::io_error;
     if (ends) {
       ASSERT_FALSE(report.has_value()) << row.status;

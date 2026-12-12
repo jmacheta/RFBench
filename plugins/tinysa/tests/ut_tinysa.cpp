@@ -280,7 +280,7 @@ Values fm_matrix() {
           {Id{"attenuation"}, Value{0.0}},
           {Id{"attenuation.auto"}, Value{false}},
           {Id{"sweep_time"}, Value{0.5}},
-          {Id{"lna"}, Value{false}},
+          {Id{"preamp"}, Value{false}},
           {Id{"spur_removal"}, Value{std::string{"auto"}}},
           {Id{"continuous"}, Value{true}}};
 }
@@ -425,7 +425,7 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   auto const schema = session->device().schema();
   EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // §2b: the firmware answers its build's git hash
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
-                         "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "lna", "spur_removal",
+                         "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "preamp", "spur_removal",
                          "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous"}) {
     EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
                             [&](Parameter const &p) { return p.id == id; }))
@@ -544,10 +544,10 @@ TEST(TinySa, ATinySaWritesAndReadsBackSweepTime) {
   EXPECT_GT(std::get<double>(result->value), 0.0); // the device raises 0.5 s to its minimum for the span (§4)
 }
 
-TEST(TinySa, ATinySaWritesAndReadsBackLna) {
+TEST(TinySa, ATinySaWritesAndReadsBackPreamp) {
   auto matrix = open_matrix();
   ASSERT_TRUE(matrix.report.has_value());
-  auto const *result = result_for(*matrix.report, "lna");
+  auto const *result = result_for(*matrix.report, "preamp");
   ASSERT_TRUE(result != nullptr);
   EXPECT_EQ(result->outcome, Outcome::applied); // the device reports no LNA state; the copy answers (§3)
   EXPECT_FALSE(std::get<bool>(result->value));
@@ -715,7 +715,7 @@ TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   ASSERT_TRUE(rbw != nullptr); // every shapes_data value travels with the frame (§6.2)
   EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.center")), 98e6);
-  EXPECT_FALSE(std::get<bool>(*provenance_value(frame, "lna")));
+  EXPECT_FALSE(std::get<bool>(*provenance_value(frame, "preamp")));
   EXPECT_EQ(std::get<std::string>(*provenance_value(frame, "mode")), "analyzer");
   EXPECT_TRUE(provenance_value(frame, "continuous") == nullptr); // continuous is not shapes_data (§4)
   EXPECT_TRUE(provenance_value(frame, "battery") == nullptr);

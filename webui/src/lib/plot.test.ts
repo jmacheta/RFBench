@@ -133,7 +133,7 @@ describe("isStale", () => {
 });
 
 describe("levelAxis", () => {
-  // A schema with both tags, and the RSA's shape: the reference level named reference_level, found by tag (doc/plugins/rsa.md).
+  // A schema with both tags, and one that names its reference level differently: the values are found by tag, never by id.
   const tagged: SchemaJson = {
     device_label: "An analyzer",
     parameters: [
@@ -141,9 +141,9 @@ describe("levelAxis", () => {
       { id: "display.range", label: "Display range", unit: "dB", tag: "spectrum.display_range" },
     ],
   };
-  const rsa_like: SchemaJson = {
-    device_label: "An RSA",
-    parameters: [{ id: "reference_level", unit: "dBm", tag: "spectrum.ref_level" }, { id: "display.range", unit: "dB", tag: "spectrum.display_range" }],
+  const odd_id: SchemaJson = {
+    device_label: "An analyzer",
+    parameters: [{ id: "level", unit: "dBm", tag: "spectrum.ref_level" }, { id: "display.range", unit: "dB", tag: "spectrum.display_range" }],
   };
   const no_range: SchemaJson = {
     device_label: "A device without the tag",
@@ -155,7 +155,7 @@ describe("levelAxis", () => {
   });
 
   it("finds the values by tag, never by id", () => {
-    expect(levelAxis({ reference_level: -20, "display.range": 80 }, rsa_like)).toEqual({ min: -100, max: -20 });
+    expect(levelAxis({ level: -20, "display.range": 80 }, odd_id)).toEqual({ min: -100, max: -20 });
   });
 
   it("returns null when the device does not carry both tags", () => {

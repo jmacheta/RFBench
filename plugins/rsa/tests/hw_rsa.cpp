@@ -430,7 +430,7 @@ TEST_F(RsaHardware, ARsaOpens) {
     }
   }
   std::printf("[open] sweep.center %g, span %g, rbw %g, points %lld, reference %g\n", real_of(*all, "sweep.center"), real_of(*all, "sweep.span"),
-              real_of(*all, "rbw"), static_cast<long long>(std::get<std::int64_t>(*find(*all, "sweep.points"))), real_of(*all, "reference_level"));
+              real_of(*all, "rbw"), static_cast<long long>(std::get<std::int64_t>(*find(*all, "sweep.points"))), real_of(*all, "ref_level"));
 }
 
 TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
@@ -439,7 +439,7 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
                                 {Id{"sweep.span"}, Value{100e6}},
                                 {Id{"sweep.points"}, Value{std::int64_t{801}}},
                                 {Id{"rbw"}, Value{100e3}},
-                                {Id{"reference_level"}, Value{-30.0}},
+                                {Id{"ref_level"}, Value{-30.0}},
                                 {Id{"preamp"}, Value{false}}});
   ASSERT_TRUE(report.has_value());
   auto const frame = next_frame(report->settings_sequence);
@@ -473,7 +473,7 @@ TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
                         {Id{"sweep.span"}, Value{10e6}},
                         {Id{"sweep.points"}, Value{std::int64_t{801}}},
                         {Id{"rbw"}, Value{100e3}},
-                        {Id{"reference_level"}, Value{-30.0}}})
+                        {Id{"ref_level"}, Value{-30.0}}})
                   .has_value());
   auto report = write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator on");
   ASSERT_TRUE(report.has_value());
@@ -537,13 +537,13 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
   for (char const *window : {"kaiser", "mil_6db", "blackman_harris", "rectangle", "flat_top", "hann"}) {
     check_one("window", Value{std::string{window}});
   }
-  check_one("reference_level", Value{-20.0});
+  check_one("ref_level", Value{-20.0});
   check_one("attenuation.auto", Value{false});
   check_one("attenuation", Value{10.0});
   check_one("preamp", Value{true});
   check_one("preamp", Value{false});
   for (char const *detector : {"peak", "neg_peak", "rms", "sample"}) {
-    check_one("trace[1].detector", Value{std::string{detector}});
+    check_one("detector", Value{std::string{detector}});
   }
 
   // which of span and edges the library adjusts, and whether the grid is inclusive
@@ -569,7 +569,7 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
                                 {Id{"sweep.span"}, Value{100e6}},
                                 {Id{"sweep.points"}, Value{std::int64_t{801}}},
                                 {Id{"rbw"}, Value{100e3}},
-                                {Id{"reference_level"}, Value{-30.0}}});
+                                {Id{"ref_level"}, Value{-30.0}}});
   ASSERT_TRUE(report.has_value());
   auto const frame = next_frame(report->settings_sequence);
   ASSERT_TRUE(frame.has_value());
@@ -644,7 +644,7 @@ TEST_F(RsaHardware, ARsaReadDuringAnAcquisitionWaitsKeepsTheFrameAndTimesTheAcqu
                                   {Id{"sweep.span"}, Value{1e9}},
                                   {Id{"rbw"}, Value{c.rbw}},
                                   {Id{"sweep.points"}, Value{c.points}},
-                                  {Id{"reference_level"}, Value{-30.0}}});
+                                  {Id{"ref_level"}, Value{-30.0}}});
     ASSERT_TRUE(report.has_value());
     auto const frames_before = sink_.frames().size();
     sink_.pause_after_reports(sink_.reports() + 1);
@@ -681,7 +681,7 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
                         {Id{"sweep.span"}, Value{10e6}},
                         {Id{"sweep.points"}, Value{std::int64_t{801}}},
                         {Id{"rbw"}, Value{100e3}},
-                        {Id{"reference_level"}, Value{-30.0}}})
+                        {Id{"ref_level"}, Value{-30.0}}})
                   .has_value());
   RunnerRecorder recorder;
   runner_ = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock_);

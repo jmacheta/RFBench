@@ -173,7 +173,7 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (prints e.g. `10kHz`) / `rbw <kHz>`, `rbw auto` | P3 |
 | `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto` | P3 |
 | `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>` | P3 |
-| `lna` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3 |
+| `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3, P5t-r1 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
 | `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
 | `display.range` | real, dB | 5–200, rejected outside; the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |

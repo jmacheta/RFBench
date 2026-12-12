@@ -325,7 +325,7 @@ constexpr std::array specs = {
     Spec{"rbw", Type::real, true, false, true, false, false},
     Spec{"rbw.auto", Type::boolean, true, false, true, false, false},
     Spec{"detector", Type::choice, true, false, true, false, false},
-    Spec{"trace_mode", Type::choice, true, false, true, false, false},
+    Spec{"trace[1].mode", Type::choice, true, false, true, false, false},
     Spec{"sweep_time", Type::real, true, false, true, false, false},
     Spec{"sweep_time.auto", Type::boolean, true, false, true, false, false},
     Spec{"unit.power", Type::choice, true, false, true, false, false},
@@ -337,9 +337,9 @@ constexpr std::array specs = {
     Spec{"tone.level", Type::real, false, false, true, true, true},
     Spec{"noise_floor", Type::real, false, true, true, true, true},
     Spec{"enbw_ratio", Type::real, false, true, true, true, true},
-    Spec{"generator.frequency", Type::real, false, false, false, true, false},
-    Spec{"generator.level", Type::real, false, false, false, true, false},
-    Spec{"generator.output", Type::boolean, false, false, false, true, false},
+    Spec{"generator.frequency", Type::real, true, false, false, true, false},
+    Spec{"generator.level", Type::real, true, false, false, true, false},
+    Spec{"generator.output", Type::boolean, true, false, false, true, false},
     Spec{"iq.center", Type::real, true, false, false, false, true},
     Spec{"iq.sample_rate", Type::real, true, false, false, false, true},
     Spec{"iq.overflow_every", Type::integer, false, false, false, false, true},
@@ -470,7 +470,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     p.description = "What the device does; changing it changes the schema.";
     p.tag = "device.mode";
     p.shapes_data = true;
-    p.choices = {option("analyzer"), option("generator"), option("iq")};
+    p.choices = {Choice{"analyzer", "Spectrum analyzer", ""}, Choice{"generator", "Generator", ""}, Choice{"iq", "IQ", ""}};
     add(p);
   }
   if (mode == Mode::analyzer) {
@@ -508,7 +508,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     detector.shapes_data = true;
     detector.choices = {option("peak"), option("sample"), option("rms")};
     add(detector);
-    Parameter trace_mode = param("trace_mode", "Trace mode", Type::choice, "", "spectrum");
+    Parameter trace_mode = param("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
     trace_mode.description = "Device-side trace processing; frames arrive already held.";
     trace_mode.tag = "spectrum.trace_mode";
     trace_mode.shapes_data = true;
@@ -571,11 +571,13 @@ Schema SimDevice::schema_for(Mode mode) const {
         p.ranges = {{0, 6e9, 0}};
       }
       p.tag = tag;
+      p.shapes_data = true; // the generated signal shapes what a measurement sees (device model §5)
       add(p);
     }
     Parameter output = param("generator.output", "Output", Type::boolean, "", "generator");
     output.description = "Switches the generator output on.";
     output.tag = "generator.output";
+    output.shapes_data = true;
     add(output);
   } else {
     Parameter center = param("iq.center", "Center", Type::real, "Hz", "iq");
@@ -612,7 +614,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     noise.description = "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.";
     noise.access = Access::read;
     add(noise);
-    Parameter enbw = param("enbw_ratio", "ENBW/RBW", Type::real, "", "");
+    Parameter enbw = param("enbw_ratio", "ENBW ratio", Type::real, "", "");
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
     enbw.tag = "spectrum.enbw_ratio";
@@ -659,7 +661,7 @@ Value SimDevice::value_of(Id const &id) const {
   if (id == "detector") {
     return Value{detector_};
   }
-  if (id == "trace_mode") {
+  if (id == "trace[1].mode") {
     return Value{trace_mode_};
   }
   if (id == "sweep_time") {
@@ -819,7 +821,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
       {Id{"rbw"}, Value{sweep.rbw_hz}},
       {Id{"rbw.auto"}, Value{sweep.rbw_auto}},
       {Id{"detector"}, Value{sweep.detector}},
-      {Id{"trace_mode"}, Value{sweep.trace_mode}},
+      {Id{"trace[1].mode"}, Value{sweep.trace_mode}},
       {Id{"sweep_time"}, Value{sweep.sweep_time_s}},
       {Id{"sweep_time.auto"}, Value{sweep.sweep_time_auto}},
       {Id{"unit.power"}, Value{sweep.unit}},
@@ -1058,8 +1060,13 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   double window_start = start_hz_;
   double window_stop = stop_hz_;
   bool window_coerced = false;
+  bool window_rejected = false; // a negative span inverts the window and there is no edge to keep: every window entry is rejected
   for (auto const &[id, value] : changes) {
     auto const wanted = as_real(value);
+    if (id == "sweep.span" && wanted && *wanted < 0) {
+      window_rejected = true; // device model §4.2: the write inverts without a written edge entry
+      continue;
+    }
     if (!is_window_id(id) || !wanted || *wanted < 0 || *wanted > 6e9) {
       continue;
     }
@@ -1105,7 +1112,9 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       }
     } else if (info.type == Type::real) {
       auto wanted = as_real(value);
-      if (!wanted) {
+      if (is_window_id(id) && window_rejected) {
+        result.message = "the window must end above its start"; // the negative span rejects every window entry of the write
+      } else if (!wanted) {
         result.message = "not a number";
       } else if (id == "rbw") {
         double const coerced = nearest_on_log_scale(*wanted, rbw_ladder());
@@ -1228,18 +1237,18 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       } else {
         result.message = "not writable"; // a boolean the write does not handle is never reported applied
       }
-    } else if (info.type == Type::choice && (id == "detector" || id == "trace_mode" || id == "unit.power")) {
+    } else if (info.type == Type::choice && (id == "detector" || id == "trace[1].mode" || id == "unit.power")) {
       auto wanted = as_choice(value); // mode is the other choice, handled above
       std::vector<std::string> const allowed =
-          id == "detector"     ? std::vector<std::string>{"peak", "sample", "rms"}
-          : id == "trace_mode" ? std::vector<std::string>{"clear_write", "max_hold", "average"}
-                               : std::vector<std::string>{"dBm", "dBµV", "dBmV", "V", "W"};
+          id == "detector"       ? std::vector<std::string>{"peak", "sample", "rms"}
+          : id == "trace[1].mode" ? std::vector<std::string>{"clear_write", "max_hold", "average"}
+                                  : std::vector<std::string>{"dBm", "dBµV", "dBmV", "V", "W"};
       if (!wanted || std::find(allowed.begin(), allowed.end(), *wanted) == allowed.end()) {
         result.message = "not one of the choices";
       } else {
         if (id == "detector") {
           detector_ = *wanted;
-        } else if (id == "trace_mode") {
+        } else if (id == "trace[1].mode") {
           trace_mode_ = *wanted;
         } else {
           // The reference-level number converts with the unit, as the FSH does (sim.md), so the axis stays on the trace.
@@ -1254,7 +1263,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     report.results.push_back(std::move(result));
   }
 
-  if (window_coerced) {
+  if (window_coerced && !window_rejected) {
     start_hz_ = window_start; // the collapsed window lands as one window; the entries above only reported it
     stop_hz_ = window_stop;
   }

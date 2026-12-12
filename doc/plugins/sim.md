@@ -31,14 +31,14 @@ from the address and calls it with the driver's member `device::SteadyClock cloc
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` |
 | `rbw`, `rbw.auto` | real, Hz (allowed 1-3-10 steps 10 Hz–3 MHz); boolean | | rw | yes | `spectrum.rbw` |
 | `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
-| `trace_mode` | choice | `clear_write`, `max_hold`, `average` | rw | yes | `spectrum.trace_mode` |
+| `trace[1].mode` | choice | `clear_write`, `max_hold`, `average` (tag_value the same) | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
 | `unit.power` | choice | `dBm`, `dBµV`, `dBmV`, `V`, `W` (id, label and `tag_value` the symbol) | rw | yes | `spectrum.level_unit` |
 | `ref_level` | real, the level unit | | rw | no | `spectrum.ref_level` |
 | `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
-| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | no | `generator.*` |
+| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | yes | `generator.*` |
 | action `self_test` | long running, cancellable, 5 s, progress | | | | |
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
@@ -58,7 +58,7 @@ Behavior:
   `display.range` outside 10–200 is `rejected`; `ref_level` takes any number.
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
-- Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace_mode`, `sweep_time`, `sweep_time.auto`,
+- Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
   `unit.power`, `ref_level`, `display.range`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
@@ -73,6 +73,8 @@ Behavior:
   above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it
   — the sim's smallest span is 0, so the window collapses onto the written edge; a window ending with start equal to stop
   is a zero-span window and applies. The window entries of a coerced write are `coerced` with the window the device holds.
+  A negative `sweep.span` inverts the window without a written edge entry to keep: every window entry of the write is
+  `rejected` and the window stands (device model §4.2).
 - A sweep lasts `max(sweep_time / speed, 10 ms)` on the clock (timed waits, device model §8). `acquire` calls
   `busy_until(start + that duration)` only when the duration exceeds 2 s, like the tinySA. IQ blocks are not scaled by
   `speed`: they come at the real sample rate (4096 samples at 1 MS/s = 4.1 ms). On `pause` or
@@ -85,9 +87,11 @@ Behavior:
   - noise floor = −174 + 10·log10(RBW · 1.065) + 10 dB (noise figure), also reported as `noise_floor`;
   - detector: `peak` +5 dB offset, σ 1 dB; `sample` −2.51 dB offset, σ 5.6 dB; `rms` 0 dB, σ 0.5 dB;
   - tone: Gaussian filter shape, level `tone.level` − 3.01·((f − tone.frequency) / (RBW / 2))² dB.
-- `trace_mode` `max_hold` and `average` (power, 10 sweeps) are done inside the simulator, so frames are already held.
+- `trace[1].mode` `max_hold` and `average` (power, 10 sweeps) are done inside the simulator, so frames are already held.
 - `tone.*` are not `shapes_data`: they change the simulated signal, not the measurement settings, so they do not increment
-  the settings sequence.
+  the settings sequence. `generator.*` are the opposite: they carry the §5 tags, which fix the tagged generator parameters
+  as `shapes_data` on every plugin (the generated signal is part of the measurement path, as on the RSA's tracking
+  generator), so a write of one increments the settings sequence.
 - `device_sweep_count` counts sweeps since open; `enbw_ratio` 1.065 is a read-only parameter tagged `spectrum.enbw_ratio`.
 - Changing `mode` or `trace[2].enabled` sets `schema_changed`. In generator mode `acquire` has no stream and returns at once.
 - In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
@@ -125,4 +129,6 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `display.range` outside 10–200 is rejected); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
 `dBµV` sets `schema_changed`, the schema's `ref_level` unit is `dBµV` and its value converts by +106.99, the frame's
 channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back); P5t:
-`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off).
+`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:
+`ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
+stands).

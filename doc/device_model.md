@@ -286,7 +286,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.average_count` | integer | sweeps averaged by the device |
 | `spectrum.sweep_time` | real, s | sweep time |
 | `spectrum.level_unit` | choice | the unit of the level axis; `tag_value`s are the unit symbols the device shows (`dBm`, `dBµV`, …) |
-| `spectrum.ref_level` | real, the level unit | reference level, in the unit of the device's `spectrum.level_unit` parameter (dBm without one) |
+| `spectrum.ref_level` | real, the level unit | reference level, in the unit of the device's `spectrum.level_unit` parameter (without one, the unit its plugin document states) |
 | `spectrum.display_range` | real, dB | the level span of the display, from the reference level down |
 | `spectrum.attenuation` | real, dB | input attenuation |
 | `spectrum.preamp` | boolean | preamplifier or LNA |
@@ -301,6 +301,40 @@ Detector `tag_value`s describe **what the trace data contains**, not the vendor'
 channels of one frame). The R&S FSH "Auto Peak"
 trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
 has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added with the steps that need them.
+
+**One spelling per function.** The consistency rule of [plan](plan.md) P5p: the same function has the same tag, parameter
+id, label, unit and behaviour on every plugin. The table fixes, per tag, the id, the label, the unit and `shapes_data` the
+parameter carries; the id is the one most plugins use and a tie goes to the tinySA's or the FSH's, the other columns follow
+the same rule where the plugins differed. A plugin without the function has no parameter and no row to fill; a tag no
+plugin carries yet keeps its definition above only.
+
+| Tag | id | Label | Unit | shapes_data |
+| --- | --- | --- | --- | --- |
+| `spectrum.start` | `sweep.start` | Start | Hz | yes |
+| `spectrum.stop` | `sweep.stop` | Stop | Hz | yes |
+| `spectrum.center` | `sweep.center` | Center | Hz | yes |
+| `spectrum.span` | `sweep.span` | Span | Hz | yes |
+| `spectrum.points` | `sweep.points` | Points | — | yes |
+| `spectrum.rbw` | `rbw` | RBW | Hz | yes |
+| `spectrum.vbw` | `vbw` | VBW | Hz | yes |
+| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
+| `spectrum.detector` | `detector` | Detector | — | yes |
+| `spectrum.trace_mode` | `trace[1].mode` | Trace mode | — | yes |
+| `spectrum.average_domain` | — (no plugin carries it yet) | — | — | — |
+| `spectrum.average_count` | `trace[1].average_count` | Sweep count | — | yes |
+| `spectrum.sweep_time` | `sweep_time` | Sweep time | s | yes |
+| `spectrum.level_unit` | `unit.power` | Unit | — | yes |
+| `spectrum.ref_level` | `ref_level` | Reference level | the level unit | yes where it sets the input range (FSH, RSA), no where it is a display value (tinySA, sim, SDRs) |
+| `spectrum.display_range` | `display.range` | Display range | dB | no |
+| `spectrum.attenuation` | `attenuation` | Attenuation | dB | yes |
+| `spectrum.preamp` | `preamp` | Preamp | — | yes |
+| `spectrum.continuous` | `continuous` | Continuous | — | no |
+| `spectrum.single_sweep` | `single_sweep` (action) | Single sweep | — | — |
+| `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
+| `device.mode` | `mode` | Mode | — | yes |
+| `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
+| `generator.level` | `generator.level` | Level | dBm | yes |
+| `generator.output` | `generator.output` | Output | — | yes |
 
 **Units.** A device with a choice of level units carries one `choice` parameter `unit.power` tagged `spectrum.level_unit`;
 its choices are the units the device accepts in its current state, `tag_value` and `label` the unit symbol as the

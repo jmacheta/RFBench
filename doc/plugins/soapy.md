@@ -237,7 +237,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `gain.<element>` | real, dB | `getGainRange(RX, element)`, one per `listGains(RX)` | rw | yes | | `getGain(element)` / `setGain(element)` | P5i |
 | `antenna` | choice | `listAntennas(RX)` | rw | yes | | `getAntenna` / `setAntenna` | P5i |
 | `channel` | integer | 0 to `numChannels(RX)−1`, default 0 | rw | yes | | the channel in use / re-setup on it | P5i |
-| `trace.fft_size` | integer, `spectrum.points` | powers of two 256–16384 | r | yes | `spectrum.points` | plugin copy / — (derived from the RBW, §3b step 5) | P5i, P5s1 |
+| `trace.fft_size` | integer | powers of two 256–16384 | r | yes | | plugin copy / — (derived from the RBW, §3b step 5) | P5i, P5s1, P5t-r1 |
 | `trace.window` | choice | `rectangle`, `hann`, `blackman_harris`, default `rectangle` | rw | yes | | plugin copy / plugin copy | P5i |
 | `info.driver`, `info.hardware`, `info.serial`, `info.name` | text | | r | no | | `getDriverKey`, `getHardwareKey`, `hardware_info` at open | P5i |
 | stream `iq` | iq; channel `rx[1]`, complex vs s | | | | | `read_stream` | P5i |
@@ -250,7 +250,9 @@ Rules of the rows:
   `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`fsh_device.cpp:874–931`, `tinysa_device.cpp:740–817`) — so
   the web UI groups them onto Frequency, Bandwidth and Amplitude by tag with no device-specific code. `rf.*`, `gain*`,
   `antenna`, `channel` stay untagged (the IQ/spectrum tags of layer 2 come with P8; device model §5 adds new tags with the
-  steps that need them); `trace.fft_size` carries `spectrum.points`. No new tag is added to device_model.md for P5s1.
+  steps that need them); `trace.fft_size` carries no tag either (P5t-r1): §5's `spectrum.points` is the points per trace,
+  and the trace frame is cropped to the window (§3b step 7), so its points are not the FFT size. No new tag is added to
+  device_model.md for P5s1.
 - **Per-element gain.** `gain.<element>` ids are the `listGains(RX)` element names lower-cased with characters outside
   `[a-z0-9_]` replaced by `_`; the plugin keeps the map back to the device's element name for the SoapySDR call. Two names
   that sanitize alike (`LNA W` and `LNA_W` both → `lna_w`) get `_2`, `_3` suffixes, so the schema never holds a duplicate id.

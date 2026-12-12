@@ -677,8 +677,9 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(p));
   }
   {
-    auto p = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets (§3b).", Type::integer, "", true,
-                  "spectrum.points");
+    // Untagged: §5's spectrum.points is the points per trace, and the frame is cropped to the window (§3b step 7),
+    // so its points are not this size.
+    auto p = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets (§3b).", Type::integer, "", true, "");
     for (std::int64_t size : fft_sizes) {
       p.allowed.push_back(static_cast<double>(size));
     }

@@ -260,7 +260,7 @@ TEST_F(TinySaHardware, ATinySaOpens) {
   EXPECT_NE(schema.device_label.find("tinySA"), std::string::npos) << schema.device_label;
   EXPECT_NE(schema.device_label.find('('), std::string::npos) << "model (firmware)" << schema.device_label; // §2b
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.points", "rbw", "attenuation", "sweep_time",
-                         "lna", "spur_removal", "ref_level", "display.range", "battery", "status", "continuous"}) {
+                         "preamp", "spur_removal", "ref_level", "display.range", "battery", "status", "continuous"}) {
     EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
                             [&](Parameter const &p) { return p.id == id; }))
         << "no parameter " << id;
@@ -375,7 +375,7 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
                    {Id{"attenuation"}, Value{0.0}},
                    {Id{"attenuation.auto"}, Value{false}},
                    {Id{"sweep_time"}, Value{0.5}},
-                   {Id{"lna"}, Value{false}},
+                   {Id{"preamp"}, Value{false}},
                    {Id{"spur_removal"}, Value{std::string{"auto"}}},
                    {Id{"continuous"}, Value{true}}},
                   "the parameter matrix and the FM front end");

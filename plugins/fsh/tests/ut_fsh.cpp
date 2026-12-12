@@ -965,7 +965,9 @@ TEST(Fsh, AnFshWritesAndReadsBackEverySetting) {
       changed.push_back(id);
     }
     EXPECT_EQ(changed, step.changed) << step.what;
-    bool const shaping = std::ranges::any_of(step.changes, [](auto const &c) { return c.first != "continuous" && !(c.first == "mode"); });
+    bool const shaping = std::ranges::any_of(step.changes, [](auto const &c) {
+      return c.first != "continuous" && c.first != "mode"; // the display values shape no data (device model §5)
+    });
     EXPECT_EQ(report.settings_sequence, run.before[i] + (shaping ? 1 : 0)) << step.what << ": the sequence rises by one per write with a command";
   }
 }
@@ -1522,7 +1524,7 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   ASSERT_TRUE(session.device().acquire(middle).has_value());
   auto const changed = middle.changed();
   ASSERT_EQ(changed.size(), 1u) << "the poll that reads the change reports it once";
-  EXPECT_EQ(changed[0].second, sequence + 1) << "ref_level is shapes_data: the sequence rises first (§6.1)";
+  EXPECT_EQ(changed[0].second, sequence + 1) << "unit.power is shapes_data: the sequence rises first (§6.1)";
   ASSERT_TRUE(find(changed[0].first, "ref_level") != nullptr);
   ASSERT_TRUE(find(changed[0].first, "display.range") != nullptr);
   ASSERT_TRUE(find(changed[0].first, "unit.power") != nullptr);
@@ -1942,6 +1944,36 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
   auto const sent = session.log().writes_from(mark);
   ASSERT_FALSE(sent.empty());
   EXPECT_EQ(sent.front(), "INST?\n") << "*ESR? bit 0 is cleared: nothing is left to poll";
+}
+
+// The same reply limit met through a read: the flags query was written and a write paused the acquire before its
+// reply was read; the device then stops answering. settle() abandons the reply the way step_measurement does: the
+// measurement ended with it, so the next acquire starts a new one and never polls *ESR? for the old one.
+TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
+  Session session{"AFshSweepsInZeroSpanAndWithAnAverage.lostreply"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  session.write({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}});
+  auto arm_sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm_sink).has_value());
+  auto paused = session.fresh_sink();
+  paused.stop_after("STAT:QUES?;:STAT:QUES:POW?\n", 1, StopReason::pause, "*CLS;:INIT;*OPC\n");
+  ASSERT_TRUE(session.device().acquire(paused).has_value());
+  EXPECT_TRUE(paused.frames().empty());
+  auto const begin = std::chrono::steady_clock::now();
+  auto const settled = session.device().read({}, session.sink());
+  double const took = seconds_since(begin);
+  ASSERT_FALSE(settled.has_value());
+  EXPECT_EQ(settled.error().code, Code::timeout) << settled.error().message;
+  EXPECT_GE(took, 5.0);
+  EXPECT_LE(took, 5.2);
+  auto const mark = session.log().size();
+  auto again = session.fresh_sink();
+  (void)session.device().acquire(again); // the replay holds no further exchange: only the first write matters
+  auto const sent = session.log().writes_from(mark);
+  ASSERT_FALSE(sent.empty());
+  EXPECT_EQ(sent.front(), "INST?\n") << "the measurement ended with the flags reply; the next acquire starts a new one";
 }
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {

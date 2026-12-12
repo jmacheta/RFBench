@@ -250,7 +250,7 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
 
   auto const *fft = find_param(schema, "trace.fft_size");
   ASSERT_NE(fft, nullptr);
-  EXPECT_EQ(fft->tag, "spectrum.points");
+  EXPECT_EQ(fft->tag, "") << "the frame is cropped to the window: the FFT size is not the points per trace (device model §5)";
   EXPECT_FALSE(fft->allowed.empty());
   EXPECT_EQ(fft->access, Access::read) << "the FFT size is a derived result of the window (§3b)";
 
