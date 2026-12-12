@@ -95,6 +95,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
+- **Waterfall**: a "Waterfall" checkbox per plot (off by default, kept per device and stream in `localStorage`) shows a
+  spectrogram under the plot, drawn in the browser from the frames the plot draws (`webui/src/lib/waterfall.ts`). Its canvas
+  has the plot area's left edge and width, one canvas pixel per device pixel across and 300 rows; the newest frame is the top
+  row and the history moves down by copying the canvas onto itself. A row is the first channel resampled to the width (the
+  maximum of the bins in a pixel), coloured by a 256-entry turbo-like map over the plot's y axis, bottom to top, with a colour
+  bar of the two levels; a level-axis change applies to new rows only. A change of the x window (unit, first or last value,
+  point count) or of the canvas width clears it. It greys with the plot while the shown frame is stale.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
@@ -119,7 +126,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   6 for the field's own text), `formatReadonly` and `outcomeText` (a `coerced` outcome shows the applied value in the
   settings line's form, a `rejected` one the plugin's message),
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
-  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `groups.test.ts` the
+  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
+  the window key), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
   it leaving the key out), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
@@ -139,7 +147,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   decreases; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; a write of `unit.power` `dBµV` in the Amplitude
   group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
-  frame's channel unit) to `dBµV`, and `dBm` moves them back. `responsiveness.spec.ts` runs the sim at its
+  frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the switch shows the canvas aligned to the plot area, rows fill it with more than one colour, a
+  reload keeps the switch, off hides it, a span write clears it, and the screenshots `test-results/waterfall-light.png` and
+  `-dark.png` are made; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
   another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status
