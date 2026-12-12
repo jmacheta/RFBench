@@ -459,7 +459,7 @@ sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
   read-only results of the window; open: device frequency, span 2 MHz, RBW 10 kHz. Follow-up P5s1-r1: guard 150 kHz + 8 bins
   (the DC skirt measured ~100 kHz wide on the LimeSDR; the rise at 96.0 MHz in the FM window is a station, not the
   skirt); groups without parameters are hidden; the settings line shows 4 significant digits.
-- [x] P5s2 done (commit below this plan change): a window wider than one capture is swept in LO steps and stitched;
+- [x] P5s2 done: c7d027f: a window wider than one capture is swept in LO steps and stitched;
   each step's LO at least 6 MHz below its sub-window (P5s2-r1: closer LOs printed 4–10 dB floor steps at the seams,
   measured with moved seams and single captures); `max_trace_points` 32768; LimeSDR 70–1000 MHz in 51 steps, LibreSDR
   400–500 MHz in 45 steps (8 MS/s); the `iq` stream is silent while stepped. SDR hardware 29/29, asan/tsan 366/366.
