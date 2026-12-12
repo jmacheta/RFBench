@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -65,6 +66,9 @@ public:
     if (stop_after_trace_ && trace_frames_ >= 1) {
       return StopReason::idle;
     }
+    if (stop_after_trace_frames_ != 0 && trace_frames_ >= stop_after_trace_frames_) {
+      return StopReason::idle;
+    }
     return StopReason::none;
   }
   void frame(Frame frame) override {
@@ -90,7 +94,10 @@ public:
     } else if (frame.stream == "trace") {
       ++trace_frames_;
       if (keep_first_trace_ && !first_trace_.has_value()) {
-        first_trace_ = std::move(frame);
+        first_trace_ = frame; // a copy: the frame may still be kept as the last one
+      }
+      if (keep_last_trace_) {
+        last_trace_ = std::move(frame);
       }
     }
   }
@@ -99,6 +106,16 @@ public:
 
   void deadline(steady_time deadline) { deadline_ = deadline; }
   void stop_after_trace() { stop_after_trace_ = true; keep_first_trace_ = true; }
+  // Stops once n trace frames have arrived; with keep_last_trace() the last one is kept.
+  void stop_after_trace_frames(std::size_t n) {
+    stop_after_trace_frames_ = n;
+    keep_last_trace_ = true;
+  }
+  // Keeps the first and the last trace frame of the run.
+  void keep_first_and_last() {
+    keep_first_trace_ = true;
+    keep_last_trace_ = true;
+  }
   // Skips the first `ms` of the run when the rate is measured: the driver's buffers hold older blocks then.
   void skip_first(steady_time start, std::chrono::milliseconds ms) {
     start_ = start;
@@ -110,6 +127,7 @@ public:
   [[nodiscard]] std::size_t iq_samples() const { return iq_samples_; }
   [[nodiscard]] std::size_t discontinuities() const { return discontinuities_; }
   [[nodiscard]] std::optional<Frame> const &first_trace() const { return first_trace_; }
+  [[nodiscard]] std::optional<Frame> const &last_trace() const { return last_trace_; }
 
 private:
   steady_time start_ = std::chrono::steady_clock::now(); // when the run starts, so a sink without skip_first counts every frame
@@ -118,6 +136,8 @@ private:
   bool stop_after_trace_ = false;
   bool keep_first_trace_ = false;
   bool have_last_stop_ = false;
+  std::size_t stop_after_trace_frames_ = 0;
+  bool keep_last_trace_ = false;
   double last_stop_ = 0;
   std::size_t iq_frames_ = 0;
   std::size_t trace_frames_ = 0;
@@ -125,6 +145,7 @@ private:
   std::size_t iq_samples_ = 0;
   std::size_t discontinuities_ = 0;
   std::optional<Frame> first_trace_;
+  std::optional<Frame> last_trace_;
 };
 
 class RunnerRecorder final : public RunnerEvents {
@@ -519,6 +540,131 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
   std::printf("[fm] median %.1f dBFS, first %zu max %.1f, last %zu max %.1f\n", median_dbfs, edge, first_max, edge, last_max);
 }
 
+TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
+  open();
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 88–108 MHz at RBW 10 kHz (§3b)
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &p : schema.parameters) {
+    if (p.id == "antenna") {
+      for (Choice const &choice : p.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // one clear-write frame as a baseline: printed, not asserted (see the doc's §5 row)
+  CountingSink clear;
+  clear.stop_after_trace();
+  clear.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const clear_result = dev().acquire(clear);
+  EXPECT_TRUE(clear_result.has_value()) << (clear_result ? "" : clear_result.error().message);
+  ASSERT_TRUE(clear.first_trace().has_value()) << "no clear-write trace frame arrived";
+  auto const *clear_levels = std::get_if<std::vector<float>>(&clear.first_trace()->channels[0].data);
+  ASSERT_NE(clear_levels, nullptr);
+  // the hold runs for 2 s; the mode write restarts it, so its first frame is a clear-write frame
+  written({{Id{"trace[1].mode"}, Value{"max_hold"}}});
+  CountingSink hold;
+  hold.keep_first_and_last();
+  hold.deadline(std::chrono::steady_clock::now() + 2s);
+  auto const hold_result = dev().acquire(hold);
+  EXPECT_TRUE(hold_result.has_value()) << (hold_result ? "" : hold_result.error().message);
+  ASSERT_TRUE(hold.first_trace().has_value()) << "no held trace frame arrived";
+  ASSERT_TRUE(hold.last_trace().has_value()) << "no last held trace frame arrived";
+  auto const *first_levels = std::get_if<std::vector<float>>(&hold.first_trace()->channels[0].data);
+  auto const *last_levels = std::get_if<std::vector<float>>(&hold.last_trace()->channels[0].data);
+  ASSERT_NE(first_levels, nullptr);
+  ASSERT_NE(last_levels, nullptr);
+  ASSERT_EQ(first_levels->size(), last_levels->size());
+  // the held frame is ≥ the clear-write frame that started the hold at every point
+  std::size_t lost = 0;
+  for (std::size_t i = 0; i < last_levels->size(); ++i) {
+    if ((*last_levels)[i] < (*first_levels)[i]) {
+      ++lost;
+    }
+  }
+  EXPECT_EQ(lost, 0u) << "the max hold lost " << lost << " points of its own first frame";
+  std::size_t below_clear = 0;
+  for (std::size_t i = 0; i < last_levels->size() && i < clear_levels->size(); ++i) {
+    if ((*last_levels)[i] < (*clear_levels)[i]) {
+      ++below_clear;
+    }
+  }
+  std::printf("[max hold] %zu points held over 2 s, %zu below the earlier clear-write frame (about one point in sixty of the floor)\n",
+              last_levels->size(), below_clear);
+}
+
+TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
+  open();
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 88–108 MHz at RBW 10 kHz (§3b)
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &p : schema.parameters) {
+    if (p.id == "antenna") {
+      for (Choice const &choice : p.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  // one clear-write frame as the spread's reference
+  CountingSink clear;
+  clear.stop_after_trace();
+  clear.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const clear_result = dev().acquire(clear);
+  EXPECT_TRUE(clear_result.has_value()) << (clear_result ? "" : clear_result.error().message);
+  ASSERT_TRUE(clear.first_trace().has_value()) << "no clear-write trace frame arrived";
+  auto const *clear_levels = std::get_if<std::vector<float>>(&clear.first_trace()->channels[0].data);
+  ASSERT_NE(clear_levels, nullptr);
+  // the average of 20 frames: the run stops once 26 trace frames arrived, so the last one averages a full window
+  written({{Id{"trace[1].mode"}, Value{"average"}}, {Id{"trace[1].average_count"}, Value{std::int64_t{20}}}});
+  CountingSink avg;
+  avg.stop_after_trace_frames(26);
+  avg.deadline(std::chrono::steady_clock::now() + 60s);
+  auto const avg_result = dev().acquire(avg);
+  EXPECT_TRUE(avg_result.has_value()) << (avg_result ? "" : avg_result.error().message);
+  ASSERT_TRUE(avg.last_trace().has_value()) << "no averaged trace frame arrived";
+  auto const *avg_levels = std::get_if<std::vector<float>>(&avg.last_trace()->channels[0].data);
+  ASSERT_NE(avg_levels, nullptr);
+  ASSERT_EQ(clear_levels->size(), avg_levels->size());
+  // the floor: the points at or below the clear-write frame's median, for both frames; the spread: the standard
+  // deviation of the differences of adjacent floor points (slow antenna features cancel in the differences)
+  auto const spread = [](std::vector<float> const &levels, double median) {
+    std::vector<double> diffs;
+    for (std::size_t i = 0; i + 1 < levels.size(); ++i) {
+      if (levels[i] <= median && levels[i + 1] <= median) {
+        diffs.push_back(std::abs(static_cast<double>(levels[i + 1]) - static_cast<double>(levels[i])));
+      }
+    }
+    if (diffs.size() < 10) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    double const mean = std::accumulate(diffs.begin(), diffs.end(), 0.0) / static_cast<double>(diffs.size());
+    double const var = std::accumulate(diffs.begin(), diffs.end(), 0.0,
+                                       [&](double acc, double x) { return acc + (x - mean) * (x - mean); }) /
+                       static_cast<double>(diffs.size());
+    return std::sqrt(var);
+  };
+  std::vector<double> sorted(clear_levels->begin(), clear_levels->end());
+  std::ranges::sort(sorted);
+  double const floor_median = sorted[sorted.size() / 2];
+  double const clear_spread = spread(*clear_levels, floor_median);
+  double const avg_spread = spread(*avg_levels, floor_median);
+  std::printf("[average] floor spread %.2f dB clear-write, %.2f dB averaged over 20 frames (%.1f×)\n", clear_spread, avg_spread,
+              clear_spread / avg_spread);
+  EXPECT_LE(avg_spread, clear_spread / 2.0) << "the average did not lower the floor spread by 2×";
+}
+
 TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   open();
   // The window 70–1000 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the device's highest rate, so the
@@ -538,7 +684,8 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
     GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
   }
   auto const report = written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{1000e6}},
-                               {Id{"rbw"}, Value{100e3}}});
+                               {Id{"rbw"}, Value{100e3}}, {Id{"sweep.points"}, Value{std::int64_t{32768}}}});
+  // sweep.points at its maximum is coerced to the bin count: one bin per point, so the checks see the stitched bins.
   for (WriteResult const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }
@@ -897,7 +1044,8 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
   // runs 45 LO steps stitched into one trace frame. RX1A goes to the LibreVNA (output off, no antenna), so no signal is
   // expected: the axis and the seams are all the test checks.
-  auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}}});
+  auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}},
+                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
   for (WriteResult const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }

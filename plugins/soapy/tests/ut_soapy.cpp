@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <thread>
 #include <vector>
@@ -58,6 +59,11 @@ public:
     std::scoped_lock const lock{mutex_};
     script_ = [this, n] { return frames_.size() >= n ? StopReason::pause : StopReason::none; };
   }
+  // Stops once n trace frames have arrived — the trace stream runs at its own pace (§3), so the frame count does not.
+  void pause_after_trace_frames(std::size_t n) {
+    std::scoped_lock const lock{mutex_};
+    script_ = [this, n] { return trace_frames() >= n ? StopReason::pause : StopReason::none; };
+  }
   void idle_after_frames(std::size_t n) {
     std::scoped_lock const lock{mutex_};
     script_ = [this, n] { return frames_.size() >= n ? StopReason::idle : StopReason::none; };
@@ -87,6 +93,18 @@ public:
   [[nodiscard]] std::size_t trace_frames() const {
     std::scoped_lock const lock{mutex_};
     return std::ranges::count_if(frames_, [](Frame const &f) { return f.stream == "trace"; });
+  }
+  // The points of the most recent trace frame; empty when no trace frame arrived.
+  [[nodiscard]] std::vector<float> last_trace_points() const {
+    std::scoped_lock const lock{mutex_};
+    for (auto it = frames_.rbegin(); it != frames_.rend(); ++it) {
+      if (it->stream == "trace") {
+        if (auto const *magnitude = std::get_if<std::vector<float>>(&it->channels[0].data)) {
+          return *magnitude;
+        }
+      }
+    }
+    return {};
   }
   // The fractions the sweep reported, in order (§3: the progress of a stepped sweep).
   [[nodiscard]] std::vector<double> reported_fractions() const {
@@ -153,6 +171,25 @@ Frame const *find_trace(std::vector<Frame> const &frames) {
   return nullptr;
 }
 
+// The point-to-point spread of a set of dBFS levels: their standard deviation.
+double spread_db(std::vector<float> const &values) {
+  double const mean = std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+  double variance = 0;
+  for (float const value : values) {
+    variance += (value - mean) * (value - mean);
+  }
+  return std::sqrt(variance / static_cast<double>(values.size()));
+}
+
+// The mean power of a set of dBFS levels, linear.
+double mean_power(std::vector<float> const &values) {
+  double power = 0;
+  for (float const value : values) {
+    power += std::pow(10.0, static_cast<double>(value) / 10.0);
+  }
+  return power / static_cast<double>(values.size());
+}
+
 // The crop of the trace frame of a written window (soapy.md §3b step 7): the first and last FFT bin index whose centre
 // lies inside [start, stop], computed from the read-back LO, rate and FFT size.
 std::pair<long, long> crop_bins(double lo, double rate, std::int64_t fft_size, double start, double stop) {
@@ -213,6 +250,12 @@ protected:
   // runs acquire until n more frames have arrived in total
   void acquire_until(std::size_t frames) {
     probe_.pause_after_frames(frames);
+    auto result = dev().acquire(probe_);
+    EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  }
+  // runs acquire until n trace frames have arrived in total
+  void acquire_trace_until(std::size_t traces) {
+    probe_.pause_after_trace_frames(traces);
     auto result = dev().acquire(probe_);
     EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
   }
@@ -615,6 +658,9 @@ TEST_F(Soapy, ASoapyTheSteppedTraceFrameAxisIsTheWindow) {
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  // One bin per point: the request above the window's bin count is coerced to it (§3), so the count below checks the
+  // sub-windows' tiling of the window rather than the detector's combining.
+  (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
   acquire_until(1);
   auto const frames = probe_.frames();
   Frame const *trace = find_trace(frames);
@@ -645,6 +691,8 @@ TEST_F(Soapy, ASoapyASteppedToneLandsInTheRightBin) {
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  // One bin per point (§3): the test locates the tone's bin in the stitched frame, so the detector must not combine.
+  (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
   acquire_until(1);
   auto const frames = probe_.frames();
   Frame const *trace = find_trace(frames);
@@ -764,6 +812,244 @@ TEST_F(Soapy, ASoapyTheSteppedSweepDeliversNoIqUntilTheWindowFitsOneCapture) {
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{202e6}}});
   acquire_until(2);
   EXPECT_GT(probe_.iq_frames(), 0u) << "the iq stream did not resume when the window fits one capture";
+}
+
+// ---- P5s3: the trace settings (soapy.md §3) ----
+
+TEST_F(Soapy, ASoapySweepPointsAboveTheBinCountIsCoerced) {
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  auto const back = values();
+  auto const [first, last] =
+      crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"),
+                std::get<std::int64_t>(*find(back, "trace.fft_size")), 96e6, 104e6);
+  std::int64_t const bins = last - first + 1;
+  ASSERT_GT(bins, 101);
+  // A request above the window's bin count is coerced to it — one bin per point — and reads back as a number (§3).
+  auto const report = written({{Id{"sweep.points"}, Value{std::int64_t{bins + 1000}}}});
+  ASSERT_EQ(report.results.size(), 1u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
+  ASSERT_TRUE(std::holds_alternative<std::int64_t>(report.results[0].value));
+  EXPECT_EQ(std::get<std::int64_t>(report.results[0].value), bins);
+  EXPECT_EQ(std::get<std::int64_t>(*find(values(), "sweep.points")), bins);
+  // At or below the bin count the write applies, and the frame holds that many points.
+  auto const applied = written({{Id{"sweep.points"}, Value{std::int64_t{150}}}});
+  ASSERT_EQ(applied.results.size(), 1u);
+  EXPECT_EQ(applied.results[0].outcome, Outcome::applied);
+  acquire_trace_until(1);
+  auto const points = probe_.last_trace_points();
+  ASSERT_EQ(points.size(), 150u);
+}
+
+TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
+  // A tone at FFT bin 416 of the 96–104 MHz window lands on a frame bin that is not the middle bin of its group of the
+  // 101 points — the tone sits between the point centres — over a noise floor of sigma 0.03 (the bins around −60 dBFS).
+  fake::fake().noise_sigma = 0.03;
+  fake::fake().tone_bin = 416;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  (void)written({{Id{"sweep.points"}, Value{std::int64_t{101}}}});
+  auto const back = values();
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  std::size_t const n = static_cast<std::size_t>(last - first + 1);
+  std::size_t const tone = static_cast<std::size_t>((416 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
+  std::size_t const group = tone * 101 / n;                // the point whose group holds the tone's bin
+  std::size_t const group_first = group * n / 101;
+  std::size_t const group_last = (group + 1) * n / 101;   // exclusive
+  ASSERT_GT(n, 101u);
+  ASSERT_GE(tone, group_first);
+  ASSERT_LT(tone, group_last);
+  ASSERT_NE(group_first + (group_last - group_first) / 2, tone) << "the tone sits on its group's middle bin";
+
+  // peak: the group's maximum is the tone at 0 dBFS.
+  acquire_trace_until(1);
+  auto const peak = probe_.last_trace_points();
+  ASSERT_EQ(peak.size(), 101u);
+  EXPECT_NEAR(peak[group], 0.0, 0.1);
+
+  // neg_peak: the group's minimum is the floor, never the tone.
+  (void)written({{Id{"detector"}, Value{std::string{"neg_peak"}}}});
+  acquire_trace_until(2);
+  auto const neg = probe_.last_trace_points();
+  ASSERT_EQ(neg.size(), 101u);
+  EXPECT_LT(neg[group], -15.0F);
+
+  // sample: the group's middle bin misses the tone between the point centres.
+  (void)written({{Id{"detector"}, Value{std::string{"sample"}}}});
+  acquire_trace_until(3);
+  auto const sample = probe_.last_trace_points();
+  ASSERT_EQ(sample.size(), 101u);
+  EXPECT_LT(sample[group], -15.0F);
+
+  // rms: the power mean of the group sits between the floor and the tone.
+  (void)written({{Id{"detector"}, Value{std::string{"rms"}}}});
+  acquire_trace_until(4);
+  auto const rms = probe_.last_trace_points();
+  ASSERT_EQ(rms.size(), 101u);
+  EXPECT_GT(rms[group], -15.0F);
+  EXPECT_LT(rms[group], -3.0F);
+}
+
+TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
+  fake::fake().tone_bin = 414;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  auto const back = values();
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  std::size_t const tone = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
+  // The hold starts empty, so its first frame is the raw frame: the tone at 0 dBFS.
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_trace_until(1);
+  auto const held0 = probe_.last_trace_points();
+  ASSERT_EQ(held0.size(), static_cast<std::size_t>(last - first + 1));
+  EXPECT_NEAR(held0[tone], 0.0, 0.1);
+  // The tone is gone from the next frames; the hold keeps its peak.
+  fake::fake().tone_amplitude = 0.0;
+  acquire_trace_until(2);
+  auto const held = probe_.last_trace_points();
+  ASSERT_EQ(held.size(), held0.size());
+  EXPECT_NEAR(held[tone], 0.0, 0.1) << "the max hold lost the tone";
+  EXPECT_LT(held[(tone + 1) % held.size()], -20.0F) << "the held frame is not the floor away from the tone";
+}
+
+TEST_F(Soapy, ASoapyMinHoldKeepsTheLowestLevelAcrossFrames) {
+  // The tone is absent in the first frames and appears later: the min hold keeps the floor of the earlier frames at the
+  // tone's point, where a clear write would show the tone.
+  fake::fake().tone_bin = 414;
+  fake::fake().tone_amplitude = 0.0;
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  auto const back = values();
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  std::size_t const tone = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"min_hold"}}}});
+  acquire_trace_until(1);
+  auto const held0 = probe_.last_trace_points();
+  ASSERT_EQ(held0.size(), static_cast<std::size_t>(last - first + 1));
+  EXPECT_LT(held0[tone], -20.0F); // the first frame is the floor
+  // The tone appears; the min hold keeps the earlier, lower frames at the tone's point.
+  fake::fake().tone_amplitude = 1.0;
+  acquire_trace_until(2);
+  auto const held = probe_.last_trace_points();
+  ASSERT_EQ(held.size(), held0.size());
+  EXPECT_LT(held[tone], -20.0F) << "the min hold kept the tone instead of the lower frames";
+  // The tone is present in a clear-write frame: the held floor at the tone's point is the min hold's, not a missing tone.
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"clear_write"}}}});
+  acquire_trace_until(3);
+  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1) << "the tone never appeared";
+}
+
+TEST_F(Soapy, ASoapyTheAverageLowersTheNoiseSpreadAndKeepsTheMean) {
+  // Pure noise (sigma 0.03 per component; the bins around −60 dBFS): every point is floor.
+  fake::fake().noise_sigma = 0.03;
+  fake::fake().tone_amplitude = 0.0;
+  open();
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
+  acquire_trace_until(1); // the first averaged frame is the raw frame
+  auto const raw = probe_.last_trace_points();
+  ASSERT_GT(raw.size(), 100u);
+  double const raw_spread = spread_db(raw);
+  double const raw_mean = mean_power(raw);
+  // Twelve frames fill the default average of 10, so the last one is the mean of a full window of power.
+  acquire_trace_until(12);
+  auto const averaged = probe_.last_trace_points();
+  ASSERT_EQ(averaged.size(), raw.size());
+  EXPECT_LE(spread_db(averaged), raw_spread / 2.0) << "the average did not lower the floor's spread";
+  EXPECT_NEAR(mean_power(averaged), raw_mean, 0.2 * raw_mean) << "the average moved the mean power";
+}
+
+TEST_F(Soapy, ASoapyAWindowWriteRestartsTheHoldAndAverage) {
+  fake::fake().tone_bin = 414;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  auto const back = values();
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  std::size_t const tone = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
+  // Max hold: the first frame holds the tone; the tone is gone when the window write rises the settings sequence,
+  // which restarts the hold — the next frame is the raw frame, without the tone.
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_trace_until(1);
+  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  fake::fake().tone_amplitude = 0.0;
+  (void)written({{Id{"sweep.center"}, Value{101e6}}});
+  acquire_trace_until(2);
+  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the window write did not restart the max hold";
+  // Average: the same restart clears the power ring — the next frame is the raw frame, not an average over the old ones.
+  fake::fake().tone_amplitude = 1.0;
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
+  acquire_trace_until(3);
+  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  fake::fake().tone_amplitude = 0.0;
+  (void)written({{Id{"sweep.center"}, Value{102e6}}});
+  acquire_trace_until(4);
+  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the window write did not restart the average";
+}
+
+TEST_F(Soapy, ASoapyTheModeWriteRestartsTheHoldAndAverage) {
+  fake::fake().tone_bin = 414;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
+  auto const back = values();
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  std::size_t const tone = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
+  // Max hold with a write of the mode's current value: the value does not change, so the settings sequence does not
+  // rise — the write itself restarts the hold.
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_trace_until(1);
+  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  fake::fake().tone_amplitude = 0.0;
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_trace_until(2);
+  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the mode write did not restart the max hold";
+  // Average: the same write of the current mode clears the power ring.
+  fake::fake().tone_amplitude = 1.0;
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
+  acquire_trace_until(3);
+  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  fake::fake().tone_amplitude = 0.0;
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
+  acquire_trace_until(4);
+  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the mode write did not restart the average";
+}
+
+TEST_F(Soapy, ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone) {
+  fake::fake().tone_bin = 1000;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  double const start = 200e6;
+  (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  // One bin per point (§3): the test locates the tone's bin in the stitched frame.
+  (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_trace_until(1); // the first stitched sweep: the hold starts empty, so it is the raw sweep
+  auto const held0 = probe_.last_trace_points();
+  auto const back = values();
+  double const rate = real(back, "rf.sample_rate");
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  double const sub_width = span / 5.0;
+  double const sub_start_2 = start + 2.0 * sub_width;
+  auto const [k_first, k_last] = crop_bins(sub_start_2 - 6e6, rate, fft_size, sub_start_2, sub_start_2 + sub_width);
+  std::size_t const per_step = static_cast<std::size_t>(k_last - k_first + 1);
+  std::size_t const tone = 2 * per_step + static_cast<std::size_t>((1000 + fft_size / 2) % fft_size - k_first);
+  ASSERT_LT(tone, held0.size());
+  EXPECT_NEAR(held0[tone], 0.0, 0.1);
+  // The tone is gone from the next sweep; the hold — acting on the whole stitched frame — keeps it.
+  fake::fake().tone_amplitude = 0.0;
+  acquire_trace_until(2);
+  auto const held = probe_.last_trace_points();
+  ASSERT_EQ(held.size(), held0.size());
+  EXPECT_NEAR(held[tone], 0.0, 0.1) << "the stepped max hold lost the tone";
 }
 
 TEST_F(Soapy, ASoapyRefLevelAndDisplayRangeArePluginSideValues) {

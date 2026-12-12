@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +67,7 @@ struct Fake {
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
   double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
   double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes (§3b)
+  double noise_sigma = 0;         // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
   int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
   bool block_reads = false;       // read_stream waits out its timeout instead of returning data
   long long time_jump_ns = 0;     // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
@@ -105,6 +107,8 @@ struct Fake {
     tone_bin = 0;
     tone_amplitude = 1.0;
     dc_amplitude = 0.0;
+    noise_sigma = 0;
+    rng_.seed(20261212); // the noise generator restarts with the script, so a test's frames are reproducible
     overflow_nth = 0;
     block_reads = false;
     time_jump_ns = 0;
@@ -194,21 +198,28 @@ struct Fake {
       return s::StreamRead{-4}; // SOAPY_SDR_OVERFLOW
     }
     constexpr double two_pi = 6.283185307179586;
+    // The distribution is only constructed with a positive sigma (the debug assertions refuse 0); draws happen only
+    // when noise_sigma is set, so a test without noise never touches the generator.
+    std::normal_distribution<double> noise(0.0, noise_sigma > 0 ? noise_sigma : 1.0);
     if (cs16_stream) {
       // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
       auto *out16 = static_cast<std::int16_t *>(buffer);
       double const dc = dc_amplitude * full_scale;
       for (std::size_t n = 0; n < num_elems; ++n) {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
-        out16[2 * n] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase) + dc));
-        out16[2 * n + 1] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::sin(phase)));
+        double const ni = noise_sigma > 0 ? noise(rng_) : 0.0;
+        double const nq = noise_sigma > 0 ? noise(rng_) : 0.0;
+        out16[2 * n] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase) + dc + ni * full_scale));
+        out16[2 * n + 1] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::sin(phase) + nq * full_scale));
       }
     } else {
       auto *out = static_cast<std::complex<float> *>(buffer);
       for (std::size_t n = 0; n < num_elems; ++n) {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
-        out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase) + dc_amplitude),
-                                     static_cast<float>(tone_amplitude * std::sin(phase)));
+        double const ni = noise_sigma > 0 ? noise(rng_) : 0.0;
+        double const nq = noise_sigma > 0 ? noise(rng_) : 0.0;
+        out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase) + dc_amplitude + ni),
+                                     static_cast<float>(tone_amplitude * std::sin(phase) + nq));
       }
     }
     // The fake's stream clock: every block covers num_elems samples at the current sample rate.
@@ -226,6 +237,7 @@ struct Fake {
   }
 
   mutable std::mutex mutex_;
+  std::mt19937 rng_{20261212}; // the noise generator; reset() reseeds it and read() draws it under mutex_
 
 private:
   std::condition_variable cv_;

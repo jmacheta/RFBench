@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <numeric>
 #include <complex>
 #include <cstdint>
@@ -191,6 +192,52 @@ struct Derivation {
   bool stepped = false;     // the window is wider than one capture and is swept in LO steps (§3b step 8)
 };
 
+// The FFT bin indices of one crop (§3b step 7): `first` and `last` (inclusive) are the indices whose centres lie inside
+// the window edges; a window that holds no bin centre delivers the single index nearest its start.
+struct CropIndices {
+  std::size_t first = 0;
+  std::size_t last = 0;
+};
+
+/**
+ * Combines the frame's bins into `points` points by the detector (doc/plugins/soapy.md §3). The bins are split into
+ * `points` groups as evenly as possible by index; peak takes the group's maximum, neg_peak its minimum, rms the power
+ * mean of its bins, and sample the group's middle bin — the bin nearest the point's centre.
+ *
+ * @param bins the cropped (or stitched) frame's bins, in frequency order
+ * @param detector the detector's choice id: peak, neg_peak, sample or rms
+ * @param points the output point count, at most bins.size() — a larger request is one bin per point (§3)
+ *
+ * @return points values in the frame's unit (dBFS)
+ */
+std::vector<float> detect_points(std::span<float const> bins, std::string const &detector, std::size_t points) {
+  std::size_t const n = bins.size();
+  if (points == 0 || points >= n) {
+    return std::vector<float>(bins.begin(), bins.end()); // one bin per point (§3)
+  }
+  std::vector<float> out;
+  out.reserve(points);
+  for (std::size_t i = 0; i < points; ++i) {
+    std::size_t const first = i * n / points;
+    std::size_t const last = (i + 1) * n / points; // exclusive; the groups tile [0, n) and none is empty
+    auto const group = bins.subspan(first, last - first);
+    if (detector == "neg_peak") {
+      out.push_back(*std::min_element(group.begin(), group.end()));
+    } else if (detector == "sample") {
+      out.push_back(group[(last - first) / 2]);
+    } else if (detector == "rms") {
+      double power = 0;
+      for (float const bin : group) {
+        power += std::pow(10.0, static_cast<double>(bin) / 10.0);
+      }
+      out.push_back(static_cast<float>(10.0 * std::log10(power / static_cast<double>(group.size()))));
+    } else { // peak — the default
+      out.push_back(*std::max_element(group.begin(), group.end()));
+    }
+  }
+  return out;
+}
+
 // The device: one SoapySDR RX stream delivered as an iq and a trace stream (§3). Every method runs on the runner's one
 // thread; no locks inside (§4.1).
 class SoapyDevice final : public Device {
@@ -221,6 +268,10 @@ private:
   Result<void> setup_and_activate(bool activate);
   Result<void> teardown_stream();
   void prepare_trace();
+  CropIndices crop_indices(double lo, double edge_start, double edge_stop) const;
+  std::size_t frame_bin_count() const;
+  void clear_trace_hold();
+  void apply_trace_mode(std::vector<float> &values);
   Frame make_iq_frame(std::size_t count, bool gap);
   Frame make_trace_frame(std::size_t count, bool gap);
   Result<void> acquire_stepped(Sink &sink);
@@ -273,6 +324,18 @@ private:
   std::int64_t fft_size_ = 0;
   Window window_ = Window::rectangle;
   bool stepped_ = false; // the window is wider than one capture and is swept in LO steps (§3b step 8)
+
+  // the trace settings, plugin-side (§3): the point count, the detector, the trace mode and the average count
+  std::int64_t points_ = 1001;
+  std::string detector_ = "peak";
+  std::string trace_mode_ = "clear_write";
+  std::int64_t average_count_ = 10;
+
+  // the hold and average state, restarted with the settings sequence or a mode write (§3)
+  std::uint64_t held_sequence_ = 0;
+  std::vector<double> max_hold_;
+  std::vector<double> min_hold_;
+  std::deque<std::vector<double>> power_ring_; // the last average_count_ frames' power, for the average mode
 
   // the stream and its buffers, reused across frames (§3)
   void *stream_ = nullptr;
@@ -609,6 +672,114 @@ void SoapyDevice::prepare_trace() {
   window_gain_ = std::accumulate(window_table_.begin(), window_table_.end(), 0.0);
 }
 
+// The FFT bin indices of one crop (§3b step 7): the indices whose centres lie inside [edge_start, edge_stop] for one LO,
+// or the single index nearest the start when the window holds no bin centre. The caller guarantees a positive rate and
+// FFT size.
+CropIndices SoapyDevice::crop_indices(double lo, double edge_start, double edge_stop) const {
+  double const bin_hz = sample_rate_ / static_cast<double>(fft_size_);
+  double const bin0 = lo - sample_rate_ / 2; // the frequency of index 0 after the fft-shift
+  double const last_index = static_cast<double>(fft_size_) - 1;
+  double const k_first = std::ceil((edge_start - bin0) / bin_hz);
+  double const k_last = std::floor((edge_stop - bin0) / bin_hz);
+  if (k_last >= k_first) {
+    return {static_cast<std::size_t>(std::clamp(k_first, 0.0, last_index)),
+            static_cast<std::size_t>(std::clamp(k_last, 0.0, last_index))};
+  }
+  double const nearest = static_cast<double>(std::lround((edge_start - bin0) / bin_hz));
+  auto const index = static_cast<std::size_t>(std::clamp(nearest, 0.0, last_index));
+  return {index, index};
+}
+
+// The number of bins the current window's trace frame carries before the detector (§3): the crop of §3b step 7 for one
+// capture, the sum of the per-step crops of a stepped sweep (§3b step 8).
+std::size_t SoapyDevice::frame_bin_count() const {
+  if (sample_rate_ <= 0 || fft_size_ <= 0) {
+    return 0;
+  }
+  double const start = center_hz_ - span_hz_ / 2;
+  double const stop = center_hz_ + span_hz_ / 2;
+  if (!stepped_) {
+    CropIndices const crop = crop_indices(frequency_, start, stop);
+    return crop.last - crop.first + 1;
+  }
+  // The stepped sweep's LO placement — the same arithmetic acquire_stepped uses (§3b step 8).
+  double const enbw = enbw_of(window_);
+  double const guard = lo_guard_hz + lo_guard_bins * rbw_target_hz_ / enbw;
+  double const lo_dist =
+      sample_rate_ * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+  double const sub_width = sample_rate_ * usable_band_fraction / 2 - lo_dist;
+  std::size_t const n_steps =
+      sub_width > 0 && span_hz_ > 0 ? static_cast<std::size_t>(std::ceil(span_hz_ / sub_width)) : 1;
+  auto const freq_bounds = bounds_of(frequency_range_);
+  std::size_t total = 0;
+  for (std::size_t step = 0; step < n_steps; ++step) {
+    double const sub_start = start + span_hz_ * static_cast<double>(step) / static_cast<double>(n_steps);
+    double const sub_stop = start + span_hz_ * static_cast<double>(step + 1) / static_cast<double>(n_steps);
+    double const lo =
+        freq_bounds.has_value() && sub_start - lo_dist >= freq_bounds->min ? sub_start - lo_dist : sub_stop + lo_dist;
+    CropIndices const crop = crop_indices(lo, sub_start, sub_stop);
+    total += crop.last - crop.first + 1;
+  }
+  return total;
+}
+
+// Clears the held and averaged state (§3).
+void SoapyDevice::clear_trace_hold() {
+  max_hold_.clear();
+  min_hold_.clear();
+  power_ring_.clear();
+}
+
+// Runs the trace mode over one frame's detected points (§3): max/min hold keep the running per-point extreme, the
+// average mode delivers the mean of the power of the last average_count_ frames. Hold and average restart with the
+// settings sequence.
+void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
+  if (held_sequence_ != settings_sequence_) {
+    held_sequence_ = settings_sequence_;
+    clear_trace_hold();
+  }
+  if (values.empty()) {
+    return;
+  }
+  if (trace_mode_ == "max_hold" || trace_mode_ == "min_hold") {
+    std::vector<double> &held = trace_mode_ == "max_hold" ? max_hold_ : min_hold_;
+    if (held.size() != values.size()) {
+      held.assign(values.begin(), values.end()); // a point-count change restarts the hold
+    } else {
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        held[i] = trace_mode_ == "max_hold" ? std::max(held[i], static_cast<double>(values[i]))
+                                            : std::min(held[i], static_cast<double>(values[i]));
+      }
+    }
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      values[i] = static_cast<float>(held[i]);
+    }
+  } else if (trace_mode_ == "average") {
+    if (!power_ring_.empty() && power_ring_.front().size() != values.size()) {
+      power_ring_.clear(); // a point-count change restarts the average
+    }
+    std::vector<double> power(values.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      power[i] = std::pow(10.0, static_cast<double>(values[i]) / 10.0);
+    }
+    power_ring_.push_back(std::move(power));
+    if (power_ring_.size() > static_cast<std::size_t>(average_count_)) {
+      power_ring_.pop_front();
+    }
+    std::vector<double> mean(values.size(), 0.0);
+    for (std::vector<double> const &frame_power : power_ring_) {
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        mean[i] += frame_power[i];
+      }
+    }
+    double const n = static_cast<double>(power_ring_.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      values[i] = static_cast<float>(10.0 * std::log10(mean[i] / n));
+    }
+  }
+  // clear_write: the frame passes through.
+}
+
 // ---- schema (§4) ----
 
 void SoapyDevice::build_schema() {
@@ -654,7 +825,33 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(p));
   }
   {
+    auto p = make("sweep.points", "Points", "the points per trace; the window's bins combine into them by the detector.",
+                  Type::integer, "", true, "spectrum.points");
+    p.ranges = {Range{101, static_cast<double>(max_trace_points), 1}};
+    list.push_back(std::move(p));
+  }
+  {
     auto p = make("rbw", "RBW", "the resolution bandwidth; the plugin resolves it to the FFT size.", Type::real, "Hz", true, "spectrum.rbw");
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("detector", "Detector", "how the FFT bins of one output point combine.", Type::choice, "", true,
+                  "spectrum.detector");
+    p.choices = {Choice{"peak", "Positive peak", "peak"}, Choice{"neg_peak", "Negative peak", "neg_peak"},
+                 Choice{"sample", "Sample", "sample"}, Choice{"rms", "RMS", "rms"}};
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("trace[1].mode", "Trace mode", "what the trace does over the frames.", Type::choice, "", true,
+                  "spectrum.trace_mode");
+    p.choices = {Choice{"clear_write", "Clear/write", "clear_write"}, Choice{"max_hold", "Max hold", "max_hold"},
+                 Choice{"min_hold", "Min hold", "min_hold"}, Choice{"average", "Average", "average"}};
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("trace[1].average_count", "Sweep count", "the frames the average mode averages.", Type::integer, "",
+                  true, "spectrum.average_count");
+    p.ranges = {Range{1, 1000, 1}};
     list.push_back(std::move(p));
   }
   {
@@ -772,6 +969,20 @@ Value SoapyDevice::value_of(Id const &id) const {
   }
   if (id == "display.range") {
     return Value{display_range_};
+  }
+  if (id == "sweep.points") {
+    // the frame's point count: the request capped by the window's bin count (§3)
+    return Value{static_cast<std::int64_t>(
+        std::min<std::int64_t>(points_, static_cast<std::int64_t>(frame_bin_count())))};
+  }
+  if (id == "detector") {
+    return Value{detector_};
+  }
+  if (id == "trace[1].mode") {
+    return Value{trace_mode_};
+  }
+  if (id == "trace[1].average_count") {
+    return Value{average_count_};
   }
   if (id == "rf.frequency") {
     return Value{frequency_};
@@ -898,8 +1109,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   bool trace_changed = false;
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale (§3)
 
-  // The window and RBW entries act on the plugin's state in request order (soapy.md §3b step 1); the derivation of §3b
-  // runs once after the loop, and their results are filled in with what the plugin holds afterwards.
+  // The window, RBW and sweep.points entries act on the plugin's state in request order (soapy.md §3b step 1); the
+  // derivation of §3b runs once after the loop, and their results are filled in with what the plugin holds afterwards.
   struct WindowEntry {
     std::size_t index;
     double wanted;
@@ -907,6 +1118,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   };
   std::vector<WindowEntry> window_entries;
   std::vector<std::size_t> rbw_entries;
+  std::vector<std::pair<std::size_t, std::int64_t>> points_entries; // the accepted sweep.points entries: index, the request
   double center = center_hz_;
   double span = span_hz_;
   double rbw_target = rbw_target_hz_;
@@ -1073,6 +1285,47 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
         result.outcome = Outcome::applied;
         result.value = value_of(id);
       }
+    } else if (id == "sweep.points") {
+      if (!integer) {
+        result.outcome = Outcome::rejected;
+        result.message = "not an integer";
+      } else if (*integer < 101 || *integer > max_trace_points) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the range";
+      } else {
+        // plugin-side (§3): the request is capped by the window's bin count — one bin per point above it; the cap is
+        // filled in after the derivation, with the window and RBW entries, so a combined write reports the window it ends on
+        points_ = *integer;
+        points_entries.emplace_back(i, *integer);
+      }
+    } else if (id == "detector") {
+      if (!text || (*text != "peak" && *text != "neg_peak" && *text != "sample" && *text != "rms")) {
+        result.outcome = Outcome::rejected;
+        result.message = "not one of the detectors";
+      } else {
+        detector_ = *text;
+        result.outcome = Outcome::applied;
+        result.value = value_of(id);
+      }
+    } else if (id == "trace[1].mode") {
+      if (!text || (*text != "clear_write" && *text != "max_hold" && *text != "min_hold" && *text != "average")) {
+        result.outcome = Outcome::rejected;
+        result.message = "not one of the trace modes";
+      } else {
+        trace_mode_ = *text;
+        clear_trace_hold(); // a mode write restarts the hold and average (§3)
+        result.outcome = Outcome::applied;
+        result.value = value_of(id);
+      }
+    } else if (id == "trace[1].average_count") {
+      if (!integer || *integer < 1 || *integer > 1000) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the range";
+      } else {
+        average_count_ = *integer;
+        result.outcome = Outcome::applied;
+        result.value = Value{*integer};
+      }
     } else {
       result.outcome = Outcome::rejected;
       result.message = "not writable";
@@ -1147,6 +1400,14 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     result.outcome = values_equal(resolved_rbw, rbw_target) ? Outcome::applied : Outcome::coerced;
     result.value = Value{resolved_rbw};
   }
+  // The sweep.points results: the cap is the window's bin count as the plugin holds it after the derivation, so a
+  // combined window write reports the count the delivered frame carries (device model: the value is as read back).
+  for (auto const &[index, wanted] : points_entries) {
+    WriteResult &result = results[index];
+    std::int64_t const applied = std::min(points_, static_cast<std::int64_t>(frame_bin_count()));
+    result.outcome = applied == wanted ? Outcome::applied : Outcome::coerced;
+    result.value = Value{applied};
+  }
   report.results = std::move(results);
 
   // A trace parameter change re-sizes the buffers (§3).
@@ -1215,31 +1476,27 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   radix2_fft(fft_buffer_);
   fft_shift(fft_buffer_);
   std::vector<float> magnitude = magnitude_dbfs(fft_buffer_, window_gain_);
-  // The FFT is cropped to the sweep window (§3b step 7): the frame's x axis is exactly start…stop, the window itself.
+  // The FFT is cropped to the sweep window (§3b step 7): the frame's x axis is exactly start…stop, the window itself; a
+  // window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
+  // nearest start.
   double const start = center_hz_ - span_hz_ / 2;
   double const stop = center_hz_ + span_hz_ / 2;
   std::size_t first = 0;
   std::size_t last = magnitude.size() - 1;
   if (sample_rate_ > 0 && fft_size_ > 0) {
-    double const bin_hz = sample_rate_ / static_cast<double>(fft_size_);
-    double const bin0 = frequency_ - sample_rate_ / 2; // the frequency of index 0 after the fft-shift
-    double const k_first = std::ceil((start - bin0) / bin_hz);
-    double const k_last = std::floor((stop - bin0) / bin_hz);
-    if (k_last >= k_first) {
-      first = static_cast<std::size_t>(std::clamp(k_first, 0.0, static_cast<double>(magnitude.size() - 1)));
-      last = static_cast<std::size_t>(std::clamp(k_last, 0.0, static_cast<double>(magnitude.size() - 1)));
-    } else {
-      // a window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin
-      // centre nearest start (§3b step 7)
-      double const nearest = static_cast<double>(std::lround((start - bin0) / bin_hz));
-      first = last = static_cast<std::size_t>(std::clamp(nearest, 0.0, static_cast<double>(magnitude.size() - 1)));
-    }
+    CropIndices const crop = crop_indices(frequency_, start, stop);
+    first = crop.first;
+    last = crop.last;
   }
   std::vector<float> cropped(magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(last) + 1);
-  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(cropped.size())}, "Hz"};
+  // The detector combines the cropped bins into the frame's points, and the trace mode acts on the whole frame (§3).
+  std::size_t const points = std::min<std::size_t>(static_cast<std::size_t>(points_), cropped.size());
+  std::vector<float> detected = detect_points(cropped, detector_, points);
+  apply_trace_mode(detected);
+  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(detected.size())}, "Hz"};
   frame.gap = gap;
   frame.provenance = provenance_now();
-  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(cropped)});
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(detected)});
   return frame;
 }
 
@@ -1345,27 +1602,16 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
       if (read_error) {
         return std::unexpected(read_err);
       }
-      // The FFT of the block, cropped to the sub-window (§3b step 7, per step) and appended to the frame's bins.
+      // The FFT of the block, cropped to the sub-window (§3b step 7, per step) and appended to the frame's bins; a
+      // sub-window that holds no bin centre delivers the single bin centre nearest its start.
       std::copy_n(read_buffer_.begin(), static_cast<long>(count), fft_buffer_.begin());
       apply_window(fft_buffer_, window_table_);
       radix2_fft(fft_buffer_);
       fft_shift(fft_buffer_);
       std::vector<float> const magnitude = magnitude_dbfs(fft_buffer_, window_gain_);
-      double const bin_hz = sample_rate_ / static_cast<double>(fft_size_);
-      double const bin0 = lo - sample_rate_ / 2; // the frequency of index 0 after the fft-shift
-      double const k_first = std::ceil((sub_start - bin0) / bin_hz);
-      double const k_last = std::floor((sub_stop - bin0) / bin_hz);
-      if (k_last >= k_first) {
-        std::size_t const first =
-            static_cast<std::size_t>(std::clamp(k_first, 0.0, static_cast<double>(magnitude.size() - 1)));
-        std::size_t const last =
-            static_cast<std::size_t>(std::clamp(k_last, 0.0, static_cast<double>(magnitude.size() - 1)));
-        bins.insert(bins.end(), magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(last) + 1);
-      } else {
-        // a sub-window that holds no bin centre delivers the single bin centre nearest its start (§3b step 7)
-        double const nearest = static_cast<double>(std::lround((sub_start - bin0) / bin_hz));
-        bins.push_back(magnitude[static_cast<std::size_t>(std::clamp(nearest, 0.0, static_cast<double>(magnitude.size() - 1)))]);
-      }
+      CropIndices const crop = crop_indices(lo, sub_start, sub_stop);
+      bins.insert(bins.end(), magnitude.begin() + static_cast<long>(crop.first),
+                 magnitude.begin() + static_cast<long>(crop.last) + 1);
       sink.report(static_cast<double>(step + 1) / static_cast<double>(n_steps), "sweep"); // the sweep's progress (§3)
     }
     if (dropped) {
@@ -1381,10 +1627,14 @@ Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vect
   frame.settings_sequence = settings_sequence_;
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time;
-  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(bins.size())}, "Hz"};
+  // The detector combines the stitched bins into the frame's points, and the trace mode acts on the whole frame (§3).
+  std::size_t const points = std::min<std::size_t>(static_cast<std::size_t>(points_), bins.size());
+  std::vector<float> detected = detect_points(bins, detector_, points);
+  apply_trace_mode(detected);
+  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(detected.size())}, "Hz"};
   frame.gap = false;
   frame.provenance = provenance_now();
-  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(bins)});
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(detected)});
   return frame;
 }
 

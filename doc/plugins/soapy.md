@@ -118,10 +118,11 @@ The device measures one RX stream; the plugin delivers it as two streams from th
   and `x` starts again at 0 (device model §6.3). The frame says its center — the LO — through `rf.frequency` in its
   provenance (§3b).
 - **`trace`** (kind `trace`): the FFT magnitude of one block, channel `trace[1]`, unit `dBFS`, `x` a `Grid` in `Hz` that is
-  exactly the sweep window: `Grid{start, stop, M}`, the M bin centres that fall inside `[start, stop]` (§3b). The block is
-  windowed (`trace.window`), a radix-2 FFT of size `trace.fft_size` (a power of two) is taken, and the magnitude is
-  `20·log10(|X[k]| / Σw)` where `Σw` is the window's coherent gain, so a unit-amplitude tone reads 0 dBFS; magnitudes are
-  floored at −300 dB. The FFT output is fft-shifted so index *i* is frequency `center − f/2 + i·f/N`.
+  exactly the sweep window: `Grid{start, stop, P}`. The block is windowed (`trace.window`), a radix-2 FFT of size
+  `trace.fft_size` (a power of two) is taken, and the magnitude is `20·log10(|X[k]| / Σw)` where `Σw` is the window's
+  coherent gain, so a unit-amplitude tone reads 0 dBFS; magnitudes are floored at −300 dB. The FFT output is fft-shifted so
+  index *i* is frequency `center − f/2 + i·f/N`. The M bin centres that fall inside `[start, stop]` (§3b step 7) are
+  combined by the detector into the P points of the frame, `P = min(sweep.points, M)` (§3, the trace settings).
 
 `acquire(sink)` repeats: read one block of `N` complex samples with `read_stream` (timeout 50 ms, so a stop is seen within
 ~50 ms); deliver the `iq` frame; when the stream time has moved on by at least 1/30 s since the last trace frame, window, FFT
@@ -139,6 +140,25 @@ into the frame. One trace frame per full sweep carries the stitched bins on `Gri
 continuous run. After each step the plugin reports the sweep's progress (`report(fraction, "sweep")`, the fraction rising to
 1); the stop is checked between steps and within each step's read, so close, pause and idle are seen as in the continuous
 case. A write or a stop drops a partial sweep — its bins are not delivered — and the next acquire starts the sweep again.
+
+**The trace settings (P5s3).** The trace pipeline runs in the plugin on the trace stream only — window → FFT → crop →
+detector → trace mode — and never touches the `iq` stream. All four settings are `shapes_data` (§4).
+
+- **`sweep.points`** (integer, 101 to `max_trace_points` = 32768, default 1001) is the frame's point count: the window's M
+  bins are combined into `P = min(sweep.points, M)` points by the detector. A write above the window's bin count is
+  `coerced` to the bin count (one bin per point) and reads back as a number; the parameter reads back the point count the
+  frame holds.
+- **`detector`** says how the bins of one point combine: `peak` (the group's maximum, the default), `neg_peak` (its
+  minimum), `sample` (the group's middle bin — the bin nearest the point's centre) and `rms` (the power mean of its bins).
+  The M bins are split into P groups as evenly as possible by index.
+- **`trace[1].mode`** says what the trace does over the frames: `clear_write` (the default), `max_hold` and `min_hold` (the
+  running per-point maximum and minimum over the frames) and `average` — the mean of the power of the last
+  `trace[1].average_count` frames (integer, 1–1000, default 10): a running window of N once N frames are in, the first
+  frames averaging what is there. The averaging domain is power — the frame's dBFS to linear power, the mean, back to dBFS
+  — a fixed fact of the mode; the schema has no `average_domain` parameter.
+- Hold and average act on whole frames — on the stitched frame of a stepped sweep (§3b step 8) — and restart when the
+  settings sequence changes (a `shapes_data` write) or when the mode is written. The trace rate cap (30 frames/s of stream
+  time) and the stepped sweep are unchanged.
 
 **Gaps.** Two signs, both setting `gap` on the **next** frame and moving the `iq` stream's `x` by the time actually lost:
 
@@ -163,15 +183,16 @@ stops what it started for acquisition (§4.5) — and the next `acquire` re-acti
 it is idle sets it up again but does not activate it: idle stays idle. The stream is only closed at close.
 
 **Settings sequence.** A write that changes any `shapes_data` parameter (`sweep.start`, `sweep.stop`, `sweep.center`,
-`sweep.span`, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, and the derived `rf.frequency`,
-`rf.sample_rate`, `rf.bandwidth`, `trace.fft_size` that follow a window write) increments it once per write; the `iq` stream
-restarts (`x` at 0) and the trace buffers are re-sized when `trace.fft_size` changes.
+`sweep.span`, `sweep.points`, `rbw`, `detector`, `trace[1].mode`, `trace[1].average_count`, `gain`, `gain.<element>`,
+`antenna`, `channel`, `trace.window`, and the derived `rf.frequency`, `rf.sample_rate`, `rf.bandwidth`, `trace.fft_size`
+that follow a window write) increments it once per write; the `iq` stream restarts (`x` at 0), the trace buffers are
+re-sized when `trace.fft_size` changes, and a held or averaged trace restarts (§3, the trace settings).
 
 ### 3a. Commands per frame and per write
 
 | | Per frame (`acquire`) | Per write |
 | --- | --- | --- |
-| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel` and `trace.window` are plugin-side; a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
+| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
 | Audit | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side; in a stepped sweep each `setFrequency` moves the LO to the next sub-window, so it is needed too. Unchanged from the first audit; no query answers a value the plugin already knows. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. |
 
 ### 3b. The sweep window: LO placement and derivation (P5s1, P5s2)
@@ -219,8 +240,9 @@ write of any `sweep.*` or `rbw` entry, after all entries of the write are applie
    message and re-reads the settings, so a read shows what the device holds. The settings sequence rises once per write that
    changed a `shapes_data` value (§6.1 of the device model); `ref_level` and `display.range` are not `shapes_data` — a write
    of them moves the plot's axis without restarting the stream.
-7. **The frames.** The trace FFT is cropped to the window: the frame's `x` is `Grid{start, stop, M}` with `M` the bin centres
-   inside `[start, stop]`, so the axis is exactly the window the write asked for. The bin centres do not in general sit
+7. **The frames.** The trace FFT is cropped to the window: the `M` bin centres inside `[start, stop]` are combined by the
+   detector into the frame's `P = min(sweep.points, M)` points (§3, the trace settings), so the frame's `x` is
+   `Grid{start, stop, P}` — the axis is exactly the window the write asked for. The bin centres do not in general sit
    exactly on that grid — the bin width does not divide the span — so a grid position carries its bin to within one bin. A
    window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
    nearest `start` as `Grid{start, stop, 1}`. The `iq` stream keeps the LO-centred samples unchanged and says its center
@@ -248,7 +270,7 @@ write of any `sweep.*` or `rbw` entry, after all entries of the write are applie
    ordinary guard. Every step uses the same rate, bandwidth and FFT size, so every bin is equally wide.
    Per step the plugin writes `setFrequency(lo)`, drops the stale samples as §3 does after a frequency write, reads one
    block, windows, FFTs, crops it to the sub-window and places the bins into the frame. The frame is one trace frame per
-   full sweep, `x` = `Grid{start, stop, M}` as in step 7, unit dBFS. Its total points are capped by `max_trace_points` =
+   full sweep, `x` = `Grid{start, stop, P}` as in step 7, unit dBFS. Its total points are capped by `max_trace_points` =
    32768: an `rbw` that would give more is `coerced` up to the smallest RBW that fits, read back as a number. The `iq`
    stream delivers no frames while the window is stepped (§3); `rf.frequency` reads back the first step's LO, and
    `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` stay the read-only results of the window.
@@ -264,7 +286,11 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `sweep.start`, `sweep.stop` | real, Hz | the device's frequency range (`getFrequencyRange(RX)`) | rw | yes | `spectrum.start`, `spectrum.stop` | plugin copy / the window rule of §3b step 1 | P5s1 |
 | `sweep.center`, `sweep.span` | real, Hz | center: the device's frequency range; span: no range, smallest span 0; a window wider than one capture is swept in steps (§3b step 8) | rw | yes | `spectrum.center`, `spectrum.span` | plugin copy / the window rule of §3b step 1 | P5s1, P5s2 |
+| `sweep.points` | integer | 101 to `max_trace_points` (32768), default 1001; above the window's bin count it is coerced to the bin count (§3) | rw | yes | `spectrum.points` | plugin copy / the detector combines the window's bins into it (§3) | P5s3 |
 | `rbw` | real, Hz | no range; resolved to the FFT ladder (§3b step 5), capped by `max_trace_points` (§3b step 8) | rw | yes | `spectrum.rbw` | the resolved value / sets the FFT size (§3b) | P5s1, P5s2 |
+| `detector` | choice | `peak`, `neg_peak`, `sample`, `rms` (tag_values the same), default `peak` | rw | yes | `spectrum.detector` | plugin copy / plugin copy (§3) | P5s3 |
+| `trace[1].mode` | choice | `clear_write`, `max_hold`, `min_hold`, `average` (tag_values the same), default `clear_write` | rw | yes | `spectrum.trace_mode` | plugin copy / plugin copy; a write restarts the hold and average (§3) | P5s3 |
+| `trace[1].average_count` | integer | 1–1000, default 10 | rw | yes | `spectrum.average_count` | plugin copy / plugin copy (§3) | P5s3 |
 | `ref_level` | real, dBFS | no range; default 0 | rw | no | `spectrum.ref_level` | plugin copy / plugin copy | P5s1 |
 | `display.range` | real, dB | no range; default 100 | rw | no | `spectrum.display_range` | plugin copy / plugin copy | P5s1 |
 | `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b; the first step's LO when the window is stepped, §3b step 8) | P5i, P5s1, P5s2 |
@@ -287,9 +313,13 @@ Rules of the rows:
   `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`fsh_device.cpp:874–931`, `tinysa_device.cpp:740–817`) — so
   the web UI groups them onto Frequency, Bandwidth and Amplitude by tag with no device-specific code. `rf.*`, `gain*`,
   `antenna`, `channel` stay untagged (the IQ/spectrum tags of layer 2 come with P8; device model §5 adds new tags with the
-  steps that need them); `trace.fft_size` carries no tag either (P5t-r1): §5's `spectrum.points` is the points per trace,
-  and the trace frame is cropped to the window (§3b step 7), so its points are not the FFT size. No new tag is added to
-  device_model.md for P5s1.
+  steps that need them); `trace.fft_size` carries no tag either (P5t-r1): it is the FFT size, not the points per trace —
+  `sweep.points` carries §5's `spectrum.points` (P5s3). No new tag is added to device_model.md for P5s1.
+- **Trace settings (P5s3).** `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` carry the analyzers'
+  tags and the labels the device model §5 table and the FSH use — `Points`, `Detector`, `Trace mode`, `Sweep count` — and
+  are plugin-side: the detector and the trace modes run in the plugin on the trace stream (§3), with no device call. The
+  web UI groups them onto Frequency and Bandwidth by tag (`spectrum.points` in Frequency; `spectrum.detector`,
+  `spectrum.trace_mode` and `spectrum.average_count` in Bandwidth) with no device-specific code.
 - **Per-element gain.** `gain.<element>` ids are the `listGains(RX)` element names lower-cased with characters outside
   `[a-z0-9_]` replaced by `_`; the plugin keeps the map back to the device's element name for the SoapySDR call. Two names
   that sanitize alike (`LNA W` and `LNA_W` both → `lna_w`) get `_2`, `_3` suffixes, so the schema never holds a duplicate id.
@@ -399,6 +429,25 @@ P5s2 — wide windows swept in steps (soapy.md §3b step 8), on the fake (its hi
 - `ASoapyTheSteppedSweepDeliversNoIqUntilTheWindowFitsOneCapture` (the `iq` stream delivers no frames while the window is
   stepped and resumes when the window fits one capture again).
 
+P5s3 — the trace settings (§3), on the fake:
+
+- `ASoapySweepPointsAboveTheBinCountIsCoerced` (a `sweep.points` write above the window's bin count is `coerced` to the bin
+  count and reads back as a number; at or below it the write applies; the frame holds `min(sweep.points, M)` points).
+- `ASoapyTheDetectorCombinesTheBinsIntoThePoints` (peak, neg_peak, sample and rms on a known spectrum — a tone between the
+  point centres: the peak group keeps it at 0 dBFS, the sample group's middle bin misses it, neg_peak never reads it, and
+  rms reads the group's power mean).
+- `ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames` (the held frame keeps the tone's 0 dBFS after later frames lost it).
+- `ASoapyMinHoldKeepsTheLowestLevelAcrossFrames` (the held frame keeps the running minimum: the tone's point reads the
+  later, lower frames).
+- `ASoapyTheAverageLowersTheNoiseSpreadAndKeepsTheMean` (the fake's noise: the point-to-point spread of the floor drops
+  under the average of N frames, the mean power stays).
+- `ASoapyAWindowWriteRestartsTheHoldAndAverage` (a `shapes_data` write — the settings sequence rises — clears the held and
+  averaged state).
+- `ASoapyTheModeWriteRestartsTheHoldAndAverage` (a write of `trace[1].mode`, also when its value does not change, clears
+  the held and averaged state).
+- `ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone` (the hold acts on the whole stitched frame: a tone of the first sweep is
+  still held after a second, tone-less sweep).
+
 ### Hardware tests
 
 Level 1 needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message naming it. The rate tests
@@ -416,6 +465,8 @@ says nothing about the device.
 | `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
 | `ALimeSdrTracesAWindowWiderThanOneCapture` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
+| `ALimeSdrMaxHoldIsAtLeastClearWrite` | the FM window 88–108 MHz at RBW 10 kHz with the antenna on `LNAW`: after a clear-write frame, max hold over 2 s — the held frame is ≥ the clear-write frame that started the hold at every point (a fresh hold starts empty, so its first frame is a clear-write frame and the hold never loses its peak). A strict per-point comparison against a frame taken before the hold is printed as a diagnostic, not asserted: one older frame sits below a 2 s maximum only where its own noise excursion beat the hold's maximum — about one point in sixty of the floor — so the assertion would fail on correct code |
+| `ALimeSdrAverageLowersTheFloorSpread` | the same window: the average of 20 frames lowers the noise floor's point-to-point spread — the standard deviation of the differences of adjacent floor points, the floor being the points at or below the clear-write frame's median — by at least 2× against a clear-write frame; prints both spreads |
 | `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 
 ### P5i measurements
@@ -598,7 +649,9 @@ web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `
 screenshots of the fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at RBW 10 kHz) and the LibreSDR's 2 MHz
 window — in `build/p5s1/`, taken by the Playwright script `webui/e2e/manual/p5s1.ts`. P5s2 adds the screenshot of the
 LimeSDR's wide swept window (70–1000 MHz at RBW 100 kHz) in `build/p5s2/`, taken by the Playwright script
-`webui/e2e/manual/p5s2.ts`.
+`webui/e2e/manual/p5s2.ts`. P5s3 adds the screenshot of the LimeSDR in max hold (the FM window 88–108 MHz at RBW 10 kHz,
+`trace[1].mode` max hold, set through the panel's Trace mode select) in `build/p5s3/`, taken by the Playwright script
+`webui/e2e/manual/p5s3.ts`.
 
 ### P5q measurements
 
