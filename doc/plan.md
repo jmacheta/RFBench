@@ -434,8 +434,8 @@ Follow-up P5p1-r1: the `ref_level` range converts with the unit; the full FSH ha
 
 P5p2 done: 35648e3; FSH hardware 16/16. With no factor selected the FSH leaves the state and unit queries unanswered and
 the connection hangs, so the plugin sends them only when a factor is selected; `SEL` takes only a catalog name (an
-unknown name would create a file). Open: the catalog is read at open only, not on a full refresh (`fsh_device.cpp`
-`wanted.empty()` should test `ids.empty()`; needs re-recorded sessions) — follow-up P5p2-r1.
+unknown name would create a file). Follow-up P5p2-r1: a full refresh re-reads the catalog (FSH hardware 16/16). Open: the `.select`
+choices in the schema stay the open's until the next schema rebuild (`Device::read` has no sink to report a schema change).
 
 ### P5q — LibreSDR in the soapy plugin
 

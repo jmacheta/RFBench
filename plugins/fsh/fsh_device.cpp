@@ -1046,7 +1046,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   if (need_transducers) {
     // The read of every id re-reads the catalog and the state; a targeted read queries the state against
     // the catalog the open or the last refresh read (§2c).
-    if (auto const ok = wanted.empty() ? read_transducers() : read_transducer_state(); !ok) {
+    if (auto const ok = ids.empty() ? read_transducers() : read_transducer_state(); !ok) {
       return std::unexpected{ok.error()};
     }
   }

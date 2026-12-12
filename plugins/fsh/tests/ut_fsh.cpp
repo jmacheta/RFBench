@@ -1195,8 +1195,9 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
   }
 }
 
-// fsh.md §5 (P5p2): the open reads the transducer catalog and the state in its order (§2b step 6); read({}) re-reads
-// the catalog and the state, and the targeted read of the six ids queries the state only — no MMEM in its writes.
+// fsh.md §5 (P5p2): the open reads the transducer catalog and the state in its order (§2b step 6), and the targeted
+// read of the six ids queries the state only — no MMEM in its writes. The refresh's own re-read of the catalog is
+// AnFshFullReadReReadsTheTransducerCatalog below.
 TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1246,6 +1247,35 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   for (auto const &id : transducer_ids) {
     EXPECT_NE(find(targeted, id), nullptr) << "the targeted read lacks " << id;
   }
+}
+
+// fsh.md §2c (P5p2-r1): the read of every id re-reads the catalog and the state in the §2b step-6 order, and the
+// selection is matched against the catalog that read got. The recording's edit (e) drops HE200A-500-3000 from the
+// refresh's MMEM:CAT? reply: the refresh then reports the label as the device answered it (§3), where the open's
+// catalog names the file and a read gives HE200A-500-3000.pritrd.
+TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
+  Session session{"AFshOpens.catalogchange"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const mark = session.log().size();
+  auto const values = session.read();
+  std::vector<std::string> const expected{"INST?\n",
+                                          settings_query_text,
+                                          "SYST:POW:SOUR?\n",
+                                          "SYST:POW:STAT?\n",
+                                          "MMEM:CDIR?\n",
+                                          "MMEM:CDIR '\\Public\\Transducers'\n",
+                                          "MMEM:CAT?\n",
+                                          "MMEM:CDIR '\\Public'\n",
+                                          "CORR:TRAN1:SEL?\n",
+                                          "CORR:TRAN2:SEL?\n",
+                                          "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
+  EXPECT_EQ(session.log().writes_from(mark), expected);
+  for (auto const &id : transducer_ids) {
+    EXPECT_NE(find(values, id), nullptr) << "the full read lacks " << id;
+  }
+  EXPECT_EQ(std::get<std::string>(*find(values, "correction.transducer[1].select")), "HE200A-500-3000")
+      << "the selection was matched against the catalog the open read, not the one the refresh read";
+  EXPECT_EQ(std::get<std::string>(*find(values, "correction.transducer[2].select")), "FSH-Z38.sectrd");
 }
 
 // fsh.md §5 (P5p2): with both SEL? replies "" the open sent no state queries, the values carry no selection, and a
@@ -1653,7 +1683,7 @@ struct TenSeconds {
     return sink;
   }
   // The pause of a phase: acquire returns after the k-th poll of the measurement and leaves it pending; k is the last poll the
-  // recording kept before the hardware test's next call (23 in phase 2, 23 in phase 3), or any earlier one (phase 4).
+  // recording kept before the hardware test's next call (26 in phase 2, 24 in phase 3), or any earlier one (phase 4).
   void pause(int k) {
     arm();
     auto sink = session_.fresh_sink();
@@ -1670,14 +1700,14 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(23);
+    pause(26);
     auto const values = session_.read();
     EXPECT_EQ(values.size(), 32u); // the readable set grew with display.range (P5f), unit.power (P5p1) and the six transducer ids (P5p2)
     EXPECT_EQ(frame().size(), 1u);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
-    pause(23);
+    pause(24);
     auto const before = session_.log().size();
     auto report = session_.write({{Id{"rbw"}, Value{10e3}}});
     aborts_ = session_.log().writes_from(before);
@@ -1728,7 +1758,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(23);
+  run.pause(26);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
