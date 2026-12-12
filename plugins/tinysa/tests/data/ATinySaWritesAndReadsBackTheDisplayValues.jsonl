@@ -1,51 +1,41 @@
 {"rfbench_serial_recording":1}
-{"t":0.339562,"dir":"tx","data":"\r"}
-{"t":0.341089,"dir":"rx","data":"\r\n?\r\nch> "}
-{"t":0.680076,"dir":"tx","data":"version\r"}
-{"t":0.681951,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
-{"t":0.682017,"dir":"tx","data":"info\r"}
-{"t":0.685169,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
-{"t":0.685264,"dir":"tx","data":"output off\r"}
-{"t":0.68679,"dir":"rx","data":"output off\r\nch> "}
-{"t":0.686823,"dir":"tx","data":"mode low input\r"}
-{"t":0.813168,"dir":"rx","data":"mode low input\r\nch> "}
-{"t":0.813259,"dir":"tx","data":"rbw auto\r"}
-{"t":0.935198,"dir":"rx","data":"rbw auto\r\nch> "}
-{"t":0.935298,"dir":"tx","data":"attenuate auto\r"}
-{"t":0.953225,"dir":"rx","data":"attenuate auto\r\nch> "}
-{"t":0.95333,"dir":"tx","data":"lna off\r"}
-{"t":1.066842,"dir":"rx","data":"lna off\r\nch> "}
-{"t":1.066938,"dir":"tx","data":"spur auto\r"}
-{"t":1.189212,"dir":"rx","data":"spur auto\r\nch> "}
-{"t":1.189309,"dir":"tx","data":"resume\r"}
-{"t":1.311169,"dir":"rx","data":"resume\r\nch> "}
-{"t":1.311261,"dir":"tx","data":"sweep\r"}
-{"t":1.433106,"dir":"rx","data":"sweep\r\n88000000 108000000 450\r\nch> "}
-{"t":1.433203,"dir":"tx","data":"rbw\r"}
-{"t":1.45122,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n100kHz\r\nch> "}
-{"t":1.451319,"dir":"tx","data":"attenuate\r"}
-{"t":1.455047,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  30\r\nch> "}
-{"t":1.455123,"dir":"tx","data":"sweeptime\r"}
-{"t":1.459171,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 500ms\r\nch> "}
-{"t":1.459236,"dir":"tx","data":"trace\r"}
-{"t":1.463171,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":1.463235,"dir":"tx","data":"vbat\r"}
-{"t":1.467014,"dir":"rx","data":"vbat\r\n4278 mV\r\nch> "}
-{"t":1.467113,"dir":"tx","data":"status\r"}
-{"t":1.467875,"dir":"rx","data":"status\r\nResumed\r\nch> "}
-{"t":1.467917,"dir":"tx","data":"trace\r"}
-{"t":1.470803,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":1.470867,"dir":"tx","data":"trace reflevel -30\r"}
-{"t":1.473662,"dir":"rx","data":"trace reflevel -30\r\nch> "}
-{"t":1.473695,"dir":"tx","data":"trace scale 8\r"}
-{"t":1.588213,"dir":"rx","data":"trace scale 8\r\nch> "}
-{"t":1.588313,"dir":"tx","data":"trace\r"}
-{"t":1.702157,"dir":"rx","data":"trace\r\n1: dBm -30.000000000 10.000000000 \r\nch> "}
-{"t":1.702317,"dir":"tx","data":"trace reflevel -20\r"}
-{"t":1.706221,"dir":"rx","data":"trace reflevel -20\r\nch> "}
-{"t":1.706345,"dir":"tx","data":"trace scale 10\r"}
-{"t":1.820219,"dir":"rx","data":"trace scale 10\r\nch> "}
-{"t":1.820322,"dir":"tx","data":"trace\r"}
-{"t":1.934225,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":1.934347,"dir":"tx","data":"trace\r"}
-{"t":1.938229,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.337741,"dir":"tx","data":"\r"}
+{"t":0.33881,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.677558,"dir":"tx","data":"version\r"}
+{"t":0.680044,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.680124,"dir":"tx","data":"info\r"}
+{"t":0.682106,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.682301,"dir":"tx","data":"output off\r"}
+{"t":0.683019,"dir":"rx","data":"output off\r\nch> "}
+{"t":0.683083,"dir":"tx","data":"mode low input\r"}
+{"t":0.812896,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":0.812985,"dir":"tx","data":"sweep\r"}
+{"t":0.942,"dir":"rx","data":"sweep\r\n98000000 98100000 450\r\nch> "}
+{"t":0.942138,"dir":"tx","data":"rbw\r"}
+{"t":0.960946,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n1000Hz\r\nch> "}
+{"t":0.961018,"dir":"tx","data":"attenuate\r"}
+{"t":0.965157,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":0.965209,"dir":"tx","data":"sweeptime\r"}
+{"t":0.968978,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n1.857s\r\nch> "}
+{"t":0.969038,"dir":"tx","data":"trace\r"}
+{"t":0.972932,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.97299,"dir":"tx","data":"vbat\r"}
+{"t":0.977943,"dir":"rx","data":"vbat\r\n4273 mV\r\nch> "}
+{"t":0.978003,"dir":"tx","data":"status\r"}
+{"t":0.978902,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.978982,"dir":"tx","data":"trace\r"}
+{"t":0.981885,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.982032,"dir":"tx","data":"trace reflevel -30\r"}
+{"t":0.985883,"dir":"rx","data":"trace reflevel -30\r\nch> "}
+{"t":0.985967,"dir":"tx","data":"trace scale 8\r"}
+{"t":1.102941,"dir":"rx","data":"trace scale 8\r\nch> "}
+{"t":1.103025,"dir":"tx","data":"trace\r"}
+{"t":1.219929,"dir":"rx","data":"trace\r\n1: dBm -30.000000000 10.000000000 \r\nch> "}
+{"t":1.220119,"dir":"tx","data":"trace reflevel -20\r"}
+{"t":1.224898,"dir":"rx","data":"trace reflevel -20\r\nch> "}
+{"t":1.224971,"dir":"tx","data":"trace scale 10\r"}
+{"t":1.342324,"dir":"rx","data":"trace scale 10\r\nch> "}
+{"t":1.342471,"dir":"tx","data":"trace\r"}
+{"t":1.45933,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.459512,"dir":"tx","data":"trace\r"}
+{"t":1.463362,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}

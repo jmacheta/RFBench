@@ -202,6 +202,32 @@ std::unique_ptr<Session> open_session(char const *name) {
   return session;
 }
 
+// A stream that logs every write and every reply around a replay, so a test can check what the plugin sent (§5: "sent"
+// means the spy's log, as the FSH tests do). The replay itself refuses a write the recording does not hold.
+class SpyStream final : public transport::Stream {
+public:
+  explicit SpyStream(std::unique_ptr<transport::Stream> inner_stream) : inner{std::move(inner_stream)} {}
+
+  transport::Result<void> write(std::string_view data) override {
+    writes.emplace_back(data);
+    return inner->write(data);
+  }
+  transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
+    auto reply = inner->read_until(delimiter, timeout);
+    if (reply.has_value()) {
+      replies.push_back(*reply);
+    }
+    return reply;
+  }
+  void discard_input() override { inner->discard_input(); }
+
+  std::vector<std::string> writes;
+  std::vector<std::string> replies;
+
+private:
+  std::unique_ptr<transport::Stream> inner;
+};
+
 [[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
   for (auto const &[value_id, value] : values) {
     if (value_id == id) {
@@ -461,6 +487,47 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find("enbw_ratio")), 1.065);
   EXPECT_EQ(std::get<std::string>(*find("status")), "Resumed");
   EXPECT_TRUE(std::get<bool>(*find("continuous")));
+}
+
+// P5y (device model §4, tinysa.md §2b): the open reads the device's settings and sends only the two classified
+// commands — `output off` (safety) and `mode low input` (the mode the plugin cannot work without) — besides the reads;
+// it resets no RBW, attenuation, LNA or spur state and does not resume a paused device (a `scanraw` answers while the
+// device is `Paused`, bench 2026-12-12).
+TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
+  auto stream = transport::replay(recording("ATinySaOpens"));
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+  auto spy = std::make_unique<SpyStream>(std::move(*stream));
+  SpyStream const &log = *spy;
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::move(spy), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  std::vector<std::string> const classified = {"\r",         "version\r",      "info\r",        "output off\r",
+                                               "mode low input\r", "sweep\r",  "rbw\r",         "attenuate\r",
+                                               "sweeptime\r", "trace\r",       "vbat\r",        "status\r"};
+  EXPECT_EQ(log.writes, classified);
+}
+
+// P5y (tinysa.md §3): the device prints no RBW or attenuation auto state, no LNA and no spur-removal state; the open
+// reads what the device reports and answers no value for the rest until a write sets them (device model §4.2).
+TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
+  auto session = open_session("ATinySaOpens");
+  ASSERT_TRUE(session->ok());
+  auto const values = session->device().read({}, session->progress());
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
+  // The values the device reports hold what the open read (§2b).
+  for (auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery"}) {
+    ASSERT_TRUE(find(id) != nullptr) << "no value for " << id;
+    EXPECT_TRUE(std::holds_alternative<double>(*find(id))) << id << " should hold a number";
+  }
+  ASSERT_TRUE(find("status") != nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::string>(*find("status")));
+  // The states the device does not report hold no value until a write (§3).
+  for (auto const *id : {"rbw.auto", "attenuation.auto", "preamp", "spur_removal"}) {
+    ASSERT_TRUE(find(id) != nullptr) << "no value entry for " << id;
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(id))) << id << " should hold no value";
+  }
 }
 
 // One test per P3 parameter: the write's outcome and the value as read back (§4.2).
@@ -998,15 +1065,11 @@ private:
   bool streaming = true;
   std::string buffer;
   std::size_t answer_index = 0;
+  // the answers of the open sequence of §2b, in the order the driver sends them (P5y: no reset commands)
   std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
                                           "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
                                           "output off\r\nch> ",
                                           "mode low input\r\nch> ",
-                                          "rbw auto\r\nch> ",
-                                          "attenuate auto\r\nch> ",
-                                          "lna off\r\nch> ",
-                                          "spur auto\r\nch> ",
-                                          "resume\r\nch> ",
                                           "sweep\r\n88000000 108000000 450\r\nch> ",
                                           "rbw\r\n100kHz\r\nch> ",
                                           "attenuate\r\n30\r\nch> ",

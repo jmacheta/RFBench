@@ -366,6 +366,30 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
   EXPECT_DOUBLE_EQ(std::get<double>(reread->at(0).second), widened_time);
 }
 
+// P5y (device model §4, tinysa.md §2b): the open reads the device's settings and resets none of them — a non-default
+// RBW and attenuation set through the plugin survive the close and the next open, which reads them back as the device's.
+// The settings stay as the test left them: keeping them is the behaviour under test, and a write back would reset them.
+TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
+  open();
+  expect_write_ok({{Id{"rbw"}, Value{30e3}}, {Id{"attenuation"}, Value{10.0}}}, "RBW 30 kHz, attenuation 10 dB");
+  auto const before = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  ASSERT_EQ(before->size(), 2U);
+  EXPECT_DOUBLE_EQ(std::get<double>(before->at(0).second), 30e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(before->at(1).second), 10.0);
+
+  device.reset(); // close: the open changed no setting to put back (tinysa.md §2b)
+  auto reopened = open_device(false);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  device = std::move(*reopened);
+
+  auto const after = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  ASSERT_EQ(after->size(), 2U);
+  EXPECT_DOUBLE_EQ(std::get<double>(after->at(0).second), 30e3) << "the next open reset the RBW";
+  EXPECT_DOUBLE_EQ(std::get<double>(after->at(1).second), 10.0) << "the next open reset the attenuation";
+}
+
 TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   if (!antenna_requested()) { // level 2: the FM test needs the antenna on the RF port (plan P5h)
     GTEST_SKIP() << "RFBENCH_TINYSA_ANTENNA=1 is not set (an antenna on the RF port)";

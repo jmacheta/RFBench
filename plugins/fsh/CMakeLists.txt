@@ -21,10 +21,14 @@ if (RFBENCH_TESTS)
   target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh GTest::gtest_main)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
   gtest_discover_tests(rfbench_hw_fsh
-    TEST_FILTER "-FshHardware.AFshRunsInARunnerForSixtySeconds"
+    TEST_FILTER "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshRunsInARunnerForSixtySeconds"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
+  # the P5y keep-settings test stays well inside a minute: two writes, a close and an open, no sweep
+  gtest_discover_tests(rfbench_hw_fsh
+    TEST_FILTER "FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
+    PROPERTIES LABELS hardware TIMEOUT 60)
 endif ()

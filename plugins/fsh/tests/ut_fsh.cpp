@@ -783,6 +783,37 @@ TEST(Fsh, AnFshOpens) {
   EXPECT_EQ(session.write({{Id{"continuous"}, Value{false}}}).settings_sequence, 1u); // the sequence after open
 }
 
+// P5y (device model §4, fsh.md §2b): the open reads the instrument's settings and sends only the classified commands —
+// the identity, status and transducer reads, `*CLS` (a stale error-queue entry of another program would fail the first
+// checked command, §3), the mode read, and the four the plugin needs: `INIT:CONT OFF` (its single measurement needs
+// single sweep mode, and the instrument prints no continuous state to read — INIT:CONT has no query), `FORM ASC` (the
+// data format its single measurement reads), `FREQ:MODE SWE` and `TRIG:SOUR IMM` (the domain and the trigger its sweeps
+// need). It resets no setting the instrument reports. The replay pins the rest of the open's writes to the recording.
+TEST(Fsh, AnFshOpenSendsNoResetCommand) {
+  Session session{"AFshOpens"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const sent = session.log().writes_from(0); // without the error queries that follow every checked command
+  std::vector<std::string> const head{"*IDN?\n",
+                                      "*OPT?\n",
+                                      "*CLS\n",
+                                      "INST?\n",
+                                      "INIT:CONT OFF\n",
+                                      "FORM ASC\n",
+                                      "FREQ:MODE SWE\n",
+                                      "TRIG:SOUR IMM\n",
+                                      settings_query_text,
+                                      "SYST:POW:SOUR?\n",
+                                      "SYST:POW:STAT?\n",
+                                      "MMEM:CDIR?\n",
+                                      "MMEM:CDIR '\\Public\\Transducers'\n",
+                                      "MMEM:CAT?\n",
+                                      "MMEM:CDIR '\\Public'\n",
+                                      "CORR:TRAN1:SEL?\n",
+                                      "CORR:TRAN2:SEL?\n"};
+  ASSERT_GE(sent.size(), head.size());
+  EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
+}
+
 TEST(Fsh, AnFshOpenedInNetworkModeSwitchesToTheAnalyzer) {
   Session session{"AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen"};
   ASSERT_TRUE(session.ok()) << session.message();

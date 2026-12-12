@@ -41,13 +41,13 @@ Value TinySaDevice::value_of(Id const &id) const {
     return Value{rbw_hz};
   }
   if (id == "rbw.auto") {
-    return Value{rbw_auto};
+    return rbw_auto.has_value() ? Value{*rbw_auto} : Value{}; // no value until a write: the device does not report it (§3)
   }
   if (id == "attenuation") {
     return Value{attenuation_db};
   }
   if (id == "attenuation.auto") {
-    return Value{attenuation_auto};
+    return attenuation_auto.has_value() ? Value{*attenuation_auto} : Value{}; // no value until a write (§3)
   }
   if (id == "sweep_time") {
     return Value{sweep_time_s};
@@ -59,10 +59,10 @@ Value TinySaDevice::value_of(Id const &id) const {
     return Value{scale_db_per_div * display_divisions};
   }
   if (id == "preamp") {
-    return Value{lna};
+    return lna.has_value() ? Value{*lna} : Value{}; // no value until a write: the device does not report it (§3)
   }
   if (id == "spur_removal") {
-    return Value{spur_removal};
+    return spur_removal.has_value() ? Value{*spur_removal} : Value{}; // no value until a write (§3)
   }
   if (id == "enbw_ratio") {
     return Value{enbw_ratio};

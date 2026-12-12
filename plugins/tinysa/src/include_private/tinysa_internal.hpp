@@ -239,19 +239,19 @@ private:
   std::string device_label;
   device::Schema current_schema;
 
-  // The plugin's copies of start, stop, points, RBW mode and every value it sent are the source of truth (§2b).
+  // The plugin's copies of start, stop, points and every value it read are the source of truth (§2b).
   double start_hz = 0;
   double stop_hz = 0;
   std::int64_t points = ultra_points;
   double rbw_hz = 0;
-  bool rbw_auto = true;
+  std::optional<bool> rbw_auto;            // no value until a write: the device does not report the auto state (§3)
   double attenuation_db = 0;
-  bool attenuation_auto = true;
+  std::optional<bool> attenuation_auto;    // no value until a write: the device does not report the auto state (§3)
   double sweep_time_s = 0;
   double ref_level_dbm = 0;    // the top of the screen, read from `trace` (§2b)
   double scale_db_per_div = 0; // the vertical scale, read from `trace`; the display range is it times display_divisions
-  bool lna = false;
-  std::string spur_removal = "auto";
+  std::optional<bool> lna;                 // no value until a write: the device does not report its state (§3)
+  std::optional<std::string> spur_removal; // no value until a write: the device does not report its state (§3)
   bool continuous = true;
   bool armed = false; // the single_sweep action armed one scan (§4.5)
   double battery_v = 0;

@@ -104,9 +104,20 @@ the wire format of the RX stream the driver uses (§6d); the default is the form
 `open` reports `busy_until` around the whole initialize and checks `progress.stop_requested()` at the start and after the
 stream setup, so a hung open is cancellable. A failure at any step closes what was opened and returns the mapped `Error`.
 
+**Open classification (P5y, device model §4.1: open sends only what safety and remote operation strictly need).** Open
+writes nothing the driver can report: identity, channels, ranges, lists and the current frequency are read, and the
+frequency read becomes the window center (step 4). The step-4 writes are required: the plugin cannot work at whatever
+sample rate the device happens to run at — the derived rate must fit the USB link (a rate above the link's safe maximum
+corrupts the stream) and SoapyLMS7 needs the sample rate configured before `activateStream` — and the bandwidth follows
+the rate and the LO follows the window (§3b). Gain and antenna are never set at open; the device's values are read.
+
 **Close.** The destructor deactivates and closes the stream (`deactivate_stream`, `close_stream`) and `unmake`s the device.
 It makes no blocking wait, so `close` during a `readStream` returns within 200 ms (§3: the read is in slices with a short
-timeout and checks `stop_requested()`; the destructor's `close_stream` ends it).
+timeout and checks `stop_requested()`; the destructor's `close_stream` ends it). Close restores nothing beyond that: the
+destructor's contract is no blocking device writes, and what open changed (LO, rate, bandwidth) is the derived window the
+plugin works from. One known gap: each open places the LO about 1.23 MHz below the frequency it read (window center minus
+half the span minus the §3b guard), so repeated open/close with no write in between walks the tuned frequency down; the
+plugin does not correct for it at close.
 
 ## 3. Acquire: the `iq` and `trace` streams
 
@@ -360,6 +371,9 @@ Rules of the rows:
 - `ASoapyBuildsTheSchemaFromTheFakeRanges` (the `rf.sample_rate`, `rf.bandwidth`, `rf.frequency`, `gain` ranges and the
   `gain.<element>`, `antenna` lists come from the fake's `getSampleRateRange`/`getBandwidthRange`/`getFrequencyRange`/
   `getGainRange`/`listGains`/`listAntennas`).
+- `ASoapyOpenResetsNoGainOrAntennaAndReadsTheDevicesValues` (P5y, §2c classification: open calls no `set_gain`,
+  `set_gain_element` or `set_antenna` — the device's gain and antenna are read, not set; the only `set_` calls are the
+  three derived writes of §3b; the read-back shows the device's gain, antenna and frequency).
 - `ASoapyReadsBackEverySetting` (write each of `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`, `rbw`, `ref_level`,
   `display.range`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`; each reads back `applied` or `coerced`,
   never `rejected`; the read-only derived values `rf.*` and `trace.fft_size` read back what the device does).

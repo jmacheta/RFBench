@@ -177,6 +177,13 @@ public:
 };
 ```
 
+**Open reads, close restores.** Opening a device reads its current configuration; it resets nothing, so that someone
+using the device (its front panel, another program before) is not disturbed. Open sends only what the bench safety rules
+require (outputs off, generator off) and what remote operation strictly needs (a data format, a mode the plugin cannot
+work without), each listed with its reason in the plugin's document; everything else the plugin learns by reading. Close
+puts back what open had to change, where that is not a safety state; each plugin's document says what close leaves
+behind.
+
 ### 4.1 Threading and exceptions
 
 - `DeviceRunner` (§8) calls every `Device` method from **one thread per open device**. A plugin needs no locks unless it

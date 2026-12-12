@@ -871,6 +871,30 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
 
+// P5y (device model §4, fsh.md §2b): the open reads the instrument's settings and resets none of them — a non-default
+// RBW and attenuation set through the plugin survive the close and the next open, which reads them back as the
+// instrument's. The settings stay as the test left them: keeping them is the behaviour under test.
+TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
+  open();
+  write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
+  auto const before = device_->read({Id{"rbw"}, Id{"attenuation"}}, progress_);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  ASSERT_NE(find(*before, "rbw"), nullptr);
+  ASSERT_NE(find(*before, "attenuation"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "rbw")), 10e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "attenuation")), 15.0);
+
+  device_.reset(); // close: the instrument keeps its settings; the open resets none (fsh.md §2b)
+  auto reopened = connect(false, {});
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  device_ = std::move(*reopened);
+
+  auto const after = device_->read({Id{"rbw"}, Id{"attenuation"}}, progress_);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "rbw")), 10e3) << "the next open reset the RBW";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
+}
+
 // fsh.md §5 (P5p1): the level unit writes and reads back, the schema and the frames follow it, and the instrument
 // converts the reference level (M10, M11); the unit found at the start goes back.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {

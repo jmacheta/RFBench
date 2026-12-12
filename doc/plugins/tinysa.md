@@ -65,13 +65,25 @@ plugin does not offer the Basic's high input in P3.
 §1. `open_tinysa` starts at the stale-input drain (§3): it reads with `read_until("ch> ", 50 ms)` in a loop until 300 ms pass
 without a read returning (cap 3 s), sends `\r`, reads to `ch> ` — a running scan leaves the device deaf, and this read then waits up to 10 min, calling
 `busy_until(time_point::max(), "waiting for a running scan")` after 2 s without a prompt, as the close paragraph below says — drains again (the same 300 ms rule,
-cap 3 s), and only then sends in this order: `version`, `info`, `output off`, `mode low input`, `rbw auto`,
-`attenuate auto`, `lna off`, `spur auto`, `resume`, `sweep` (prints `<start> <stop> <points>`) for the window, and `rbw`,
-`attenuate`, `sweeptime`, `trace`, `vbat`, `status` for the values. `Schema::device_label` is the first line of `info` and the
-firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)`. After open the plugin's copy of start, stop, points, RBW mode, the reference level, the display range and every value it sent is the source
-of truth; `sweep start/stop` are sent on writes so that the device display matches, but each scan passes the window
-explicitly. The reference level and the display range are read from `trace` at open, whenever `read` asks for either id (a
+cap 3 s), and only then sends in this order: `version`, `info`, `output off`, `mode low input`, `sweep` (prints
+`<start> <stop> <points>`) for the window, and `rbw`, `attenuate`, `sweeptime`, `trace`, `vbat`, `status` for the values.
+`Schema::device_label` is the first line of `info` and the firmware version, e.g. `tinySA ULTRA+ ZS407
+(tinySA4_v1.4-347-gb87432b)`. After open the plugin's copy of start, stop, points, the reference level, the display range
+and every value it read is the source of truth; `sweep start/stop` are sent on writes so that the device display matches,
+but each scan passes the window explicitly. The reference level and the display range are read from `trace` at open, whenever `read` asks for either id (a
 refresh), after a write that touches them, and in the periodic status read next to `vbat` while stopped — never per frame.
+
+The open reads the device's settings and resets none of them (device model §4). Of the two commands it sends, `output off`
+is the bench safety rule (the generator stays off, [hardware_bench.md](../development/hardware_bench.md) rule 2), and
+`mode low input` is the mode the plugin cannot work without: the device cannot scan in another mode, and it prints no mode
+to read — a bare `mode` answers its usage (`usage: mode [low] input|output`, bench 2026-12-12) — so the switch is sent
+unconditionally; it is a no-op in the low input and switches an RF output path off. The RBW, attenuation, LNA and
+spur-removal settings stay as the device holds them. The device reports no RBW or attenuation auto state, no LNA state and
+no spur-removal state (§3), so `rbw.auto`, `attenuation.auto`, `preamp` and `spur_removal` hold no value until a write sets
+them (device model §4.2); `rbw` and `attenuation` read the resolved values the device prints. The open does not resume a
+paused device either: a `scanraw` answers while the device is `Paused` (bench 2026-12-12), and the run state stays as the
+device holds it. Close changes nothing: the destructor reads nothing, and `output off` and `mode low input` are the safety
+and required states the device keeps — putting the generator mode back would switch an RF output on.
 A written window edge outside the model range is `coerced` to the nearest limit (device model §4.2): the plugin clamps
 it to the model range before the window math, and the derived window stays inside the model range. A window entry that
 would leave start above stop is `coerced`, not rejected: the written edge wins and the other edge moves to it — the
@@ -135,11 +147,11 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+ ZS407, 90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s. Each command costs
 ~120 ms (echo + prompt), so the 10 % target is measured against a bare `scanraw` through the plugin's stream, not against the sweep time alone.
 
-| | Before (P5d) | After (P5e) | After (P5x) |
-| --- | --- | --- | --- |
-| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) | unchanged |
-| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command |
-| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged | unchanged |
+| | Before (P5d) | After (P5e) | After (P5x) | After (P5y) |
+| --- | --- | --- | --- | --- |
+| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) | unchanged | unchanged |
+| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged |
+| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged | unchanged | the drain reads the pending input and sends `\r` (no device command), then `version`, `info`, `output off`, `mode low input`, `sweep` and 6 value queries: 11 device commands (12 writes with the sync `\r`) — the two setup commands are `output off` (safety) and `mode low input` (required, §2b); no RBW, attenuation, LNA, spur or run-state command |
 
 The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
 `trace` read-back; the per-frame cost stays one `scanraw`.
@@ -156,8 +168,9 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
   (cap 3 s), send `\r`, read to `ch> `, drain again.
 - **Generator mode.** Not offered: `mode ... output` is on the never-send list (the bench unit has an antenna). On a change
   to it the firmware starts the generator at its highest level.
-- `lna` and `spur` print only their usage, not their state: the plugin sends a known value at open and reports the last value
-  it sent.
+- The device reports no LNA state, no spur-removal state and no auto state: `lna` and `spur` print only their usage, and
+  `rbw` and `attenuate` print the resolved value in auto and in manual alike. The plugin reports the last value it wrote
+  for `preamp` and `spur_removal`, and holds no value for `rbw.auto` and `attenuation.auto` until a write sets them (§2b).
 - `sweep` without arguments printed `0 900000000 450` while `frequencies` listed 432.92–434.92 MHz on the bench unit. The
   plugin uses its own window for the scans (§2b), so this does not affect frames. The display follows `sweep start/stop` and
   the window survives close and reopen: the session that wrote `sweep start 90000000` and `sweep stop 110000000` left the next
@@ -176,11 +189,11 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | P3 |
 | `sweep.center`, `sweep.span` | real, Hz | center: the model range; span: 0 to the model's width | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | P3 |
 | `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | P3 |
-| `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (prints e.g. `10kHz`) / `rbw <kHz>`, `rbw auto` | P3 |
-| `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto` | P3 |
+| `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (the resolved value in auto and manual alike) / `rbw <kHz>`, `rbw auto`; `rbw.auto` holds no value until a write (§3) | P3 |
+| `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto`; `attenuation.auto` holds no value until a write (§3) | P3 |
 | `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>` | P3 |
-| `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3, P5t-r1 |
-| `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
+| `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off`; no value until a write (§3) | P3, P5t-r1 |
+| `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto`; no value until a write (§3) | P3 |
 | `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
 | `display.range` | real, dB | 5–200, coerced to the nearest limit outside (device model §4.2); the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
 | `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scanraw` output unverified | later |
@@ -219,9 +232,17 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.
   `ATinySaDrainsPendingInputAtOpen` runs on a fake stream: pending garbage, then an endless binary stream that stops at the
   first `\r`; the open succeeds.
+- P5y: `ATinySaOpenSendsNoResetCommand` opens `ATinySaOpens` through a spy stream and asserts the open's writes are exactly
+  the classified sequence (§2b) — the sync `\r`, `version`, `info`, `output off`, `mode low input`, `sweep` and the six value
+  queries — with no `rbw auto`, `attenuate auto`, `lna off`, `spur auto` or `resume`.
+  `ATinySaOpenReadsTheUnreportedStatesAsNoValue` reads every value after open: the values the device reports (window, `rbw`,
+  `attenuation`, `sweep_time`, `ref_level`, `display.range`, `battery`, `status`) hold what the open read, and `rbw.auto`,
+  `attenuation.auto`, `preamp` and `spur_removal` hold no value (§3).
 - Hardware tests open `<address>?record=$RFBENCH_RECORD_DIR/<test>.jsonl` when `RFBENCH_RECORD_DIR` is set; the unit-test
   recordings in `tests/data/` are copies of these files, edited only by adding `quiet` lines. The fixture's teardown closes
-  the device and runs `open_tinysa` once more (its open sends `output off`).
+  the device and runs `open_tinysa` once more (its open sends `output off`). `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen`
+  (P5y) sets RBW 30 kHz and attenuation 10 dB through the plugin, closes, opens again and reads them back as the device's
+  (§2b): the open resets neither.
 - Tests of a scan in progress insert `{"dir":"quiet"}` lines before the scan's output in a copy of a recording; each makes
   one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at the
   6th stop check, mid-scan-2 (checks 1–3 are scan 1, check 4 sends scan 2); the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
@@ -251,3 +272,4 @@ Level 1 needs only the tinySA attached; a run whose tinySA is not found skips wi
 | `ATinySaWritesAndReadsBackTheDisplayValues` | 1 |
 | `ATinySaCoercesAWindowWithStartAboveStop` | 1 |
 | `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | 1 |
+| `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | 1 |

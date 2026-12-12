@@ -54,8 +54,10 @@ Behavior:
 
 - Defaults after open: analyzer mode, 88–108 MHz, 1001 points, RBW auto, detector `peak`, trace mode `clear_write`, sweep
   time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off, reference level −20 dBm, display range
-  100 dB. The two display defaults are plugin-side values that put the default trace inside the axis −120…−20 dBm: the
-  tone peaks at −40 dBm and the noise floor sits at −119 dBm (RBW 30 kHz from span / 500, coerced to the ladder).
+  100 dB. There is no device behind the simulation: open reads and sets nothing (device model §4.1 "open reads, close
+  restores" holds vacuously), the device is born in its defaults, and close leaves nothing behind. The two display
+  defaults are plugin-side values that put the default trace inside the axis −120…−20 dBm: the tone peaks at −40 dBm
+  and the noise floor sits at −119 dBm (RBW 30 kHz from span / 500, coerced to the ladder).
   `display.range` outside 10–200 is `coerced` to the nearest limit (device model §4.2); `ref_level` takes any number.
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.

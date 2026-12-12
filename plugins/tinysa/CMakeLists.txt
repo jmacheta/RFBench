@@ -38,7 +38,7 @@ if (RFBENCH_TESTS)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
   # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
-    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime"
+    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_tinysa
@@ -47,5 +47,9 @@ if (RFBENCH_TESTS)
   # the P5x coupled read-back test stays well inside a minute: three writes and their read-backs, no scan
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime"
+    PROPERTIES LABELS hardware TIMEOUT 60)
+  # the P5y keep-settings test stays well inside a minute: two writes, a close and an open, no scan
+  gtest_discover_tests(rfbench_hw_tinysa
+    TEST_FILTER "TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
 endif ()

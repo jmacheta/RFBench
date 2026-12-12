@@ -1,5 +1,5 @@
-// The device and the discovery seam of the tinySA plugin (doc/plugins/tinysa.md §1, §2b): the open sequence that
-// brings the device into a known state and reads all values, and the driver that finds and opens the ports.
+// The device and the discovery seam of the tinySA plugin (doc/plugins/tinysa.md §1, §2b): the open sequence that reads
+// the device's settings and sends only the safety and required commands, and the driver that finds and opens the ports.
 
 #include "tinysa_internal.hpp"
 
@@ -102,13 +102,15 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->device_label = info_first + " (" + version_first + ")"; // §2b: info line and firmware version
   device->current_schema = device->build_schema();
 
-  for (auto const *command : {"output off", "mode low input", "rbw auto", "attenuate auto", "lna off", "spur auto", "resume"}) {
+  // The two commands the open sends (tinysa.md §2b): `output off` is the bench safety rule (the generator stays off,
+  // hardware_bench.md rule 2), and `mode low input` is the mode the plugin cannot work without — the device cannot scan
+  // in another mode and prints no mode to read (bare `mode` answers its usage, bench 2026-12-12); it is a no-op in the
+  // low input and switches an RF output path off. The RBW, attenuation, LNA and spur settings are read, not reset.
+  for (auto const *command : {"output off", "mode low input"}) {
     if (auto const body = device->ask(command, progress); !body.has_value()) {
       return std::unexpected(body.error());
     }
   }
-  device->lna = false; // the plugin reports the last value it sent for lna and spur (§3)
-  device->spur_removal = "auto";
 
   auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window (§2b)
   if (!sweep.has_value()) {
@@ -127,15 +129,13 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   if (!rbw.has_value()) {
     return std::unexpected(rbw.error());
   }
-  device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0);
-  device->rbw_auto = true; // the mode after `rbw auto`, kept as the plugin's copy (§2b)
+  device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0); // the resolved RBW; the auto state is no copy's value (§3)
 
   auto const attenuate = device->ask("attenuate", progress);
   if (!attenuate.has_value()) {
     return std::unexpected(attenuate.error());
   }
   device->attenuation_db = parse_with_unit(value_line(*attenuate)).value_or(0);
-  device->attenuation_auto = true;
 
   auto const sweeptime = device->ask("sweeptime", progress);
   if (!sweeptime.has_value()) {

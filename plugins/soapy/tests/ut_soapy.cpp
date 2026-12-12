@@ -375,6 +375,35 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_EQ(schema.streams[1].kind, StreamKind::trace);
 }
 
+// P5y (device model §4, soapy.md §2c): the open reads the device's state and sets only what its measurement model
+// needs — the LO outside the window, the rate that holds it in the usable band and the bandwidth that follows the rate
+// (§3b) — besides the stream; it resets no gain, element gain or antenna, and the values it reads back are the device's.
+TEST_F(Soapy, ASoapyOpenResetsNoGainOrAntennaAndReadsTheDevicesValues) {
+  open();
+  auto const calls = fake::fake().calls();
+  // The settings the device reports and the plugin need not change are not reset at open.
+  for (auto const &call : calls) {
+    EXPECT_NE(call.method, "set_gain") << "the open set the gain";
+    EXPECT_NE(call.method, "set_gain_element") << "the open set an element gain";
+    EXPECT_NE(call.method, "set_antenna") << "the open set the antenna";
+  }
+  // The derivation's three writes are the only ones (§3b step 6): the LO, the rate, the bandwidth.
+  EXPECT_EQ(std::ranges::count_if(calls, [](auto const &call) { return call.method.starts_with("set_"); }), 3);
+  // The values read back are the device's: the gain and antenna as the fake reports them, the window centred on the
+  // device's frequency, and the derived LO, rate and bandwidth (§3b steps 3 and 4).
+  auto const back = values();
+  EXPECT_DOUBLE_EQ(real(back, "gain"), 20);
+  EXPECT_DOUBLE_EQ(real(back, "gain.lna"), 20);
+  EXPECT_DOUBLE_EQ(real(back, "gain.tia"), 0);
+  auto const *antenna = find(back, "antenna");
+  ASSERT_NE(antenna, nullptr);
+  EXPECT_EQ(std::get<std::string>(*antenna), "lnap");
+  EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 100e6);       // the device's frequency is the window's centre
+  EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 98.77e6);     // the derived LO: start − guard (§3b step 3)
+  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.575e6);   // the smallest rate that holds the window (§3b step 4)
+  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 5.575e6);     // the bandwidth that follows the rate (§3b step 4)
+}
+
 TEST_F(Soapy, ASoapyReadsBackEverySetting) {
   open();
   auto const report = written({{Id{"sweep.center"}, Value{200e6}},
