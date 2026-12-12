@@ -514,6 +514,9 @@ Steps: P5v1 conventions.md, `.clang-tidy`, the CMake layout and the sim plugin m
 one project each (tinysa, fsh, rsa, soapy, sdk, server): split, rename, loops, clang-tidy clean, no behaviour change,
 the unit tests unchanged and green.
 
+- [x] P5v1: 6e6a4b8. clang-tidy warnings before the move: sdk/device 486, sdk/transport 61, server 439, sim 456 (now 0),
+  tinysa 414, fsh 550, rsa 496, soapy 446.
+
 ### P5w — Repository cleanup (after P5r)
 
 The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
