@@ -575,8 +575,9 @@ dividers, each tile with its device and view, split/maximize/close, presets 1, 2
 device kind, tabs for whole layouts, no library.
 - P5ws-1: device session store shared by the panels, view registry by stream shape and tags, `Plot.svelte` split into
   trace and waterfall views (waterfall display settings per panel), versioned layout model in localStorage with
-  export/import; the screen unchanged. [ ]
-- P5ws-2: the grid of proposal A on that model. [ ]
+  export/import; the screen unchanged. [x] 521d961.
+- P5ws-2: the grid of proposal A on that model. [x] 3d7c914 (merge b007613). Vitest 168, Playwright 42; 60 redraws/s
+  as before. Open: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ]
 
 ### P5w — Repository cleanup (after P5r)
