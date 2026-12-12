@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayName } from "./name";
+import { deviceColor, displayName } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -23,5 +23,11 @@ describe("displayName", () => {
   it("falls back to the address, then to the id, when a device has neither a label nor a serial", () => {
     expect(displayName(undefined, undefined, "sim:analyzer")).toBe("sim:analyzer");
     expect(displayName("", "   ", "d1")).toBe("d1");
+  });
+});
+describe("deviceColor", () => {
+  it("is stable per id and differs between neighbouring ids", () => {
+    expect(deviceColor("d1")).toBe(deviceColor("d1"));
+    expect(deviceColor("d1")).not.toBe(deviceColor("d2"));
   });
 });

@@ -140,10 +140,14 @@ that device, or adds a tab for it.
   (`rfbench-layout.json`). Version is 1; a file with a newer or missing version, or that is not JSON, is refused, and a tab
   whose tree is invalid is dropped. A tile whose device is not open shows the error of its watch and keeps its place.
 - **Tiles**: every tile has a header: device select, view select, split side by side, split stacked, maximize or restore
-  (also Alt+M) and close; the last tile of a tab cannot be closed. Alt+1 … 9 focuses a tile. The focused tile (blue
+  (also Alt+M) and close; the last tile of a tab cannot be closed. a press, focus inside or Alt+1 … 9 focuses a tile. The focused tile (blue
   border; a press or focus inside it focuses it) drives the top bar, settings line, status strip and softkey sidebar, which
   show its device. Pointing a tile at another device keeps its view when that device offers it. A maximized tile is the
   only one mounted, so the others do not draw.
+- **Control per device**: control belongs to the device's session, so every tile of a device shares it. The top bar's
+  "Take control of …"/"Release control of …" acts on the focused tile's device. The top bar, the settings line and the
+  sidebar name that device with its colour dot (the dot of its tile headers), the focused tile has a double blue frame, and
+  tiles of a device this client controls show an "in control" badge. A write from the sidebar goes to the sidebar's device.
 - **Dividers**: between two neighbours a `separator` is dragged with the pointer or, focused, moved with the arrow keys
   along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
   need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a

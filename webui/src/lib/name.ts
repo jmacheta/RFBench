@@ -26,3 +26,21 @@ export function displayName(label: string | undefined, serial: string | undefine
   }
   return fallback;
 }
+
+/** The colours of the device dots; a device keeps one for as long as it keeps its id. */
+const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007d79"];
+
+/**
+ * The colour of a device's dot, shown by its tiles, the top bar, the settings line and the sidebar.
+ *
+ * @param deviceId the device id (`d1`, `d2`, ...)
+ *
+ * @return a CSS colour
+ */
+export function deviceColor(deviceId: string): string {
+  let sum = 0;
+  for (const char of deviceId) {
+    sum += char.charCodeAt(0);
+  }
+  return dot_colors[sum % dot_colors.length];
+}
