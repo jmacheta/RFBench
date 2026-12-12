@@ -54,6 +54,12 @@ Result<bool> TinySaDevice::send_command(std::string const &command, std::size_t 
 
 // Reads back what the changes can affect; the device's answer is the value (§4.2).
 Result<void> TinySaDevice::read_back_entries(WriteState &state, bool window_applied, Progress &progress) {
+  if (window_applied) {
+    // The window lets the device recompute the auto RBW from the span and the sweep time from the span and RBW (§2b):
+    // both read back once per write, whether or not the batch carried their own entry.
+    state.read_back_rbw = true;
+    state.read_back_sweep_time = true;
+  }
   if (state.read_back_rbw) {
     if (auto const error = refresh_rbw(progress); !error.has_value()) {
       return std::unexpected(error.error());
@@ -65,13 +71,6 @@ Result<void> TinySaDevice::read_back_entries(WriteState &state, bool window_appl
     }
   }
   if (state.read_back_sweep_time) {
-    if (auto const error = refresh_sweep_time(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if (window_applied) {
-    // A window change raises a previously written sweep time that fell under the new span's minimum: read the device's
-    // answer so the side effect lands in changed and the copy stays the source of truth (§4.2 side effects, §2b). A
-    // batch with its own sweep_time entry already reads back after the window (it is applied first), so no second read.
     if (auto const error = refresh_sweep_time(progress); !error.has_value()) {
       return std::unexpected(error.error());
     }
@@ -123,6 +122,7 @@ Result<WriteResult> TinySaDevice::write_rbw(Value const &value, std::size_t inde
   rbw_hz = chosen;
   rbw_auto = false;
   state.read_back_rbw = true;
+  state.read_back_sweep_time = true; // the device sets the sweep time from the span and the RBW (§2b)
   state.round_check.emplace_back(index, chosen);
   return WriteResult{.id = "rbw", .outcome = chosen == *wanted ? Outcome::applied : Outcome::coerced, .value = Value{},
                      .message = ""};
@@ -143,6 +143,7 @@ Result<WriteResult> TinySaDevice::write_rbw_auto(Value const &value, std::size_t
   }
   rbw_auto = *wanted;
   state.read_back_rbw = true;
+  state.read_back_sweep_time = true; // the device sets the sweep time from the span and the RBW it picked (§2b)
   return WriteResult{.id = "rbw.auto", .outcome = Outcome::applied, .value = Value{}, .message = ""};
 }
 

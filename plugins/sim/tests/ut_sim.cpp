@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -704,6 +705,19 @@ TEST_F(Sim, ASimAutoSweepTimeFollowsSpanAndRbw) {
   auto const value2 = read2.finish();
   ASSERT_TRUE(value2.has_value() && value2->has_value());
   EXPECT_NEAR(real_value(value2->value()[0].second), 600.0, 1e-9); // ... and is clamped to 600 s (sim.md)
+}
+
+TEST_F(Sim, ASimWriteOfRbwReportsTheNoiseFloorItMoves) {
+  // The noise floor follows the RBW (sim.md): -174 + 10 log10(RBW * ENBW) + 10 dB noise figure.
+  auto const floor_at = [](double rbw_hz) { return -174.0 + (10.0 * std::log10(rbw_hz * 1.065)) + 10.0; };
+  // The default RBW is 30 kHz (auto: the 20 MHz span over 500); the write moves it to 1 kHz and the floor with it.
+  auto write = post_write(*runner, {{Id{"rbw"}, Value{1000.0}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(result.has_value() && result->has_value());
+  auto const floor = value_of((*result)->changed, "noise_floor");
+  ASSERT_TRUE(floor.has_value()) << "the RBW write did not report the noise floor it moved (device model §4.2)";
+  EXPECT_NEAR(real_value(*floor), floor_at(1000.0), 1e-9);
+  EXPECT_NE(real_value(*floor), floor_at(30e3)) << "the reported floor is the one the old RBW gave";
 }
 
 TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {

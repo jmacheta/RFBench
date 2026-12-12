@@ -131,7 +131,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   of their name even when one handler throws, binary frames, the perf counters behind the flag).
 - Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100 MHz` in the
   field and sends 100000000; typing `1g` into Stop sets the window's stop to 1 GHz; typing `abc` shows the message
-  beside the field and sends nothing; an RBW outside the ladder shows `coerced to 3 kHz`; `self_test` runs with its
+  beside the field and sends nothing; an RBW outside the ladder shows `coerced to 3 kHz`; a span write with RBW auto on
+  shows the recomputed RBW in the field; `self_test` runs with its
   progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes, is
   read-only and cannot take control; the control survives leaving and re-entering the device screen. `plot.spec.ts` —
   a span write moves the x axis to the new window and the plot ends fresh; an 8 s sweep shows a busy countdown that

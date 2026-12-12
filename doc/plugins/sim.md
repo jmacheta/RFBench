@@ -135,4 +135,5 @@ applied); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit
 channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back); P5t:
 `AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:
 `ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
-stands).
+stands); P5x: `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
+device model §4.2).

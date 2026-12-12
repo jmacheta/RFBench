@@ -420,17 +420,23 @@ TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
   watch(watcher, device);
   ASSERT_TRUE(wait_event(*manager_, watcher, "device.schema").has_value());
 
-  // The write changes what the device reports as the noise floor, and the write itself does not report it back, so the
-  // cache keeps the value of the open.
+  // The write moves the noise floor with the RBW and reports it in changed (device model §4.2): the answer carries it,
+  // the watchers hear it, and the cache the watcher's read is answered from holds it.
   manager_->request(controller, request(6, "device.write",
                                         {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
-  ASSERT_TRUE(wait_answer(*manager_, controller, 6).has_value());
+  auto const answer = wait_answer(*manager_, controller, 6);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  ASSERT_TRUE((*answer)["result"]["changed"].contains("noise_floor")) << answer->dump();
+  auto const reported = (*answer)["result"]["changed"]["noise_floor"].get<double>();
+  ASSERT_TRUE(wait_values_of(*manager_, watcher, "noise_floor").has_value()) << "the watchers did not hear the derived value";
 
   manager_->request(watcher, request(7, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}}));
   auto const cached = wait_answer(*manager_, watcher, 7);
   ASSERT_TRUE(cached.has_value());
   ASSERT_TRUE(cached->contains("result")) << cached->dump();
   auto const from_cache = (*cached)["result"]["values"]["noise_floor"].get<double>();
+  EXPECT_EQ(from_cache, reported);
 
   manager_->request(controller,
                     request(8, "device.read",
@@ -438,7 +444,7 @@ TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
   auto const fresh = wait_answer(*manager_, controller, 8);
   ASSERT_TRUE(fresh.has_value());
   ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
-  EXPECT_NE(from_cache, (*fresh)["result"]["values"]["noise_floor"].get<double>());
+  EXPECT_EQ((*fresh)["result"]["values"]["noise_floor"].get<double>(), reported);
 }
 
 TEST_F(Server, AWriteWhereEveryEntryIsRefusedAnswersWithTheCurrentSettingsSequence) {

@@ -204,6 +204,8 @@ public:
   carried out at all (device gone, timeout, I/O error).
 - After applying, the plugin reads back what the changes can affect and reports it in `changed` with the device's actual
   values; an entry the device rounded is `coerced` (RBW 4 kHz → 3 kHz).
+- A write reports in `changed` every value it changed, including the values the device recomputed from the written ones
+  (a window write in auto RBW reports the RBW the device picked from the span and the sweep time it set from both).
 - A write that would leave `sweep.start` above `sweep.stop` (or `sweep.stop` below `sweep.start`) is `coerced`, not
   `rejected`: the written edge wins, the other edge moves toward it as closely as the smallest span the device accepts in
   its current sweep mode allows, and the window entries are `coerced` with the window the device holds, whatever a

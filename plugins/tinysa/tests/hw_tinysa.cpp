@@ -37,6 +37,16 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::tinysa;
 
+// The value of one id in a Values, nullptr when absent.
+Value const *find_value(Values const &values, std::string_view id) {
+  for (auto const &[value_id, value] : values) {
+    if (value_id == id) {
+      return &value;
+    }
+  }
+  return nullptr;
+}
+
 // Value equality: the variant has no operator== because Table has none.
 bool value_equals(Value const &left, Value const &right) {
   if (left.index() != right.index()) {
@@ -478,6 +488,35 @@ TEST_F(TinySaHardware, ATinySaCoercesAWindowWithStartAboveStop) {
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), start0);
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
+}
+
+// tinysa.md §2b: the device recomputes the auto RBW from the span and the sweep time from the span and RBW; the writes
+// read them back and they land in changed (device model §4.2). The unit tests replay the recorded session.
+TEST_F(TinySaHardware, ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime) {
+  open();
+  // The wide window with RBW auto: the device picks 100 kHz. The shortest sweep time hands it to the device, which runs
+  // max(sweep time, what span and RBW need): a longer one left by an earlier session would hide the recomputation.
+  expect_write_ok({{Id{"sweep.start"}, Value{88e6}},
+                   {Id{"sweep.stop"}, Value{108e6}},
+                   {Id{"rbw.auto"}, Value{true}},
+                   {Id{"sweep_time"}, Value{0.003}}},
+                  "the wide window");
+  // Narrow to 98.0–98.1 MHz: the auto RBW moves to 1 kHz and the sweep time to what 1 kHz needs; both differ from the
+  // copies the wide write read back, so changed carries them.
+  auto const narrow = device->write({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}}, progress);
+  ASSERT_TRUE(narrow.has_value()) << narrow.error().message;
+  auto const *rbw = find_value(narrow->changed, "rbw");
+  ASSERT_TRUE(rbw != nullptr) << "the window write did not report the RBW the device recomputed";
+  EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 1000.0);
+  auto const *sweep_time = find_value(narrow->changed, "sweep_time");
+  ASSERT_TRUE(sweep_time != nullptr) << "the window write did not report the sweep time the device recomputed";
+  EXPECT_GT(std::get<double>(*sweep_time), 0.0);
+  // RBW 100 kHz by hand: the device sets the sweep time from the span and the RBW — below half a second at this span.
+  auto const report = device->write({{Id{"rbw"}, Value{100e3}}}, progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  auto const *time = find_value(report->changed, "sweep_time");
+  ASSERT_TRUE(time != nullptr) << "the RBW write did not report the sweep time the device recomputed";
+  EXPECT_LT(std::get<double>(*time), 0.5);
 }
 
 TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {

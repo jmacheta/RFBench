@@ -84,6 +84,12 @@ written last (device model §4.2). A `sweep.span` entry with a negative span rej
 edge to keep; a span above the model range is `coerced` to the largest one. The window entries of a coerced write are
 `coerced` with the window the device holds.
 
+The device recomputes the values it couples: in RBW auto it picks the RBW from the span, and it sets the sweep time from
+the span and the RBW (recorded bench session, 2026-12-12: 98.0–98.1 MHz at auto RBW holds 1 kHz and 1.857 s, 88–108 MHz
+holds 100 kHz and 192 ms; `rbw 100` by hand at 98.0–98.1 sets 192 ms). A write that sent the window, `rbw` or `rbw.auto`
+reads `rbw` and `sweeptime` back once per write (§2c); an attenuation write recomputes neither (measured the same day),
+so it reads back `attenuate` only.
+
 Acquire repeats `scanraw <start> <stop> <points>` (once per `single_sweep` when `continuous` is false; while stopped,
 `acquire` sends `vbat` and `trace` when 10 s have passed since the last one, reports the values that differ with `changed`, and returns). Only this three-argument form: every
 other option starts an endless binary stream and is on the never-send list. The device sweeps, then answers `{`,
@@ -129,11 +135,11 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+ ZS407, 90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s. Each command costs
 ~120 ms (echo + prompt), so the 10 % target is measured against a bare `scanraw` through the plugin's stream, not against the sweep time alone.
 
-| | Before (P5d) | After (P5e) |
-| --- | --- | --- |
-| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) |
-| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged |
-| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged |
+| | Before (P5d) | After (P5e) | After (P5x) |
+| --- | --- | --- | --- |
+| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) | unchanged |
+| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command |
+| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged | unchanged |
 
 The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
 `trace` read-back; the per-frame cost stays one `scanraw`.
@@ -203,7 +209,11 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaCoercesAPointCountOutsideItsRange`
   (P5u) writes `sweep.points` above the model's maximum: the result is `coerced` with the limit applied and no device
   command is sent; the window, attenuation, sweep-time and display-range coercions need device answers no recording holds
-  (device model §4.2). Every file in `tests/data/` is recorded by its
+  (device model §4.2). `ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime` and
+  `ATinySaRbwWriteReportsTheRecomputedSweepTime` (P5x) replay the session
+  `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` records: the narrow window write in RBW auto reports the
+  `rbw` and `sweep_time` the device recomputed in `changed`, the `rbw` write reports the new `sweep_time` (§2b). Every
+  file in `tests/data/` is recorded by its
   hardware test with the open sequence that reads `trace`, and the `quiet`-line edits are applied to those files. The scan-bearing recordings
   (`ATinySaSweepsTheFmBand`, `ATinySaScansOnceWhenArmed`, `ATinySaScanLongerThanTenSecondsReportsBusy`,
   `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.
@@ -240,3 +250,4 @@ Level 1 needs only the tinySA attached; a run whose tinySA is not found skips wi
 | `ATinySaRunsInARunnerForSixtySeconds` | 1, `hw_long` |
 | `ATinySaWritesAndReadsBackTheDisplayValues` | 1 |
 | `ATinySaCoercesAWindowWithStartAboveStop` | 1 |
+| `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | 1 |

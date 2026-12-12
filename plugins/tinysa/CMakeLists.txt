@@ -36,11 +36,16 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
   target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa GTest::gtest_main)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
+  # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
-    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds"
+    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaRunsInARunnerForSixtySeconds"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
+  # the P5x coupled read-back test stays well inside a minute: three writes and their read-backs, no scan
+  gtest_discover_tests(rfbench_hw_tinysa
+    TEST_FILTER "TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime"
+    PROPERTIES LABELS hardware TIMEOUT 60)
 endif ()

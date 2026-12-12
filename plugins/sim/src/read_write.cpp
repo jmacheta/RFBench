@@ -62,8 +62,9 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   };
   for (Id const &id :
        {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"},
-        Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}}) {
-    touch(id); // the side effects of a change land on these (sim.md); a unit write converts ref_level
+        Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}, Id{"noise_floor"}}) {
+    touch(id); // the side effects of a change land on these (sim.md): the autos follow the span and RBW, the noise floor
+               // the RBW, a unit write converts ref_level
   }
 
   WindowPlan const window = plan_window(changes, start_hz, stop_hz);

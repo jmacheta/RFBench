@@ -23,6 +23,32 @@ test("coerces an RBW outside the ladder and shows the coerced value and outcome"
   await expect(page.getByText("coerced to 3 kHz")).toBeVisible();
 });
 
+test("a span write with RBW auto on shows the recomputed RBW in the field", async ({ page }) => {
+  await openAndTakeControl(page);
+  // RBW auto makes the sim recompute the RBW from the span (doc/plugins/sim.md); an earlier spec may have left it off.
+  await openGroup(page, "Bandwidth");
+  const rbwAuto = page.getByLabel("RBW auto");
+  if (!(await rbwAuto.isChecked())) {
+    await rbwAuto.click();
+  }
+  const rbw = page.getByLabel("RBW", { exact: true });
+  // Span lives in the Frequency group and the groups replace each other (doc/plan.md#p5l), so the field is read after
+  // the group is opened again: the write's changed values carry the recomputed RBW (doc/webui.md#screens).
+  await openGroup(page, "Frequency");
+  const span = page.getByLabel("Span", { exact: true });
+  await span.fill("2M");
+  await span.press("Enter");
+  await openGroup(page, "Bandwidth");
+  // 2 MHz / 500 is 4 kHz and the ladder's nearest is 3 kHz (doc/plugins/sim.md).
+  await expect(rbw).toHaveValue("3 kHz", { timeout: 10_000 });
+  // The suite shares one sim and the specs that follow keep the default window, so the span goes back to 20 MHz.
+  await openGroup(page, "Frequency");
+  await span.fill("20M");
+  await span.press("Enter");
+  await openGroup(page, "Bandwidth");
+  await expect(rbw).toHaveValue("30 kHz", { timeout: 10_000 });
+});
+
 test("a lowercase g prefix reads as giga and the Stop field shows the read-back", async ({ page }) => {
   await openAndTakeControl(page);
   // Stop lives in the Frequency group (doc/plan.md#p5l).
