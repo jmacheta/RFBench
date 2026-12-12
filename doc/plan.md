@@ -525,6 +525,9 @@ and the RBW, and the plugin read back only part of them, so the web UI showed RB
 and a sweep time of 1.857 s. A write reports in `changed` every value it changed, including the values the device
 recomputed; every plugin is checked against this.
 
+- [x] P5x: 026dafe. FSH, RSA and Soapy already diffed their whole state; the sim missed `noise_floor`. tinySA hardware
+  12/12, asan/tsan 315/315.
+
 ### P5y — Open reads the device's settings
 
 The owner's rule (2026-12-12): opening a device reads its configuration and changes nothing but what the bench safety
