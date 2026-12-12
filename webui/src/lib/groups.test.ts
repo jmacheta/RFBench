@@ -59,17 +59,19 @@ describe("softkeyGroups", () => {
     expect(groups[5].parameterIds).toContain("noise_floor");
   });
 
-  it("keeps every group, empty ones included, so the menu has a fixed shape", () => {
+  it("leaves out a group the schema leaves empty, so the menu shows only what the device has", () => {
     const groups = softkeyGroups({ parameters: [{ id: "x" }] });
-    expect(groups.map((group) => group.id)).toEqual(["frequency", "bandwidth", "amplitude", "sweep", "transducers", more_group_id]);
-    expect(groups.every((group) => group.parameterIds.length === 0 || group.id === more_group_id)).toBe(true);
-    expect(groups[5].parameterIds).toEqual(["x"]);
+    expect(groups.map((group) => group.id)).toEqual([more_group_id]);
+    expect(groups[0].parameterIds).toEqual(["x"]);
   });
 
   it("handles a schema without parameters", () => {
-    const groups = softkeyGroups({});
-    expect(groups).toHaveLength(6);
-    expect(groups.every((group) => group.parameterIds.length === 0)).toBe(true);
+    expect(softkeyGroups({})).toEqual([]);
+  });
+
+  it("leaves the Transducers key out of a schema without the tag", () => {
+    const without_tag = softkeyGroups({ parameters: [{ id: "rf.frequency", tag: "spectrum.center" }] });
+    expect(without_tag.map((group) => group.id)).toEqual(["frequency"]);
   });
 
   it("puts a tagged action into the group of its tag and an untagged one into More", () => {

@@ -331,7 +331,7 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
 }
 
 TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
-  open(); // the derived default window: FFT 512 at 5.2 MS/s (§3b)
+  open(); // the derived default window: FFT 512 at 5.575 MS/s (§3b)
   auto const back0 = values();
   double const rate = real(back0, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back0, "trace.fft_size"));
@@ -385,7 +385,7 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
 TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
   // SoapyLMS7's readStream never reports the drop: only the stream time shows it (doc/plugins/soapy.md §3).
   fake::fake().time_jump_ns = 6000000; // one read's timestamp jumps 6 ms ahead of the next block
-  open();                              // the derived default: FFT 512 at 5.2 MS/s, one block is 98.46 µs
+  open();                              // the derived default: FFT 512 at 5.575 MS/s, one block is 91.84 µs
   auto const back0 = values();
   double const block_s =
       static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) / real(back0, "rf.sample_rate");
@@ -401,7 +401,7 @@ TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
 }
 
 TEST_F(Soapy, ASoapyDeliversAtMostThirtyTraceFramesPerSecondOfStream) {
-  open(); // the derived default: FFT 512 at 5.2 MS/s, so rate/fft blocks are 1 s of stream time
+  open(); // the derived default: FFT 512 at 5.575 MS/s, so rate/fft blocks are 1 s of stream time
   auto const back0 = values();
   std::size_t const blocks = static_cast<std::size_t>(
       real(back0, "rf.sample_rate") / static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))));
@@ -461,14 +461,14 @@ TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
 
 TEST_F(Soapy, ASoapyPlacesTheLoOutsideTheWindow) {
   open();
-  // 96–104 MHz at RBW 10 kHz: the guard is 8 bins = 80 kHz and the LO sits below the start, inside the frequency range
+  // 96–104 MHz at RBW 10 kHz: the guard is 150 kHz + 8 bins = 230 kHz and the LO sits below the start, inside the range
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
   double const lo = real(back, "rf.frequency");
   EXPECT_LT(lo, 96e6) << "the LO is not below the window's start";
-  EXPECT_GE(96e6 - lo, 80e3 - 1e-6) << "the LO is closer to the window than the guard";
+  EXPECT_GE(96e6 - lo, 230e3 - 1e-6) << "the LO is closer to the window than the guard";
   // the rate holds the window in the usable band: span + guard ≤ 0.8 · rate / 2 (§3b steps 2 and 4)
-  EXPECT_LE(8e6 + 80e3, 0.8 * real(back, "rf.sample_rate") / 2 + 1e-6);
+  EXPECT_LE(8e6 + 230e3, 0.8 * real(back, "rf.sample_rate") / 2 + 1e-6);
   // near the bottom of the fake's range the LO goes above the window instead (§3b step 3)
   (void)written({{Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{70.5e6}}});
   auto const edge = values();
@@ -525,28 +525,28 @@ TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
 }
 
 TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
-  open(); // the derived default: FFT 512 at 5.2 MS/s
+  open(); // the derived default: FFT 512 at 5.575 MS/s
   EXPECT_EQ(std::get<std::int64_t>(*find(values(), "trace.fft_size")), 512);
-  // RBW 30 kHz: the guard grows to 240 kHz, the rate to 5.6 MS/s, and the FFT size to the power of two closest to
-  // ENBW · rate / rbw = 186.7 (§3b step 5)
+  // RBW 30 kHz: the guard grows to 390 kHz, the rate to 5.975 MS/s, and the FFT size to the power of two closest to
+  // ENBW · rate / rbw = 199.2 (§3b step 5)
   auto const report = written({{Id{"rbw"}, Value{30e3}}});
   ASSERT_EQ(report.results.size(), 1u);
-  EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "RBW 30 kHz resolves to 21875 Hz, not 30 kHz";
+  EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "RBW 30 kHz resolves to 23339.8 Hz, not 30 kHz";
   auto const back = values();
-  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.6e6);
+  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.975e6);
   EXPECT_EQ(std::get<std::int64_t>(*find(back, "trace.fft_size")), 256);
   // the read-back RBW is the resolved number ENBW · rate / FFT size, never "auto"
-  EXPECT_DOUBLE_EQ(real(back, "rbw"), 5.6e6 / 256.0);
+  EXPECT_DOUBLE_EQ(real(back, "rbw"), 5.975e6 / 256.0);
 }
 
 TEST_F(Soapy, ASoapyCoercesAWindowWiderThanOneCapture) {
   open();
-  // the fake's highest rate is 61 MS/s: one capture holds 0.8 · 61 MHz / 2 − 80 kHz = 24.32 MHz (§3b steps 2 and 4)
+  // the fake's highest rate is 61 MS/s: one capture holds 0.8 · 61 MHz / 2 − 230 kHz = 24.17 MHz (§3b steps 2 and 4)
   auto const report = written({{Id{"sweep.span"}, Value{50e6}}});
   ASSERT_EQ(report.results.size(), 1u);
   EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "the too-wide span was not coerced";
   auto const back = values();
-  EXPECT_DOUBLE_EQ(real(back, "sweep.span"), 24.32e6);
+  EXPECT_DOUBLE_EQ(real(back, "sweep.span"), 24.17e6);
   EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 100e6) << "the clamp did not keep the center";
   EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 61e6);
   // the bandwidth follows the rate, but the fake's bandwidth range ends at 28 MHz: the range's highest value (§3b step 4)
@@ -611,15 +611,15 @@ TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
   EXPECT_EQ(rejected->results[0].outcome, Outcome::rejected);
   EXPECT_NE(rejected->results[0].message.find("window must end above its start"), std::string::npos)
       << rejected->results[0].message;
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 209.92e6) << "the rejected write touched the device";
+  EXPECT_DOUBLE_EQ(fake::fake().frequency, 209.77e6) << "the rejected write touched the device";
 }
 
 TEST_F(Soapy, ASoapyDerivesTheRateAboveARangeGap) {
   open();
   // the fake's sample rate range has a gap between 20 MHz and 20 MHz + 1: a window whose f_min falls inside it derives
   // the rate at the next range above the gap (§3b step 4)
-  // span 7920000.2 Hz at RBW 10 kHz: f_min = 2 · (7920000.2 + 80000) / 0.8 = 20000000.5 Hz, inside the gap
-  (void)written({{Id{"sweep.span"}, Value{7920000.2}}});
+  // span 7770000.2 Hz at RBW 10 kHz: f_min = 2 · (7770000.2 + 230000) / 0.8 = 20000000.5 Hz, inside the gap
+  (void)written({{Id{"sweep.span"}, Value{7770000.2}}});
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 20e6 + 1);
 }
@@ -651,8 +651,8 @@ TEST_F(Soapy, ASoapyRejectsWritesOutsideTheRanges) {
   ASSERT_TRUE(high.has_value());
   ASSERT_EQ(high->results.size(), 1u);
   EXPECT_EQ(high->results[0].outcome, Outcome::rejected);
-  // the open placed the LO at 98.92 MHz; the rejected writes did not touch the device
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.92e6);
+  // the open placed the LO at 98.77 MHz (99 MHz − the 230 kHz guard); the rejected writes did not touch the device
+  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.77e6);
 }
 
 TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
@@ -669,7 +669,7 @@ TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_NE(result.message.find("read-only"), std::string::npos) << result.message;
   }
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.92e6) << "a read-only write touched the device";
+  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.77e6) << "a read-only write touched the device";
 }
 
 TEST_F(Soapy, ASoapyIdleStopsTheHardwareStream) {
@@ -692,7 +692,7 @@ TEST_F(Soapy, ASoapyIdleStopsTheHardwareStream) {
 
 TEST_F(Soapy, ASoapyRateWriteDoesNotRebuildTheStream) {
   open();
-  // a window write moves the rate (5.2 → 10.2 MS/s); SoapyLMS7 deactivates and re-activates its own streams in
+  // a window write moves the rate (5.575 → 10.575 MS/s); SoapyLMS7 deactivates and re-activates its own streams in
   // setSampleRate, so the plugin does not rebuild (§3)
   (void)written({{Id{"sweep.span"}, Value{4e6}}});
   EXPECT_GT(real(values(), "rf.sample_rate"), 10e6) << "the window write did not move the rate";

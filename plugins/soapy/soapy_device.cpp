@@ -57,6 +57,9 @@ constexpr double usable_band_fraction = 0.8;
 // The LO guard in resolution bins of the requested RBW: at least twice the widest main-lobe half-width of the supported
 // windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size between (§3b step 2).
 constexpr int lo_guard_bins = 8;
+// The LO guard's fixed part, in Hz, whatever the RBW: the DC spike's skirt of the LimeSDR stays above the noise floor this
+// far from the LO (measured 2026-12-12, doc/plugins/soapy.md §3b step 2).
+constexpr double lo_guard_hz = 150e3;
 
 // The equivalent noise bandwidth of a window in bins (§3b step 5).
 constexpr double enbw_of(Window window) {
@@ -367,7 +370,7 @@ void SoapyDevice::read_settings() {
 Derivation SoapyDevice::derive_window(double center, double span, double rbw) const {
   Derivation d;
   double const enbw = enbw_of(window_);
-  double const guard = lo_guard_bins * rbw / enbw;
+  double const guard = lo_guard_hz + lo_guard_bins * rbw / enbw;
   d.center = center;
   d.span = span;
   // One capture holds the window (§3b step 2): a wider span is clamped, keeping the center.

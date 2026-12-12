@@ -55,11 +55,11 @@ export const more_group_id = "more";
 
 /**
  * Maps the parameters and actions of a schema onto softkey groups by their tags: a parameter with `auto_of` belongs to
- * the group of its target, and everything no tag names goes into "more".
+ * the group of its target, everything no tag names goes into "more", and a group the schema leaves empty has no key.
  *
  * @param schema the schema as `device.schema` carries it
  *
- * @return the groups in menu order, each with its parameter and action ids
+ * @return the groups in menu order that hold something, each with its parameter and action ids
  */
 export function softkeyGroups(schema: SchemaJson): SoftkeyGroup[] {
   const groups = new Map<string, SoftkeyGroup>();
@@ -95,5 +95,6 @@ export function softkeyGroups(schema: SchemaJson): SoftkeyGroup[] {
     const group = group_of(action.tag, action.id);
     groups.get(group)?.actionIds.push(action.id);
   }
-  return [...groups.values()];
+  // A group the schema leaves empty has no key: the menu shows only the groups the device has (doc/webui.md#screens).
+  return [...groups.values()].filter((group) => group.parameterIds.length > 0 || group.actionIds.length > 0);
 }

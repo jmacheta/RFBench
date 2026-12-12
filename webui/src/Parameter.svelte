@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertText, type JsonValue, type ParameterModel } from "./lib/panel";
-  import { errorMessage, formatQuantity, formatValue } from "./lib/format";
+  import { errorMessage, formatQuantity, formatReadonly } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {
@@ -207,7 +207,7 @@
 <div class="parameter">
   <label for={fieldId} title={parameter.description}>{parameter.label}</label>
   {#if parameter.kind === "readonly"}
-    <span class="readonly-value">{formatValue(value)}</span>
+    <span class="readonly-value">{formatReadonly(value, parameter.unit)}</span>
   {:else if parameter.kind === "switch"}
     <input
       type="checkbox"

@@ -179,9 +179,13 @@ Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sw
    `coerced` with the window the plugin holds; a later edge entry that lands as written ends the collapse. A `sweep.span`
    below 0 is `rejected` (there is no edge to keep) and rejects every window entry of the write, sending nothing.
 2. **One capture holds the window.** The guard keeps the DC spike of the LO leakage and the window skirt around it out of
-   the displayed window: `guard = lo_guard_bins · rbw / ENBW`, with `lo_guard_bins` = 8 — at least twice the widest
-   main-lobe half-width of the supported windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size
-   between. The usable band of a capture is `usable_band_fraction` = 0.8 of the sample rate, below the anti-alias roll-off,
+   the displayed window: `guard = lo_guard_hz + lo_guard_bins · rbw / ENBW`, with `lo_guard_bins` = 8 — at least twice the
+   widest main-lobe half-width of the supported windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the
+   FFT size between — and `lo_guard_hz` = 150 kHz as the fixed part. The measurement (LimeSDR-USB 9070602503135,
+   2026-12-12, rectangle window, the mean power spectrum of 400 iq blocks, quiet bands at 200 MHz and 433 MHz): the DC
+   spike's skirt stays above the noise floor out to about 100 kHz from the LO at RBW 10 kHz and about 90 kHz at RBW
+   100 kHz, so the fixed part keeps the skirt out at both RBWs and the bins part keeps the window's own main lobe out.
+   The usable band of a capture is `usable_band_fraction` = 0.8 of the sample rate, below the anti-alias roll-off,
    and the whole window lies inside it on the LO's side: `span + guard ≤ 0.8 · rate / 2`. A window wider than one capture
    (`rate_max · 0.8 / 2 − guard`, `rate_max` the device's highest sample rate) is clamped to that, keeping the window's
    center, and the write is `coerced`; wide spans are P5s2.
@@ -350,7 +354,7 @@ says nothing about the device.
 | `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | a window that derives 10 MS/s (span `0.4 · 10 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
 | `ALimeSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
 | `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
-| `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, and which holds no DC spike — the bin at the LO is outside the axis (P5s1) |
+| `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
 | `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 
 ### P5i measurements

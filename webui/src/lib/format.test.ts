@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatQuantity, parseQuantity } from "./format";
+import { display_digits, formatQuantity, formatReadonly, parseQuantity } from "./format";
 
 // The prefix rules and the display examples of doc/webui.md#screens.
 
@@ -93,5 +93,19 @@ describe("formatQuantity", () => {
     expect(formatQuantity(100.0, "Hz")).toBe("100 Hz");
     expect(formatQuantity(0.1 + 0.2, "V")).toBe("300 mV"); // the prefix rule keeps the mantissa in 1..999
     expect(formatQuantity(1500.5, "")).toBe("1.5005 k");
+  });
+
+  it("shows at most four significant digits when a read-only display asks for them", () => {
+    expect(formatQuantity(9863.28125, "Hz", display_digits)).toBe("9.863 kHz");
+    expect(formatQuantity(100e6, "Hz", display_digits)).toBe("100 MHz");
+    expect(formatQuantity(2.5e6, "S/s", display_digits)).toBe("2.5 MS/s");
+    expect(formatQuantity(123456789, "Hz", display_digits)).toBe("123.5 MHz");
+    expect(formatQuantity(9863.28125, "Hz")).toBe("9.86328125 kHz"); // an editable field keeps the exact value
+  });
+
+  it("formats a read-only value: a number in the SI form, anything else as JSON", () => {
+    expect(formatReadonly(9863.28125, "Hz")).toBe("9.863 kHz");
+    expect(formatReadonly("LNAW", "")).toBe("LNAW");
+    expect(formatReadonly(null, "Hz")).toBe("—");
   });
 });

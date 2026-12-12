@@ -3,7 +3,7 @@
  * pairs, values in the `formatQuantity` form of doc/webui.md#screens. Pure functions, no Svelte.
  */
 
-import { formatQuantity } from "./format";
+import { display_digits, formatQuantity } from "./format";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
 /** One entry of the settings line. */
@@ -44,7 +44,7 @@ export function settingsEntries(schema: SchemaJson, values: Record<string, JsonV
     if (typeof value !== "number") {
       continue;
     }
-    entries.push({ label, text: formatQuantity(value, parameter.unit ?? "") });
+    entries.push({ label, text: formatQuantity(value, parameter.unit ?? "", display_digits) });
   }
   return entries;
 }

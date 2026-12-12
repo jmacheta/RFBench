@@ -55,7 +55,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     the provenance of the shown frame under every plot.
   - The panel is built from the schema: the softkey keys are the groups of the parameters' tags (Frequency, Bandwidth,
     Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key opens
-    only its group's fields, the same key or Escape closes it.
+    only its group's fields, the same key or Escape closes it. A key appears only for a group the schema fills: a group
+    with no parameter and no action has no key, so an SDR — which carries no `correction.transducer` — has no Transducers
+    key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
     (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
@@ -66,7 +68,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     value with a prefix chosen so 1 ≤ |mantissa| < 1000, up to 9 significant digits and trailing zeros dropped, then the unit:
     `100 MHz`, `433.92 MHz`, `2.4 GHz`, `999 Hz`, `200 ms`; `dB` units stay plain (`-30 dBm`). A value of an empty unit stays
     plain when it is an integer (`450`); a non-integer of an empty unit takes the prefix rule with no unit appended; 0 shows
-    plain whatever the unit. Integer parameters still reject fractions after the prefix is applied.
+    plain whatever the unit. Integer parameters still reject fractions after the prefix is applied. A read-only display —
+    the settings line and the read-only value fields — shows at most 4 significant digits after the prefix choice
+    (`9.863 kHz`, `100 MHz`, `2.5 MS/s`); an editable field keeps the exact value.
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value from the response, and a
     `coerced` or `rejected` outcome is shown beside it.
   - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
@@ -92,19 +96,20 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
 - **Transducers**: the parameters tagged `correction.transducer` (device model §5) sit in the Transducers group — the
   factor selection as a select of the device's factor names, the state as a switch, the unit as read-only text. Nothing
-  is device-specific: the Transducers key is always present, and for a device without the tag it is empty and shows no
-  fields; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
+  is device-specific: the Transducers key appears for a device whose schema carries the tag, and a device without it (the
+  SDRs) has no key; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
   factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
   visible in the Details pane.
 
 ## Tests
 
 - Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above; `m` as mega in a `Hz` unit and
-  as milli in another; invalid text; a prefix on a `dB` unit is invalid) and `formatQuantity` (every example above),
+  as milli in another; invalid text; a prefix on a `dB` unit is invalid), `formatQuantity` (every example above; at most
+  4 significant digits when a read-only display asks for them) and `formatReadonly`,
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
-  it keeping the key empty), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
+  it leaving the key out), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback) and `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left).

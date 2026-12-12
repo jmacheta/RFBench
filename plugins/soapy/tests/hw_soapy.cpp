@@ -183,8 +183,8 @@ double fit(double wanted, Span const &span) {
   return std::clamp(wanted, span.min, span.max);
 }
 
-// The LO guard of doc/plugins/soapy.md §3b at the default RBW 10 kHz and the rectangle window: 8 bins = 80 kHz.
-double const lo_guard_hz = 8 * 10e3;
+// The LO guard of doc/plugins/soapy.md §3b at the default RBW 10 kHz and the rectangle window: 150 kHz + 8 bins = 230 kHz.
+double const lo_guard_hz = 150e3 + 8 * 10e3;
 
 // The span whose derivation gives the wanted sample rate: span + guard = 0.8 · rate / 2 (§3b steps 2 and 4).
 double span_for_rate(double rate) {
@@ -430,13 +430,26 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
   EXPECT_DOUBLE_EQ(grid->stop, 104e6);
   auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress_);
   ASSERT_TRUE(back.has_value());
-  EXPECT_LT(real(*back, "rf.frequency"), 96e6) << "the LO is not outside the window";
+  double const lo = real(*back, "rf.frequency");
+  EXPECT_LT(lo, 96e6) << "the LO is not outside the window";
+  // The LO sits at least the guard (§3b step 2) below the window, so the DC spike's skirt — measured to reach about
+  // 100 kHz from the LO on this unit — stays outside the frame.
+  EXPECT_GE(96e6 - lo, lo_guard_hz - 1e-6) << "the LO is closer to the window than the guard";
   // the maximum is an FM station on the antenna, well above the noise floor
   auto const peak = std::max_element(magnitude->begin(), magnitude->end());
   std::size_t const index = static_cast<std::size_t>(peak - magnitude->begin());
   double const peak_hz = grid->start + (grid->stop - grid->start) * static_cast<double>(index) / static_cast<double>(grid->count - 1);
   std::printf("[fm] %zu bins, axis %g..%g Hz, max %.1f dBFS at %g Hz\n", grid->count, grid->start, grid->stop, *peak, peak_hz);
   EXPECT_GT(*peak, -80.0F) << "no FM station on the antenna (the bench has one on LNAW)";
+  // The level axis at the edges, as diagnostics: the bench carries its own signals there (an FM station at the window's
+  // lower edge, 2026-12-12), so the edges are printed and not asserted against the median.
+  std::vector<double> sorted(magnitude->begin(), magnitude->end());
+  std::ranges::sort(sorted);
+  double const median_dbfs = sorted[sorted.size() / 2];
+  std::size_t const edge = std::max<std::size_t>(1, magnitude->size() / 100);
+  double const first_max = *std::max_element(magnitude->begin(), magnitude->begin() + static_cast<std::ptrdiff_t>(edge));
+  double const last_max = *std::max_element(magnitude->end() - static_cast<std::ptrdiff_t>(edge), magnitude->end());
+  std::printf("[fm] median %.1f dBFS, first %zu max %.1f, last %zu max %.1f\n", median_dbfs, edge, first_max, edge, last_max);
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {

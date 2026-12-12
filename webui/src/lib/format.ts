@@ -33,6 +33,12 @@ const display_prefixes: { symbol: string; factor: number }[] = [
   { symbol: "p", factor: 1e-12 },
 ];
 
+/**
+ * The significant digits a read-only display shows, after the SI prefix choice (doc/webui.md#screens): the settings line
+ * and the read-only value fields round to 4, an editable field keeps the exact value.
+ */
+export const display_digits = 4;
+
 /** The number part of a quantity: a sign, digits, at most one point and an optional exponent. */
 const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 
@@ -74,17 +80,18 @@ export function parseQuantity(text: string, unit: string): number | null {
 }
 
 /**
- * A number with up to 9 significant digits, no exponent for the ranges the UI shows, and trailing zeros dropped.
+ * A number with up to `digits` significant digits, no exponent for the ranges the UI shows, and trailing zeros dropped.
  *
  * @param value the number
+ * @param digits the significant digits, 9 by default
  *
  * @return its text
  */
-function significant(value: number): string {
+function significant(value: number, digits = 9): string {
   if (!Number.isFinite(value) || value === 0) {
     return String(value);
   }
-  let text = String(Number(value.toPrecision(9)));
+  let text = String(Number(value.toPrecision(digits)));
   if (text.includes(".")) {
     text = text.replace(/0+$/, "").replace(/\.$/, "");
   }
@@ -97,17 +104,19 @@ function significant(value: number): string {
  *
  * @param value the number
  * @param unit the parameter's unit
+ * @param digits the significant digits after the prefix choice, 9 by default; a read-only display passes
+ * {@link display_digits}
  *
  * @return the text, the unit appended with a space when it is not empty
  */
-export function formatQuantity(value: number, unit: string): string {
+export function formatQuantity(value: number, unit: string, digits = 9): string {
   const suffix = unit === "" ? "" : ` ${unit}`;
   const plain = unit.toLowerCase().includes("db") || (unit === "" && Number.isInteger(value));
   if (!Number.isFinite(value) || value === 0 || plain) {
-    return significant(value) + suffix;
+    return significant(value, digits) + suffix;
   }
-  // The prefix follows the value rounded to 9 digits, so 999.9999999 Hz shows as 1 kHz.
-  const magnitude = Math.abs(Number(value.toPrecision(9)));
+  // The prefix follows the value rounded to `digits`, so 999.9999999 Hz shows as 1 kHz.
+  const magnitude = Math.abs(Number(value.toPrecision(digits)));
   for (const prefix of display_prefixes) {
     if (magnitude < prefix.factor) {
       continue; // no prefix reaches this small; the plain form shows
@@ -115,11 +124,24 @@ export function formatQuantity(value: number, unit: string): string {
     if (magnitude / prefix.factor >= 1000) {
       break; // the mantissa would leave 1..999; the plain form shows
     }
-    const mantissa = significant(value / prefix.factor);
+    const mantissa = significant(value / prefix.factor, digits);
     const label = prefix.symbol + unit;
     return label === "" ? mantissa : `${mantissa} ${label}`;
   }
-  return significant(value) + suffix;
+  return significant(value, digits) + suffix;
+}
+
+/**
+ * One device value as the text of a read-only field: a number in the SI form with at most {@link display_digits}
+ * significant digits, anything else as {@link formatValue} shows it.
+ *
+ * @param value the JSON value of the parameter
+ * @param unit the parameter's unit
+ *
+ * @return the text
+ */
+export function formatReadonly(value: unknown, unit: string): string {
+  return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
 }
 
 /**

@@ -38,6 +38,14 @@ describe("settingsEntries", () => {
     ]);
   });
 
+  it("shows at most four significant digits after the prefix choice", () => {
+    const entries = settingsEntries(analyzerSchema(), { rbw: 9863.28125, "sweep.center": 123_456_789 });
+    expect(entries).toEqual([
+      { label: "Center", text: "123.5 MHz" },
+      { label: "RBW", text: "9.863 kHz" },
+    ]);
+  });
+
   it("drops a tag the schema does not carry", () => {
     const entries = settingsEntries({ parameters: [{ id: "rbw", unit: "Hz", tag: "spectrum.rbw" }] }, { rbw: 1000 });
     expect(entries).toEqual([{ label: "RBW", text: "1 kHz" }]);
