@@ -291,7 +291,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 
 | Tag | Type | Meaning |
 | --- | --- | --- |
-| `spectrum.start`, `spectrum.stop`, `spectrum.center`, `spectrum.span` | real, Hz | sweep window |
+| `spectrum.start`, `spectrum.stop`, `spectrum.center`, `spectrum.span` | real, Hz | sweep window of any frequency sweep: a spectrum analyzer's and a network analyzer's |
 | `spectrum.points` | integer | points per trace |
 | `spectrum.rbw`, `spectrum.vbw` | real, Hz | resolution and video bandwidth (the resolved number, never "auto") |
 | `spectrum.enbw_ratio` | real | equivalent noise bandwidth ÷ RBW of the RBW filter |
@@ -308,8 +308,11 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |
 | `spectrum.single_sweep` | action | arm one sweep; its frame comes from `acquire` |
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
-| `device.mode` | choice | the device's mode; a change changes the schema |
-| `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator |
+| `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `other` |
+| `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
+| `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
+| `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
+| `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
 
 Detector `tag_value`s describe **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
 `average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
@@ -350,6 +353,13 @@ plugin carries yet keeps its definition above only.
 | `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
 | `generator.level` | `generator.level` | Level | dBm | yes |
 | `generator.output` | `generator.output` | Output | — | yes |
+| `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
+| `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
+| `vna.calibration` | `calibration.active` | Calibration | — | yes |
+
+**S-parameter frames.** A network analyzer's sweep is a frame of the stream `s_parameters`: one channel per measured S-parameter, id `s11`, `s21`, `s12`, `s22` (lowercase, in this
+order), `unit` `""`, complex linear values; `x` is the sweep's axis (`Hz` for a frequency sweep, `dBm` for a power sweep, `s` for a zero-span sweep). `Frame::uncalibrated` is true when
+no error correction is active. The average count of a device that has one count for every trace is `trace[1].average_count`.
 
 **Units.** A device with a choice of level units carries one `choice` parameter `unit.power` tagged `spectrum.level_unit`;
 its choices are the units the device accepts in its current state, `tag_value` and `label` the unit symbol as the
