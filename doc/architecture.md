@@ -33,6 +33,30 @@ It has two layers:
 Components meet only at the interfaces in these documents. A plugin never includes server code; the web UI never sees a
 plugin. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.
 
+## Project layout
+
+The repository is a monorepo of CMake projects: sdk/device, sdk/transport, server, every plugin and webui is a component
+with its own `CMakeLists.txt`. A package one component uses is declared in that component's `CMakeLists.txt`; a package
+several use (googletest, nlohmann_json) once in `cmake/requirements.cmake`. Each component is a CMake project — a `project(...)`
+in its own `CMakeLists.txt` — with the layout below; the sim plugin, `plugins/sim/`, is the pattern and the other
+components move to it one by one ([plan.md](plan.md) P5v). The root `CMakeLists.txt`, the presets and CI still configure, build and test everything with the same
+commands.
+
+Every C++ component has the same layout:
+
+```
+<component>/
+  CMakeLists.txt
+  src/                    sources, one file per concern
+  src/include/<ns>/...    public headers: what other projects include
+  src/include_private/    private headers: inline helpers, the using-declarations, internal types
+  tests/                  unit and hardware tests; recordings in tests/data/
+  cmake/                  only when the project needs its own helpers
+```
+
+webui keeps npm's own layout: its tests run through the npm scripts (Vitest in `src/lib/`, Playwright in `e2e/`) and
+moving them into `tests/` would fight the npm and Playwright configuration for no gain.
+
 ## Layer 1: control
 
 - A plugin is a shared library with a `Driver`. The server loads every plugin it finds, asks each to `discover` devices, and

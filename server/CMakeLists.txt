@@ -1,5 +1,16 @@
 # The server core (doc/server.md): the device manager, the protocol and the HTTP/WebSocket server, and the rfb command
 # line (doc/server.md#command-line).
+# argparse: the rfb command line (doc/server.md#command-line); spdlog: the server's logging (doc/server.md#logging), the
+# std::format backend keeps the project free of fmt; civetweb: the HTTP and WebSocket layer (doc/server.md#civetweb).
+CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYSTEM YES)
+CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM YES
+  OPTIONS "SPDLOG_USE_STD_FORMAT ON" "SPDLOG_BUILD_SHARED OFF")
+# civetweb v1.16 asks for CMake 3.3, which CMake 4 refuses; this variable raises the floor for it.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+CPMAddPackage(NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
+  OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF"
+          "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF" "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF")
+unset(CMAKE_POLICY_VERSION_MINIMUM)
 add_library(rfbench_server STATIC device_manager.cpp http_server.cpp logging.cpp)
 target_sources(
   rfbench_server

@@ -1,0 +1,353 @@
+// The acquire loops of the simulated device (doc/plugins/sim.md, device model §4.5): the sweep loop with its busy
+// states, the IQ block loop, and the frames the sweeps deliver.
+
+#include "sim_internal.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace rfbench::plugins::sim {
+
+using namespace rfbench::device;
+
+namespace {
+
+// The detector table of sim.md: each detector's offset and noise sigma in dB.
+constexpr double peak_offset_db = 5.0;
+constexpr double peak_sigma_db = 1.0;
+constexpr double sample_offset_db = -2.51;
+constexpr double sample_sigma_db = 5.6;
+constexpr double rms_offset_db = 0.0;
+constexpr double rms_sigma_db = 0.5;
+
+// One detector's offset and noise sigma in dB.
+struct DetectorShape {
+  double offset_db;
+  double sigma_db;
+};
+
+DetectorShape detector_shape(std::string_view detector) {
+  if (detector == "peak") {
+    return DetectorShape{.offset_db = peak_offset_db, .sigma_db = peak_sigma_db};
+  }
+  if (detector == "sample") {
+    return DetectorShape{.offset_db = sample_offset_db, .sigma_db = sample_sigma_db};
+  }
+  return DetectorShape{.offset_db = rms_offset_db, .sigma_db = rms_sigma_db}; // rms
+}
+
+} // namespace
+
+void SimDevice::set_busy(Progress &progress, SteadyTime until) {
+  busy_set = true;
+  progress.busy_until(until, "sweep in progress");
+}
+
+void SimDevice::clear_busy(Progress &progress) {
+  if (busy_set) {
+    busy_set = false;
+    progress.not_busy();
+  }
+}
+
+StopReason SimDevice::wait_until(SteadyTime deadline, Progress &progress) {
+  for (;;) {
+    if (clock.now() >= deadline) {
+      return StopReason::none;
+    }
+    if (StopReason const stop = progress.stop_requested(); stop != StopReason::none) {
+      return stop;
+    }
+    std::this_thread::sleep_for(wait_slice);
+  }
+}
+
+bool SimDevice::sleep_real(std::chrono::nanoseconds span, Progress &progress) {
+  auto const until = std::chrono::steady_clock::now() + span;
+  while (std::chrono::steady_clock::now() < until) {
+    if (progress.stop_requested() != StopReason::none) {
+      return false;
+    }
+    std::this_thread::sleep_for(iq_slice);
+  }
+  return true;
+}
+
+std::optional<Error> SimDevice::wait_for_pending_sweep(Progress &progress) {
+  if (pending.running && clock.now() < pending.end) {
+    if (pending.clock_duration_s > busy_report_s && !busy_set) {
+      set_busy(progress, pending.end);
+    }
+    if (StopReason const stop = wait_until(pending.end, progress); stop != StopReason::none) {
+      char const *why = stop == StopReason::close ? "close" : "cancel";
+      return Error{.code = Code::cancelled,
+                   .message = std::string{"sim: the wait for the pending sweep ended on "} + why,
+                   .id = ""};
+    }
+    clear_busy(progress); // the sweep is over; its frame stays for the next acquire (§4.5)
+  }
+  return std::nullopt;
+}
+
+void SimDevice::arm_sweep() {
+  recompute_derived();
+  pending = Sweep{};
+  pending.running = true;
+  double const duration_s = std::max(sweep_time_s / options.speed, min_sweep_s);
+  pending.clock_duration_s = duration_s; // the busy rule works on the scaled duration (sim.md)
+  pending.end = clock.now() + seconds_duration(duration_s);
+  pending.wall_start = std::chrono::system_clock::now();
+  pending.start_hz = start_hz;
+  pending.stop_hz = stop_hz;
+  pending.points = points;
+  pending.rbw_hz = rbw_hz;
+  pending.rbw_auto = rbw_auto;
+  pending.detector = detector;
+  pending.trace_mode = trace_mode;
+  pending.unit = unit;
+  pending.trace2 = trace2;
+  pending.tone_hz = tone_hz;
+  pending.tone_dbm = tone_dbm;
+  pending.sweep_time_s = sweep_time_s;
+  pending.sweep_time_auto = sweep_time_auto;
+  pending.sequence = settings_sequence;
+}
+
+Frame SimDevice::make_frame(Sweep const &sweep) {
+  Frame frame{};
+  frame.stream = "spectrum";
+  frame.settings_sequence = sweep.sequence;
+  frame.device_sweep_count = sweeps_done;
+  auto const count = static_cast<std::uint32_t>(sweep.points);
+  frame.x = Axis{.points = Grid{.start = sweep.start_hz, .stop = sweep.stop_hz, .count = count}, .unit = "Hz"};
+  frame.time_start = sweep.wall_start;
+  frame.time = std::chrono::system_clock::now();
+  frame.provenance = {
+      {Id{"mode"}, Value{std::string{"analyzer"}}},
+      {Id{"sweep.start"}, Value{sweep.start_hz}},
+      {Id{"sweep.stop"}, Value{sweep.stop_hz}},
+      {Id{"sweep.center"}, Value{(sweep.start_hz + sweep.stop_hz) / 2}},
+      {Id{"sweep.span"}, Value{sweep.stop_hz - sweep.start_hz}},
+      {Id{"sweep.points"}, Value{sweep.points}},
+      {Id{"rbw"}, Value{sweep.rbw_hz}},
+      {Id{"rbw.auto"}, Value{sweep.rbw_auto}},
+      {Id{"detector"}, Value{sweep.detector}},
+      {Id{"trace[1].mode"}, Value{sweep.trace_mode}},
+      {Id{"sweep_time"}, Value{sweep.sweep_time_s}},
+      {Id{"sweep_time.auto"}, Value{sweep.sweep_time_auto}},
+      {Id{"unit.power"}, Value{sweep.unit}},
+      {Id{"trace[2].enabled"}, Value{sweep.trace2}},
+  };
+  auto const point_count = static_cast<std::size_t>(sweep.points);
+  std::vector<std::string> detectors = {sweep.detector};
+  if (sweep.trace2) {
+    detectors.emplace_back("sample"); // trace[2] always carries the sample detector (sim.md)
+  }
+  if (sweep.sequence != held_sequence) {
+    power_history.clear();
+    max_hold_dbm.clear();
+    held_sequence = sweep.sequence; // hold and average restart with a new settings sequence
+  }
+  double const floor_dbm = noise_floor_dbm(sweep.rbw_hz);
+  std::normal_distribution<double> unit_noise(0.0, 1.0);
+  for (auto [index, detector_name] : enumerate(detectors)) {
+    DetectorShape const shape = detector_shape(detector_name);
+    std::vector<double> raw(point_count);
+    for (auto point : iota(std::size_t{0}, point_count)) {
+      double const frequency_hz =
+          sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * static_cast<double>(point) /
+                            static_cast<double>(point_count - 1));
+      double const noise_db = floor_dbm + shape.offset_db + (shape.sigma_db * unit_noise(rng));
+      double const detune = (frequency_hz - sweep.tone_hz) / (sweep.rbw_hz / 2);
+      double const tone_shape_db = sweep.tone_dbm - (3.01 * detune * detune);
+      double const power = std::pow(10.0, noise_db / 10.0) + std::pow(10.0, tone_shape_db / 10.0);
+      raw[point] = 10.0 * std::log10(power);
+    }
+    std::vector<double> const trace =
+        processed_trace(sweep, static_cast<std::size_t>(index), detectors.size(), std::move(raw));
+    std::vector<float> data(point_count);
+    for (auto [point, level] : enumerate(trace)) {
+      data[static_cast<std::size_t>(point)] = static_cast<float>(from_dbm(level, sweep.unit)); // the frame carries the selected unit (sim.md)
+    }
+    frame.channels.push_back(
+        Channel{.id = (index == 0 ? Id{"trace[1]"} : Id{"trace[2]"}), .unit = sweep.unit, .data = std::move(data)});
+  }
+  return frame;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) channel_index and channel_count are the slot and the buffer size at the one call site; a slot type would be noise
+std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t channel_index, std::size_t channel_count,
+                                               std::vector<double> raw) {
+  if (sweep.trace_mode == "max_hold") {
+    if (max_hold_dbm.size() < channel_count) {
+      max_hold_dbm.resize(channel_count);
+    }
+    std::vector<double> &held = max_hold_dbm[channel_index];
+    if (held.size() != raw.size()) {
+      held = raw;
+    } else {
+      for (auto [point, value] : enumerate(raw)) {
+        held[static_cast<std::size_t>(point)] = std::max(held[static_cast<std::size_t>(point)], value);
+      }
+    }
+    return held;
+  }
+  if (sweep.trace_mode == "average") {
+    if (power_history.size() < channel_count) {
+      power_history.resize(channel_count);
+    }
+    std::deque<std::vector<double>> &ring = power_history[channel_index];
+    if (!ring.empty() && ring.front().size() != raw.size()) {
+      ring.clear(); // a point-count change restarts the average, as max_hold does
+    }
+    std::vector<double> powers(raw.size());
+    for (auto [point, value] : enumerate(raw)) {
+      powers[static_cast<std::size_t>(point)] = std::pow(10.0, value / 10.0);
+    }
+    ring.push_back(std::move(powers));
+    if (ring.size() > 10) {
+      ring.pop_front(); // the simulator averages the last ten sweeps in power (sim.md)
+    }
+    std::vector<double> mean(raw.size(), 0);
+    for (auto const &sweep_powers : ring) {
+      for (auto point : iota(std::size_t{0}, raw.size())) {
+        mean[point] += sweep_powers[point];
+      }
+    }
+    for (double &value : mean) {
+      value = 10.0 * std::log10(value / static_cast<double>(ring.size()));
+    }
+    return mean;
+  }
+  return raw; // the implicit move on return
+}
+
+Result<void> SimDevice::acquire_iq(Sink &sink) {
+  for (;;) {
+    if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+      if (stop == StopReason::close) {
+        return std::unexpected(
+            Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // §4.1
+      }
+      return Result<void>{}; // pause and idle stop the block loop without losing the stream position (§4.5)
+    }
+    double const block_s = static_cast<double>(iq_block_samples) / iq_sample_rate_hz;
+    bool const gap =
+        iq_overflow_every > 0 &&
+        ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0; // every n-th block overflows
+    ++iq_blocks;
+    if (gap) {
+      iq_time_s += block_s; // the overflow loses one block of time before this block (sim.md, §6 gap)
+    }
+    Frame frame{};
+    frame.stream = "rx";
+    frame.settings_sequence = settings_sequence;
+    frame.x = Axis{.points = Grid{.start = iq_time_s, .stop = iq_time_s + block_s, .count = iq_block_samples}, .unit = "s"};
+    frame.time = std::chrono::system_clock::now();
+    frame.time_start =
+        frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(block_s));
+    frame.gap = gap;
+    frame.provenance = {
+        {Id{"mode"}, Value{std::string{"iq"}}},
+        {Id{"iq.center"}, Value{iq_center_hz}},
+        {Id{"iq.sample_rate"}, Value{iq_sample_rate_hz}},
+    };
+    double const delta_hz = tone_hz - iq_center_hz;
+    bool const tone_on = std::abs(delta_hz) <= iq_sample_rate_hz / 2;
+    std::normal_distribution<double> noise(0.0, 0.001); // -60 dBFS (sim.md)
+    std::vector<std::complex<float>> samples{};
+    samples.reserve(iq_block_samples);
+    for (auto sample_index : iota(std::uint32_t{0}, iq_block_samples)) {
+      double const time_s = iq_time_s + (static_cast<double>(sample_index) / iq_sample_rate_hz);
+      double const real_part = noise(rng) + (tone_on ? std::cos(two_pi * delta_hz * time_s) : 0.0);
+      double const imaginary_part = noise(rng) + (tone_on ? std::sin(two_pi * delta_hz * time_s) : 0.0);
+      samples.emplace_back(static_cast<float>(real_part), static_cast<float>(imaginary_part));
+    }
+    frame.channels.push_back(
+        Channel{.id = Id{"rx[1]"}, .unit = "", .data = std::move(samples)}); // complex samples are linear, unit "" (device model §6)
+    iq_time_s += block_s; // x continues across blocks (§6.3)
+    sink.frame(std::move(frame));
+    if (options.disconnect_after != 0 && iq_blocks >= options.disconnect_after) {
+      return std::unexpected(
+          Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
+    }
+    if (!sleep_real(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(block_s)), sink)) {
+      if (sink.stop_requested() == StopReason::close) {
+        return std::unexpected(
+            Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // §4.1
+      }
+      return Result<void>{}; // blocks come at the real sample rate; pause or idle ends acquire (sim.md)
+    }
+  }
+}
+
+bool SimDevice::deliver_sweep(Sink &sink) {
+  pending.running = false;
+  ++sweeps_done;
+  Frame frame = make_frame(pending);
+  sink.frame(std::move(frame));
+  // sim.md: not_busy when the sweep's output is delivered, unless the next sweep calls busy_until at once — so a
+  // continuous run of long sweeps announces its new end instead of flickering through not_busy every cycle.
+  bool const will_arm = continuous || armed_once;
+  recompute_derived(); // the next arm's sweep time is what it will announce
+  if (!will_arm || std::max(sweep_time_s / options.speed, min_sweep_s) <= busy_report_s) {
+    clear_busy(sink);
+  }
+  return options.disconnect_after == 0 || sweeps_done < options.disconnect_after;
+}
+
+Result<void> SimDevice::acquire(Sink &sink) {
+  if (mode == Mode::generator) {
+    return Result<void>{}; // generator mode has no stream (sim.md)
+  }
+  if (mode == Mode::iq) {
+    return acquire_iq(sink);
+  }
+  for (;;) {
+    if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+      if (stop == StopReason::close) {
+        return std::unexpected(
+            Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // §4.1
+      }
+      if (!pending.running) {
+        clear_busy(sink); // returning with no pending sweep means the device is responsive; busy must not linger (§4.5)
+      }
+      return Result<void>{}; // pause and idle are the returns the runner asked for, not failures (§4.5)
+    }
+    if (!pending.running) {
+      bool const arm = continuous || armed_once;
+      armed_once = false;
+      if (!arm) {
+        return Result<void>{}; // stopped: the runner calls acquire again after 1 s (§4.5)
+      }
+      arm_sweep();
+      if (pending.clock_duration_s > busy_report_s) {
+        set_busy(sink, pending.end);
+      }
+    }
+    if (StopReason const stop = wait_until(pending.end, sink); stop != StopReason::none) {
+      if (stop == StopReason::close) {
+        return std::unexpected(
+            Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // the sweep stays pending (§4.1)
+      }
+      return Result<void>{}; // pause and idle keep the sweep pending for the next acquire (§4.5)
+    }
+    if (!deliver_sweep(sink)) {
+      return std::unexpected(
+          Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
+    }
+  }
+}
+
+} // namespace rfbench::plugins::sim

@@ -7,10 +7,11 @@ documented in `doc/plugins/<name>.md`. Read [the device model](device_model.md) 
 
 ```
 plugins/<name>/
-  CMakeLists.txt          the static library rfbench_<name>, rfbench_add_plugin(<name> SOURCES plugin.cpp), the tests
-  <name>_device.hpp/.cpp  the Driver class and open_<name>(...) (the Device stays in the .cpp), in rfbench_<name>
-  plugin.cpp              only RFBENCH_PLUGIN(<Name>Driver)
-  *.cpp / *.hpp           more sources when the plugin grows past ~1500 lines
+  CMakeLists.txt          project(<name>), the static library rfbench_<name>, rfbench_add_plugin(<name> SOURCES src/plugin.cpp), the tests
+  src/                    one file per concern; the sim plugin (plugins/sim/src/) is the example
+  src/include/rfbench/plugins/<name>/
+                          the public header: the address options, the factory and the Driver class
+  src/include_private/    the private header: the device class, the inline helpers, the using-declarations
   tests/
     ut_<name>.cpp         unit tests on recorded sessions (replay), no hardware
     hw_<name>.cpp         hardware tests, label "hardware"
@@ -20,8 +21,9 @@ doc/plugins/<name>.md     the device: identity, connection, schema table, quirks
 
 `plugins/CMakeLists.txt` lists the plugin directories; a plugin is added there and nowhere else.
 
-Every source except `plugin.cpp` is in the static library `rfbench_<name>` (`POSITION_INDEPENDENT_CODE ON`, hidden
-visibility, PUBLIC `rfbench_device` and the plugin directory as include path); the module and the test executables link it.
+Every source except `src/plugin.cpp` is in the static library `rfbench_<name>` (`POSITION_INDEPENDENT_CODE ON`, hidden
+visibility, PUBLIC `rfbench_device` and `src/include` as the public include path, PRIVATE `src/include_private`); the
+module and the test executables link it.
 A test `The<Name>ModuleLoads` loads the built module with `PluginLibrary::load` and runs `discover`. The device is reached
 through a function that takes what a test must inject, for example
 `Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,

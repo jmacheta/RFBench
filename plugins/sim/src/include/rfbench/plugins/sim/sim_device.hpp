@@ -11,7 +11,7 @@
 
 // The simulated analyzer, generator and IQ receiver of doc/plugins/sim.md. It stands in for hardware in the tests of the
 // server and the web UI: long sweeps, busy periods, mode changes and coerced values all behave as an instrument's would.
-// The device itself is private to sim_device.cpp; tests reach it through make_sim_analyzer and the Device interface.
+// The device itself is private to the plugin's sources; tests reach it through make_sim_analyzer and the Device interface.
 
 namespace rfbench::plugins::sim {
 
@@ -42,7 +42,7 @@ public:
   open(std::string_view address, device::Host &host, device::Progress &progress) override;
 
 private:
-  device::SteadyClock clock_; // the driver outlives its devices
+  device::SteadyClock clock; // the driver outlives its devices
 };
 
 } // namespace rfbench::plugins::sim

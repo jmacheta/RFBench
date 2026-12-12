@@ -16,9 +16,10 @@ instruments in everything the server and the UI must handle: long sweeps, busy p
 | `fail_open` | 1: the first `read` returns `Error{Code::io_error}` | 0 |
 
 Unit tests construct the device with `std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock,
-SimOptions const &options)` from `plugins/sim/sim_device.hpp`, where `struct SimOptions { std::uint64_t seed = 1; double
-speed = 1; std::uint64_t disconnect_after = 0; bool fail_open = false; };` holds the options above. `Driver::open` fills it
-from the address and calls it with the driver's member `device::SteadyClock clock` (the driver outlives its devices).
+SimOptions const &options)` from `plugins/sim/src/include/rfbench/plugins/sim/sim_device.hpp`, where
+`struct SimOptions { std::uint64_t seed = 1; double speed = 1; std::uint64_t disconnect_after = 0; bool fail_open =
+false; };` holds the options above. `Driver::open` fills it from the address and calls it with the driver's member
+`device::SteadyClock clock` (the driver outlives its devices).
 
 ## Device `sim:analyzer`
 

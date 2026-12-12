@@ -1,12 +1,25 @@
 # The sim plugin: simulated devices that stand in for hardware (doc/plugins/sim.md). The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets.
-add_library(rfbench_sim STATIC sim_device.cpp)
-target_include_directories(rfbench_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
+# (doc/architecture.md#project-layout): schema, read/write, acquire/frames, and the device and driver seam.
+project(sim LANGUAGES CXX)
+
+add_library(rfbench_sim STATIC
+  src/sim_device.cpp
+  src/schema.cpp
+  src/values.cpp
+  src/read_write.cpp
+  src/acquire.cpp
+)
+target_include_directories(
+  rfbench_sim
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_link_libraries(rfbench_sim PUBLIC rfbench_device)
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_sim PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-rfbench_add_plugin(sim SOURCES plugin.cpp)
+rfbench_add_plugin(sim SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_sim PRIVATE rfbench_sim)
 
 if (RFBENCH_TESTS)

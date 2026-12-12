@@ -2,8 +2,8 @@
 
 ## Requirements
 
-Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build with 14), CMake ≥ 3.30, Ninja. The web UI needs Node.js ≥ 22. Dependencies are fetched by CPM into `.cpm-cache/`
-(nlohmann_json, GoogleTest; more are listed in `cmake/requirements.cmake`).
+Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build with 14), CMake ≥ 3.30, Ninja. The web UI needs Node.js ≥ 22. Dependencies are fetched by CPM into `.cpm-cache/`;
+a package one project uses is declared in that project's `CMakeLists.txt`, one several use in `cmake/requirements.cmake` ([architecture §Project layout](../architecture.md#project-layout)).
 
 ## Commands
 
@@ -14,6 +14,7 @@ Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build wi
 | unit tests | `ctest --preset native-linux -LE "hardware|hw_long" -j8` |
 | one component's tests | `ctest --preset native-linux -R <TestSuite>` |
 | sanitizers | `cmake --workflow --preset native-linux-asan`, `cmake --workflow --preset native-linux-tsan` |
+| clang-tidy, one project | `run-clang-tidy -p build/native-linux '<source-dir regex>'`, e.g. `run-clang-tidy -p build/native-linux 'plugins/sim'` (no warnings are allowed: [conventions](conventions.md#style-checks)) |
 | hardware tests | see [hardware bench](hardware_bench.md) |
 | cppcheck (optional) | `cmake --build --preset native-linux-debug --target static_analysis`; the target exists when cppcheck is installed (`cmake/static_analysis.cmake`) |
 | run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` (doc/server.md#logging) |

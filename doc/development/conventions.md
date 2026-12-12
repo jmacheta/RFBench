@@ -7,8 +7,26 @@
 - Names: `snake_case` for functions, variables and files; `PascalCase` for types; `kConstants` are not used, constants are
   `snake_case` `constexpr`.
 - Units in names when a value is not in SI base units: `timeout_ms`, `level_dbm`; frequencies are `double` Hz.
+- Members carry no `_` suffix or prefix: `mutex`, not `mutex_`. Every name says what the thing is: `elapsed`, not `time`.
+  When a member and an accessor would share a name, the accessor is the noun and the member says more
+  (`sequence()` / `settings_sequence`), never a suffix. No clang-tidy option forbids a suffix — `MemberSuffix` and
+  `PrivateMemberSuffix` require one and are left empty — so review keeps this rule.
+- Loops: range-based `for`; `std::views::iota` when only an index is needed (`iota(0, point_count)`),
+  `std::views::enumerate` when both are (`enumerate(points)`). Each project's private header holds
+  `using std::views::enumerate;` and `using std::views::iota;` inside the project's namespace, so calls read
+  `enumerate(points)`.
 - One component per directory with its own `CMakeLists.txt` and tests; a component includes another only through the
   interfaces listed in [architecture](../architecture.md#components).
+- The layout of a component is the monorepo one ([architecture §Project layout](../architecture.md#project-layout)):
+  `src/`, `src/include/<ns>/` (public headers), `src/include_private/` (private headers: inline helpers, the
+  using-declarations, internal types), `tests/` (recordings in `tests/data/`), and `cmake/` only when the project needs
+  its own helpers. A package one component uses is declared in its `CMakeLists.txt`, one several use in
+  `cmake/requirements.cmake`; the sim plugin is the
+  first project in the layout and the others move to it one by one ([plan.md](../plan.md) P5v).
+- A plugin is split by concern, not by size: one file per concern. The sim plugin (`plugins/sim/src/`) is the example:
+  `schema.cpp` (the schema building), `values.cpp` (the parameter table, the Value conversions and the window plan of a
+  write), `read_write.cpp` (read, write, run), `acquire.cpp` (the acquire loops and the frame building),
+  `sim_device.cpp` (the constructor and the driver seam).
 - A function that is not trivial has a Doxygen comment: what it does, `@param`, `@return`.
 
 ## Comments and documents
@@ -23,10 +41,16 @@
 - Hardware tests follow [the bench rules](hardware_bench.md).
 - A test name says what is expected: `ATinySaScanOfTwoMinutesReportsBusyUntilItsEnd`.
 
-## Checks deferred to the final step
+## Style checks
 
-clang-format, cmake-format, cspell and clang-tidy run once, in the final step of [the plan](../plan.md). Steps before it do
-not spend time on them; they keep code readable and consistent with the surrounding code.
+- clang-tidy: no warnings under the repository's `.clang-tidy` (what clangd shows in the editor). A `NOLINT(check-name)`
+  only with a reason on the same line. Command: `run-clang-tidy -p build/native-linux '<source-dir regex>'`
+  ([building and testing](building_and_testing.md)).
+- Test code relaxes only the checks that fight it, in the project's own `tests/.clang-tidy` (`InheritParentConfig: true`),
+  each disabled check named with a one-line reason in that file's header; the sim plugin's file is the pattern the other
+  projects copy ([plan.md](../plan.md) P5v).
+- clang-format, cmake-format and cspell run once, in the final step of [the plan](../plan.md). Steps before it do not
+  spend time on them; they keep code readable and consistent with the surrounding code.
 
 ## Commits
 

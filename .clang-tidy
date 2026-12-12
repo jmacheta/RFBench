@@ -1,12 +1,12 @@
 # clang-tidy checks and options, one configuration for the editor (clangd reads this file) and for the command line; the command is in
-# doc/development/style_and_checks.md. The deny-list is deliberate: abseil, altera, android, fuchsia, google, llvm and zircon are other
+# doc/development/building_and_testing.md. The deny-list is deliberate: abseil, altera, android, fuchsia, google, llvm and zircon are other
 # ecosystems' conventions; avoid-magic-numbers and hicpp-no-array-decay are aliases of entries listed by their real name;
 # modernize-use-trailing-return-type is a matter of taste; the two non-private-member-variables checks would force us to hide the public
 # data members we use deliberately (structs, PIMPL); owning-memory, the pro-bounds family and hicpp-no-array-decay would push us toward
 # the Guideline Support Library, which we do not use; include-cleaner's advice is computed for the libstdc++ of the machine it runs on
 # and can break the minimum GCC, and its missing-include half would demand hundreds of IWYU changes that are not decided (the editor
-# still flags unused includes through clangd's own UnusedIncludes). Tests relax more, in tests/.clang-tidy. The clangd-only settings
-# are in .clangd.
+# still flags unused includes through clangd's own UnusedIncludes). Tests relax more, in each project's own
+# tests/.clang-tidy; the sim plugin's is the pattern the other projects copy. The clangd-only settings are in .clangd.
 Checks: >-
   *,
   -abseil-*,
@@ -52,6 +52,8 @@ CheckOptions:
   # Identifier naming Rules: lower_case by default. UPPER_CASE reserved for macros. CamelCase for Template parameters.
   # These are our DEFAULTS, not absolutes - deviating is fine where there's a good reason (e.g.
   # mirroring an external API's exact names, like a vendor's C API).
+  # No option forbids a member suffix: MemberSuffix/PrivateMemberSuffix require one and stay empty, so the rule
+  # "members carry no _ suffix" (doc/development/conventions.md) is kept in review, not here.
   - key: readability-identifier-length.MinimumVariableNameLength
     value: '3'
   - key: readability-identifier-length.MinimumParameterNameLength
