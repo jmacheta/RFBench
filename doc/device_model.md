@@ -215,6 +215,12 @@ public:
   for this follows its own rule; its plugin document states it.
 - Whatever can be set is attempted: there are no limits beyond the device's own. The plugin rejects only values the device
   would silently misinterpret, with the reason.
+- A number outside the parameter's range is `coerced` to the nearest limit, as the analyzers' front panels do, and the
+  result carries the value applied. `rejected` stays for a wrong type, an unknown choice, a non-finite number, a parameter
+  not writable in the current mode, and the rules that already reject by design (a negative span, `set generator.level
+  first`). A safety limit stays a limit: a generator level above the plugin's maximum is coerced to that maximum. A device
+  that answers a number outside its range with an error of its own keeps that answer, and its plugin document states it
+  (fsh.md §2c).
 - If a sweep started by an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts
   that sweep (or, on a device that cannot abort, waits for its end with `busy_until`) before applying.
 

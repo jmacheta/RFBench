@@ -811,15 +811,58 @@ TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
   EXPECT_DOUBLE_EQ(real_value(values->value()[0].second), 0);
   EXPECT_DOUBLE_EQ(real_value(values->value()[1].second), 150);
 
-  // A display.range outside 10-200 is rejected; ref_level takes any number.
+  // A display.range outside 10-200 is coerced to the limit (device model §4.2); ref_level takes any number.
   auto outside = post_write(*runner_, {{Id{"display.range"}, Value{201.0}}});
   auto const outside_result = outside.finish();
   ASSERT_TRUE(post_ok(outside_result, "the display.range outside the range"));
-  EXPECT_EQ((*outside_result)->results[0].outcome, Outcome::rejected);
+  EXPECT_EQ((*outside_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*outside_result)->results[0].value), 200.0);
+  auto range_back = post_read(*runner_, {Id{"display.range"}});
+  auto const range_values = range_back.finish();
+  ASSERT_TRUE(post_ok(range_values, "read the display.range back"));
+  EXPECT_DOUBLE_EQ(real_value(range_values->value()[0].second), 200.0);
   auto any_number = post_write(*runner_, {{Id{"ref_level"}, Value{-137.5}}});
   auto const any_result = any_number.finish();
   ASSERT_TRUE(post_ok(any_result, "any reference level"));
   EXPECT_EQ((*any_result)->results[0].outcome, Outcome::applied);
+}
+
+TEST_F(Sim, ASimCoercesNumbersOutsideTheirRanges) {
+  // Device model §4.2: a number outside a parameter's range is coerced to the nearest limit, and the result carries
+  // the value applied; the device then holds that value.
+  auto sweep_time = post_write(*runner_, {{Id{"sweep_time"}, Value{700.0}}});
+  auto const st_result = sweep_time.finish();
+  ASSERT_TRUE(post_ok(st_result, "the sweep_time outside the range"));
+  EXPECT_EQ((*st_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*st_result)->results[0].value), 600.0);
+
+  auto points = post_write(*runner_, {{Id{"sweep.points"}, Value{std::int64_t{20000}}}});
+  auto const pt_result = points.finish();
+  ASSERT_TRUE(post_ok(pt_result, "the sweep.points outside the range"));
+  EXPECT_EQ((*pt_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::int64_t>((*pt_result)->results[0].value), 10001);
+
+  auto tone = post_write(*runner_, {{Id{"tone.frequency"}, Value{7e9}}});
+  auto const tone_result = tone.finish();
+  ASSERT_TRUE(post_ok(tone_result, "the tone.frequency outside the range"));
+  EXPECT_EQ((*tone_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*tone_result)->results[0].value), 6e9);
+
+  // A written window edge outside the range is clamped first; here it also inverts the window, so it collapses onto it.
+  auto start = post_write(*runner_, {{Id{"sweep.start"}, Value{7e9}}});
+  auto const start_result = start.finish();
+  ASSERT_TRUE(post_ok(start_result, "the sweep.start outside the range"));
+  EXPECT_EQ((*start_result)->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real_value((*start_result)->results[0].value), 6e9);
+
+  auto back = post_read(*runner_, {Id{"sweep_time"}, Id{"sweep.points"}, Id{"tone.frequency"}, Id{"sweep.start"}, Id{"sweep.stop"}});
+  auto const values = back.finish();
+  ASSERT_TRUE(post_ok(values, "read the coerced values back"));
+  EXPECT_DOUBLE_EQ(real_value(*value_of(values->value(), "sweep_time")), 600.0);
+  EXPECT_EQ(std::get<std::int64_t>(*value_of(values->value(), "sweep.points")), 10001);
+  EXPECT_DOUBLE_EQ(real_value(*value_of(values->value(), "tone.frequency")), 6e9);
+  EXPECT_DOUBLE_EQ(real_value(*value_of(values->value(), "sweep.start")), 6e9);
+  EXPECT_DOUBLE_EQ(real_value(*value_of(values->value(), "sweep.stop")), 6e9);
 }
 
 TEST_F(Sim, ASimUnitWriteChangesTheSchemaAndTheFrameUnit) {

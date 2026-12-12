@@ -66,17 +66,22 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
     read-only while auto is on. `read` access: read-only display.
-  - Number fields take an SI prefix (`p n u µ m k M G T`) and an optional unit equal to the parameter's unit, case-insensitive:
-    `100M`, `100 MHz`, `100mhz`, `2.4G`, `1.5k`, `433.92 M`, `1e6` and `-30` all parse. In a field whose unit is `Hz`, `m` and `M`
-    both mean mega; in any other unit `m` is milli. A unit with `dB` in it (`dB`, `dBm`) takes no prefix. The field shows its
-    value with a prefix chosen so 1 ≤ |mantissa| < 1000, up to 9 significant digits and trailing zeros dropped, then the unit:
-    `100 MHz`, `433.92 MHz`, `2.4 GHz`, `999 Hz`, `200 ms`; `dB` units stay plain (`-30 dBm`). A value of an empty unit stays
-    plain when it is an integer (`450`); a non-integer of an empty unit takes the prefix rule with no unit appended; 0 shows
-    plain whatever the unit. Integer parameters still reject fractions after the prefix is applied. A read-only display —
-    the settings line and the read-only value fields — shows at most 4 significant digits after the prefix choice
-    (`9.863 kHz`, `100 MHz`, `2.5 MS/s`); an editable field keeps the exact value.
+  - Number fields take an SI prefix and an optional unit equal to the parameter's unit, case-insensitive:
+    `100M`, `100 MHz`, `100mhz`, `2.4G`, `1.5k`, `433.92 M`, `1e6` and `-30` all parse. The prefixes are
+    case-insensitive where that is unambiguous: `k`/`K` kilo, `g`/`G` giga, `t`/`T` tera; `M` is mega, and `m` is mega in
+    a field whose unit is `Hz` but milli in any other unit; `u`/`µ` micro, `n`, `p`. So `1g`, `1G`, `1 GHz` and `1ghz`
+    all give 1e9 in a `Hz` field. A unit with `dB` in it (`dB`, `dBm`) takes no prefix. Text that is no quantity of the
+    field shows a message beside it — `not a number` or `unknown unit `x`` — keeps the typed text and sends nothing.
+    The field shows its value with a prefix chosen so 1 ≤ |mantissa| < 1000, at most 6 significant digits and trailing
+    zeros dropped, then the unit: `100 MHz`, `433.92 MHz`, `2.4 GHz`, `999 Hz`, `200 ms`; `dB` units stay plain
+    (`-30 dBm`). A value of an empty unit stays plain when it is an integer (`450`); a non-integer of an empty unit
+    takes the prefix rule with no unit appended; 0 shows plain whatever the unit. Integer parameters still reject
+    fractions after the prefix is applied. A read-only display — the settings line and the read-only value fields —
+    shows at most 4 significant digits after the prefix choice (`9.863 kHz`, `100 MHz`, `2.5 MS/s`).
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
-    event that precedes the response (doc/protocol.md) — and a `coerced` or `rejected` outcome is shown beside it.
+    event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
+    shows the value the device applied (`coerced to 12.35 kHz`, the settings line's formatting), a `rejected` outcome
+    shows the plugin's message.
   - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; writes made meanwhile are shown as
@@ -107,9 +112,12 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Tests
 
-- Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above; `m` as mega in a `Hz` unit and
-  as milli in another; invalid text; a prefix on a `dB` unit is invalid), `formatQuantity` (every example above; at most
-  4 significant digits when a read-only display asks for them) and `formatReadonly`,
+- Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above, including the
+  case-insensitive prefixes `1g`, `1G`, `1 GHz`, `1ghz`; `m` as mega in a `Hz` unit and as milli in another; the
+  message of text that is no quantity — `not a number` or `unknown unit `x``; a prefix on a `dB` unit is invalid),
+  `formatQuantity` (every example above; at most 4 significant digits when a read-only display asks for them, at most
+  6 for the field's own text), `formatReadonly` and `outcomeText` (a `coerced` outcome shows the applied value in the
+  settings line's form, a `rejected` one the plugin's message),
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
@@ -122,7 +130,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
   of their name even when one handler throws, binary frames, the perf counters behind the flag).
 - Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100 MHz` in the
-  field and sends 100000000; an RBW outside the ladder shows the coerced value and its outcome; `self_test` runs with its
+  field and sends 100000000; typing `1g` into Stop sets the window's stop to 1 GHz; typing `abc` shows the message
+  beside the field and sends nothing; an RBW outside the ladder shows `coerced to 3 kHz`; `self_test` runs with its
   progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes, is
   read-only and cannot take control; the control survives leaving and re-entering the device screen. `plot.spec.ts` —
   a span write moves the x axis to the new window and the plot ends fresh; an 8 s sweep shows a busy countdown that

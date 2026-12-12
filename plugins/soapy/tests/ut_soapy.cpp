@@ -1139,19 +1139,50 @@ TEST_F(Soapy, ASoapyMakesNoTransmitCall) {
   EXPECT_TRUE(fake::fake().every_setup_skips_calibration()) << "a stream was set up without skipCal (§2b)";
 }
 
-TEST_F(Soapy, ASoapyRejectsWritesOutsideTheRanges) {
+TEST_F(Soapy, ASoapyCoercesWindowEdgesOutsideTheFrequencyRange) {
   open();
-  // a window edge outside the fake's frequency range is rejected without a device call (§3b step 1)
+  // A window edge outside the device's frequency range is coerced to the limit and the window is derived from the
+  // clamped edges (device model §4.2, §3b step 1).
   auto const low = write({{Id{"sweep.start"}, Value{1e6}}});
   ASSERT_TRUE(low.has_value());
   ASSERT_EQ(low->results.size(), 1u);
-  EXPECT_EQ(low->results[0].outcome, Outcome::rejected);
-  auto const high = write({{Id{"sweep.stop"}, Value{7e9}}});
+  EXPECT_EQ(low->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(low->results[0].value), 70e6); // the device's lowest frequency
+  // a start that leaves the LO room below it keeps the coerced high window placeable (§3b step 3); a stop alone at the
+  // top of the range would leave the LO no room outside the window and reject it
+  auto const high = write({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{7e9}}});
   ASSERT_TRUE(high.has_value());
-  ASSERT_EQ(high->results.size(), 1u);
-  EXPECT_EQ(high->results[0].outcome, Outcome::rejected);
-  // the open placed the LO at 98.77 MHz (99 MHz − the 230 kHz guard); the rejected writes did not touch the device
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.77e6);
+  ASSERT_EQ(high->results.size(), 2u);
+  EXPECT_EQ(high->results[1].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(high->results[1].value), 6e9); // the device's highest frequency
+  // the clamped window reached the device: the LO moved off the 98.77 MHz the open placed
+  EXPECT_NE(fake::fake().frequency, 98.77e6);
+}
+
+TEST_F(Soapy, ASoapyCoercesNumbersOutsideTheRanges) {
+  open();
+  // Device model §4.2: a number outside a parameter's range is coerced to the nearest limit and the result carries the
+  // value applied.
+  auto const gain = write({{Id{"gain"}, Value{80.0}}});
+  ASSERT_TRUE(gain.has_value());
+  EXPECT_EQ(gain->results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(gain->results[0].value), 72.0); // the device's highest gain
+  EXPECT_DOUBLE_EQ(real(values({"gain"}), "gain"), 72.0);
+
+  auto const points = write({{Id{"sweep.points"}, Value{std::int64_t{50}}}});
+  ASSERT_TRUE(points.has_value());
+  EXPECT_EQ(points->results[0].outcome, Outcome::coerced);
+  EXPECT_LE(std::get<std::int64_t>(points->results[0].value), 101); // the limit, capped by the window's bin count (§3)
+
+  auto const count = write({{Id{"trace[1].average_count"}, Value{std::int64_t{2000}}}});
+  ASSERT_TRUE(count.has_value());
+  EXPECT_EQ(count->results[0].outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::int64_t>(count->results[0].value), 1000);
+
+  auto const channel = write({{Id{"channel"}, Value{std::int64_t{5}}}});
+  ASSERT_TRUE(channel.has_value());
+  EXPECT_EQ(channel->results[0].outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::int64_t>(channel->results[0].value), 1); // the device's last channel
 }
 
 TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {

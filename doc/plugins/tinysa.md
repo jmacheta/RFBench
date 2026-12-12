@@ -72,17 +72,17 @@ firmware version, e.g. `tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)`. After 
 of truth; `sweep start/stop` are sent on writes so that the device display matches, but each scan passes the window
 explicitly. The reference level and the display range are read from `trace` at open, whenever `read` asks for either id (a
 refresh), after a write that touches them, and in the periodic status read next to `vbat` while stopped — never per frame.
-A write whose window would end outside the model range rejects every window entry (`sweep.start`, `sweep.stop`,
-`sweep.center`, `sweep.span`) of that write and sends no window command. A window entry that would leave start above stop
-is `coerced`, not rejected: the written edge wins and the other edge moves to it — the device's own rule (bench,
-2026-12-11: `sweep start 118000000` with stop 108000000 reads back `118000000 118000000 450`; `sweep stop 108000000`
-with start 118000000 reads back `108000000 108000000 450`) — so the span becomes 0, the smallest the device accepts; a
-zero-span window stands and `scanraw` answers it (bench, 2026-12-11: `scanraw 88000000 88000000 10` printed 10 groups in
-0.2 s). A write that ends with start equal to stop applies as a zero-span window. The entries apply in request order,
-collapsing at the entry that inverts the window, so a write that moves both edges ends on the edge written last (device
-model §4.2). A `sweep.span` entry with a negative span rejects every window entry — there is no edge to keep. The window
-entries of a coerced write are `coerced` with the window the device holds; the model-range check applies to the coerced
-window, so a written edge outside the model range rejects the write even when it also inverted it.
+A written window edge outside the model range is `coerced` to the nearest limit (device model §4.2): the plugin clamps
+it to the model range before the window math, and the derived window stays inside the model range. A window entry that
+would leave start above stop is `coerced`, not rejected: the written edge wins and the other edge moves to it — the
+device's own rule (bench, 2026-12-11: `sweep start 118000000` with stop 108000000 reads back `118000000 118000000 450`;
+`sweep stop 108000000` with start 118000000 reads back `108000000 108000000 450`) — so the span becomes 0, the smallest
+the device accepts; a zero-span window stands and `scanraw` answers it (bench, 2026-12-11: `scanraw 88000000 88000000 10`
+printed 10 groups in 0.2 s). A write that ends with start equal to stop applies as a zero-span window. The entries apply
+in request order, collapsing at the entry that inverts the window, so a write that moves both edges ends on the edge
+written last (device model §4.2). A `sweep.span` entry with a negative span rejects every window entry — there is no
+edge to keep; a span above the model range is `coerced` to the largest one. The window entries of a coerced write are
+`coerced` with the window the device holds.
 
 Acquire repeats `scanraw <start> <stop> <points>` (once per `single_sweep` when `continuous` is false; while stopped,
 `acquire` sends `vbat` and `trace` when 10 s have passed since the last one, reports the values that differ with `changed`, and returns). Only this three-argument form: every
@@ -176,7 +176,7 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3, P5t-r1 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
 | `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
-| `display.range` | real, dB | 5–200, rejected outside; the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
+| `display.range` | real, dB | 5–200, coerced to the nearest limit outside (device model §4.2); the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
 | `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scanraw` output unverified | later |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
 | `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
@@ -200,7 +200,10 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   what it read at the start and reads the restored values back; `ATinySaCoercesAWindowWithStartAboveStop` writes
   `sweep.start` above `sweep.stop` and `sweep.stop` below `sweep.start`, both `coerced` onto the written edge with span 0
   (§2b), and restores the window. Both are new recordings: the display writes and the coerced window writes replay on them
-  in the unit tests, and the `trace` parse itself is a pure-function test. Every file in `tests/data/` is recorded by its
+  in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaCoercesAPointCountOutsideItsRange`
+  (P5u) writes `sweep.points` above the model's maximum: the result is `coerced` with the limit applied and no device
+  command is sent; the window, attenuation, sweep-time and display-range coercions need device answers no recording holds
+  (device model §4.2). Every file in `tests/data/` is recorded by its
   hardware test with the open sequence that reads `trace`, and the `quiet`-line edits are applied to those files. The scan-bearing recordings
   (`ATinySaSweepsTheFmBand`, `ATinySaScansOnceWhenArmed`, `ATinySaScanLongerThanTenSecondsReportsBusy`,
   `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.

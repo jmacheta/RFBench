@@ -1150,42 +1150,42 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       if (!number || !std::isfinite(*number)) {
         result.outcome = Outcome::rejected;
         result.message = "not a number";
-      } else if (kind != 3 && freq_bounds && !in_range(*number, freq_bounds->min, freq_bounds->max)) {
-        result.outcome = Outcome::rejected;
-        result.message = "outside the device's frequency range";
       } else if (kind == 3 && *number < 0) {
         window_rejected = true; // a negative span rejects every window entry (§3b step 1); the others follow below
         result.outcome = Outcome::rejected;
         result.message = "the window must end above its start";
       } else {
+        // Device model §4.2: a written edge outside the device's frequency range is coerced to the nearest limit; the
+        // request stays as written in the entry, so the result comparison below reports the coercion.
+        double const edge = kind != 3 && freq_bounds ? std::clamp(*number, freq_bounds->min, freq_bounds->max) : *number;
         window_entries.push_back(WindowEntry{i, *number, kind});
         window_touched = true;
         if (kind == 0) { // start keeps the stop
           double const stop_now = center + span / 2;
-          if (*number > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
+          if (edge > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
             span = 0;
-            center = *number;
+            center = edge;
             window_coerced = true;
           } else {
-            span = stop_now - *number;
-            center = (*number + stop_now) / 2;
+            span = stop_now - edge;
+            center = (edge + stop_now) / 2;
             window_coerced = false; // a later edge entry that lands as written ends the collapse
           }
         } else if (kind == 1) { // stop keeps the start
           double const start_now = center - span / 2;
-          if (*number < start_now) {
+          if (edge < start_now) {
             span = 0;
-            center = *number;
+            center = edge;
             window_coerced = true;
           } else {
-            span = *number - start_now;
-            center = (start_now + *number) / 2;
+            span = edge - start_now;
+            center = (start_now + edge) / 2;
             window_coerced = false;
           }
         } else if (kind == 2) { // center keeps the span
-          center = *number;
+          center = edge;
         } else { // span keeps the center
-          span = *number;
+          span = edge;
         }
       }
     } else if (id == "rbw") {
@@ -1212,10 +1212,13 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
         result.value = Value{*number};
       }
     } else if (id == "gain") {
-      if (!number || !in_range(*number, gain_range_.min, gain_range_.max)) {
+      if (!number || !std::isfinite(*number)) {
         result.outcome = Outcome::rejected;
-        result.message = "outside the gain range";
-      } else if (auto const set = sdr_->set_gain(soapysdr_rx, channel_, *number); !set) {
+        result.message = "not a number";
+      } else if (auto const set =
+                     sdr_->set_gain(soapysdr_rx, channel_, std::clamp(*number, gain_range_.min, gain_range_.max));
+                 !set) {
+        // device model §4.2: a gain outside the device's range is coerced to the nearest limit
         result.outcome = Outcome::rejected;
         result.message = set.error().message;
       } else {
@@ -1228,14 +1231,18 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       auto const found = gain_id_to_name_.find(id);
       auto const element = found == gain_id_to_name_.end() ? std::ranges::end(gain_elements_)
                                                            : std::ranges::find(gain_elements_, found->second);
+      auto const bounds = element == std::ranges::end(gain_elements_)
+                              ? SoapyRange{}
+                              : gain_element_ranges_[static_cast<std::size_t>(element - gain_elements_.begin())];
       if (!number || element == std::ranges::end(gain_elements_)) {
         result.outcome = Outcome::rejected;
         result.message = "not a gain element";
-      } else if (!in_range(*number, gain_element_ranges_[static_cast<std::size_t>(element - gain_elements_.begin())].min,
-                           gain_element_ranges_[static_cast<std::size_t>(element - gain_elements_.begin())].max)) {
+      } else if (!std::isfinite(*number)) {
         result.outcome = Outcome::rejected;
-        result.message = "outside the element gain range";
-      } else if (auto const set = sdr_->set_gain(soapysdr_rx, channel_, *element, *number); !set) {
+        result.message = "not a number";
+      } else if (auto const set = sdr_->set_gain(soapysdr_rx, channel_, *element, std::clamp(*number, bounds.min, bounds.max));
+                 !set) {
+        // device model §4.2: a gain outside the element's range is coerced to the nearest limit
         result.outcome = Outcome::rejected;
         result.message = set.error().message;
       } else {
@@ -1260,13 +1267,15 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
         settings_moved = true;
       }
     } else if (id == "channel") {
-      if (!integer || *integer < 0 || *integer >= static_cast<std::int64_t>(num_channels_)) {
+      if (!integer) {
         result.outcome = Outcome::rejected;
-        result.message = "not an RX channel of this device";
+        result.message = "not an integer";
       } else {
-        new_channel = static_cast<std::size_t>(*integer);
-        result.outcome = Outcome::applied;
-        result.value = Value{*integer};
+        // Device model §4.2: a channel outside the device's channels is coerced to the nearest limit.
+        std::int64_t const clamped = std::clamp<std::int64_t>(*integer, 0, static_cast<std::int64_t>(num_channels_) - 1);
+        new_channel = static_cast<std::size_t>(clamped);
+        result.outcome = clamped == *integer ? Outcome::applied : Outcome::coerced;
+        result.value = Value{clamped};
         // The rebuild happens here, so the entries after it in the same write reach the new channel (§4.2: in order).
         if (new_channel != channel_) {
           if (auto const switched = switch_channel(new_channel); !switched) {
@@ -1289,13 +1298,11 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       if (!integer) {
         result.outcome = Outcome::rejected;
         result.message = "not an integer";
-      } else if (*integer < 101 || *integer > max_trace_points) {
-        result.outcome = Outcome::rejected;
-        result.message = "outside the range";
       } else {
-        // plugin-side (§3): the request is capped by the window's bin count — one bin per point above it; the cap is
-        // filled in after the derivation, with the window and RBW entries, so a combined write reports the window it ends on
-        points_ = *integer;
+        // Device model §4.2: coerced to the nearest limit; plugin-side (§3), the request is then capped by the window's
+        // bin count — one bin per point above it; the cap is filled in after the derivation, with the window and RBW
+        // entries, so a combined write reports the window it ends on.
+        points_ = std::clamp<std::int64_t>(*integer, 101, static_cast<std::int64_t>(max_trace_points));
         points_entries.emplace_back(i, *integer);
       }
     } else if (id == "detector") {
@@ -1318,13 +1325,15 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
         result.value = value_of(id);
       }
     } else if (id == "trace[1].average_count") {
-      if (!integer || *integer < 1 || *integer > 1000) {
+      if (!integer) {
         result.outcome = Outcome::rejected;
-        result.message = "outside the range";
+        result.message = "not an integer";
       } else {
-        average_count_ = *integer;
-        result.outcome = Outcome::applied;
-        result.value = Value{*integer};
+        // device model §4.2: coerced to the nearest limit
+        std::int64_t const clamped = std::clamp<std::int64_t>(*integer, 1, 1000);
+        average_count_ = clamped;
+        result.outcome = clamped == *integer ? Outcome::applied : Outcome::coerced;
+        result.value = Value{clamped};
       }
     } else {
       result.outcome = Outcome::rejected;

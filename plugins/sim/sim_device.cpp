@@ -1055,8 +1055,9 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   }
 
   // The window this write would end with: its window entries applied in request order on the current window; entries
-  // the branches below reject move nothing. An edge entry that would invert the window wins and the other edge
-  // collapses onto it — the sim's smallest span is 0 (sim.md, device model §4.2).
+  // the branches below reject move nothing. A written edge outside the range is clamped to the nearest limit first
+  // (device model §4.2). An edge entry that would invert the window wins and the other edge collapses onto it — the
+  // sim's smallest span is 0 (sim.md, device model §4.2).
   double window_start = start_hz_;
   double window_stop = stop_hz_;
   bool window_coerced = false;
@@ -1067,13 +1068,13 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       window_rejected = true; // device model §4.2: the write inverts without a written edge entry
       continue;
     }
-    if (!is_window_id(id) || !wanted || *wanted < 0 || *wanted > 6e9) {
+    if (!is_window_id(id) || !wanted) {
       continue;
     }
     if (id == "sweep.start") {
-      window_start = *wanted;
+      window_start = std::clamp(*wanted, 0.0, 6e9);
     } else if (id == "sweep.stop") {
-      window_stop = *wanted;
+      window_stop = std::clamp(*wanted, 0.0, 6e9);
     } else if (id == "sweep.center") { // the center keeps the current span, clamped to the schema range
       double const width = window_stop - window_start;
       window_start = std::clamp(*wanted - width / 2, 0.0, 6e9);
@@ -1125,9 +1126,17 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
         double const coerced = nearest_on_log_scale(*wanted, iq_sample_rates);
         iq_sample_rate_hz_ = coerced;
         result = {id, *wanted == coerced ? Outcome::applied : Outcome::coerced, Value{coerced}, ""};
-      } else if ((id.starts_with("sweep.") || id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") &&
+      } else if ((id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") &&
                  (*wanted < 0 || *wanted > 6e9)) {
-        result.message = "outside 0-6 GHz";
+        double const clamped = std::clamp(*wanted, 0.0, 6e9); // device model §4.2: coerced to the nearest limit
+        if (id == "tone.frequency") {
+          tone_hz_ = clamped;
+        } else if (id == "generator.frequency") {
+          generator_hz_ = clamped;
+        } else {
+          iq_center_hz_ = clamped;
+        }
+        result = {id, Outcome::coerced, Value{clamped}, "outside 0-6 GHz, clamped"};
       } else if (is_window_id(id)) {
         if (window_coerced) {
           // The window entries of a coerced write report the window the device holds, not their own value (§4.2).
@@ -1137,11 +1146,15 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
                                                           : window_stop - window_start;
           result = {id, Outcome::coerced, Value{ends_with}, "the window collapsed onto the written edge"};
         } else if (id == "sweep.start") {
-          start_hz_ = *wanted;
-          result = {id, Outcome::applied, value, ""};
+          double const edge = std::clamp(*wanted, 0.0, 6e9);
+          start_hz_ = edge;
+          result = edge == *wanted ? WriteResult{id, Outcome::applied, Value{edge}, ""}
+                                   : WriteResult{id, Outcome::coerced, Value{edge}, "the window was clamped to 0-6 GHz"};
         } else if (id == "sweep.stop") {
-          stop_hz_ = *wanted;
-          result = {id, Outcome::applied, value, ""};
+          double const edge = std::clamp(*wanted, 0.0, 6e9);
+          stop_hz_ = edge;
+          result = edge == *wanted ? WriteResult{id, Outcome::applied, Value{edge}, ""}
+                                   : WriteResult{id, Outcome::coerced, Value{edge}, "the window was clamped to 0-6 GHz"};
         } else if (id == "sweep.center") {
           double const span = stop_hz_ - start_hz_;
           auto const raw_start = *wanted - span / 2; // the derived window stays inside 0-6 GHz (the schema range)
@@ -1165,20 +1178,16 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
         ref_level_ = *wanted;
         result = {id, Outcome::applied, value, ""};
       } else if (id == "display.range") {
-        if (*wanted < 10 || *wanted > 200) {
-          result.message = "outside 10-200";
-        } else {
-          display_range_db_ = *wanted;
-          result = {id, Outcome::applied, value, ""};
-        }
+        double const clamped = std::clamp(*wanted, 10.0, 200.0); // device model §4.2: coerced to the nearest limit
+        display_range_db_ = clamped;
+        result = clamped == *wanted ? WriteResult{id, Outcome::applied, Value{clamped}, ""}
+                                    : WriteResult{id, Outcome::coerced, Value{clamped}, "outside 10-200, clamped"};
       } else if (id == "sweep_time") {
-        if (*wanted < 0.01 || *wanted > 600) {
-          result.message = "outside 0.01-600 s";
-        } else {
-          sweep_time_s_ = *wanted;
-          sweep_time_auto_ = false;
-          result = {id, Outcome::applied, value, ""};
-        }
+        double const clamped = std::clamp(*wanted, 0.01, 600.0);
+        sweep_time_s_ = clamped;
+        sweep_time_auto_ = false;
+        result = clamped == *wanted ? WriteResult{id, Outcome::applied, Value{clamped}, ""}
+                                    : WriteResult{id, Outcome::coerced, Value{clamped}, "outside 0.01-600 s, clamped"};
       } else if (id == "tone.level" || id == "generator.level") {
         if (id == "tone.level") {
           tone_dbm_ = *wanted;
@@ -1202,16 +1211,16 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       auto wanted = as_integer(value);
       if (!wanted) {
         result.message = "not an integer";
-      } else if (id == "sweep.points" && (*wanted < 11 || *wanted > 10001)) {
-        result.message = "outside 11-10001";
-      } else if (id == "iq.overflow_every" && (*wanted < 0 || *wanted > 1000)) {
-        result.message = "outside 0-1000";
       } else if (id == "sweep.points") {
-        points_ = *wanted;
-        result = {id, Outcome::applied, Value{*wanted}, ""};
+        std::int64_t const clamped = std::clamp<std::int64_t>(*wanted, 11, 10001); // device model §4.2
+        points_ = clamped;
+        result = clamped == *wanted ? WriteResult{id, Outcome::applied, Value{clamped}, ""}
+                                    : WriteResult{id, Outcome::coerced, Value{clamped}, "outside 11-10001, clamped"};
       } else if (id == "iq.overflow_every") {
-        iq_overflow_every_ = *wanted;
-        result = {id, Outcome::applied, Value{*wanted}, ""};
+        std::int64_t const clamped = std::clamp<std::int64_t>(*wanted, 0, 1000);
+        iq_overflow_every_ = clamped;
+        result = clamped == *wanted ? WriteResult{id, Outcome::applied, Value{clamped}, ""}
+                                    : WriteResult{id, Outcome::coerced, Value{clamped}, "outside 0-1000, clamped"};
       } else {
         result.message = "not writable";
       }

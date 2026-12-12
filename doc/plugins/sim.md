@@ -55,7 +55,7 @@ Behavior:
   time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off, reference level −20 dBm, display range
   100 dB. The two display defaults are plugin-side values that put the default trace inside the axis −120…−20 dBm: the
   tone peaks at −40 dBm and the noise floor sits at −119 dBm (RBW 30 kHz from span / 500, coerced to the ladder).
-  `display.range` outside 10–200 is `rejected`; `ref_level` takes any number.
+  `display.range` outside 10–200 is `coerced` to the nearest limit (device model §4.2); `ref_level` takes any number.
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
@@ -69,7 +69,8 @@ Behavior:
   declares no range for `ref_level`, so only its value converts; the FSH converts its declared range with the same unit
   conversion (§4 of plugins/fsh.md).
 - RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
-  `rbw.auto` sets RBW = span / 500 coerced. Values outside a range are `rejected`. A write that would leave `sweep.start`
+  `rbw.auto` sets RBW = span / 500 coerced. A number outside a range is `coerced` to the nearest limit and the result
+  carries the value applied (device model §4.2). A write that would leave `sweep.start`
   above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it
   — the sim's smallest span is 0, so the window collapses onto the written edge; a window ending with start equal to stop
   is a zero-span window and applies. The window entries of a coerced write are `coerced` with the window the device holds.
@@ -126,7 +127,9 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
 `coerced` onto the written edge with span 0; a zero-span window applies),
 `ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
-`display.range` outside 10–200 is rejected); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
+`display.range` outside 10–200 is coerced to the limit); P5u: `ASimCoercesNumbersOutsideTheirRanges` (a `sweep_time`,
+`sweep.points`, `sweep.start` and frequency outside the range is coerced to the nearest limit and carries the value
+applied); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
 `dBµV` sets `schema_changed`, the schema's `ref_level` unit is `dBµV` and its value converts by +106.99, the frame's
 channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back); P5t:
 `AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:

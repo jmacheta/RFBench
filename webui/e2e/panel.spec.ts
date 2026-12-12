@@ -19,7 +19,54 @@ test("coerces an RBW outside the ladder and shows the coerced value and outcome"
   await rbw.press("Enter");
   // The sim coerces 4 kHz to the nearest ladder step, 3 kHz, and the field shows the read-back with its prefix.
   await expect(rbw).toHaveValue("3 kHz");
-  await expect(page.getByText(/coerced/)).toBeVisible();
+  // The outcome names the value the device applied (doc/webui.md#screens).
+  await expect(page.getByText("coerced to 3 kHz")).toBeVisible();
+});
+
+test("a lowercase g prefix reads as giga and the Stop field shows the read-back", async ({ page }) => {
+  await openAndTakeControl(page);
+  // Stop lives in the Frequency group (doc/plan.md#p5l).
+  await openGroup(page, "Frequency");
+  const stop = page.getByLabel("Stop", { exact: true });
+  await stop.fill("1g");
+  await stop.press("Enter");
+  // `1g` is 1 GHz (doc/webui.md#screens: g/G is giga); the sim applies it and the field shows the read-back.
+  await expect(stop).toHaveValue("1 GHz", { timeout: 10_000 });
+  // The suite shares one sim and the specs that follow reset the center but keep the span, so this test puts the window
+  // back to the device's default 88–108 MHz before it ends (doc/webui.md#tests).
+  await stop.fill("108M");
+  await stop.press("Enter");
+});
+
+test("text that is no number shows a message beside the field and sends nothing", async ({ page }) => {
+  // Records the strings the page sends on its WebSocket, to prove no write goes out (doc/webui.md#tests).
+  await page.addInitScript(() => {
+    const holder = window as unknown as { sentTexts: string[] };
+    holder.sentTexts = [];
+    const originalSend = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+      if (typeof data === "string") {
+        holder.sentTexts.push(data);
+      }
+      return originalSend.call(this, data);
+    };
+  });
+  await openAndTakeControl(page);
+  await openGroup(page, "Frequency");
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("abc");
+  await center.press("Enter");
+  // The field keeps the text and shows the reason beside it; no write is sent (doc/webui.md#screens).
+  await expect(center).toHaveValue("abc");
+  await expect(page.getByText("not a number")).toBeVisible();
+  const wroteCenter = await page.evaluate(() => {
+    const holder = window as unknown as { sentTexts: string[] };
+    return holder.sentTexts.some((text) => {
+      const message = JSON.parse(text) as { method?: string; params?: { changes?: [string, unknown][] } };
+      return message.method === "device.write" && message.params?.changes?.some(([id]) => id === "sweep.center");
+    });
+  });
+  expect(wroteCenter).toBe(false);
 });
 
 test("a number field takes an SI prefix and sends the number it stands for", async ({ page }) => {

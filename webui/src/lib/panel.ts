@@ -295,6 +295,9 @@ export function buildPanel(schema: SchemaJson): PanelModel {
   return { sections: ordered };
 }
 
+/** The result of converting a field's text: the value to send, or the reason the text is no value of the parameter. */
+export type TextResult = { ok: true; value: JsonValue } | { ok: false; reason: string };
+
 /**
  * Converts the text of an edited field to the value the protocol sends for the parameter's type. A number field takes
  * an SI prefix and an optional unit (doc/webui.md#screens) through {@link parseQuantity}.
@@ -302,31 +305,31 @@ export function buildPanel(schema: SchemaJson): PanelModel {
  * @param parameter the parameter whose field was edited
  * @param text the text of the field
  *
- * @return the JSON value, or null when the text is not a value of the type: no write, the field is marked
+ * @return the JSON value, or the reason the text is no value of the type: no write, the field shows the reason
  */
-export function convertText(parameter: ParameterModel, text: string): JsonValue | null {
+export function convertText(parameter: ParameterModel, text: string): TextResult {
   const trimmed = text.trim();
   switch (parameter.kind) {
     case "switch":
       if (trimmed === "true") {
-        return true;
+        return { ok: true, value: true };
       }
-      return trimmed === "false" ? false : null;
+      return trimmed === "false" ? { ok: true, value: false } : { ok: false, reason: "not true or false" };
     case "number": {
-      const value = parseQuantity(trimmed, parameter.unit);
-      if (value === null) {
-        return null;
+      const parsed = parseQuantity(trimmed, parameter.unit);
+      if (!parsed.ok) {
+        return parsed;
       }
       if (parameter.type === "integer") {
         // The protocol sends an integer as a JSON integer; a fraction, even after the prefix, is invalid text.
-        return Number.isSafeInteger(value) ? value : null;
+        return Number.isSafeInteger(parsed.value) ? { ok: true, value: parsed.value } : { ok: false, reason: "not a whole number" };
       }
-      return value;
+      return { ok: true, value: parsed.value };
     }
     case "select":
     case "text":
-      return trimmed === "" ? null : trimmed;
+      return trimmed === "" ? { ok: false, reason: "empty" } : { ok: true, value: trimmed };
     case "readonly":
-      return null;
+      return { ok: false, reason: "read-only" };
   }
 }

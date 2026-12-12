@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertText, type JsonValue, type ParameterModel } from "./lib/panel";
-  import { errorMessage, formatQuantity, formatReadonly } from "./lib/format";
+  import { errorMessage, formatQuantity, formatReadonly, field_digits, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   let {
@@ -24,6 +24,7 @@
   /** The outcome of the last write to one id; only coerced and rejected are shown (doc/webui.md#screens). */
   interface Outcome {
     outcome: string;
+    value: JsonValue | null;
     message: string;
   }
 
@@ -45,6 +46,8 @@
   let pending = $state<Record<string, boolean>>({});
   let outcomes = $state<Record<string, Outcome>>({});
   let invalid = $state<Record<string, boolean>>({});
+  // The reason a field's text is no value of the parameter, shown beside the field (doc/webui.md#screens).
+  let messages = $state<Record<string, string>>({});
   // The DOM controls (switch, select, slider) keep a local value: after a rejected write the prop does not change,
   // so the binding alone would not move the control back.
   let mirrors = $state<Record<string, JsonValue | null>>({});
@@ -77,14 +80,14 @@
     return mirrors[id] ?? null;
   }
 
-  /** The text of one id's field: what is typed, else the value with its SI prefix (doc/webui.md#screens). */
+  /** The text of one id's field: what is typed, else the value with its SI prefix at most {@link field_digits} digits (doc/webui.md#screens). */
   function fieldText(id: string): string {
     if (drafts[id] !== undefined) {
       return drafts[id];
     }
     const current = value;
     if (typeof current === "number") {
-      return formatQuantity(current, parameter.unit);
+      return formatQuantity(current, parameter.unit, field_digits);
     }
     return typeof current === "string" ? current : "";
   }
@@ -104,7 +107,7 @@
         pending[id] = false;
         for (const entry of result.results) {
           if (entry.id === id) {
-            outcomes[id] = { outcome: entry.outcome, message: entry.message };
+            outcomes[id] = { outcome: entry.outcome, value: entry.value, message: entry.message };
           }
         }
         // The plots grey frames older than the last write, so the response's sequence goes up (doc/webui.md#screens).
@@ -113,12 +116,13 @@
       .catch((reason: unknown) => {
         // An error means the write was not carried out; it reads like a rejection beside the field.
         pending[id] = false;
-        outcomes[id] = { outcome: "rejected", message: errorMessage(reason) };
+        outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
       });
   }
 
   /**
-   * Commits the typed text of a field: converts it for the parameter's type, or marks the field when it is invalid.
+   * Commits the typed text of a field: converts it for the parameter's type, or shows the reason beside the field and
+   * sends nothing when the text is no value of the type.
    *
    * @param id the parameter id
    * @param target the parameter whose type converts the text
@@ -128,17 +132,19 @@
       return; // nothing typed since the last commit
     }
     const converted = convertText(target, drafts[id]);
-    if (converted === null) {
-      invalid[id] = true; // no write, the field is marked
+    if (!converted.ok) {
+      invalid[id] = true; // no write; the field keeps the text and shows the reason (doc/webui.md#screens)
+      messages[id] = converted.reason;
       return;
     }
     invalid[id] = false;
+    delete messages[id];
     delete drafts[id];
-    sendWrite(id, converted);
+    sendWrite(id, converted.value);
   }
 
   /**
-   * Stores what the user typed into a field and clears its mark.
+   * Stores what the user typed into a field and clears its mark and message.
    *
    * @param id the parameter id
    * @param text the field text
@@ -146,6 +152,7 @@
   function onInput(id: string, text: string): void {
     drafts[id] = text;
     invalid[id] = false;
+    delete messages[id];
   }
 
   /**
@@ -306,16 +313,19 @@
     {/if}
     {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
       <span class="outcome-{outcomes[auto.id].outcome}">
-        {outcomes[auto.id].outcome}{outcomes[auto.id].message === "" ? "" : `: ${outcomes[auto.id].message}`}
+        {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit)}
       </span>
     {/if}
+  {/if}
+  {#if messages[parameter.id] !== undefined}
+    <span class="field-message">{messages[parameter.id]}</span>
   {/if}
   {#if pending[parameter.id] === true}
     <span class="pending">pending</span>
   {/if}
   {#if outcomes[parameter.id] !== undefined && (outcomes[parameter.id].outcome === "coerced" || outcomes[parameter.id].outcome === "rejected")}
     <span class="outcome-{outcomes[parameter.id].outcome}">
-      {outcomes[parameter.id].outcome}{outcomes[parameter.id].message === "" ? "" : `: ${outcomes[parameter.id].message}`}
+      {outcomeText(outcomes[parameter.id].outcome, outcomes[parameter.id].value, outcomes[parameter.id].message, parameter.unit)}
     </span>
   {/if}
 </div>
@@ -352,6 +362,10 @@
     font-size: 0.8em;
   }
   .outcome-rejected {
+    color: #d13c1e;
+    font-size: 0.8em;
+  }
+  .field-message {
     color: #d13c1e;
     font-size: 0.8em;
   }

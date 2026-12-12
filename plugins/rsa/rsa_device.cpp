@@ -1018,9 +1018,14 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
       reject("read-only");
     } else if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
       sweep_entries.push_back(i);
-      if (!number) {
+      if (!number || !std::isfinite(*number)) {
         reject("a number is expected");
         sweep_problem = "a number is expected";
+        continue;
+      }
+      if (id == "sweep.span" && *number < 0) { // a negative span has no edge to keep (device model §4.2)
+        reject("the window must end above its start");
+        sweep_problem = "the window must end above its start";
         continue;
       }
       double low = edge_low;
@@ -1032,11 +1037,9 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         low = limits_.minSpan;
         high = limits_.maxSpan;
       }
-      if (!in_range(*number, low, high)) {
-        sweep_problem = id + " is outside " + std::to_string(low) + " to " + std::to_string(high) + " Hz";
-      }
+      double const wanted = std::clamp(*number, low, high); // device model §4.2: coerced to the nearest limit
       if (id == "sweep.start") {
-        work_start = *number;
+        work_start = wanted;
         if (work_start > work_stop) { // the written edge wins; the other moves toward it, minSpan the smallest span (§2e)
           work_span = limits_.minSpan;
           work_stop = work_start + work_span;
@@ -1047,7 +1050,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         }
         work_center = (work_start + work_stop) / 2;
       } else if (id == "sweep.stop") {
-        work_stop = *number;
+        work_stop = wanted;
         if (work_stop < work_start) {
           work_span = limits_.minSpan;
           work_start = work_stop - work_span;
@@ -1058,26 +1061,27 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         }
         work_center = (work_start + work_stop) / 2;
       } else if (id == "sweep.center") {
-        work_center = *number;
+        work_center = wanted;
         work_start = work_center - work_span / 2;
         work_stop = work_center + work_span / 2;
       } else {
-        work_span = *number;
+        work_span = wanted;
         work_start = work_center - work_span / 2;
         work_stop = work_center + work_span / 2;
       }
     } else if (id == "sweep.points") {
-      if (integer == nullptr || *integer < 0 || *integer > std::numeric_limits<int>::max()) {
-        reject("a count that fits an int is expected");
+      if (integer == nullptr) {
+        reject("a whole number is expected");
       } else {
-        work_points = static_cast<int>(*integer);
+        // device model §4.2: coerced to the nearest limit; the library's status 1101 still decides oddness (§4).
+        work_points = static_cast<int>(std::clamp<std::int64_t>(*integer, limits_.minTraceLength, limits_.maxTraceLength));
         add_to(settings_op, OpKind::settings, i);
       }
     } else if (id == "rbw") {
-      if (!number || !in_range(*number, limits_.minRBW, limits_.maxRBW)) {
-        reject("rbw is outside " + std::to_string(limits_.minRBW) + " to " + std::to_string(limits_.maxRBW) + " Hz");
+      if (!number || !std::isfinite(*number)) {
+        reject("a number is expected");
       } else {
-        work_rbw = *number;
+        work_rbw = std::clamp(*number, limits_.minRBW, limits_.maxRBW); // device model §4.2
         add_to(settings_op, OpKind::settings, i);
       }
     } else if (id == "window") {
@@ -1089,16 +1093,17 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         add_to(settings_op, OpKind::settings, i);
       }
     } else if (id == "ref_level") {
-      if (!number || !in_range(*number, -130, 30)) {
-        reject("ref_level is outside -130 to 30 dBm");
+      if (!number || !std::isfinite(*number)) {
+        reject("a number is expected");
       } else {
-        add_op(OpKind::reference, i, *number, false);
+        add_op(OpKind::reference, i, std::clamp(*number, -130.0, 30.0), false); // device model §4.2
       }
     } else if (id == "display.range") {
-      if (!number || !in_range(*number, 10, 200)) {
-        reject("display.range is outside 10 to 200 dB");
+      if (!number || !std::isfinite(*number)) {
+        reject("a number is expected");
       } else {
-        add_op(OpKind::no_call, i, *number, false); // the plugin keeps the value; the library has none (§4)
+        // device model §4.2: coerced to the nearest limit; the plugin keeps the value, the library has none (§4).
+        add_op(OpKind::no_call, i, std::clamp(*number, 10.0, 200.0), false);
       }
     } else if (id == "attenuation.auto") {
       if (flag == nullptr) {
@@ -1108,12 +1113,12 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         add_op(OpKind::auto_attenuation, i, 0, *flag);
       }
     } else if (id == "attenuation") {
-      if (!number || !in_range(*number, 0, 51)) {
-        reject("attenuation is outside 0 to 51 dB");
+      if (!number || !std::isfinite(*number)) {
+        reject("a number is expected");
       } else if (work_auto) {
         reject("switch off attenuation.auto first");
       } else {
-        add_op(OpKind::attenuation, i, *number, false);
+        add_op(OpKind::attenuation, i, std::clamp(*number, 0.0, 51.0), false); // device model §4.2
       }
     } else if (id == "preamp") {
       if (flag == nullptr) {
@@ -1135,11 +1140,13 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
         add_op(OpKind::no_call, i, 0, *flag);
       }
     } else if (id == "generator.level") {
-      if (!number || !std::isfinite(*number) || *number > -3) {
-        reject("generator.level must be at most -3 dBm");
+      if (!number || !std::isfinite(*number)) {
+        reject("a number is expected");
       } else {
-        work_level = *number;
-        add_op(work_generator_on ? OpKind::generator_level : OpKind::keep_level, i, *number, false);
+        // device model §4.2: the safety limit stays a limit — a level above the maximum is coerced to it.
+        double const level = std::min(*number, -3.0);
+        work_level = level;
+        add_op(work_generator_on ? OpKind::generator_level : OpKind::keep_level, i, level, false);
       }
     } else if (id == "generator.output") {
       if (flag == nullptr) {

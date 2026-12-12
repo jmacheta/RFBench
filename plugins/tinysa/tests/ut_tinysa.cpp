@@ -632,6 +632,22 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
 }
 
+// Device model §4.2: a point count outside the model's range is coerced to the limit; the write sends no device command
+// (the copy and the scan argument move, §4).
+TEST(TinySa, ATinySaCoercesAPointCountOutsideItsRange) {
+  auto session = open_session("ATinySaSweepsTheFmBand");
+  ASSERT_TRUE(session->ok());
+  auto const report = session->device().write({{Id{"sweep.points"}, Value{std::int64_t{1000}}}}, session->progress());
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  ASSERT_EQ(report->results.size(), 1u);
+  EXPECT_EQ(report->results[0].outcome, Outcome::coerced);
+  ASSERT_TRUE(std::get_if<std::int64_t>(&report->results[0].value) != nullptr);
+  EXPECT_EQ(std::get<std::int64_t>(report->results[0].value), 450); // the model's maximum
+  auto const points_back = session->device().read({Id{"sweep.points"}}, session->progress());
+  ASSERT_TRUE(points_back.has_value());
+  EXPECT_EQ(std::get<std::int64_t>(points_back->at(0).second), 450);
+}
+
 // §4: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads back 100 (§2).
 TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   auto session = open_session("ATinySaWritesAndReadsBackTheDisplayValues");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPanel, convertText, type ParameterModel, type PanelModel, type SchemaJson } from "./panel";
+import { buildPanel, convertText, type ParameterModel, type PanelModel, type SchemaJson, type TextResult } from "./panel";
 
 // The sim's analyzer schema, built by hand from schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with every
 // field the server's codec writes (doc/protocol.md#json-encoding-of-model-types) and one action with a prompt, which
@@ -645,12 +645,25 @@ describe("convertText", () => {
    * @param id the parameter id
    * @param text the field text
    *
+   * @return the conversion result
+   */
+  function convResult(id: string, text: string): TextResult {
+    const parameter = findParameter(model, id);
+    expect(parameter, `the panel has the parameter ${id}`).toBeDefined();
+    return parameter === undefined ? { ok: false, reason: "no parameter" } : convertText(parameter, text);
+  }
+
+  /**
+   * The value the text of one parameter's field converts to, or null when it is no value of the type.
+   *
+   * @param id the parameter id
+   * @param text the field text
+   *
    * @return the converted value or null
    */
   function conv(id: string, text: string): unknown {
-    const parameter = findParameter(model, id);
-    expect(parameter, `the panel has the parameter ${id}`).toBeDefined();
-    return parameter === undefined ? undefined : convertText(parameter, text);
+    const result = convResult(id, text);
+    return result.ok ? result.value : null;
   }
 
   it("converts integer text and marks text that is not an integer", () => {
@@ -705,5 +718,11 @@ describe("convertText", () => {
 
   it("refuses text for a read-only parameter", () => {
     expect(conv("noise_floor", "5")).toBeNull();
+  });
+
+  it("carries the reason of text that is no value of the type (doc/webui.md#screens)", () => {
+    expect(convResult("rbw", "abc")).toEqual({ ok: false, reason: "not a number" });
+    expect(convResult("rbw", "100 X")).toEqual({ ok: false, reason: "unknown unit `X`" });
+    expect(convResult("sweep.points", "1.5")).toEqual({ ok: false, reason: "not a whole number" });
   });
 });

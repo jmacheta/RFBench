@@ -976,15 +976,18 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     before.emplace_back(Id{id}, value_of(Id{id}));
   }
 
-  // The window: all start/stop/center/span entries set one candidate, applied in request order; an entry that would
-  // invert it collapses the window onto the written edge — the device's own rule (§2b, device model §4.2). A negative
-  // span inverts without an edge to keep and rejects every window entry.
+  // The window: all start/stop/center/span entries set one candidate, applied in request order; a written edge outside
+  // the model range is clamped to the nearest limit first (device model §4.2). An entry that would invert the window
+  // collapses it onto the written edge — the device's own rule (§2b, device model §4.2). A negative span has no edge to
+  // keep and rejects every window entry.
   double candidate_start = start_hz_;
   double candidate_stop = stop_hz_;
   bool candidate_valid_types = true;
   bool candidate_coerced = false;
   bool candidate_rejected = false;
+  bool candidate_nonfinite = false; // a non-finite edge rejects the window (device model §4.2); it must not reach format_hz
   std::vector<std::size_t> window_indices;
+  std::vector<std::size_t> window_clamped; // the entries whose written or derived value left the model range (§4.2)
   for (std::size_t i = 0; i < changes.size(); ++i) {
     auto const &[id, value] = changes[i];
     if (id != "sweep.start" && id != "sweep.stop" && id != "sweep.center" && id != "sweep.span") {
@@ -996,18 +999,41 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       candidate_valid_types = false;
       continue;
     }
-    if (id == "sweep.start") {
-      candidate_start = *wanted;
-    } else if (id == "sweep.stop") {
-      candidate_stop = *wanted;
-    } else if (id == "sweep.center") { // the center keeps the current span
-      double const width = candidate_stop - candidate_start;
-      candidate_start = *wanted - width / 2;
-      candidate_stop = *wanted + width / 2;
-    } else { // the span keeps the current center
+    if (!std::isfinite(*wanted)) {
+      candidate_nonfinite = true; // device model §4.2: a non-finite number is rejected, never clamped or sent
+      continue;
+    }
+    if (id == "sweep.span") {
+      if (*wanted < 0) {
+        candidate_rejected = true; // a negative span: there is no edge to keep (§2b, device model §4.2)
+        continue;
+      }
       double const middle = (candidate_start + candidate_stop) / 2;
-      candidate_start = middle - *wanted / 2;
-      candidate_stop = middle + *wanted / 2;
+      double const span = std::min(*wanted, model.f_max_hz - model.f_min_hz); // a span above the model range is the largest one
+      if (span != *wanted) {
+        window_clamped.push_back(i);
+      }
+      candidate_start = std::clamp(middle - span / 2, model.f_min_hz, model.f_max_hz);
+      candidate_stop = std::clamp(middle + span / 2, model.f_min_hz, model.f_max_hz);
+    } else {
+      double const edge = std::clamp(*wanted, model.f_min_hz, model.f_max_hz); // a written edge outside the model range is coerced to the nearest limit
+      if (edge != *wanted) {
+        window_clamped.push_back(i);
+      }
+      if (id == "sweep.start") {
+        candidate_start = edge;
+      } else if (id == "sweep.stop") {
+        candidate_stop = edge;
+      } else { // the center keeps the current span
+        double const width = candidate_stop - candidate_start;
+        double const raw_start = edge - width / 2;
+        double const raw_stop = edge + width / 2;
+        candidate_start = std::clamp(raw_start, model.f_min_hz, model.f_max_hz);
+        candidate_stop = std::clamp(raw_stop, model.f_min_hz, model.f_max_hz);
+        if (candidate_start != raw_start || candidate_stop != raw_stop) {
+          window_clamped.push_back(i); // the derived window left the model range
+        }
+      }
     }
     if (candidate_start > candidate_stop) { // the entry inverted the window
       if (id == "sweep.start") {
@@ -1025,16 +1051,13 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   }
   bool window_applied = false;
   if (!window_indices.empty()) {
-    // The model range applies to the coerced window too: a written edge outside it rejects the write (§2b).
-    bool const valid =
-        candidate_valid_types && !candidate_rejected && candidate_start >= model.f_min_hz && candidate_stop <= model.f_max_hz;
+    // The derived window stays inside the model range (the entries above clamp it), so only the type and the negative
+    // span can still reject the write (§2b, device model §4.2).
+    bool const valid = candidate_valid_types && !candidate_rejected && !candidate_nonfinite;
     if (!valid) {
-      std::string const message = !candidate_valid_types
-                                      ? "start, stop, center and span want numbers"
-                                      : candidate_rejected
-                                          ? "a negative span leaves no edge to keep"
-                                          : "the window must stay inside " + format_hz(model.f_min_hz) + "-" +
-                                                format_hz(model.f_max_hz) + " Hz";
+      std::string const message = !candidate_valid_types ? "start, stop, center and span want numbers"
+                                  : candidate_nonfinite  ? "not a number"
+                                                         : "a negative span leaves no edge to keep";
       for (std::size_t const i : window_indices) {
         results[i] = WriteResult{changes[i].first, Outcome::rejected, Value{}, message}; // stays rejected (§4.2)
       }
@@ -1094,24 +1117,36 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
     auto const &[id, value] = changes[i];
     if (std::ranges::find(window_indices, i) != window_indices.end()) {
       if (window_applied) {
-        // The entries of a coerced write report the window the device holds (§2b, device model §4.2).
-        results[i] = WriteResult{id, candidate_coerced ? Outcome::coerced : Outcome::applied, value_of(id),
-                                 candidate_coerced ? "the window collapsed onto the written edge" : ""};
+        // The entries of a coerced write report the window the device holds (§2b, device model §4.2); an entry clamped
+        // into the model range is coerced with the value applied.
+        bool const collapsed = candidate_coerced;
+        bool const clamped = std::ranges::find(window_clamped, i) != window_clamped.end();
+        results[i] = WriteResult{id, collapsed || clamped ? Outcome::coerced : Outcome::applied, value_of(id),
+                                 collapsed   ? "the window collapsed onto the written edge"
+                                             : clamped ? "the window was clamped to the model range"
+                                                       : ""};
       }
       continue; // the window was applied above
     }
     if (id == "sweep.points") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted || *wanted < 2 || *wanted > static_cast<double>(model.max_points) || *wanted != std::floor(*wanted)) {
-        results[i].message = "2 to " + std::to_string(model.max_points) + " whole points";
+      if (!wanted || !std::isfinite(*wanted)) {
+        results[i].message = "not a number";
         continue;
       }
-      points_ = static_cast<std::int64_t>(*wanted); // no device command; every scan sends it (§4)
-      results[i] = WriteResult{id, Outcome::applied, value_of(id), ""};
+      double const clamped = std::clamp(*wanted, 2.0, static_cast<double>(model.max_points)); // device model §4.2
+      if (clamped != std::floor(clamped)) {
+        results[i].message = "a whole number is expected";
+        continue;
+      }
+      points_ = static_cast<std::int64_t>(clamped); // no device command; every scan sends it (§4)
+      results[i] = clamped == *wanted ? WriteResult{id, Outcome::applied, value_of(id), ""}
+                                      : WriteResult{id, Outcome::coerced, value_of(id),
+                                                    "outside 2-" + std::to_string(model.max_points) + ", clamped"};
     } else if (id == "rbw") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted || *wanted <= 0) {
-        results[i].message = "not a positive number";
+      if (!wanted || !std::isfinite(*wanted) || *wanted <= 0) {
+        results[i].message = "not a positive number"; // device model §4.2: a non-finite number is rejected, not coerced
         continue;
       }
       auto const nearest = std::ranges::min_element(model.rbw_allowed_khz, [&](double a, double b) {
@@ -1146,11 +1181,12 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       }
     } else if (id == "attenuation") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted || *wanted < 0 || *wanted > 31) {
-        results[i].message = "outside 0-31 dB";
+      if (!wanted || !std::isfinite(*wanted)) {
+        results[i].message = "not a number";
         continue;
       }
-      auto const steps = static_cast<int>(std::llround(*wanted));
+      double const clamped = std::clamp(*wanted, 0.0, 31.0); // device model §4.2: coerced to the nearest limit
+      auto const steps = static_cast<int>(std::llround(clamped));
       auto const sent = send("attenuate " + std::to_string(steps), i);
       if (!sent) {
         return std::unexpected(sent.error());
@@ -1180,24 +1216,25 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       }
     } else if (id == "sweep_time") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted || *wanted < 0.003 || *wanted > 60) {
-        results[i].message = "outside 0.003-60 s";
+      if (!wanted || !std::isfinite(*wanted)) {
+        results[i].message = "not a number";
         continue;
       }
-      auto const sent = send("sweeptime " + format_seconds(*wanted), i);
+      double const clamped = std::clamp(*wanted, 0.003, 60.0); // device model §4.2: coerced to the nearest limit
+      auto const sent = send("sweeptime " + format_seconds(clamped), i);
       if (!sent) {
         return std::unexpected(sent.error());
       }
       if (*sent) {
-        sweep_time_s_ = *wanted;
+        sweep_time_s_ = clamped;
         read_back_sweep_time = true;
-        round_check.emplace_back(i, *wanted);
-        results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
+        round_check.emplace_back(i, clamped);
+        results[i] = WriteResult{id, clamped == *wanted ? Outcome::applied : Outcome::coerced, Value{}, ""};
       }
     } else if (id == "ref_level") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted) {
-        results[i].message = "not a number";
+      if (!wanted || !std::isfinite(*wanted)) {
+        results[i].message = "not a number"; // device model §4.2: a non-finite number is rejected, never sent
         continue;
       }
       auto const sent = send("trace reflevel " + format_plain(*wanted), i);
@@ -1211,18 +1248,19 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       }
     } else if (id == "display.range") {
       auto const wanted = parse_scalar_real(value);
-      if (!wanted || *wanted < 5 || *wanted > 200) {
-        results[i].message = "outside 5-200 dB";
+      if (!wanted || !std::isfinite(*wanted)) {
+        results[i].message = "not a number";
         continue;
       }
-      auto const sent = send("trace scale " + format_plain(*wanted / display_divisions), i);
+      double const clamped = std::clamp(*wanted, 5.0, 200.0); // device model §4.2: coerced to the nearest limit
+      auto const sent = send("trace scale " + format_plain(clamped / display_divisions), i);
       if (!sent) {
         return std::unexpected(sent.error());
       }
       if (*sent) {
         read_back_trace = true;
-        round_check.emplace_back(i, *wanted); // the device rounds the scale up to its ladder (§2)
-        results[i] = WriteResult{id, Outcome::applied, Value{}, ""};
+        round_check.emplace_back(i, clamped); // the device rounds the scale up to its ladder (§2)
+        results[i] = WriteResult{id, clamped == *wanted ? Outcome::applied : Outcome::coerced, Value{}, ""};
       }
     } else if (id == "preamp") {
       auto const wanted = std::get_if<bool>(&value);

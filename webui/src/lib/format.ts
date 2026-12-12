@@ -4,8 +4,8 @@ export function errorMessage(reason: unknown): string {
 }
 
 /**
- * The SI prefixes of doc/webui.md#screens as a lookup for input; in a field whose unit is `Hz` `m` and `M` both mean
- * mega, in any other unit `m` is milli (the caller applies that rule).
+ * The SI prefixes of doc/webui.md#screens as a lookup for input, case-insensitive where that is unambiguous; in a field
+ * whose unit is `Hz` `m` and `M` both mean mega, in any other unit `m` is milli (the caller applies that rule).
  */
 const input_prefixes: Record<string, number> = {
   p: 1e-12,
@@ -15,8 +15,11 @@ const input_prefixes: Record<string, number> = {
   "μ": 1e-6,
   m: 1e-3,
   k: 1e3,
+  K: 1e3,
   M: 1e6,
+  g: 1e9,
   G: 1e9,
+  t: 1e12,
   T: 1e12,
 };
 
@@ -35,29 +38,35 @@ const display_prefixes: { symbol: string; factor: number }[] = [
 
 /**
  * The significant digits a read-only display shows, after the SI prefix choice (doc/webui.md#screens): the settings line
- * and the read-only value fields round to 4, an editable field keeps the exact value.
+ * and the read-only value fields round to 4.
  */
 export const display_digits = 4;
+
+/** The significant digits the field's own text shows, after the SI prefix choice (doc/webui.md#screens). */
+export const field_digits = 6;
 
 /** The number part of a quantity: a sign, digits, at most one point and an optional exponent. */
 const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 
+/** The result of parsing a quantity's text: the value it stands for, or the reason the text is no quantity of it. */
+export type QuantityResult = { ok: true; value: number } | { ok: false; reason: string };
+
 /**
  * Parses the text of a number field into the value it stands for (doc/webui.md#screens): a number, optional spaces,
- * an optional SI prefix `p n u µ m k M G T`, and an optional unit equal to the parameter's unit, case-insensitive. In
- * a field whose unit is `Hz`, `m` and `M` both mean mega; in any other unit `m` is milli. A unit with `dB` in it takes
- * no prefix.
+ * an optional SI prefix, and an optional unit equal to the parameter's unit, case-insensitive. The prefixes are
+ * case-insensitive where that is unambiguous (`k`/`K`, `g`/`G`, `t`/`T`); `M` is mega and `m` is mega in a field whose
+ * unit is `Hz` but milli in any other unit; `u`/`µ` are micro. A unit with `dB` in it takes no prefix.
  *
  * @param text the text of the field
  * @param unit the parameter's unit
  *
- * @return the number, or null when the text is no quantity of this unit
+ * @return the value, or the reason the text is no quantity of this unit
  */
-export function parseQuantity(text: string, unit: string): number | null {
+export function parseQuantity(text: string, unit: string): QuantityResult {
   const trimmed = text.trim();
   const match = quantity_number.exec(trimmed);
   if (match === null) {
-    return null;
+    return { ok: false, reason: "not a number" };
   }
   const value = Number(match[0]);
   let rest = trimmed.slice(match[0].length).trim();
@@ -65,18 +74,18 @@ export function parseQuantity(text: string, unit: string): number | null {
   let factor = 1;
   if (rest !== "" && rest[0] in input_prefixes) {
     if (lower.includes("db")) {
-      return null; // a unit with dB in it takes no prefix
+      return { ok: false, reason: `unknown unit \`${rest}\`` }; // a unit with dB in it takes no prefix
     }
     const symbol = rest[0];
     factor = symbol === "m" && lower === "hz" ? 1e6 : input_prefixes[symbol];
     rest = rest.slice(1).trim();
   }
   if (rest !== "" && rest.toLowerCase() !== lower) {
-    return null; // the unit text has to be the parameter's unit, case-insensitive
+    return { ok: false, reason: `unknown unit \`${rest}\`` }; // the unit text has to be the parameter's unit, case-insensitive
   }
   // Rounded to 15 digits so that 2.01k is 2010, not 2009.9999999999998.
   const result = Number((value * factor).toPrecision(15));
-  return Number.isFinite(result) ? result : null;
+  return Number.isFinite(result) ? { ok: true, value: result } : { ok: false, reason: "not a number" };
 }
 
 /**
@@ -142,6 +151,24 @@ export function formatQuantity(value: number, unit: string, digits = 9): string 
  */
 export function formatReadonly(value: unknown, unit: string): string {
   return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
+}
+
+/**
+ * The text of a write outcome beside its field (doc/webui.md#screens): a `coerced` outcome shows the value the device
+ * applied in the settings line's form, a `rejected` one the plugin's message.
+ *
+ * @param outcome the outcome name, `coerced` or `rejected`
+ * @param value the result's value as read back
+ * @param message the plugin's message
+ * @param unit the parameter's unit
+ *
+ * @return the text to show
+ */
+export function outcomeText(outcome: string, value: unknown, message: string, unit: string): string {
+  if (outcome === "coerced" && typeof value === "number") {
+    return `coerced to ${formatQuantity(value, unit, display_digits)}`;
+  }
+  return message === "" ? outcome : `${outcome}: ${message}`;
 }
 
 /**

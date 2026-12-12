@@ -1,59 +1,85 @@
 import { describe, expect, it } from "vitest";
-import { display_digits, formatQuantity, formatReadonly, parseQuantity } from "./format";
+import { display_digits, field_digits, formatQuantity, formatReadonly, outcomeText, parseQuantity } from "./format";
 
 // The prefix rules and the display examples of doc/webui.md#screens.
 
+/** The value a parsed quantity stands for; the test fails when the text is no quantity of the unit. */
+function parsed(text: string, unit: string): number {
+  const result = parseQuantity(text, unit);
+  expect(result.ok, `"${text}" should parse`).toBe(true);
+  return result.ok ? result.value : Number.NaN;
+}
+
+/** The reason parseQuantity refuses a text; the test fails when the text parses. */
+function refused(text: string, unit: string): string {
+  const result = parseQuantity(text, unit);
+  expect(result.ok, `"${text}" should be refused`).toBe(false);
+  return result.ok ? "" : result.reason;
+}
+
 describe("parseQuantity", () => {
   it("parses every example of doc/webui.md#screens", () => {
-    expect(parseQuantity("100M", "Hz")).toBe(100e6);
-    expect(parseQuantity("100 MHz", "Hz")).toBe(100e6);
-    expect(parseQuantity("100mhz", "Hz")).toBe(100e6);
-    expect(parseQuantity("2.4G", "Hz")).toBe(2.4e9);
-    expect(parseQuantity("1.5k", "Hz")).toBe(1500);
-    expect(parseQuantity("433.92 M", "Hz")).toBe(433.92e6);
-    expect(parseQuantity("-30", "dBm")).toBe(-30);
+    expect(parsed("100M", "Hz")).toBe(100e6);
+    expect(parsed("100 MHz", "Hz")).toBe(100e6);
+    expect(parsed("100mhz", "Hz")).toBe(100e6);
+    expect(parsed("2.4G", "Hz")).toBe(2.4e9);
+    expect(parsed("1.5k", "Hz")).toBe(1500);
+    expect(parsed("433.92 M", "Hz")).toBe(433.92e6);
+    expect(parsed("-30", "dBm")).toBe(-30);
+  });
+
+  it("takes the prefixes case-insensitively where that is unambiguous", () => {
+    // doc/webui.md#screens (plan P5u): 1g, 1G, 1 GHz and 1ghz all give 1e9 in a Hz field.
+    expect(parsed("1g", "Hz")).toBe(1e9);
+    expect(parsed("1G", "Hz")).toBe(1e9);
+    expect(parsed("1 GHz", "Hz")).toBe(1e9);
+    expect(parsed("1ghz", "Hz")).toBe(1e9);
+    expect(parsed("1k", "Hz")).toBe(1e3);
+    expect(parsed("1K", "Hz")).toBe(1e3);
+    expect(parsed("1t", "s")).toBe(1e12);
+    expect(parsed("1T", "s")).toBe(1e12);
   });
 
   it("reads m as mega in a Hz unit and as milli in any other", () => {
-    expect(parseQuantity("5m", "Hz")).toBe(5e6);
-    expect(parseQuantity("5M", "Hz")).toBe(5e6);
-    expect(parseQuantity("5m", "s")).toBe(0.005);
-    expect(parseQuantity("5M", "s")).toBe(5e6);
-    expect(parseQuantity("200 ms", "s")).toBe(0.2);
+    expect(parsed("5m", "Hz")).toBe(5e6);
+    expect(parsed("5M", "Hz")).toBe(5e6);
+    expect(parsed("5m", "s")).toBe(0.005);
+    expect(parsed("5M", "s")).toBe(5e6);
+    expect(parsed("200 ms", "s")).toBe(0.2);
   });
 
   it("takes the unit case-insensitively and with or without it", () => {
-    expect(parseQuantity("100 MHZ", "Hz")).toBe(100e6);
-    expect(parseQuantity("-30 DBM", "dBm")).toBe(-30);
-    expect(parseQuantity("450", "")).toBe(450);
-    expect(parseQuantity("1.5k", "")).toBe(1500);
-    expect(parseQuantity("  100   MHz  ", "Hz")).toBe(100e6);
+    expect(parsed("100 MHZ", "Hz")).toBe(100e6);
+    expect(parsed("-30 DBM", "dBm")).toBe(-30);
+    expect(parsed("450", "")).toBe(450);
+    expect(parsed("1.5k", "")).toBe(1500);
+    expect(parsed("  100   MHz  ", "Hz")).toBe(100e6);
   });
 
   it("parses micro as u or as the micro sign", () => {
-    expect(parseQuantity("5us", "s")).toBeCloseTo(5e-6, 15);
-    expect(parseQuantity("5µs", "s")).toBeCloseTo(5e-6, 15);
+    expect(parsed("5us", "s")).toBeCloseTo(5e-6, 15);
+    expect(parsed("5µs", "s")).toBeCloseTo(5e-6, 15);
   });
 
-  it("marks text that is no quantity of the unit", () => {
-    expect(parseQuantity("", "Hz")).toBeNull();
-    expect(parseQuantity("abc", "Hz")).toBeNull();
-    expect(parseQuantity("100 X", "Hz")).toBeNull();
-    expect(parseQuantity("M", "Hz")).toBeNull();
-    expect(parseQuantity("100 MHz", "s")).toBeNull();
+  it("refuses text that is no quantity with its reason", () => {
+    expect(refused("", "Hz")).toBe("not a number");
+    expect(refused("abc", "Hz")).toBe("not a number");
+    expect(refused("M", "Hz")).toBe("not a number");
+    expect(refused("100 X", "Hz")).toBe("unknown unit `X`");
+    expect(refused("100 MHz", "s")).toBe("unknown unit `Hz`");
   });
 
   it("takes an exponent and scales without float noise", () => {
-    expect(parseQuantity("1e6", "Hz")).toBe(1e6);
-    expect(parseQuantity("1.5e3 k", "Hz")).toBe(1.5e6);
-    expect(parseQuantity("2.01k", "")).toBe(2010);
-    expect(parseQuantity("100 µs", "s")).toBe(1e-4);
+    expect(parsed("1e6", "Hz")).toBe(1e6);
+    expect(parsed("1.5e3 k", "Hz")).toBe(1.5e6);
+    expect(parsed("2.01k", "")).toBe(2010);
+    expect(parsed("100 µs", "s")).toBe(1e-4);
   });
 
   it("marks a prefix on a dB unit invalid", () => {
-    expect(parseQuantity("1k dBm", "dBm")).toBeNull();
-    expect(parseQuantity("-30m", "dBm")).toBeNull();
-    expect(parseQuantity("1.5k", "dB")).toBeNull();
+    expect(refused("1k dBm", "dBm")).toBe("unknown unit `k dBm`");
+    expect(refused("-30m", "dBm")).toBe("unknown unit `m`");
+    expect(refused("1.5k", "dB")).toBe("unknown unit `k`");
   });
 });
 
@@ -100,12 +126,36 @@ describe("formatQuantity", () => {
     expect(formatQuantity(100e6, "Hz", display_digits)).toBe("100 MHz");
     expect(formatQuantity(2.5e6, "S/s", display_digits)).toBe("2.5 MS/s");
     expect(formatQuantity(123456789, "Hz", display_digits)).toBe("123.5 MHz");
-    expect(formatQuantity(9863.28125, "Hz")).toBe("9.86328125 kHz"); // an editable field keeps the exact value
+    expect(formatQuantity(9863.28125, "Hz")).toBe("9.86328125 kHz"); // the default form keeps nine digits
+  });
+
+  it("shows at most six significant digits for the field's own text", () => {
+    expect(formatQuantity(12347.4121, "Hz", field_digits)).toBe("12.3474 kHz");
+    expect(formatQuantity(123456789, "Hz", field_digits)).toBe("123.457 MHz");
+    expect(formatQuantity(9863.28125, "Hz", field_digits)).toBe("9.86328 kHz");
   });
 
   it("formats a read-only value: a number in the SI form, anything else as JSON", () => {
     expect(formatReadonly(9863.28125, "Hz")).toBe("9.863 kHz");
     expect(formatReadonly("LNAW", "")).toBe("LNAW");
     expect(formatReadonly(null, "Hz")).toBe("—");
+  });
+});
+
+describe("outcomeText", () => {
+  it("shows the applied value of a coerced outcome in the settings line's form", () => {
+    expect(outcomeText("coerced", 12350, "", "Hz")).toBe("coerced to 12.35 kHz");
+    expect(outcomeText("coerced", 3000, "", "Hz")).toBe("coerced to 3 kHz");
+    expect(outcomeText("coerced", -30, "a message", "dBm")).toBe("coerced to -30 dBm");
+  });
+
+  it("falls back to the message when a coerced result carries no number", () => {
+    expect(outcomeText("coerced", null, "the window collapsed", "Hz")).toBe("coerced: the window collapsed");
+    expect(outcomeText("coerced", null, "", "Hz")).toBe("coerced");
+  });
+
+  it("shows the plugin's message for a rejected outcome", () => {
+    expect(outcomeText("rejected", null, "outside 0-31 dB", "dB")).toBe("rejected: outside 0-31 dB");
+    expect(outcomeText("rejected", null, "", "dB")).toBe("rejected");
   });
 });

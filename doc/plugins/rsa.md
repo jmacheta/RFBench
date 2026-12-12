@@ -172,7 +172,8 @@ The RSA was not attached during P5e; this audit reads the plugin's code and its 
 ## 4. Schema
 
 Step P10a implements the rows marked **P10a**; the rest is listed so coverage is visible. Vendor calls are shown without the `vendor::` prefix. Ranges "from the library" are read at open and are the
-plugin's `ranges`; a write outside a range is rejected without a vendor call (except `sweep.points`: the library's status 1101 decides), as is a value of a wrong type.
+plugin's `ranges`; a write outside a range is `coerced` to the nearest limit and the result carries the value applied (device model §4.2), while a value of a wrong type is rejected. `sweep.points` keeps its
+exception for oddness: the library's status 1101 decides it.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -180,7 +181,7 @@ plugin's `ranges`; a write outside a range is rejected without a vendor call (ex
 | `sweep.center` | real, Hz | min to max center from the library (9 kHz to 7.5 GHz) | rw | yes | `spectrum.center` | `CONFIG_GetCenterFreq` / `CONFIG_SetCenterFreq` | P10a |
 | `sweep.start`, `sweep.stop` | real, Hz | [max(0, min center − max span / 2), max center + max span / 2] | rw | yes | `spectrum.start`/`stop` | `actualStartFreq`/`actualStopFreq` / a write sets center and span | P10a |
 | `sweep.span` | real, Hz | `minSpan` to `maxSpan` | rw | yes | `spectrum.span` | `actualStopFreq − actualStartFreq` (agrees with start/stop) / `SPECTRUM_SetSettings` `span` | P10a |
-| `sweep.points` | integer | `minTraceLength` to `maxTraceLength` (801–64001), odd only: not pre-checked, the library decides (status 1101) | rw | yes | `spectrum.points` | `traceLength` | P10a |
+| `sweep.points` | integer | `minTraceLength` to `maxTraceLength` (801–64001), coerced to the nearest limit outside (device model §4.2); odd only: not pre-checked, the library decides (status 1101) | rw | yes | `spectrum.points` | `traceLength` | P10a |
 | `rbw` | real, Hz, log scale | `minRBW` to `maxRBW` (10 Hz–10 MHz); the library rounds | rw | yes | `spectrum.rbw` | `actualRBW` / `rbw` | P10a |
 | `window` | choice | `kaiser`, `mil_6db`, `blackman_harris`, `rectangle`, `flat_top`, `hann` | rw | yes | | `window` / `window`; the RBW is that of this window | P10a |
 | `ref_level` | real, dBm | −130 to +30 | rw | yes | `spectrum.ref_level` | `CONFIG_GetReferenceLevel` / `CONFIG_SetReferenceLevel` | P10a, P5t-r1 |
@@ -210,14 +211,14 @@ plugin's `ranges`; a write outside a range is rejected without a vendor call (ex
 
 Rules of the rows:
 
-- **Sweep entries.** Any sweep entry outside its own range, a center outside its range or a span outside its range rejects every sweep entry (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no sweep call (as tinysa.md). Entries apply in order on the working sweep: `sweep.start` keeps the stop, `sweep.stop` keeps the start, `sweep.center` keeps the span, `sweep.span` keeps the center.
+- **Sweep entries.** A sweep entry outside its own range is `coerced` to the nearest limit (device model §4.2): the plugin clamps the written value before the window math and the result carries the value applied. The derived window is still checked: a center outside its range or a span outside its range rejects every sweep entry (`sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`) of that write and sends no sweep call (as tinysa.md). Entries apply in order on the working sweep: `sweep.start` keeps the stop, `sweep.stop` keeps the start, `sweep.center` keeps the span, `sweep.span` keeps the center.
   A `sweep.start` or `sweep.stop` entry that would leave start above stop is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves
   toward it as closely as the smallest span the library accepts (`minSpan`) allows; the coerced window is subject to the same center and span range checks, and one
   that falls outside them rejects every sweep entry. The library's own rule for this is unmeasured (not yet measured on the RSA); the plugin applies the
   device-model rule. The entries of a coerced window write are `coerced` with the window the library holds, whatever the read-back equality of §2e step 5 would say.
   A center and span whose start falls below 0 are sent; the read-back decides `applied` or `coerced` (§2e step 5).
 - **Generator.** The output is off after open and at close; no code path outside these rules calls `TRKGEN_SetEnable(true)`. `generator.output` true with no level known (the plugin copy is `std::monostate`) is rejected: "set generator.level first". A switch on calls `TRKGEN_SetEnable(true)`, then `TRKGEN_SetOutputLevel(level)`; if the level call fails, `TRKGEN_SetEnable(false)` follows at once and the `generator.level` and any `generator.output` entry of that write are rejected.
-  The output level between the two calls is at most the hardware maximum, −3 dBm, inside bench rule 3's 0 dBm. A level written while the output is on calls `TRKGEN_SetOutputLevel`; while it is off it is only kept. The copy follows every successful level write, so after on, −25, off, on the level −25 is used. A level above −3 dBm (or NaN) is rejected; one below −43 dBm is sent and the read-back (the library's clamp) makes it `coerced`.
+  The output level between the two calls is at most the hardware maximum, −3 dBm, inside bench rule 3's 0 dBm. A level written while the output is on calls `TRKGEN_SetOutputLevel`; while it is off it is only kept. The copy follows every successful level write, so after on, −25, off, on the level −25 is used. A level above −3 dBm is `coerced` to −3, the safety limit (device model §4.2); NaN is rejected; one below −43 dBm is sent and the read-back (the library's clamp) makes it `coerced`.
   The generator is a carrier at the center frequency (measured by `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`, §5) and stays on across `DEVICE_Stop` and `DEVICE_Run` (SoapyRSA), so a write of a spectrum setting does not touch it.
 - **Read-only values.** A write to a read-only id (`mode`, `info.*`, `status.*`, `gnss.antenna_power`) is `rejected` "read-only".
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
@@ -245,16 +246,17 @@ Rules of the rows:
 - `ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect` (gated `DEVICE_Disconnect` with `gate`/`release`; `cancelled` on stop; `busy` after 30 s).
 - `ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopGeneratorOffDisconnectOnTheThread` (gated `DEVICE_Disconnect`: `close` returns while it blocks; `release` lets the thread end).
 - `ARsaWritesAndReadsBackEveryParameter` (one table: id, value, logged call, read-back; a coerced RBW; `sweep.span` as stop − start).
-- `ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall` (an entry outside its own range, center or span out of range; a center and span whose start falls below 0 are sent).
+- `ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall` (a center and span whose start falls below 0 are sent; a derived window whose center or span falls outside the library's ranges, and a non-finite entry, reject every sweep entry without a call).
+- `ARsaCoercesNumbersOutsideTheirRanges` (P5u: a `sweep.span`, `sweep.center`, `sweep.start`, `rbw`, `ref_level`, `display.range` and `generator.level` write outside its range is `coerced` to the nearest limit and carries the value applied, device model §4.2).
 - `ARsaCoercesAWindowWithStartAboveStop` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are `coerced`: the written edge wins, the other edge moves to it, the span is `minSpan`; the sweep call is sent; a coerced window whose center or span falls outside the library's ranges rejects every sweep entry).
-- `ARsaWritesDisplayRangeWithoutAVendorCall` (the default 100; a write of 50 is `applied` and makes no vendor call; a value outside 10–200 is `rejected`).
+- `ARsaWritesDisplayRangeWithoutAVendorCall` (the default 100; a write of 50 is `applied` and makes no vendor call; a value outside 10–200 is `coerced` to the limit).
 - `ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWriteIsApplied` (sent as negative dB).
 - `ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings` (calls in request order; the sweep entries share one `SPECTRUM_SetSettings` at the position of the first; a `generator.level` written while off makes no Stop).
 - `ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries` (3001 and 101 end the write with the mapped `Error`).
 - `ARsaWriteReportsSideEffectsAndRaisesTheSettingsSequenceOncePerChangingWrite` (`continuous` does not raise it).
 - `ARsaWritesToReadOnlyParametersAreRejected`.
 - `ARsaReadsStatusInfoAndGnssValues` (107 reads false).
-- `ARsaGeneratorRulesForLevelAndSwitchOn` (no level, −2.9, NaN rejected; −43.1 sent and `coerced` to the read-back; enable before level; level kept while off; on, −25, off, on).
+- `ARsaGeneratorRulesForLevelAndSwitchOn` (no level and NaN rejected; −2.9 and 0.0 `coerced` to −3, the safety limit; −43.1 sent and `coerced` to the read-back; enable before level; level kept while off; on, −25, off, on).
 - `ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects` (the level and the output entries of that write are rejected).
 - `ARsaGeneratorStaysOnAcrossAWriteOfASpectrumSetting`.
 - `ARsaTraceBecomesAFrameWithProvenanceSequenceAndFlags` (axis, dBm, provenance, `info.*`; `ADC_OVERRANGE`, `REF_OSC_UNLOCK`, `ADC_DATA_LOST`; `LOW_SUPPLY_VOLTAGE` only in `info`).

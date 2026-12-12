@@ -204,7 +204,8 @@ of step 8: a window wider than one capture is swept in LO steps and stitched int
 write of any `sweep.*` or `rbw` entry, after all entries of the write are applied, and at open (§2c step 4):
 
 1. **Coupling and collapse.** The window entries act in request order on the plugin's (center, span), as on the FSH
-   (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. An entry
+   (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. A written
+   `start`, `stop` or `center` outside the device's frequency range is `coerced` to the nearest limit (device model §4.2). An entry
    that would leave the start above the stop is `coerced`, not rejected: the written edge wins and the other edge moves to it
    — the plugin's smallest span is 0, so the window collapses onto the written edge — and every window entry of that write is
    `coerced` with the window the plugin holds; a later edge entry that lands as written ends the collapse. A `sweep.span`
@@ -278,15 +279,16 @@ write of any `sweep.*` or `rbw` entry, after all entries of the write are applie
 ## 4. Schema
 
 Ranges "from the device" are read at open (`getSampleRateRange`, `getBandwidthRange`, `getFrequencyRange`, `getGainRange`,
-`listGains`, `listAntennas`) and are the plugin's `ranges`; a write outside a range is rejected without a SoapySDR call, as is
-a value of a wrong type. The plugin receives on the RX direction only. The `plutosdr` driver carries the same ids, labels,
+`listGains`, `listAntennas`) and are the plugin's `ranges`; a write outside a range is `coerced` to the nearest limit and the
+result carries the value applied (device model §4.2), while a value of a wrong type is rejected. The plugin receives on the
+RX direction only. The `plutosdr` driver carries the same ids, labels,
 units and tags; its ranges and lists are the device's own, read the same way (§6b).
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `sweep.start`, `sweep.stop` | real, Hz | the device's frequency range (`getFrequencyRange(RX)`) | rw | yes | `spectrum.start`, `spectrum.stop` | plugin copy / the window rule of §3b step 1 | P5s1 |
 | `sweep.center`, `sweep.span` | real, Hz | center: the device's frequency range; span: no range, smallest span 0; a window wider than one capture is swept in steps (§3b step 8) | rw | yes | `spectrum.center`, `spectrum.span` | plugin copy / the window rule of §3b step 1 | P5s1, P5s2 |
-| `sweep.points` | integer | 101 to `max_trace_points` (32768), default 1001; above the window's bin count it is coerced to the bin count (§3) | rw | yes | `spectrum.points` | plugin copy / the detector combines the window's bins into it (§3) | P5s3 |
+| `sweep.points` | integer | 101 to `max_trace_points` (32768), default 1001, coerced to the nearest limit outside the range (device model §4.2); above the window's bin count it is coerced to the bin count (§3) | rw | yes | `spectrum.points` | plugin copy / the detector combines the window's bins into it (§3) | P5s3 |
 | `rbw` | real, Hz | no range; resolved to the FFT ladder (§3b step 5), capped by `max_trace_points` (§3b step 8) | rw | yes | `spectrum.rbw` | the resolved value / sets the FFT size (§3b) | P5s1, P5s2 |
 | `detector` | choice | `peak`, `neg_peak`, `sample`, `rms` (tag_values the same), default `peak` | rw | yes | `spectrum.detector` | plugin copy / plugin copy (§3) | P5s3 |
 | `trace[1].mode` | choice | `clear_write`, `max_hold`, `min_hold`, `average` (tag_values the same), default `clear_write` | rw | yes | `spectrum.trace_mode` | plugin copy / plugin copy; a write restarts the hold and average (§3) | P5s3 |
@@ -374,8 +376,10 @@ Rules of the rows:
 - `ASoapyMakesNoTransmitCall` (the fake saw no call with `SOAPY_SDR_TX` over open, a write of every setting and an acquire,
   and every stream was set up with `skipCal=true`).
 - `ASoapyCloseDuringAReadStreamReturnsWithin200Ms` (a `read_stream` that blocks; `close` ends it within 200 ms).
-- `ASoapyRejectsWritesOutsideTheRanges` (a window edge outside the fake's frequency range is `rejected`, the fake's state is
-  unchanged and no Set went out).
+- `ASoapyCoercesWindowEdgesOutsideTheFrequencyRange` (a window edge outside the fake's frequency range is `coerced` to the
+  limit and the window is derived from the clamped edges, device model §4.2).
+- `ASoapyCoercesNumbersOutsideTheRanges` (a `gain`, `sweep.points`, `trace[1].average_count` and `channel` write outside the
+  range is `coerced` to the nearest limit and carries the value applied).
 - `ASoapyRejectsWritesToReadOnlyParameters` (a write to an `info.*` id or to `rf.frequency`, `rf.sample_rate`,
   `rf.bandwidth`, `trace.fft_size` is `rejected` "read-only").
 - `ASoapyPlacesTheLoOutsideTheWindow` (after a window write the read-back `rf.frequency` — the LO — lies outside
@@ -550,7 +554,7 @@ not carry); its ranges and lists are the device's own, read at open:
 | `gain` | 0 – 73 dB (`getGainRange` RX, PlutoSDR_Settings.cpp:461-467) |
 | `gain.pga` | the single element `PGA` (`listGains`, PlutoSDR_Settings.cpp:377-382), 0 – 73 dB |
 | `antenna` | one choice, `A_BALANCED` (`listAntennas` RX, PlutoSDR_Settings.cpp:327-333); `getAntenna` reports `A_BALANCED` without reading the device (PlutoSDR_Settings.cpp:350-362), so an antenna write reads back applied |
-| `channel` | 0 – 0: `getNumChannels` returns 1 in both directions (PlutoSDR_Settings.cpp:117-120), so a write to another channel is rejected |
+| `channel` | 0 – 0: `getNumChannels` returns 1 in both directions (PlutoSDR_Settings.cpp:117-120), so a write to another channel is coerced to 0 (device model §4.2) |
 | `trace.fft_size`, `trace.window` | `trace.fft_size` is the derived FFT size (§3b step 5), `trace.window` the plugin-side choice (§4) |
 | `info.driver`, `info.hardware` | `PlutoSDR`, `ADALM-PLUTO` (PlutoSDR_Settings.cpp:76-84) |
 | `info.serial` | empty: the module reports no `serial` key (§6a) |

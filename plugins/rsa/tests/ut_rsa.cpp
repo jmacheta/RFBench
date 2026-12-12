@@ -640,6 +640,8 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   report = written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}});
   EXPECT_DOUBLE_EQ(real(values({"sweep.stop"}), "sweep.stop"), 3e9 + 1e6) << "the span keeps the center";
 
+  // A derived window the library cannot hold, and a non-finite entry, reject every sweep entry without a call; a
+  // written value outside its own range is coerced instead (ARsaCoercesNumbersOutsideTheirRanges).
   auto const rejected_without_call = [&](Values changes, std::vector<Id> const &ids) {
     fake().clear_calls();
     auto const r = written(std::move(changes));
@@ -650,19 +652,16 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
     EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
     EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
   };
-  rejected_without_call({{Id{"sweep.center"}, Value{2e9}}, {Id{"sweep.span"}, Value{8e9}}}, {"sweep.center", "sweep.span"});
-  rejected_without_call({{Id{"sweep.center"}, Value{8e9}}}, {"sweep.center"});
-  rejected_without_call({{Id{"sweep.center"}, Value{1e3}}, {Id{"sweep.span"}, Value{1e6}}}, {"sweep.center", "sweep.span"});
-  rejected_without_call({{Id{"sweep.span"}, Value{10.0}}}, {"sweep.span"});
   rejected_without_call({{Id{"sweep.start"}, Value{1e3}}, {Id{"sweep.stop"}, Value{5e3}}}, {"sweep.start", "sweep.stop"});
   rejected_without_call({{Id{"sweep.start"}, Value{0.0}}, {Id{"sweep.stop"}, Value{7.6e9}}}, {"sweep.start", "sweep.stop"});
   rejected_without_call({{Id{"sweep.start"}, Value{std::nan("")}}}, {"sweep.start"});
-  rejected_without_call({{Id{"sweep.start"}, Value{-1e9}}, {Id{"sweep.stop"}, Value{1e9}}}, {"sweep.start", "sweep.stop"});
+  rejected_without_call({{Id{"sweep.span"}, Value{-1e6}}}, {"sweep.span"}); // a negative span has no edge to keep
 
   // an invalid sweep does not stop the other entries
   fake().clear_calls();
-  report = written({{Id{"sweep.center"}, Value{8e9}}, {Id{"ref_level"}, Value{-20.0}}});
-  EXPECT_EQ(result_for(report, "sweep.center").outcome, Outcome::rejected);
+  report = written({{Id{"sweep.start"}, Value{1e3}}, {Id{"sweep.stop"}, Value{5e3}}, {Id{"ref_level"}, Value{-20.0}}});
+  EXPECT_EQ(result_for(report, "sweep.start").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(report, "sweep.stop").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::applied);
 
   // a center and span whose start falls below 0 are sent
@@ -671,6 +670,50 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetCenterFreq(1000000)"));
   EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetSettings(span=4000000"));
   EXPECT_EQ(result_for(report, "sweep.span").outcome, Outcome::applied);
+}
+
+// Device model §4.2 (P5u): a number outside a parameter's range is coerced to the nearest limit, and the result
+// carries the value applied; the device then holds that value.
+TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
+  open();
+  // A written sweep value outside its own range is clamped; the sweep call goes out with the clamped value. The order
+  // keeps every derived window inside the library's center and span ranges.
+  fake().clear_calls();
+  auto const start = written({{Id{"sweep.start"}, Value{-1e9}}});
+  EXPECT_EQ(result_for(start, "sweep.start").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(start, "sweep.start").value), 0.0);
+  auto const center = written({{Id{"sweep.center"}, Value{8e9}}});
+  EXPECT_EQ(result_for(center, "sweep.center").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(center, "sweep.center").value), 7.5e9);
+  fake().clear_calls();
+  auto const span = written({{Id{"sweep.span"}, Value{8e9}}});
+  EXPECT_EQ(result_for(span, "sweep.span").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(span, "sweep.span").value), 7.5e9);
+  EXPECT_TRUE(contains(mutating(fake().calls()), "SPECTRUM_SetSettings(span=7500000000"));
+
+  // An RBW above the maximum is coerced to it.
+  auto const rbw = written({{Id{"rbw"}, Value{2e7}}});
+  EXPECT_EQ(result_for(rbw, "rbw").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(rbw, "rbw").value), 1e7);
+
+  // A reference level above +30 dBm is coerced to it.
+  auto const ref = written({{Id{"ref_level"}, Value{40.0}}});
+  EXPECT_EQ(result_for(ref, "ref_level").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(ref, "ref_level").value), 30.0);
+
+  // A display range above 200 dB is coerced to the limit; it is plugin-side and makes no vendor call.
+  fake().clear_calls();
+  auto const range = written({{Id{"display.range"}, Value{201.0}}});
+  EXPECT_EQ(result_for(range, "display.range").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(range, "display.range").value), 200.0);
+  EXPECT_TRUE(mutating(fake().calls()).empty());
+
+  // A generator level above the -3 dBm safety limit is coerced to it; while the output is off it is kept, no call.
+  fake().clear_calls();
+  auto const level = written({{Id{"generator.level"}, Value{-2.9}}});
+  EXPECT_EQ(result_for(level, "generator.level").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(level, "generator.level").value), -3.0);
+  EXPECT_TRUE(mutating(fake().calls()).empty());
 }
 
 // §2e: an edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it,
@@ -710,7 +753,7 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
 }
 
 // §4: the display range is plugin-side: the default 100, a write that makes no vendor call, and a value outside
-// 10-200 rejected.
+// 10-200 coerced to the limit (device model §4.2).
 TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   open();
   auto const initial = values({"display.range"});
@@ -727,10 +770,10 @@ TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
 
   fake().clear_calls();
   auto const outside = written({{Id{"display.range"}, Value{201.0}}});
-  EXPECT_EQ(result_for(outside, "display.range").outcome, Outcome::rejected);
-  EXPECT_TRUE(fake().calls().empty()) << "the rejected write makes no vendor call";
+  EXPECT_EQ(result_for(outside, "display.range").outcome, Outcome::coerced);
+  EXPECT_TRUE(fake().calls().empty()) << "the coerced write makes no vendor call";
   auto const back = values({"display.range"});
-  EXPECT_DOUBLE_EQ(real(back, "display.range"), 50.0); // the rejected write moves nothing
+  EXPECT_DOUBLE_EQ(real(back, "display.range"), 200.0); // the limit applied
 }
 
 // A second `generator.output: true` while the output is already on changes nothing: the display range stands in the
@@ -911,10 +954,14 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_NE(result_for(report, "generator.output").message.find("set generator.level first"), std::string::npos);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
-  for (double level : {-2.9, std::nan(""), 0.0}) {
+  // A level above -3 dBm is coerced to the safety limit (device model §4.2); NaN is rejected.
+  for (double level : {-2.9, 0.0}) {
     report = written({{Id{"generator.level"}, Value{level}}});
-    EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::rejected) << level;
+    EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::coerced) << level;
+    EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), -3.0);
   }
+  report = written({{Id{"generator.level"}, Value{std::nan("")}}});
+  EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::rejected);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
   // a level while off is kept, with no call
