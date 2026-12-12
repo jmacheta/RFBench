@@ -312,7 +312,8 @@ Rules of the rows:
 
 - **Analyzer tags on the window (P5s1).** `sweep.*`, `rbw`, `ref_level` and `display.range` carry the analyzers' tags
   (device model §5, the consistency rule of plan P5p) and the labels the FSH and the tinySA plugins use — `Start`, `Stop`,
-  `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`fsh_device.cpp:874–931`, `tinysa_device.cpp:740–817`) — so
+  `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`fsh_device.cpp:874–931`,
+  `plugins/tinysa/src/schema.cpp:120–199`) — so
   the web UI groups them onto Frequency, Bandwidth and Amplitude by tag with no device-specific code. `rf.*`, `gain*`,
   `antenna`, `channel` stay untagged (the IQ/spectrum tags of layer 2 come with P8; device model §5 adds new tags with the
   steps that need them); `trace.fft_size` carries no tag either (P5t-r1): it is the FFT size, not the points per trace —

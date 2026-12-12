@@ -1,12 +1,28 @@
-# The tinysa plugin: the tinySA Basic and Ultra behind their serial shell (doc/plugins/tinysa.md). The device is a static
-# library so the module and the tests share it; no source file is compiled into two targets.
-add_library(rfbench_tinysa STATIC tinysa_device.cpp)
-target_include_directories(rfbench_tinysa PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# The tinysa plugin: the tinySA Basic and Ultra behind their serial shell (doc/plugins/tinysa.md). The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
+# (doc/architecture.md#project-layout): the shell protocol, the schema and value table, the read, the window, the
+# write and action, the scan and acquire loop, and the device and discovery seam.
+project(tinysa LANGUAGES CXX)
+
+add_library(rfbench_tinysa STATIC
+  src/tinysa_device.cpp
+  src/schema.cpp
+  src/shell.cpp
+  src/read.cpp
+  src/window.cpp
+  src/write.cpp
+  src/acquire.cpp
+)
+target_include_directories(
+  rfbench_tinysa
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_link_libraries(rfbench_tinysa PUBLIC rfbench_device rfbench_transport)
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_tinysa PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-rfbench_add_plugin(tinysa SOURCES plugin.cpp)
+rfbench_add_plugin(tinysa SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_tinysa PRIVATE rfbench_tinysa)
 
 if (RFBENCH_TESTS)

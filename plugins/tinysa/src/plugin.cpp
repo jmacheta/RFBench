@@ -2,6 +2,6 @@
 
 #include "rfbench/device/plugin.hpp"
 
-#include "tinysa_device.hpp"
+#include "rfbench/plugins/tinysa/tinysa_device.hpp"
 
 RFBENCH_PLUGIN(rfbench::plugins::tinysa::TinySaDriver)

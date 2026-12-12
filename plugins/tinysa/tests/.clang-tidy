@@ -1,0 +1,9 @@
+# Test code relaxes three checks of the repository root's configuration; every other warning is fixed in the tests.
+# bugprone-unchecked-optional-access: it does not recognize the gtest ASSERT guards a test checks its optionals with, and its verdict changes with unrelated file content (LLVM 21.1.8).
+# readability-magic-numbers: the expected values of a test are the literal numbers it pins down.
+# readability-function-cognitive-complexity: a test body is a linear sequence of steps; splitting it would only hide them.
+InheritParentConfig: true
+Checks: >-
+  -bugprone-unchecked-optional-access,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity

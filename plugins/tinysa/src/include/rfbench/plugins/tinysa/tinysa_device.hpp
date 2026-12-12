@@ -10,8 +10,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The tinySA Basic and Ultra of doc/plugins/tinysa.md: a spectrum analyzer behind a serial shell. The device is private to
-// tinysa_device.cpp; tests reach it through open_tinysa with a replay stream.
+// The tinySA Basic and Ultra of doc/plugins/tinysa.md: a spectrum analyzer behind a serial shell. The device itself is
+// private to the plugin's sources; tests reach it through open_tinysa with a replay stream and the Device interface.
 
 namespace rfbench::plugins::tinysa {
 

@@ -1,0 +1,474 @@
+// The write and the action of the tinySA device (doc/plugins/tinysa.md §2b, device model §4.2): the entries with
+// their coercion, clamping and read-back, the report's changed values, and the single_sweep action.
+
+#include "tinysa_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace rfbench::plugins::tinysa {
+
+using namespace rfbench::device;
+
+namespace {
+
+// Value equality: the variant has no operator== because Table has none, so the alternatives are compared here.
+bool value_equals(Value const &left, Value const &right) {
+  if (left.index() != right.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &lhs) -> bool {
+        using T = std::decay_t<decltype(lhs)>;
+        if constexpr (std::is_same_v<T, Table>) {
+          auto const &rhs = std::get<Table>(right);
+          return lhs.columns == rhs.columns && lhs.rows == rhs.rows; // Scalar compares itself
+        } else {
+          return lhs == std::get<T>(right);
+        }
+      },
+      left);
+}
+
+} // namespace
+
+// Sends one command of a write and records the answer: true when the device answered, false when it answered `?` (its
+// message lands in the entry's result), an error when the call itself could not go on (§4.2).
+Result<bool> TinySaDevice::send_command(std::string const &command, std::size_t index, WriteState &state) {
+  auto const body = ask(command, state.progress);
+  if (body) {
+    return true;
+  }
+  if (body.error().code == Code::device_error) {
+    state.results[index].message = body.error().message; // the device answered `?`: this entry is rejected (§4.2)
+    return false;
+  }
+  return std::unexpected(body.error()); // the call itself cannot go on
+}
+
+// Reads back what the changes can affect; the device's answer is the value (§4.2).
+Result<void> TinySaDevice::read_back_entries(WriteState &state, bool window_applied, Progress &progress) {
+  if (state.read_back_rbw) {
+    if (auto const error = refresh_rbw(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  }
+  if (state.read_back_attenuation) {
+    if (auto const error = refresh_attenuation(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  }
+  if (state.read_back_sweep_time) {
+    if (auto const error = refresh_sweep_time(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  } else if (window_applied) {
+    // A window change raises a previously written sweep time that fell under the new span's minimum: read the device's
+    // answer so the side effect lands in changed and the copy stays the source of truth (§4.2 side effects, §2b). A
+    // batch with its own sweep_time entry already reads back after the window (it is applied first), so no second read.
+    if (auto const error = refresh_sweep_time(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  }
+  if (state.read_back_trace) {
+    if (auto const error = refresh_trace(progress); !error) {
+      return std::unexpected(error.error());
+    }
+  }
+  return Result<void>{};
+}
+
+Result<WriteResult> TinySaDevice::write_points(Value const &value) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "sweep.points", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  ModelInfo const model = info();
+  double const clamped = std::clamp(*wanted, 2.0, static_cast<double>(model.max_points)); // device model §4.2
+  if (clamped != std::floor(clamped)) {
+    return WriteResult{.id = "sweep.points", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "a whole number is expected"};
+  }
+  points = static_cast<std::int64_t>(clamped); // no device command; every scan sends it (§4)
+  return WriteResult{.id = "sweep.points",
+                     .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = value_of("sweep.points"),
+                     .message = clamped == *wanted ? "" : "outside 2-" + std::to_string(model.max_points) + ", clamped"};
+}
+
+Result<WriteResult> TinySaDevice::write_rbw(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted) || *wanted <= 0) {
+    return WriteResult{.id = "rbw", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not a positive number"}; // device model §4.2: a non-finite number is rejected, not coerced
+  }
+  ModelInfo const model = info();
+  auto const nearest = std::ranges::min_element(model.rbw_allowed_khz, [&](double lhs, double rhs) {
+    return std::abs((lhs * 1e3) - *wanted) < std::abs((rhs * 1e3) - *wanted);
+  });
+  double const chosen = *nearest * 1e3;
+  auto const sent = send_command("rbw " + format_khz(chosen), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "rbw", .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
+  }
+  rbw_hz = chosen;
+  rbw_auto = false;
+  state.read_back_rbw = true;
+  state.round_check.emplace_back(index, chosen);
+  return WriteResult{.id = "rbw", .outcome = chosen == *wanted ? Outcome::applied : Outcome::coerced, .value = Value{},
+                     .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_rbw_auto(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<bool>(&value);
+  if (wanted == nullptr) {
+    return WriteResult{.id = "rbw.auto", .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
+  }
+  auto const sent = send_command(*wanted ? "rbw auto" : "rbw " + format_khz(rbw_hz), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "rbw.auto", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  rbw_auto = *wanted;
+  state.read_back_rbw = true;
+  return WriteResult{.id = "rbw.auto", .outcome = Outcome::applied, .value = Value{}, .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_attenuation(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "attenuation", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  double const clamped = std::clamp(*wanted, 0.0, max_attenuation_db); // device model §4.2: coerced to the nearest limit
+  auto const steps = static_cast<int>(std::llround(clamped));
+  auto const sent = send_command("attenuate " + std::to_string(steps), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "attenuation", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  attenuation_db = static_cast<double>(steps);
+  attenuation_auto = false;
+  state.read_back_attenuation = true;
+  state.round_check.emplace_back(index, static_cast<double>(steps));
+  return WriteResult{.id = "attenuation",
+                     .outcome = static_cast<double>(steps) == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = Value{},
+                     .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_attenuation_auto(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<bool>(&value);
+  if (wanted == nullptr) {
+    return WriteResult{.id = "attenuation.auto", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not a boolean"};
+  }
+  auto const sent = send_command(
+      *wanted ? "attenuate auto" : "attenuate " + std::to_string(static_cast<int>(std::llround(attenuation_db))), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "attenuation.auto", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  attenuation_auto = *wanted;
+  state.read_back_attenuation = true;
+  return WriteResult{.id = "attenuation.auto", .outcome = Outcome::applied, .value = Value{}, .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_sweep_time(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "sweep_time", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  double const clamped = std::clamp(*wanted, min_sweep_time_s, max_sweep_time_s); // device model §4.2: coerced to the nearest limit
+  auto const sent = send_command("sweeptime " + format_seconds(clamped), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "sweep_time", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  sweep_time_s = clamped;
+  state.read_back_sweep_time = true;
+  state.round_check.emplace_back(index, clamped);
+  return WriteResult{.id = "sweep_time",
+                     .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = Value{},
+                     .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_ref_level(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "ref_level", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not a number"}; // device model §4.2: a non-finite number is rejected, never sent
+  }
+  auto const sent = send_command("trace reflevel " + format_plain(*wanted), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "ref_level", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  state.read_back_trace = true;
+  state.round_check.emplace_back(index, *wanted); // the device reads the level back unchanged (§2), checked all the same
+  return WriteResult{.id = "ref_level", .outcome = Outcome::applied, .value = Value{}, .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_display_range(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "display.range", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  double const clamped = std::clamp(*wanted, min_display_range_db, max_display_range_db); // device model §4.2: coerced to the nearest limit
+  auto const sent = send_command("trace scale " + format_plain(clamped / display_divisions), index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "display.range", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  state.read_back_trace = true;
+  state.round_check.emplace_back(index, clamped); // the device rounds the scale up to its ladder (§2)
+  return WriteResult{.id = "display.range",
+                     .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = Value{},
+                     .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_preamp(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<bool>(&value);
+  if (wanted == nullptr) {
+    return WriteResult{.id = "preamp", .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
+  }
+  auto const sent = send_command(*wanted ? "lna on" : "lna off", index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "preamp", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  lna = *wanted; // the device prints no state; the copy answers (§3)
+  return WriteResult{.id = "preamp", .outcome = Outcome::applied, .value = value_of("preamp"), .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_spur_removal(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<std::string>(&value);
+  if (wanted == nullptr || (*wanted != "off" && *wanted != "on" && *wanted != "auto")) {
+    return WriteResult{.id = "spur_removal", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not off, on or auto"};
+  }
+  auto const sent = send_command("spur " + *wanted, index, state);
+  if (!sent) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "spur_removal", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  spur_removal = *wanted;
+  return WriteResult{.id = "spur_removal", .outcome = Outcome::applied, .value = value_of("spur_removal"), .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_continuous(Value const &value) {
+  auto const *const wanted = std::get_if<bool>(&value);
+  if (wanted == nullptr) {
+    return WriteResult{.id = "continuous", .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
+  }
+  continuous = *wanted; // no device command: acquire is what sends the scans (§4)
+  return WriteResult{.id = "continuous", .outcome = Outcome::applied, .value = value_of("continuous"), .message = ""};
+}
+
+// The write of one non-window entry, dispatched by its id (device model §4.2); an error ends the whole write.
+Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
+  if (id == "sweep.points") {
+    return write_points(value);
+  }
+  if (id == "rbw") {
+    return write_rbw(value, index, state);
+  }
+  if (id == "rbw.auto") {
+    return write_rbw_auto(value, index, state);
+  }
+  if (id == "attenuation") {
+    return write_attenuation(value, index, state);
+  }
+  if (id == "attenuation.auto") {
+    return write_attenuation_auto(value, index, state);
+  }
+  if (id == "sweep_time") {
+    return write_sweep_time(value, index, state);
+  }
+  if (id == "ref_level") {
+    return write_ref_level(value, index, state);
+  }
+  if (id == "display.range") {
+    return write_display_range(value, index, state);
+  }
+  if (id == "preamp") {
+    return write_preamp(value, index, state);
+  }
+  if (id == "spur_removal") {
+    return write_spur_removal(value, index, state);
+  }
+  if (id == "continuous") {
+    return write_continuous(value);
+  }
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{},
+                     .message = find_parameter(current_schema, id) == nullptr ? "no such parameter" : "read-only"};
+}
+
+// Fills the entries' values as read back and coerces what the device rounds differently (§4.2).
+void TinySaDevice::report_read_back_values(WriteState &state) {
+  for (WriteResult &result : state.results) {
+    if (result.outcome != Outcome::rejected && result.value.index() == 0) {
+      result.value = value_of(result.id); // the value as read back
+    }
+  }
+  for (auto const &[index, sent] : state.round_check) { // what the device rounds is coerced (§4.2)
+    if (auto const back = parse_scalar_real(state.results[index].value); back.has_value() && *back != sent) {
+      state.results[index].outcome = Outcome::coerced;
+    }
+  }
+}
+
+// The values the write changed, into the report; true when a shaping value moved (§4, §6.1).
+bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
+  bool shapes_changed = false;
+  for (auto const &[id, old_value] : before) {
+    Value new_value = value_of(id);
+    if (!value_equals(new_value, old_value)) {
+      report.changed.emplace_back(id, std::move(new_value));
+      if (id != "continuous" && id != "ref_level" && id != "display.range") {
+        shapes_changed = true; // every other tracked parameter is shapes_data (§4); the display values shape no data
+      }
+    }
+  }
+  return shapes_changed;
+}
+
+Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
+  auto const kept = finish_scan(progress);
+  if (!kept) {
+    return std::unexpected(kept.error());
+  }
+  if (kept.has_value()) {
+    pending_frame = *kept; // the frame drops only if a shaping value changes (§2b)
+  }
+  WriteReport report;
+  std::vector<WriteResult> results(changes.size());
+  std::vector<std::pair<std::size_t, double>> round_check; // entries whose device read-back may differ (§4.2 coerced)
+  WriteState state{.results = results, .round_check = round_check, .progress = progress};
+  for (auto const &[entry_index, entry] : enumerate(changes)) {
+    auto const index = static_cast<std::size_t>(entry_index);
+    results[index] = WriteResult{.id = entry.first, .outcome = Outcome::rejected, .value = Value{}, .message = "not applied"};
+  }
+
+  // The values a write can move, with the values they hold now; the report compares them afterwards (§4.2).
+  Values before;
+  for (auto const *id : {"sweep.start",
+                         "sweep.stop",
+                         "sweep.center",
+                         "sweep.span",
+                         "sweep.points",
+                         "rbw",
+                         "rbw.auto",
+                         "attenuation",
+                         "attenuation.auto",
+                         "sweep_time",
+                         "ref_level",
+                         "display.range",
+                         "preamp",
+                         "spur_removal",
+                         "continuous"}) {
+    before.emplace_back(Id{id}, value_of(Id{id}));
+  }
+
+  // The window: all start/stop/center/span entries set one candidate, applied in request order; a written edge outside
+  // the model range is clamped to the nearest limit first (device model §4.2). A negative span has no edge to keep and
+  // rejects every window entry.
+  WindowPlan const window = plan_window(changes);
+  bool window_applied = false;
+  if (!window.indices.empty()) {
+    // The derived window stays inside the model range (place_window_entry clamps it), so only the type and the negative
+    // span can still reject the write (§2b, device model §4.2).
+    bool const valid = window.valid_types && !window.rejected && !window.nonfinite;
+    if (!valid) {
+      reject_window_entries(changes, window, results);
+    } else if (auto const sent = send_window(window, progress); !sent) {
+      return std::unexpected(sent.error());
+    } else {
+      // The hoist is a general rule on purpose: a window change makes the device raise a previously written sweeptime
+      // below the new span's minimum, so a batch that sets both cannot apply in the given order; applying the window
+      // first keeps every later read-back about the final window.
+      window_applied = true;
+    }
+  }
+
+  for (auto const &[entry_index, entry] : enumerate(changes)) {
+    auto const index = static_cast<std::size_t>(entry_index);
+    auto const &[id, value] = entry;
+    if (std::ranges::find(window.indices, index) != window.indices.end()) {
+      if (window_applied) {
+        report_window_entry(id, index, window, state);
+      }
+      continue; // the window was applied above
+    }
+    auto applied = apply_entry(id, value, index, state);
+    if (!applied) {
+      return std::unexpected(applied.error());
+    }
+    state.results[index] = std::move(*applied);
+  }
+
+  if (auto const error = read_back_entries(state, window_applied, progress); !error) {
+    return std::unexpected(error.error());
+  }
+  report_read_back_values(state);
+  bool const shapes_changed = collect_changes(before, report);
+  if (shapes_changed) {
+    ++settings_sequence;   // the counter moves with every shaping change (§6.1)
+    pending_frame.reset(); // a write that shapes data drops the pending frame (§2b)
+  }
+  report.results = std::move(results);
+  report.settings_sequence = settings_sequence;
+  return report;
+}
+
+Result<Values> TinySaDevice::run(Id const &action, Values const &arguments, Progress &progress) {
+  (void)arguments; // single_sweep takes none
+  auto const kept = finish_scan(progress);
+  if (!kept) {
+    return std::unexpected(kept.error());
+  }
+  if (kept.has_value()) {
+    pending_frame = *kept;
+  }
+  if (action == "single_sweep") {
+    armed = true; // acquire delivers the armed scan (§4.5)
+    return Values{};
+  }
+  return std::unexpected(Error{.code = Code::unsupported, .message = "tinysa: unknown action", .id = action});
+}
+
+} // namespace rfbench::plugins::tinysa

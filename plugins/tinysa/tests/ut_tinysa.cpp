@@ -23,117 +23,117 @@
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
-#include "tinysa_device.hpp"
+#include "rfbench/plugins/tinysa/tinysa_device.hpp"
 
 namespace {
 
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::tinysa;
-using steady_time = std::chrono::steady_clock::time_point;
+using SteadyTime = std::chrono::steady_clock::time_point;
 using namespace std::chrono_literals;
 
 // The scripted Progress and Sink of the replay: it records busy states and frames; pause_after_checks makes the n-th
 // stop check return pause, and pause_after_frames stops acquire once n frames have arrived.
 class TestProgress final : public Sink {
 public:
-  void report(double, std::string_view) override {}
-  void busy_until(steady_time expected_end, std::string_view) override {
-    std::lock_guard lock{mutex_};
-    busy_ends_.push_back(expected_end);
+  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
+  void busy_until(SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
+    std::scoped_lock const lock{mutex};
+    busy_end_times.push_back(expected_end);
   }
   void not_busy() override {
-    std::lock_guard lock{mutex_};
-    ++not_busy_count_;
+    std::scoped_lock const lock{mutex};
+    ++not_busy_calls;
   }
   [[nodiscard]] StopReason stop_requested() const override {
-    if (close_.load()) {
+    if (close_requested.load()) {
       return StopReason::close;
     }
-    if (pause_after_frames_ != 0) {
-      std::lock_guard lock{mutex_};
-      if (frames_.size() >= pause_after_frames_) {
+    if (pause_after_frame_count != 0) {
+      std::scoped_lock const lock{mutex};
+      if (received_frames.size() >= pause_after_frame_count) {
         return StopReason::pause;
       }
     }
-    if (pause_after_checks_ >= 0 && ++stop_checks_ >= pause_after_checks_) {
+    if (pause_after_check_count >= 0 && ++stop_checks >= pause_after_check_count) {
       return StopReason::pause;
     }
     return StopReason::none;
   }
   void frame(Frame frame) override {
-    std::lock_guard lock{mutex_};
-    frames_.push_back(std::make_shared<Frame>(std::move(frame)));
+    std::scoped_lock const lock{mutex};
+    received_frames.push_back(std::make_shared<Frame>(std::move(frame)));
   }
-  void changed(Values values, std::uint64_t) override {
-    std::lock_guard lock{mutex_};
-    changed_.push_back(std::move(values));
+  void changed(Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {
+    std::scoped_lock const lock{mutex};
+    changed_values.push_back(std::move(values));
   }
   void schema_changed() override {}
 
   void pause_after_checks(int count) {
-    stop_checks_.store(0);
-    pause_after_checks_ = count;
+    stop_checks.store(0);
+    pause_after_check_count = count;
   }
-  void pause_after_frames(std::size_t count) { pause_after_frames_ = count; }
+  void pause_after_frames(std::size_t count) { pause_after_frame_count = count; }
   void stop_pausing() {
-    pause_after_checks_ = -1;
-    pause_after_frames_ = 0;
+    pause_after_check_count = -1;
+    pause_after_frame_count = 0;
   }
-  void request_close() { close_.store(true); }
+  void request_close() { close_requested.store(true); }
 
   [[nodiscard]] std::vector<std::shared_ptr<Frame const>> frames() const {
-    std::lock_guard lock{mutex_};
-    return std::vector<std::shared_ptr<Frame const>>{frames_.begin(), frames_.end()};
+    std::scoped_lock const lock{mutex};
+    return std::vector<std::shared_ptr<Frame const>>{received_frames.begin(), received_frames.end()};
   }
-  [[nodiscard]] std::vector<steady_time> busy_ends() const {
-    std::lock_guard lock{mutex_};
-    return busy_ends_;
+  [[nodiscard]] std::vector<SteadyTime> busy_ends() const {
+    std::scoped_lock const lock{mutex};
+    return busy_end_times;
   }
   [[nodiscard]] std::size_t not_busy_count() const {
-    std::lock_guard lock{mutex_};
-    return not_busy_count_;
+    std::scoped_lock const lock{mutex};
+    return not_busy_calls;
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::atomic<bool> close_{false};
-  mutable std::atomic<int> stop_checks_{0};
-  std::atomic<int> pause_after_checks_{-1};
-  std::atomic<std::size_t> pause_after_frames_{0};
-  std::vector<std::shared_ptr<Frame>> frames_;
-  std::vector<steady_time> busy_ends_;
-  std::size_t not_busy_count_ = 0;
-  std::vector<Values> changed_;
+  mutable std::mutex mutex;
+  std::atomic<bool> close_requested{false};
+  mutable std::atomic<int> stop_checks{0};
+  std::atomic<int> pause_after_check_count{-1};
+  std::atomic<std::size_t> pause_after_frame_count{0};
+  std::vector<std::shared_ptr<Frame>> received_frames;
+  std::vector<SteadyTime> busy_end_times;
+  std::size_t not_busy_calls = 0;
+  std::vector<Values> changed_values;
 };
 
 class QuietHost final : public Host {
 public:
-  void log(Level, std::string) override {}
+  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
 // A host that keeps every line it is given and tells a plugin which level it keeps.
 class LoggingHost final : public Host {
 public:
-  explicit LoggingHost(Level kept) : kept_{kept} {}
+  explicit LoggingHost(Level kept) : kept_level{kept} {}
 
-  void log(Level, std::string message) override {
-    std::lock_guard lock{mutex_};
-    lines_.push_back(std::move(message));
+  void log([[maybe_unused]] Level level, std::string message) override {
+    std::scoped_lock const lock{mutex};
+    logged_lines.push_back(std::move(message));
   }
-  [[nodiscard]] Level log_level() const override { return kept_; }
+  [[nodiscard]] Level log_level() const override { return kept_level; }
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 
   [[nodiscard]] std::vector<std::string> lines() const {
-    std::lock_guard lock{mutex_};
-    return lines_;
+    std::scoped_lock const lock{mutex};
+    return logged_lines;
   }
 
 private:
-  Level kept_;
-  mutable std::mutex mutex_;
-  std::vector<std::string> lines_;
+  Level kept_level;
+  mutable std::mutex mutex;
+  std::vector<std::string> logged_lines;
 };
 
 /**
@@ -172,27 +172,27 @@ public:
   explicit Session(char const *name) {
     auto stream = transport::replay(recording(name));
     if (!stream) {
-      message_ = stream.error().message;
+      open_message = stream.error().message;
       return;
     }
-    auto device = open_tinysa(std::move(*stream), host_, progress_);
+    auto device = open_tinysa(std::move(*stream), host, test_progress);
     if (!device) {
-      message_ = device.error().message;
+      open_message = device.error().message;
       return;
     }
-    device_ = std::move(*device);
+    opened_device = std::move(*device);
   }
 
-  [[nodiscard]] bool ok() const { return device_ != nullptr; }
-  [[nodiscard]] std::string const &message() const { return message_; }
-  Device &device() { return *device_; }
-  TestProgress &progress() { return progress_; }
+  [[nodiscard]] bool ok() const { return opened_device != nullptr; }
+  [[nodiscard]] std::string const &message() const { return open_message; }
+  Device &device() { return *opened_device; }
+  TestProgress &progress() { return test_progress; }
 
 private:
-  QuietHost host_;
-  TestProgress progress_;
-  std::unique_ptr<Device> device_;
-  std::string message_;
+  QuietHost host;
+  TestProgress test_progress;
+  std::unique_ptr<Device> opened_device;
+  std::string open_message;
 };
 
 // Opens a replayed recording; a failed open fails the test.
@@ -213,22 +213,35 @@ std::unique_ptr<Session> open_session(char const *name) {
 
 // The `data` of one JSONL line, with the escapes of the recorder undone; "" for a line without data.
 std::string line_data(std::string_view line) {
-  const auto data_key = line.find("\"data\":\"");
+  const auto data_key = line.find(R"("data":")");
   if (data_key == std::string_view::npos) {
     return {};
   }
   std::string out;
   for (std::size_t i = data_key + 8; i < line.size();) {
-    const char c = line[i];
-    if (c == '"') {
+    const char current = line[i];
+    if (current == '"') {
       break;
     }
-    if (c == '\\' && i + 1 < line.size()) {
+    if (current == '\\' && i + 1 < line.size()) {
       const char next = line[i + 1];
-      out += next == 'r' ? '\r' : next == 'n' ? '\n' : next == 't' ? '\t' : next;
+      switch (next) {
+      case 'r':
+        out += '\r';
+        break;
+      case 'n':
+        out += '\n';
+        break;
+      case 't':
+        out += '\t';
+        break;
+      default:
+        out += next;
+        break;
+      }
       i += 2;
     } else {
-      out += c;
+      out += current;
       ++i;
     }
   }
@@ -237,8 +250,8 @@ std::string line_data(std::string_view line) {
 
 std::vector<std::string> split_tokens(std::string_view command) {
   std::vector<std::string> tokens;
-  std::istringstream in{std::string{command}};
-  for (std::string token; in >> token;) {
+  std::istringstream input{std::string{command}};
+  for (std::string token; input >> token;) {
     tokens.push_back(token);
   }
   return tokens;
@@ -254,7 +267,7 @@ bool is_never_send(std::string_view command) {
                                                          "deviceid",   "usart_cfg",   "if1",         "reset",
                                                          "selftest",   "test",        "touchcal",    "touchtest",
                                                          "sd_delete",  "wait"};
-  if (std::find(whole.begin(), whole.end(), tokens[0]) != whole.end()) {
+  if (std::ranges::find(whole, tokens[0]) != whole.end()) {
     return true;
   }
   bool const has_argument = tokens.size() > 1;
@@ -330,7 +343,7 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
   ASSERT_FALSE(context.serial_ports.empty());
   TinySaDriver driver;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u) << "only the tinySA4 port matches; the NanoVNA shares the USB ID (§1)";
+  ASSERT_EQ(found.size(), 1U) << "only the tinySA4 port matches; the NanoVNA shares the USB ID (§1)";
   EXPECT_EQ(found[0].address, "tinysa:/dev/ttyACM0");
   EXPECT_EQ(found[0].label, "tinySA4");
   EXPECT_TRUE(found[0].serial.empty()); // the CDC serial is 400 on every unit (§1)
@@ -341,10 +354,10 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
 TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs-tinysa-org");
-  ASSERT_EQ(context.serial_ports.size(), 1u);
+  ASSERT_EQ(context.serial_ports.size(), 1U);
   TinySaDriver driver;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u);
+  ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found[0].address, "tinysa:/dev/ttyACM0");
   EXPECT_EQ(found[0].label, "tinySA4");
   EXPECT_EQ(found[0].serial, "2052305B2039");
@@ -355,12 +368,12 @@ TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
 TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs");
-  ASSERT_EQ(context.serial_ports.size(), 3u);
+  ASSERT_EQ(context.serial_ports.size(), 3U);
   TinySaDriver driver;
 
   context.configured = {"tinysa:/dev/ttyACM0", "tinysa:/dev/ttyACM1", "sim:analyzer"}; // ttyACM1 is the NanoVNA
   auto const plain = driver.discover(context);
-  ASSERT_EQ(plain.size(), 1u);
+  ASSERT_EQ(plain.size(), 1U);
   EXPECT_EQ(plain[0].address, "tinysa:/dev/ttyACM0");
   EXPECT_EQ(plain[0].label, "tinySA4"); // the identity comes from sysfs, not from the address (§1)
   EXPECT_TRUE(plain[0].serial.empty());
@@ -377,12 +390,12 @@ TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
 
   context.configured = {"tinysa:" + link.string()};
   auto const linked = driver.discover(context);
-  ASSERT_EQ(linked.size(), 1u) << "the port is listed under the configured address, not again under its own path (§1)";
+  ASSERT_EQ(linked.size(), 1U) << "the port is listed under the configured address, not again under its own path (§1)";
   EXPECT_EQ(linked[0].address, "tinysa:" + link.string());
 
   context.configured = {"tinysa:" + link.string(), "tinysa:/dev/ttyACM0"};
   auto const both = driver.discover(context);
-  ASSERT_EQ(both.size(), 1u) << "two configured addresses for one port list only the first (§1)";
+  ASSERT_EQ(both.size(), 1U) << "two configured addresses for one port list only the first (§1)";
   EXPECT_EQ(both[0].address, "tinysa:" + link.string());
 
   std::filesystem::remove_all(dir, ec);
@@ -397,7 +410,7 @@ TEST(TinySa, NoRecordingContainsANeverSendCommand) {
     std::ifstream file{entry.path()};
     std::string line;
     while (std::getline(file, line)) {
-      if (line.find("\"dir\":\"tx\"") == std::string::npos) {
+      if (line.find(R"("dir":"tx")") == std::string::npos) {
         continue;
       }
       ++lines;
@@ -405,18 +418,18 @@ TEST(TinySa, NoRecordingContainsANeverSendCommand) {
       EXPECT_FALSE(is_never_send(command)) << entry.path().filename() << ": never-send command '" << command << "'";
     }
   }
-  EXPECT_GT(lines, 0u) << "the recordings hold no tx lines";
+  EXPECT_GT(lines, 0U) << "the recordings hold no tx lines";
 }
 
 TEST(TinySaTrace, ATraceHostSeesEveryExchange) {
   auto const lines = open_logging("ATinySaOpens", Level::trace);
-  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("> "); }));
-  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](std::string const &line) { return line.starts_with("< "); }));
+  EXPECT_TRUE(std::ranges::any_of(lines, [](std::string const &line) { return line.starts_with("> "); }));
+  EXPECT_TRUE(std::ranges::any_of(lines, [](std::string const &line) { return line.starts_with("< "); }));
 }
 
 TEST(TinySaTrace, AHostBelowTraceSeesNoExchange) {
   auto const lines = open_logging("ATinySaOpens", Level::debug);
-  EXPECT_FALSE(std::any_of(lines.begin(), lines.end(), &is_traffic)) << "the plugin built a trace line it need not";
+  EXPECT_FALSE(std::ranges::any_of(lines, &is_traffic)) << "the plugin built a trace line it need not";
 }
 
 TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
@@ -427,15 +440,14 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
                          "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "preamp", "spur_removal",
                          "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous"}) {
-    EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
-                            [&](Parameter const &p) { return p.id == id; }))
+    EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; }))
         << "no parameter " << id;
   }
-  ASSERT_EQ(schema.streams.size(), 1u);
+  ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams[0].id, "spectrum");
-  ASSERT_EQ(schema.streams[0].channels.size(), 1u);
+  ASSERT_EQ(schema.streams[0].channels.size(), 1U);
   EXPECT_EQ(schema.streams[0].channels[0], "trace[1]");
-  ASSERT_EQ(schema.actions.size(), 1u);
+  ASSERT_EQ(schema.actions.size(), 1U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
 
   auto const values = session->device().read({}, session->progress()); // read({}) answers every readable value (§4.2)
@@ -601,7 +613,7 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   // A start above the stop collapses the window onto the written start (§2b).
   auto const above = session->device().write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, session->progress());
   ASSERT_TRUE(above.has_value()) << above.error().message;
-  ASSERT_EQ(above->results.size(), 1u);
+  ASSERT_EQ(above->results.size(), 1U);
   EXPECT_EQ(above->results[0].outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(above->results[0].value), stop0 + 10e6);
   auto const collapsed = session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}}, session->progress());
@@ -639,7 +651,7 @@ TEST(TinySa, ATinySaCoercesAPointCountOutsideItsRange) {
   ASSERT_TRUE(session->ok());
   auto const report = session->device().write({{Id{"sweep.points"}, Value{std::int64_t{1000}}}}, session->progress());
   ASSERT_TRUE(report.has_value()) << report.error().message;
-  ASSERT_EQ(report->results.size(), 1u);
+  ASSERT_EQ(report->results.size(), 1U);
   EXPECT_EQ(report->results[0].outcome, Outcome::coerced);
   ASSERT_TRUE(std::get_if<std::int64_t>(&report->results[0].value) != nullptr);
   EXPECT_EQ(std::get<std::int64_t>(report->results[0].value), 450); // the model's maximum
@@ -705,22 +717,22 @@ Value const *provenance_value(Frame const &frame, std::string_view id) {
 TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   auto matrix = open_matrix();
   ASSERT_TRUE(matrix.report.has_value());
-  EXPECT_EQ(matrix.report->settings_sequence, 2u); // the matrix moved shaping values: the counter moved once (§6.1)
+  EXPECT_EQ(matrix.report->settings_sequence, 2U); // the matrix moved shaping values: the counter moved once (§6.1)
   Session &session = *matrix.session;
   session.progress().pause_after_frames(1);
   auto const acquired = session.device().acquire(session.progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = session.progress().frames();
-  ASSERT_EQ(frames.size(), 1u);
+  ASSERT_EQ(frames.size(), 1U);
   auto const &frame = *frames[0];
   EXPECT_EQ(frame.stream, "spectrum");
-  EXPECT_EQ(frame.settings_sequence, 2u); // the sequence current when the sweep started (§6.1)
+  EXPECT_EQ(frame.settings_sequence, 2U); // the sequence current when the sweep started (§6.1)
   auto const *grid = std::get_if<Grid>(&frame.x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_DOUBLE_EQ(grid->start, 88e6);
   EXPECT_DOUBLE_EQ(grid->stop, 108e6);
-  ASSERT_EQ(frame.channels.size(), 1u);
+  ASSERT_EQ(frame.channels.size(), 1U);
   EXPECT_EQ(frame.channels[0].id, "trace[1]");
   EXPECT_EQ(frame.channels[0].unit, "dBm");
   auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
@@ -752,11 +764,11 @@ TEST(TinySa, ATinySaLongScanReportsBusy) {
   EXPECT_GE(first, 27.97s); // the estimate is the device's sweeptime 23.31 s × 1.2 + 0.5 s = 28.47 s, ±0.5 s (§2b)
   EXPECT_LE(first, 28.97s);
   auto const frames = session->progress().frames();
-  ASSERT_EQ(frames.size(), 1u);
+  ASSERT_EQ(frames.size(), 1U);
   auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_DOUBLE_EQ(grid->start, 88e6);
-  EXPECT_GT(session->progress().not_busy_count(), 0u) << "reading the scan's output clears busy (§2b)";
+  EXPECT_GT(session->progress().not_busy_count(), 0U) << "reading the scan's output clears busy (§2b)";
 }
 
 // A copy of the FM session with 120 quiet lines between the scan command and its output: the 6 s of quiet slices run
@@ -771,14 +783,14 @@ TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const busy_ends = session->progress().busy_ends();
-  ASSERT_GE(busy_ends.size(), 2u) << "the 120 quiet slices run the scan past its announced end (§2b)";
+  ASSERT_GE(busy_ends.size(), 2U) << "the 120 quiet slices run the scan past its announced end (§2b)";
   EXPECT_GT(busy_ends[1], busy_ends[0]) << "past the announced end the plugin announces 50 % more (§2b)";
   auto const estimate = busy_ends[0] - before;
   EXPECT_GE(estimate, 4.99s); // the estimate is the device's raised sweeptime 4.159 s × 1.2 + 0.5 s = 5.49 s, ±0.5 s (§2b)
   EXPECT_LE(estimate, 5.99s);
   auto const frames = session->progress().frames();
-  ASSERT_EQ(frames.size(), 1u);
-  EXPECT_EQ(session->progress().not_busy_count(), 1u) << "reading the scan's output clears busy once (§2b)";
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(session->progress().not_busy_count(), 1U) << "reading the scan's output clears busy once (§2b)";
 }
 
 // The runner session, driven past its setup: the session's own batch write, then the two full reads a runner makes
@@ -811,10 +823,10 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   session->progress().pause_after_frames(1);
   auto const long_scan = session->device().acquire(session->progress());
   ASSERT_TRUE(long_scan.has_value()) << long_scan.error().message;
-  ASSERT_EQ(session->progress().frames().size(), 1u);
+  ASSERT_EQ(session->progress().frames().size(), 1U);
   auto const busy_after_long = session->progress().busy_ends().size();
-  ASSERT_GT(busy_after_long, 0u) << "the long scan announced busy (§2b)";
-  ASSERT_EQ(session->progress().not_busy_count(), 1u) << "reading the long scan's output clears busy (§2b)";
+  ASSERT_GT(busy_after_long, 0U) << "the long scan announced busy (§2b)";
+  ASSERT_EQ(session->progress().not_busy_count(), 1U) << "reading the long scan's output clears busy (§2b)";
 
   auto const window = session->device().write(short_window(), session->progress());
   ASSERT_TRUE(window.has_value()) << window.error().message;
@@ -822,11 +834,11 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   auto const short_scan = session->device().acquire(session->progress());
   ASSERT_TRUE(short_scan.has_value()) << short_scan.error().message;
   auto const frames = session->progress().frames();
-  ASSERT_EQ(frames.size(), 2u);
-  EXPECT_EQ(std::get<Grid>(frames[1]->x.points).count, 200u);
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(std::get<Grid>(frames[1]->x.points).count, 200U);
   EXPECT_EQ(session->progress().busy_ends().size(), busy_after_long)
       << "new settings: estimate 462 ms × 1.2 + 0.5 s = 1.05 s, not the long scan's duration: no busy (§2b)";
-  EXPECT_EQ(session->progress().not_busy_count(), 1u);
+  EXPECT_EQ(session->progress().not_busy_count(), 1U);
 }
 
 TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
@@ -837,14 +849,14 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   session->progress().pause_after_checks(6);
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
-  ASSERT_EQ(session->progress().frames().size(), 1u);
+  ASSERT_EQ(session->progress().frames().size(), 1U);
   session->progress().stop_pausing();
   auto const not_busy_before = session->progress().not_busy_count();
   auto const report = session->device().write({{Id{"rbw"}, Value{1000.0}}}, session->progress());
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(session->progress().not_busy_count(), not_busy_before + 1)
       << "the write clears busy when it has read the pending scan's output (§2b end, §4.5)";
-  EXPECT_EQ(report->settings_sequence, 3u); // session batch moved 1 to 2, this write to 3; the frame drops (§6.1, §2b)
+  EXPECT_EQ(report->settings_sequence, 3U); // session batch moved 1 to 2, this write to 3; the frame drops (§6.1, §2b)
   auto const *rbw = result_for(*report, "rbw");
   ASSERT_TRUE(rbw != nullptr);
   EXPECT_NE(rbw->outcome, Outcome::rejected);
@@ -853,8 +865,8 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto const resumed = session->device().acquire(session->progress());
   ASSERT_TRUE(resumed.has_value()) << resumed.error().message;
   auto const frames = session->progress().frames();
-  ASSERT_EQ(frames.size(), 2u);
-  EXPECT_EQ(frames[1]->settings_sequence, 3u); // the next frame is the new scan, not the dropped pending one (§2b)
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[1]->settings_sequence, 3U); // the next frame is the new scan, not the dropped pending one (§2b)
   auto const *provenance = provenance_value(*frames[1], "rbw");
   ASSERT_TRUE(provenance != nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance), 1e3);
@@ -866,7 +878,7 @@ TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending (§2b)
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
-  ASSERT_EQ(session->progress().frames().size(), 1u);
+  ASSERT_EQ(session->progress().frames().size(), 1U);
   session->progress().stop_pausing();
   auto const values = session->device().read({Id{"mode"}}, session->progress()); // read finishes the pending scan
   ASSERT_TRUE(values.has_value()) << values.error().message;
@@ -875,8 +887,8 @@ TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto const resumed = session->device().acquire(session->progress());
   ASSERT_TRUE(resumed.has_value()) << resumed.error().message; // no scan is sent: the kept frame comes first (§2b)
   auto const frames = session->progress().frames();
-  ASSERT_EQ(frames.size(), 2u);
-  EXPECT_EQ(frames[1]->settings_sequence, 2u); // the finished pending scan keeps the sequence it was sent under
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[1]->settings_sequence, 2U); // the finished pending scan keeps the sequence it was sent under
   auto const *provenance = provenance_value(*frames[1], "rbw");
   ASSERT_TRUE(provenance != nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance), 3e3); // the kept frame was taken under the old settings
@@ -896,11 +908,11 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
   ASSERT_TRUE(armed.has_value()) << armed.error().message; // arming sends nothing (§4.4)
   auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own (§4.5)
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
-  EXPECT_EQ(session->progress().frames().size(), 1u);
+  EXPECT_EQ(session->progress().frames().size(), 1U);
   // The recording ends after the one scan: a second `scanraw` line would fail on the replay.
   auto const again = session->device().acquire(session->progress());
   ASSERT_TRUE(again.has_value()) << "the arming was used up: " << again.error().message;
-  EXPECT_EQ(session->progress().frames().size(), 1u);
+  EXPECT_EQ(session->progress().frames().size(), 1U);
 }
 
 // The fake stream of ATinySaDrainsPendingInputAtOpen (§5): the last session's pending scan output ending in its
@@ -908,39 +920,37 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
 // commands in order.
 class DrainStream final : public transport::Stream {
 public:
-  DrainStream() {
-    buffer_ = "stale scan output\r\n"; // what the last session left pending (§3)
-    buffer_ += "ch> "; // the pending output ends with its prompt: read as an answer it would desync the stream
-  }
+  // What the last session left pending (§3), ending with its prompt: read as an answer it would desync the stream.
+  DrainStream() : buffer("stale scan output\r\nch> ") {}
   transport::Result<void> write(std::string_view data) override {
     if (data == "\r") {
-      streaming_ = false;
-      buffer_ += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped (§2b)
+      streaming = false;
+      buffer += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped (§2b)
     } else {
-      buffer_ += answers_[answer_++];
+      buffer += answers[answer_index++];
     }
     return {};
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
-    auto const pos = buffer_.find(delimiter);
+    auto const pos = buffer.find(delimiter);
     if (pos != std::string::npos) {
-      std::string out = buffer_.substr(0, pos + delimiter.size());
-      buffer_.erase(0, pos + delimiter.size());
+      std::string out = buffer.substr(0, pos + delimiter.size());
+      buffer.erase(0, pos + delimiter.size());
       return out;
     }
-    if (streaming_) {
-      buffer_.append(64, '\x7f'); // the running binary stream: input arrives, never a prompt
+    if (streaming) {
+      buffer.append(64, '\x7f'); // the running binary stream: input arrives, never a prompt
     }
     std::this_thread::sleep_for(timeout);
-    return std::unexpected(transport::Error{transport::Status::timeout, "the fake stream holds no prompt"});
+    return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "the fake stream holds no prompt"});
   }
   void discard_input() override {}
 
 private:
-  bool streaming_ = true;
-  std::string buffer_;
-  std::size_t answer_ = 0;
-  std::vector<std::string> const answers_{"version\r\ntinySA4_v1.4-347\r\nch> ",
+  bool streaming = true;
+  std::string buffer;
+  std::size_t answer_index = 0;
+  std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
                                           "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
                                           "output off\r\nch> ",
                                           "mode low input\r\nch> ",

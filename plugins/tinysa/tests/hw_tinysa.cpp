@@ -4,7 +4,7 @@
 // antenna: the generator stays off and nothing here transmits; ATinySaSweepsTheFmBand (level 2) skips unless
 // RFBENCH_TINYSA_ANTENNA=1.
 
-#include <cstdio>
+#include <print>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -28,7 +29,7 @@
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
-#include "tinysa_device.hpp"
+#include "rfbench/plugins/tinysa/tinysa_device.hpp"
 
 namespace {
 
@@ -42,33 +43,33 @@ bool value_equals(Value const &left, Value const &right) {
     return false;
   }
   return std::visit(
-      [&](auto const &a) -> bool {
-        using T = std::decay_t<decltype(a)>;
+      [&](auto const &lhs) -> bool {
+        using T = std::decay_t<decltype(lhs)>;
         if constexpr (std::is_same_v<T, device::Table>) {
-          auto const &b = std::get<device::Table>(right);
-          return a.columns == b.columns && a.rows == b.rows;
+          auto const &rhs = std::get<device::Table>(right);
+          return lhs.columns == rhs.columns && lhs.rows == rhs.rows;
         } else {
-          return a == std::get<T>(right);
+          return lhs == std::get<T>(right);
         }
       },
       left);
 }
 using namespace std::chrono_literals;
-using steady_time = std::chrono::steady_clock::time_point;
+using SteadyTime = std::chrono::steady_clock::time_point;
 
 bool hardware_requested() {
-  const char *value = std::getenv("RFBENCH_HARDWARE");
+  const char *value = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   return value != nullptr && std::string_view{value} == "1";
 }
 
 // The level-2 variable of ATinySaSweepsTheFmBand: an antenna on the RF port (plan P5h).
 bool antenna_requested() {
-  const char *value = std::getenv("RFBENCH_TINYSA_ANTENNA");
+  const char *value = std::getenv("RFBENCH_TINYSA_ANTENNA"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   return value != nullptr && std::string_view{value} == "1";
 }
 
 std::optional<std::filesystem::path> record_dir() {
-  const char *value = std::getenv("RFBENCH_RECORD_DIR");
+  const char *value = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   if (value == nullptr || std::string_view{value}.empty()) {
     return std::nullopt;
   }
@@ -78,87 +79,87 @@ std::optional<std::filesystem::path> record_dir() {
 // What the device changed by itself or a call reported; also the Progress of plain calls.
 class BenchSink final : public Sink {
 public:
-  void report(double, std::string_view) override {}
-  void busy_until(steady_time expected_end, std::string_view) override {
+  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
+  void busy_until(SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
     {
-      std::lock_guard lock{mutex_};
-      busy_ends_.push_back(expected_end);
+      std::scoped_lock const lock{mutex};
+      busy_end_times.push_back(expected_end);
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
   void not_busy() override {
     {
-      std::lock_guard lock{mutex_};
-      ++not_busy_count_;
+      std::scoped_lock const lock{mutex};
+      ++not_busy_calls;
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
   [[nodiscard]] StopReason stop_requested() const override {
-    if (close_.load()) {
+    if (close_requested.load()) {
       return StopReason::close;
     }
-    std::lock_guard lock{mutex_};
-    if (pause_after_frames_ != 0 && frames_.size() >= pause_after_frames_) {
+    std::scoped_lock const lock{mutex};
+    if (pause_after_frame_count != 0 && received_frames.size() >= pause_after_frame_count) {
       return StopReason::pause;
     }
     return StopReason::none;
   }
   void frame(Frame frame) override {
     {
-      std::lock_guard lock{mutex_};
-      frames_.push_back(std::make_shared<Frame>(std::move(frame)));
+      std::scoped_lock const lock{mutex};
+      received_frames.push_back(std::make_shared<Frame>(std::move(frame)));
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
-  void changed(Values values, std::uint64_t) override {
+  void changed(Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {
     {
-      std::lock_guard lock{mutex_};
-      changed_.push_back(std::move(values));
+      std::scoped_lock const lock{mutex};
+      changed_values.push_back(std::move(values));
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
   void schema_changed() override {}
 
-  void request_close() { close_.store(true); }
-  void pause_after_frames(std::size_t count) { pause_after_frames_ = count; }
+  void request_close() { close_requested.store(true); }
+  void pause_after_frames(std::size_t count) { pause_after_frame_count = count; }
 
   [[nodiscard]] bool wait_busy(std::chrono::milliseconds timeout) {
-    std::unique_lock lock{mutex_};
-    return cv_.wait_for(lock, timeout, [&] { return !busy_ends_.empty(); });
+    std::unique_lock lock{mutex};
+    return condition.wait_for(lock, timeout, [&] { return !busy_end_times.empty(); });
   }
 
   [[nodiscard]] std::vector<std::shared_ptr<Frame const>> frames() const {
-    std::lock_guard lock{mutex_};
-    return std::vector<std::shared_ptr<Frame const>>{frames_.begin(), frames_.end()};
+    std::scoped_lock const lock{mutex};
+    return std::vector<std::shared_ptr<Frame const>>{received_frames.begin(), received_frames.end()};
   }
   [[nodiscard]] std::size_t frame_count() const {
-    std::lock_guard lock{mutex_};
-    return frames_.size();
+    std::scoped_lock const lock{mutex};
+    return received_frames.size();
   }
-  [[nodiscard]] std::vector<steady_time> busy_ends() const {
-    std::lock_guard lock{mutex_};
-    return busy_ends_;
+  [[nodiscard]] std::vector<SteadyTime> busy_ends() const {
+    std::scoped_lock const lock{mutex};
+    return busy_end_times;
   }
   [[nodiscard]] std::size_t not_busy_count() const {
-    std::lock_guard lock{mutex_};
-    return not_busy_count_;
+    std::scoped_lock const lock{mutex};
+    return not_busy_calls;
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::condition_variable cv_;
-  std::atomic<bool> close_{false};
-  std::size_t pause_after_frames_ = 0;
-  std::vector<std::shared_ptr<Frame>> frames_;
-  std::vector<steady_time> busy_ends_;
-  std::size_t not_busy_count_ = 0;
-  std::vector<Values> changed_;
+  mutable std::mutex mutex;
+  std::condition_variable condition;
+  std::atomic<bool> close_requested{false};
+  std::size_t pause_after_frame_count = 0;
+  std::vector<std::shared_ptr<Frame>> received_frames;
+  std::vector<SteadyTime> busy_end_times;
+  std::size_t not_busy_calls = 0;
+  std::vector<Values> changed_values;
 };
 
 // A Host that swallows the log; recordings always carry a path here.
 class QuietHost final : public Host {
 public:
-  void log(Level, std::string) override {}
+  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
@@ -173,13 +174,13 @@ protected:
     if (found.empty()) {
       GTEST_SKIP() << "no tinySA (USB 0483:5740 or 1781:0a44, product tinySA*) on the bus"; // level 1 skips when the instrument is absent
     }
-    ASSERT_EQ(found.size(), 1u) << "more than one tinySA: which one is the bench unit?";
-    port_path_ = found[0].address.substr(std::strlen("tinysa:"));
+    ASSERT_EQ(found.size(), 1U) << "more than one tinySA: which one is the bench unit?";
+    port_path = found[0].address.substr(std::strlen("tinysa:"));
   }
 
   void TearDown() override {
-    device_.reset();
-    if (!port_path_) {
+    device.reset();
+    if (!port_path) {
       return;
     }
     // The reopen of tinysa.md §5: its open sends `output off` and shows the port answers again.
@@ -196,13 +197,13 @@ protected:
 
   // Opens through the driver; with RFBENCH_RECORD_DIR set and `record` asked, to <dir>/<test>.jsonl (§5).
   Result<std::unique_ptr<Device>> open_recorded(char const *test_name) {
-    std::string address = "tinysa:" + *port_path_;
+    std::string address = "tinysa:" + *port_path;
     if (auto const dir = record_dir()) {
       std::filesystem::create_directories(*dir);
       address += "?record=" + (*dir / (std::string{test_name} + ".jsonl")).string();
     }
     TinySaDriver driver;
-    return driver.open(address, host_, progress_);
+    return driver.open(address, host, progress);
   }
 
   Result<std::unique_ptr<Device>> open_device(bool recorded) {
@@ -210,39 +211,39 @@ protected:
       return open_recorded(::testing::UnitTest::GetInstance()->current_test_info()->name());
     }
     TinySaDriver driver;
-    return driver.open("tinysa:" + *port_path_, host_, progress_);
+    return driver.open("tinysa:" + *port_path, host, progress);
   }
 
   // Opens the test's recorded session and hands it to the test.
   void open() {
     auto opened = open_device(true);
     ASSERT_TRUE(opened.has_value()) << opened.error().message;
-    device_ = std::move(*opened);
+    device = std::move(*opened);
   }
 
   // Writes and checks one value came back as the device reports it.
   void expect_write_ok(Values const &changes, char const *what) {
-    auto report = device_->write(changes, progress_);
+    auto report = device->write(changes, progress);
     ASSERT_TRUE(report.has_value()) << what << ": " << report.error().message;
     for (auto const &result : report->results) {
       EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
     }
   }
 
-  QuietHost host_;
-  BenchSink progress_; // the Progress of open, read, write and run
-  std::optional<std::string> port_path_;
-  std::unique_ptr<Device> device_;
+  QuietHost host;
+  BenchSink progress; // the Progress of open, read, write and run
+  std::optional<std::string> port_path;
+  std::unique_ptr<Device> device;
 };
 
 TEST_F(TinySaHardware, ATinySaIsDiscovered) {
   auto const found = discover_tinysa(); // discovery opens no port (§10); the identity is sysfs'
-  ASSERT_EQ(found.size(), 1u);
-  EXPECT_EQ(found[0].address, "tinysa:" + *port_path_);
+  ASSERT_EQ(found.size(), 1U);
+  EXPECT_EQ(found[0].address, "tinysa:" + *port_path);
   EXPECT_TRUE(found[0].label.starts_with("tinySA")) << found[0].label;
   EXPECT_FALSE(found[0].in_use);
   for (auto const &port : transport::list_usb_serial_ports()) {
-    if (port.path != *port_path_) {
+    if (port.path != *port_path) {
       continue;
     }
     bool const stm32_id = port.vendor_id == 0x0483 && port.product_id == 0x5740;
@@ -256,21 +257,20 @@ TEST_F(TinySaHardware, ATinySaIsDiscovered) {
 
 TEST_F(TinySaHardware, ATinySaOpens) {
   open();
-  auto const schema = device_->schema();
+  auto const schema = device->schema();
   EXPECT_NE(schema.device_label.find("tinySA"), std::string::npos) << schema.device_label;
   EXPECT_NE(schema.device_label.find('('), std::string::npos) << "model (firmware)" << schema.device_label; // §2b
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.points", "rbw", "attenuation", "sweep_time",
                          "preamp", "spur_removal", "ref_level", "display.range", "battery", "status", "continuous"}) {
-    EXPECT_TRUE(std::any_of(schema.parameters.begin(), schema.parameters.end(),
-                            [&](Parameter const &p) { return p.id == id; }))
+    EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; }))
         << "no parameter " << id;
   }
-  ASSERT_EQ(schema.streams.size(), 1u);
+  ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams[0].id, "spectrum");
-  ASSERT_EQ(schema.actions.size(), 1u);
+  ASSERT_EQ(schema.actions.size(), 1U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
 
-  auto const values = device_->read({}, progress_); // read({}) after open answers the full schema (§4.2)
+  auto const values = device->read({}, progress); // read({}) after open answers the full schema (§4.2)
   ASSERT_TRUE(values.has_value()) << values.error().message;
   // A pointer, not a default Value: a missing id fails this test, it does not abort the binary on std::get.
   auto find = [&](char const *id) -> Value const * {
@@ -310,13 +310,13 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
   expect_write_ok({{Id{"attenuation"}, Value{6.0}}}, "attenuation 6");
   expect_write_ok({{Id{"rbw"}, Value{3000.0}}}, "rbw 3 kHz");
   {
-    auto const values = device_->read({Id{"attenuation"}, Id{"rbw"}}, progress_);
+    auto const values = device->read({Id{"attenuation"}, Id{"rbw"}}, progress);
     ASSERT_TRUE(values.has_value()) << values.error().message;
     EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 6.0); // the device itself answers 6 (§4.2 read-back)
     EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 3000.0);
   }
   expect_write_ok({{Id{"attenuation.auto"}, Value{true}}, {Id{"rbw.auto"}, Value{true}}}, "back to auto");
-  auto const values = device_->read({Id{"attenuation"}, Id{"rbw"}}, progress_);
+  auto const values = device->read({Id{"attenuation"}, Id{"rbw"}}, progress);
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_GE(std::get<double>(values->at(0).second), 0.0);
   EXPECT_GT(std::get<double>(values->at(1).second), 0.0);
@@ -325,7 +325,7 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
   // window-only write reports the raised value in changed (§4.2). RBW is pinned so both raises are sure: at 3 kHz the
   // device needs about 2 ms per span/RBW step, so 1 MHz holds a fraction of a second and 20 MHz needs seconds.
   expect_write_ok({{Id{"rbw"}, Value{3000.0}}}, "rbw 3 kHz for the raise");
-  auto const narrow = device_->write({{Id{"sweep.span"}, Value{1e6}}, {Id{"sweep_time"}, Value{0.003}}}, progress_);
+  auto const narrow = device->write({{Id{"sweep.span"}, Value{1e6}}, {Id{"sweep_time"}, Value{0.003}}}, progress);
   ASSERT_TRUE(narrow.has_value()) << narrow.error().message;
   double const narrow_time = [&] {
     for (auto const &result : narrow->results) {
@@ -337,9 +337,9 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
       return 0.0;
   }();
   EXPECT_GT(narrow_time, 0.003) << "the device raised 3 ms already at the narrow span";
-  auto const widen = device_->write({{Id{"sweep.span"}, Value{20e6}}}, progress_); // window only: the raise must show up
+  auto const widen = device->write({{Id{"sweep.span"}, Value{20e6}}}, progress); // window only: the raise must show up
   ASSERT_TRUE(widen.has_value()) << widen.error().message;
-  ASSERT_EQ(widen->results.size(), 1u);
+  ASSERT_EQ(widen->results.size(), 1U);
   EXPECT_EQ(widen->results[0].outcome, Outcome::applied) << widen->results[0].message;
   bool side_effect_reported = false;
   double widened_time = 0.0;
@@ -351,7 +351,7 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
     }
   }
   EXPECT_TRUE(side_effect_reported) << "the window write did not report the raised sweep time it caused (§4.2)";
-  auto const reread = device_->read({Id{"sweep_time"}}, progress_); // the copy is the read truth after the raise (§2b)
+  auto const reread = device->read({Id{"sweep_time"}}, progress); // the copy is the read truth after the raise (§2b)
   ASSERT_TRUE(reread.has_value()) << reread.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(reread->at(0).second), widened_time);
 }
@@ -381,18 +381,18 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
                   "the parameter matrix and the FM front end");
   BenchSink sink;
   sink.pause_after_frames(1); // one scan, then acquire returns (§4.5)
-  auto const acquired = device_->acquire(sink);
+  auto const acquired = device->acquire(sink);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = sink.frames();
-  ASSERT_EQ(frames.size(), 1u) << "the scan delivered no frame";
+  ASSERT_EQ(frames.size(), 1U) << "the scan delivered no frame";
   auto const &frame = *frames[0];
   EXPECT_EQ(frame.stream, "spectrum");
   auto const *grid = std::get_if<Grid>(&frame.x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_DOUBLE_EQ(grid->start, 88e6);
   EXPECT_DOUBLE_EQ(grid->stop, 108e6);
-  ASSERT_GT(grid->count, 10u);
-  ASSERT_EQ(frame.channels.size(), 1u);
+  ASSERT_GT(grid->count, 10U);
+  ASSERT_EQ(frame.channels.size(), 1U);
   EXPECT_EQ(frame.channels[0].id, "trace[1]");
   auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
   ASSERT_TRUE(data != nullptr);
@@ -401,39 +401,39 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   std::vector<float> levels = *data; // levels plausible: finite, inside -120..-10 dBm (§5)
   for (float const level : levels) {
     ASSERT_TRUE(std::isfinite(level)) << level;
-    EXPECT_GE(level, -120.0f);
-    EXPECT_LE(level, -10.0f);
+    EXPECT_GE(level, -120.0F);
+    EXPECT_LE(level, -10.0F);
   }
   std::ranges::sort(levels);
   float const median = levels[levels.size() / 2];
   float const highest = *std::ranges::max_element(*data);
-  EXPECT_GE(highest, median + 15.0f) << "no FM station 15 dB above the median of 88-108 MHz";
+  EXPECT_GE(highest, median + 15.0F) << "no FM station 15 dB above the median of 88-108 MHz";
 }
 
 // tinysa.md §5: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads
 // back 100 (§2). The unit test of the same name replays this session.
 TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   open();
-  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  auto const before = device->read({Id{"ref_level"}, Id{"display.range"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const ref0 = std::get<double>(before->at(0).second);
   double const range0 = std::get<double>(before->at(1).second);
 
-  auto const report = device_->write({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}}, progress_);
+  auto const report = device->write({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}}, progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
-  ASSERT_EQ(report->results.size(), 2u);
+  ASSERT_EQ(report->results.size(), 2U);
   EXPECT_EQ(report->results[0].outcome, Outcome::applied) << report->results[0].message; // the level reads back unchanged
   EXPECT_DOUBLE_EQ(std::get<double>(report->results[0].value), -30);
   EXPECT_EQ(report->results[1].outcome, Outcome::coerced) << report->results[1].message; // scale 8 rounds up to 10
   EXPECT_DOUBLE_EQ(std::get<double>(report->results[1].value), 100);
 
   // The settings go back to what the session found (bench rules: leave them as found).
-  auto const restore = device_->write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}}, progress_);
+  auto const restore = device->write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}}, progress);
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
   for (auto const &result : restore->results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
   }
-  auto const back = device_->read({Id{"ref_level"}, Id{"display.range"}}, progress_);
+  auto const back = device->read({Id{"ref_level"}, Id{"display.range"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), ref0);
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), range0);
@@ -443,38 +443,38 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
 // The unit test of the same name replays this session.
 TEST_F(TinySaHardware, ATinySaCoercesAWindowWithStartAboveStop) {
   open();
-  auto const before = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const start0 = std::get<double>(before->at(0).second);
   double const stop0 = std::get<double>(before->at(1).second);
 
-  auto const above = device_->write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, progress_);
+  auto const above = device->write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, progress);
   ASSERT_TRUE(above.has_value()) << above.error().message;
-  ASSERT_EQ(above->results.size(), 1u);
+  ASSERT_EQ(above->results.size(), 1U);
   EXPECT_EQ(above->results[0].outcome, Outcome::coerced) << above->results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(above->results[0].value), stop0 + 10e6);
-  auto const collapsed = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const collapsed = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(collapsed.has_value()) << collapsed.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(collapsed->at(0).second), stop0 + 10e6);
   EXPECT_DOUBLE_EQ(std::get<double>(collapsed->at(1).second), stop0 + 10e6); // the span is 0, the device's smallest
 
-  auto const below = device_->write({{Id{"sweep.stop"}, Value{start0}}}, progress_);
+  auto const below = device->write({{Id{"sweep.stop"}, Value{start0}}}, progress);
   ASSERT_TRUE(below.has_value()) << below.error().message;
-  ASSERT_EQ(below->results.size(), 1u);
+  ASSERT_EQ(below->results.size(), 1U);
   EXPECT_EQ(below->results[0].outcome, Outcome::coerced) << below->results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(below->results[0].value), start0);
-  auto const low = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const low = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(low.has_value()) << low.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(low->at(0).second), start0);
   EXPECT_DOUBLE_EQ(std::get<double>(low->at(1).second), start0);
 
   // The window goes back to what the session found (bench rules: leave them as found).
-  auto const restore = device_->write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, progress_);
+  auto const restore = device->write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, progress);
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
   for (auto const &result : restore->results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
   }
-  auto const back = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const back = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), start0);
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
@@ -488,10 +488,10 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   auto const start = std::chrono::steady_clock::now();
   BenchSink sink;
   sink.pause_after_frames(1);
-  auto const acquired = device_->acquire(sink);
+  auto const acquired = device->acquire(sink);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = sink.frames();
-  ASSERT_EQ(frames.size(), 1u);
+  ASSERT_EQ(frames.size(), 1U);
   auto const scan_seconds = std::chrono::duration<double>(frames[0]->time - frames[0]->time_start).count();
   EXPECT_GT(scan_seconds, 10.0) << "the scan was " << scan_seconds << " s: not longer than ten seconds";
   auto const busy_ends = sink.busy_ends();
@@ -501,7 +501,7 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   auto const furthest = *std::ranges::max_element(busy_ends);
   EXPECT_GT(std::chrono::duration<double>(furthest - start).count(), 10.0) << "busy ended too early";
   auto const not_busy_after_long = sink.not_busy_count();
-  EXPECT_GT(not_busy_after_long, 0u) << "the scan's end clears busy (§2b)";
+  EXPECT_GT(not_busy_after_long, 0U) << "the scan's end clears busy (§2b)";
 
   // A short scan after the long one: new settings, so its estimate is the device's sweeptime 462 ms × 1.2 + 0.5 s, not
   // the long scan's duration (§2b).
@@ -512,9 +512,9 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
                    {Id{"sweep_time"}, Value{0.1}}},
                   "a short sweep");
   sink.pause_after_frames(2);
-  auto const short_acquired = device_->acquire(sink);
+  auto const short_acquired = device->acquire(sink);
   ASSERT_TRUE(short_acquired.has_value()) << short_acquired.error().message;
-  ASSERT_EQ(sink.frame_count(), 2u);
+  ASSERT_EQ(sink.frame_count(), 2U);
   EXPECT_EQ(sink.busy_ends().size(), busy_ends.size()) << "the short scan announced busy";
   EXPECT_EQ(sink.not_busy_count(), not_busy_after_long);
 }
@@ -529,21 +529,21 @@ TEST_F(TinySaHardware, ATinySaScansOnceWhenArmed) {
                    {Id{"continuous"}, Value{false}}},
                   "a short stopped sweep");
   BenchSink sink;
-  std::jthread guard{[&](std::stop_token stop) { // acquire must return by itself; this only bounds a failure
+  std::jthread guard{[&](std::stop_token const &stop) { // acquire must return by itself; this only bounds a failure
     for (int i = 0; i < 200 && !stop.stop_requested(); ++i) {
       std::this_thread::sleep_for(100ms);
     }
     sink.request_close();
   }};
-  auto const stopped = device_->acquire(sink);
+  auto const stopped = device->acquire(sink);
   ASSERT_TRUE(stopped.has_value()) << stopped.error().message;
-  EXPECT_EQ(sink.frame_count(), 0u) << "stopped: acquire returns without a scan (§4.5)";
-  auto const armed = device_->run("single_sweep", {}, progress_);
+  EXPECT_EQ(sink.frame_count(), 0U) << "stopped: acquire returns without a scan (§4.5)";
+  auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
-  auto const scanned = device_->acquire(sink);
+  auto const scanned = device->acquire(sink);
   guard.request_stop();
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
-  EXPECT_EQ(sink.frame_count(), 1u) << "an armed acquire delivers exactly one frame and returns (§4.5)";
+  EXPECT_EQ(sink.frame_count(), 1U) << "an armed acquire delivers exactly one frame and returns (§4.5)";
 }
 
 TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits) {
@@ -554,7 +554,7 @@ TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNext
                   "a 30 s sweep");
   BenchSink sink;
   Result<void> acquired = Result<void>{};
-  std::thread scanner([&] { acquired = device_->acquire(sink); });
+  std::thread scanner([&] { acquired = device->acquire(sink); });
   ASSERT_TRUE(sink.wait_busy(10000ms)) << "the 30 s scan never announced busy";
   std::this_thread::sleep_for(5000ms); // the scan runs; the device is deaf
   auto const close_start = std::chrono::steady_clock::now();
@@ -565,94 +565,98 @@ TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNext
   ASSERT_FALSE(acquired.has_value()) << "acquire on close answers cancelled (§4.1)";
   EXPECT_EQ(acquired.error().code, Code::cancelled);
 
-  device_.reset(); // the destructor does not read and does not wait for the deaf device (§4)
+  device.reset(); // the destructor does not read and does not wait for the deaf device (§4)
   auto const reopen_start = std::chrono::steady_clock::now();
   auto reopened = open_device(false);
   auto const reopen_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - reopen_start).count();
   ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
-  std::printf("reopen after close during a scan: %.2f s\n", reopen_seconds);
+  std::println("reopen after close during a scan: {:.2f} s", reopen_seconds);
   // Firmware that stays deaf until the scan ends makes the open wait; then it reports busy_until(max) after 2 s without a
   // prompt (§2b). Firmware that answers at once (tinysa.org ID, 2026-12) opens within 2 s.
   if (reopen_seconds > 2.5) {
     EXPECT_GT(reopen_seconds, 15.0) << "the next open neither answered at once nor waited for the scan to end";
-    auto const ends = progress_.busy_ends();
-    EXPECT_TRUE(std::find(ends.begin(), ends.end(), steady_time::max()) != ends.end())
+    auto const ends = progress.busy_ends();
+    EXPECT_TRUE(std::ranges::find(ends, SteadyTime::max()) != ends.end())
         << "the waiting open did not report busy_until(max)";
   }
-  auto const battery = reopened.value()->read({Id{"battery"}}, progress_); // and the reopened device answers (§2b)
+  auto const battery = reopened.value()->read({Id{"battery"}}, progress); // and the reopened device answers (§2b)
   EXPECT_TRUE(battery.has_value()) << battery.error().message;
-  device_ = std::move(*reopened);
+  device = std::move(*reopened);
 }
 
 // What the runner reports, watched for frames, values and the absence of unresponsive (§8).
 class RunnerRecorder final : public RunnerEvents {
 public:
-  void schema(Schema, Values, std::uint64_t) override { bump("schema"); }
-  void values(Values values, std::uint64_t) override {
+  void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values,
+              [[maybe_unused]] std::uint64_t settings_sequence) override {
+    bump("schema");
+  }
+  void values(Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {
     {
-      std::lock_guard lock{mutex_};
-      values_events_.push_back(std::move(values));
+      std::scoped_lock const lock{mutex};
+      value_events.push_back(std::move(values));
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
   void frame(std::shared_ptr<Frame const> frame) override {
     {
-      std::lock_guard lock{mutex_};
-      ++frames_;
-      frame_times_.push_back(std::chrono::steady_clock::now());
-      last_frame_ = std::move(frame);
+      std::scoped_lock const lock{mutex};
+      ++received_frames;
+      frame_times.push_back(std::chrono::steady_clock::now());
+      last_frame = std::move(frame);
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
-  void busy(std::optional<steady_time>, std::string) override { bump("busy"); }
-  void unresponsive(std::optional<steady_time>) override { unresponsive_.store(true); }
-  void progress(OperationId, double, std::string) override {}
-  void closed(std::optional<Error>) override { bump("closed"); }
+  void busy([[maybe_unused]] std::optional<SteadyTime> until, [[maybe_unused]] std::string note) override { bump("busy"); }
+  void unresponsive([[maybe_unused]] std::optional<SteadyTime> since) override { unresponsive_reported.store(true); }
+  void progress([[maybe_unused]] OperationId operation, [[maybe_unused]] double fraction,
+                [[maybe_unused]] std::string note) override {}
+  void closed([[maybe_unused]] std::optional<Error> reason) override { bump("closed"); }
 
   void bump(char const *kind) {
     {
-      std::lock_guard lock{mutex_};
+      std::scoped_lock const lock{mutex};
       if (kind == std::string_view{"schema"}) {
-        ++schemas_;
+        ++schema_count;
       } else if (kind == std::string_view{"busy"}) {
-        ++busy_events_;
+        ++busy_events;
       } else {
-        ++closes_;
+        ++close_events;
       }
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
 
   [[nodiscard]] std::size_t frame_count() {
-    std::lock_guard lock{mutex_};
-    return frames_;
+    std::scoped_lock const lock{mutex};
+    return received_frames;
   }
 
   // The gaps between the arrivals of consecutive frames, in seconds (§5).
   [[nodiscard]] std::vector<double> frame_intervals() {
-    std::lock_guard lock{mutex_};
+    std::scoped_lock const lock{mutex};
     std::vector<double> out;
-    for (std::size_t i = 1; i < frame_times_.size(); ++i) {
-      out.push_back(std::chrono::duration<double>(frame_times_[i] - frame_times_[i - 1]).count());
+    for (std::size_t i = 1; i < frame_times.size(); ++i) {
+      out.push_back(std::chrono::duration<double>(frame_times[i] - frame_times[i - 1]).count());
     }
     return out;
   }
 
-  // The predicate of wait_for runs under mutex_, so waiting for frames reads frames_ here; a predicate that called
+  // The predicate of wait_for runs under mutex, so waiting for frames reads received_frames here; a predicate that called
   // frame_count() would re-lock the non-reentrant mutex and hang.
   [[nodiscard]] bool wait_frames(std::size_t wanted, std::chrono::milliseconds timeout) {
-    std::unique_lock lock{mutex_};
-    return cv_.wait_for(lock, timeout, [this, wanted] { return frames_ >= wanted; });
+    std::unique_lock lock{mutex};
+    return condition.wait_for(lock, timeout, [this, wanted] { return received_frames >= wanted; });
   }
 
   template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 10000ms) {
-    std::unique_lock lock{mutex_};
-    return cv_.wait_for(lock, timeout, std::forward<Predicate>(predicate));
+    std::unique_lock lock{mutex};
+    return condition.wait_for(lock, timeout, std::forward<Predicate>(predicate));
   }
 
   [[nodiscard]] bool saw_value(Id const &id, Value const &wanted) {
-    std::lock_guard lock{mutex_};
-    for (auto const &event : values_events_) {
+    std::scoped_lock const lock{mutex};
+    for (auto const &event : value_events) {
       for (auto const &[value_id, value] : event) {
         if (value_id == id && value_equals(value, wanted)) {
           return true;
@@ -662,16 +666,16 @@ public:
     return false;
   }
 
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::atomic<bool> unresponsive_{false};
-  std::size_t schemas_ = 0;
-  std::size_t frames_ = 0;
-  std::size_t busy_events_ = 0;
-  std::size_t closes_ = 0;
-  std::vector<Values> values_events_;
-  std::vector<steady_time> frame_times_;
-  std::shared_ptr<Frame const> last_frame_;
+  std::mutex mutex;
+  std::condition_variable condition;
+  std::atomic<bool> unresponsive_reported{false};
+  std::size_t schema_count = 0;
+  std::size_t received_frames = 0;
+  std::size_t busy_events = 0;
+  std::size_t close_events = 0;
+  std::vector<Values> value_events;
+  std::vector<SteadyTime> frame_times;
+  std::shared_ptr<Frame const> last_frame;
 };
 
 TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
@@ -682,25 +686,25 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
   // One bare scanraw through the plugin: its frame lasts from the command's write to the output's read (§2c).
   BenchSink sink;
   sink.pause_after_frames(1);
-  auto const acquired = device_->acquire(sink);
+  auto const acquired = device->acquire(sink);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const bare = sink.frames();
-  ASSERT_EQ(bare.size(), 1u) << "the bare scanraw delivered no frame";
+  ASSERT_EQ(bare.size(), 1U) << "the bare scanraw delivered no frame";
   double const bare_s = std::chrono::duration<double>(bare[0]->time - bare[0]->time_start).count();
   ASSERT_GT(bare_s, 0.0);
-  std::printf("[M] one bare scanraw took %.3f s\n", bare_s);
+  std::println("[M] one bare scanraw took {:.3f} s", bare_s);
 
   // Then 10 frames in a runner: the mean interval is at most 1.1 × that time (§5).
   RunnerRecorder recorder;
-  SteadyClock clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  SteadyClock const clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   runner->watch();
   ASSERT_TRUE(recorder.wait_frames(10, 60000ms)) << "fewer than 10 frames in the runner";
   auto const all = recorder.frame_intervals();
-  ASSERT_GE(all.size(), 9u);
+  ASSERT_GE(all.size(), 9U);
   std::vector<double> const intervals(all.begin(), all.begin() + 9); // an 11th frame may already have arrived
-  double const mean = std::accumulate(intervals.begin(), intervals.end(), 0.0) / static_cast<double>(intervals.size());
-  std::printf("[M] the mean frame interval is %.3f s\n", mean);
+  double const mean = std::ranges::fold_left(intervals, 0.0, std::plus<>{}) / static_cast<double>(intervals.size());
+  std::println("[M] the mean frame interval is {:.3f} s", mean);
   EXPECT_LE(mean, 1.1 * bare_s) << "the mean frame interval is more than 10 % over the bare scanraw";
   runner->close();
 }
@@ -713,8 +717,8 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
                    {Id{"sweep_time"}, Value{2.0}}},
                   "the bounded scan setup");
   RunnerRecorder recorder;
-  SteadyClock clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  SteadyClock const clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
 
   auto const start = std::chrono::steady_clock::now();
   runner->watch();
@@ -743,15 +747,15 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   while (elapsed_at() < 55.0) { // the off stretch: no new frames come (§4)
     std::this_thread::sleep_for(100ms);
   }
-  EXPECT_GE(recorder.frame_count(), 2u) << "frames during the watched run";
-  EXPECT_FALSE(recorder.unresponsive_.load()) << "the runner reported the device unresponsive";
+  EXPECT_GE(recorder.frame_count(), 2U) << "frames during the watched run";
+  EXPECT_FALSE(recorder.unresponsive_reported.load()) << "the runner reported the device unresponsive";
   EXPECT_TRUE(recorder.saw_value(Id{"rbw"}, Value{1000.0})) << "the write's values did not arrive";
   std::this_thread::sleep_for(3000ms); // let a scan that was pending when continuous went off finish and deliver (§2b)
   auto const frames_after_off = recorder.frame_count();
   std::this_thread::sleep_for(4000ms); // stopped: acquire brings no new frames (§4)
   EXPECT_EQ(recorder.frame_count(), frames_after_off) << "frames come after continuous off";
   runner->close();
-  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closes_ >= 1; }, 5000ms)) << "close did not end the runner";
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.close_events >= 1; }, 5000ms)) << "close did not end the runner";
 }
 
 } // namespace

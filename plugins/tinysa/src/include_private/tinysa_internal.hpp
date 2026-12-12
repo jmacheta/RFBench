@@ -1,0 +1,270 @@
+#ifndef RFBENCH_PLUGIN_TINYSA_INTERNAL_HPP
+#define RFBENCH_PLUGIN_TINYSA_INTERNAL_HPP
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+#include "rfbench/plugins/tinysa/tinysa_device.hpp"
+#include "rfbench/transport/stream.hpp"
+
+// The tinysa plugin's internal interface: the TinySaDevice class, the shell constants, the §2a model table and the
+// helpers that more than one source file shares; everything else stays file-local.
+
+namespace rfbench::plugins::tinysa {
+
+using std::views::enumerate;
+using std::views::iota;
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+using WallTime = std::chrono::system_clock::time_point;
+
+constexpr std::string_view prompt = "ch> ";                  // the shell prompt after every reply (tinysa.md §2)
+constexpr auto slice = std::chrono::milliseconds(50);        // the longest wait without a stop check (§4.1)
+constexpr auto scan_wait = std::chrono::minutes(10);         // the longest wait for a scan's output (§2b)
+constexpr double display_divisions = 10;                     // the screen's vertical divisions; the display range is the scale times this (§2)
+constexpr double max_attenuation_db = 31.0;                  // the attenuate command's highest step (§4)
+constexpr double min_sweep_time_s = 0.003;                   // the sweeptime command's lowest value (§2)
+constexpr double max_sweep_time_s = 60.0;                    // the sweeptime command's highest value (§2)
+constexpr double min_display_range_db = 5.0;                 // the display.range parameter's lowest value (§4)
+constexpr double max_display_range_db = 200.0;               // the display.range parameter's highest value (§4)
+
+// The plugin's view of the models of §2a; the identity fixes the ranges and the RBW ladder.
+enum class Model { ultra_zs407, ultra_other, basic };
+
+struct ModelInfo {
+  double f_min_hz = 0;
+  double f_max_hz = 0;
+  std::int64_t max_points = 0;
+  std::vector<double> rbw_allowed_khz; // the plugin's allowed list; the device rounds other values
+};
+
+// The §2a table as the document lists it: the frequency range and the points of each model.
+constexpr double zs407_max_hz = 7.3e9;
+constexpr double ultra_max_hz = 6e9;
+constexpr double basic_min_hz = 0.1e6;
+constexpr double basic_max_hz = 350e6;
+constexpr std::int64_t ultra_points = 450;
+constexpr std::int64_t basic_points = 290;
+
+// The RBW ladders in kHz. NOLINT: naming every step of a documented ladder would say less than the values themselves.
+// NOLINTNEXTLINE(readability-magic-numbers) the §2a ladder of the Ultras as the document lists it
+constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 300, 600, 850};
+// NOLINTNEXTLINE(readability-magic-numbers) the §2a ladder of the Basic as the document lists it
+constexpr std::array<double, 6> basic_rbw_ladder_khz = {3, 10, 30, 100, 300, 600};
+
+inline ModelInfo model_info(Model model) {
+  switch (model) {
+  case Model::ultra_zs407:
+    return {0, zs407_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}};
+  case Model::ultra_other:
+    return {0, ultra_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}};
+  case Model::basic:
+    return {basic_min_hz, basic_max_hz, basic_points, {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()}};
+  }
+  return {};
+}
+
+// The shell text helpers (shell.cpp): trimming, the reply's lines, the numbers with and without units, and the formats
+// the device's commands take.
+[[nodiscard]] std::string_view trim(std::string_view text);
+[[nodiscard]] std::string first_line(std::string_view text);
+[[nodiscard]] std::optional<double> parse_with_unit(std::string_view text);
+[[nodiscard]] std::string_view value_line(std::string_view body);
+[[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
+[[nodiscard]] std::string format_hz(double frequency_hz);
+[[nodiscard]] std::string format_khz(double rbw_hz);
+[[nodiscard]] std::string format_seconds(double seconds);
+[[nodiscard]] std::string format_plain(double value);
+
+// The Error factory of the plugin's messages.
+inline device::Error device_error(std::string message, device::Id id = {}) {
+  return device::Error{.code = device::Code::device_error, .message = "tinysa: " + std::move(message), .id = std::move(id)};
+}
+
+// The value as a number: an integer counts for a real parameter.
+inline std::optional<double> parse_scalar_real(device::Value const &value) {
+  if (auto const *number = std::get_if<double>(&value)) {
+    return *number;
+  }
+  if (auto const *integer = std::get_if<std::int64_t>(&value)) {
+    return static_cast<double>(*integer);
+  }
+  return std::nullopt;
+}
+
+// The schema queries read and write share (schema.cpp).
+[[nodiscard]] std::vector<device::Id> readable_ids(device::Schema const &schema);
+[[nodiscard]] device::Parameter const *find_parameter(device::Schema const &schema, device::Id const &id);
+
+// A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels are parsed from the
+// complete `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it (§2b).
+struct Scan {
+  bool active = false;
+  std::uint64_t sequence = 1;  // the settings sequence when the scan was sent
+  double start_hz = 0;         // the window the scan was told to sweep
+  double stop_hz = 0;
+  std::int64_t points = 0;
+  SteadyTime scan_start{};
+  SteadyTime announced_end{}; // the end the plugin announced, or the overdue threshold before the first announcement
+  double wait_s = 0;          // max(estimate, 2 s), grown by 50 % each time the scan runs past it (§2b)
+  WallTime wall_start{};
+  device::Values provenance;  // the shapes_data values when the scan was sent (§6.2)
+  std::string raw;            // the block's bytes read so far
+  std::vector<float> levels;  // the parsed levels, one per point
+};
+
+// The duration of the last finished scan; the estimate for the same settings sequence is it plus 20 % (§2b).
+struct TimedScan {
+  std::uint64_t sequence = 0;
+  double seconds = 0;
+};
+
+// The window a write's start/stop/center/span entries end with: the candidate applied in request order, the entries
+// whose value left the model range and why the entries can be rejected (device model §4.2, tinysa.md §2b).
+struct WindowPlan {
+  std::vector<std::size_t> indices;  // the window entry indices, in request order
+  std::vector<std::size_t> clamped;  // the entries whose written or derived value left the model range (§4.2)
+  double start_hz = 0;
+  double stop_hz = 0;
+  bool coerced = false;   // an entry collapsed the window onto the written edge
+  bool valid_types = true; // every entry holds a number
+  bool nonfinite = false; // a non-finite edge rejects the window (§4.2); it must not reach format_hz
+  bool rejected = false;  // a negative span leaves no edge to keep (§2b)
+};
+
+// The entries of a write whose window cannot be applied stay rejected with the reason (device model §4.2); window.cpp.
+void reject_window_entries(device::Values const &changes, WindowPlan const &window, std::vector<device::WriteResult> &results);
+
+// What one write's entries share while they are applied: the results filled in, the device read-backs they ask for,
+// the entries whose read-back may coerce the value and the progress the device calls report to.
+struct WriteState {
+  std::vector<device::WriteResult> &results;
+  std::vector<std::pair<std::size_t, double>> &round_check;
+  device::Progress &progress;
+  bool read_back_rbw = false;
+  bool read_back_attenuation = false;
+  bool read_back_sweep_time = false;
+  bool read_back_trace = false;
+};
+
+// One open tinySA. Every method runs on the caller's one thread (§4.1); no locks inside.
+class TinySaDevice final : public device::Device {
+public:
+  explicit TinySaDevice(std::unique_ptr<transport::Stream> stream) : stream(std::move(stream)) {}
+
+  // open_tinysa drives the open sequence through these; the class is private to the plugin's sources.
+  device::Result<std::string> ask(std::string_view command, device::Progress &progress);
+  device::Result<void> sync_input(device::Progress &progress);
+  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>>
+  open_device(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
+
+  device::Schema schema() override { return current_schema; }
+  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
+                                     device::Progress &progress) override;
+  device::Result<void> acquire(device::Sink &sink) override;
+
+private:
+  device::Result<std::string> read_prompt(device::Progress &progress, std::chrono::milliseconds timeout);
+  device::Result<void> drain_stale_input(device::Progress &progress);
+
+  device::Result<bool> read_scan(device::Progress &progress); // true: the prompt arrived; false: pause or idle ended the wait
+  device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // the pending scan's frame (§2b), none when no scan
+  device::Result<void> start_scan(device::Progress &progress);
+  void record_duration(Scan const &finished);
+  double estimate_s() const;
+  static device::Frame build_frame(Scan const &finished);
+  device::Result<bool> finish_running_scan(device::Sink &sink); // the running scan's frame; false: a stop ended the wait
+  device::Result<void> poll_stopped_values(device::Sink &sink); // the battery and display poll while stopped (§2b)
+
+  [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Values provenance_now() const; // every readable shapes_data value now (§6.2)
+  [[nodiscard]] device::Schema build_schema() const;
+  [[nodiscard]] ModelInfo info() const { return model_info(model); }
+
+  device::Result<void> refresh_rbw(device::Progress &);
+  device::Result<void> refresh_attenuation(device::Progress &);
+  device::Result<void> refresh_sweep_time(device::Progress &);
+  device::Result<void> refresh_trace(device::Progress &);
+  device::Result<void> refresh_for_read(device::Id const &id, device::Progress &progress, bool &trace_refreshed);
+
+  // The write of one non-window entry, dispatched by its id; an error ends the whole write (§4.2).
+  device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                  WriteState &state);
+  device::Result<device::WriteResult> write_points(device::Value const &value);
+  device::Result<device::WriteResult> write_rbw(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_rbw_auto(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_attenuation(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_attenuation_auto(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_sweep_time(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_ref_level(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_display_range(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_preamp(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_spur_removal(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_continuous(device::Value const &value);
+
+  // Sends one command of a write and records the answer (§4.2).
+  device::Result<bool> send_command(std::string const &command, std::size_t index, WriteState &state);
+  // Sends the window's two edges and lands them in the copies (§2b, §4.2).
+  device::Result<void> send_window(WindowPlan const &window, device::Progress &progress);
+  // Reads back what the changes can affect; the device's answer is the value (§4.2).
+  device::Result<void> read_back_entries(WriteState &state, bool window_applied, device::Progress &progress);
+
+  // The window a write's entries end with, applied in request order on the window the device holds now (§2b).
+  [[nodiscard]] WindowPlan plan_window(device::Values const &changes) const;
+  // One window entry's place in the candidate window and the collapse it may cause (device model §4.2).
+  void place_window_entry(device::Id const &id, double wanted, std::size_t index, WindowPlan &plan) const;
+  // The report's entries: the window an applied write holds, the values as read back, and what a shaping change moved.
+  void report_window_entry(device::Id const &id, std::size_t index, WindowPlan const &window, WriteState &state);
+  void report_read_back_values(WriteState &state);
+  [[nodiscard]] bool collect_changes(device::Values const &before, device::WriteReport &report);
+
+  void set_busy(device::Progress &progress, SteadyTime until);
+  void clear_busy(device::Progress &progress);
+
+  std::unique_ptr<transport::Stream> stream;
+  Model model = Model::ultra_other;
+  std::string device_label;
+  device::Schema current_schema;
+
+  // The plugin's copies of start, stop, points, RBW mode and every value it sent are the source of truth (§2b).
+  double start_hz = 0;
+  double stop_hz = 0;
+  std::int64_t points = ultra_points;
+  double rbw_hz = 0;
+  bool rbw_auto = true;
+  double attenuation_db = 0;
+  bool attenuation_auto = true;
+  double sweep_time_s = 0;
+  double ref_level_dbm = 0;    // the top of the screen, read from `trace` (§2b)
+  double scale_db_per_div = 0; // the vertical scale, read from `trace`; the display range is it times display_divisions
+  bool lna = false;
+  std::string spur_removal = "auto";
+  bool continuous = true;
+  bool armed = false; // the single_sweep action armed one scan (§4.5)
+  double battery_v = 0;
+  std::string status;
+  std::uint64_t settings_sequence = 1;
+  bool busy_announced = false;
+
+  Scan scan;
+  std::optional<device::Frame> pending_frame; // a finished scan whose frame the next acquire delivers (§2b)
+  std::optional<TimedScan> timed_scan;        // the duration of the last finished scan
+  SteadyTime last_vbat{};
+};
+
+} // namespace rfbench::plugins::tinysa
+
+#endif
