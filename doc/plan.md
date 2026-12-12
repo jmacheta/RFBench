@@ -463,7 +463,7 @@ sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
   each step's LO at least 6 MHz below its sub-window (P5s2-r1: closer LOs printed 4–10 dB floor steps at the seams,
   measured with moved seams and single captures); `max_trace_points` 32768; LimeSDR 70–1000 MHz in 51 steps, LibreSDR
   400–500 MHz in 45 steps (8 MS/s); the `iq` stream is silent while stepped. SDR hardware 29/29, asan/tsan 366/366.
-- [x] P5s3 done (commit below this plan change): `sweep.points` (101–32768, default 1001, coerced to the bin count),
+- [x] P5s3 done: 3105c6e: `sweep.points` (101–32768, default 1001, coerced to the bin count),
   `detector` (peak, neg_peak, sample, rms), `trace[1].mode` (clear/write, max/min hold, average of N frames' power) and
   `trace[1].average_count`, plugin-side; average 20 narrows the LimeSDR floor spread 6×. SDR hardware 31/31 (the rate
   test passed alone), asan/tsan 376/376.
