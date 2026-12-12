@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import type { SchemaJson } from "./panel";
+import { kindSignature, offersOf, viewsFor, views } from "./views";
+
+const analyzer: SchemaJson = {
+  parameters: [
+    { id: "center", tag: "spectrum.center", type: "real" } as never,
+    { id: "factor", tag: "correction.transducer.select", type: "choice" } as never,
+    { id: "plain", type: "real" } as never,
+  ],
+  streams: [{ id: "spectrum", kind: "trace", channels: ["trace[1]"] }],
+};
+const sdr: SchemaJson = {
+  parameters: [{ id: "freq", tag: "spectrum.center", type: "real" } as never],
+  streams: [
+    { id: "spectrum", channels: ["a"] },
+    { id: "iq", kind: "iq", channels: ["i"] },
+  ],
+};
+
+describe("view registry accepts", () => {
+  it("offers the trace and the waterfall views for a trace stream, whatever the device", () => {
+    const stream = analyzer.streams![0];
+    expect(viewsFor(analyzer, stream).map((view) => view.id)).toEqual(["trace", "waterfall"]);
+  });
+  it("takes a stream with no kind as a trace and refuses an iq stream and an empty channel list", () => {
+    expect(viewsFor(sdr, sdr.streams![0])).toHaveLength(views.length);
+    expect(viewsFor(sdr, sdr.streams![1])).toEqual([]);
+    expect(viewsFor(sdr, { id: "empty", kind: "trace", channels: [] })).toEqual([]);
+  });
+});
+
+describe("offersOf", () => {
+  it("lists every stream through the first view, then through the next", () => {
+    const two: SchemaJson = { streams: [{ id: "a" }, { id: "b" }, { id: "raw", kind: "iq" }] };
+    expect(offersOf(two)).toEqual([
+      { stream: "a", view: "trace" },
+      { stream: "b", view: "trace" },
+      { stream: "a", view: "waterfall" },
+      { stream: "b", view: "waterfall" },
+    ]);
+    expect(offersOf({})).toEqual([]);
+  });
+});
+
+describe("kindSignature", () => {
+  it("is the stream kinds and the tag namespaces", () => {
+    expect(kindSignature(analyzer)).toBe("trace:correction+spectrum");
+    expect(kindSignature(sdr)).toBe("iq+trace:spectrum");
+    expect(kindSignature({})).toBe("none:none");
+  });
+  it("does not depend on ids, labels or the order of the schema", () => {
+    const shuffled: SchemaJson = {
+      device_label: "another name",
+      parameters: [...analyzer.parameters!].reverse().map((parameter) => ({ ...parameter, id: `x_${parameter.id}` })),
+      streams: [{ id: "other", kind: "trace", label: "Other" }],
+    };
+    expect(kindSignature(shuffled)).toBe(kindSignature(analyzer));
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colorIndex, colorRow, palette, palette_size, resampleMax, windowKey } from "./waterfall";
+import { colorIndex, colorRow, palette, palette_size, palettes, resampleMax, rows_limits, waterfallSettings, windowKey } from "./waterfall";
 
 describe("colorIndex", () => {
   it("maps the axis bottom..top onto the whole palette", () => {
@@ -67,5 +67,35 @@ describe("windowKey", () => {
     expect(windowKey("GHz", [88, 98, 108])).not.toBe(base);
     expect(windowKey("MHz", [78, 98, 118])).not.toBe(base);
     expect(windowKey("MHz", [88, 93, 98, 108])).not.toBe(base);
+  });
+});
+
+describe("waterfallSettings", () => {
+  it("defaults: follow the level axis, floor -120, ceiling -20, turbo, 300 rows", () => {
+    expect(waterfallSettings({})).toEqual({ follow: true, floor: -120, ceiling: -20, palette: "turbo", rows: 300 });
+  });
+  it("reads what is set and clamps the rows", () => {
+    const set = waterfallSettings({ follow: false, floor: -90, ceiling: -10, palette: "gray", rows: 5000 });
+    expect(set).toEqual({ follow: false, floor: -90, ceiling: -10, palette: "gray", rows: rows_limits.max });
+    expect(waterfallSettings({ rows: 1 }).rows).toBe(rows_limits.min);
+  });
+  it("ignores wrong types, an unknown palette and a ceiling not above the floor", () => {
+    expect(waterfallSettings({ floor: "x", palette: "nope", rows: "many" })).toMatchObject({ floor: -120, palette: "turbo", rows: 300 });
+    expect(waterfallSettings({ floor: -10, ceiling: -30 }).ceiling).toBe(-9);
+  });
+});
+
+describe("palettes", () => {
+  it("are 256 opaque entries with different end colours", () => {
+    for (const colors of Object.values(palettes)) {
+      expect(colors.length).toBe(256);
+      expect(colors.every((color) => color >>> 24 === 255)).toBe(true);
+      expect(colors[0]).not.toBe(colors[255]);
+    }
+  });
+  it("colour a row with the palette that is given", () => {
+    const row = new Uint32Array(1);
+    colorRow(Float64Array.of(-20), row, -120, -20, palettes.gray);
+    expect(row[0]).toBe(palettes.gray[255]);
   });
 });

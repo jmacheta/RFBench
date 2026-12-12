@@ -1,9 +1,17 @@
 /**
  * The waterfall of doc/webui.md#screens: the pure parts of the spectrogram under a plot — the colour map, the row
- * resampling, the window key that clears the history and the per-device switch kept in localStorage. No Svelte.
+ * resampling, the window key that clears the history, the palettes and the display settings of a waterfall tile. No Svelte.
  */
 
-/** The number of rows (canvas pixels) the waterfall keeps. */
+/**
+ * The y axis width of the trace view (tick labels and the unit label) and the space right of its plot area, in CSS pixels; the waterfall view uses the
+ * same two margins, so a waterfall tile above or below a trace tile of equal width lines up with its plot area.
+ */
+export const plot_axis_size = 50;
+export const plot_label_size = 30;
+export const plot_padding_right = 12;
+
+/** The default number of rows (canvas pixels) a waterfall keeps. */
 export const waterfall_rows = 300;
 
 /** The number of entries of the colour map. */
@@ -27,11 +35,79 @@ export const palette: Uint32Array = (() => {
   return colors;
 })();
 
-/** The colour bar as a CSS gradient over 16 palette entries. */
-export const palette_css = `linear-gradient(to right, ${Array.from({ length: 16 }, (_, step) => {
-  const color = palette[Math.round((step * (palette_size - 1)) / 15)];
-  return `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
-}).join(", ")})`;
+/**
+ * A palette from a function of x in 0 … 1 to red, green and blue in 0 … 1.
+ *
+ * @param rgb the colour function
+ *
+ * @return the 256 packed pixels
+ */
+function makePalette(rgb: (x: number) => [number, number, number]): Uint32Array {
+  const colors = new Uint32Array(palette_size);
+  for (let index = 0; index < palette_size; ++index) {
+    const [red, green, blue] = rgb(index / (palette_size - 1)).map((value) => Math.max(0, Math.min(255, Math.round(value * 255))));
+    colors[index] = (0xff000000 | (blue << 16) | (green << 8) | red) >>> 0;
+  }
+  return colors;
+}
+
+/** The palettes a waterfall tile offers, by id; the first is the default. */
+export const palettes: Record<string, Uint32Array> = {
+  turbo: palette,
+  gray: makePalette((x) => [x, x, x]),
+  heat: makePalette((x) => [Math.min(1, 3 * x), Math.min(1, Math.max(0, 3 * x - 1)), Math.min(1, Math.max(0, 3 * x - 2))]),
+};
+
+/** The labels of the palettes. */
+export const palette_labels: Record<string, string> = { turbo: "Turbo", gray: "Gray", heat: "Heat" };
+
+/**
+ * The colour bar of a palette as a CSS gradient over 16 entries.
+ *
+ * @param name the palette id; an unknown id gives the default
+ *
+ * @return the CSS background value
+ */
+export function paletteCss(name: string): string {
+  const colors = palettes[name] ?? palette;
+  return `linear-gradient(to right, ${Array.from({ length: 16 }, (_, step) => {
+    const color = colors[Math.round((step * (palette_size - 1)) / 15)];
+    return `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
+  }).join(", ")})`;
+}
+
+/** The display settings of one waterfall tile (kept in the tile's `settings`). */
+export interface WaterfallSettings {
+  follow: boolean; // colour scale from the level axis; floor and ceiling apply when false
+  floor: number;
+  ceiling: number;
+  palette: string;
+  rows: number;
+}
+
+/** The smallest and largest row count a waterfall keeps. */
+export const rows_limits = { min: 20, max: 2000 };
+
+/**
+ * Reads a tile's settings with defaults for what is missing or wrong: follow the level axis, floor -120, ceiling -20,
+ * the turbo palette, 300 rows (the row count clamped to `rows_limits`; a ceiling not above the floor is lifted).
+ *
+ * @param raw the tile's `settings`
+ *
+ * @return the complete settings
+ */
+export function waterfallSettings(raw: Record<string, unknown>): WaterfallSettings {
+  const number = (value: unknown, fallback: number): number => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+  const floor = number(raw.floor, -120);
+  const ceiling = number(raw.ceiling, -20);
+  return {
+    follow: raw.follow !== false,
+    floor,
+    ceiling: ceiling > floor ? ceiling : floor + 1,
+    palette: typeof raw.palette === "string" && raw.palette in palettes ? raw.palette : "turbo",
+    rows: Math.round(Math.max(rows_limits.min, Math.min(rows_limits.max, number(raw.rows, waterfall_rows)))),
+  };
+}
 
 /**
  * The palette index of a level on the axis `min … max`: levels below the axis take the first colour, levels above it the
@@ -83,10 +159,11 @@ export function resampleMax(values: ArrayLike<number>, out: Float64Array): void 
  * @param row the packed pixels, written in place; as long as `levels`
  * @param min the axis bottom
  * @param max the axis top
+ * @param colors the palette; turbo by default
  */
-export function colorRow(levels: Float64Array, row: Uint32Array, min: number, max: number): void {
+export function colorRow(levels: Float64Array, row: Uint32Array, min: number, max: number, colors: Uint32Array = palette): void {
   for (let pixel = 0; pixel < levels.length; ++pixel) {
-    row[pixel] = palette[colorIndex(levels[pixel], min, max)];
+    row[pixel] = colors[colorIndex(levels[pixel], min, max)];
   }
 }
 
@@ -100,32 +177,4 @@ export function colorRow(levels: Float64Array, row: Uint32Array, min: number, ma
  */
 export function windowKey(xUnit: string, x: ArrayLike<number>): string {
   return `${xUnit}:${x[0]}:${x[x.length - 1]}:${x.length}`;
-}
-
-/** The localStorage key of one plot's switch. */
-function switchKey(deviceId: string, streamId: string): string {
-  return `rfb:waterfall:${deviceId}:${streamId}`;
-}
-
-/**
- * Whether the waterfall of a plot is switched on; off when nothing was stored.
- *
- * @param deviceId the device id
- * @param streamId the stream id of the plot
- *
- * @return the stored switch
- */
-export function storedWaterfall(deviceId: string, streamId: string): boolean {
-  return window.localStorage.getItem(switchKey(deviceId, streamId)) === "on";
-}
-
-/**
- * Stores the switch of a plot's waterfall.
- *
- * @param deviceId the device id
- * @param streamId the stream id of the plot
- * @param on the switch
- */
-export function storeWaterfall(deviceId: string, streamId: string, on: boolean): void {
-  window.localStorage.setItem(switchKey(deviceId, streamId), on ? "on" : "off");
 }
