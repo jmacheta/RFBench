@@ -539,6 +539,14 @@ open had to change. Today the tinySA open sets RBW and attenuation to auto, LNA 
   unverified (not attached). FSH stays in single sweep after close (`INIT:CONT` has no query). Hardware tinySA 13/13,
   FSH 17/17, asan/tsan 319/319.
 
+### P5y-r1 — FSH sweeps after close; soapy open keeps its LO (after P5v3)
+
+The owner's decisions (2026-12-12): FSH close leaves `INIT:CONT ON` (the continuous state has no query; continuous is
+the front panel's normal state). The soapy open places the window so the LO it read stays where it is and writes no
+frequency, so repeated open/close no longer walks the frequency down.
+
+- [ ] Not started.
+
 ### P5w — Repository cleanup (after P5r)
 
 The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
