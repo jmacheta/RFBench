@@ -423,7 +423,7 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 | Section | Scope | State |
 | --- | --- | --- |
 | P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close leaves it as the session set it | [x] see below |
-| P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer; the Transducers softkey group of webui.md via the `correction.transducer` tag (`groups.ts`) | [ ] |
+| P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer; the Transducers softkey group of webui.md via the `correction.transducer` tag (`groups.ts`) | [x] see below |
 | P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [ ] |
 | P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
 | P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started | [ ] |
@@ -431,6 +431,11 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 P5p1 done (commit below this plan change). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
 the field units come with P5p2. The continuous status poll reads the unit too, so a front-panel change reaches the plot.
 Follow-up P5p1-r1: the `ref_level` range converts with the unit; the full FSH hardware suite passes (15/15).
+
+P5p2 done: 35648e3; FSH hardware 16/16. With no factor selected the FSH leaves the state and unit queries unanswered and
+the connection hangs, so the plugin sends them only when a factor is selected; `SEL` takes only a catalog name (an
+unknown name would create a file). Open: the catalog is read at open only, not on a full refresh (`fsh_device.cpp`
+`wanted.empty()` should test `ids.empty()`; needs re-recorded sessions) — follow-up P5p2-r1.
 
 ### P5q — LibreSDR in the soapy plugin
 
