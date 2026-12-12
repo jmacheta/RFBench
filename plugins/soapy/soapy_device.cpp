@@ -61,6 +61,20 @@ constexpr int lo_guard_bins = 8;
 // far from the LO (measured 2026-12-12, doc/plugins/soapy.md §3b step 2).
 constexpr double lo_guard_hz = 150e3;
 
+// The cap on the points of one trace frame (§3b step 8): an RBW that would give more is coerced up to the smallest that
+// fits, so a very wide window at a fine RBW cannot flood a consumer with points.
+constexpr std::int64_t max_trace_points = 32768;
+// The step rate of the plutosdr driver's wide windows (§3b step 8): its data link sustains 8 MS/s (P5q), and at the
+// device's highest rate the driver buffer overflows between steps and corrupts the blocks (measured 2026-12-12), so it
+// steps at the sustained rate; every other driver steps at its highest sample rate.
+constexpr double plutosdr_step_rate_hz = 8e6;
+// The near-LO strip of a stepped sweep (§3b step 8): the LimeSDR's measured noise floor within about 5 MHz of the LO is
+// biased by up to ~10 dB against the floor farther away, and it moves with the LO, so a step whose LO sits inside the
+// strip prints a floor step at the seam (measured 2026-12-12, doc/plugins/soapy.md §3b step 8). Each step's LO is
+// therefore placed at least this far below its sub-window — but never so far that the sub-window would vanish, so a low
+// step rate (the plutosdr's 8 MS/s) keeps the ordinary guard.
+constexpr double near_lo_strip_hz = 6e6;
+
 // The equivalent noise bandwidth of a window in bins (§3b step 5).
 constexpr double enbw_of(Window window) {
   switch (window) {
@@ -168,13 +182,13 @@ bool value_equals(Value const &a, Value const &b) {
 struct Derivation {
   bool ok = false;
   std::string rejection;    // why the window entries are rejected, when the derivation cannot place the window
-  double center = 0;        // the (clamped) window the derivation ran on
+  double center = 0;        // the window the derivation ran on
   double span = 0;
-  bool span_clamped = false; // the span was wider than one capture and was clamped (§3b step 2)
-  double lo = 0;            // the LO frequency (§3b step 3)
-  double rate = 0;          // the sample rate (§3b step 4)
+  double lo = 0;            // the LO frequency (§3b step 3); the first step's LO when the window is stepped
+  double rate = 0;          // the sample rate (§3b step 4); the step rate when the window is stepped
   double bandwidth = 0;     // the analogue bandwidth that follows the rate (§3b step 4)
   std::int64_t fft_size = 0; // the FFT size the RBW sets (§3b step 5)
+  bool stepped = false;     // the window is wider than one capture and is swept in LO steps (§3b step 8)
 };
 
 // The device: one SoapySDR RX stream delivered as an iq and a trace stream (§3). Every method runs on the runner's one
@@ -209,6 +223,8 @@ private:
   void prepare_trace();
   Frame make_iq_frame(std::size_t count, bool gap);
   Frame make_trace_frame(std::size_t count, bool gap);
+  Result<void> acquire_stepped(Sink &sink);
+  Frame make_stepped_trace_frame(double start, double stop, std::vector<float> bins);
 
   std::unique_ptr<Soapy> sdr_;
 
@@ -256,6 +272,7 @@ private:
   // the derived FFT size and the trace window (§4)
   std::int64_t fft_size_ = 0;
   Window window_ = Window::rectangle;
+  bool stepped_ = false; // the window is wider than one capture and is swept in LO steps (§3b step 8)
 
   // the stream and its buffers, reused across frames (§3)
   void *stream_ = nullptr;
@@ -323,6 +340,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   center_hz_ = derived.center;
   span_hz_ = derived.span;
   fft_size_ = derived.fft_size;
+  stepped_ = derived.stepped;
   read_block_ = static_cast<std::size_t>(fft_size_);
   prepare_trace();
   if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, derived.lo); !r) {
@@ -365,42 +383,45 @@ void SoapyDevice::read_settings() {
   provenance_valid_ = false;
 }
 
-// The derivation of doc/plugins/soapy.md §3b: the window (clamped to one capture), the LO outside it, the sample rate
-// that holds the window in the usable band, the bandwidth that follows the rate and the FFT size the RBW sets.
+// The derivation of doc/plugins/soapy.md §3b: the window, the LO outside it, the sample rate that holds the window in the
+// usable band (or the step rate when it is wider than one capture), the bandwidth that follows the rate and the FFT size
+// the RBW sets within the point cap.
 Derivation SoapyDevice::derive_window(double center, double span, double rbw) const {
   Derivation d;
   double const enbw = enbw_of(window_);
   double const guard = lo_guard_hz + lo_guard_bins * rbw / enbw;
   d.center = center;
   d.span = span;
-  // One capture holds the window (§3b step 2): a wider span is clamped, keeping the center.
   auto const rate_bounds = bounds_of(sample_rate_range_);
-  if (rate_bounds) {
-    double const max_span = std::max(0.0, rate_bounds->max * usable_band_fraction / 2 - guard);
-    if (span > max_span) {
-      d.span = max_span;
-      d.span_clamped = true;
-    }
-  }
-  // The smallest achievable rate at or above f_min, so a rate inside a range gap moves to the next range above it (§3b step 4).
-  double const f_min = 2 * (d.span + guard) / usable_band_fraction;
-  if (rate_bounds) {
-    // step 2 keeps f_min at or below the highest rate; the clamp makes that true under rounding, so a range always holds it
-    double const f_target = std::min(f_min, rate_bounds->max);
-    for (SoapyRange const &r : sample_rate_range_) {
-      if (r.max >= f_target) {
-        double const candidate = std::max(r.min, f_target);
-        if (d.rate == 0 || candidate < d.rate) {
-          d.rate = candidate;
-        }
-      }
-    }
-    if (d.rate == 0) { // unreachable after step 2; a guard against a device that reports no usable range
-      d.rejection = "the window needs a sample rate above the device's range";
-      return d;
+  // A window wider than one capture at the device's highest rate is swept in LO steps (§3b step 8). It steps at the
+  // device's highest rate, except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44 MS/s
+  // capture (measured 2026-12-12).
+  if (rate_bounds && span > std::max(0.0, rate_bounds->max * usable_band_fraction / 2 - guard)) {
+    d.stepped = true;
+    d.rate = rate_bounds->max;
+    if (driver_key_ == "PlutoSDR") {
+      d.rate = std::min(d.rate, plutosdr_step_rate_hz);
     }
   } else {
-    d.rate = f_min;
+    // The smallest achievable rate at or above f_min, so a rate inside a range gap moves to the next range above it (§3b step 4).
+    double const f_min = 2 * (d.span + guard) / usable_band_fraction;
+    if (rate_bounds) {
+      double const f_target = std::min(f_min, rate_bounds->max);
+      for (SoapyRange const &r : sample_rate_range_) {
+        if (r.max >= f_target) {
+          double const candidate = std::max(r.min, f_target);
+          if (d.rate == 0 || candidate < d.rate) {
+            d.rate = candidate;
+          }
+        }
+      }
+      if (d.rate == 0) { // a guard against a device that reports no usable range
+        d.rejection = "the window needs a sample rate above the device's range";
+        return d;
+      }
+    } else {
+      d.rate = f_min;
+    }
   }
   // The bandwidth follows the rate: the smallest achievable value at or above it, else the device's highest (§3b step 4).
   auto const bw_bounds = bounds_of(bandwidth_range_);
@@ -421,26 +442,40 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   } else {
     d.bandwidth = d.rate;
   }
-  // The LO sits outside the window, at start − guard or stop + guard, inside the device's frequency range (§3b step 3).
+  // The LO sits outside the window, at start − lo_dist or stop + lo_dist, inside the device's frequency range (§3b step 3);
+  // for a stepped window lo_dist is the 6 MHz near-LO strip (§3b step 8), so d.lo is the first step's LO, the one
+  // rf.frequency reads back.
   double const start = d.center - d.span / 2;
   double const stop = d.center + d.span / 2;
+  // The same lo_dist acquire_stepped places each step's LO at: the near-LO strip when the step rate holds it, else the guard.
+  double const lo_dist =
+      d.stepped && d.rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
   auto const freq_bounds = bounds_of(frequency_range_);
   if (freq_bounds) {
-    if (start - guard >= freq_bounds->min) {
-      d.lo = start - guard;
-    } else if (stop + guard <= freq_bounds->max) {
-      d.lo = stop + guard;
+    if (start - lo_dist >= freq_bounds->min) {
+      d.lo = start - lo_dist;
+    } else if (stop + lo_dist <= freq_bounds->max) {
+      d.lo = stop + lo_dist;
     } else {
       d.rejection = "the SDR cannot place its LO around the window";
       return d;
     }
   } else {
-    d.lo = start - guard;
+    d.lo = start - lo_dist;
   }
   // The FFT size: the power of two closest to ENBW · rate / rbw on a log scale, within the limits (§3b step 5).
   int const exponent = std::clamp(static_cast<int>(std::lround(std::log2(enbw * d.rate / rbw))), fft_size_min_exp,
                                   fft_size_max_exp);
   d.fft_size = 1LL << exponent;
+  // The point cap (§3b step 8): an RBW that would give more than max_trace_points points is coerced up, which lowers the
+  // FFT size to the largest power of two whose span · fft_size / rate still fits.
+  if (d.span > 0 && d.rate > 0) {
+    double const max_fft = static_cast<double>(max_trace_points) * d.rate / d.span;
+    if (max_fft < static_cast<double>(d.fft_size)) {
+      int const capped = std::clamp(static_cast<int>(std::floor(std::log2(max_fft))), fft_size_min_exp, fft_size_max_exp);
+      d.fft_size = 1LL << capped;
+    }
+  }
   d.ok = true;
   return d;
 }
@@ -518,6 +553,7 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
   center_hz_ = derived.center;
   span_hz_ = derived.span;
   fft_size_ = derived.fft_size;
+  stepped_ = derived.stepped;
   read_block_ = static_cast<std::size_t>(fft_size_);
   prepare_trace();
   build_schema();
@@ -1069,9 +1105,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     center_hz_ = derivation->center;
     span_hz_ = derivation->span;
     rbw_target_hz_ = rbw_target;
-    if (derivation->span_clamped) {
-      window_coerced = true;
-    }
+    stepped_ = derivation->stepped;
     if (derivation->fft_size != fft_size_) {
       fft_size_ = derivation->fft_size;
       read_block_ = static_cast<std::size_t>(fft_size_);
@@ -1209,6 +1243,151 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   return frame;
 }
 
+// One acquire of a window wider than one capture (§3b step 8): the window in equal sub-windows, each on its own LO,
+// stitched into one trace frame. The iq stream delivers nothing while the LO jumps between steps. A write or a stop drops
+// the partial sweep — no frame is delivered — and the next acquire starts the sweep again.
+Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
+  for (;;) {
+    StopReason const stop = sink.stop_requested();
+    if (stop != StopReason::none) {
+      if (stop == StopReason::close) {
+        return std::unexpected{Error{Code::cancelled, "soapy: acquire was ended by close", {}}};
+      }
+      if (stop == StopReason::idle) {
+        // Nobody watches: stop the hardware stream (device model §4.5); the next acquire re-activates it.
+        if (stream_active_) {
+          if (auto const deactivated = sdr_->deactivate_stream(stream_); !deactivated) {
+            return std::unexpected(deactivated.error());
+          }
+          stream_active_ = false;
+        }
+      }
+      return {}; // pause keeps the stream running without aborting it (§4.5)
+    }
+    if (settings_sequence_ != stream_sequence_) {
+      stream_sequence_ = settings_sequence_;
+      provenance_valid_ = false; // the frame of the new run carries the new values (§3)
+      stale_before_ns_ = 0;
+    }
+    double const enbw = enbw_of(window_);
+    double const guard = lo_guard_hz + lo_guard_bins * rbw_target_hz_ / enbw;
+    // The LO sits at least the near-LO strip below its sub-window when that strip fits the step rate, keeping the
+    // biased near-LO region out of the frame (§3b step 8); a step rate too low for the strip keeps the ordinary guard.
+    double const lo_dist =
+        sample_rate_ * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+    double const sub_width = sample_rate_ > 0 ? sample_rate_ * usable_band_fraction / 2 - lo_dist : 0;
+    std::size_t const n_steps =
+        sub_width > 0 && span_hz_ > 0 ? static_cast<std::size_t>(std::ceil(span_hz_ / sub_width)) : 1;
+    double const start = center_hz_ - span_hz_ / 2;
+    double const stop_hz = center_hz_ + span_hz_ / 2;
+    auto const freq_bounds = bounds_of(frequency_range_);
+    std::vector<float> bins;
+    bool dropped = false;
+    for (std::size_t step = 0; step < n_steps; ++step) {
+      StopReason const step_stop = sink.stop_requested(); // the stop is seen between the steps (§3)
+      if (step_stop != StopReason::none) {
+        dropped = true;
+        break;
+      }
+      double const sub_start = start + span_hz_ * static_cast<double>(step) / static_cast<double>(n_steps);
+      double const sub_stop = start + span_hz_ * static_cast<double>(step + 1) / static_cast<double>(n_steps);
+      // The LO sits outside the sub-window, below it when that is inside the range, else above it (§3b step 3).
+      double const lo =
+          freq_bounds.has_value() && sub_start - lo_dist >= freq_bounds->min ? sub_start - lo_dist : sub_stop + lo_dist;
+      if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, lo); !r) {
+        return std::unexpected(r.error());
+      }
+      stale_before_ns_ = sdr_->stream_time_ns(stream_); // the blocks before this stream time carry the previous LO (§3)
+      // The step's one block, dropping the stale samples and seeing the stop within the read (§3).
+      std::size_t count = 0;
+      bool read_error = false;
+      Error read_err{Code::device_error, {}, {}};
+      for (;;) {
+        StopReason const read_stop = sink.stop_requested();
+        if (read_stop != StopReason::none) {
+          dropped = true;
+          break;
+        }
+        void *const target = cs16_ ? static_cast<void *>(cs16_buffer_.data()) : static_cast<void *>(read_buffer_.data());
+        StreamRead const read = sdr_->read_stream(stream_, target, read_block_, read_timeout_us);
+        if (read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
+          continue; // no data yet or samples were lost: retry within the stop slices (§3)
+        }
+        if (read.result < 0) {
+          read_error = true;
+          read_err = Error{(read.result == soapysdr_stream_error || read.result == soapysdr_corruption)
+                             ? Code::io_error
+                             : (read.result == soapysdr_not_supported ? Code::unsupported : Code::device_error),
+                           "soapy: readStream failed with code " + std::to_string(read.result), {}};
+          break;
+        }
+        count = static_cast<std::size_t>(read.result);
+        if (count == 0) {
+          continue;
+        }
+        if (cs16_) {
+          // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to full-scale complex floats (§6d).
+          for (std::size_t n = 0; n < count; ++n) {
+            read_buffer_[n] = std::complex<float>(static_cast<float>(cs16_buffer_[2 * n]) / cs16_full_scale,
+                                                  static_cast<float>(cs16_buffer_[2 * n + 1]) / cs16_full_scale);
+          }
+        }
+        bool const stale = stale_before_ns_ != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns_;
+        if (stale) {
+          continue; // this block still carries the settings before the write (§3)
+        }
+        stale_before_ns_ = 0;
+        break;
+      }
+      if (dropped) {
+        break;
+      }
+      if (read_error) {
+        return std::unexpected(read_err);
+      }
+      // The FFT of the block, cropped to the sub-window (§3b step 7, per step) and appended to the frame's bins.
+      std::copy_n(read_buffer_.begin(), static_cast<long>(count), fft_buffer_.begin());
+      apply_window(fft_buffer_, window_table_);
+      radix2_fft(fft_buffer_);
+      fft_shift(fft_buffer_);
+      std::vector<float> const magnitude = magnitude_dbfs(fft_buffer_, window_gain_);
+      double const bin_hz = sample_rate_ / static_cast<double>(fft_size_);
+      double const bin0 = lo - sample_rate_ / 2; // the frequency of index 0 after the fft-shift
+      double const k_first = std::ceil((sub_start - bin0) / bin_hz);
+      double const k_last = std::floor((sub_stop - bin0) / bin_hz);
+      if (k_last >= k_first) {
+        std::size_t const first =
+            static_cast<std::size_t>(std::clamp(k_first, 0.0, static_cast<double>(magnitude.size() - 1)));
+        std::size_t const last =
+            static_cast<std::size_t>(std::clamp(k_last, 0.0, static_cast<double>(magnitude.size() - 1)));
+        bins.insert(bins.end(), magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(last) + 1);
+      } else {
+        // a sub-window that holds no bin centre delivers the single bin centre nearest its start (§3b step 7)
+        double const nearest = static_cast<double>(std::lround((sub_start - bin0) / bin_hz));
+        bins.push_back(magnitude[static_cast<std::size_t>(std::clamp(nearest, 0.0, static_cast<double>(magnitude.size() - 1)))]);
+      }
+      sink.report(static_cast<double>(step + 1) / static_cast<double>(n_steps), "sweep"); // the sweep's progress (§3)
+    }
+    if (dropped) {
+      continue; // the partial sweep is dropped; the top of the loop sees the stop and returns
+    }
+    sink.frame(make_stepped_trace_frame(start, stop_hz, std::move(bins)));
+  }
+}
+
+Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vector<float> bins) {
+  Frame frame;
+  frame.stream = "trace";
+  frame.settings_sequence = settings_sequence_;
+  frame.time = std::chrono::system_clock::now();
+  frame.time_start = frame.time;
+  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(bins.size())}, "Hz"};
+  frame.gap = false;
+  frame.provenance = provenance_now();
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(bins)});
+  return frame;
+}
+
 Result<void> SoapyDevice::acquire(Sink &sink) {
   if (stream_ == nullptr) {
     if (auto const opened = setup_and_activate(true); !opened) {
@@ -1219,6 +1398,9 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       return std::unexpected(activated.error());
     }
     stream_active_ = true;
+  }
+  if (stepped_) {
+    return acquire_stepped(sink); // the window is wider than one capture: swept in LO steps into one frame (§3b step 8)
   }
   for (;;) {
     StopReason const stop = sink.stop_requested();

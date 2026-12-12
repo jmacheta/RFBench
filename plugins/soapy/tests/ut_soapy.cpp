@@ -33,7 +33,10 @@ namespace fake = rfbench::plugins::soapy::fake;
 // Records the frames and the busy states of a direct acquire; stop_requested follows a script.
 class Probe final : public Sink {
 public:
-  void report(double, std::string_view) override {}
+  void report(double fraction, std::string_view note) override {
+    std::scoped_lock const lock{mutex_};
+    reports_.emplace_back(fraction, std::string{note});
+  }
   void busy_until(steady_time, std::string_view) override {}
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
@@ -63,6 +66,16 @@ public:
     std::scoped_lock const lock{mutex_};
     script_ = [this, n] { return iq_frames() >= n ? StopReason::idle : StopReason::none; };
   }
+  // Requests a stop once the fake has read n blocks: the way a queued write interrupts a run mid-sweep (§8, the runner
+  // reports a non-empty command queue as pause to the acquire).
+  void stop_after_reads(std::size_t n, StopReason reason) {
+    std::scoped_lock const lock{mutex_};
+    script_ = [n, reason] { return static_cast<std::size_t>(fake::fake().read_count) >= n ? reason : StopReason::none; };
+  }
+  void clear_stop() {
+    std::scoped_lock const lock{mutex_};
+    script_ = nullptr;
+  }
   [[nodiscard]] std::vector<Frame> frames() const {
     std::scoped_lock const lock{mutex_};
     return frames_;
@@ -75,11 +88,22 @@ public:
     std::scoped_lock const lock{mutex_};
     return std::ranges::count_if(frames_, [](Frame const &f) { return f.stream == "trace"; });
   }
+  // The fractions the sweep reported, in order (§3: the progress of a stepped sweep).
+  [[nodiscard]] std::vector<double> reported_fractions() const {
+    std::scoped_lock const lock{mutex_};
+    std::vector<double> out;
+    out.reserve(reports_.size());
+    for (auto const &[fraction, note] : reports_) {
+      out.push_back(fraction);
+    }
+    return out;
+  }
 
 private:
   mutable std::mutex mutex_;
   std::function<StopReason()> script_;
   std::vector<Frame> frames_;
+  std::vector<std::pair<double, std::string>> reports_;
 };
 
 class QuietHost final : public Host {
@@ -138,6 +162,22 @@ std::pair<long, long> crop_bins(double lo, double rate, std::int64_t fft_size, d
   long const first = static_cast<long>(std::clamp(std::ceil((start - bin0) / bin_hz), 0.0, last_index));
   long const last = static_cast<long>(std::clamp(std::floor((stop - bin0) / bin_hz), 0.0, last_index));
   return {first, last};
+}
+
+// The point count a stepped sweep (§3b step 8) should stitch: the per-step crop of each sub-window — LO at sub_start −
+// guard, the crop of §3b step 7 — summed over the steps. A gap or an overlap at a seam would change this count, so a test
+// that compares the frame's count with it checks the sub-windows tile the window. Assumes every LO sits below its
+// sub-window, true for a window well inside the device's frequency range.
+std::size_t expected_stepped_points(double start, double span, std::size_t n_steps, double rate, std::int64_t fft_size,
+                                    double guard) {
+  std::size_t total = 0;
+  for (std::size_t step = 0; step < n_steps; ++step) {
+    double const sub_start = start + span * static_cast<double>(step) / static_cast<double>(n_steps);
+    double const sub_stop = start + span * static_cast<double>(step + 1) / static_cast<double>(n_steps);
+    auto const [first, last] = crop_bins(sub_start - guard, rate, fft_size, sub_start, sub_stop);
+    total += last >= first ? static_cast<std::size_t>(last - first + 1) : 1u;
+  }
+  return total;
 }
 
 class Soapy : public testing::Test {
@@ -268,7 +308,7 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   ASSERT_EQ(start->ranges.size(), 1u);
   EXPECT_DOUBLE_EQ(start->ranges[0].min, 70e6);
   EXPECT_DOUBLE_EQ(start->ranges[0].max, 6e9);
-  EXPECT_TRUE(find_param(schema, "sweep.span")->ranges.empty()) << "the span is clamped to one capture, not ranged (§3b)";
+  EXPECT_TRUE(find_param(schema, "sweep.span")->ranges.empty()) << "the span is a plugin copy, not device-ranged (§3b)";
   auto const *ref = find_param(schema, "ref_level");
   ASSERT_NE(ref, nullptr);
   EXPECT_EQ(ref->tag, "spectrum.ref_level");
@@ -541,18 +581,189 @@ TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
   EXPECT_DOUBLE_EQ(real(back, "rbw"), 5.975e6 / 256.0);
 }
 
-TEST_F(Soapy, ASoapyCoercesAWindowWiderThanOneCapture) {
+// ---- P5s2: wide windows swept in LO steps and stitched into one frame (soapy.md §3b step 8) ----
+// On the fake (its highest rate 61 MS/s, RBW 10 kHz) one capture holds 0.8 · 61 MHz / 2 − 230 kHz = 24.17 MHz, but a
+// stepped sweep's LO sits at least the 6 MHz near-LO strip below its sub-window (§3b step 8), so a step is
+// 0.8 · 61 MHz / 2 − 6 MHz = 18.4 MHz wide and a window of 3.5 captures (84.595 MHz) is swept in ceil(84.595/18.4) = 5
+// equal steps.
+
+TEST_F(Soapy, ASoapySweepsAWindowWiderThanOneCaptureInSteps) {
   open();
-  // the fake's highest rate is 61 MS/s: one capture holds 0.8 · 61 MHz / 2 − 230 kHz = 24.17 MHz (§3b steps 2 and 4)
-  auto const report = written({{Id{"sweep.span"}, Value{50e6}}});
-  ASSERT_EQ(report.results.size(), 1u);
-  EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "the too-wide span was not coerced";
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  double const start = 200e6;
+  auto const report = written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  ASSERT_EQ(report.results.size(), 2u);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the wide window was not accepted as written";
+  EXPECT_EQ(report.results[1].outcome, Outcome::applied);
+  EXPECT_NEAR(real(values(), "sweep.span"), span, 1.0) << "the span was clamped instead of swept in steps";
+  // the sweep writes one LO per step; each sits at least the near-LO strip below its sub-window's start (§3b step 8)
+  std::size_t const writes_before = fake::fake().frequency_writes.size();
+  acquire_until(1); // one stitched frame
+  auto const &writes = fake::fake().frequency_writes;
+  ASSERT_EQ(writes.size() - writes_before, 5u) << "the window was not swept in 5 steps";
+  for (std::size_t step = 0; step < 5; ++step) {
+    double const sub_start = start + span * static_cast<double>(step) / 5.0;
+    EXPECT_LE(writes[writes_before + step], sub_start - 6e6 + 1.0)
+        << "step " << step << "'s LO is not at least the near-LO strip below its sub-window";
+  }
+}
+
+TEST_F(Soapy, ASoapyTheSteppedTraceFrameAxisIsTheWindow) {
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  double const start = 200e6;
+  (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  acquire_until(1);
+  auto const frames = probe_.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  auto const *grid = std::get_if<Grid>(&trace->x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(trace->x.unit, "Hz");
+  // the axis is exactly the written window (§3b step 7)
+  EXPECT_NEAR(grid->start, start, 1.0);
+  EXPECT_NEAR(grid->stop, start + span, 1.0);
+  EXPECT_EQ(grid->count, static_cast<std::uint32_t>(magnitude->size()));
+  // the sub-windows tile the window with no gap or overlap at the seams: the count is the per-step crop summed over them
   auto const back = values();
-  EXPECT_DOUBLE_EQ(real(back, "sweep.span"), 24.17e6);
-  EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 100e6) << "the clamp did not keep the center";
-  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 61e6);
-  // the bandwidth follows the rate, but the fake's bandwidth range ends at 28 MHz: the range's highest value (§3b step 4)
-  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 28e6);
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  EXPECT_EQ(grid->count, static_cast<std::uint32_t>(
+                             expected_stepped_points(start, span, 5, real(back, "rf.sample_rate"), fft_size, 6e6)));
+}
+
+TEST_F(Soapy, ASoapyASteppedToneLandsInTheRightBin) {
+  // a tone at post-shift bin 5096 (tone_bin 1000) sits in every sub-window's crop; in the 3rd sub-window it lands at frame
+  // index 2 · (the per-step count) + (5096 − the crop's first bin), at the 0 dBFS the rectangular window gives
+  fake::fake().tone_bin = 1000;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  double const start = 200e6;
+  (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
+  acquire_until(1);
+  auto const frames = probe_.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  auto const back = values();
+  double const rate = real(back, "rf.sample_rate");
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  double const sub_width = span / 5.0;
+  double const sub_start_2 = start + 2.0 * sub_width;
+  auto const [k_first, k_last] = crop_bins(sub_start_2 - 6e6, rate, fft_size, sub_start_2, sub_start_2 + sub_width);
+  std::size_t const per_step = static_cast<std::size_t>(k_last - k_first + 1);
+  std::size_t const expected = 2 * per_step + static_cast<std::size_t>(5096 - k_first);
+  ASSERT_LT(expected, magnitude->size());
+  EXPECT_NEAR((*magnitude)[expected], 0.0, 0.1) << "the tone in the 3rd sub-window is not at its bin";
+}
+
+TEST_F(Soapy, ASoapyTheSteppedFrameHoldsNoDcSpike) {
+  // the fake's DC spike at each step's LO (amplitude 2.0, stronger than the tone) appears in no step: the LO sits at least
+  // the guard below its sub-window, so the spike's bin is outside the crop and the frame peaks on the tone
+  fake::fake().dc_amplitude = 2.0;
+  fake::fake().tone_bin = 1000;
+  fake::fake().tone_amplitude = 1.0;
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
+  acquire_until(1);
+  auto const frames = probe_.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  auto const peak = std::max_element(magnitude->begin(), magnitude->end());
+  EXPECT_NEAR(*peak, 0.0, 0.1) << "the frame does not peak on the tone (0 dBFS)";
+  EXPECT_LT(*peak, 3.0) << "a DC spike leaked into the stitched frame"; // the spike would read 20 · log10(2) = 6 dBFS
+}
+
+TEST_F(Soapy, ASoapyTheSteppedSweepReportsProgressRisingToOne) {
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
+  acquire_until(1);
+  auto const fractions = probe_.reported_fractions();
+  ASSERT_EQ(fractions.size(), 5u) << "the sweep did not report once per step";
+  for (std::size_t i = 0; i < fractions.size(); ++i) {
+    EXPECT_DOUBLE_EQ(fractions[i], static_cast<double>(i + 1) / 5.0) << "the progress fraction is not rising to 1";
+  }
+  EXPECT_DOUBLE_EQ(fractions.back(), 1.0);
+}
+
+TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {
+  open();
+  // a 200 MHz window at RBW 1 kHz would give 200e6 · 16384 / 61e6 = 53600 points, over the 32768 cap (§3b step 8); the
+  // RBW is coerced up to the smallest that fits: FFT 8192, resolved RBW 61e6 / 8192 = 7446.3 Hz
+  auto const report = written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}, {Id{"rbw"}, Value{1e3}}});
+  ASSERT_EQ(report.results.size(), 3u);
+  EXPECT_EQ(report.results[2].outcome, Outcome::coerced) << "the RBW over the point cap was not coerced";
+  ASSERT_TRUE(std::holds_alternative<double>(report.results[2].value));
+  EXPECT_NEAR(std::get<double>(report.results[2].value), 61e6 / 8192.0, 1.0);
+  // and the stitched frame holds at most max_trace_points points
+  acquire_until(1);
+  auto const frames = probe_.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  EXPECT_LE(magnitude->size(), 32768u) << "the stitched frame exceeded max_trace_points";
+}
+
+TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
+  auto opened = open_soapy(fake::make(), host_, probe_, clock_);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  auto const report = (*opened)->write({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}}, probe_);
+  ASSERT_TRUE(report.has_value()) << (report ? "" : report.error().message);
+  fake::fake().block_reads = true; // a step's read blocks; the close is seen within the read's timeout (§3)
+  RunnerRecorder recorder;
+  DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock_};
+  runner.watch();
+  std::this_thread::sleep_for(100ms); // let the acquire start and block in a step's read
+  auto const start = std::chrono::steady_clock::now();
+  runner.close();
+  auto const elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_LT(elapsed, 200ms);
+  fake::fake().release_reads();
+}
+
+TEST_F(Soapy, ASoapyAWriteDuringASteppedSweepDropsThePartialSweep) {
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
+  // a queued write interrupts the sweep: the runner reports it as pause once the first block has been read (§8)
+  probe_.stop_after_reads(1, StopReason::pause);
+  auto const dropped = dev().acquire(probe_);
+  EXPECT_TRUE(dropped.has_value()) << (dropped ? "" : dropped.error().message);
+  EXPECT_EQ(probe_.trace_frames(), 0u) << "the partial sweep was delivered instead of dropped";
+  // the next acquire starts the sweep again and delivers the stitched frame
+  probe_.clear_stop();
+  acquire_until(1);
+  EXPECT_EQ(probe_.trace_frames(), 1u);
+}
+
+TEST_F(Soapy, ASoapyTheSteppedSweepDeliversNoIqUntilTheWindowFitsOneCapture) {
+  open();
+  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const span = 3.5 * capture_hz;
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
+  acquire_until(1);
+  EXPECT_EQ(probe_.iq_frames(), 0u) << "the stepped sweep delivered iq frames";
+  EXPECT_EQ(probe_.trace_frames(), 1u) << "the stepped sweep did not deliver one stitched frame";
+  // a window that fits one capture resumes the iq stream (§3b step 8)
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{202e6}}});
+  acquire_until(2);
+  EXPECT_GT(probe_.iq_frames(), 0u) << "the iq stream did not resume when the window fits one capture";
 }
 
 TEST_F(Soapy, ASoapyRefLevelAndDisplayRangeArePluginSideValues) {

@@ -459,7 +459,11 @@ sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
   read-only results of the window; open: device frequency, span 2 MHz, RBW 10 kHz. Follow-up P5s1-r1: guard 150 kHz + 8 bins
   (the DC skirt measured ~100 kHz wide on the LimeSDR; the rise at 96.0 MHz in the FM window is a station, not the
   skirt); groups without parameters are hidden; the settings line shows 4 significant digits.
-- [ ] P5s2 not started.
+- [x] P5s2 done (commit below this plan change): a window wider than one capture is swept in LO steps and stitched;
+  each step's LO at least 6 MHz below its sub-window (P5s2-r1: closer LOs printed 4–10 dB floor steps at the seams,
+  measured with moved seams and single captures); `max_trace_points` 32768; LimeSDR 70–1000 MHz in 51 steps, LibreSDR
+  400–500 MHz in 45 steps (8 MS/s); the `iq` stream is silent while stepped. SDR hardware 29/29, asan/tsan 366/366.
+- [ ] P5s3 not started.
 
 The owner's report (2026-12-12): on the LimeSDR and the LibreSDR the plot rescales on every frame (the soapy schema has no
 `spectrum.ref_level`/`spectrum.display_range`, so the plot has no fixed level axis and the Autoscale switch has nothing to
@@ -473,6 +477,41 @@ P5p): the same ids, tags, labels and units as the FSH and the tinySA.
   one capture holds. Web UI: a device without level tags keeps a stable axis (not per-frame) unless Autoscale is on.
 - **P5s2** — wide spans: a span wider than one capture is swept in LO steps (each placed as in P5s1) and stitched into
   one trace frame, with the sweep progress of the other analyzers.
+- **P5s3** — the analyzers' trace settings on the SDRs (owner, 2026-12-12): `trace[1].mode` (clear/write, max hold, min
+  hold, average), `trace[1].average_count` and `detector` (how the FFT bins of one output point combine: peak, sample,
+  average/RMS), with the ids, tags, labels and `tag_value`s of the device model §5 table, computed in the plugin.
+
+### P5u — Web UI input fixes (before the final review)
+
+The owner's report (2026-12-12): a frequency typed with a lower-case `g` (`1g`) is ignored without a message
+(`parseQuantity` knows only `G`); a field whose text cannot be parsed must say so beside the field. A `coerced` outcome
+shows the value the device applied ("coerced to 120 kHz"), so the user sees what happened; a value outside the
+parameter's range stays `coerced` to the nearest limit, as the analyzers do on their front panels.
+
+### P5v — Code style and project structure (before the final review)
+
+The owner's review (2026-12-12). Done before P5p3, so the remaining steps are written in the new form.
+
+- **Naming:** no `_` suffix on members (`mutex`, not `mutex_`); every name says what the thing is (`elapsed`, not
+  `time`). **Loops:** range-based `for`; `std::views::iota` when only an index is needed, `std::views::enumerate` when
+  both are; each project's private header brings them in with using-declarations inside the project's namespace
+  (`using std::views::enumerate;`, `using std::views::iota;`), so calls read `enumerate(points)`. **clang-tidy:** no warnings under the repository's `.clang-tidy` (what clangd shows in the editor), or a
+  justified `NOLINT` naming the check. These rules go into doc/development/conventions.md.
+- **Monorepo of CMake projects:** sdk/device, sdk/transport, server, each plugin (and webui) is a project with the same
+  layout: `src/`, `src/include/` (public headers), `src/include_private/` (private headers, inline helpers), `tests/`,
+  and its own `cmake/` only where it differs from the shared one. `cmake/requirements.cmake` is split per project (each
+  project names its own dependencies). The shared presets and the root CMakeLists.txt still build and test everything.
+- **Plugins split by concern:** the single `<name>_device.cpp` files (1400–2400 lines) are split into files by concern
+  (schema, read/write, acquire, the protocol or library seam, …); functions that must be inline go to private headers.
+
+Steps: P5v1 conventions.md, `.clang-tidy`/`.clangd` and the CMake layout (one project moved first as the pattern, then
+the rest); P5v2–P5v8 one project each (sim, tinysa, fsh, rsa, soapy, sdk, server): split, rename, loops, clang-tidy
+clean, no behaviour change, the unit tests unchanged and green.
+
+### P5w — Repository cleanup (after P5r)
+
+The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
+information; the repository keeps only what the project uses now.
 
 ### P5t — Repository quality reviews (repeated)
 

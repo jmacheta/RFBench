@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -195,6 +196,45 @@ double span_for_rate(double rate) {
 std::string first_choice(Schema const &schema, std::string_view id) {
   auto const *p = find_param(schema, id);
   return (p != nullptr && !p->choices.empty()) ? p->choices.front().id : std::string{};
+}
+
+// The noise floor at each seam of a stepped frame (§3b step 8) is within `tolerance_db` of the noise floor across it: a
+// stitching artifact — a biased near-LO floor, a leaked DC spike, a filter cutoff at a sub-window edge — is a step at the
+// boundary between two sub-windows. The check compares the 25th-percentile level of the band just below the seam (the
+// previous sub-window's last bins) with that of the band just above it (the next sub-window's first bins). The boundary
+// placement lets a slow frequency feature — an antenna null or a station that straddles the seam — move both sides
+// together without reading as a seam jump, and the low percentile tracks the clean noise floor while the bench's
+// intermittent stations — which raise some bins above it — are ignored (P5s2-r1: the bench's 489–530 MHz null and its
+// stations read as seam jumps against offset-band medians of a single frame).
+void expect_seams_continuous(std::vector<float> const &magnitude, std::size_t n_steps, double tolerance_db) {
+  std::size_t const count = magnitude.size();
+  auto const percentile = [](std::vector<float> values, double p) {
+    std::ranges::sort(values);
+    if (values.empty()) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    std::size_t const idx = static_cast<std::size_t>(p * static_cast<double>(values.size() - 1));
+    return static_cast<double>(values[idx]);
+  };
+  auto const slice = [&](std::size_t from, std::size_t to) {
+    std::vector<float> part;
+    for (std::size_t i = std::min(from, count); i < std::min(to, count); ++i) {
+      part.push_back(magnitude[i]);
+    }
+    return part;
+  };
+  std::size_t const band = std::max<std::size_t>(10, count / 300);
+  for (std::size_t step = 1; step < n_steps; ++step) {
+    std::size_t const seam = step * (count - 1) / n_steps;
+    std::vector<float> const below = slice(seam > band ? seam - band : 0, seam);
+    std::vector<float> const above = slice(seam, std::min(count, seam + band + 1));
+    double const lo = percentile(below, 0.25);
+    double const hi = percentile(above, 0.25);
+    if (std::isnan(lo) || std::isnan(hi)) {
+      continue;
+    }
+    EXPECT_NEAR(lo, hi, tolerance_db) << "the noise floor jumps at the seam of step " << step;
+  }
 }
 
 /**
@@ -479,6 +519,114 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
   std::printf("[fm] median %.1f dBFS, first %zu max %.1f, last %zu max %.1f\n", median_dbfs, edge, first_max, edge, last_max);
 }
 
+TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
+  open();
+  // The window 70–1000 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the device's highest rate, so the
+  // sweep runs 40 LO steps and stitches them into one trace frame. The FM antenna is on LNAW (hardware_bench.md).
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &p : schema.parameters) {
+    if (p.id == "antenna") {
+      for (Choice const &choice : p.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  auto const report = written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{1000e6}},
+                               {Id{"rbw"}, Value{100e3}}});
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  // The bench carries intermittent strong signals — the strongest peak moved 971 → 817 MHz between two single-frame
+  // runs — and one frame's noise floor swings by up to ~18 dB around a seam's neighbourhood because of them. Averaging
+  // several sweeps' power lets the intermittent interference average out while a consistent stitching artifact (present
+  // in every sweep) remains, so the seam check's tolerance can sit well below the artifact it is meant to catch
+  // (P5s2-r1). The probe that found the artifact averaged 20 frames the same way.
+  std::size_t const n_sweeps = 16;
+  std::vector<double> power;
+  double grid_start = 0;
+  double grid_stop = 0;
+  std::uint32_t grid_count = 0;
+  double sweep_s = 0;
+  for (std::size_t f = 0; f < n_sweeps; ++f) {
+    CountingSink sink;
+    sink.stop_after_trace();
+    sink.deadline(std::chrono::steady_clock::now() + 120s);
+    auto const t0 = std::chrono::steady_clock::now();
+    auto const result = dev().acquire(sink);
+    sweep_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+    ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+    Frame const &frame = *sink.first_trace();
+    EXPECT_EQ(frame.stream, "trace");
+    ASSERT_EQ(frame.channels.size(), 1u);
+    EXPECT_EQ(frame.channels[0].id, "trace[1]");
+    EXPECT_EQ(frame.channels[0].unit, "dBFS");
+    auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+    ASSERT_NE(magnitude, nullptr);
+    ASSERT_GT(magnitude->size(), 0u);
+    EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float x) { return std::isfinite(x) && x >= -300.0F; })) << "a level is not finite dBFS";
+    auto const *grid = std::get_if<Grid>(&frame.x.points);
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(frame.x.unit, "Hz");
+    EXPECT_EQ(grid->count, magnitude->size());
+    if (f == 0) {
+      grid_start = grid->start;
+      grid_stop = grid->stop;
+      grid_count = grid->count;
+      power.assign(magnitude->size(), 0.0);
+    }
+    for (std::size_t i = 0; i < magnitude->size(); ++i) {
+      power[i] += std::pow(10.0, static_cast<double>((*magnitude)[i]) / 10.0);
+    }
+  }
+  // the axis is exactly the written window, not a clamp to one capture
+  EXPECT_DOUBLE_EQ(grid_start, 70e6);
+  EXPECT_DOUBLE_EQ(grid_stop, 1000e6);
+  // The averaged power back to dBFS: the level every check below runs on.
+  std::vector<float> avg(power.size());
+  for (std::size_t i = 0; i < power.size(); ++i) {
+    avg[i] = static_cast<float>(10.0 * std::log10(power[i] / static_cast<double>(n_sweeps)));
+  }
+  // The derivation's step count (§3b step 8): the window is wider than one capture at 61.44 MS/s, and the LO sits at
+  // least the 6 MHz near-LO strip below each sub-window, so a step is 0.8 · rate / 2 − 6 MHz = 18.576 MHz wide and the
+  // window sweeps in ceil(930/18.576) = 51 equal steps.
+  double const guard = 150e3 + 8 * 100e3; // the rectangle window (the default), ENBW 1
+  double const lo_dist = std::max(guard, 6e6); // the near-LO strip fits the step rate (§3b step 8)
+  double const sub_width = 0.8 * 61.44e6 / 2 - lo_dist;
+  std::size_t const n_steps = static_cast<std::size_t>(std::ceil(930e6 / sub_width));
+  // The FM band holds the maximum or a station above the floor.
+  // 6 dB: the wide sweep's median sits above the floor near 100 MHz, and the bench measured the band 7.5 dB over it.
+  constexpr double fm_margin_db = 6.0;
+  double const bin_hz = (grid_stop - grid_start) / static_cast<double>(grid_count - 1);
+  auto const peak = std::max_element(avg.begin(), avg.end());
+  std::size_t const index = static_cast<std::size_t>(peak - avg.begin());
+  double const peak_hz = grid_start + bin_hz * static_cast<double>(index);
+  std::vector<double> sorted(avg.begin(), avg.end());
+  std::ranges::sort(sorted);
+  double const median_dbfs = sorted[sorted.size() / 2];
+  std::size_t const fm_lo = static_cast<std::size_t>((88e6 - grid_start) / bin_hz);
+  std::size_t const fm_hi = static_cast<std::size_t>((108e6 - grid_start) / bin_hz);
+  double const fm_max = *std::max_element(avg.begin() + static_cast<std::ptrdiff_t>(fm_lo),
+                                          avg.begin() + static_cast<std::ptrdiff_t>(fm_hi));
+  EXPECT_TRUE((peak_hz >= 88e6 && peak_hz <= 108e6) || fm_max > median_dbfs + fm_margin_db)
+      << "the FM band (88–108 MHz) holds neither the maximum nor a station above the floor";
+  // The noise floor at each seam is within 8 dB across it. The boundary comparison above is specific to a stitching step
+  // — a biased near-LO floor or a leaked spike prints one at a sub-window boundary — while the bench's slow features (the
+  // 489–530 MHz antenna null) and its stations straddling a seam move both sides together; averaging the sweeps above
+  // keeps the intermittent interference down. 8 dB sits above the few dB the bench's stations move a seam's neighbourhood
+  // (5–7 dB measured) and well below the 10–15 dB seam steps the screenshot printed before the fix (P5s2-r1;
+  // doc/plugins/soapy.md §3b step 8), so a regression of the artifact would trip it.
+  expect_seams_continuous(avg, n_steps, 8.0);
+  std::printf("[wide sweep] %zu steps, %zu points, %zu sweeps in %.2f s, axis %g..%g Hz, median %.1f dBFS, peak %.1f dBFS at %g Hz, FM max %.1f dBFS\n",
+              n_steps, static_cast<std::size_t>(grid_count), n_sweeps, sweep_s, grid_start, grid_stop, median_dbfs, *peak, peak_hz, fm_max);
+}
+
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   open(); // the open already brings the device into its known state (§2c)
   RunnerRecorder recorder;
@@ -743,6 +891,53 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
   std::printf("[2 MHz window %s] %zu bins, axis %g..%g Hz, LO %g Hz at %g MS/s, max %.1f dBFS\n", GetParam().c_str(),
               static_cast<std::size_t>(grid->count), grid->start, grid->stop, lo, real(*back, "rf.sample_rate") / 1e6,
               *std::max_element(magnitude->begin(), magnitude->end()));
+}
+
+TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
+  // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
+  // runs 45 LO steps stitched into one trace frame. RX1A goes to the LibreVNA (output off, no antenna), so no signal is
+  // expected: the axis and the seams are all the test checks.
+  auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}}});
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 60s);
+  auto const start = std::chrono::steady_clock::now();
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  double const sweep_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  EXPECT_EQ(frame.stream, "trace");
+  ASSERT_EQ(frame.channels.size(), 1u);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBFS");
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_GT(magnitude->size(), 0u);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float x) { return std::isfinite(x) && x >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_EQ(grid->count, magnitude->size());
+  // the axis is exactly the written window, not a clamp to one capture
+  EXPECT_DOUBLE_EQ(grid->start, 400e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 500e6);
+  // The derivation's step count (§3b step 8): the window steps at 8 MS/s (the plutosdr cap), so each sub-window holds
+  // 0.8 · 8 MHz / 2 − guard = 2.25 MHz and the sweep runs 45 steps.
+  double const guard = 150e3 + 8 * 100e3; // the rectangle window (the default), ENBW 1
+  double const sub_width = 0.8 * 8e6 / 2 - guard;
+  std::size_t const n_steps = static_cast<std::size_t>(std::ceil(100e6 / sub_width));
+  // The noise floor at each seam is within 20 dB of its neighbouring bins.
+  expect_seams_continuous(*magnitude, n_steps, 20.0);
+  std::vector<double> sorted(magnitude->begin(), magnitude->end());
+  std::ranges::sort(sorted);
+  double const median_dbfs = sorted[sorted.size() / 2];
+  double const peak = *std::max_element(magnitude->begin(), magnitude->end());
+  std::printf("[wide sweep %s] %zu steps, %zu points, %.2f s, axis %g..%g Hz, median %.1f dBFS, max %.1f dBFS\n", GetParam().c_str(),
+              n_steps, static_cast<std::size_t>(grid->count), sweep_s, grid->start, grid->stop, median_dbfs, peak);
 }
 
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {

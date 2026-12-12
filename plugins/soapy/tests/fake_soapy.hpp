@@ -59,6 +59,8 @@ struct Fake {
   double gain = 20;
   std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
   std::string antenna = "LNAP";
+  // every set_frequency value in order, so a test can check the LOs a stepped sweep wrote (§3b step 8)
+  std::vector<double> frequency_writes;
 
   // ---- read script ----
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
@@ -99,6 +101,7 @@ struct Fake {
     gain = 20;
     element_gains = {{"LNA", 20}, {"TIA", 0}};
     antenna = "LNAP";
+    frequency_writes.clear();
     tone_bin = 0;
     tone_amplitude = 1.0;
     dc_amplitude = 0.0;
@@ -290,6 +293,7 @@ public:
   device::Result<void> set_frequency(int direction, std::size_t, double hz) override {
     fake().log("set_frequency", direction);
     fake().frequency = hz;
+    fake().frequency_writes.push_back(hz);
     return {};
   }
   double get_sample_rate(int direction, std::size_t) override {

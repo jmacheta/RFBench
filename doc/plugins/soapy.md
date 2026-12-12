@@ -131,6 +131,15 @@ a fast `iq` rate would otherwise deliver thousands of FFTs per second that no co
 `shared_ptr`). The window's coefficients and their coherent gain are computed when the FFT size or the window changes, never
 per block, and the provenance is built once per settings sequence.
 
+**Wide windows are swept in steps (P5s2).** A window wider than one capture (§3b step 8) is swept in LO steps and stitched
+into one trace frame. The plugin walks the window low to high in sub-windows one capture holds at the step rate; for each
+step it writes the LO, drops the stale samples (§3), reads one block, FFTs and crops it to the sub-window and places the bins
+into the frame. One trace frame per full sweep carries the stitched bins on `Grid{start, stop, M}`. The `iq` stream delivers
+**no frames** while the window needs more than one step: the LO jumps between steps, so the blocks no longer form one
+continuous run. After each step the plugin reports the sweep's progress (`report(fraction, "sweep")`, the fraction rising to
+1); the stop is checked between steps and within each step's read, so close, pause and idle are seen as in the continuous
+case. A write or a stop drops a partial sweep — its bins are not delivered — and the next acquire starts the sweep again.
+
 **Gaps.** Two signs, both setting `gap` on the **next** frame and moving the `iq` stream's `x` by the time actually lost:
 
 - `read_stream` returning `SOAPY_SDR_OVERFLOW` (−4), a driver that reports it (`readStreamStatus` does; SoapyLMS7's
@@ -162,15 +171,16 @@ restarts (`x` at 0) and the trace buffers are re-sized when `trace.fft_size` cha
 
 | | Per frame (`acquire`) | Per write |
 | --- | --- | --- |
-| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream` | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel` and `trace.window` are plugin-side; a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
-| Audit | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side. Unchanged from the first audit; no query answers a value the plugin already knows. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. |
+| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel` and `trace.window` are plugin-side; a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
+| Audit | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side; in a stepped sweep each `setFrequency` moves the LO to the next sub-window, so it is needed too. Unchanged from the first audit; no query answers a value the plugin already knows. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. |
 
-### 3b. The sweep window: LO placement and derivation (P5s1)
+### 3b. The sweep window: LO placement and derivation (P5s1, P5s2)
 
 Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sweep.start`, `sweep.stop`, `sweep.center`,
 `sweep.span` and `rbw` (§4) are the settings a user writes; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and
-`trace.fft_size` are read-only results of them — they still show what the device does. One derivation runs per write of any
-`sweep.*` or `rbw` entry, after all entries of the write are applied, and at open (§2c step 4):
+`trace.fft_size` are read-only results of them — they still show what the device does. Step P5s2 adds the wide-window sweep
+of step 8: a window wider than one capture is swept in LO steps and stitched into one trace frame. One derivation runs per
+write of any `sweep.*` or `rbw` entry, after all entries of the write are applied, and at open (§2c step 4):
 
 1. **Coupling and collapse.** The window entries act in request order on the plugin's (center, span), as on the FSH
    (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. An entry
@@ -178,20 +188,20 @@ Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sw
    — the plugin's smallest span is 0, so the window collapses onto the written edge — and every window entry of that write is
    `coerced` with the window the plugin holds; a later edge entry that lands as written ends the collapse. A `sweep.span`
    below 0 is `rejected` (there is no edge to keep) and rejects every window entry of the write, sending nothing.
-2. **One capture holds the window.** The guard keeps the DC spike of the LO leakage and the window skirt around it out of
-   the displayed window: `guard = lo_guard_hz + lo_guard_bins · rbw / ENBW`, with `lo_guard_bins` = 8 — at least twice the
-   widest main-lobe half-width of the supported windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the
-   FFT size between — and `lo_guard_hz` = 150 kHz as the fixed part. The measurement (LimeSDR-USB 9070602503135,
-   2026-12-12, rectangle window, the mean power spectrum of 400 iq blocks, quiet bands at 200 MHz and 433 MHz): the DC
-   spike's skirt stays above the noise floor out to about 100 kHz from the LO at RBW 10 kHz and about 90 kHz at RBW
-   100 kHz, so the fixed part keeps the skirt out at both RBWs and the bins part keeps the window's own main lobe out.
-   The usable band of a capture is `usable_band_fraction` = 0.8 of the sample rate, below the anti-alias roll-off,
+2. **The guard and the usable band of one capture.** The guard keeps the DC spike of the LO leakage and the window skirt
+   around it out of the displayed window: `guard = lo_guard_hz + lo_guard_bins · rbw / ENBW`, with `lo_guard_bins` = 8 — at
+   least twice the widest main-lobe half-width of the supported windows (Blackman-Harris, 4 bins), with the power-of-two
+   rounding of the FFT size between — and `lo_guard_hz` = 150 kHz as the fixed part. The measurement (LimeSDR-USB
+   9070602503135, 2026-12-12, rectangle window, the mean power spectrum of 400 iq blocks, quiet bands at 200 MHz and
+   433 MHz): the DC spike's skirt stays above the noise floor out to about 100 kHz from the LO at RBW 10 kHz and about
+   90 kHz at RBW 100 kHz, so the fixed part keeps the skirt out at both RBWs and the bins part keeps the window's own main
+   lobe out. The usable band of a capture is `usable_band_fraction` = 0.8 of the sample rate, below the anti-alias roll-off,
    and the whole window lies inside it on the LO's side: `span + guard ≤ 0.8 · rate / 2`. A window wider than one capture
-   (`rate_max · 0.8 / 2 − guard`, `rate_max` the device's highest sample rate) is clamped to that, keeping the window's
-   center, and the write is `coerced`; wide spans are P5s2.
-3. **The LO sits outside the window**, at the clamped window: `lo = start − guard` when that is inside the device's
-   frequency range, else `lo = stop + guard`; when neither side is inside the range, the window entries are `rejected` with
-   the reason and nothing is sent. The IQ images of in-window signals land on the other side of the LO, outside the window.
+   (`rate_max · 0.8 / 2 − guard`, `rate_max` the device's highest sample rate) does not fit one capture and is swept in LO
+   steps (step 8).
+3. **The LO sits outside the window**: `lo = start − guard` when that is inside the device's frequency range, else
+   `lo = stop + guard`; when neither side is inside the range, the window entries are `rejected` with the reason and nothing
+   is sent. The IQ images of in-window signals land on the other side of the LO, outside the window.
 4. **The sample rate and the bandwidth.** `f_min = 2 · (span + guard) / 0.8`; the rate is the smallest achievable rate at or
    above `f_min` — the smallest of `max(range.min, f_min)` over the device's `getSampleRateRange` entries with
    `range.max ≥ f_min` (step 2 guarantees one exists), so a rate inside a range gap moves to the next range above it. The
@@ -215,6 +225,33 @@ Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sw
    window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
    nearest `start` as `Grid{start, stop, 1}`. The `iq` stream keeps the LO-centred samples unchanged and says its center
    through `rf.frequency` in the provenance (§3).
+8. **Wide windows are swept in steps (P5s2).** A window wider than one capture at the device's highest rate —
+   `span > rate_max · 0.8 / 2 − guard` — is swept in LO steps and stitched into one trace frame (§3). The **step rate** is
+   the device's highest sample rate; the `plutosdr` driver steps at `plutosdr_step_rate_hz` = 8 MS/s instead. The choice
+   comes from the retune-settling measurement of 2026-12-12 (the first block after a `setFrequency` against the steady one,
+   their mean absolute difference, plus a 0–20 ms delay sweep): the LimeSDR shows no transient at its highest rate
+   61.44 MS/s (difference 0.003–0.014, flat across the delays), so it steps there and needs no settling time; the
+   LibreSDR's difference is ~0.36 at 61.44 MS/s and flat across the delays — not a transient but the driver buffer
+   overflowing, because its data link sustains only 8 MS/s (P5q) — against ~0.0012 at 8 MS/s, so it steps at the sustained
+   rate. On the bench the lime's 70–1000 MHz sweep at RBW 100 kHz runs 51 steps and the LibreSDR's 400–500 MHz sweep runs
+   45 steps in 0.10 s (2026-12-12). One step's sub-window is the widest one capture holds at the step rate with the LO
+   outside the **near-LO strip**: the lime's measured noise floor within a few MHz of the LO is biased, and the bias moves
+   with the LO, so a step whose LO sits only `guard` below its sub-window prints a floor step at the seam (P5s2-r1,
+   2026-12-12: the 70–1000 MHz sweep's seam steps of ~4–10 dB on the probe and up to 10–15 dB in the webui screenshot sit
+   exactly on the sub-window seams, move when the grid moves, and vanish in a single capture). Each step's LO therefore sits
+   at least `near_lo_strip_hz` = 6 MHz below its sub-window when the step rate holds the strip — `0.8 · step_rate / 2 >
+   6 MHz` — else the ordinary guard of step 3: `lo_dist = max(guard, 6 MHz)` when the strip fits, else `guard`, and
+   `sub_width = 0.8 · step_rate / 2 − lo_dist`. The window is cut into the fewest equal sub-windows of at most that width,
+   low to high, so `n = ceil(span / sub_width)` steps, and every step places its LO `sub_start − lo_dist`, else
+   `sub_stop + lo_dist` when that is outside the device's frequency range — so no step's DC spike, images or near-LO biased
+   floor land in its sub-window. The plutosdr's 8 MS/s step rate gives `0.8 · 8 MHz / 2 = 3.2 MHz < 6 MHz`, so it keeps the
+   ordinary guard. Every step uses the same rate, bandwidth and FFT size, so every bin is equally wide.
+   Per step the plugin writes `setFrequency(lo)`, drops the stale samples as §3 does after a frequency write, reads one
+   block, windows, FFTs, crops it to the sub-window and places the bins into the frame. The frame is one trace frame per
+   full sweep, `x` = `Grid{start, stop, M}` as in step 7, unit dBFS. Its total points are capped by `max_trace_points` =
+   32768: an `rbw` that would give more is `coerced` up to the smallest RBW that fits, read back as a number. The `iq`
+   stream delivers no frames while the window is stepped (§3); `rf.frequency` reads back the first step's LO, and
+   `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` stay the read-only results of the window.
 
 ## 4. Schema
 
@@ -226,11 +263,11 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `sweep.start`, `sweep.stop` | real, Hz | the device's frequency range (`getFrequencyRange(RX)`) | rw | yes | `spectrum.start`, `spectrum.stop` | plugin copy / the window rule of §3b step 1 | P5s1 |
-| `sweep.center`, `sweep.span` | real, Hz | center: the device's frequency range; span: no range, clamped to one capture (§3b step 2), smallest span 0 | rw | yes | `spectrum.center`, `spectrum.span` | plugin copy / the window rule of §3b step 1 | P5s1 |
-| `rbw` | real, Hz | no range; resolved to the FFT ladder (§3b step 5) | rw | yes | `spectrum.rbw` | the resolved value / sets the FFT size (§3b) | P5s1 |
+| `sweep.center`, `sweep.span` | real, Hz | center: the device's frequency range; span: no range, smallest span 0; a window wider than one capture is swept in steps (§3b step 8) | rw | yes | `spectrum.center`, `spectrum.span` | plugin copy / the window rule of §3b step 1 | P5s1, P5s2 |
+| `rbw` | real, Hz | no range; resolved to the FFT ladder (§3b step 5), capped by `max_trace_points` (§3b step 8) | rw | yes | `spectrum.rbw` | the resolved value / sets the FFT size (§3b) | P5s1, P5s2 |
 | `ref_level` | real, dBFS | no range; default 0 | rw | no | `spectrum.ref_level` | plugin copy / plugin copy | P5s1 |
 | `display.range` | real, dB | no range; default 100 | rw | no | `spectrum.display_range` | plugin copy / plugin copy | P5s1 |
-| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b) | P5i, P5s1 |
+| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b; the first step's LO when the window is stepped, §3b step 8) | P5i, P5s1, P5s2 |
 | `rf.sample_rate` | real, Hz | `getSampleRateRange(RX)` | r | yes | | `getSampleRate` / — (derived, §3b step 4) | P5i, P5s1 |
 | `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` | r | yes | | `getBandwidth` / — (follows the rate, §3b step 4) | P5i, P5s1 |
 | `gain` | real, dB | `getGainRange(RX)` (overall) | rw | yes | | `getGain` / `setGain` (overall) | P5i |
@@ -321,8 +358,6 @@ Rules of the rows:
 - `ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue` (an `rbw` write sets the power-of-two FFT size closest to
   ENBW · rate / rbw within 256–16384; the read-back `rbw` is the resolved number ENBW · rate / fft_size and the entry is
   `coerced` when it differs from the request).
-- `ASoapyCoercesAWindowWiderThanOneCapture` (a `sweep.span` wider than `rate_max · 0.8 / 2 − guard` is clamped to it, keeping
-  the center, and the window entries read back `coerced`).
 - `ASoapyRefLevelAndDisplayRangeArePluginSideValues` (defaults 0 dBFS and 100 dB; writes apply and read back; the settings
   sequence does not rise — they are not `shapes_data`).
 - `ASoapyCenterAndSpanKeepEachOther` (the window entries act in request order: `start` keeps the stop, `stop` keeps the
@@ -341,6 +376,29 @@ Rules of the rows:
 - `ASoapyChannelWriteRebuildsTheSchemaOfTheNewChannel` (the fake's second channel reports another gain element and antenna
   list: the write rebuilds the stream, the schema follows the new channel, and `schema_changed` is set).
 
+P5s2 — wide windows swept in steps (soapy.md §3b step 8), on the fake (its highest rate 61 MS/s, so one capture at RBW
+10 kHz holds 24.17 MHz):
+
+- `ASoapySweepsAWindowWiderThanOneCaptureInSteps` (a window of 3.5 captures — span `3.5 · 24.17 MHz` — sweeps 5 equal steps,
+  each step's LO outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8), and the window write reads back
+  `applied`, not clamped).
+- `ASoapyTheSteppedTraceFrameAxisIsTheWindow` (the stepped frame's `x` is `Grid{start, stop, M}` with M the bin centres of
+  the whole window, and the sub-windows tile it with no gap or overlap at the seams).
+- `ASoapyASteppedToneLandsInTheRightBin` (a tone placed in the 3rd sub-window reads at its bin in the stitched frame, at the
+  level the rectangular window gives).
+- `ASoapyTheSteppedFrameHoldsNoDcSpike` (the fake's DC spike at each step's LO appears in no step: the stitched frame peaks on
+  the tone, not on a spike, and no step's LO sits on the frame's axis).
+- `ASoapyTheSteppedSweepReportsProgressRisingToOne` (the sweep reports its progress once per step — 5 times for the 5-step
+  window — the fraction rising to 1).
+- `ASoapyMaxTracePointsCoercesTheRbw` (an `rbw` that would give more than `max_trace_points` = 32768 points is `coerced` up
+  to the smallest RBW that fits, read back as a number).
+- `ASoapyCloseDuringASteppedSweepReturnsWithin200Ms` (a `read_stream` that blocks; a `close` during the 2nd step's read
+  returns within 200 ms).
+- `ASoapyAWriteDuringASteppedSweepDropsThePartialSweep` (a write during a stepped sweep drops the partial sweep — no frame is
+  delivered — and the next acquire starts the sweep again).
+- `ASoapyTheSteppedSweepDeliversNoIqUntilTheWindowFitsOneCapture` (the `iq` stream delivers no frames while the window is
+  stepped and resumes when the window fits one capture again).
+
 ### Hardware tests
 
 Level 1 needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message naming it. The rate tests
@@ -357,6 +415,7 @@ says nothing about the device.
 | `ALimeSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
 | `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
+| `ALimeSdrTracesAWindowWiderThanOneCapture` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
 | `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 
 ### P5i measurements
@@ -530,13 +589,16 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
 | `APlutoSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `APlutoSdrTraceFrameWithATwoMegahertzWindow` | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
+| `APlutoSdrTracesAWindowWiderThanOneCapture` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A goes to the LibreVNA (output off, no antenna), so no signal is expected; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
 | `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 | `APlutoSdrSecondOpenIsBusy` | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
 
 Manual bench checks of the step: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
 web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `webui/e2e/manual/p5q.ts`. P5s1 adds the
 screenshots of the fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at RBW 10 kHz) and the LibreSDR's 2 MHz
-window — in `build/p5s1/`, taken by the Playwright script `webui/e2e/manual/p5s1.ts`.
+window — in `build/p5s1/`, taken by the Playwright script `webui/e2e/manual/p5s1.ts`. P5s2 adds the screenshot of the
+LimeSDR's wide swept window (70–1000 MHz at RBW 100 kHz) in `build/p5s2/`, taken by the Playwright script
+`webui/e2e/manual/p5s2.ts`.
 
 ### P5q measurements
 
