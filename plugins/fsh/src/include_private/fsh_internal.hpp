@@ -1,0 +1,438 @@
+#ifndef RFBENCH_PLUGIN_FSH_INTERNAL_HPP
+#define RFBENCH_PLUGIN_FSH_INTERNAL_HPP
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+#include "rfbench/plugins/fsh/fsh_device.hpp"
+#include "rfbench/transport/scpi.hpp"
+#include "rfbench/transport/stream.hpp"
+
+// The fsh plugin's internal interface: the FshDevice class, the structs the measurement and the write run through, the
+// constants and the helpers that more than one source file shares; everything else stays file-local.
+
+namespace rfbench::plugins::fsh {
+
+using std::views::enumerate;
+using std::views::iota;
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+using WallTime = std::chrono::system_clock::time_point;
+
+// The port an address without one gets (fsh.md §1).
+constexpr std::uint16_t default_port = 5555;
+// The two transducers of fsh.md §2c, in schema order.
+constexpr std::size_t transducer_count = 2;
+// The points one trace holds; the FSH always sweeps 631 (fsh.md §2d).
+constexpr std::int64_t trace_points = 631;
+// The longest wait without a stop check (§4.1); an awaited reply older than this is abandoned (§2d).
+constexpr auto slice = std::chrono::milliseconds(50);
+constexpr auto reply_limit = std::chrono::milliseconds(5000);
+// The top of the tuning range of each model (fsh.md §1).
+constexpr double fsh4_max_frequency_hz = 3.6e9;
+constexpr double fsh8_max_frequency_hz = 8e9;
+constexpr double fsh13_max_frequency_hz = 13.6e9;
+constexpr double fsh20_max_frequency_hz = 20e9;
+// The four models the plugin drives (fsh.md §1).
+constexpr std::array<std::string_view, 4> models{"FSH4", "FSH8", "FSH13", "FSH20"};
+// The detector, the trace mode and the unit as the manual spells them, with the id the schema shows (fsh.md §3, §4).
+constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors{
+    {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
+    {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
+// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). Which of them the
+// schema offers follows the axis unit (unit_names, fsh.md §3).
+constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
+    {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
+     {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
+// The ids of the parameters, in schema order (fsh.md §4).
+constexpr std::array<std::string_view, 32> readable{
+    "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
+    "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
+    "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
+    "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",
+    "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
+    "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
+    "options",       "power_source",        "battery_percent"};
+
+// The errors of the plugin; every message starts with "fsh: " (device model §4.6).
+inline device::Error invalid(std::string message) {
+  return device::Error{.code = device::Code::invalid_argument, .message = "fsh: " + std::move(message), .id = ""};
+}
+inline device::Error device_error(std::string message, device::Id id = {}) {
+  return device::Error{.code = device::Code::device_error, .message = "fsh: " + std::move(message), .id = std::move(id)};
+}
+inline std::unexpected<device::Error> cancelled(std::string what) {
+  return std::unexpected{device::Error{.code = device::Code::cancelled, .message = "fsh: " + std::move(what), .id = ""}};
+}
+
+// A reply without its surrounding whitespace.
+inline std::string_view trim(std::string_view text) {
+  auto const space = [](char character) { return character == ' ' || character == '\t' || character == '\r' || character == '\n'; };
+  while (!text.empty() && space(text.front())) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && space(text.back())) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+// A reply split at a separator, every part trimmed.
+inline std::vector<std::string_view> split(std::string_view text, char separator) {
+  std::vector<std::string_view> parts;
+  for (std::size_t start = 0;;) {
+    auto const end = text.find(separator, start);
+    parts.push_back(trim(text.substr(start, end == std::string_view::npos ? end : end - start)));
+    if (end == std::string_view::npos) {
+      return parts;
+    }
+    start = end + 1;
+  }
+}
+
+// A number the way the FSH's SCPI answers it, without a leading '+'; nullopt when the text is no number.
+inline std::optional<double> parse_number(std::string_view text) {
+  text = trim(text);
+  if (text.starts_with('+')) {
+    text.remove_prefix(1);
+  }
+  double value = 0;
+  auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec != std::errc{} || end != text.data() + text.size()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+// The id a name of one of the tables above maps to, nullopt when the table holds no such name.
+template <class Table>
+std::optional<std::string_view> find_name(Table const &table, std::string_view key) {
+  for (auto const &[name, id] : table) {
+    if (name == key) {
+      return id;
+    }
+  }
+  return std::nullopt;
+}
+
+// The name a table holds for one id, nullopt when it holds no such id.
+template <class Table>
+std::optional<std::string_view> find_scpi(Table const &table, std::string_view id) {
+  for (auto const &[name, value] : table) {
+    if (value == id) {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+// The symbol a unit name of the manual shows on the instrument (fsh.md §3); DBM for a name no table holds.
+inline std::string_view unit_label(std::string_view scpi) {
+  return find_name(units, scpi).value_or("dBm");
+}
+
+// Value equality: the variant has no operator== because Table has none, so the alternatives are compared here.
+inline bool value_equals(device::Value const &left, device::Value const &right) {
+  if (left.index() != right.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &first) -> bool {
+        using T = std::decay_t<decltype(first)>;
+        if constexpr (std::is_same_v<T, device::Table>) {
+          auto const &second = std::get<device::Table>(right);
+          return first.columns == second.columns && first.rows == second.rows;
+        } else {
+          return first == std::get<T>(right);
+        }
+      },
+      left);
+}
+
+// The message of a mode that is not the analyzer's (fsh.md §2b).
+inline std::string mode_message(std::string_view reply) {
+  return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return";
+}
+
+// The identity of an *IDN? reply when it is an FSH (fsh.md §1).
+struct Identity {
+  std::string model;
+  std::string serial;
+  std::string firmware;
+};
+
+inline std::optional<Identity> read_idn(std::string_view reply) {
+  auto const parts = split(reply, ',');
+  if (parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1]) == models.end()) {
+    return std::nullopt;
+  }
+  return Identity{.model = std::string{parts[1]}, .serial = std::string{parts[2]}, .firmware = std::string{parts[3]}};
+}
+
+// One measurement started with INIT and not yet delivered (§2d).
+struct Pending {
+  SteadyTime start;
+  WallTime wall_start;
+  WallTime wall_end;
+  std::uint64_t sequence = 1;
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  std::string unit; // the level symbol the trace comes in, captured at the start (§2d)
+  device::Values provenance;
+  double estimate_s = 0; // T
+  bool lost = false;
+  SteadyTime last_report;
+  FshFlags flags;
+};
+
+// A trace read in progress in continuous mode (§2d): the query written, the bytes of its block read so far, and the
+// window, sequence and provenance the frame carries.
+struct TraceRead {
+  SteadyTime query_time;
+  std::string bytes;
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  std::uint64_t sequence = 1;
+  std::string unit; // the level symbol the trace comes in, captured at the query (§2d)
+  device::Values provenance;
+};
+
+// The plugin's copy of one transducer (fsh.md §2c, §3): the selection, the state and the unit the last read holds.
+// `select` is "" while no factor is selected, a file name the catalog holds or — when the device's label matches no
+// catalog name — the label as the device answered it.
+struct TransducerState {
+  std::string select;
+  bool state = false;
+  std::optional<std::string> unit;
+};
+
+// The query whose reply the acquire loop awaits (§2d).
+enum class Await : std::uint8_t { none, esr, flags, trace };
+
+// The window a write ends with: its window entries applied in request order on the center and span of the last settings
+// query (§2c). coerced: an edge collapsed onto the written one; rejected: a negative sweep.span, there is no edge to keep.
+struct WindowPlan {
+  double center = 0;
+  double span = 0;
+  bool coerced = false;
+  bool rejected = false;
+  std::vector<std::size_t> entries; // the indices of the window entries the write accepted
+};
+
+// One command a write sends, with the entries that asked for it (§2c).
+struct WriteCommand {
+  std::string text;
+  std::vector<std::size_t> entries;
+  int transducer = -1;    // 0 or 1: the command belongs to this transducer (§2c)
+  bool is_select = false; // a SELect command rather than a state one
+};
+
+// What a write accumulates as it validates, sends and reads back (write.cpp).
+struct WriteState {
+  std::vector<device::WriteResult> results;      // one per requested change, in request order
+  std::map<std::string, std::size_t> valid;      // id -> index of the entries the plugin accepts
+  std::array<bool, 2> select_sent{false, false}; // the SEL commands the FSH accepted (§2c)
+  std::array<bool, 2> state_sent{false, false};  // the state commands it accepted
+  bool sent = false;                             // a command went to the device
+  bool shapes_sent = false;                     // a command of a shapes_data parameter went
+};
+
+// What a read must re-query on the device for the ids it was asked for (read.cpp).
+struct ReadPlan {
+  bool settings = false;
+  bool mode = false;
+  bool power = false;
+  bool transducers = false;
+};
+
+// One open FSH over SCPI on a TCP socket. Every method runs on the runner's one thread; no locks inside (§4.1).
+class FshDevice final : public device::Device {
+public:
+  FshDevice(std::unique_ptr<transport::Stream> stream, FshOptions options)
+      : options{options}, raw_stream{stream.get()},
+        scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "SYST:ERR?",
+                                                       .errors = transport::ScpiErrors::queue,
+                                                       .timeout = std::chrono::milliseconds(5000)},
+             [this] { return current != nullptr && current->stop_requested() != device::StopReason::none; }} {}
+
+  ~FshDevice() override {
+    if (pending.has_value()) {
+      std::ignore = scpi.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
+    }
+    if (real32) {
+      std::ignore = scpi.write("FORM ASC"); // the instrument is left as the next open found it (§2d)
+      real32 = false;
+    }
+    if (sweeping) {
+      std::ignore = scpi.write("INIT:CONT OFF"); // the instrument is left as the next open found it (§2d)
+    }
+  }
+  FshDevice(FshDevice const &) = delete;
+  FshDevice &operator=(FshDevice const &) = delete;
+  FshDevice(FshDevice &&) = delete;
+  FshDevice &operator=(FshDevice &&) = delete;
+
+  /**
+   * Opens an FSH on the stream: the identity and the options, the analyzer mode, the four commands the plugin needs,
+   * and every value (fsh.md §2b).
+   *
+   * @param stream the byte stream, already recorded when the address asked for it
+   * @param host where to log
+   * @param progress reports the open; busy_until there covers the mode switch
+   * @param options the waits
+   *
+   * @return the open analyzer, or why the device is not one this plugin drives
+   */
+  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>>
+  open_device(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress, FshOptions options);
+
+  device::Schema schema() override { return built_schema; }
+  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
+                                     device::Progress &progress) override;
+  device::Result<void> acquire(device::Sink &sink) override;
+
+private:
+  // Makes the running call's Progress the one the Scpi abort callback asks.
+  struct Current {
+    Current(FshDevice &device, device::Progress &progress) : owner{&device}, previous{device.current} {
+      device.current = &progress;
+    }
+    ~Current() { owner->current = previous; }
+    Current(Current const &) = delete;
+    Current &operator=(Current const &) = delete;
+    Current(Current &&) = delete;
+    Current &operator=(Current &&) = delete;
+    FshDevice *owner;
+    device::Progress *previous;
+  };
+
+  static device::Error lift(transport::Error const &error) { return device::to_device_error(error); }
+
+  // The SCPI layer (scpi.cpp): a query and a command, the waits and the awaited reply.
+  device::Result<std::string> ask(std::string_view query);
+  device::Result<void> send(std::string_view command);
+  static device::Result<void> wait_for(device::Progress &progress, std::chrono::steady_clock::duration duration);
+  device::Result<void> settle(device::Progress &progress);
+  void abandon_reply();
+  [[nodiscard]] static device::Result<void> stopped(device::Progress &progress);
+
+  // The reads and the mode switch (read.cpp).
+  device::Result<void> read_settings();
+  device::Result<void> read_power();
+  device::Result<std::string> read_mode();
+  device::Result<void> read_transducer_state();
+  device::Result<void> read_transducers();
+  device::Result<void> mode_switch(device::Progress &progress, bool generator_first);
+  [[nodiscard]] static device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted);
+
+  // The schema and the values (schema.cpp).
+  [[nodiscard]] std::string match_selection(std::string_view label) const;
+  [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const;
+  [[nodiscard]] bool holds_factor(std::size_t slot, std::string_view name) const;
+  [[nodiscard]] std::vector<std::string_view> unit_names() const;
+  [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
+  [[nodiscard]] device::Values snapshot() const;
+  [[nodiscard]] device::Values provenance_now() const;
+  [[nodiscard]] device::Schema build_schema() const;
+
+  // The write (write.cpp): the validation, the window plan, the commands, their sending and their read-back.
+  [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, bool write_selects = false,
+                                        bool state_write = false) const;
+  [[nodiscard]] std::string check_transducer_entry(device::Id const &id, device::Value const &value,
+                                                   bool write_selects) const;
+  [[nodiscard]] std::string check_choice_entry(device::Id const &id, device::Value const &value, bool state_write) const;
+  void validate_entries(device::Values const &changes, WriteState &state, bool state_write) const;
+  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state) const;
+  [[nodiscard]] static std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state,
+                                                                WindowPlan const &window);
+  [[nodiscard]] bool shapes_id(std::string_view id) const;
+  device::Result<void> drop_pending_measurement(WriteState const &state);
+  device::Result<bool> apply_mode_write(device::Progress &progress);
+  device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands,
+                                     WriteState &state);
+  device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
+  void apply_continuous(device::Values const &changes, WriteState const &state);
+  device::Result<void> reread_settings_after_write(device::WriteReport &report);
+  void finalize_results(device::Values const &changes, WriteState &state, WindowPlan const &window) const;
+  void report_write_changes(device::WriteReport &report, device::Values const &before, bool shapes_sent);
+
+  // The acquire loops and the frames (acquire.cpp).
+  device::Result<void> check_mode(device::Sink &sink);
+  device::Result<void> poll_status(device::Sink &sink);
+  void report_changes(device::Sink &sink, device::Values const &before);
+  device::Result<void> start_measurement(device::Sink &sink);
+  device::Result<bool> start_next_measurement(device::Sink &sink, bool mode_checked);
+  device::Result<void> step_measurement(device::Sink &sink);
+  device::Result<void> step_lost(device::Sink &sink);
+  device::Result<void> process_reply(device::Sink &sink);
+  [[nodiscard]] static device::Result<void> fail_acquire(device::Error error, device::Sink &sink);
+  void report_progress(device::Progress &progress);
+  [[nodiscard]] double limit_s() const;
+  device::Result<void> acquire_continuous(device::Sink &sink);
+  std::optional<device::Result<void>> wait_sweep_window(device::Sink &sink);
+  device::Result<void> acquire_single(device::Sink &sink);
+  std::optional<device::Result<void>> continuous_stop(device::Sink &sink);
+  device::Result<void> poll_continuous(device::Sink &sink);
+  device::Result<void> start_trace();
+  device::Result<void> read_trace(device::Sink &sink);
+  device::Result<void> hold_trace(device::Progress &progress);
+  device::Result<std::optional<device::Frame>> finish_trace(std::function<std::optional<device::Result<void>>()> const &stop);
+  [[nodiscard]] device::Frame frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const;
+
+  FshOptions options;
+  transport::Stream *raw_stream; // the stream scpi owns, for the block reads of §2d; declared before scpi so it is set first
+  transport::Scpi scpi;
+  device::Progress *current = nullptr;
+  device::Schema built_schema;
+  std::string model;
+  std::string firmware;
+  std::string options_text;
+  double max_frequency_hz = fsh20_max_frequency_hz;
+  FshSettings settings;
+  std::vector<FshTransducerFile> transducer_catalog; // the `MMEM:CAT?` files of §2b step 6 (fsh.md §3)
+  std::array<TransducerState, 2> transducers;        // the plugin's copy of the two transducers (fsh.md §2c)
+  std::string mode = "analyzer";
+  std::string power_source = "mains";
+  std::optional<double> battery_percent;
+  bool continuous = true;
+  bool armed = false;
+  std::uint64_t sequence = 1;
+  SteadyTime last_status{};
+
+  std::optional<Pending> pending;
+  Await awaiting = Await::none;
+  SteadyTime await_since{};
+  std::optional<std::string> reply; // the reply of the awaited query once read, not yet used
+
+  bool sweeping = false;      // the INIT:CONT ON of this watch is in effect (§2d)
+  bool real32 = false;        // the instrument is in FORM REAL,32 (§2d: the watch holds the format)
+  SteadyTime sweep_started{}; // when the wait for the next frame began (§2d)
+  std::optional<TraceRead> trace; // a trace read in progress (§2d)
+  std::optional<device::Frame> held_frame; // a frame finished by read, write or run (§2d)
+  FshFlags last_flags; // the flags of the last status poll (§2d)
+};
+
+} // namespace rfbench::plugins::fsh
+
+#endif

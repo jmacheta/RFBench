@@ -4,6 +4,7 @@
 // <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -11,11 +12,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <print>
+#include <ranges>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -24,7 +29,7 @@
 #include "rfbench/device/runner.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
 
-#include "fsh_device.hpp"
+#include "rfbench/plugins/fsh/fsh_device.hpp"
 
 namespace {
 
@@ -32,11 +37,11 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::fsh;
 using namespace std::chrono_literals;
-using steady_time = std::chrono::steady_clock::time_point;
+using SteadyTime = std::chrono::steady_clock::time_point;
 
 std::optional<std::string> fsh_host() {
-  char const *enabled = std::getenv("RFBENCH_HARDWARE");
-  char const *host = std::getenv("RFBENCH_FSH_HOST");
+  char const *enabled = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
+  char const *host = std::getenv("RFBENCH_FSH_HOST"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   if (enabled == nullptr || std::string_view{enabled} != "1" || host == nullptr || std::string_view{host}.empty()) {
     return std::nullopt;
   }
@@ -44,7 +49,7 @@ std::optional<std::string> fsh_host() {
 }
 
 std::optional<std::filesystem::path> record_dir() {
-  char const *value = std::getenv("RFBENCH_RECORD_DIR");
+  char const *value = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   if (value == nullptr || std::string_view{value}.empty()) {
     return std::nullopt;
   }
@@ -56,13 +61,13 @@ bool value_equals(Value const &left, Value const &right) {
     return false;
   }
   return std::visit(
-      [&](auto const &a) -> bool {
-        using T = std::decay_t<decltype(a)>;
+      [&](auto const &first) -> bool {
+        using T = std::decay_t<decltype(first)>;
         if constexpr (std::is_same_v<T, device::Table>) {
-          auto const &b = std::get<device::Table>(right);
-          return a.columns == b.columns && a.rows == b.rows;
+          auto const &second = std::get<device::Table>(right);
+          return first.columns == second.columns && first.rows == second.rows;
         } else {
-          return a == std::get<T>(right);
+          return first == std::get<T>(right);
         }
       },
       left);
@@ -70,16 +75,16 @@ bool value_equals(Value const &left, Value const &right) {
 
 std::string show(Value const &value) {
   return std::visit(
-      [](auto const &v) -> std::string {
-        using T = std::decay_t<decltype(v)>;
+      [](auto const &given) -> std::string {
+        using T = std::decay_t<decltype(given)>;
         if constexpr (std::is_same_v<T, std::monostate>) {
           return "none";
         } else if constexpr (std::is_same_v<T, bool>) {
-          return v ? "true" : "false";
+          return given ? "true" : "false";
         } else if constexpr (std::is_same_v<T, std::int64_t> || std::is_same_v<T, double>) {
-          return std::to_string(v);
+          return std::to_string(given);
         } else if constexpr (std::is_same_v<T, std::string>) {
-          return v;
+          return given;
         } else {
           return "(composite)";
         }
@@ -88,100 +93,106 @@ std::string show(Value const &value) {
 }
 
 std::string_view outcome_name(Outcome outcome) {
-  return outcome == Outcome::applied ? "applied" : (outcome == Outcome::coerced ? "coerced" : "rejected");
+  if (outcome == Outcome::applied) {
+    return "applied";
+  }
+  if (outcome == Outcome::coerced) {
+    return "coerced";
+  }
+  return "rejected";
 }
 
 // The Progress and Sink of the bench: it records what the plugin reports and ends acquire by one of its rules (idle after a number of
 // frames, pause or idle at a time, close on request, always idle at a limit so that no call can run on).
 class BenchSink final : public Sink {
 public:
-  void report(double fraction, std::string_view) override {
-    std::lock_guard lock{mutex_};
-    reports_.push_back(fraction);
+  void report(double fraction, [[maybe_unused]] std::string_view note) override {
+    std::scoped_lock const lock{mutex};
+    report_fractions.push_back(fraction);
   }
-  void busy_until(steady_time, std::string_view) override {
-    std::lock_guard lock{mutex_};
-    ++busy_count_;
+  void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
+    std::scoped_lock const lock{mutex};
+    ++busy_calls;
   }
   void not_busy() override {
-    std::lock_guard lock{mutex_};
-    ++not_busy_count_;
+    std::scoped_lock const lock{mutex};
+    ++not_busy_calls;
   }
   [[nodiscard]] StopReason stop_requested() const override {
-    if (close_.load()) {
+    if (close_requested.load()) {
       return StopReason::close;
     }
-    std::lock_guard lock{mutex_};
+    std::scoped_lock const lock{mutex};
     auto const now = std::chrono::steady_clock::now();
-    if (pause_at_ && now >= *pause_at_) {
+    if (pause_at.has_value() && now >= *pause_at) {
       return StopReason::pause;
     }
-    if ((idle_after_ != 0 && frames_.size() >= idle_after_) || (limit_ && now >= *limit_)) {
+    if ((idle_after != 0 && received_frames.size() >= idle_after) || (stop_at.has_value() && now >= *stop_at)) {
       return StopReason::idle;
     }
     return StopReason::none;
   }
   void frame(Frame frame) override {
-    std::lock_guard lock{mutex_};
-    frames_.push_back(std::make_shared<Frame>(std::move(frame)));
+    std::scoped_lock const lock{mutex};
+    received_frames.push_back(std::make_shared<Frame>(std::move(frame)));
   }
-  void changed(Values values, std::uint64_t) override {
-    std::lock_guard lock{mutex_};
-    changed_.push_back(std::move(values));
+  void changed(Values values, [[maybe_unused]] std::uint64_t sequence) override {
+    std::scoped_lock const lock{mutex};
+    received_changes.push_back(std::move(values));
   }
   void schema_changed() override {}
 
   void idle_after_frames(std::size_t count) {
-    std::lock_guard lock{mutex_};
-    idle_after_ = count;
+    std::scoped_lock const lock{mutex};
+    idle_after = count;
   }
   void pause_in(std::chrono::milliseconds delay) {
-    std::lock_guard lock{mutex_};
-    pause_at_ = std::chrono::steady_clock::now() + delay;
+    std::scoped_lock const lock{mutex};
+    pause_at = std::chrono::steady_clock::now() + delay;
   }
   void stop_in(std::chrono::milliseconds limit) {
-    std::lock_guard lock{mutex_};
-    limit_ = std::chrono::steady_clock::now() + limit;
+    std::scoped_lock const lock{mutex};
+    stop_at = std::chrono::steady_clock::now() + limit;
   }
-  void request_close() { close_.store(true); }
+  void request_close() { close_requested.store(true); }
 
   [[nodiscard]] std::vector<std::shared_ptr<Frame const>> frames() const {
-    std::lock_guard lock{mutex_};
-    return {frames_.begin(), frames_.end()};
+    std::scoped_lock const lock{mutex};
+    return {received_frames.begin(), received_frames.end()};
   }
   [[nodiscard]] std::vector<double> reports() const {
-    std::lock_guard lock{mutex_};
-    return reports_;
+    std::scoped_lock const lock{mutex};
+    return report_fractions;
   }
   [[nodiscard]] std::size_t busy_count() const {
-    std::lock_guard lock{mutex_};
-    return busy_count_;
+    std::scoped_lock const lock{mutex};
+    return busy_calls;
   }
   [[nodiscard]] std::size_t not_busy_count() const {
-    std::lock_guard lock{mutex_};
-    return not_busy_count_;
+    std::scoped_lock const lock{mutex};
+    return not_busy_calls;
   }
   [[nodiscard]] std::vector<Values> changed() const {
-    std::lock_guard lock{mutex_};
-    return changed_;
+    std::scoped_lock const lock{mutex};
+    return received_changes;
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::atomic<bool> close_{false};
-  std::size_t idle_after_ = 0;
-  std::optional<steady_time> pause_at_;
-  std::optional<steady_time> limit_;
-  std::vector<std::shared_ptr<Frame>> frames_;
-  std::vector<double> reports_;
-  std::size_t busy_count_ = 0;
-  std::size_t not_busy_count_ = 0;
-  std::vector<Values> changed_;
+  mutable std::mutex mutex;
+  std::atomic<bool> close_requested{false};
+  std::size_t idle_after = 0;
+  std::optional<SteadyTime> pause_at;
+  std::optional<SteadyTime> stop_at;
+  std::vector<std::shared_ptr<Frame>> received_frames;
+  std::vector<double> report_fractions;
+  std::size_t busy_calls = 0;
+  std::size_t not_busy_calls = 0;
+  std::vector<Values> received_changes;
 };
 
 class QuietHost final : public Host {
 public:
-  void log(Level, std::string) override {}
+  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
@@ -194,13 +205,14 @@ Value const *find(Values const &values, std::string_view id) {
   return nullptr;
 }
 
-double seconds_since(steady_time start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+double seconds_since(SteadyTime start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
 // A number the way the FSH's SCPI takes it.
 std::string scpi_number(double value) {
-  char buffer[32];
-  std::snprintf(buffer, sizeof(buffer), "%g", value);
-  return std::string{buffer};
+  std::array<char, 32> buffer{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,cert-err33-c): std::format has no %g and the command bytes must stay as the manual spells them; the buffer is far larger than one number
+  std::snprintf(buffer.data(), buffer.size(), "%g", value);
+  return buffer.data();
 }
 
 // The one write of fsh.md §5 after open.
@@ -223,57 +235,57 @@ Values standard_write() {
 class FshHardware : public ::testing::Test {
 protected:
   void SetUp() override {
-    host_name_ = fsh_host();
-    if (!host_name_) {
+    host_name = fsh_host();
+    if (!host_name.has_value()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are required";
     }
     // Level 1 finds the FSH by *IDN? within 5 s (plan P5h); the probe's connection closes with the socket.
-    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
-    if (!socket) {
-      GTEST_SKIP() << "no R&S FSH at " << *host_name_ << ": " << socket.error().message;
+    auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
+    if (!socket.has_value()) {
+      GTEST_SKIP() << "no R&S FSH at " << *host_name << ": " << socket.error().message;
     }
     if (!socket->write("*IDN?\n").has_value() || !socket->read_until("\n", 5s).has_value()) {
-      GTEST_SKIP() << "the R&S FSH at " << *host_name_ << " does not answer *IDN? within 5 s";
+      GTEST_SKIP() << "the R&S FSH at " << *host_name << " does not answer *IDN? within 5 s";
     }
-    probed_ = true;
+    probed = true;
   }
 
   void TearDown() override {
-    device_.reset(); // writes ABOR when a measurement is pending
-    if (!probed_) {
+    device.reset(); // writes ABOR when a measurement is pending
+    if (!probed) {
       return;
     }
-    if (!restore_.empty()) { // back to what the test found, also when one of its asserts failed
-      auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
-      EXPECT_TRUE(socket.has_value()) << (socket ? "" : socket.error().message);
-      if (socket) {
-        for (auto const &line : restore_) {
+    if (!restore_lines.empty()) { // back to what the test found, also when one of its asserts failed
+      auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
+      EXPECT_TRUE(socket.has_value()) << (socket.has_value() ? "" : socket.error().message);
+      if (socket.has_value()) {
+        for (auto const &line : restore_lines) {
           EXPECT_TRUE(socket->write(line + "\n").has_value());
         }
       }
     }
     auto reopened = connect(false, {});
-    EXPECT_TRUE(reopened.has_value()) << (reopened ? "" : reopened.error().message); // open leaves SAN and the generator off (§5)
+    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // open leaves SAN and the generator off (§5)
   }
 
   Result<std::unique_ptr<Device>> connect(bool recorded, FshOptions options, std::optional<std::string> name = std::nullopt) {
-    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
-    if (!socket) {
+    auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
+    if (!socket.has_value()) {
       return std::unexpected{to_device_error(socket.error())};
     }
     std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(std::move(*socket));
     if (recorded) {
-      if (auto const dir = record_dir()) {
+      if (auto const dir = record_dir(); dir.has_value()) {
         std::filesystem::create_directories(*dir);
-        auto const file = *dir / ((name ? *name : ::testing::UnitTest::GetInstance()->current_test_info()->name()) + std::string{".jsonl"});
+        auto const file = *dir / ((name.has_value() ? *name : ::testing::UnitTest::GetInstance()->current_test_info()->name()) + std::string{".jsonl"});
         auto wrapped = transport::record(std::move(stream), file);
-        if (!wrapped) {
+        if (!wrapped.has_value()) {
           return std::unexpected{to_device_error(wrapped.error())};
         }
         stream = std::move(*wrapped);
       }
     }
-    return open_fsh(std::move(stream), host_, progress_, options);
+    return open_fsh(std::move(stream), host, progress, options);
   }
 
   // Opens the test's recorded session; status_interval 1 h unless the test says otherwise.
@@ -282,32 +294,32 @@ protected:
     options.status_interval = status_interval;
     auto opened = connect(true, options);
     ASSERT_TRUE(opened.has_value()) << opened.error().message;
-    device_ = std::move(*opened);
+    device = std::move(*opened);
   }
 
   // Writes, logs every outcome, and returns the report.
   WriteReport write(Values const &changes, char const *what) {
     auto const start = std::chrono::steady_clock::now();
-    auto report = device_->write(changes, progress_);
-    EXPECT_TRUE(report.has_value()) << what << ": " << (report ? "" : report.error().message);
-    if (!report) {
+    auto report = device->write(changes, progress);
+    EXPECT_TRUE(report.has_value()) << what << ": " << (report.has_value() ? "" : report.error().message);
+    if (!report.has_value()) {
       return {};
     }
     EXPECT_LT(seconds_since(start), 15.0) << what << ": a write takes more than 15 s";
-    for (auto const &r : report->results) {
-      std::printf("[M] %-28s %-26s %-8s -> %s %s\n", what, r.id.c_str(), std::string{outcome_name(r.outcome)}.c_str(), show(r.value).c_str(),
-                  r.message.c_str());
+    for (auto const &result : report->results) {
+      std::println("[M] {:<28} {:<26} {:<8} -> {} {}", what, result.id, std::string{outcome_name(result.outcome)}, show(result.value),
+                   result.message);
     }
     for (auto const &[id, value] : report->changed) {
-      std::printf("[M]   changed %s = %s\n", id.c_str(), show(value).c_str());
+      std::println("[M]   changed {} = {}", id, show(value));
     }
     return *report;
   }
 
   void write_ok(Values const &changes, char const *what) {
     auto const report = write(changes, what);
-    for (auto const &r : report.results) {
-      EXPECT_NE(r.outcome, Outcome::rejected) << what << ": " << r.id << ": " << r.message;
+    for (auto const &result : report.results) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
     }
   }
 
@@ -316,74 +328,74 @@ protected:
     BenchSink sink;
     sink.idle_after_frames(frames);
     sink.stop_in(limit);
-    auto const done = device_->acquire(sink);
-    EXPECT_TRUE(done.has_value()) << (done ? "" : done.error().message);
+    auto const done = device->acquire(sink);
+    EXPECT_TRUE(done.has_value()) << (done.has_value() ? "" : done.error().message);
     return sink.frames();
   }
 
-  QuietHost host_;
-  BenchSink progress_;
-  std::optional<std::string> host_name_;
-  bool probed_ = false; // the fixture's SetUp answered *IDN?; only then does TearDown reopen
-  std::vector<std::string> restore_; // SCPI lines that bring the instrument back to what the test found; TearDown writes them
-  std::unique_ptr<Device> device_;
+  QuietHost host;
+  BenchSink progress;
+  std::optional<std::string> host_name;
+  bool probed = false; // the fixture's SetUp answered *IDN?; only then does TearDown reopen
+  std::vector<std::string> restore_lines; // SCPI lines that bring the instrument back to what the test found; TearDown writes them
+  std::unique_ptr<Device> device;
 };
 
 TEST_F(FshHardware, AFshIsDiscoveredAndIdentified) {
   FshDriver driver;
   DiscoveryContext context;
-  context.configured = {"fsh:" + *host_name_};
+  context.configured = {"fsh:" + *host_name};
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u);
+  ASSERT_EQ(found.size(), 1U);
   EXPECT_TRUE(found[0].label.starts_with("R&S FSH20")) << found[0].label;
   EXPECT_FALSE(found[0].serial.empty());
   EXPECT_FALSE(found[0].in_use);
 
-  auto opened = driver.open(found[0].address, host_, progress_);
+  auto opened = driver.open(found[0].address, host, progress);
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
-  device_ = std::move(*opened);
+  device = std::move(*opened);
 
   // M5: a second connection while one is open.
-  auto second = transport::TcpSocket::connect(*host_name_, 5555, 3s);
-  if (!second) {
-    std::printf("[M5] the second connection is refused: %s\n", second.error().message.c_str());
+  auto second = transport::TcpSocket::connect(*host_name, 5555, 3s);
+  if (!second.has_value()) {
+    std::println("[M5] the second connection is refused: {}", second.error().message);
   } else {
     bool const written = second->write("*IDN?\n").has_value();
     auto const reply = second->read_until("\n", 3s);
-    std::printf("[M5] the second connection is accepted; written %d; reply: %s\n", written,
-                reply ? reply->c_str() : reply.error().message.c_str());
+    std::println("[M5] the second connection is accepted; written {}; reply: {}", written,
+                 reply.has_value() ? *reply : reply.error().message);
   }
-  auto const values = device_->read({}, progress_);
+  auto const values = device->read({}, progress);
   ASSERT_TRUE(values.has_value()) << "the open device after the second connection: " << values.error().message;
-  std::printf("[M5] a read({}) of the open device after it: ok, %zu values\n", values->size());
+  std::println("[M5] a read({{}}) of the open device after it: ok, {} values", values->size());
 }
 
 TEST_F(FshHardware, AFshOpens) {
   open(1000ms);
-  auto const schema = device_->schema();
+  auto const schema = device->schema();
   EXPECT_TRUE(schema.device_label.starts_with("R&S FSH20 (")) << schema.device_label;
   auto const start = std::chrono::steady_clock::now();
-  auto const values = device_->read({}, progress_);
+  auto const values = device->read({}, progress);
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_LT(seconds_since(start), 3.0);
   ASSERT_NE(find(*values, "mode"), nullptr);
   EXPECT_EQ(show(*find(*values, "mode")), "analyzer");
   ASSERT_NE(find(*values, "sweep.points"), nullptr);
   EXPECT_EQ(std::get<std::int64_t>(*find(*values, "sweep.points")), 631);
-  for (Parameter const &p : schema.parameters) {
-    if (p.access != Access::write) {
-      EXPECT_NE(find(*values, p.id), nullptr) << "no value of " << p.id;
+  for (Parameter const &parameter : schema.parameters) {
+    if (parameter.access != Access::write) {
+      EXPECT_NE(find(*values, parameter.id), nullptr) << "no value of " << parameter.id;
     }
   }
-  std::printf("[M] options %s, battery_percent %s, power_source %s\n", show(*find(*values, "options")).c_str(),
-              show(*find(*values, "battery_percent")).c_str(), show(*find(*values, "power_source")).c_str());
+  std::println("[M] options {}, battery_percent {}, power_source {}", show(*find(*values, "options")),
+               show(*find(*values, "battery_percent")), show(*find(*values, "power_source")));
   write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
   std::this_thread::sleep_for(1100ms);
   BenchSink first;
-  EXPECT_TRUE(device_->acquire(first).has_value());
+  EXPECT_TRUE(device->acquire(first).has_value());
   BenchSink second;
-  EXPECT_TRUE(device_->acquire(second).has_value());
+  EXPECT_TRUE(device->acquire(second).has_value());
   EXPECT_TRUE(first.frames().empty());
   EXPECT_TRUE(second.frames().empty());
 }
@@ -391,7 +403,7 @@ TEST_F(FshHardware, AFshOpens) {
 TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
   // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until open lowers it (§5).
   {
-    auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
     ASSERT_TRUE(socket->write("INST NAN\n").has_value());
     auto const start = std::chrono::steady_clock::now();
@@ -399,13 +411,13 @@ TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
     while (!entered && seconds_since(start) < 20.0) {
       ASSERT_TRUE(socket->write("INST?\n").has_value());
       auto const reply = socket->read_until("\n", 1s);
-      entered = reply && reply->starts_with("NAN");
+      entered = reply.has_value() && reply->starts_with("NAN");
       if (!entered) {
         std::this_thread::sleep_for(500ms);
       }
     }
     ASSERT_TRUE(entered) << "the FSH did not enter NAN";
-    std::printf("[M] the FSH answered NAN %.1f s after INST NAN\n", seconds_since(start));
+    std::println("[M] the FSH answered NAN {:.1f} s after INST NAN", seconds_since(start));
     ASSERT_TRUE(socket->write("SOUR:TG:POW -40\n").has_value());
   }
   FshOptions options;
@@ -414,11 +426,11 @@ TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
   auto opened = connect(true, options);
   double const took = seconds_since(start);
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
-  device_ = std::move(*opened);
-  std::printf("[M] open from the network analyzer mode took %.1f s\n", took);
+  device = std::move(*opened);
+  std::println("[M] open from the network analyzer mode took {:.1f} s", took);
   EXPECT_GE(took, 10.0);
   EXPECT_LE(took, 20.0);
-  auto const values = device_->read({Id{"mode"}}, progress_);
+  auto const values = device->read({Id{"mode"}}, progress);
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_EQ(show((*values)[0].second), "analyzer");
 }
@@ -428,18 +440,18 @@ TEST_F(FshHardware, AFshSweepsOnce) {
   write_ok(standard_write(), "standard");
   auto const start = std::chrono::steady_clock::now();
   auto const frames = measure(1, 15s);
-  std::printf("[M6] one sweep at 0.02 s took %.3f s\n", seconds_since(start));
-  ASSERT_EQ(frames.size(), 1u);
+  std::println("[M6] one sweep at 0.02 s took {:.3f} s", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1U);
   auto const &frame = *frames[0];
-  ASSERT_EQ(frame.channels.size(), 1u);
+  ASSERT_EQ(frame.channels.size(), 1U);
   auto const &levels = std::get<std::vector<float>>(frame.channels[0].data);
-  ASSERT_EQ(levels.size(), 631u);
-  EXPECT_TRUE(std::ranges::all_of(levels, [](float v) { return std::isfinite(v); }));
+  ASSERT_EQ(levels.size(), 631U);
+  EXPECT_TRUE(std::ranges::all_of(levels, [](float level) { return std::isfinite(level); }));
   auto sorted = levels;
   std::ranges::sort(sorted);
-  std::printf("[M] trace min %.1f median %.1f max %.1f dBm\n", static_cast<double>(sorted.front()), static_cast<double>(sorted[315]),
-              static_cast<double>(sorted.back()));
-  EXPECT_LT(sorted[315], -80.0f);
+  std::println("[M] trace min {:.1f} median {:.1f} max {:.1f} dBm", static_cast<double>(sorted.front()),
+               static_cast<double>(sorted[315]), static_cast<double>(sorted.back()));
+  EXPECT_LT(sorted[315], -80.0F);
   auto const &grid = std::get<Grid>(frame.x.points);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_DOUBLE_EQ(grid.start, 432.92e6);
@@ -453,29 +465,29 @@ TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
   write_ok(standard_write(), "standard");
   write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions of §5
   write_ok({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{0.1}}}, "zero span");
-  auto const armed = device_->run("single_sweep", {}, progress_);
+  auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
   auto start = std::chrono::steady_clock::now();
   auto frames = measure(1, 15s);
-  std::printf("[M6] a zero-span sweep of 0.1 s took %.3f s\n", seconds_since(start));
-  ASSERT_EQ(frames.size(), 1u);
+  std::println("[M6] a zero-span sweep of 0.1 s took {:.3f} s", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1U);
   EXPECT_EQ(frames[0]->x.unit, "s");
   auto const &grid = std::get<Grid>(frames[0]->x.points);
-  std::printf("[M3] zero-span axis %.6f to %.6f s, %u points\n", grid.start, grid.stop, grid.count);
+  std::println("[M3] zero-span axis {:.6f} to {:.6f} s, {} points", grid.start, grid.stop, grid.count);
   EXPECT_DOUBLE_EQ(grid.start, 0.0);
-  EXPECT_EQ(std::get<std::vector<float>>(frames[0]->channels[0].data).size(), 631u);
+  EXPECT_EQ(std::get<std::vector<float>>(frames[0]->channels[0].data).size(), 631U);
 
   write_ok({{Id{"sweep.span"}, Value{2e6}},
             {Id{"sweep_time.auto"}, Value{true}},
             {Id{"trace[1].mode"}, Value{std::string{"average"}}},
             {Id{"trace[1].average_count"}, Value{std::int64_t{4}}}},
            "average");
-  auto const rearmed = device_->run("single_sweep", {}, progress_);
+  auto const rearmed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(rearmed.has_value()) << rearmed.error().message;
   start = std::chrono::steady_clock::now();
   frames = measure(1, 20s);
-  std::printf("[M6] four averaged sweeps took %.3f s\n", seconds_since(start));
-  ASSERT_EQ(frames.size(), 1u);
+  std::println("[M6] four averaged sweeps took {:.3f} s", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1U);
   EXPECT_EQ(show(*find(frames[0]->provenance, "trace[1].mode")), "average");
   EXPECT_EQ(std::get<std::int64_t>(*find(frames[0]->provenance, "trace[1].average_count")), 4);
 }
@@ -483,9 +495,9 @@ TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
 TEST_F(FshHardware, AFshReadsBackEverySetting) {
   open();
   write_ok(standard_write(), "standard");
-  auto const real = [](char const *id, double v) { return Values{{Id{id}, Value{v}}}; };
-  auto const flag = [](char const *id, bool v) { return Values{{Id{id}, Value{v}}}; };
-  auto const text = [](char const *id, char const *v) { return Values{{Id{id}, Value{std::string{v}}}}; };
+  auto const real = [](char const *id, double value) { return Values{{Id{id}, Value{value}}}; };
+  auto const flag = [](char const *id, bool value) { return Values{{Id{id}, Value{value}}}; };
+  auto const text = [](char const *id, char const *value) { return Values{{Id{id}, Value{std::string{value}}}}; };
   struct Step {
     char const *what;
     Values changes;
@@ -539,7 +551,7 @@ TEST_F(FshHardware, AFshReadsBackEverySetting) {
 
 TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
   open();
-  auto const found = device_->read({Id{"unit.power"}}, progress_);
+  auto const found = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
   Values changes = standard_write();
@@ -561,17 +573,17 @@ TEST_F(FshHardware, AFshWritesEverySettingInOneWrite) {
                                                 "attenuation.auto", "attenuation", "preamp", "sweep_time.auto", "continuous"};
     return std::ranges::find(order, id) - order.begin();
   };
-  std::ranges::sort(changes, [&](auto const &a, auto const &b) { return rank(a.first) > rank(b.first); });
+  std::ranges::sort(changes, [&](auto const &first, auto const &second) { return rank(first.first) > rank(second.first); });
   auto const report = write(changes, "every setting");
   ASSERT_EQ(report.results.size(), changes.size());
-  for (std::size_t i = 0; i < changes.size(); ++i) {
-    EXPECT_EQ(report.results[i].id, changes[i].first);
-    EXPECT_NE(report.results[i].outcome, Outcome::rejected) << report.results[i].id << ": " << report.results[i].message;
+  for (std::size_t const index : std::views::iota(std::size_t{0}, changes.size())) {
+    EXPECT_EQ(report.results[index].id, changes[index].first);
+    EXPECT_NE(report.results[index].outcome, Outcome::rejected) << report.results[index].id << ": " << report.results[index].message;
   }
   EXPECT_EQ(report.schema_changed, unit0 != "DBUV") << "the write changed the unit";
   // The unit and the reference level go back to what the session found (bench rules).
   write_ok({{Id{"unit.power"}, Value{unit0}}, {Id{"ref_level"}, Value{-30.0}}}, "restore the unit and the level");
-  auto const back = device_->read({Id{"unit.power"}}, progress_);
+  auto const back = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
@@ -583,7 +595,7 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{10.0}}}, "sweep time 10 s");
   double const estimate = 10.0 + 0.3;
   auto const arm = [&] {
-    auto const done = device_->run("single_sweep", {}, progress_);
+    auto const done = device->run("single_sweep", {}, progress);
     ASSERT_TRUE(done.has_value()) << done.error().message;
   };
 
@@ -594,17 +606,17 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     sink.idle_after_frames(1);
     sink.stop_in(40s);
     auto const start = std::chrono::steady_clock::now();
-    ASSERT_TRUE(device_->acquire(sink).has_value());
+    ASSERT_TRUE(device->acquire(sink).has_value());
     double const took = seconds_since(start);
-    std::printf("[M6] a sweep of 10 s took %.3f s\n", took);
-    ASSERT_EQ(sink.frames().size(), 1u);
+    std::println("[M6] a sweep of 10 s took {:.3f} s", took);
+    ASSERT_EQ(sink.frames().size(), 1U);
     EXPECT_GE(took, 0.5 * estimate);
     EXPECT_LE(took, 1.5 * estimate);
     auto const reports = sink.reports();
-    EXPECT_GE(reports.size(), 10u);
+    EXPECT_GE(reports.size(), 10U);
     EXPECT_TRUE(std::ranges::is_sorted(reports));
-    EXPECT_TRUE(std::ranges::all_of(reports, [](double f) { return f <= 0.99; }));
-    EXPECT_EQ(sink.busy_count(), 0u);
+    EXPECT_TRUE(std::ranges::all_of(reports, [](double fraction) { return fraction <= 0.99; }));
+    EXPECT_EQ(sink.busy_count(), 0U);
   }
 
   // Phase 2: pause 2 s after INIT; a read during the sweep (M7), then that frame arrives.
@@ -612,15 +624,15 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     arm();
     BenchSink sink;
     sink.pause_in(2s);
-    ASSERT_TRUE(device_->acquire(sink).has_value());
+    ASSERT_TRUE(device->acquire(sink).has_value());
     EXPECT_TRUE(sink.frames().empty());
     auto const start = std::chrono::steady_clock::now();
-    auto const values = device_->read({}, progress_);
+    auto const values = device->read({}, progress);
     ASSERT_TRUE(values.has_value()) << values.error().message;
     EXPECT_LT(seconds_since(start), 3.0);
-    std::printf("[M7] read({}) during a sweep took %.3f s\n", seconds_since(start));
+    std::println("[M7] read({{}}) during a sweep took {:.3f} s", seconds_since(start));
     auto const frames = measure(1, 40s);
-    EXPECT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames.size(), 1U);
   }
 
   // Phase 3: a write of rbw during a sweep aborts it; the next frame has the new sequence and rbw.
@@ -628,14 +640,14 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     arm();
     BenchSink sink;
     sink.pause_in(2s);
-    ASSERT_TRUE(device_->acquire(sink).has_value());
+    ASSERT_TRUE(device->acquire(sink).has_value());
     auto const start = std::chrono::steady_clock::now();
     auto const report = write({{Id{"rbw"}, Value{10e3}}}, "rbw during a sweep");
     EXPECT_LT(seconds_since(start), 5.0);
-    std::printf("[M7] write of rbw during a sweep took %.3f s\n", seconds_since(start));
+    std::println("[M7] write of rbw during a sweep took {:.3f} s", seconds_since(start));
     arm();
     auto const frames = measure(1, 40s);
-    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_EQ(frames.size(), 1U);
     EXPECT_EQ(frames[0]->settings_sequence, report.settings_sequence);
     EXPECT_DOUBLE_EQ(std::get<double>(*find(frames[0]->provenance, "rbw")), 10e3);
   }
@@ -645,12 +657,12 @@ TEST_F(FshHardware, AFshSweepOfTenSecondsReportsProgress) {
     arm();
     BenchSink sink;
     sink.pause_in(2s);
-    ASSERT_TRUE(device_->acquire(sink).has_value());
+    ASSERT_TRUE(device->acquire(sink).has_value());
     write_ok({{Id{"continuous"}, Value{false}}}, "continuous off during a sweep");
-    EXPECT_EQ(measure(1, 40s).size(), 1u) << "the paused sweep's frame";
-    EXPECT_EQ(measure(1, 2s).size(), 0u) << "no frame without arming";
+    EXPECT_EQ(measure(1, 40s).size(), 1U) << "the paused sweep's frame";
+    EXPECT_EQ(measure(1, 2s).size(), 0U) << "no frame without arming";
     arm();
-    EXPECT_EQ(measure(1, 40s).size(), 1u) << "the armed sweep";
+    EXPECT_EQ(measure(1, 40s).size(), 1U) << "the armed sweep";
   }
 }
 
@@ -659,13 +671,13 @@ TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
   write_ok(standard_write(), "standard");
   write_ok({{Id{"continuous"}, Value{false}}}, "continuous off"); // the single-measurement sessions of §5
   write_ok({{Id{"sweep_time.auto"}, Value{false}}, {Id{"sweep_time"}, Value{30.0}}}, "sweep time 30 s");
-  auto const armed = device_->run("single_sweep", {}, progress_);
+  auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
   BenchSink sink;
   std::atomic<bool> returned{false};
-  std::optional<steady_time> returned_at;
+  std::optional<SteadyTime> returned_at;
   std::thread worker{[&] {
-    auto const result = device_->acquire(sink);
+    auto const result = device->acquire(sink);
     returned_at = std::chrono::steady_clock::now();
     returned.store(true);
     EXPECT_FALSE(result.has_value());
@@ -674,97 +686,96 @@ TEST_F(FshHardware, AFshCloseDuringASweepReturnsWithin200Ms) {
   auto const closed_at = std::chrono::steady_clock::now();
   sink.request_close();
   worker.join();
+  ASSERT_TRUE(returned_at.has_value());
   double const close_took = std::chrono::duration<double>(*returned_at - closed_at).count();
-  std::printf("[M] close returned after %.3f s\n", close_took);
+  std::println("[M] close returned after {:.3f} s", close_took);
   EXPECT_LT(close_took, 0.2);
   auto const start = std::chrono::steady_clock::now();
-  device_.reset();
+  device.reset();
   EXPECT_LT(seconds_since(start), 0.2);
 }
 
 // What the runner reports; the sequences it saw and the frames it delivered.
 class RunnerRecorder final : public RunnerEvents {
 public:
-  void schema(Schema, Values, std::uint64_t sequence) override { see(sequence); }
+  void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values, std::uint64_t sequence) override { see(sequence); }
   void values(Values values, std::uint64_t sequence) override {
     {
-      std::lock_guard lock{mutex_};
-      values_.push_back(std::move(values));
+      std::scoped_lock const lock{mutex};
+      received_values.push_back(std::move(values));
     }
     see(sequence);
   }
   void frame(std::shared_ptr<Frame const> frame) override {
     {
-      std::lock_guard lock{mutex_};
-      frame_times_.push_back(std::chrono::steady_clock::now());
-      frame_log_.emplace_back(frame_times_.back(), frame->settings_sequence);
+      std::scoped_lock const lock{mutex};
+      frame_times.push_back(std::chrono::steady_clock::now());
+      frame_arrivals.emplace_back(frame_times.back(), frame->settings_sequence);
     }
     see(frame->settings_sequence);
   }
-  void busy(std::optional<steady_time>, std::string) override {}
-  void unresponsive(std::optional<steady_time>) override { unresponsive_.store(true); }
-  void progress(OperationId, double, std::string) override {}
-  void closed(std::optional<Error>) override {
+  void busy([[maybe_unused]] std::optional<SteadyTime> expected_end, [[maybe_unused]] std::string note) override {}
+  void unresponsive([[maybe_unused]] std::optional<SteadyTime> expected_end) override { unresponsive_seen.store(true); }
+  void progress([[maybe_unused]] OperationId id, [[maybe_unused]] double fraction, [[maybe_unused]] std::string note) override {}
+  void closed([[maybe_unused]] std::optional<Error> error) override {
     {
-      std::lock_guard lock{mutex_};
-      closed_ = true;
+      std::scoped_lock const lock{mutex};
+      closed_seen = true;
     }
-    cv_.notify_all();
+    cv.notify_all();
   }
 
   void see(std::uint64_t sequence) {
     {
-      std::lock_guard lock{mutex_};
-      if (sequence < last_sequence_ && sequence != 0) {
-        decreased_ = true;
+      std::scoped_lock const lock{mutex};
+      if (sequence < last_sequence && sequence != 0) {
+        decreased = true;
       }
-      last_sequence_ = std::max(last_sequence_, sequence);
+      last_sequence = std::max(last_sequence, sequence);
     }
-    cv_.notify_all();
+    cv.notify_all();
   }
   template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout) {
-    std::unique_lock lock{mutex_};
-    return cv_.wait_for(lock, timeout, predicate);
+    std::unique_lock lock{mutex};
+    return cv.wait_for(lock, timeout, std::forward<Predicate>(predicate));
   }
   [[nodiscard]] std::size_t frames() {
-    std::lock_guard lock{mutex_};
-    return frame_times_.size();
+    std::scoped_lock const lock{mutex};
+    return frame_times.size();
   }
-  [[nodiscard]] std::vector<std::pair<steady_time, std::uint64_t>> frame_log() {
-    std::lock_guard lock{mutex_};
-    return frame_log_;
+  [[nodiscard]] std::vector<std::pair<SteadyTime, std::uint64_t>> frame_log() {
+    std::scoped_lock const lock{mutex};
+    return frame_arrivals;
   }
-  [[nodiscard]] std::optional<steady_time> last_frame() {
-    std::lock_guard lock{mutex_};
-    return frame_times_.empty() ? std::nullopt : std::optional<steady_time>{frame_times_.back()};
+  [[nodiscard]] std::optional<SteadyTime> last_frame() {
+    std::scoped_lock const lock{mutex};
+    return frame_times.empty() ? std::nullopt : std::optional<SteadyTime>{frame_times.back()};
   }
   [[nodiscard]] bool saw(Id const &id, Value const &wanted) {
-    std::lock_guard lock{mutex_};
-    for (auto const &event : values_) {
-      if (auto const *value = find(event, id); value != nullptr && value_equals(*value, wanted)) {
-        return true;
-      }
-    }
-    return false;
+    std::scoped_lock const lock{mutex};
+    return std::ranges::any_of(received_values, [&](auto const &event) {
+      auto const *value = find(event, id);
+      return value != nullptr && value_equals(*value, wanted);
+    });
   }
 
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::atomic<bool> unresponsive_{false};
-  bool decreased_ = false;
-  bool closed_ = false;
-  std::uint64_t last_sequence_ = 0;
-  std::vector<Values> values_;
-  std::vector<steady_time> frame_times_;
-  std::vector<std::pair<steady_time, std::uint64_t>> frame_log_; // the arrival time and the settings sequence of every frame
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::atomic<bool> unresponsive_seen{false};
+  bool decreased = false;
+  bool closed_seen = false;
+  std::uint64_t last_sequence = 0;
+  std::vector<Values> received_values;
+  std::vector<SteadyTime> frame_times;
+  std::vector<std::pair<SteadyTime, std::uint64_t>> frame_arrivals; // the arrival time and the settings sequence of every frame
 };
 
 TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
   open();
   write_ok(standard_write(), "standard"); // the sweep time reads back 0.02 s (§5)
   RunnerRecorder recorder;
-  SteadyClock clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  SteadyClock const clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   auto const start = std::chrono::steady_clock::now();
   runner->watch();
   // A write of rbw 10 kHz during the run; the frames after it carry its settings sequence.
@@ -772,7 +783,7 @@ TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
   std::atomic<std::uint64_t> write_sequence{0};
   auto const issue = std::chrono::steady_clock::now();
   runner->write({{Id{"rbw"}, Value{10e3}}}, [&](Result<WriteReport> report) {
-    if (report) {
+    if (report.has_value()) {
       write_sequence.store(report->settings_sequence);
       state.store(1);
     } else {
@@ -784,39 +795,39 @@ TEST_F(FshHardware, AFshDeliversAtLeastTwoFramesPerSecondInContinuousMode) {
   while (seconds_since(start) < 10.0) {
     std::this_thread::sleep_for(100ms);
   }
-  EXPECT_GE(recorder.frames(), 20u) << "fewer than two frames per second in continuous mode";
+  EXPECT_GE(recorder.frames(), 20U) << "fewer than two frames per second in continuous mode";
   // Every frame after the first one following the write carries the write's settings sequence or later (§5).
   auto const log = recorder.frame_log();
   std::size_t first_following = log.size();
-  for (std::size_t i = 0; i < log.size(); ++i) {
-    if (log[i].first >= issue) {
-      first_following = i;
+  for (std::size_t const index : std::views::iota(std::size_t{0}, log.size())) {
+    if (log[index].first >= issue) {
+      first_following = index;
       break;
     }
   }
   ASSERT_LT(first_following, log.size()) << "no frame arrived after the write";
-  for (std::size_t i = first_following + 1; i < log.size(); ++i) {
-    EXPECT_GE(log[i].second, write_sequence.load())
-        << "frame " << i << " carries sequence " << log[i].second << ", the write's is " << write_sequence.load();
+  for (std::size_t const index : std::views::iota(first_following + 1, log.size())) {
+    EXPECT_GE(log[index].second, write_sequence.load())
+        << "frame " << index << " carries sequence " << log[index].second << ", the write's is " << write_sequence.load();
   }
-  EXPECT_FALSE(recorder.unresponsive_.load());
-  EXPECT_FALSE(recorder.decreased_) << "the settings sequence went down";
+  EXPECT_FALSE(recorder.unresponsive_seen.load());
+  EXPECT_FALSE(recorder.decreased) << "the settings sequence went down";
   runner->close();
-  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_; }, 5s));
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_seen; }, 5s));
 }
 
 TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
   open();
   write_ok(standard_write(), "standard");
   RunnerRecorder recorder;
-  SteadyClock clock;
-  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock);
+  SteadyClock const clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   auto const start = std::chrono::steady_clock::now();
   runner->watch();
-  ASSERT_TRUE(recorder.wait_for([&] { return !recorder.frame_times_.empty(); }, 15s)) << "no frame within 15 s";
+  ASSERT_TRUE(recorder.wait_for([&] { return !recorder.frame_times.empty(); }, 15s)) << "no frame within 15 s";
 
   std::atomic<int> state{0};
-  runner->write({{Id{"rbw"}, Value{10e3}}}, [&](Result<WriteReport> report) { state.store(report ? 1 : 2); });
+  runner->write({{Id{"rbw"}, Value{10e3}}}, [&](Result<WriteReport> report) { state.store(report.has_value() ? 1 : 2); });
   ASSERT_TRUE(recorder.wait_for([&] { return state.load() != 0; }, 30s) || state.load() != 0);
   while (state.load() == 0 && seconds_since(start) < 40.0) {
     std::this_thread::sleep_for(50ms);
@@ -828,7 +839,7 @@ TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
     std::this_thread::sleep_for(100ms);
   }
   state.store(0);
-  runner->write({{Id{"continuous"}, Value{false}}}, [&](Result<WriteReport> report) { state.store(report ? 1 : 2); });
+  runner->write({{Id{"continuous"}, Value{false}}}, [&](Result<WriteReport> report) { state.store(report.has_value() ? 1 : 2); });
   while (state.load() == 0 && seconds_since(start) < 30.0) {
     std::this_thread::sleep_for(50ms);
   }
@@ -838,35 +849,35 @@ TEST_F(FshHardware, AFshRunsInARunnerForSixtySeconds) {
   while (seconds_since(start) < 55.0) {
     std::this_thread::sleep_for(100ms);
   }
-  EXPECT_GE(frames_after_off, 2u);
+  EXPECT_GE(frames_after_off, 2U);
   EXPECT_EQ(recorder.frames(), frames_after_off) << "frames came after continuous was off";
-  EXPECT_FALSE(recorder.unresponsive_.load());
-  EXPECT_FALSE(recorder.decreased_) << "the settings sequence went down";
+  EXPECT_FALSE(recorder.unresponsive_seen.load());
+  EXPECT_FALSE(recorder.decreased) << "the settings sequence went down";
   runner->close();
-  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_; }, 5s));
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.closed_seen; }, 5s));
 }
 
 // fsh.md §5: the display range writes and reads back; it shapes no data, so the sequence stands (§2c).
 TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   open();
-  auto const before = device_->read({Id{"display.range"}}, progress_);
+  auto const before = device->read({Id{"display.range"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   ASSERT_NE(find(*before, "display.range"), nullptr);
   double const range0 = std::get<double>(*find(*before, "display.range"));
-  restore_ = {"DISP:TRAC:Y " + scpi_number(range0)};
+  restore_lines = {"DISP:TRAC:Y " + scpi_number(range0)};
 
   auto const report = write({{Id{"display.range"}, Value{50.0}}}, "display.range 50");
-  ASSERT_EQ(report.results.size(), 1u);
+  ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 50.0); // field 21 of the read-back query
-  EXPECT_EQ(report.settings_sequence, 1u); // the display range shapes no data: the sequence stands
+  EXPECT_EQ(report.settings_sequence, 1U); // the display range shapes no data: the sequence stands
 
-  auto const after = device_->read({Id{"display.range"}}, progress_);
+  auto const after = device->read({Id{"display.range"}}, progress);
   ASSERT_TRUE(after.has_value()) << after.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "display.range")), 50.0);
 
   write_ok({{Id{"display.range"}, Value{range0}}}, "restore the display range");
-  auto const back = device_->read({Id{"display.range"}}, progress_);
+  auto const back = device->read({Id{"display.range"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
@@ -877,19 +888,19 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   open();
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
-  auto const before = device_->read({Id{"rbw"}, Id{"attenuation"}}, progress_);
+  auto const before = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   ASSERT_NE(find(*before, "rbw"), nullptr);
   ASSERT_NE(find(*before, "attenuation"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "rbw")), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*before, "attenuation")), 15.0);
 
-  device_.reset(); // close: the instrument keeps its settings; the open resets none (fsh.md §2b)
+  device.reset(); // close: the instrument keeps its settings; the open resets none (fsh.md §2b)
   auto reopened = connect(false, {});
   ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
-  device_ = std::move(*reopened);
+  device = std::move(*reopened);
 
-  auto const after = device_->read({Id{"rbw"}, Id{"attenuation"}}, progress_);
+  auto const after = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
   ASSERT_TRUE(after.has_value()) << after.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "rbw")), 10e3) << "the next open reset the RBW";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
@@ -900,12 +911,12 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
 TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   open();
   write_ok(standard_write(), "standard");
-  auto const found = device_->read({Id{"unit.power"}}, progress_);
+  auto const found = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   ASSERT_NE(find(*found, "unit.power"), nullptr);
   std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
-  std::printf("[M10] the unit found at the start: %s\n", unit0.c_str());
-  restore_ = {"UNIT:POW " + unit0};
+  std::println("[M10] the unit found at the start: {}", unit0);
+  restore_lines = {"UNIT:POW " + unit0};
 
   struct UnitCase {
     char const *scpi;
@@ -921,47 +932,47 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
       return median - 46.99;
     }
     if (scpi == "V") {
-      return 20.0 * std::log10(median) + 13.01;
+      return (20.0 * std::log10(median)) + 13.01;
     }
-    return 10.0 * std::log10(median) + 30.0; // W
+    return (10.0 * std::log10(median)) + 30.0; // W
   };
   double dbm_median = 0;
-  for (UnitCase const &c : cases) {
-    bool const changes = std::string_view{c.scpi} != unit0;
-    auto const report = write({{Id{"unit.power"}, Value{std::string{c.scpi}}}}, c.scpi);
-    ASSERT_EQ(report.results.size(), 1u);
+  for (UnitCase const &unit_case : cases) {
+    bool const changes = std::string_view{unit_case.scpi} != unit0;
+    auto const report = write({{Id{"unit.power"}, Value{std::string{unit_case.scpi}}}}, unit_case.scpi);
+    ASSERT_EQ(report.results.size(), 1U);
     EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
-    EXPECT_EQ(show(report.results[0].value), c.scpi);
+    EXPECT_EQ(show(report.results[0].value), unit_case.scpi);
     EXPECT_EQ(report.schema_changed, changes) << "a unit write to another unit is a schema change";
     if (changes) {
       EXPECT_NE(find(report.changed, "unit.power"), nullptr);
       ASSERT_NE(find(report.changed, "ref_level"), nullptr) << "the instrument converts the reference level (M11)";
-      std::printf("[M11] %s: ref_level reads back %s\n", c.scpi, show(*find(report.changed, "ref_level")).c_str());
+      std::println("[M11] {}: ref_level reads back {}", unit_case.scpi, show(*find(report.changed, "ref_level")));
     }
-    for (Parameter const &p : device_->schema().parameters) {
-      if (p.tag == "spectrum.ref_level") {
-        EXPECT_EQ(p.unit, c.symbol) << "the schema's ref_level unit follows the selection";
+    for (Parameter const &parameter : device->schema().parameters) {
+      if (parameter.tag == "spectrum.ref_level") {
+        EXPECT_EQ(parameter.unit, unit_case.symbol) << "the schema's ref_level unit follows the selection";
       }
     }
     auto const frames = measure(1, 15s);
-    ASSERT_EQ(frames.size(), 1u);
-    EXPECT_EQ(frames[0]->channels[0].unit, c.symbol);
-    EXPECT_EQ(show(*find(frames[0]->provenance, "unit.power")), c.scpi);
+    ASSERT_EQ(frames.size(), 1U);
+    EXPECT_EQ(frames[0]->channels[0].unit, unit_case.symbol);
+    EXPECT_EQ(show(*find(frames[0]->provenance, "unit.power")), unit_case.scpi);
     auto levels = std::get<std::vector<float>>(frames[0]->channels[0].data);
-    ASSERT_EQ(levels.size(), 631u);
+    ASSERT_EQ(levels.size(), 631U);
     std::ranges::sort(levels);
-    double const median = static_cast<double>(levels[315]);
-    std::printf("[M11] %s: trace median %s\n", c.scpi, std::to_string(median).c_str());
-    if (std::string_view{c.scpi} == "DBM") {
+    auto const median = static_cast<double>(levels[315]);
+    std::println("[M11] {}: trace median {}", unit_case.scpi, std::to_string(median));
+    if (std::string_view{unit_case.scpi} == "DBM") {
       dbm_median = median;
     } else {
-      EXPECT_NEAR(to_dbm(c.scpi, median), dbm_median, 3.0) << "the noise floor in " << c.symbol << " is implausible";
+      EXPECT_NEAR(to_dbm(unit_case.scpi, median), dbm_median, 3.0) << "the noise floor in " << unit_case.symbol << " is implausible";
     }
   }
 
   // The unit found at the start goes back and reads back (bench rules: leave the instrument as found).
   write_ok({{Id{"unit.power"}, Value{unit0}}}, "restore the unit");
-  auto const back = device_->read({Id{"unit.power"}}, progress_);
+  auto const back = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
@@ -971,10 +982,10 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
 TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   open();
   // The found transducer values, through the targeted read of §2c (the state queries, no new catalog).
-  auto const found = device_->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
+  auto const found = device->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
                                     Id{"correction.transducer[1].unit"}, Id{"correction.transducer[2].state"},
                                     Id{"correction.transducer[2].select"}, Id{"correction.transducer[2].unit"}},
-                                   progress_);
+                                   progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   auto const text_of = [](Values const &values, char const *id) -> std::string {
     auto const *value = find(values, id);
@@ -984,52 +995,52 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   std::string const unit1_0 = text_of(found.value(), "correction.transducer[1].unit");
   std::string const sel2_0 = text_of(found.value(), "correction.transducer[2].select");
   std::string const unit2_0 = text_of(found.value(), "correction.transducer[2].unit");
-  std::printf("[M13] found: [1] %s state %s unit %s; [2] %s state %s unit %s\n", sel1_0.c_str(),
-              show(*find(found.value(), "correction.transducer[1].state")).c_str(), unit1_0.c_str(), sel2_0.c_str(),
-              show(*find(found.value(), "correction.transducer[2].state")).c_str(), unit2_0.c_str());
+  std::println("[M13] found: [1] {} state {} unit {}; [2] {} state {} unit {}", sel1_0,
+               show(*find(found.value(), "correction.transducer[1].state")), unit1_0, sel2_0,
+               show(*find(found.value(), "correction.transducer[2].state")), unit2_0);
   write_ok(standard_write(), "standard");
-  auto const level = device_->read({Id{"ref_level"}, Id{"unit.power"}}, progress_);
+  auto const level = device->read({Id{"ref_level"}, Id{"unit.power"}}, progress);
   ASSERT_TRUE(level.has_value()) << level.error().message;
   double const rlev0 = std::get<double>(*find(level.value(), "ref_level"));
   std::string const unit0 = std::get<std::string>(*find(level.value(), "unit.power"));
 
   // The primary factor: HE200A-500-3000.pritrd when the catalog holds it, else the first DBVM one.
   auto const choices_of = [&](char const *id) {
-    for (Parameter const &p : device_->schema().parameters) {
-      if (p.id == id) {
-        return p.choices;
+    for (Parameter const &parameter : device->schema().parameters) {
+      if (parameter.id == id) {
+        return parameter.choices;
       }
     }
     return std::vector<Choice>{};
   };
   auto const primaries = choices_of("correction.transducer[1].select");
   std::string chosen;
-  for (Choice const &c : primaries) {
-    if (c.id == "HE200A-500-3000.pritrd") {
-      chosen = c.id;
+  for (Choice const &choice : primaries) {
+    if (choice.id == "HE200A-500-3000.pritrd") {
+      chosen = choice.id;
       break;
     }
   }
   if (chosen.empty()) {
-    for (Choice const &c : primaries) { // the catalog carries no unit: select the candidates and read .unit (M14)
-      auto const probe = write({{Id{"correction.transducer[1].select"}, Value{c.id}}}, ("probe " + c.id).c_str());
+    for (Choice const &choice : primaries) { // the catalog carries no unit: select the candidates and read .unit (M14)
+      auto const probe = write({{Id{"correction.transducer[1].select"}, Value{choice.id}}}, ("probe " + choice.id).c_str());
       if (probe.results.at(0).outcome == Outcome::rejected) {
         continue;
       }
-      auto const unit = device_->read({Id{"correction.transducer[1].unit"}}, progress_);
+      auto const unit = device->read({Id{"correction.transducer[1].unit"}}, progress);
       ASSERT_TRUE(unit.has_value()) << unit.error().message;
       if (text_of(unit.value(), "correction.transducer[1].unit") == "DBVM") {
-        chosen = c.id;
+        chosen = choice.id;
         break;
       }
     }
   }
   ASSERT_FALSE(chosen.empty()) << "no DBVM primary factor in the catalog";
-  std::printf("[M14] the chosen primary: %s\n", chosen.c_str());
+  std::println("[M14] the chosen primary: {}", chosen);
 
   // The selection write: applied, the written file name read back, no schema change (the axis stands).
   auto const sel_report = write({{Id{"correction.transducer[1].select"}, Value{chosen}}}, "select");
-  ASSERT_EQ(sel_report.results.size(), 1u);
+  ASSERT_EQ(sel_report.results.size(), 1U);
   EXPECT_EQ(sel_report.results[0].outcome, Outcome::applied) << sel_report.results[0].message;
   EXPECT_EQ(show(sel_report.results[0].value), chosen);
   EXPECT_FALSE(sel_report.schema_changed);
@@ -1040,19 +1051,19 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
                             {Id{"correction.transducer[1].state"}, Value{true}},
                             {Id{"correction.transducer[1].select"}, Value{chosen}}},
                            "combined");
-  ASSERT_EQ(combo.results.size(), 3u);
-  for (auto const &r : combo.results) {
-    EXPECT_EQ(r.outcome, Outcome::applied) << r.id << ": " << r.message;
+  ASSERT_EQ(combo.results.size(), 3U);
+  for (auto const &result : combo.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
   }
   EXPECT_TRUE(combo.schema_changed) << "the factor moved the axis to DUVM";
   ASSERT_NE(find(combo.changed, "unit.power"), nullptr);
   ASSERT_NE(find(combo.changed, "ref_level"), nullptr) << "the factor shifted the reference level (M14)";
-  std::printf("[M14] ref_level after the factor: %s\n", show(*find(combo.changed, "ref_level")).c_str());
-  auto const unit_after = device_->read({Id{"unit.power"}}, progress_);
+  std::println("[M14] ref_level after the factor: {}", show(*find(combo.changed, "ref_level")));
+  auto const unit_after = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(unit_after.has_value()) << unit_after.error().message;
   EXPECT_EQ(show(*find(unit_after.value(), "unit.power")), "DUVM");
   auto const frames = measure(1, 20s);
-  ASSERT_EQ(frames.size(), 1u);
+  ASSERT_EQ(frames.size(), 1U);
   EXPECT_EQ(frames[0]->channels[0].unit, "dBµV/m") << "the frame comes in the transducer's unit (M14)";
   for (char const *id : {"correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
                          "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit"}) {
@@ -1061,16 +1072,16 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
 
   // Switching the factor off restores the axis and the five choices.
   write_ok({{Id{"correction.transducer[1].state"}, Value{false}}}, "state off");
-  auto const unit_back = device_->read({Id{"unit.power"}}, progress_);
+  auto const unit_back = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(unit_back.has_value()) << unit_back.error().message;
   EXPECT_EQ(show(*find(unit_back.value(), "unit.power")), unit0);
 
   // The secondary FSH-Z38: select, on, off; the axis stays.
   auto const secondaries = choices_of("correction.transducer[2].select");
   std::string secondary;
-  for (Choice const &c : secondaries) {
-    if (c.id == "FSH-Z38.sectrd") {
-      secondary = c.id;
+  for (Choice const &choice : secondaries) {
+    if (choice.id == "FSH-Z38.sectrd") {
+      secondary = choice.id;
       break;
     }
   }
@@ -1080,7 +1091,7 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   ASSERT_FALSE(secondary.empty()) << "no secondary factor in the catalog";
   write_ok({{Id{"correction.transducer[2].select"}, Value{secondary}}}, "secondary select");
   write_ok({{Id{"correction.transducer[2].state"}, Value{true}}}, "secondary on");
-  auto const unit_mid = device_->read({Id{"unit.power"}}, progress_);
+  auto const unit_mid = device->read({Id{"unit.power"}}, progress);
   ASSERT_TRUE(unit_mid.has_value()) << unit_mid.error().message;
   EXPECT_EQ(show(*find(unit_mid.value(), "unit.power")), unit0) << "a dB secondary leaves the axis";
   write_ok({{Id{"correction.transducer[2].state"}, Value{false}}}, "secondary off");
@@ -1088,68 +1099,68 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   // Restore what the session found (bench rules): the selections — re-selected when they are catalog ids,
   // left selected-but-off and said aloud when they are none — the states, the unit and the reference level.
   auto const in_choices = [](std::vector<Choice> const &choices, std::string_view id) {
-    return std::ranges::any_of(choices, [&](Choice const &c) { return c.id == id; });
+    return std::ranges::any_of(choices, [&](Choice const &choice) { return choice.id == id; });
   };
   if (!sel1_0.empty() && in_choices(primaries, sel1_0)) {
     write_ok({{Id{"correction.transducer[1].select"}, Value{sel1_0}}, {Id{"correction.transducer[1].state"}, Value{false}}},
              "restore the primary selection");
   } else {
-    std::printf("[M13] the primary selection found (%s) is not a catalog id; the factor %s stays selected and off — there is no deselect\n",
-                sel1_0.empty() ? "nothing" : sel1_0.c_str(), chosen.c_str());
+    std::println("[M13] the primary selection found ({}) is not a catalog id; the factor {} stays selected and off — there is no deselect",
+                 sel1_0.empty() ? "nothing" : sel1_0.c_str(), chosen);
     write_ok({{Id{"correction.transducer[1].state"}, Value{false}}}, "the chosen factor off");
   }
   if (!sel2_0.empty() && in_choices(secondaries, sel2_0)) {
     write_ok({{Id{"correction.transducer[2].select"}, Value{sel2_0}}, {Id{"correction.transducer[2].state"}, Value{false}}},
              "restore the secondary selection");
   } else {
-    std::printf("[M13] the secondary selection found (%s) is not a catalog id; %s stays selected and off\n",
-                sel2_0.empty() ? "nothing" : sel2_0.c_str(), secondary.c_str());
+    std::println("[M13] the secondary selection found ({}) is not a catalog id; {} stays selected and off",
+                 sel2_0.empty() ? "nothing" : sel2_0.c_str(), secondary);
     write_ok({{Id{"correction.transducer[2].state"}, Value{false}}}, "the secondary off");
   }
   write_ok({{Id{"unit.power"}, Value{unit0}}, {Id{"ref_level"}, Value{rlev0}}}, "restore the unit and the level");
-  auto const restored = device_->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
+  auto const restored = device->read({Id{"correction.transducer[1].state"}, Id{"correction.transducer[1].select"},
                                        Id{"correction.transducer[2].state"}, Id{"correction.transducer[2].select"},
                                        Id{"unit.power"}, Id{"ref_level"}},
-                                      progress_);
+                                      progress);
   ASSERT_TRUE(restored.has_value()) << restored.error().message;
-  std::printf("[M13] restored: [1] %s %s; [2] %s %s; unit %s; ref_level %s\n",
-              show(*find(restored.value(), "correction.transducer[1].select")).c_str(),
-              show(*find(restored.value(), "correction.transducer[1].state")).c_str(),
-              show(*find(restored.value(), "correction.transducer[2].select")).c_str(),
-              show(*find(restored.value(), "correction.transducer[2].state")).c_str(),
-              show(*find(restored.value(), "unit.power")).c_str(), show(*find(restored.value(), "ref_level")).c_str());
+  std::println("[M13] restored: [1] {} {}; [2] {} {}; unit {}; ref_level {}",
+               show(*find(restored.value(), "correction.transducer[1].select")),
+               show(*find(restored.value(), "correction.transducer[1].state")),
+               show(*find(restored.value(), "correction.transducer[2].select")),
+               show(*find(restored.value(), "correction.transducer[2].state")), show(*find(restored.value(), "unit.power")),
+               show(*find(restored.value(), "ref_level")));
 }
 
 // fsh.md §5: an edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
 // smallest span the FSH accepts (§2c); the window goes back to what the session found.
 TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   open();
-  auto const before = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const start0 = std::get<double>(*find(*before, "sweep.start"));
   double const stop0 = std::get<double>(*find(*before, "sweep.stop"));
-  restore_ = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0)};
+  restore_lines = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0)};
 
   auto const above = write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, "start above stop");
-  ASSERT_EQ(above.results.size(), 1u);
+  ASSERT_EQ(above.results.size(), 1U);
   EXPECT_EQ(above.results[0].outcome, Outcome::coerced) << above.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(above.results[0].value), stop0 + 10e6);
-  auto const collapsed = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const collapsed = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(collapsed.has_value()) << collapsed.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*collapsed, "sweep.start")), stop0 + 10e6);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*collapsed, "sweep.stop")), stop0 + 10e6 + 10);
 
   auto const below = write({{Id{"sweep.stop"}, Value{start0}}}, "stop below start");
-  ASSERT_EQ(below.results.size(), 1u);
+  ASSERT_EQ(below.results.size(), 1U);
   EXPECT_EQ(below.results[0].outcome, Outcome::coerced) << below.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(below.results[0].value), start0);
-  auto const low = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const low = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(low.has_value()) << low.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*low, "sweep.start")), start0 - 10);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*low, "sweep.stop")), start0);
 
   write_ok({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, "restore the window");
-  auto const back = device_->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress_);
+  auto const back = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.start")), start0);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.stop")), stop0);
@@ -1160,31 +1171,31 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
 // shapes_data, §2d step 1), and a unit change is a schema change. The test writes DBUV from the DBM the bench keeps.
 TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   open(300ms);
-  auto const before = device_->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress_);
+  auto const before = device->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress);
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const ref0 = std::get<double>(*find(*before, "ref_level"));
   double const range0 = std::get<double>(*find(*before, "display.range"));
   std::string const unit0 = std::get<std::string>(*find(*before, "unit.power"));
   ASSERT_EQ(unit0, "DBM") << "the bench unit is DBM; every test restores the unit it found";
-  std::printf("[M] display values at the start: ref_level %s, display.range %s, unit %s\n",
-              show(*find(*before, "ref_level")).c_str(), show(*find(*before, "display.range")).c_str(), unit0.c_str());
+  std::println("[M] display values at the start: ref_level {}, display.range {}, unit {}", show(*find(*before, "ref_level")),
+               show(*find(*before, "display.range")), unit0);
   // TearDown writes these back, also when one of the test's asserts fails before the changes end.
-  restore_ = {"UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(ref0), "DISP:TRAC:Y " + scpi_number(range0)};
+  restore_lines = {"UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(ref0), "DISP:TRAC:Y " + scpi_number(range0)};
 
   // The first watch: the poll reads the values the session found and reports nothing.
   std::this_thread::sleep_for(400ms);
   BenchSink first;
   first.idle_after_frames(1);
   first.stop_in(20s);
-  auto const first_done = device_->acquire(first);
-  ASSERT_TRUE(first_done.has_value()) << (first_done ? "" : first_done.error().message);
-  ASSERT_EQ(first.frames().size(), 1u);
+  auto const first_done = device->acquire(first);
+  ASSERT_TRUE(first_done.has_value()) << (first_done.has_value() ? "" : first_done.error().message);
+  ASSERT_EQ(first.frames().size(), 1U);
   EXPECT_TRUE(first.changed().empty()) << "the first poll reports the values as found";
   auto const sequence = first.frames()[0]->settings_sequence;
 
   // A second connection changes the display values and the unit (M5: the FSH accepts it while one connection is open).
   {
-    auto second = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+    auto second = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(second.has_value()) << second.error().message;
     ASSERT_TRUE(second->write("DISP:TRAC:Y:RLEV -40\n").has_value());
     ASSERT_TRUE(second->write("DISP:TRAC:Y 80\n").has_value());
@@ -1195,17 +1206,17 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   BenchSink middle;
   middle.idle_after_frames(1);
   middle.stop_in(20s);
-  auto const middle_done = device_->acquire(middle);
-  ASSERT_TRUE(middle_done.has_value()) << (middle_done ? "" : middle_done.error().message);
+  auto const middle_done = device->acquire(middle);
+  ASSERT_TRUE(middle_done.has_value()) << (middle_done.has_value() ? "" : middle_done.error().message);
   auto const changed = middle.changed();
-  ASSERT_EQ(changed.size(), 1u) << "the poll that reads the change reports it once";
+  ASSERT_EQ(changed.size(), 1U) << "the poll that reads the change reports it once";
   ASSERT_NE(find(changed[0], "ref_level"), nullptr);
   ASSERT_NE(find(changed[0], "display.range"), nullptr);
   ASSERT_NE(find(changed[0], "unit.power"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "ref_level")), 66.99) << "−40 dBm converts to 66.99 dBµV (M11)";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0], "display.range")), 80.0);
   EXPECT_EQ(show(*find(changed[0], "unit.power")), "DBUV");
-  ASSERT_EQ(middle.frames().size(), 1u);
+  ASSERT_EQ(middle.frames().size(), 1U);
   EXPECT_EQ(middle.frames()[0]->settings_sequence, sequence + 1) << "ref_level is shapes_data: the sequence rises first";
 
   // The next poll, unchanged, reports nothing.
@@ -1213,10 +1224,10 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   BenchSink third;
   third.idle_after_frames(1);
   third.stop_in(20s);
-  auto const third_done = device_->acquire(third);
-  ASSERT_TRUE(third_done.has_value()) << (third_done ? "" : third_done.error().message);
+  auto const third_done = device->acquire(third);
+  ASSERT_TRUE(third_done.has_value()) << (third_done.has_value() ? "" : third_done.error().message);
   EXPECT_TRUE(third.changed().empty()) << "the next poll reports nothing";
-  ASSERT_EQ(third.frames().size(), 1u);
+  ASSERT_EQ(third.frames().size(), 1U);
 }
 
 } // namespace

@@ -13,7 +13,7 @@
 #include "rfbench/transport/stream.hpp"
 
 // The R&S FSH4, FSH8, FSH13 and FSH20 of doc/plugins/fsh.md in spectrum mode, over SCPI on a TCP socket. The device is private to
-// fsh_device.cpp; tests reach it through open_fsh with a replay stream.
+// the plugin's sources; tests reach it through open_fsh with a replay stream.
 
 namespace rfbench::plugins::fsh {
 

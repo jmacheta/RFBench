@@ -480,7 +480,9 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 
 ### Unit tests (suite `Fsh`, `rfbench_ut_fsh`)
 
-- Layout as the [plugin guide](../plugin_guide.md): `plugins/fsh/` with `fsh_device.hpp/.cpp`, `plugin.cpp`, `tests/ut_fsh.cpp`, `tests/hw_fsh.cpp`, `tests/data/`.
+- Layout as the [plugin guide](../plugin_guide.md): `plugins/fsh/` with `src/` (one file per concern: `fsh_device.cpp`, the open
+  and the discovery seam, `scpi.cpp`, `schema.cpp`, `read.cpp`, `write.cpp`, `acquire.cpp`, and `plugin.cpp`), the public header
+  `src/include/rfbench/plugins/fsh/fsh_device.hpp`, the private header `src/include_private/fsh_internal.hpp`, `tests/ut_fsh.cpp`, `tests/hw_fsh.cpp`, `tests/data/`.
 - **Recordings.** `tests/data/<HardwareTest>.jsonl` is a copy of the file that hardware test recorded; `<HardwareTest>.<edit>.jsonl` when a second edit of it is needed.
   Every file is recorded by its hardware test with the 22-field settings query and the five-value status poll; the edits
   below are applied to those files. `AFshSweepsOnce` is a continuous-mode session; the `.late` and `.lostreply` edits hang on the single-measurement session

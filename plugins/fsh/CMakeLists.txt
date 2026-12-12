@@ -1,12 +1,27 @@
-# The fsh plugin: the R&S FSH4, FSH8, FSH13 and FSH20 in spectrum mode over SCPI (doc/plugins/fsh.md). The device is a static
-# library so the module and the tests share it; no source file is compiled into two targets.
-add_library(rfbench_fsh STATIC fsh_device.cpp)
-target_include_directories(rfbench_fsh PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# The fsh plugin: the R&S FSH4, FSH8, FSH13 and FSH20 in spectrum mode over SCPI (doc/plugins/fsh.md). The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
+# (doc/architecture.md#project-layout): the SCPI layer and the reply parsers, the schema, the read, the write, the acquire
+# loops and frames, and the device and discovery seam.
+project(fsh LANGUAGES CXX)
+
+add_library(rfbench_fsh STATIC
+  src/fsh_device.cpp
+  src/scpi.cpp
+  src/schema.cpp
+  src/read.cpp
+  src/write.cpp
+  src/acquire.cpp
+)
+target_include_directories(
+  rfbench_fsh
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_link_libraries(rfbench_fsh PUBLIC rfbench_device rfbench_transport)
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_fsh PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-rfbench_add_plugin(fsh SOURCES plugin.cpp)
+rfbench_add_plugin(fsh SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_fsh PRIVATE rfbench_fsh)
 
 if (RFBENCH_TESTS)
