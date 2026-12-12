@@ -580,6 +580,14 @@ device kind, tabs for whole layouts, no library.
   as before. Open: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ]
 
+### P5ux — UI research and five variants (after P5z)
+
+The owner's request (2026-12-12): with two devices in one tab it is unclear which device the sidebar controls. Strata
+researches SA and VNA user interfaces from screenshots and manuals (LibreVNA-GUI, NanoVNA-Saver, Keysight, R&S, Anritsu,
+Copper Mountain, Tektronix, SDR software) and builds five clickable variants on the tile workspace (SA with waterfall,
+VNA with four views, an SA and an SDR side by side) for the owner's choice. P5ws-r1 fixes Take control per device first.
+- [ ] Not started.
+
 ### P5w — Repository cleanup (after P5r)
 
 The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
