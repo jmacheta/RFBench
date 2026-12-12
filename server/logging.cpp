@@ -90,6 +90,7 @@ void start(device::Level level, std::filesystem::path const &file) {
   if (!file.empty()) {
     sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(file.string(), false));
   }
+  spdlog::drop_all(); // a logger made before start() would keep its empty sinks; every logger is remade with them
   logger_of("server");
   spdlog::flush_every(std::chrono::seconds{1});
 }

@@ -528,6 +528,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     Parameter unit_power = param("unit.power", "Unit", Type::choice, "", "spectrum");
     unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
     unit_power.tag = "spectrum.level_unit";
+    unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep (sim.md)
     unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
     add(unit_power);
     Parameter ref_level = param("ref_level", "Reference level", Type::real, unit_, "spectrum");

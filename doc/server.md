@@ -50,7 +50,8 @@ those as an exception; `rfb` prints its message and the usage of the subcommand 
 spdlog (CPM, `GIT_TAG v1.15.3`, `SPDLOG_USE_STD_FORMAT ON`, `SPDLOG_BUILD_SHARED OFF`, linked into `rfbench_server` and
 `rfb`) writes one logger per component: `server` for the server and one named after each plugin, fed by that plugin's
 `Host::log`. Plugins do not link spdlog. A colour `stderr_color_sink_mt` always writes, and a `basic_file_sink_mt` joins
-it when `--log-file` names a file; the pattern is `%H:%M:%S.%e %^%-7l%$ [%n] %v` and every line is flushed. The device
+it when `--log-file` names a file; the pattern is `%H:%M:%S.%e %^%-7l%$ [%n] %v`; warn-and-above lines flush as they
+are written, the rest flush every second. The device
 model's `Level` maps 1:1 (`warning` is spdlog's `warn`), and `Host::log_level()` gives a plugin the level the log keeps.
 
 | Level | Shows |
@@ -83,8 +84,8 @@ caller writes after it released the mutex. No frame is logged at `info` or `debu
 `cmake/requirements.cmake` adds civetweb v1.16 with CPM (`GITHUB_REPOSITORY civetweb/civetweb`, `GIT_TAG v1.16`) and the
 options `CIVETWEB_ENABLE_WEBSOCKETS ON`, `CIVETWEB_ENABLE_SSL OFF`, `CIVETWEB_BUILD_TESTING OFF`,
 `CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF`, `CIVETWEB_ENABLE_ASAN OFF`, `BUILD_SHARED_LIBS OFF`, and the server links the
-target `civetweb-c-library`. The server uses the C API (`civetweb.h`) only. Step P4b checks the option and target names
-against civetweb's CMake files and corrects this document if one differs.
+target `civetweb-c-library`. The server uses the C API (`civetweb.h`) only. The option and target names match
+civetweb's CMake files.
 
 `HttpServer::start` passes `listening_ports`, `num_threads` 8, `document_root`, `enable_directory_listing` no and
 `tcp_nodelay` 1 to civetweb. With Nagle on (civetweb's default) a small message waits for the peer's delayed ACK — about
@@ -93,7 +94,7 @@ reply never waits behind frames.
 
 civetweb v1.16 needs
 `CMAKE_POLICY_VERSION_MINIMUM 3.5` under CMake 4 or newer, which `cmake/requirements.cmake` sets around its `CPMAddPackage`
-only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_close_connection`, `race:mg_stop`) and the master thread's socket close at stop (`race:close_all_listening_sockets`) through
+only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_close_connection`, `race:mg_stop`), the master thread's socket close at stop (`race:close_all_listening_sockets`) and the plutosdr module's mDNS scan (`deadlock:libdbus-1.so`) through
 `cmake/tsan-suppressions.txt`.
 
 ## Layout
@@ -180,8 +181,8 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the bytes are shared by all clients. Steady-clock times (`busy` until) are converted to UTC when encoded; `time_point::max()` is encoded as `until: null`.
   The `device.run` response is queued before the manager mutex is released, and the `device.watch` response before the
   cached schema and values.
-- **Send queue per client.** A text queue (never dropped) and, per (device, stream), a frame slot (`latest`) or a queue of
-  at most 1024 frames (`all`) as the client chose in `device.watch`. A new `device.values` is merged per id into the queued
+- **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
+  the unsent one; `all` is treated as `latest` until P8 (Delivery modes above). A new `device.values` is merged per id into the queued
   one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,
   with `mg_websocket_write`. A `device.values` caused by a write is queued before the write's response because the runner
   emits it before calling `done`.

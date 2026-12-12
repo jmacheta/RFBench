@@ -377,6 +377,16 @@ TEST_F(Sim, ASimAnalyzerCoercesRbwToTheNearestAllowedValue) {
   EXPECT_FALSE(bool_value(auto_back->value()[0].second)); // a written RBW turns the auto switch off (sim.md)
 }
 
+TEST_F(Sim, AWriteOfSweepTimeTurnsItsAutoSwitchOff) {
+  auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{3.0}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));
+  auto read = post_read(*runner_, {Id{"sweep_time.auto"}});
+  auto const back = read.finish();
+  ASSERT_TRUE(back.has_value() && back->has_value());
+  ASSERT_EQ(back->value().size(), 1u);
+  EXPECT_FALSE(bool_value(back->value()[0].second)); // a written sweep_time turns the auto switch off (sim.md)
+}
+
 TEST_F(Sim, ASimSweepOfTenMinutesIsBusyUntilItsEnd) {
   auto write = post_write(*runner_, {{Id{"sweep_time"}, Value{600.0}}}); // continuous: the watch arms the first sweep
   ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));

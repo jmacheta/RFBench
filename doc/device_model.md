@@ -309,8 +309,8 @@ parameter tagged `spectrum.ref_level`, the `unit` of a trace frame's channel and
 `unit.power` (a `shapes_data` parameter). A write of `unit.power` is a schema change (`WriteReport::schema_changed`, §7):
 the unit strings of the schema follow, so clients re-read them. Differences stay in dB and are untouched:
 `spectrum.display_range`, `ref_level.offset`, attenuation, the ENBW ratio; a limit threshold in dB stays dB. A device
-without a unit command has no such parameter and stays in dBm; layer 2 reads the unit from the frame and does not assume
-dBm.
+without a unit command has no such parameter and stays in the unit its plugin document states (dBm for the analyzers,
+dBFS for the SDRs); layer 2 reads the unit from the frame and does not assume dBm.
 
 **Transducers.** A device that holds transducer factors carries, per transducer `c`, the parameters
 `correction.transducer[c].state` (boolean: the factor is applied to the measurement), `correction.transducer[c].select`
@@ -562,15 +562,17 @@ Result<Schema> schema_from_json(nlohmann::json const &json);
 nlohmann::json to_json(Error const &error);
 std::string encode_frame(Frame const &frame, std::string_view device);           // binary message of the protocol
 Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);      // device id and frame
+std::string_view enum_name(Code code);                                          // the Code's name in the protocol
+std::string format_iso_utc(std::chrono::system_clock::time_point const &time);   // ISO 8601 UTC with microseconds
 ```
 
 ## 12. Later additions (additive, not implemented before their step)
 
-- **Transmit (P8).** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
+- **Transmit (step not scheduled).** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
   `std::shared_ptr<Frame const> Sink::take(Id const &stream)` (nullptr when none); `DeviceRunner::send(stream, frame)`
   returns `false` when its bounded queue is full; the runner keeps `acquire` running while input is queued. The protocol gets
   a binary frame from the controller to the server and a credit event.
-- **Process host (P10).** `rfb-plugin-host` runs `Driver::discover` and `open` as well as the `Device` in its own process;
+- **Process host (P10b).** `rfb-plugin-host` runs `Driver::discover` and `open` as well as the `Device` in its own process;
   `stop_requested()` reads a flag the server pushes to the host.
 - **Recording of any device.** A `Device` decorator that records calls and `Sink` output with the codec of §11, and a replay
   `Device`, for plugins without a byte stream (SoapySDR, RSA).

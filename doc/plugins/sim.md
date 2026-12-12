@@ -108,15 +108,21 @@ from the device's state.
 | Commands | none — a timed wait on the clock | none — a copy plus the coercion rules |
 
 Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
-`ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`, `ASimWriteAbortsAPendingSweep`,
-`ASimSelfTestCanBeCancelled`, `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`,
-`ASimIqOverflowSetsGap`, `ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
-`ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimBusyEndsWhenTheSweepEnds`,
-`ASimDisconnectAfterEndsAcquireWithDisconnected`, `ASimCloseDuringASweepReturnsWithin200Ms`; P5f:
+`ASimBusyEndsWhenTheSweepEnds`, `ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`,
+`ASimWriteAbortsAPendingSweep`, `ASimWriteRejectsNonFiniteValues`, `ASimArmedSweepDoesNotSurviveAModeChange`,
+`ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag`, `ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes`,
+`ADriverFailOpenMakesOnlyTheFirstReadFail`, `ASimAcquireEndsItsBusyStateWhenAStopArrivesWithNoSweepPending`,
+`ASimAutoSweepTimeFollowsSpanAndRbw`, `ASimWriteThatClampsTheWindowReportsTheReadBackValue`,
+`ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep`, `ASimTraceHoldsTheToneAboveTheNoiseFloor`,
+`ASimSelfTestCanBeCancelled`, `ASimSelfTestRunsToItsEndAndReportsPass`,
+`ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`, `ASimIqOverflowSetsGap`,
+`ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
+`ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimDisconnectAfterEndsAcquireWithDisconnected`,
+`TheSimModuleLoads`, `ASimCloseDuringASweepReturnsWithin200Ms`; P5f:
 `ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
 `coerced` onto the written edge with span 0; a zero-span window applies),
 `ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
-`display.range` outside 10–200 is rejected),
-`ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (P5p1: a write of `unit.power` `dBµV` sets `schema_changed`, the schema's
-`ref_level` unit is `dBµV` and its value converts by +106.99, the frame's channel unit is `dBµV` and `provenance` carries
-`unit.power`; `DBM` converts back).
+`display.range` outside 10–200 is rejected); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
+`dBµV` sets `schema_changed`, the schema's `ref_level` unit is `dBµV` and its value converts by +106.99, the frame's
+channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back); P5t:
+`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off).

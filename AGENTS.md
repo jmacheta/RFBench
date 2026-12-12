@@ -8,6 +8,7 @@ Instructions for AI coding agents. This file is a table of contents; the documen
 | Implementing a step of the plan | [doc/plan.md](doc/plan.md), [doc/development/working_on_a_step.md](doc/development/working_on_a_step.md) |
 | Device model, plugin interface, SDK | [doc/device_model.md](doc/device_model.md) |
 | Writing or changing a device plugin | [doc/plugin_guide.md](doc/plugin_guide.md), `doc/plugins/<plugin>.md` ([template](doc/plugins/TEMPLATE.md)) |
+| Analyzer functions a plugin should offer | [doc/analyzer_features.md](doc/analyzer_features.md) |
 | Server and its protocol | [doc/protocol.md](doc/protocol.md), [doc/server.md](doc/server.md) |
 | Web UI | [doc/webui.md](doc/webui.md) |
 | Measurement layer (markers, trace processing) | [doc/measurement.md](doc/measurement.md) |

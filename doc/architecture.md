@@ -14,7 +14,8 @@ It has two layers:
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
-                                ├── plugin soapysdr ── SoapySDR  ── SDRs
+                                ├── plugin rsa     ── vendor lib ── Tektronix RSA
+                                ├── plugin soapy   ── SoapySDR   ── SDRs
                                 └── plugin sim     (simulated devices, tests)
 ```
 
@@ -56,7 +57,8 @@ resolution, given their provenance. Everything that shapes the data inside the d
 | Device results | frequency counter, native ACP, phase noise marker | device action or read-only parameter, shown by layer 2 |
 
 - Markers live in layer 2 and are not mirrored on the device. The device's own markers stay reachable in its panel.
-- Trace averaging in layer 2 is done in power (dBm → mW → mean → dBm). Max/min hold in layer 2 checks the device sweep counter
+- Trace averaging in layer 2 is done in power: the frame's level to linear power, the mean, back to the frame's unit
+  (device_model.md, Units). Max/min hold in layer 2 checks the device sweep counter
   and marks a held trace incomplete when sweeps were missed; the user can switch the hold to the device instead. Layer 2 never
   holds or averages on top of a device hold or average unless asked, and then labels it.
 - A measurement is a function from frames and its parameters to a result and warnings. It never changes device settings by

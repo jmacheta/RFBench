@@ -197,7 +197,9 @@ TEST_F(Soapy, TheSoapyModuleLoads) {
   DiscoveryContext context;
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = library.value()->driver().discover(context);
-  SUCCEED() << "discovery returned " << found.size() << " device(s)";
+  for (Found const &device_found : found) {
+    EXPECT_TRUE(device_found.address.starts_with("soapy:driver=")) << device_found.address;
+  }
 }
 
 TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {

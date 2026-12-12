@@ -74,7 +74,7 @@ A device id is a short string assigned by the server (`d1`, `d2`, ...). A client
 | `std::vector<double>`, `std::vector<std::int64_t>` | array of numbers |
 | `Bytes` | `{"base64": "..."}` |
 | `Table` | `{"columns": [...], "rows": [[...], ...]}` |
-| `Schema` and its parts | objects with the C++ field names; enums as their names (`"read_write"`, `"choice"`); empty and default fields may be omitted |
+| `Schema` and its parts | objects with the C++ field names; enums as their names (`"read_write"`, `"choice"`); the encoder writes every field, a decoder reads a missing field as its default |
 
 Values are decoded with the parameter's type from the schema. Where no type exists (table cells, `info`, provenance of a
 parameter absent from the current schema) the C++ codec reads a number with a fraction or exponent as `double` and one

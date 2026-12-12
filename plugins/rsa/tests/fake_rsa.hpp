@@ -145,12 +145,6 @@ public:
     std::scoped_lock const lock{mutex_};
     return log_;
   }
-  // The calls without the waits, which only fill the log.
-  [[nodiscard]] std::vector<std::string> calls_without_waits() const {
-    auto all = calls();
-    std::erase_if(all, [](std::string const &c) { return c.starts_with("SPECTRUM_WaitForTraceReady"); });
-    return all;
-  }
   void clear_calls() {
     std::scoped_lock const lock{mutex_};
     log_.clear();

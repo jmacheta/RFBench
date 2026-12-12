@@ -5,7 +5,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -41,67 +40,6 @@ constexpr std::size_t worker_count = 4;
 
 using steady_time = std::chrono::steady_clock::time_point;
 
-/**
- * Writes a time the way the protocol does: ISO 8601 UTC with microseconds.
- *
- * @param time the time on the system clock
- *
- * @return "2026-12-10T10:42:54.123456Z"
- */
-std::string iso_utc(std::chrono::system_clock::time_point const &time) {
-  auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
-  auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
-    auto const quotient = value / divisor;
-    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1 : quotient;
-  };
-  auto const days = floor_div(total_micros, 86400000000LL);
-  auto const rest = total_micros - days * 86400000000LL; // [0, 86400 s) in microseconds
-  std::int64_t year = 0;
-  std::int64_t month = 0;
-  std::int64_t day = 0;
-  {
-    auto const z = days + 719468;
-    auto const era = floor_div(z, 146097);
-    auto const day_of_era = z - era * 146097;
-    auto const year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
-    year = year_of_era + era * 400;
-    auto const day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    auto const mp = (5 * day_of_year + 2) / 153;
-    day = day_of_year - (153 * mp + 2) / 5 + 1;
-    month = mp + (mp < 10 ? 3 : -9);
-    year += month <= 2;
-  }
-  char text[96]; // wide enough for any int64 field, so snprintf cannot truncate
-  std::snprintf(text, sizeof(text), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%06lldZ",
-                static_cast<long long>(year), static_cast<long long>(month), static_cast<long long>(day),
-                static_cast<long long>(rest / 3600000000LL), static_cast<long long>((rest / 60000000LL) % 60),
-                static_cast<long long>((rest / 1000000LL) % 60), static_cast<long long>(rest % 1000000LL));
-  return text;
-}
-
-// The name of a Code as the protocol spells it.
-std::string code_name(device::Code code) {
-  switch (code) {
-  case device::Code::invalid_argument:
-    return "invalid_argument";
-  case device::Code::unsupported:
-    return "unsupported";
-  case device::Code::busy:
-    return "busy";
-  case device::Code::timeout:
-    return "timeout";
-  case device::Code::cancelled:
-    return "cancelled";
-  case device::Code::device_error:
-    return "device_error";
-  case device::Code::disconnected:
-    return "disconnected";
-  case device::Code::io_error:
-    return "io_error";
-  }
-  return "device_error";
-}
-
 // The name of a Level as the device.log event spells it.
 std::string level_name(device::Level level) {
   switch (level) {
@@ -134,7 +72,7 @@ nlohmann::json until_of(std::optional<steady_time> until, steady_time const &ste
     return nullptr;
   }
   auto const span = std::chrono::duration_cast<std::chrono::system_clock::duration>(*until - steady_base);
-  return iso_utc(system_base + span);
+  return device::format_iso_utc(system_base + span);
 }
 
 // The name of an Outcome as the protocol spells it.
@@ -562,7 +500,7 @@ public:
       for (std::filesystem::path const &module : modules) {
         auto library = device::PluginLibrary::load(module);
         if (!library) {
-          std::fprintf(stderr, "rfbench: %s\n", library.error().message.c_str()); // a module that fails to load is skipped
+          logging::server_log(device::Level::warning, library.error().message); // a module that fails to load is skipped
           continue;
         }
         std::string const name{(*library)->driver().name()};
@@ -1033,7 +971,7 @@ public:
                RequestLog const &log) {
     auto const parsed = device::parse_address(address);
     if (!parsed) {
-      reply_error(who, id, code_name(parsed.error().code), parsed.error().message, parsed.error().id, log);
+      reply_error(who, id, std::string{device::enum_name(parsed.error().code)}, parsed.error().message, parsed.error().id, log);
       return;
     }
     std::shared_ptr<DeviceEntry> entry;
@@ -1132,7 +1070,7 @@ public:
       }
     }
     for (auto const &waiter : waiters) {
-      reply_error(waiter.client, waiter.id, code_name(error.code), error.message, error.id, waiter.log);
+      reply_error(waiter.client, waiter.id, std::string{device::enum_name(error.code)}, error.message, error.id, waiter.log);
     }
   }
 
@@ -1375,7 +1313,7 @@ public:
             reads_device = true;
             entry->runner->read(std::move(ids), [this, who, id, entry, log](device::Result<device::Values> result) {
               if (!result) {
-                reply_error(who, id, code_name(result.error().code), result.error().message, result.error().id, log);
+                reply_error(who, id, std::string{device::enum_name(result.error().code)}, result.error().message, result.error().id, log);
                 return;
               }
               nlohmann::json differing = nlohmann::json::object();
@@ -1490,7 +1428,7 @@ public:
                     [this, who, id, entry, slots = std::move(slots), asked_changes, log](
                         device::Result<device::WriteReport> result) {
                       if (!result) {
-                        reply_error(who, id, code_name(result.error().code), result.error().message, result.error().id, log);
+                        reply_error(who, id, std::string{device::enum_name(result.error().code)}, result.error().message, result.error().id, log);
                         return;
                       }
                       nlohmann::json results = nlohmann::json::array();
@@ -1567,7 +1505,7 @@ public:
                   auto const converted = parameter != nullptr ? device::value_from_json(value, parameter->type)
                                                               : device::value_from_json(value);
                   if (!converted) {
-                    answered = refuse(who, id, code_name(converted.error().code), converted.error().message, log,
+                    answered = refuse(who, id, std::string{device::enum_name(converted.error().code)}, converted.error().message, log,
                                       converted.error().id);
                     refused = true;
                     break;
@@ -1784,7 +1722,7 @@ public:
                                     {{"device", entry.id},
                                      {"reason", reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr)}}));
       if (reason.has_value()) {
-        closed = "closed " + entry.id + " " + entry.address + " " + entry.label + ": " + code_name(reason->code) + ": " +
+        closed = "closed " + entry.id + " " + entry.address + " " + entry.label + ": " + std::string{device::enum_name(reason->code)} + ": " +
                  reason->message;
         waiters.swap(entry.opening);
       }
@@ -1793,7 +1731,7 @@ public:
       logging::server_log(device::Level::warning, std::move(closed));
     }
     for (auto const &waiter : waiters) {
-      reply_error(waiter.client, waiter.id, code_name(reason->code), reason->message, reason->id, waiter.log);
+      reply_error(waiter.client, waiter.id, std::string{device::enum_name(reason->code)}, reason->message, reason->id, waiter.log);
     }
     if (reason.has_value() && held != nullptr) {
       post([this, held] {

@@ -2,6 +2,7 @@
 #define RFBENCH_DEVICE_JSON_HPP
 
 #include <nlohmann/json.hpp>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -90,6 +91,24 @@ Result<Schema> schema_from_json(nlohmann::json const &json);
  * @return the object
  */
 nlohmann::json to_json(Error const &error);
+
+/**
+ * The name of a Code as the protocol spells it ("invalid_argument", "busy", ...).
+ *
+ * @param code the code
+ *
+ * @return its name
+ */
+std::string_view enum_name(Code code);
+
+/**
+ * Formats a time the way the protocol does: ISO 8601 UTC with microseconds.
+ *
+ * @param time the time on the system clock
+ *
+ * @return "2026-12-10T10:42:54.123456Z"
+ */
+std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
 
 /**
  * Converts one frame into the protocol's binary message: uint32 little-endian header length, the compact JSON header,

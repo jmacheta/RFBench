@@ -15,6 +15,7 @@ Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build wi
 | one component's tests | `ctest --preset native-linux -R <TestSuite>` |
 | sanitizers | `cmake --workflow --preset native-linux-asan`, `cmake --workflow --preset native-linux-tsan` |
 | hardware tests | see [hardware bench](hardware_bench.md) |
+| cppcheck (optional) | `cmake --build --preset native-linux-debug --target static_analysis`; the target exists when cppcheck is installed (`cmake/static_analysis.cmake`) |
 | run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` (doc/server.md#logging) |
 
 Build trees are `build/<preset>/`. A step of the plan is verified on all three presets (`native-linux`, `-asan`, `-tsan`).
@@ -22,7 +23,8 @@ Build trees are `build/<preset>/`. A step of the plan is verified on all three p
 ## Where tests live
 
 Each component builds its own tests from its own directory: `sdk/transport/tests/`, `sdk/device/tests/`,
-`plugins/<name>/tests/`, `server/tests/`, `webui/test/`. Test executables are named `rfbench_ut_<component>` and
+`plugins/<name>/tests/`, `server/tests/`, `webui/src/lib/` (Vitest) and `webui/e2e/` (Playwright). Test executables are named
+`rfbench_ut_<component>` and
 `rfbench_hw_<plugin>`; hardware tests carry the label `hardware` (or `hw_long`).
 
 ## Recorded sessions

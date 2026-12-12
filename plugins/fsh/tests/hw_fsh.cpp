@@ -196,6 +196,13 @@ Value const *find(Values const &values, std::string_view id) {
 
 double seconds_since(steady_time start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
+// A number the way the FSH's SCPI takes it.
+std::string scpi_number(double value) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%g", value);
+  return std::string{buffer};
+}
+
 // The one write of fsh.md §5 after open.
 Values standard_write() {
   return {{Id{"sweep.center"}, Value{433.92e6}},
@@ -235,6 +242,15 @@ protected:
     device_.reset(); // writes ABOR when a measurement is pending
     if (!probed_) {
       return;
+    }
+    if (!restore_.empty()) { // back to what the test found, also when one of its asserts failed
+      auto socket = transport::TcpSocket::connect(*host_name_, 5555, 3s);
+      EXPECT_TRUE(socket.has_value()) << (socket ? "" : socket.error().message);
+      if (socket) {
+        for (auto const &line : restore_) {
+          EXPECT_TRUE(socket->write(line + "\n").has_value());
+        }
+      }
     }
     auto reopened = connect(false, {});
     EXPECT_TRUE(reopened.has_value()) << (reopened ? "" : reopened.error().message); // open leaves SAN and the generator off (§5)
@@ -309,6 +325,7 @@ protected:
   BenchSink progress_;
   std::optional<std::string> host_name_;
   bool probed_ = false; // the fixture's SetUp answered *IDN?; only then does TearDown reopen
+  std::vector<std::string> restore_; // SCPI lines that bring the instrument back to what the test found; TearDown writes them
   std::unique_ptr<Device> device_;
 };
 
@@ -836,6 +853,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   ASSERT_TRUE(before.has_value()) << before.error().message;
   ASSERT_NE(find(*before, "display.range"), nullptr);
   double const range0 = std::get<double>(*find(*before, "display.range"));
+  restore_ = {"DISP:TRAC:Y " + scpi_number(range0)};
 
   auto const report = write({{Id{"display.range"}, Value{50.0}}}, "display.range 50");
   ASSERT_EQ(report.results.size(), 1u);
@@ -863,6 +881,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   ASSERT_NE(find(*found, "unit.power"), nullptr);
   std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
   std::printf("[M10] the unit found at the start: %s\n", unit0.c_str());
+  restore_ = {"UNIT:POW " + unit0};
 
   struct UnitCase {
     char const *scpi;
@@ -1085,6 +1104,7 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   ASSERT_TRUE(before.has_value()) << before.error().message;
   double const start0 = std::get<double>(*find(*before, "sweep.start"));
   double const stop0 = std::get<double>(*find(*before, "sweep.stop"));
+  restore_ = {"FREQ:STAR " + scpi_number(start0), "FREQ:STOP " + scpi_number(stop0)};
 
   auto const above = write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, "start above stop");
   ASSERT_EQ(above.results.size(), 1u);
@@ -1124,11 +1144,8 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(unit0, "DBM") << "the bench unit is DBM; every test restores the unit it found";
   std::printf("[M] display values at the start: ref_level %s, display.range %s, unit %s\n",
               show(*find(*before, "ref_level")).c_str(), show(*find(*before, "display.range")).c_str(), unit0.c_str());
-  auto const scpi_number = [](double value) {
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%g", value);
-    return std::string{buffer};
-  };
+  // TearDown writes these back, also when one of the test's asserts fails before the changes end.
+  restore_ = {"UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(ref0), "DISP:TRAC:Y " + scpi_number(range0)};
 
   // The first watch: the poll reads the values the session found and reports nothing.
   std::this_thread::sleep_for(400ms);
@@ -1176,16 +1193,6 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_TRUE(third_done.has_value()) << (third_done ? "" : third_done.error().message);
   EXPECT_TRUE(third.changed().empty()) << "the next poll reports nothing";
   ASSERT_EQ(third.frames().size(), 1u);
-
-  // The unit and the display values go back to what the session found (bench rules: leave them as found); the unit
-  // first, so the reference level written after it is the one the instrument holds.
-  {
-    auto restore = transport::TcpSocket::connect(*host_name_, 5555, 3s);
-    ASSERT_TRUE(restore.has_value()) << restore.error().message;
-    ASSERT_TRUE(restore->write("UNIT:POW " + unit0 + "\n").has_value());
-    ASSERT_TRUE(restore->write("DISP:TRAC:Y:RLEV " + scpi_number(ref0) + "\n").has_value());
-    ASSERT_TRUE(restore->write("DISP:TRAC:Y " + scpi_number(range0) + "\n").has_value());
-  }
 }
 
 } // namespace

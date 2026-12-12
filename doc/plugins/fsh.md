@@ -34,8 +34,8 @@ hardware tests, M10–M12 by the P5p1 hardware tests and M13–M14 by the P5p2 h
 ## 2. Command protocol
 
 - `transport::Scpi` with `ScpiDialect{"\n", "SYST:ERR?", ScpiErrors::queue, 5 s}`. `Scpi::command` writes a command, then reads the error queue until `0,"No error"`; a
-  queue entry is `<code>,"<text>"`, e.g. `-222,"Data out of range;Span[0] out of range."` (`fsh_device_error.jsonl`, hand-written). `Scpi::query` and `Scpi::command`
-  discard unread input before they write.
+  queue entry is `<code>,"<text>"`, e.g. `-222,"Data out of range;Span[0] out of range."` (`fsh_device_error.jsonl`, hand-written). `Scpi::query`
+  discards unread input before it writes; `Scpi::command`'s error check discards before the error query.
 - `Scpi`'s `is_aborted` is `current && current->stop_requested() != StopReason::none` (device model §4.1). In `open`, `read` and `write` an abort returns
   `Error{Code::cancelled}`; there only `close` occurs (device model §8). An aborted read leaves a written command written.
 - Latency (`fsh_spectrum.jsonl`): `*ESR?` answers in 18–88 ms during a sweep, the first after `INIT` in 251 ms (lines 71–72); a checked command takes 0.03–0.7 s
@@ -92,8 +92,8 @@ booleans `0` or `1`. Pure function `parse_fsh_settings` (`Result<FshSettings>`):
 18, 20) or outside the manual's unit list (field 22) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 have no parameter in P7a.
 
 **Never send:** `*RST`, `SYST:PRES` (reset the setup); any `INST` but `INST SAN` (the network analyzer runs the generator); `SYST:COMM:*` (changes the
-network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` was on this
-list until P5e: the continuous watch (§2d) sends it and turns it off at idle and close, so the instrument is left as the next open found it.
+network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` is not on this
+list: the continuous watch (§2d) sends it and turns it off at idle and close, so the instrument is left as the next open found it.
 
 Any other `MMEM` command stays forbidden. The transducer read of P5p2 is allowed and scoped: its queries (`MMEM:CDIR?`, `MMEM:CAT?`, `SEL?`, `STAT?`,
 `UNIT?`) are allowed by hardware_bench.md rule 8, and the owner's transducer decision (plan P5p) allows the two `MMEM:CDIR` writes — only to
@@ -206,7 +206,7 @@ failed write. The unit is not among them: close leaves what the user chose, like
 - **Read-back.** A write that sent a settings command (the unchecked `INIT:CONT` commands, `INST?` and an all-rejected write are none) ends with one settings query. An entry whose read-back differs from the request is `coerced` with the
   read-back; numbers are equal when `|a − b| ≤ 1e-6 + 1e-9·|a|`. `changed` has every value that differs from the copy before the write. The settings sequence rises by
   one when the write sent a command for a `shapes_data` parameter or a `shapes_data` value changed; `schema_changed` is true when the write applied a `unit.power` change
-  or a transducer command moved the axis unit and the `unit.power` choices with it (Transducers above), and false otherwise (one static range per row; the attenuation
+  or a transducer command moved the axis unit and the `unit.power` choices with it (Transducers above), and false otherwise (the ranges are static — set from the model, not from the settings; the attenuation
   range does not depend on the preamp, M2).
 - Off-step values (RBW 4 kHz, attenuation 7 dB) are sent as given (device model §4.2); the FSH rounds them (v1 `fsh_plugin.cpp:1013`; M2: RBW 4 kHz reads back 3 kHz, attenuation 7 dB reads back 5 dB, both `coerced`). A value out of the FSH's range is refused with
   a queue entry: span 30 GHz gives `-222,"Data out of range;Span[0] out of range."` (not clamped; the entry is `rejected`, `FREQ:CENT` is still applied), a manual sweep time of 0.01 s

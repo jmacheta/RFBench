@@ -158,8 +158,8 @@ Verification: tests with civetweb's WebSocket client: `AWebSocketClientCompletes
 ### P4c — Command line
 
 - [x] Done: c2ddb1f. `rfb devices`, `rfb serve` (`server/main.cpp`); 3 tests in suite `Rfb`. Deviations: civetweb
-  built with `SOCKET_TIMEOUT_QUANTUM=100` so `serve` ends within 2 s of SIGINT (2 s by default); `ut_rfb.cpp` copies
-  `http_get` of `ut_http.cpp` (to be shared in one helper header). On the bench `rfb devices` lists the tinySA, RSA507A,
+  built with `SOCKET_TIMEOUT_QUANTUM=100` so `serve` ends within 2 s of SIGINT (2 s by default); `ut_rfb.cpp` and
+  `ut_http.cpp` share `http_get` in `server/tests/ws_client.hpp`. On the bench `rfb devices` lists the tinySA, RSA507A,
   FSH20 and sim.
 
 Scope: `rfb devices`, `rfb serve` with the options of [server internals](server.md#command-line), shutdown on SIGINT.
@@ -179,7 +179,7 @@ WebSocket connect for up to 5 s, and end it with `kill(pid, SIGINT)` and `waitpi
 - [x] Done: 0ca64e2. `webui/` (Svelte 5 + TS + Vite), `protocol.ts`, Devices and Device screens; CTest
   `rfbench_webui_unit` (Vitest) and `rfbench_webui_e2e` (Playwright on `sim:analyzer`). Deviations: `find_program(npm
   NAMES npm)` (the one-argument form is a CMake error); CTest also passes `RFBENCH_WEBUI_DIR` to Playwright; tests in
-  `webui/src/lib/` and `webui/e2e/`, not `webui/test/` (webui.md and building_and_testing.md to be updated).
+  `webui/src/lib/` and `webui/e2e/`, not `webui/test/`.
 
 Scope: [protocol](protocol.md); build integration of [web UI](webui.md#build) (`add_subdirectory(webui)` in the root `CMakeLists.txt`, `RFBENCH_WEBUI` `OFF` in the asan and tsan presets of
 `CMakePresets.json`), protocol client in TypeScript, Devices screen (discover, open), Device
@@ -386,7 +386,7 @@ The owner's request (2026-12-11): the device list page discovers by itself inste
 released from the list; devices are shown by a readable name, not by the session id (`d1`). Scope: `devices.discover`
 repeated while the list page is shown (an interval that keeps every plugin's discovery cheap: measured per plugin, and
 never one call before the previous one ended); a Close button per open device (`device.close`, protocol.md); every view
-names a device by its `label` plus a short serial (`FSH20 · 120655`), the id only as a detail. Verification: Vitest for the
+names a device by its `label` plus a short serial (`R&S FSH20 · 55/030`), the id only as a detail. Verification: Vitest for the
 naming and the scheduling helpers; Playwright on the sim: a device appears without a click, Close releases it.
 
 ### P5o — Spectrum analyzer features: survey (documents only)
@@ -426,9 +426,9 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 | P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer; the Transducers softkey group of webui.md via the `correction.transducer` tag (`groups.ts`) | [x] see below |
 | P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [ ] |
 | P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
-| P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started | [ ] |
+| P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started; it supersedes the document's steps 5–6 (the other analyzers' units and corrections, the RBW filter type and VBW), which stay unscheduled | [ ] |
 
-P5p1 done (commit below this plan change). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
+P5p1 done: 1e7d573 (r1 89f4812). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
 the field units come with P5p2. The continuous status poll reads the unit too, so a front-panel change reaches the plot.
 Follow-up P5p1-r1: the `ref_level` range converts with the unit; the full FSH hardware suite passes (15/15).
 
@@ -439,7 +439,7 @@ choices in the schema stay the open's until the next schema rebuild (`Device::re
 
 ### P5q — LibreSDR in the soapy plugin
 
-- [x] Done (commit below this plan change). Highest sustained rate 8 MS/s on USB and Ethernet, CF32 and CS16 alike (the
+- [x] Done: 3c3cc7a. Highest sustained rate 8 MS/s on USB and Ethernet, CF32 and CS16 alike (the
   device's cap; CF32 kept). Deviations: one plutosdr session per process (`busy` on a second open; the module holds one
   static libiio context); the module caches its enumeration, so an unplugged LibreSDR stays listed until the server
   restarts; this driver reports no gaps (no overflow, no stream time). TSan: one `deadlock:libdbus-1.so` suppression for
@@ -454,7 +454,7 @@ sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
 
 ### P5s — SDRs as spectrum analyzers
 
-- [x] P5s1 done (commit below this plan change). SDR hardware 26/26, asan/tsan 349/349. LO 8 bins outside the window,
+- [x] P5s1 done: 0444b9d (r1 a0e31ef). SDR hardware 26/26, asan/tsan 349/349. LO 8 bins outside the window,
   usable band 0.8 of the rate; one capture holds up to `rate_max · 0.8 / 2 − guard`; `rf.*` and `trace.fft_size` are
   read-only results of the window; open: device frequency, span 2 MHz, RBW 10 kHz. Follow-up P5s1-r1: guard 150 kHz + 8 bins
   (the DC skirt measured ~100 kHz wide on the LimeSDR; the rise at 96.0 MHz in the FM window is a station, not the
@@ -476,7 +476,10 @@ P5p): the same ids, tags, labels and units as the FSH and the tinySA.
 
 ### P5t — Repository quality reviews (repeated)
 
-- [ ] Not started.
+- [x] First run done (commit below this plan change): code 4 rounds (86/86/85/86), documents 4 rounds (88/84/89/93);
+  minor fixes applied, asan/tsan pass. The confirmed important findings (RSA `reference_level` id, sim negative span,
+  RSA redundant `generator.output` zeroing `display.range`, FSH `settle()` marking a measurement lost, two stale document
+  rows) and the id/label divergences across plugins go to P5t-r1.
 
 The owner's request (2026-12-12): Strata reviews the whole repository, at least a few times over the plan: one review of
 the code (quality, agreement with plan.md and the documents, good practice) and a separate one of the documentation. Each
@@ -501,7 +504,7 @@ tests.
 
 The owner's idea (2026-12-11): a waterfall (spectrogram) of the trace stream under the spectrum plot, switchable per plot,
 drawn in the browser from the frames already received (canvas, one row per frame, colour scale tied to the level axis).
-Proposal and owner decision in P5l's gate; built after P5l.
+Proposal and owner decision still owed; built after P5l.
 
 ### P5g — Data path throughput
 
@@ -538,7 +541,7 @@ shown with every trace.
 | --- | --- |
 | P7a | Done: 9ef4b50 and the review fixes 5794558. R&S FSH20 plugin `fsh` in spectrum mode over SCPI/TCP, as [fsh.md](plugins/fsh.md) specifies; 30 unit and 10 hardware tests; M1–M9 measured into fsh.md. No deviations beyond recording timing |
 | P7b | FSH network analyzer mode and tracking generator, markers and native measurements |
-| P8 | SoapySDR plugin and spectrum from IQ in layer 2 |
+| P8 | Spectrum from IQ in layer 2 (the SoapySDR plugin is P5i/P5q) |
 | P9 | Moved to P5r (LibreVNA plugin) |
 | P10a | Done: deb87fd and the review fixes after it. Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; 33 unit and 10 hardware tests. Deviation: the generator-off bound is 20 dB below the peak plus a flat spectrum (noise peaks reach −75 dBm) |
 | P10b | process host `rfb-plugin-host`; the `rsa` plugin moves into it unchanged |

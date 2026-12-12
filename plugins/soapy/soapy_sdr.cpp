@@ -166,10 +166,17 @@ public:
     int flags = 0;
     long long time_ns = 0;
     // readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0 (soapy.md §3).
-    device_->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
+    try {
+      device_->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
+    } catch (std::exception const &) {
+      time_ns = 0; // no exception crosses the plugin boundary; a stream without a clock reads as no time
+    }
     return (flags & SOAPY_SDR_HAS_TIME) != 0 ? time_ns : 0;
   }
-  void close_stream(void *stream) override { device_->closeStream(static_cast<SoapySDR::Stream *>(stream)); }
+  void close_stream(void *stream) override {
+    // closeStream throws in a driver that lost the stream, and the device destructor calls this; nothing escapes.
+    (void)call([&] { device_->closeStream(static_cast<SoapySDR::Stream *>(stream)); }, "closeStream");
+  }
 
 private:
   SoapySDR::Device *device_;

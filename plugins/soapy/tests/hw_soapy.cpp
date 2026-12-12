@@ -197,6 +197,45 @@ std::string first_choice(Schema const &schema, std::string_view id) {
   return (p != nullptr && !p->choices.empty()) ? p->choices.front().id : std::string{};
 }
 
+/**
+ * Writes one setting and checks that the read-back carries the value the write reported; shared by the read-back
+ * tests of both fixtures.
+ *
+ * @param device the open device
+ * @param progress the write's and the read's progress sink
+ * @param id the parameter
+ * @param value the value to write
+ */
+void check_setting(Device &device, NullProgress &progress, Id const &id, Value value) {
+  auto report = device.write({{id, value}}, progress);
+  ASSERT_TRUE(report.has_value()) << (report ? "" : report.error().message);
+  if (!report) {
+    return;
+  }
+  ASSERT_EQ(report->results.size(), 1u);
+  auto const &result = report->results[0];
+  EXPECT_NE(result.outcome, Outcome::rejected) << id << ": " << result.message;
+  auto const back = device.read(std::vector<Id>{id}, progress);
+  ASSERT_TRUE(back.has_value());
+  auto const *got = find(*back, id);
+  ASSERT_NE(got, nullptr) << id << ": the read-back has no entry";
+  ASSERT_EQ(got->index(), result.value.index()) << id << ": " << result.message;
+  if (auto const *want = std::get_if<double>(&result.value)) {
+    auto const *back_number = std::get_if<double>(got);
+    ASSERT_TRUE(back_number != nullptr) << id;
+    EXPECT_NEAR(*back_number, *want, 1e-6 + 1e-9 * std::abs(*want)) << id; // within the device's float precision
+  } else if (auto const *want = std::get_if<std::int64_t>(&result.value)) {
+    EXPECT_EQ(std::get<std::int64_t>(*got), *want) << id;
+  } else if (auto const *want = std::get_if<std::string>(&result.value)) {
+    EXPECT_EQ(std::get<std::string>(*got), *want) << id;
+  } else if (auto const *want = std::get_if<bool>(&result.value)) {
+    EXPECT_EQ(std::get<bool>(*got), *want) << id;
+  }
+  if (result.outcome == Outcome::coerced) {
+    std::printf("[coerced] %s\n", id.c_str());
+  }
+}
+
 class SoapyHardware : public testing::Test {
 protected:
   void SetUp() override {
@@ -209,7 +248,6 @@ protected:
     }
     auto const serial_it = devices.front().find("serial");
     serial_ = serial_it != devices.front().end() ? serial_it->second : std::string{};
-    ready_ = true;
   }
   // The device destructor deactivates and closes the stream; nothing transmits, so there is no output to switch off.
   void TearDown() override {
@@ -232,7 +270,6 @@ protected:
   }
 
   std::string serial_;
-  bool ready_ = false;
   QuietHost host_;
   NullProgress progress_;
   SteadyClock clock_;
@@ -277,17 +314,7 @@ TEST_F(SoapyHardware, ALimeSdrOpens) {
 TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
   open();
   Schema const schema = dev().schema();
-  auto const check_one = [&](Id const &id, Value value) {
-    auto const report = written({{id, value}});
-    ASSERT_EQ(report.results.size(), 1u);
-    auto const &result = report.results[0];
-    EXPECT_NE(result.outcome, Outcome::rejected) << id << ": " << result.message;
-    auto const back = dev().read(std::vector<Id>{id}, progress_);
-    ASSERT_TRUE(back.has_value());
-    if (result.outcome == Outcome::coerced) {
-      std::printf("[coerced] %s\n", id.c_str());
-    }
-  };
+  auto const check_one = [&](Id const &id, Value value) { check_setting(dev(), progress_, id, std::move(value)); };
   // The writable settings of the P5s1 schema: the window, the RBW, the gain, the antenna, the channel, the FFT window and
   // the display values; rf.* and trace.fft_size are read-only results (§3b) and are not written.
   check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
@@ -578,17 +605,7 @@ TEST_P(PlutoHardware, APlutoSdrOpens) {
 
 TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
   Schema const schema = dev().schema();
-  auto const check_one = [&](Id const &id, Value value) {
-    auto const report = written({{id, value}});
-    ASSERT_EQ(report.results.size(), 1u);
-    auto const &result = report.results[0];
-    EXPECT_NE(result.outcome, Outcome::rejected) << id << ": " << result.message;
-    auto const back = dev().read(std::vector<Id>{id}, progress_);
-    ASSERT_TRUE(back.has_value());
-    if (result.outcome == Outcome::coerced) {
-      std::printf("[coerced] %s\n", id.c_str());
-    }
-  };
+  auto const check_one = [&](Id const &id, Value value) { check_setting(dev(), progress_, id, std::move(value)); };
   // The writable settings of the P5s1 schema; rf.* and trace.fft_size are read-only results (§3b) and are not written.
   check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
   check_one("sweep.span", Value{2e6});

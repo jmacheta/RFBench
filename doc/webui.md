@@ -20,13 +20,15 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   there instead (a page saying the UI was built without Node.js) and prints a CMake warning.
 - Vitest runs as CTest test `rfbench_webui_unit` (label `webui`). Playwright runs as `rfbench_webui_e2e` (label `webui_e2e`)
   only when `npx playwright --version` succeeds; browsers are installed once by hand with `npx playwright install chromium`.
-  CTest passes the path of `rfb` in the environment variable `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`); Playwright's `webServer`
-  starts `$RFBENCH_RFB serve --port 18080 --webui <build webui dir>`, which loads the sim plugin from `rfb`'s `plugins/`.
+  CTest passes the path of `rfb` in `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`) and the built web UI directory in
+  `RFBENCH_WEBUI_DIR`; Playwright's `webServer`
+  starts `$RFBENCH_RFB serve --port 18080 --webui $RFBENCH_WEBUI_DIR`, which loads the sim plugin from `rfb`'s `plugins/`.
 
 ## Screens
 
 - The app header holds the title and the colour scheme switch: auto, light, dark. Auto follows the system's
   `prefers-color-scheme` and is the default; a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
+  The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
 - **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
     next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
@@ -38,16 +40,17 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
   - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
-    `serial`, `FSH20 · 655/030`); the address stands under it as a detail. An open device row has a Close button that
+    `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
 - **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
   - the top bar: the display name of the device — the `label` and short `serial` of its `devices.list` entry, the
     schema's `device_label` until that entry arrives, the session id as a tooltip — the link back to the list,
     "Take control"/"Release control" and "Refresh";
-  - the settings line: the current settings (center/span or start/stop, RBW, reference level, sweep time) and the
-    device state (continuous or armed), in the monospace readout form;
-  - the status strip: the busy countdown, every running operation with its progress and its Cancel button, and the
-    outcome of the last one; it stays visible whichever group is open or closed;
+  - the settings line: the current settings — one entry per tag the schema carries among Center, Span, Start, Stop,
+    RBW, VBW, reference level and sweep time, in that order — and the device state (continuous or armed), in the
+    monospace readout form;
+  - the status strip: the busy countdown, every running operation with its progress and, when it is cancellable, its
+    Cancel button, and the outcome of the last one; it stays visible whichever group is open or closed;
   - the work area: the narrow sidebar left with the softkey keys and, under them, the fields of the open group; the
     plot right. The sidebar's field zone scrolls on its own when a group has more fields than fit, so the page itself
     never scrolls at 1280×800;
@@ -55,7 +58,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     the provenance of the shown frame under every plot.
   - The panel is built from the schema: the softkey keys are the groups of the parameters' tags (Frequency, Bandwidth,
     Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key opens
-    only its group's fields, the same key or Escape closes it. A key appears only for a group the schema fills: a group
+    only its group's fields, the same key or Escape closes it. The bar also holds the Details key and a disabled
+    `Markers…` placeholder key for the layer-2 steps (doc/plan.md#p6). A key appears only for a group the schema fills: a group
     with no parameter and no action has no key, so an SDR — which carries no `correction.transducer` — has no Transducers
     key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
@@ -71,8 +75,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     plain whatever the unit. Integer parameters still reject fractions after the prefix is applied. A read-only display —
     the settings line and the read-only value fields — shows at most 4 significant digits after the prefix choice
     (`9.863 kHz`, `100 MHz`, `2.5 MS/s`); an editable field keeps the exact value.
-  - A value is sent on Enter or when the control loses focus; the control shows the read-back value from the response, and a
-    `coerced` or `rejected` outcome is shown beside it.
+  - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
+    event that precedes the response (doc/protocol.md) — and a `coerced` or `rejected` outcome is shown beside it.
   - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; writes made meanwhile are shown as
@@ -81,7 +85,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one plot per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
   formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
-  with the channel unit, and the
+  with the channel unit, and — when the Details key is pressed — the
   provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
@@ -110,14 +114,22 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
   it leaving the key out), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
-  short serial, a label alone, a serial alone, the fallback) and `discovery.test.ts` the discovery schedule on fake
+  short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
-  nothing runs once the list page is left).
-- Playwright, in `webui/e2e/`: on `sim:analyzer`, typing `100M` into Center shows `100 MHz` in the field and sends
-  100000000; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
+  nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in
+  schema order, groups nested by parent, a control per type, choices and allowed values as select options, auto
+  switches, sliders, an action's prompt and flags, text conversion) and `protocol.test.ts` the protocol client (hello
+  first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
+  of their name even when one handler throws, binary frames, the perf counters behind the flag).
+- Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100 MHz` in the
+  field and sends 100000000; an RBW outside the ladder shows the coerced value and its outcome; `self_test` runs with its
+  progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes, is
+  read-only and cannot take control; the control survives leaving and re-entering the device screen. `plot.spec.ts` —
+  a span write moves the x axis to the new window and the plot ends fresh; an 8 s sweep shows a busy countdown that
+  decreases; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; a write of `unit.power` `dBµV` in the Amplitude
   group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
-  frame's channel unit) to `dBµV`, and `dBm` moves them back; `responsiveness.spec.ts` runs the sim at its
+  frame's channel unit) to `dBµV`, and `dBm` moves them back. `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
   another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status

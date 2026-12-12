@@ -1222,11 +1222,12 @@ TEST_F(Rsa, ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPendi
   open();
   fake().ready_after = 100000;
   fake().clear_calls();
+  auto const start = clock_.now();
   auto const timed_out = dev().acquire(probe_);
   ASSERT_FALSE(timed_out.has_value());
   EXPECT_EQ(timed_out.error().code, Code::timeout);
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
-  EXPECT_GE(clock_.now() - steady_time{}, 10min);
+  EXPECT_GE(clock_.now() - start, 10min); // the acquisition ran to its ten minutes on the clock
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
   EXPECT_TRUE(probe_.frames().empty());
 

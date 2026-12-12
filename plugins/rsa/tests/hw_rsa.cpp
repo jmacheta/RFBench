@@ -132,7 +132,6 @@ public:
   void report(double fraction, std::string_view) override {
     std::scoped_lock const lock{mutex_};
     ++reports_;
-    last_fraction_ = fraction;
   }
   void busy_until(steady_time, std::string_view) override {}
   void not_busy() override {}
@@ -175,7 +174,6 @@ private:
   std::function<StopReason()> script_;
   std::vector<Frame> frames_;
   std::size_t reports_ = 0;
-  double last_fraction_ = 0;
 };
 
 class QuietHost final : public Host {

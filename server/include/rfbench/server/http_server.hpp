@@ -35,7 +35,7 @@ public:
   HttpServer &operator=(HttpServer &&) noexcept;
 
   /**
-   * The bound port; the bound port, also when start was given port 0.
+   * The bound port, also when start was given port 0.
    *
    * @return the port civetweb listens on
    */

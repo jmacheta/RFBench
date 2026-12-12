@@ -133,7 +133,7 @@ Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+
 | --- | --- | --- |
 | Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) |
 | Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged |
-| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 5 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged |
+| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged |
 
 The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
 `trace` read-back; the per-frame cost stays one `scanraw`.
@@ -176,7 +176,7 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `lna` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off` | P3 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto` | P3 |
 | `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
-| `display.range` | real, dB | 5–200; allowed 5, 10, 20, 50, 100, 200 — a value outside the list is sent and the device rounds the scale up to the ladder (§2) | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
+| `display.range` | real, dB | 5–200, rejected outside; the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
 | `trace[1].calc` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) | — / `calc 1 <m>`; effect on `scanraw` output unverified | later |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
 | `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
@@ -210,8 +210,8 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   recordings in `tests/data/` are copies of these files, edited only by adding `quiet` lines. The fixture's teardown closes
   the device and runs `open_tinysa` once more (its open sends `output off`).
 - Tests of a scan in progress insert `{"dir":"quiet"}` lines before the scan's output in a copy of a recording; each makes
-  one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at a stop
-  check mid-scan-2 — the count is set to the re-recorded session's quiet slices; the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
+  one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at the
+  6th stop check, mid-scan-2 (checks 1–3 are scan 1, check 4 sends scan 2); the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
   pausing at the first would end the very scan whose busy extensions it checks.
 - Hardware tests (`rfbench_hw_tinysa`, label `hardware`): with `RFBENCH_TINYSA_ANTENNA=1` an antenna on the RF port receives
   the FM band 88–108 MHz and `ATinySaSweepsTheFmBand` expects stations there. The generator output is never switched on.

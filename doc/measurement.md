@@ -9,7 +9,7 @@ owner decides where layer 2 runs (server or browser).
 - Inputs are frames with provenance (`device_model.md` §6). A function that needs a parameter value takes it from the frame's
   provenance through its tag, never from the current device values.
 - Only complete frames whose settings sequence is at least the one of the last write are used.
-- Trace averaging is done in power: convert dBm to mW, average, convert back.
+- Trace averaging is done in power: convert the level to linear power in the frame's unit, average, convert back.
 - Max/min hold detects missed sweeps from `device_sweep_count` when the device has one, otherwise from a jump in `sequence`
   (frames dropped on the way); a gap marks the held trace incomplete ("k of n sweeps").
   Holding or averaging on top of a device hold or average (provenance `spectrum.trace_mode` other than `clear_write`)

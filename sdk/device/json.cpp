@@ -93,28 +93,6 @@ Result<StreamKind> stream_kind_from_name(std::string_view name) {
   return std::unexpected(invalid("an unknown stream kind: " + std::string(name)));
 }
 
-constexpr std::string_view enum_name(Code code) {
-  switch (code) {
-  case Code::invalid_argument:
-    return "invalid_argument";
-  case Code::unsupported:
-    return "unsupported";
-  case Code::busy:
-    return "busy";
-  case Code::timeout:
-    return "timeout";
-  case Code::cancelled:
-    return "cancelled";
-  case Code::device_error:
-    return "device_error";
-  case Code::disconnected:
-    return "disconnected";
-  case Code::io_error:
-    return "io_error";
-  }
-  return "invalid_argument"; // unreachable: every Code is listed
-}
-
 // Standard base64 with '=' padding; the decoder refuses anything outside the alphabet.
 constexpr std::string_view base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -696,38 +674,6 @@ Result<Group> group_from_json(nlohmann::json const &json) {
   return group;
 }
 
-// Frame times: ISO 8601 UTC with microseconds, "2026-12-10T10:42:54.123456Z"; the civil-date arithmetic is Hinnant's.
-std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
-  auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
-  auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
-    auto const quotient = value / divisor;
-    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1 : quotient;
-  };
-  auto const days = floor_div(total_micros, 86400000000LL);
-  auto const rest = total_micros - days * 86400000000LL; // [0, 86400 s) in microseconds
-  std::int64_t year = 0;
-  std::int64_t month = 0;
-  std::int64_t day = 0;
-  {
-    auto const z = days + 719468;
-    auto const era = floor_div(z, 146097);
-    auto const day_of_era = z - era * 146097;
-    auto const year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
-    year = year_of_era + era * 400;
-    auto const day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    auto const mp = (5 * day_of_year + 2) / 153;
-    day = day_of_year - (153 * mp + 2) / 5 + 1;
-    month = mp + (mp < 10 ? 3 : -9);
-    year += month <= 2;
-  }
-  char text[96]; // wide enough for any int64 field, so snprintf cannot truncate
-  std::snprintf(text, sizeof(text), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%06lldZ",
-                static_cast<long long>(year), static_cast<long long>(month), static_cast<long long>(day),
-                static_cast<long long>(rest / 3600000000LL), static_cast<long long>((rest / 60000000LL) % 60),
-                static_cast<long long>((rest / 1000000LL) % 60), static_cast<long long>(rest % 1000000LL));
-  return text;
-}
-
 std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t day) {
   year -= month <= 2;
   auto const era = (year >= 0 ? year : year - 399) / 400;
@@ -924,6 +870,60 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
 }
 
 } // namespace
+
+std::string_view enum_name(Code code) {
+  switch (code) {
+  case Code::invalid_argument:
+    return "invalid_argument";
+  case Code::unsupported:
+    return "unsupported";
+  case Code::busy:
+    return "busy";
+  case Code::timeout:
+    return "timeout";
+  case Code::cancelled:
+    return "cancelled";
+  case Code::device_error:
+    return "device_error";
+  case Code::disconnected:
+    return "disconnected";
+  case Code::io_error:
+    return "io_error";
+  }
+  return "invalid_argument"; // unreachable: every Code is listed
+}
+
+// Frame times: ISO 8601 UTC with microseconds, "2026-12-10T10:42:54.123456Z"; the civil-date arithmetic is Hinnant's.
+std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
+  auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
+  auto const floor_div = [](std::int64_t value, std::int64_t divisor) {
+    auto const quotient = value / divisor;
+    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1 : quotient;
+  };
+  auto const days = floor_div(total_micros, 86400000000LL);
+  auto const rest = total_micros - days * 86400000000LL; // [0, 86400 s) in microseconds
+  std::int64_t year = 0;
+  std::int64_t month = 0;
+  std::int64_t day = 0;
+  {
+    auto const z = days + 719468;
+    auto const era = floor_div(z, 146097);
+    auto const day_of_era = z - era * 146097;
+    auto const year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    year = year_of_era + era * 400;
+    auto const day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    auto const mp = (5 * day_of_year + 2) / 153;
+    day = day_of_year - (153 * mp + 2) / 5 + 1;
+    month = mp + (mp < 10 ? 3 : -9);
+    year += month <= 2;
+  }
+  char text[96]; // wide enough for any int64 field, so snprintf cannot truncate
+  std::snprintf(text, sizeof(text), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%06lldZ",
+                static_cast<long long>(year), static_cast<long long>(month), static_cast<long long>(day),
+                static_cast<long long>(rest / 3600000000LL), static_cast<long long>((rest / 60000000LL) % 60),
+                static_cast<long long>((rest / 1000000LL) % 60), static_cast<long long>(rest % 1000000LL));
+  return text;
+}
 
 nlohmann::json to_json(Value const &value) {
   return std::visit(
