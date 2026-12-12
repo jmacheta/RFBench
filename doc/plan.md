@@ -517,6 +517,7 @@ the unit tests unchanged and green.
 - [x] P5v1: 6e6a4b8. clang-tidy warnings before the move: sdk/device 486, sdk/transport 61, server 439, sim 456 (now 0),
   tinysa 414, fsh 550, rsa 496, soapy 446.
 - [x] P5v2: fef78e2 (tinysa 0 warnings; hardware 11/11).
+- [x] P5v3: ee5f2c7 (fsh 0 warnings; hardware 17/17, asan/tsan 319/319).
 
 ### P5x — Coupled values read back after a write
 
