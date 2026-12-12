@@ -11,6 +11,10 @@
   When a member and an accessor would share a name, the accessor is the noun and the member says more
   (`sequence()` / `settings_sequence`), never a suffix. No clang-tidy option forbids a suffix — `MemberSuffix` and
   `PrivateMemberSuffix` require one and are left empty — so review keeps this rule.
+- Checks are spelled out: `has_value()` on `std::optional` and `std::expected`, `== nullptr` / `!= nullptr` on smart and
+  raw pointers; never `!x` or `if (x)` on them. An optional or expected is read with `.value()`, `.value_or(...)`, or
+  `*x` / `x->` after a visible `has_value()` in the same function (`if (!x.has_value()) { return ...; }` first). In tests,
+  `ASSERT_TRUE(x.has_value())` and then `x.value()`. clang-tidy does not catch a `!x`; review does.
 - Loops: range-based `for`; `std::views::iota` when only an index is needed (`iota(0, point_count)`),
   `std::views::enumerate` when both are (`enumerate(points)`). Each project's private header holds
   `using std::views::enumerate;` and `using std::views::iota;` inside the project's namespace, so calls read
