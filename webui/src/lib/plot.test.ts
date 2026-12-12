@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameToPlotData, isStale, levelAxis, plotProvenance } from "./plot";
+import { frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -167,5 +167,40 @@ describe("levelAxis", () => {
     expect(levelAxis({ ref_level: -30 }, tagged)).toBeNull();
     expect(levelAxis({ ref_level: "x", "display.range": 100 }, tagged)).toBeNull();
     expect(levelAxis({ ref_level: null, "display.range": 100 }, tagged)).toBeNull();
+  });
+});
+
+describe("stableLevelAxis", () => {
+  /** One frame's plot data: the series values of doc/webui.md#screens' fallback axis. */
+  function data(values: number[]): PlotData {
+    return {
+      x: Float64Array.from(values.map((_, index) => 96e6 + index)),
+      xUnit: "Hz",
+      series: [{ id: "trace[1]", unit: "dBFS", values: Float64Array.from(values) }],
+    };
+  }
+
+  it("rounds the frame's range out to whole 10 dB steps", () => {
+    // −88.9 … −7.1 rounds out to −90 … 0
+    expect(stableLevelAxis(data([-42.3, -7.1, -88.9]))).toEqual({ min: -90, max: 0 });
+    expect(stableLevelAxis(data([-30, -25]))).toEqual({ min: -30, max: -20 });
+    expect(stableLevelAxis(data([0.5, -0.5]))).toEqual({ min: -10, max: 10 });
+  });
+
+  it("takes every series into the range", () => {
+    const two: PlotData = {
+      x: Float64Array.from([96e6, 97e6]),
+      xUnit: "Hz",
+      series: [
+        { id: "trace[1]", unit: "dBFS", values: Float64Array.from([-50]) },
+        { id: "trace[2]", unit: "dBFS", values: Float64Array.from([-12.5]) },
+      ],
+    };
+    expect(stableLevelAxis(two)).toEqual({ min: -50, max: -10 });
+  });
+
+  it("is null for a frame that holds no values", () => {
+    expect(stableLevelAxis(data([]))).toBeNull();
+    expect(stableLevelAxis({ x: Float64Array.from([96e6]), xUnit: "Hz", series: [] })).toBeNull();
   });
 });

@@ -36,16 +36,45 @@ constexpr long read_timeout_us = 50000;
 // §6d). LimeSDR keeps CF32 (§5), so no other full scale is needed.
 constexpr float cs16_full_scale = 2048.0F;
 
-// The sample rate the open writes, clamped into the device's range (§2c).
-constexpr double default_sample_rate = 2e6;
-
 // The slowest trace rate: one trace frame per 1/30 s of stream time, so a fast iq rate does not flood the trace consumers
 // (§3). The iq frames stay complete.
 constexpr double trace_min_interval_s = 1.0 / 30.0;
 
-// The FFT sizes the trace parameter takes, powers of two (doc/plugins/soapy.md §4).
+// The FFT sizes the trace parameter takes, powers of two; the derived size stays inside them (doc/plugins/soapy.md §3b).
 constexpr std::int64_t fft_sizes[] = {256, 512, 1024, 2048, 4096, 8192, 16384};
-constexpr std::int64_t default_fft_size = 4096;
+constexpr int fft_size_min_exp = 8;  // 256
+constexpr int fft_size_max_exp = 14; // 16384
+
+// The sweep window and the RBW the open starts at (§2c step 4): the device's frequency as the center, span 2 MHz, RBW
+// 10 kHz. The display defaults of §4.
+constexpr double default_span_hz = 2e6;
+constexpr double default_rbw_hz = 10e3;
+constexpr double default_ref_level_dbfs = 0.0;
+constexpr double default_display_range_db = 100.0;
+
+// The usable band of one capture: this fraction of the sample rate, below the anti-alias roll-off (§3b step 2).
+constexpr double usable_band_fraction = 0.8;
+// The LO guard in resolution bins of the requested RBW: at least twice the widest main-lobe half-width of the supported
+// windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size between (§3b step 2).
+constexpr int lo_guard_bins = 8;
+
+// The equivalent noise bandwidth of a window in bins (§3b step 5).
+constexpr double enbw_of(Window window) {
+  switch (window) {
+  case Window::rectangle:
+    return 1.0;
+  case Window::hann:
+    return 1.5;
+  case Window::blackman_harris:
+    return 2.0;
+  }
+  return 1.0;
+}
+
+// The equality of two values for an applied-or-coerced decision (the FSH's rule, fsh.md §2c).
+bool values_equal(double a, double b) {
+  return std::abs(a - b) <= 1e-6 + 1e-9 * std::abs(a);
+}
 
 // A device name as a parameter or choice id: lower case, characters outside [a-z0-9_] become '_'.
 std::string sanitize_id(std::string_view name) {
@@ -114,16 +143,6 @@ double fit(double value, SoapyRangeList const &ranges, double fallback) {
   return std::clamp(fallback, bounds->min, bounds->max);
 }
 
-// True when the value lies inside one of the ranges (a gappy range is several Ranges, the valid set, device model §3).
-bool in_ranges(double value, SoapyRangeList const &ranges) {
-  for (SoapyRange const &r : ranges) {
-    if (in_range(value, r.min, r.max)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 // Value equality for the read-back comparison; the variant's own == needs one for Table, which the SDK does not declare.
 bool value_equals(Value const &a, Value const &b) {
   if (a.index() != b.index()) {
@@ -141,6 +160,19 @@ bool value_equals(Value const &a, Value const &b) {
       },
       a);
 }
+
+// The LO, sample rate, bandwidth and FFT size one window and RBW derive (doc/plugins/soapy.md §3b).
+struct Derivation {
+  bool ok = false;
+  std::string rejection;    // why the window entries are rejected, when the derivation cannot place the window
+  double center = 0;        // the (clamped) window the derivation ran on
+  double span = 0;
+  bool span_clamped = false; // the span was wider than one capture and was clamped (§3b step 2)
+  double lo = 0;            // the LO frequency (§3b step 3)
+  double rate = 0;          // the sample rate (§3b step 4)
+  double bandwidth = 0;     // the analogue bandwidth that follows the rate (§3b step 4)
+  std::int64_t fft_size = 0; // the FFT size the RBW sets (§3b step 5)
+};
 
 // The device: one SoapySDR RX stream delivered as an iq and a trace stream (§3). Every method runs on the runner's one
 // thread; no locks inside (§4.1).
@@ -161,7 +193,8 @@ public:
   Result<void> acquire(Sink &sink) override;
 
 private:
-  [[nodiscard]] double default_rate_in_range() const;
+  [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
+  bool apply_derivation(Derivation const &d, std::string &error_message);
   void read_ranges();
   void read_settings();
   Result<void> switch_channel(std::size_t new_channel);
@@ -208,8 +241,17 @@ private:
   std::map<std::string, double> element_gains_; // by device element name
   std::string antenna_;
 
-  // the trace parameters, plugin-side copies (§4)
-  std::int64_t fft_size_ = default_fft_size;
+  // the sweep window and the RBW, plugin-side; the LO, the rate and the FFT size derive from them (§3b)
+  double center_hz_ = 100e6;
+  double span_hz_ = default_span_hz;
+  double rbw_target_hz_ = default_rbw_hz; // the requested RBW; the value reads back as the resolved one (§3b step 5)
+
+  // the display values, plugin-side (§4)
+  double ref_level_ = default_ref_level_dbfs;
+  double display_range_ = default_display_range_db;
+
+  // the derived FFT size and the trace window (§4)
+  std::int64_t fft_size_ = 0;
   Window window_ = Window::rectangle;
 
   // the stream and its buffers, reused across frames (§3)
@@ -265,21 +307,31 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   }
   read_ranges();
 
-  // Bring the device into a known state before the stream is activated: SoapyLMS7 needs the sample rate configured first.
-  frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
-  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
-  // The rate is always the plugin's default in its range, not whatever the device happens to run at (§2c).
-  sample_rate_ = default_rate_in_range();
-  frequency_ = fit(frequency_, frequency_range_, 100e6);
-  bandwidth_ = fit(bandwidth_, bandwidth_range_, sample_rate_);
-  if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, frequency_); !r) {
+  // Bring the device into a known state before the stream is activated (§2c step 4): the plugin's default window around
+  // the device's frequency, derived the way §3b derives it; SoapyLMS7 needs the sample rate configured first.
+  frequency_ = fit(sdr_->get_frequency(soapysdr_rx, channel_), frequency_range_, 100e6);
+  center_hz_ = frequency_;
+  span_hz_ = default_span_hz;
+  rbw_target_hz_ = default_rbw_hz;
+  Derivation const derived = derive_window(center_hz_, span_hz_, rbw_target_hz_);
+  if (!derived.ok) {
+    return std::unexpected{Error{Code::device_error, "soapy: " + derived.rejection, {}}};
+  }
+  center_hz_ = derived.center;
+  span_hz_ = derived.span;
+  fft_size_ = derived.fft_size;
+  read_block_ = static_cast<std::size_t>(fft_size_);
+  prepare_trace();
+  if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, derived.lo); !r) {
     return std::unexpected(r.error());
   }
-  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, sample_rate_); !r) {
+  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, derived.rate); !r) {
     return std::unexpected(r.error());
   }
-  if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, bandwidth_); !r) {
-    return std::unexpected(r.error());
+  if (!bandwidth_range_.empty()) {
+    if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, derived.bandwidth); !r) {
+      return std::unexpected(r.error());
+    }
   }
 
   if (auto const opened = setup_and_activate(true); !opened) {
@@ -288,9 +340,6 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   if (progress.stop_requested() != StopReason::none) { // a stop is seen between the open's steps (§2c)
     return std::unexpected{Error{Code::cancelled, "soapy: the open was cancelled", {}}};
   }
-  fft_size_ = default_fft_size;
-  read_block_ = static_cast<std::size_t>(fft_size_);
-  prepare_trace();
 
   // Read every setting back (§4); the settings sequence starts at 1.
   read_settings();
@@ -313,10 +362,107 @@ void SoapyDevice::read_settings() {
   provenance_valid_ = false;
 }
 
-// The plugin's default sample rate, clamped into the device's range (§2c); 2 MS/s when the device reports no range.
-double SoapyDevice::default_rate_in_range() const {
-  auto const bounds = bounds_of(sample_rate_range_);
-  return bounds ? std::clamp(default_sample_rate, bounds->min, bounds->max) : default_sample_rate;
+// The derivation of doc/plugins/soapy.md §3b: the window (clamped to one capture), the LO outside it, the sample rate
+// that holds the window in the usable band, the bandwidth that follows the rate and the FFT size the RBW sets.
+Derivation SoapyDevice::derive_window(double center, double span, double rbw) const {
+  Derivation d;
+  double const enbw = enbw_of(window_);
+  double const guard = lo_guard_bins * rbw / enbw;
+  d.center = center;
+  d.span = span;
+  // One capture holds the window (§3b step 2): a wider span is clamped, keeping the center.
+  auto const rate_bounds = bounds_of(sample_rate_range_);
+  if (rate_bounds) {
+    double const max_span = std::max(0.0, rate_bounds->max * usable_band_fraction / 2 - guard);
+    if (span > max_span) {
+      d.span = max_span;
+      d.span_clamped = true;
+    }
+  }
+  // The smallest achievable rate at or above f_min, so a rate inside a range gap moves to the next range above it (§3b step 4).
+  double const f_min = 2 * (d.span + guard) / usable_band_fraction;
+  if (rate_bounds) {
+    // step 2 keeps f_min at or below the highest rate; the clamp makes that true under rounding, so a range always holds it
+    double const f_target = std::min(f_min, rate_bounds->max);
+    for (SoapyRange const &r : sample_rate_range_) {
+      if (r.max >= f_target) {
+        double const candidate = std::max(r.min, f_target);
+        if (d.rate == 0 || candidate < d.rate) {
+          d.rate = candidate;
+        }
+      }
+    }
+    if (d.rate == 0) { // unreachable after step 2; a guard against a device that reports no usable range
+      d.rejection = "the window needs a sample rate above the device's range";
+      return d;
+    }
+  } else {
+    d.rate = f_min;
+  }
+  // The bandwidth follows the rate: the smallest achievable value at or above it, else the device's highest (§3b step 4).
+  auto const bw_bounds = bounds_of(bandwidth_range_);
+  if (bw_bounds) {
+    bool found = false;
+    for (SoapyRange const &r : bandwidth_range_) {
+      if (r.max >= d.rate) {
+        double const candidate = std::max(r.min, d.rate);
+        if (!found || candidate < d.bandwidth) {
+          d.bandwidth = candidate;
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      d.bandwidth = bw_bounds->max;
+    }
+  } else {
+    d.bandwidth = d.rate;
+  }
+  // The LO sits outside the window, at start − guard or stop + guard, inside the device's frequency range (§3b step 3).
+  double const start = d.center - d.span / 2;
+  double const stop = d.center + d.span / 2;
+  auto const freq_bounds = bounds_of(frequency_range_);
+  if (freq_bounds) {
+    if (start - guard >= freq_bounds->min) {
+      d.lo = start - guard;
+    } else if (stop + guard <= freq_bounds->max) {
+      d.lo = stop + guard;
+    } else {
+      d.rejection = "the SDR cannot place its LO around the window";
+      return d;
+    }
+  } else {
+    d.lo = start - guard;
+  }
+  // The FFT size: the power of two closest to ENBW · rate / rbw on a log scale, within the limits (§3b step 5).
+  int const exponent = std::clamp(static_cast<int>(std::lround(std::log2(enbw * d.rate / rbw))), fft_size_min_exp,
+                                  fft_size_max_exp);
+  d.fft_size = 1LL << exponent;
+  d.ok = true;
+  return d;
+}
+
+// Writes the derivation's LO, sample rate and bandwidth to the device and reads them back (§3b step 6); the FFT size and
+// the buffers are committed by the caller. False with the device's message when a Set fails.
+bool SoapyDevice::apply_derivation(Derivation const &d, std::string &error_message) {
+  if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, d.lo); !r) {
+    error_message = r.error().message;
+    return false;
+  }
+  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, d.rate); !r) {
+    error_message = r.error().message;
+    return false;
+  }
+  if (!bandwidth_range_.empty()) {
+    if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, d.bandwidth); !r) {
+      error_message = r.error().message;
+      return false;
+    }
+  }
+  frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+  sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+  return true;
 }
 
 // Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back (§2c, §4).
@@ -357,6 +503,20 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
   stream_sequence_ = 0; // the iq run restarts on the new channel
   read_ranges();
   read_settings();
+  // The window the plugin holds is placed on the new channel too (§4): the derivation runs again on the new ranges.
+  Derivation const derived = derive_window(center_hz_, span_hz_, rbw_target_hz_);
+  if (!derived.ok) {
+    return std::unexpected{Error{Code::device_error, "soapy: " + derived.rejection, {}}};
+  }
+  std::string error_message;
+  if (!apply_derivation(derived, error_message)) {
+    return std::unexpected{Error{Code::device_error, "soapy: " + error_message, {}}};
+  }
+  center_hz_ = derived.center;
+  span_hz_ = derived.span;
+  fft_size_ = derived.fft_size;
+  read_block_ = static_cast<std::size_t>(fft_size_);
+  prepare_trace();
   build_schema();
   stale_before_ns_ = 0; // the new stream has its own clock
   return {};
@@ -428,25 +588,66 @@ void SoapyDevice::build_schema() {
     return p;
   };
 
+  // The sweep window and the RBW are the settings (§3b); the labels and tags are the analyzers' (soapy.md §4).
   {
-    auto p = make("rf.frequency", "Center frequency", "the centre of the received band.", Type::real, "Hz", true, "");
+    auto p = make("sweep.start", "Start", "the low edge of the sweep window.", Type::real, "Hz", true, "spectrum.start");
     for (SoapyRange const &r : frequency_range_) {
       p.ranges.push_back(Range{r.min, r.max, r.step});
     }
     list.push_back(std::move(p));
   }
   {
-    auto p = make("rf.sample_rate", "Sample rate", "samples per second of the received stream.", Type::real, "Hz", true, "");
-    for (SoapyRange const &r : sample_rate_range_) {
+    auto p = make("sweep.stop", "Stop", "the high edge of the sweep window.", Type::real, "Hz", true, "spectrum.stop");
+    for (SoapyRange const &r : frequency_range_) {
       p.ranges.push_back(Range{r.min, r.max, r.step});
     }
     list.push_back(std::move(p));
   }
   {
-    auto p = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter.", Type::real, "Hz", true, "");
+    auto p = make("sweep.center", "Center", "the middle of the window; the span stays.", Type::real, "Hz", true, "spectrum.center");
+    for (SoapyRange const &r : frequency_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("sweep.span", "Span", "the width of the window; the center stays; 0 is zero span.", Type::real, "Hz", true, "spectrum.span");
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rbw", "RBW", "the resolution bandwidth; the plugin resolves it to the FFT size.", Type::real, "Hz", true, "spectrum.rbw");
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("ref_level", "Reference level", "the top of the display's level axis.", Type::real, "dBFS", false, "spectrum.ref_level");
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("display.range", "Display range", "the level span from the reference level down.", Type::real, "dB", false, "spectrum.display_range");
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rf.frequency", "Center frequency", "the centre of the received band: the derived LO (§3b).", Type::real, "Hz", true, "");
+    for (SoapyRange const &r : frequency_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    p.access = Access::read; // a result of the window (§3b), not a setting
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rf.sample_rate", "Sample rate", "samples per second of the received stream, derived from the window (§3b).", Type::real, "Hz", true, "");
+    for (SoapyRange const &r : sample_rate_range_) {
+      p.ranges.push_back(Range{r.min, r.max, r.step});
+    }
+    p.access = Access::read;
+    list.push_back(std::move(p));
+  }
+  {
+    auto p = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter; it follows the rate (§3b).", Type::real, "Hz", true, "");
     for (SoapyRange const &r : bandwidth_range_) {
       p.ranges.push_back(Range{r.min, r.max, r.step});
     }
+    p.access = Access::read;
     list.push_back(std::move(p));
   }
   {
@@ -473,10 +674,12 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(p));
   }
   {
-    auto p = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two.", Type::integer, "", true, "spectrum.points");
+    auto p = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets (§3b).", Type::integer, "", true,
+                  "spectrum.points");
     for (std::int64_t size : fft_sizes) {
       p.allowed.push_back(static_cast<double>(size));
     }
+    p.access = Access::read;
     list.push_back(std::move(p));
   }
   {
@@ -508,6 +711,28 @@ void SoapyDevice::build_schema() {
 }
 
 Value SoapyDevice::value_of(Id const &id) const {
+  if (id == "sweep.start") {
+    return Value{center_hz_ - span_hz_ / 2};
+  }
+  if (id == "sweep.stop") {
+    return Value{center_hz_ + span_hz_ / 2};
+  }
+  if (id == "sweep.center") {
+    return Value{center_hz_};
+  }
+  if (id == "sweep.span") {
+    return Value{span_hz_};
+  }
+  if (id == "rbw") {
+    // the resolved RBW: ENBW × rate / FFT size, always the number (§3b step 5)
+    return Value{sample_rate_ > 0 && fft_size_ > 0 ? enbw_of(window_) * sample_rate_ / static_cast<double>(fft_size_) : 0.0};
+  }
+  if (id == "ref_level") {
+    return Value{ref_level_};
+  }
+  if (id == "display.range") {
+    return Value{display_range_};
+  }
   if (id == "rf.frequency") {
     return Value{frequency_};
   }
@@ -633,8 +858,27 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   bool trace_changed = false;
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale (§3)
 
-  for (auto const &[id, value] : changes) {
-    WriteResult result;
+  // The window and RBW entries act on the plugin's state in request order (soapy.md §3b step 1); the derivation of §3b
+  // runs once after the loop, and their results are filled in with what the plugin holds afterwards.
+  struct WindowEntry {
+    std::size_t index;
+    double wanted;
+    int kind; // 0 start, 1 stop, 2 center, 3 span
+  };
+  std::vector<WindowEntry> window_entries;
+  std::vector<std::size_t> rbw_entries;
+  double center = center_hz_;
+  double span = span_hz_;
+  double rbw_target = rbw_target_hz_;
+  bool window_coerced = false;   // an inversion or a clamp: every window entry reads back coerced
+  bool window_rejected = false; // a negative span: every window entry is rejected and nothing is sent
+  bool window_touched = false;
+  bool rbw_touched = false;
+
+  std::vector<WriteResult> results(changes.size());
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    auto const &[id, value] = changes[i];
+    WriteResult &result = results[i];
     result.id = id;
     auto const number = real_of(value);
     auto const integer = std::get_if<std::int64_t>(&value);
@@ -644,39 +888,76 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     if (!known) {
       result.outcome = Outcome::rejected;
       result.message = "not a parameter";
-    } else if (id.starts_with("info.")) {
+    } else if (id.starts_with("info.") || id == "rf.frequency" || id == "rf.sample_rate" || id == "rf.bandwidth" ||
+               id == "trace.fft_size") {
       result.outcome = Outcome::rejected;
-      result.message = "read-only";
-    } else if (id == "rf.frequency" || id == "rf.sample_rate" || id == "rf.bandwidth") {
-      SoapyRangeList const &ranges = id == "rf.frequency"    ? frequency_range_
-                                     : id == "rf.sample_rate" ? sample_rate_range_
-                                                              : bandwidth_range_;
-      if (!number || !in_ranges(*number, ranges)) {
+      result.message = "read-only"; // the derived values of §3b show what the device does; they are not settings
+    } else if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
+      int const kind = id == "sweep.start" ? 0 : id == "sweep.stop" ? 1 : id == "sweep.center" ? 2 : 3;
+      auto const freq_bounds = bounds_of(frequency_range_);
+      if (!number || !std::isfinite(*number)) {
         result.outcome = Outcome::rejected;
-        result.message = "outside the " + id + " range";
+        result.message = "not a number";
+      } else if (kind != 3 && freq_bounds && !in_range(*number, freq_bounds->min, freq_bounds->max)) {
+        result.outcome = Outcome::rejected;
+        result.message = "outside the device's frequency range";
+      } else if (kind == 3 && *number < 0) {
+        window_rejected = true; // a negative span rejects every window entry (§3b step 1); the others follow below
+        result.outcome = Outcome::rejected;
+        result.message = "the window must end above its start";
       } else {
-        device::Result<void> set;
-        if (id == "rf.frequency") {
-          set = sdr_->set_frequency(soapysdr_rx, channel_, *number);
-          frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
-        } else if (id == "rf.sample_rate") {
-          set = sdr_->set_sample_rate(soapysdr_rx, channel_, *number);
-          sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
-        } else {
-          set = sdr_->set_bandwidth(soapysdr_rx, channel_, *number);
-          bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+        window_entries.push_back(WindowEntry{i, *number, kind});
+        window_touched = true;
+        if (kind == 0) { // start keeps the stop
+          double const stop_now = center + span / 2;
+          if (*number > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
+            span = 0;
+            center = *number;
+            window_coerced = true;
+          } else {
+            span = stop_now - *number;
+            center = (*number + stop_now) / 2;
+            window_coerced = false; // a later edge entry that lands as written ends the collapse
+          }
+        } else if (kind == 1) { // stop keeps the start
+          double const start_now = center - span / 2;
+          if (*number < start_now) {
+            span = 0;
+            center = *number;
+            window_coerced = true;
+          } else {
+            span = *number - start_now;
+            center = (start_now + *number) / 2;
+            window_coerced = false;
+          }
+        } else if (kind == 2) { // center keeps the span
+          center = *number;
+        } else { // span keeps the center
+          span = *number;
         }
-        if (!set) {
-          result.outcome = Outcome::rejected;
-          result.message = set.error().message;
+      }
+    } else if (id == "rbw") {
+      if (!number || !std::isfinite(*number) || *number <= 0) {
+        result.outcome = Outcome::rejected;
+        result.message = "not a positive number";
+      } else {
+        rbw_entries.push_back(i);
+        rbw_touched = true;
+        rbw_target = *number;
+      }
+    } else if (id == "ref_level" || id == "display.range") {
+      // plugin-side display values (§4): no device call, no settings sequence
+      if (!number || !std::isfinite(*number)) {
+        result.outcome = Outcome::rejected;
+        result.message = "not a number";
+      } else {
+        if (id == "ref_level") {
+          ref_level_ = *number;
         } else {
-          double const applied = id == "rf.frequency"    ? frequency_
-                                 : id == "rf.sample_rate" ? sample_rate_
-                                                          : bandwidth_;
-          result.outcome = std::abs(applied - *number) <= 1e-6 * std::max(1.0, std::abs(*number)) ? Outcome::applied : Outcome::coerced;
-          result.value = Value{applied};
-          settings_moved = settings_moved || id == "rf.frequency";
+          display_range_ = *number;
         }
+        result.outcome = Outcome::applied;
+        result.value = Value{*number};
       }
     } else if (id == "gain") {
       if (!number || !in_range(*number, gain_range_.min, gain_range_.max)) {
@@ -742,16 +1023,6 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
           channel_changed = true;
         }
       }
-    } else if (id == "trace.fft_size") {
-      if (!integer || !std::ranges::any_of(fft_sizes, [&](std::int64_t s) { return s == *integer; })) {
-        result.outcome = Outcome::rejected;
-        result.message = "not one of the power-of-two FFT sizes";
-      } else {
-        fft_size_ = *integer;
-        trace_changed = true;
-        result.outcome = Outcome::applied;
-        result.value = Value{fft_size_};
-      }
     } else if (id == "trace.window") {
       if (!text || (*text != "rectangle" && *text != "hann" && *text != "blackman_harris")) {
         result.outcome = Outcome::rejected;
@@ -766,8 +1037,79 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
       result.outcome = Outcome::rejected;
       result.message = "not writable";
     }
-    report.results.push_back(std::move(result));
   }
+
+  if (window_rejected) {
+    center = center_hz_; // the partial window state is dropped: a negative span sends nothing (§3b step 1)
+    span = span_hz_;
+  }
+  // The derivation of §3b runs once per write that touched the window or the RBW; a rejected window with an RBW entry
+  // still derives, on the window the plugin holds.
+  bool derived_ok = false;
+  std::optional<Derivation> derivation;
+  std::string derive_error;
+  if ((window_touched || rbw_touched) && (!window_rejected || rbw_touched)) {
+    derivation = window_rejected ? derive_window(center_hz_, span_hz_, rbw_target) : derive_window(center, span, rbw_target);
+    if (!derivation->ok) {
+      derive_error = derivation->rejection;
+    } else if (apply_derivation(*derivation, derive_error)) {
+      derived_ok = true;
+    } else {
+      // a failed Set rejects the entries; the settings are re-read, so a read shows what the device holds (§3b step 6)
+      frequency_ = sdr_->get_frequency(soapysdr_rx, channel_);
+      sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+      bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+    }
+  }
+  if (derived_ok) {
+    center_hz_ = derivation->center;
+    span_hz_ = derivation->span;
+    rbw_target_hz_ = rbw_target;
+    if (derivation->span_clamped) {
+      window_coerced = true;
+    }
+    if (derivation->fft_size != fft_size_) {
+      fft_size_ = derivation->fft_size;
+      read_block_ = static_cast<std::size_t>(fft_size_);
+      prepare_trace();
+    }
+    settings_moved = true; // the LO moved with the window: the buffered samples are stale (§3)
+  }
+
+  // The window and RBW results: each entry is compared with what the plugin holds after the derivation (§3b).
+  double const final_start = center_hz_ - span_hz_ / 2;
+  double const final_stop = center_hz_ + span_hz_ / 2;
+  for (WindowEntry const &entry : window_entries) {
+    WriteResult &result = results[entry.index];
+    if (window_rejected) {
+      result.outcome = Outcome::rejected;
+      result.message = "the window must end above its start";
+      continue;
+    }
+    if (!derived_ok) {
+      result.outcome = Outcome::rejected;
+      result.message = derive_error;
+      continue;
+    }
+    double const held = entry.kind == 0   ? final_start
+                        : entry.kind == 1 ? final_stop
+                        : entry.kind == 2 ? center_hz_
+                                          : span_hz_;
+    result.outcome = window_coerced || !values_equal(entry.wanted, held) ? Outcome::coerced : Outcome::applied;
+    result.value = Value{held};
+  }
+  double const resolved_rbw = sample_rate_ > 0 && fft_size_ > 0 ? enbw_of(window_) * sample_rate_ / static_cast<double>(fft_size_) : 0.0;
+  for (std::size_t index : rbw_entries) {
+    WriteResult &result = results[index];
+    if (!derived_ok) {
+      result.outcome = Outcome::rejected;
+      result.message = derive_error;
+      continue;
+    }
+    result.outcome = values_equal(resolved_rbw, rbw_target) ? Outcome::applied : Outcome::coerced;
+    result.value = Value{resolved_rbw};
+  }
+  report.results = std::move(results);
 
   // A trace parameter change re-sizes the buffers (§3).
   if (trace_changed) {
@@ -835,11 +1177,31 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   radix2_fft(fft_buffer_);
   fft_shift(fft_buffer_);
   std::vector<float> magnitude = magnitude_dbfs(fft_buffer_, window_gain_);
-  double const bin_hz = sample_rate_ > 0 ? sample_rate_ / static_cast<double>(fft_size_) : 0;
-  frame.x = Axis{Grid{frequency_ - sample_rate_ / 2, frequency_ + sample_rate_ / 2 - bin_hz, static_cast<std::uint32_t>(fft_size_)}, "Hz"};
+  // The FFT is cropped to the sweep window (§3b step 7): the frame's x axis is exactly start…stop, the window itself.
+  double const start = center_hz_ - span_hz_ / 2;
+  double const stop = center_hz_ + span_hz_ / 2;
+  std::size_t first = 0;
+  std::size_t last = magnitude.size() - 1;
+  if (sample_rate_ > 0 && fft_size_ > 0) {
+    double const bin_hz = sample_rate_ / static_cast<double>(fft_size_);
+    double const bin0 = frequency_ - sample_rate_ / 2; // the frequency of index 0 after the fft-shift
+    double const k_first = std::ceil((start - bin0) / bin_hz);
+    double const k_last = std::floor((stop - bin0) / bin_hz);
+    if (k_last >= k_first) {
+      first = static_cast<std::size_t>(std::clamp(k_first, 0.0, static_cast<double>(magnitude.size() - 1)));
+      last = static_cast<std::size_t>(std::clamp(k_last, 0.0, static_cast<double>(magnitude.size() - 1)));
+    } else {
+      // a window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin
+      // centre nearest start (§3b step 7)
+      double const nearest = static_cast<double>(std::lround((start - bin0) / bin_hz));
+      first = last = static_cast<std::size_t>(std::clamp(nearest, 0.0, static_cast<double>(magnitude.size() - 1)));
+    }
+  }
+  std::vector<float> cropped(magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(last) + 1);
+  frame.x = Axis{Grid{start, stop, static_cast<std::uint32_t>(cropped.size())}, "Hz"};
   frame.gap = gap;
   frame.provenance = provenance_now();
-  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(magnitude)});
+  frame.channels.push_back(Channel{Id{"trace[1]"}, "dBFS", std::move(cropped)});
   return frame;
 }
 

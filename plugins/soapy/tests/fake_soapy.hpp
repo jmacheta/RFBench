@@ -63,6 +63,7 @@ struct Fake {
   // ---- read script ----
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
   double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
+  double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes (§3b)
   int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
   bool block_reads = false;       // read_stream waits out its timeout instead of returning data
   long long time_jump_ns = 0;     // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
@@ -100,6 +101,7 @@ struct Fake {
     antenna = "LNAP";
     tone_bin = 0;
     tone_amplitude = 1.0;
+    dc_amplitude = 0.0;
     overflow_nth = 0;
     block_reads = false;
     time_jump_ns = 0;
@@ -192,16 +194,17 @@ struct Fake {
     if (cs16_stream) {
       // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
       auto *out16 = static_cast<std::int16_t *>(buffer);
+      double const dc = dc_amplitude * full_scale;
       for (std::size_t n = 0; n < num_elems; ++n) {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
-        out16[2 * n] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase)));
+        out16[2 * n] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase) + dc));
         out16[2 * n + 1] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::sin(phase)));
       }
     } else {
       auto *out = static_cast<std::complex<float> *>(buffer);
       for (std::size_t n = 0; n < num_elems; ++n) {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(n) / static_cast<double>(num_elems);
-        out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase)),
+        out[n] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase) + dc_amplitude),
                                      static_cast<float>(tone_amplitude * std::sin(phase)));
       }
     }

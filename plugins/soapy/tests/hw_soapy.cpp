@@ -183,6 +183,14 @@ double fit(double wanted, Span const &span) {
   return std::clamp(wanted, span.min, span.max);
 }
 
+// The LO guard of doc/plugins/soapy.md §3b at the default RBW 10 kHz and the rectangle window: 8 bins = 80 kHz.
+double const lo_guard_hz = 8 * 10e3;
+
+// The span whose derivation gives the wanted sample rate: span + guard = 0.8 · rate / 2 (§3b steps 2 and 4).
+double span_for_rate(double rate) {
+  return rate * 0.8 / 2 - lo_guard_hz;
+}
+
 // The first choice id of a parameter, or an empty string.
 std::string first_choice(Schema const &schema, std::string_view id) {
   auto const *p = find_param(schema, id);
@@ -280,12 +288,11 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
       std::printf("[coerced] %s\n", id.c_str());
     }
   };
-  // a sample rate and a bandwidth that fit the device (bandwidth at most the sample rate, both inside their ranges)
-  double const rate = fit(10e6, span_of(schema, "rf.sample_rate"));
-  double const bandwidth = fit(std::min(rate, span_of(schema, "rf.bandwidth").max), span_of(schema, "rf.bandwidth"));
-  check_one("rf.frequency", Value{fit(433e6, span_of(schema, "rf.frequency"))});
-  check_one("rf.sample_rate", Value{rate});
-  check_one("rf.bandwidth", Value{bandwidth});
+  // The writable settings of the P5s1 schema: the window, the RBW, the gain, the antenna, the channel, the FFT window and
+  // the display values; rf.* and trace.fft_size are read-only results (§3b) and are not written.
+  check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
+  check_one("sweep.span", Value{2e6});
+  check_one("rbw", Value{20e3});
   check_one("gain", Value{fit(20.0, span_of(schema, "gain"))});
   for (Parameter const &p : schema.parameters) {
     if (p.id.starts_with("gain.") && !p.ranges.empty()) {
@@ -297,13 +304,16 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
     check_one("antenna", Value{antenna});
   }
   check_one("channel", Value{std::int64_t{0}});
-  check_one("trace.fft_size", Value{std::int64_t{4096}});
+  check_one("ref_level", Value{-20.0});
+  check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
 }
 
 TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
   open();
-  written({{Id{"rf.sample_rate"}, Value{10e6}}});
+  // the window that derives 10 MS/s (§3b): span + guard = 0.8 · rate / 2
+  auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(10e6)}}});
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   CountingSink sink;
   auto const start = std::chrono::steady_clock::now();
   sink.deadline(start + 10s);
@@ -320,13 +330,14 @@ TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
 
 TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
   open();
-  // the steps of doc/plugins/soapy.md §5; the run stops at the first rate the device does not sustain
+  // the steps of doc/plugins/soapy.md §5, as windows that derive the rate (§3b); the run stops at the first rate the
+  // device does not sustain
   double const steps[] = {10e6, 15e6, 20e6, 25e6, 30e6, 40e6, 50e6, 61.44e6};
   double highest_sustained = 0;
   for (double rate : steps) {
-    auto const report = written({{Id{"rf.sample_rate"}, Value{rate}}});
+    auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(rate)}}});
     ASSERT_EQ(report.results.size(), 1u);
-    EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the rate write was not applied: " << report.results[0].message;
+    EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the window write was not applied: " << report.results[0].message;
     auto const back = dev().read(std::vector<Id>{"rf.sample_rate"}, progress_);
     ASSERT_TRUE(back.has_value());
     double const read_back = real(*back, "rf.sample_rate"); // the chip's rate, which is not always the requested one
@@ -352,7 +363,8 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
 
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   open();
-  written({{Id{"rf.frequency"}, Value{100e6}}, {Id{"rf.sample_rate"}, Value{2e6}}});
+  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it
+  written({{Id{"sweep.center"}, Value{100e6}}});
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 30s);
@@ -372,20 +384,63 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
-  // the axis is centred on the read-back frequency and spans about the sample rate
-  auto const back = dev().read(std::vector<Id>{"rf.frequency", "rf.sample_rate"}, progress_);
+  EXPECT_DOUBLE_EQ(grid->start, 99e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 101e6);
+  // the LO is outside the window: below the start, at least the guard away
+  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress_);
   ASSERT_TRUE(back.has_value());
-  double const freq = real(*back, "rf.frequency");
-  double const rate = real(*back, "rf.sample_rate");
-  EXPECT_NEAR((grid->start + grid->stop) / 2, freq, rate);
-  EXPECT_NEAR(grid->stop - grid->start + rate / static_cast<double>(grid->count), rate, rate * 0.01);
-  std::printf("[trace] %zu bins, axis %g..%g Hz around %g, max %.1f dBFS\n", grid->count, grid->start, grid->stop, freq,
+  double const lo = real(*back, "rf.frequency");
+  EXPECT_LT(lo, 99e6) << "the LO is not below the window";
+  std::printf("[trace] %zu bins, axis %g..%g Hz, LO %g Hz, max %.1f dBFS\n", grid->count, grid->start, grid->stop, lo,
               *std::max_element(magnitude->begin(), magnitude->end()));
 }
 
-TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
+TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
   open();
-  written({{Id{"rf.sample_rate"}, Value{2e6}}});
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 96–104 MHz at RBW 10 kHz (§3b)
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &p : schema.parameters) {
+    if (p.id == "antenna") {
+      for (Choice const &choice : p.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}},
+           {Id{"rbw"}, Value{10e3}}});
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  // the axis is exactly the written window; the bin at the LO — where the DC spike sits — is outside it
+  EXPECT_DOUBLE_EQ(grid->start, 96e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 104e6);
+  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress_);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_LT(real(*back, "rf.frequency"), 96e6) << "the LO is not outside the window";
+  // the maximum is an FM station on the antenna, well above the noise floor
+  auto const peak = std::max_element(magnitude->begin(), magnitude->end());
+  std::size_t const index = static_cast<std::size_t>(peak - magnitude->begin());
+  double const peak_hz = grid->start + (grid->stop - grid->start) * static_cast<double>(index) / static_cast<double>(grid->count - 1);
+  std::printf("[fm] %zu bins, axis %g..%g Hz, max %.1f dBFS at %g Hz\n", grid->count, grid->start, grid->stop, *peak, peak_hz);
+  EXPECT_GT(*peak, -80.0F) << "no FM station on the antenna (the bench has one on LNAW)";
+}
+
+TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
+  open(); // the open already brings the device into its known state (§2c)
   RunnerRecorder recorder;
   runner_ = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock_);
   runner_->watch();
@@ -521,11 +576,10 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
       std::printf("[coerced] %s\n", id.c_str());
     }
   };
-  double const rate = fit(4e6, span_of(schema, "rf.sample_rate"));
-  double const bandwidth = fit(std::min(rate, span_of(schema, "rf.bandwidth").max), span_of(schema, "rf.bandwidth"));
-  check_one("rf.frequency", Value{fit(433e6, span_of(schema, "rf.frequency"))});
-  check_one("rf.sample_rate", Value{rate});
-  check_one("rf.bandwidth", Value{bandwidth});
+  // The writable settings of the P5s1 schema; rf.* and trace.fft_size are read-only results (§3b) and are not written.
+  check_one("sweep.center", Value{fit(433e6, span_of(schema, "sweep.center"))});
+  check_one("sweep.span", Value{2e6});
+  check_one("rbw", Value{20e3});
   check_one("gain", Value{fit(20.0, span_of(schema, "gain"))});
   for (Parameter const &p : schema.parameters) {
     if (p.id.starts_with("gain.") && !p.ranges.empty()) {
@@ -537,12 +591,15 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
     check_one("antenna", Value{antenna});
   }
   check_one("channel", Value{std::int64_t{0}});
-  check_one("trace.fft_size", Value{std::int64_t{4096}});
+  check_one("ref_level", Value{-20.0});
+  check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
 }
 
 TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
-  written({{Id{"rf.sample_rate"}, Value{2e6}}});
+  // the window that derives 2 MS/s (§3b): span + guard = 0.8 · rate / 2
+  auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(2e6)}}});
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   CountingSink sink;
   auto const start = std::chrono::steady_clock::now();
   sink.deadline(start + 10s);
@@ -564,9 +621,10 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
     ASSERT_TRUE(open_on_format(format)) << open_error_;
     double highest_sustained = 0;
     for (double rate : steps) {
-      auto const report = written({{Id{"rf.sample_rate"}, Value{rate}}});
+      // the window that derives the step's rate (§3b)
+      auto const report = written({{Id{"sweep.span"}, Value{span_for_rate(rate)}}});
       ASSERT_EQ(report.results.size(), 1u);
-      EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the rate write was not applied: " << report.results[0].message;
+      EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the window write was not applied: " << report.results[0].message;
       auto const back = dev().read(std::vector<Id>{"rf.sample_rate"}, progress_);
       ASSERT_TRUE(back.has_value());
       double const read_back = real(*back, "rf.sample_rate");
@@ -594,7 +652,8 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
-  written({{Id{"rf.frequency"}, Value{100e6}}, {Id{"rf.sample_rate"}, Value{2e6}}});
+  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it
+  written({{Id{"sweep.center"}, Value{100e6}}});
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 30s);
@@ -614,14 +673,46 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_EQ(grid->count, magnitude->size());
+  EXPECT_DOUBLE_EQ(grid->start, 99e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 101e6);
+  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress_);
+  ASSERT_TRUE(back.has_value());
+  double const lo = real(*back, "rf.frequency");
+  EXPECT_LT(lo, 99e6) << "the LO is not below the window";
+  std::printf("[trace %s] %zu bins, axis %g..%g Hz, LO %g Hz, max %.1f dBFS\n", GetParam().c_str(),
+              static_cast<std::size_t>(grid->count), grid->start, grid->stop, lo, *std::max_element(magnitude->begin(), magnitude->end()));
+}
+
+TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
+  // RX1A goes to the LibreVNA and carries no antenna (doc/development/hardware_bench.md): the test checks the axis and
+  // that no DC spike sits in the window — the bin at the LO is outside it (§3b) — and expects no signal.
+  written({{Id{"sweep.start"}, Value{99e6}}, {Id{"sweep.stop"}, Value{101e6}}});
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_GT(magnitude->size(), 0u);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float x) { return std::isfinite(x) && x >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_EQ(grid->count, magnitude->size());
+  // the axis is exactly the 2 MHz window, well inside what the sustained 8 MS/s holds (0.8 · 8 MHz / 2 − guard)
+  EXPECT_DOUBLE_EQ(grid->start, 99e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 101e6);
   auto const back = dev().read(std::vector<Id>{"rf.frequency", "rf.sample_rate"}, progress_);
   ASSERT_TRUE(back.has_value());
-  double const freq = real(*back, "rf.frequency");
-  double const rate = real(*back, "rf.sample_rate");
-  EXPECT_NEAR((grid->start + grid->stop) / 2, freq, rate);
-  EXPECT_NEAR(grid->stop - grid->start + rate / static_cast<double>(grid->count), rate, rate * 0.01);
-  std::printf("[trace %s] %zu bins, axis %g..%g Hz around %g, max %.1f dBFS\n", GetParam().c_str(),
-              static_cast<std::size_t>(grid->count), grid->start, grid->stop, freq, *std::max_element(magnitude->begin(), magnitude->end()));
+  double const lo = real(*back, "rf.frequency");
+  EXPECT_LT(lo, 99e6) << "the LO — where the DC spike sits — is not outside the window";
+  EXPECT_GT(real(*back, "rf.sample_rate"), 4e6) << "the derived rate does not hold the window in the usable band";
+  std::printf("[2 MHz window %s] %zu bins, axis %g..%g Hz, LO %g Hz at %g MS/s, max %.1f dBFS\n", GetParam().c_str(),
+              static_cast<std::size_t>(grid->count), grid->start, grid->stop, lo, real(*back, "rf.sample_rate") / 1e6,
+              *std::max_element(magnitude->begin(), magnitude->end()));
 }
 
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {

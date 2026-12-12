@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { frameToPlotData, isStale, levelAxis, plotProvenance, type PlotData } from "./lib/plot";
+  import { frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
   import { perf, perfDone, type DecodedFrame, type ProtocolClient } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
 
@@ -38,11 +38,16 @@
   let observer: ResizeObserver | null = null;
   // The "Autoscale" checkbox of doc/webui.md#screens: UI only, off by default, so the level axis stays fixed.
   let autoscale = $state(false);
+  // The stable fallback axis of a device without the level tags (doc/webui.md#screens, P5s1): the first frame's range
+  // in the current x window, rounded out to 10 dB; it is kept until Autoscale is on or the window changes.
+  let fallbackAxis = $state<{ min: number; max: number } | null>(null);
+  let fallbackKey = "";
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  // The fixed y range from the device's display values; null when Autoscale is on or the device lacks both tags.
-  const level = $derived(autoscale ? null : levelAxis(values, schema));
+  // The fixed y range from the device's display values, or the fallback axis; null when Autoscale is on.
+  const deviceLevel = $derived(levelAxis(values, schema));
+  const level = $derived(autoscale ? null : (deviceLevel ?? fallbackAxis));
 
   onMount(() => {
     const off = client.on("frame", (params) => {
@@ -96,6 +101,15 @@
     const data = frameToPlotData(current);
     if (data === null) {
       return;
+    }
+    // A device without the level tags keeps a stable axis: its first frame's range, taken once per x window
+    // (doc/webui.md#screens, P5s1); Autoscale releases the axis, a window change re-takes it.
+    if (deviceLevel === null) {
+      const windowKey = `${data.xUnit}:${data.x[0]}:${data.x[data.x.length - 1]}`;
+      if (windowKey !== fallbackKey) {
+        fallbackKey = windowKey;
+        fallbackAxis = stableLevelAxis(data);
+      }
     }
     // The axes are built with the plot: a new unit (MHz to GHz, another channel unit), another level axis or another
     // colour scheme rebuilds it, so the plot follows the scheme.

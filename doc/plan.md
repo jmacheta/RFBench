@@ -454,7 +454,11 @@ sustained rate over USB and over Ethernet. soapy.md gains the driver's section.
 
 ### P5s — SDRs as spectrum analyzers
 
-- [ ] Not started.
+- [x] P5s1 done (commit below this plan change). SDR hardware 26/26, asan/tsan 349/349. LO 8 bins outside the window,
+  usable band 0.8 of the rate; one capture holds up to `rate_max · 0.8 / 2 − guard`; `rf.*` and `trace.fft_size` are
+  read-only results of the window; open: device frequency, span 2 MHz, RBW 10 kHz. Follow-up P5s1-r1: the guard is too
+  small on the LimeSDR (DC skirt at the window edge), empty groups shown, too many digits in the settings line.
+- [ ] P5s2 not started.
 
 The owner's report (2026-12-12): on the LimeSDR and the LibreSDR the plot rescales on every frame (the soapy schema has no
 `spectrum.ref_level`/`spectrum.display_range`, so the plot has no fixed level axis and the Autoscale switch has nothing to

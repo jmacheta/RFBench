@@ -185,3 +185,27 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
   }
   return { min: ref - range, max: ref };
 }
+
+/**
+ * The stable level axis of a plot on a device without the level tags (doc/webui.md#screens, P5s1): the range of the
+ * frame's values, rounded out to whole 10 dB steps, so the axis does not rescale on every frame.
+ *
+ * @param data the plot data of the frame the axis is taken from
+ *
+ * @return the y range, or null when the frame holds no values
+ */
+export function stableLevelAxis(data: PlotData): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of data.series) {
+    for (const value of series.values) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    return null;
+  }
+  // the `|| 0` normalises a −0 edge (what ceil of a small negative number rounds to) to 0
+  return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
+}

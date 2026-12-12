@@ -92,11 +92,11 @@ the wire format of the RX stream the driver uses (§6d); the default is the form
 2. `num_channels(SOAPY_SDR_RX)`; the plugin receives on channel 0 (`channel` parameter, §4).
 3. Read the ranges and lists the schema needs: `frequency_range`, `sample_rate_range`, `bandwidth_range`, `gain_range`
    (overall), `list_gains`, `list_antennas`, and `gain_range` per element.
-4. Bring the device into a known state **before** the stream is activated: write the sample rate 2 MHz clamped into the
-   device's range (the open always starts at the plugin's own rate, never at whatever the device happens to run at), and read
-   the current frequency and bandwidth, keeping the ones inside their ranges (a frequency outside is replaced by 100 MHz, a
-   bandwidth by the sample rate, each clamped into its range). SoapyLMS7 needs the sample rate configured before
-   `activateStream`.
+4. Bring the device into a known state **before** the stream is activated: read the current frequency, replacing one
+   outside its range with 100 MHz. The open then runs the derivation of §3b on the plugin's default window — the device's
+   frequency as the center, span 2 MHz, RBW 10 kHz — and writes the LO, the sample rate and the bandwidth it derives (the
+   open always starts at the plugin's own window, never at whatever the device happens to run at). SoapyLMS7 needs the
+   sample rate configured before `activateStream`.
 5. Set the stream: `setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})`, `activate_stream` (§2b). The
    read block is the FFT size (§3); buffers are allocated here and reused across frames.
 6. Read every setting back (§4); the settings sequence starts at 1; `Schema::device_label` is `<name> <serial>`.
@@ -113,12 +113,13 @@ timeout and checks `stop_requested()`; the destructor's `close_stream` ends it).
 The device measures one RX stream; the plugin delivers it as two streams from the same read.
 
 - **`iq`** (kind `iq`): one frame per read block, channel `rx[1]`, `std::vector<std::complex<float>>` of the block's samples
-  (full scale 1.0). `x` is a `Grid` in `s` measured from the start of the stream run: block *k* covers
+  (full scale 1.0), centred on the LO. `x` is a `Grid` in `s` measured from the start of the stream run: block *k* covers
   `[k·N/f, (k+1)·N/f]` where `N` is the block size and `f` the sample rate; on a settings-sequence change the stream restarts
-  and `x` starts again at 0 (device model §6.3).
-- **`trace`** (kind `trace`): the FFT magnitude of one block, channel `trace[1]`, unit `dBFS`, `x` a `Grid` in `Hz` around the
-  center: `Grid{center − f/2, center + f/2 − f/N, N}` (the N bin centres, monotonic, DC at index N/2). The block is windowed
-  (`trace.window`), a radix-2 FFT of size `trace.fft_size` (a power of two) is taken, and the magnitude is
+  and `x` starts again at 0 (device model §6.3). The frame says its center — the LO — through `rf.frequency` in its
+  provenance (§3b).
+- **`trace`** (kind `trace`): the FFT magnitude of one block, channel `trace[1]`, unit `dBFS`, `x` a `Grid` in `Hz` that is
+  exactly the sweep window: `Grid{start, stop, M}`, the M bin centres that fall inside `[start, stop]` (§3b). The block is
+  windowed (`trace.window`), a radix-2 FFT of size `trace.fft_size` (a power of two) is taken, and the magnitude is
   `20·log10(|X[k]| / Σw)` where `Σw` is the window's coherent gain, so a unit-amplitude tone reads 0 dBFS; magnitudes are
   floored at −300 dB. The FFT output is fft-shifted so index *i* is frequency `center − f/2 + i·f/N`.
 
@@ -152,16 +153,64 @@ in `setSampleRate` (Settings.cpp:436-460).
 stops what it started for acquisition (§4.5) — and the next `acquire` re-activates it. A write that rebuilds the stream while
 it is idle sets it up again but does not activate it: idle stays idle. The stream is only closed at close.
 
-**Settings sequence.** A write that changes any `shapes_data` parameter (`rf.frequency`, `rf.sample_rate`, `rf.bandwidth`,
-`gain`, `gain.<element>`, `antenna`, `channel`, `trace.fft_size`, `trace.window`) increments it once per write; the `iq` stream
+**Settings sequence.** A write that changes any `shapes_data` parameter (`sweep.start`, `sweep.stop`, `sweep.center`,
+`sweep.span`, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, and the derived `rf.frequency`,
+`rf.sample_rate`, `rf.bandwidth`, `trace.fft_size` that follow a window write) increments it once per write; the `iq` stream
 restarts (`x` at 0) and the trace buffers are re-sized when `trace.fft_size` changes.
 
 ### 3a. Commands per frame and per write
 
 | | Per frame (`acquire`) | Per write |
 | --- | --- | --- |
-| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream` | one Set per entry that needs a device call (`setFrequency`, `setSampleRate`, `setBandwidth`, `setGain`, `setGain` per element, `setAntenna`), then the read-back Gets of the entries the write may have moved (`getFrequency`, `getSampleRate`, `getBandwidth`, `getGain`, `getGain` per element, `getAntenna`); one `readStreamStatus` when a frequency, gain or antenna write applied, to date the stale samples (§3); `channel` and `trace.fft_size`/`trace.window` are plugin-side; a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied |
+| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream` | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel` and `trace.window` are plugin-side; a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
 | Audit | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side. Unchanged from the first audit; no query answers a value the plugin already knows. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. |
+
+### 3b. The sweep window: LO placement and derivation (P5s1)
+
+Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sweep.start`, `sweep.stop`, `sweep.center`,
+`sweep.span` and `rbw` (§4) are the settings a user writes; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and
+`trace.fft_size` are read-only results of them — they still show what the device does. One derivation runs per write of any
+`sweep.*` or `rbw` entry, after all entries of the write are applied, and at open (§2c step 4):
+
+1. **Coupling and collapse.** The window entries act in request order on the plugin's (center, span), as on the FSH
+   (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. An entry
+   that would leave the start above the stop is `coerced`, not rejected: the written edge wins and the other edge moves to it
+   — the plugin's smallest span is 0, so the window collapses onto the written edge — and every window entry of that write is
+   `coerced` with the window the plugin holds; a later edge entry that lands as written ends the collapse. A `sweep.span`
+   below 0 is `rejected` (there is no edge to keep) and rejects every window entry of the write, sending nothing.
+2. **One capture holds the window.** The guard keeps the DC spike of the LO leakage and the window skirt around it out of
+   the displayed window: `guard = lo_guard_bins · rbw / ENBW`, with `lo_guard_bins` = 8 — at least twice the widest
+   main-lobe half-width of the supported windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size
+   between. The usable band of a capture is `usable_band_fraction` = 0.8 of the sample rate, below the anti-alias roll-off,
+   and the whole window lies inside it on the LO's side: `span + guard ≤ 0.8 · rate / 2`. A window wider than one capture
+   (`rate_max · 0.8 / 2 − guard`, `rate_max` the device's highest sample rate) is clamped to that, keeping the window's
+   center, and the write is `coerced`; wide spans are P5s2.
+3. **The LO sits outside the window**, at the clamped window: `lo = start − guard` when that is inside the device's
+   frequency range, else `lo = stop + guard`; when neither side is inside the range, the window entries are `rejected` with
+   the reason and nothing is sent. The IQ images of in-window signals land on the other side of the LO, outside the window.
+4. **The sample rate and the bandwidth.** `f_min = 2 · (span + guard) / 0.8`; the rate is the smallest achievable rate at or
+   above `f_min` — the smallest of `max(range.min, f_min)` over the device's `getSampleRateRange` entries with
+   `range.max ≥ f_min` (step 2 guarantees one exists), so a rate inside a range gap moves to the next range above it. The
+   bandwidth follows the rate: the smallest achievable bandwidth at or above the rate — for a discrete `getBandwidthRange`
+   list (the plutosdr module, §6b) the next list value above it, for a continuous range the rate clamped into it — and the
+   list's or range's highest value when the rate is above all of it. A device that reports no bandwidth range gets no
+   `setBandwidth` and the plugin's copy carries the rate.
+5. **The FFT size follows the RBW.** `N` is the power of two closest to `ENBW · rate / rbw` on a log scale, clamped to the
+   existing 256–16384 limits (`trace.fft_size`); the resolved RBW is `ENBW · rate / N`, read back as a number, never "auto",
+   and an `rbw` write whose resolved value differs from the request is `coerced` with it. ENBW per window: rectangle 1.0,
+   hann 1.5, blackman_harris 2.0. An `rbw` write re-derives the whole way: the guard follows the RBW, so the LO and the rate
+   may move with it while the window stays on screen.
+6. **The write.** The derivation writes `setFrequency(lo)`, `setSampleRate(rate)`, `setBandwidth(bw)` and reads all three
+   back; the frequency it moved stamps the stale samples (§3). A failed Set rejects the window entries with the device's
+   message and re-reads the settings, so a read shows what the device holds. The settings sequence rises once per write that
+   changed a `shapes_data` value (§6.1 of the device model); `ref_level` and `display.range` are not `shapes_data` — a write
+   of them moves the plot's axis without restarting the stream.
+7. **The frames.** The trace FFT is cropped to the window: the frame's `x` is `Grid{start, stop, M}` with `M` the bin centres
+   inside `[start, stop]`, so the axis is exactly the window the write asked for. The bin centres do not in general sit
+   exactly on that grid — the bin width does not divide the span — so a grid position carries its bin to within one bin. A
+   window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
+   nearest `start` as `Grid{start, stop, 1}`. The `iq` stream keeps the LO-centred samples unchanged and says its center
+   through `rf.frequency` in the provenance (§3).
 
 ## 4. Schema
 
@@ -172,14 +221,19 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | rw | yes | | `getFrequency` / `setFrequency` | P5i |
-| `rf.sample_rate` | real, Hz | `getSampleRateRange(RX)` | rw | yes | | `getSampleRate` / `setSampleRate` | P5i |
-| `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` | rw | yes | | `getBandwidth` / `setBandwidth` | P5i |
+| `sweep.start`, `sweep.stop` | real, Hz | the device's frequency range (`getFrequencyRange(RX)`) | rw | yes | `spectrum.start`, `spectrum.stop` | plugin copy / the window rule of §3b step 1 | P5s1 |
+| `sweep.center`, `sweep.span` | real, Hz | center: the device's frequency range; span: no range, clamped to one capture (§3b step 2), smallest span 0 | rw | yes | `spectrum.center`, `spectrum.span` | plugin copy / the window rule of §3b step 1 | P5s1 |
+| `rbw` | real, Hz | no range; resolved to the FFT ladder (§3b step 5) | rw | yes | `spectrum.rbw` | the resolved value / sets the FFT size (§3b) | P5s1 |
+| `ref_level` | real, dBFS | no range; default 0 | rw | no | `spectrum.ref_level` | plugin copy / plugin copy | P5s1 |
+| `display.range` | real, dB | no range; default 100 | rw | no | `spectrum.display_range` | plugin copy / plugin copy | P5s1 |
+| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b) | P5i, P5s1 |
+| `rf.sample_rate` | real, Hz | `getSampleRateRange(RX)` | r | yes | | `getSampleRate` / — (derived, §3b step 4) | P5i, P5s1 |
+| `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` | r | yes | | `getBandwidth` / — (follows the rate, §3b step 4) | P5i, P5s1 |
 | `gain` | real, dB | `getGainRange(RX)` (overall) | rw | yes | | `getGain` / `setGain` (overall) | P5i |
 | `gain.<element>` | real, dB | `getGainRange(RX, element)`, one per `listGains(RX)` | rw | yes | | `getGain(element)` / `setGain(element)` | P5i |
 | `antenna` | choice | `listAntennas(RX)` | rw | yes | | `getAntenna` / `setAntenna` | P5i |
 | `channel` | integer | 0 to `numChannels(RX)−1`, default 0 | rw | yes | | the channel in use / re-setup on it | P5i |
-| `trace.fft_size` | integer, `spectrum.points` | powers of two 256–16384, default 4096 | rw | yes | `spectrum.points` | plugin copy / plugin copy (re-size buffers) | P5i |
+| `trace.fft_size` | integer, `spectrum.points` | powers of two 256–16384 | r | yes | `spectrum.points` | plugin copy / — (derived from the RBW, §3b step 5) | P5i, P5s1 |
 | `trace.window` | choice | `rectangle`, `hann`, `blackman_harris`, default `rectangle` | rw | yes | | plugin copy / plugin copy | P5i |
 | `info.driver`, `info.hardware`, `info.serial`, `info.name` | text | | r | no | | `getDriverKey`, `getHardwareKey`, `hardware_info` at open | P5i |
 | stream `iq` | iq; channel `rx[1]`, complex vs s | | | | | `read_stream` | P5i |
@@ -187,22 +241,27 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 
 Rules of the rows:
 
-- **No semantic tag for the SDR settings yet.** The IQ/spectrum tags of layer 2 come with P8 (device model §5, §12); P5i leaves
-  `rf.*`, `gain*`, `antenna`, `channel` untagged. `trace.fft_size` carries `spectrum.points` (the trace's point count). No new
-  tag is added to device_model.md for P5i.
+- **Analyzer tags on the window (P5s1).** `sweep.*`, `rbw`, `ref_level` and `display.range` carry the analyzers' tags
+  (device model §5, the consistency rule of plan P5p) and the labels the FSH and the tinySA plugins use — `Start`, `Stop`,
+  `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`fsh_device.cpp:874–931`, `tinysa_device.cpp:740–817`) — so
+  the web UI groups them onto Frequency, Bandwidth and Amplitude by tag with no device-specific code. `rf.*`, `gain*`,
+  `antenna`, `channel` stay untagged (the IQ/spectrum tags of layer 2 come with P8; device model §5 adds new tags with the
+  steps that need them); `trace.fft_size` carries `spectrum.points`. No new tag is added to device_model.md for P5s1.
 - **Per-element gain.** `gain.<element>` ids are the `listGains(RX)` element names lower-cased with characters outside
   `[a-z0-9_]` replaced by `_`; the plugin keeps the map back to the device's element name for the SoapySDR call. Two names
   that sanitize alike (`LNA W` and `LNA_W` both → `lna_w`) get `_2`, `_3` suffixes, so the schema never holds a duplicate id.
 - **`channel`.** An integer RX channel index. A write to another channel deactivates and closes the current stream and sets one
   up on the new channel (§2c step 4); the stream's channel set stays `rx[1]`, so no schema change. The new channel's ranges,
   gain elements and antennas are re-read and the schema rebuilt, so a multi-channel device with per-channel differences is
-  correct on the new channel.
-- **Read-only.** A write to an `info.*` id is `rejected` "read-only"; the schema marks them `access: read`.
+  correct on the new channel; the derivation of §3b runs again, so the window the plugin holds is placed on the new channel
+  too.
+- **Read-only.** A write to an `info.*` id or to a derived value (`rf.frequency`, `rf.sample_rate`, `rf.bandwidth`,
+  `trace.fft_size`) is `rejected` "read-only"; the schema marks them `access: read`.
 - **`rf.sample_rate` does not rebuild the stream.** SoapyLMS7 deactivates and re-activates its own streams inside
   `setSampleRate` (Settings.cpp:436-460) and SoapyPlutoSDR resizes its own buffer inside `setSampleRate`
-  (PlutoSDR_Settings.cpp:571-572, under the driver's stream mutex), so the plugin only writes the rate and reads it back;
-  the `iq` run restarts with the settings sequence (`x` at 0). A driver that cannot re-tune a running stream would need the
-  rebuild; neither driver in the list is one.
+  (PlutoSDR_Settings.cpp:571-572, under the driver's stream mutex), so the derivation of §3b only writes the rate and reads
+  it back; the `iq` run restarts with the settings sequence (`x` at 0). A driver that cannot re-tune a running stream would
+  need the rebuild; neither driver in the list is one.
 - **`info.serial` is empty on the LimeSDR-USB**, which does not report its serial through `getHardwareInfo`; the discovery
   finds the serial by enumeration (§1), so the address and the `Found` carry it even though `info.serial` does not.
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
@@ -225,33 +284,54 @@ Rules of the rows:
 - `ASoapyBuildsTheSchemaFromTheFakeRanges` (the `rf.sample_rate`, `rf.bandwidth`, `rf.frequency`, `gain` ranges and the
   `gain.<element>`, `antenna` lists come from the fake's `getSampleRateRange`/`getBandwidthRange`/`getFrequencyRange`/
   `getGainRange`/`listGains`/`listAntennas`).
-- `ASoapyReadsBackEverySetting` (write each of `rf.frequency`, `rf.sample_rate`, `rf.bandwidth`, `gain`, `gain.<element>`,
-  `antenna`, `channel`, `trace.fft_size`, `trace.window`; each reads back `applied` or `coerced`, never `rejected`).
-- `ASoapyIqBlocksHaveTheSizeAndTimestamps` (the `iq` frame's block size and its `x` grid in seconds from the stream start; the
-  grid restarts at 0 on a settings-sequence change).
+- `ASoapyReadsBackEverySetting` (write each of `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`, `rbw`, `ref_level`,
+  `display.range`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`; each reads back `applied` or `coerced`,
+  never `rejected`; the read-only derived values `rf.*` and `trace.fft_size` read back what the device does).
+- `ASoapyIqBlocksHaveTheSizeAndTimestamps` (the `iq` frame's block size — the derived FFT size — and its `x` grid in seconds
+  from the stream start; the grid restarts at 0 on a settings-sequence change).
 - `ASoapyOverflowSetsGapOnTheNextFrame` (a `read_stream` returning `SOAPY_SDR_OVERFLOW` marks the next frame `gap`).
 - `ASoapyTimestampJumpSetsGapAndMovesTheTime` (the fake's timestamp jumps with no error code: `gap` is set and the frame's
   time moves by the real jump).
 - `ASoapyDeliversAtMostThirtyTraceFramesPerSecondOfStream` (1 s of fake stream gives 30 ± 1 trace frames while the `iq`
   frames stay complete).
-- `ASoapyDropsTheStaleSamplesAfterAWrite` (the blocks older than the stream time taken after a frequency write are read and
-  dropped, not delivered).
-- `ASoapyFftOfAKnownToneFindsTheBinAndLevel` (a complex tone at a known bin, rectangular window: the peak is at that bin and
-  the level is within 0.1 dB of 0 dBFS).
+- `ASoapyDropsTheStaleSamplesAfterAWrite` (the blocks older than the stream time taken after a window write — it moves the
+  LO — are read and dropped, not delivered).
+- `ASoapyFftOfAKnownToneFindsTheBinAndLevel` (a complex tone at a known bin inside a written window, rectangular window: the
+  cropped frame's peak is at that bin and the level is within 0.1 dB of 0 dBFS).
 - `ASoapyMakesNoTransmitCall` (the fake saw no call with `SOAPY_SDR_TX` over open, a write of every setting and an acquire,
   and every stream was set up with `skipCal=true`).
 - `ASoapyCloseDuringAReadStreamReturnsWithin200Ms` (a `read_stream` that blocks; `close` ends it within 200 ms).
-- `ASoapyRejectsWritesOutsideTheRanges` (a sample rate inside the fake's range gap and a value below a range are `rejected`,
-  the fake's state is unchanged).
-- `ASoapyRejectsWritesToReadOnlyParameters` (a write to an `info.*` id is `rejected` "read-only").
+- `ASoapyRejectsWritesOutsideTheRanges` (a window edge outside the fake's frequency range is `rejected`, the fake's state is
+  unchanged and no Set went out).
+- `ASoapyRejectsWritesToReadOnlyParameters` (a write to an `info.*` id or to `rf.frequency`, `rf.sample_rate`,
+  `rf.bandwidth`, `trace.fft_size` is `rejected` "read-only").
+- `ASoapyPlacesTheLoOutsideTheWindow` (after a window write the read-back `rf.frequency` — the LO — lies outside
+  `sweep.start … sweep.stop`, at least the guard away from the nearer edge, and the derived rate holds the window in the
+  usable band: `span + guard ≤ 0.8 · rate / 2`).
+- `ASoapyTraceFrameAxisIsTheWindow` (the trace frame's `x` grid is exactly `sweep.start … sweep.stop`, with the bin centres
+  inside the window as its count).
+- `ASoapyTheFakeDcSpikeStaysOutsideTheFrame` (the fake adds a DC spike at the LO; with the LO outside the window the cropped
+  frame's peak is the generated tone and the LO's frequency is not on the frame's axis).
+- `ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue` (an `rbw` write sets the power-of-two FFT size closest to
+  ENBW · rate / rbw within 256–16384; the read-back `rbw` is the resolved number ENBW · rate / fft_size and the entry is
+  `coerced` when it differs from the request).
+- `ASoapyCoercesAWindowWiderThanOneCapture` (a `sweep.span` wider than `rate_max · 0.8 / 2 − guard` is clamped to it, keeping
+  the center, and the window entries read back `coerced`).
+- `ASoapyRefLevelAndDisplayRangeArePluginSideValues` (defaults 0 dBFS and 100 dB; writes apply and read back; the settings
+  sequence does not rise — they are not `shapes_data`).
+- `ASoapyCenterAndSpanKeepEachOther` (the window entries act in request order: `start` keeps the stop, `stop` keeps the
+  start, `center` keeps the span, `span` keeps the center; an inverted window collapses onto the written edge with span 0 and
+  every window entry reads back `coerced`; a negative `sweep.span` rejects every window entry and sends nothing).
+- `ASoapyDerivesTheRateAboveARangeGap` (a window whose `f_min` falls inside the fake's sample-rate range gap derives the
+  rate at the next range above the gap, 20 MHz + 1).
 - `ASoapyDriverRejectsABadAddress` (a non-`soapy` plugin, an unknown locator key or option, a missing driver, and a `driver`
   that is not in the plugin's list are `invalid_argument`; no device is made).
 - `ASoapyIdleStopsTheHardwareStream` (`idle` deactivates the stream without closing it, and the next `acquire` re-activates
   the same handle).
 - `ASoapyWriteWhileIdleKeepsTheStreamIdle` (a channel write after `idle` sets the stream up again but does not activate it;
   the next `acquire` does).
-- `ASoapyRateWriteDoesNotRebuildTheStream` (a sample-rate write leaves the stream set up once: SoapyLMS7 restarts its own
-  streams in `setSampleRate`).
+- `ASoapyRateWriteDoesNotRebuildTheStream` (a window write that moves the rate leaves the stream set up once: SoapyLMS7
+  restarts its own streams in `setSampleRate`).
 - `ASoapyChannelWriteRebuildsTheSchemaOfTheNewChannel` (the fake's second channel reports another gain element and antenna
   list: the write rebuilds the stream, the schema follows the new channel, and `schema_changed` is set).
 
@@ -266,10 +346,11 @@ says nothing about the device.
 | --- | --- |
 | `ALimeSdrIsDiscovered` | `soapy:driver=lime` (or the serial form) is listed with the unit's serial and a label naming the LimeSDR |
 | `ALimeSdrOpens` | opens, `info.hardware` names the unit (`info.serial` is empty on this device, §4), prints the serial and the ranges |
-| `ALimeSdrReadsBackEverySetting` | writes each setting to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
-| `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | 10 MS/s, 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
-| `ALimeSdrFindsTheHighestSustainableSampleRate` | steps 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s, 10 s each, and stops at the first rate that is not sustained; asserts the rate write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
-| `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame at 100 MHz center: `N` bins, dBFS, finite, axis around the center |
+| `ALimeSdrReadsBackEverySetting` | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
+| `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | a window that derives 10 MS/s (span `0.4 · 10 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
+| `ALimeSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
+| `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
+| `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, and which holds no DC spike — the bin at the LO is outside the axis (P5s1) |
 | `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 
 ### P5i measurements
@@ -354,7 +435,7 @@ not carry); its ranges and lists are the device's own, read at open:
 | `gain.pga` | the single element `PGA` (`listGains`, PlutoSDR_Settings.cpp:377-382), 0 – 73 dB |
 | `antenna` | one choice, `A_BALANCED` (`listAntennas` RX, PlutoSDR_Settings.cpp:327-333); `getAntenna` reports `A_BALANCED` without reading the device (PlutoSDR_Settings.cpp:350-362), so an antenna write reads back applied |
 | `channel` | 0 – 0: `getNumChannels` returns 1 in both directions (PlutoSDR_Settings.cpp:117-120), so a write to another channel is rejected |
-| `trace.fft_size`, `trace.window` | plugin-side, unchanged (§4) |
+| `trace.fft_size`, `trace.window` | `trace.fft_size` is the derived FFT size (§3b step 5), `trace.window` the plugin-side choice (§4) |
 | `info.driver`, `info.hardware` | `PlutoSDR`, `ADALM-PLUTO` (PlutoSDR_Settings.cpp:76-84) |
 | `info.serial` | empty: the module reports no `serial` key (§6a) |
 | `info.name` | the hardware key `ADALM-PLUTO`: the module reports no `name` key, so the plugin falls back to the hardware key (§6a) |
@@ -438,15 +519,18 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | --- | --- |
 | `APlutoSdrIsDiscovered` | `driver.discover` lists this transport's address `soapy:driver=plutosdr,uri=…` with the module's label naming the transport |
 | `APlutoSdrOpens` | opens through the uri; `info.hardware` is `ADALM-PLUTO`; prints the (empty) serial, the ranges and the antenna choices |
-| `APlutoSdrReadsBackEverySetting` | writes each setting to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
-| `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | 2 MS/s, 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
-| `APlutoSdrFindsTheHighestSustainableSampleRate` | steps the ladder 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the rate write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
-| `APlutoSdrTraceFrameAtOneHundredMHz` | a `trace` frame at 100 MHz center: `N` bins, dBFS, finite, axis around the center |
+| `APlutoSdrReadsBackEverySetting` | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
+| `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | a window that derives 2 MS/s (span `0.4 · 2 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
+| `APlutoSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
+| `APlutoSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
+| `APlutoSdrTraceFrameWithATwoMegahertzWindow` | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
 | `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 | `APlutoSdrSecondOpenIsBusy` | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
 
 Manual bench checks of the step: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
-web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `webui/e2e/manual/p5q.ts`.
+web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `webui/e2e/manual/p5q.ts`. P5s1 adds the
+screenshots of the fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at RBW 10 kHz) and the LibreSDR's 2 MHz
+window — in `build/p5s1/`, taken by the Playwright script `webui/e2e/manual/p5s1.ts`.
 
 ### P5q measurements
 
