@@ -582,7 +582,8 @@ tests.
 
 ### P5m — Waterfall
 
-- [ ] Not started.
+- [x] Done: 619c5b8. A Waterfall switch per plot (stored per device and stream), one row per frame, turbo colours
+  on the plot's level axis, cleared on a window change; 1.15 ms a row at 10001 points. Open: one channel only.
 
 The owner's idea (2026-12-11): a waterfall (spectrogram) of the trace stream under the spectrum plot, switchable per plot,
 drawn in the browser from the frames already received (canvas, one row per frame, colour scale tied to the level axis).
