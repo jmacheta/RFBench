@@ -476,7 +476,7 @@ P5p): the same ids, tags, labels and units as the FSH and the tinySA.
 
 ### P5t — Repository quality reviews (repeated)
 
-- [x] First run done (commit below this plan change): code 4 rounds (86/86/85/86), documents 4 rounds (88/84/89/93);
+- [x] First run done: ba5fb89. code 4 rounds (86/86/85/86), documents 4 rounds (88/84/89/93);
   minor fixes applied, asan/tsan pass. The confirmed important findings (RSA `reference_level` id, sim negative span,
   RSA redundant `generator.output` zeroing `display.range`, FSH `settle()` marking a measurement lost, two stale document
   rows) and the id/label divergences across plugins go to P5t-r1.
