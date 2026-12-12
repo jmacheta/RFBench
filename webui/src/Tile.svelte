@@ -1,22 +1,22 @@
 <script lang="ts">
-  import { getContext, onDestroy, type Snippet } from "svelte";
+  import { getContext, onDestroy } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
+  import type { TileOps } from "./tile_ops";
   import type { SessionPool } from "./lib/session.svelte";
-  import { viewsFor } from "./lib/views";
+  import { offersOf, views, viewsFor } from "./lib/views";
   import { viewComponents } from "./view_components";
 
-  // One tile of the workspace: it holds a share of its device's session and shows the tile's view of the tile's stream.
+  // One tile of the workspace (doc/webui.md#workspace): a header with its controls, and the tile's view of the tile's
+  // stream. It holds a share of its device's session for as long as it lives.
   let {
     tile,
     scheme,
-    onSettings,
-    extra,
+    ops,
   }: {
     tile: Tile;
     scheme: "light" | "dark";
-    onSettings: (patch: Record<string, JsonValue>) => void;
-    extra?: Snippet;
+    ops: TileOps;
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -30,28 +30,147 @@
   const stream = $derived((schema?.streams ?? []).find((candidate) => candidate.id === tile.stream));
   const View = $derived(viewComponents[tile.view]);
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
+  const offers = $derived(schema === null ? [] : offersOf(schema));
+  const streamCount = $derived(schema?.streams?.length ?? 0);
+
+  // A tile that names no stream of its device (it was just pointed at the device, or the stream is gone) takes the
+  // first offer that has its view, or the first offer.
+  $effect(() => {
+    if (schema !== null && stream === undefined && offers.length > 0) {
+      const next = offers.find((offer) => offer.view === tile.view) ?? offers[0];
+      ops.onPatch({ stream: next.stream, view: next.view });
+    }
+  });
+
+  /**
+   * The text of one choice in the view select: the view's label, and the stream's when the device has several.
+   *
+   * @param offer the (stream, view) pair
+   *
+   * @return the label
+   */
+  function offerLabel(offer: { stream: string; view: string }): string {
+    const view = views.find((candidate) => candidate.id === offer.view)?.label ?? offer.view;
+    const named = (schema?.streams ?? []).find((candidate) => candidate.id === offer.stream);
+    return streamCount > 1 ? `${view} · ${named?.label || offer.stream}` : view;
+  }
+
+  /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
+  const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
+
+  const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
+
+  /** Moves the focus to this tile when it is pressed or when focus enters it. */
+  const focus = (): void => {
+    if (!ops.focused) {
+      ops.onFocus();
+    }
+  };
 </script>
 
-<div class="tile-body">
-  {#if session.error !== null}
-    <p role="alert">{session.error}</p>
-  {:else if schema === null}
-    <p>Waiting for the device schema…</p>
-  {:else if stream === undefined}
-    <p>No trace streams.</p>
-  {:else if !accepted || View === undefined}
-    <p>The view {tile.view} does not show the stream {stream.id}.</p>
-  {:else}
-    <View {session} {stream} settings={tile.settings} {onSettings} {scheme} {extra} />
-  {/if}
-</div>
+<section class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
+  <header class="thead">
+    <span class="index">{ops.index}</span>
+    <select
+      aria-label="Device of tile {ops.index}"
+      value={tile.device}
+      onfocus={ops.onDevices}
+      onchange={(event) => ops.onPatch({ device: event.currentTarget.value, stream: "" })}
+    >
+      {#each ops.devices as device (device.id)}
+        <option value={device.id}>{device.name}</option>
+      {/each}
+      {#if !ops.devices.some((device) => device.id === tile.device)}
+        <option value={tile.device}>{session.deviceName}</option>
+      {/if}
+    </select>
+    <select
+      aria-label="View of tile {ops.index}"
+      value={`${tile.stream}|${tile.view}`}
+      onchange={(event) => {
+        const [streamId, viewId] = event.currentTarget.value.split("|");
+        ops.onPatch({ stream: streamId, view: viewId, settings: {} });
+      }}
+    >
+      {#if !current}
+        <option value={`${tile.stream}|${tile.view}`}>{tile.view === "" ? "No view" : tile.view}</option>
+      {/if}
+      {#each offers as offer (`${offer.stream}|${offer.view}`)}
+        <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
+      {/each}
+    </select>
+    <span class="spacer"></span>
+    <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
+    <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
+    <button
+      aria-label={ops.maximized ? `Restore tile ${ops.index}` : `Maximize tile ${ops.index}`}
+      title={ops.maximized ? "Restore (Alt+M)" : "Maximize (Alt+M)"}
+      aria-pressed={ops.maximized}
+      onclick={ops.onMaximize}>⤢</button
+    >
+    <button aria-label="Close tile {ops.index}" title="Close tile" disabled={!ops.canClose} onclick={ops.onClose}>×</button>
+  </header>
+  <div class="tile-body">
+    {#if session.error !== null}
+      <p role="alert">{session.error}</p>
+    {:else if schema === null}
+      <p>Waiting for the device schema…</p>
+    {:else if stream === undefined}
+      <p>No trace streams.</p>
+    {:else if !accepted || View === undefined}
+      <p>The view {tile.view} does not show the stream {stream.id}.</p>
+    {:else}
+      <View {session} {stream} settings={tile.settings} {onSettings} {scheme} />
+    {/if}
+  </div>
+</section>
 
 <style>
+  .tile {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .tile.focused {
+    border-color: var(--accent);
+  }
+  .thead {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.3rem;
+    background: var(--surface-2);
+    flex: none;
+    font-size: 0.85em;
+  }
+  .thead select {
+    padding: 0.05rem 0.2rem;
+    font-size: 0.9em;
+    min-width: 0;
+    max-width: 11rem;
+  }
+  .thead button {
+    padding: 0 0.4rem;
+  }
+  .index {
+    color: var(--text-dim);
+    font-size: 0.8em;
+  }
+  .spacer {
+    margin-left: auto;
+  }
   .tile-body {
     flex: 1;
     min-height: 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
+    padding: var(--pad);
   }
 </style>

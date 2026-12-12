@@ -20,7 +20,7 @@
     windowKey,
   } from "./lib/waterfall";
 
-  // The waterfall view of doc/webui.md#views: a spectrogram of a trace stream, drawn from the frames of its own
+  // The waterfall view of doc/webui.md#workspace: a spectrogram of a trace stream, drawn from the frames of its own
   // subscription to the session; the display settings belong to the tile.
   let {
     session,

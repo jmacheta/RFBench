@@ -8,9 +8,8 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import type { Snippet } from "svelte";
 
-  // The trace view of doc/webui.md#views: one line per channel of a trace stream; the session gives the frames, the
+  // The trace view of doc/webui.md#workspace: one line per channel of a trace stream; the session gives the frames, the
   // schema and the values it reads the level axis from.
   let {
     session,
@@ -18,14 +17,12 @@
     settings,
     onSettings,
     scheme,
-    extra,
   }: {
     session: DeviceSession;
     stream: SchemaStream;
     settings: Record<string, JsonValue>;
     onSettings: (patch: Record<string, JsonValue>) => void;
     scheme: "light" | "dark";
-    extra?: Snippet;
   } = $props();
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
@@ -42,7 +39,7 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   let observer: ResizeObserver | null = null;
-  // The "Autoscale" checkbox of doc/webui.md#plots, kept in the tile's settings, off by default: the level axis stays fixed.
+  // The "Autoscale" checkbox of doc/webui.md#screens, kept in the tile's settings, off by default: the level axis stays fixed.
   const autoscale = $derived(settings.autoscale === true);
   // The stable fallback axis of a device without the level tags (doc/webui.md#screens, P5s1): the first frame's range
   // in the current x window, rounded out to 10 dB; it is kept until Autoscale is on or the window changes.
@@ -196,7 +193,6 @@
 <figure class="plot">
   <figcaption>
     {stream.label === undefined || stream.label === "" ? stream.id : stream.label}
-    <span class="autoscale">{@render extra?.()}</span>
     <label class="autoscale">
       <input type="checkbox" checked={autoscale} onchange={(event) => onSettings({ autoscale: event.currentTarget.checked })} />
       Autoscale

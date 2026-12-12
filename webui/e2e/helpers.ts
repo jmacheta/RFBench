@@ -43,3 +43,21 @@ export async function openGroup(page: Page, name: string): Promise<void> {
     await key.click();
   }
 }
+
+/**
+ * Shows the waterfall: the "2 stacked" preset puts the trace over its waterfall.
+ *
+ * @param page the page to drive
+ */
+export async function showWaterfall(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Preset 2 stacked" }).click();
+}
+
+/**
+ * Hides the waterfall: the "1" preset leaves the single trace tile.
+ *
+ * @param page the page to drive
+ */
+export async function hideWaterfall(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Preset 1", exact: true }).click();
+}

@@ -96,7 +96,7 @@ export class DeviceSession {
   refreshing = $state(false);
   // The `devices.list` entry; its address, label and serial name the device by the display name of doc/plan.md#p5n.
   listed = $state<ListEntry | null>(null);
-  // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#plots).
+  // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#screens).
   lastWriteSequence = $state(0);
   busy = $state<{ until: string | null } | null>(null);
   now = $state(Date.now());
@@ -357,7 +357,7 @@ export class DeviceSession {
     }
   }
 
-  /** Reads every value from the device (doc/webui.md#device-screen). */
+  /** Reads every value from the device (doc/webui.md#screens). */
   async refresh(): Promise<void> {
     this.refreshing = true;
     this.error = null;
@@ -428,6 +428,17 @@ export class SessionPool {
       entry.session.stop();
       this.entries.delete(deviceId);
     }, 0);
+  }
+
+  /**
+   * The session of a device when a panel holds it, without taking a share of it.
+   *
+   * @param deviceId the device id
+   *
+   * @return the session, or undefined
+   */
+  peek(deviceId: string): DeviceSession | undefined {
+    return this.entries.get(deviceId)?.session;
   }
 
   /**

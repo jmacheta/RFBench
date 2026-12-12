@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Device from "./Device.svelte";
+  import Workspace from "./Workspace.svelte";
   import Devices from "./Devices.svelte";
   import { onMount } from "svelte";
   import { errorMessage } from "./lib/format";
@@ -76,7 +76,7 @@
     <p>Connecting to the server…</p>
   {:else if deviceId !== null && pool !== null}
     {#key deviceId}
-      <Device {pool} {deviceId} {scheme} />
+      <Workspace {client} {pool} {deviceId} {scheme} />
     {/key}
   {:else}
     <Devices {client} />

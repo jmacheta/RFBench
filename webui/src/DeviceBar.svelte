@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The top bar, the settings line and the status strip of one device (doc/webui.md#device-screen).
+  // The top bar, the settings line and the status strip of one device (doc/webui.md#screens).
   let { session }: { session: DeviceSession } = $props();
 </script>
 
