@@ -1,9 +1,10 @@
 <script lang="ts">
-  import Device from "./Device.svelte";
+  import Workspace from "./Workspace.svelte";
   import Devices from "./Devices.svelte";
   import { onMount } from "svelte";
   import { errorMessage } from "./lib/format";
   import { ProtocolClient, type HelloResult } from "./lib/protocol";
+  import { SessionPool } from "./lib/session.svelte";
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
   import "./styles.css";
 
@@ -11,6 +12,8 @@
   const client = new ProtocolClient();
   let hello = $state<HelloResult | null>(null);
   let error = $state<string | null>(null);
+  // The device sessions of the page, created with the connection.
+  let pool = $state<SessionPool | null>(null);
   let route = $state(window.location.hash);
   // The colour scheme of the page (doc/plan.md#p5l); the theme module keeps it on <html>.
   let schemeChoice = $state<SchemeChoice>("auto");
@@ -22,6 +25,7 @@
     client
       .connect()
       .then((result) => {
+        pool = new SessionPool(client, result.client);
         hello = result;
       })
       .catch((reason: unknown) => {
@@ -70,9 +74,9 @@
     <p role="alert">Could not connect to the server: {error}</p>
   {:else if hello === null}
     <p>Connecting to the server…</p>
-  {:else if deviceId !== null}
+  {:else if deviceId !== null && pool !== null}
     {#key deviceId}
-      <Device {client} {deviceId} clientId={hello.client} {scheme} />
+      <Workspace {client} {pool} {deviceId} {scheme} />
     {/key}
   {:else}
     <Devices {client} />

@@ -1,0 +1,80 @@
+/**
+ * The view registry of doc/webui.md#workspace: which views exist and which of them a stream offers, decided from the
+ * stream's shape and the schema's tags, never from a device name. The Svelte component of each view is bound to its id
+ * in `src/view_components.ts`, so these pure parts load without the browser.
+ */
+
+import type { Offer } from "./layout";
+import type { SchemaJson, SchemaStream } from "./panel";
+
+/** One view: its id (kept in layout files), its label and the test for a stream it can show. */
+export interface ViewDef {
+  id: string;
+  label: string;
+  accepts: (schema: SchemaJson, stream: SchemaStream) => boolean;
+}
+
+/**
+ * Whether a stream is a trace stream with something to draw: kind `trace` (the default) and not a channel list that is
+ * empty.
+ *
+ * @param _schema the schema the stream belongs to
+ * @param stream the stream
+ *
+ * @return true for a trace stream
+ */
+function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
+  return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
+}
+
+/** The views, in the order a preset fills its tiles with them. */
+export const views: ViewDef[] = [
+  { id: "trace", label: "Trace", accepts: isTrace },
+  { id: "waterfall", label: "Waterfall", accepts: isTrace },
+];
+
+/**
+ * The views that can show a stream.
+ *
+ * @param schema the device schema
+ * @param stream the stream
+ *
+ * @return the accepting views
+ */
+export function viewsFor(schema: SchemaJson, stream: SchemaStream): ViewDef[] {
+  return views.filter((view) => view.accepts(schema, stream));
+}
+
+/**
+ * Everything a schema can show, most useful first: every stream through the first view, then through the next one, so a
+ * preset of four tiles shows four different things when the device has them.
+ *
+ * @param schema the device schema
+ *
+ * @return the (stream, view) pairs
+ */
+export function offersOf(schema: SchemaJson): Offer[] {
+  const streams = schema.streams ?? [];
+  return views.flatMap((view) => streams.filter((stream) => view.accepts(schema, stream)).map((stream) => ({ stream: stream.id, view: view.id })));
+}
+
+/**
+ * The kind of a device: its capability signature, the stream kinds and the tag namespaces of its schema
+ * (`trace:correction+spectrum`). Devices with equal signatures share a saved default layout.
+ *
+ * @param schema the device schema
+ *
+ * @return the signature
+ */
+export function kindSignature(schema: SchemaJson): string {
+  const kinds = new Set((schema.streams ?? []).map((stream) => stream.kind ?? "trace"));
+  const spaces = new Set<string>();
+  for (const entry of [...(schema.parameters ?? []), ...(schema.actions ?? [])]) {
+    const tag = (entry as { tag?: string }).tag;
+    if (tag !== undefined && tag !== "") {
+      spaces.add(tag.split(".")[0]);
+    }
+  }
+  const sorted = (set: Set<string>): string => [...set].sort().join("+");
+  return `${sorted(kinds) || "none"}:${sorted(spaces) || "none"}`;
+}

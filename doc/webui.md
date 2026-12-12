@@ -88,20 +88,24 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     pending beside their field.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
-- **Plots**: one plot per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
+- **Plots**: one trace tile per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
   formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
   with the channel unit, and — when the Details key is pressed — the
   provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
-- **Waterfall**: a "Waterfall" checkbox per plot (off by default, kept per device and stream in `localStorage`) shows a
-  spectrogram under the plot, drawn in the browser from the frames the plot draws (`webui/src/lib/waterfall.ts`). Its canvas
-  has the plot area's left edge and width, one canvas pixel per device pixel across and 300 rows; the newest frame is the top
-  row and the history moves down by copying the canvas onto itself. A row is the first channel resampled to the width (the
-  maximum of the bins in a pixel), coloured by a 256-entry turbo-like map over the plot's y axis, bottom to top, with a colour
-  bar of the two levels; a level-axis change applies to new rows only. A change of the x window (unit, first or last value,
-  point count) or of the canvas width clears it. It greys with the plot while the shown frame is stale.
+- **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
+  (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). Its canvas has one canvas pixel per device pixel across and as many
+  rows as the tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto
+  itself. A row is the first channel resampled to the width (the maximum of the bins in a pixel), coloured by the palette
+  between two levels, with a colour bar and the x window's two ends under it. A change of the x window (unit, first or last
+  value, point count) or of the canvas size clears it. It greys while the shown frame is stale. The canvas keeps the trace
+  view's left margin and right margin (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of
+  equal width lines up with its plot area. The Display button of the tile opens a popup with the tile's settings: follow the
+  level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the row count
+  (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level axis item
+  below when the device has no level tags.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
@@ -117,6 +121,40 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
   visible in the Details pane.
 
+## Workspace
+
+The device screen is a workspace (`webui/src/Workspace.svelte`); the route `#/device/<id>` opens it on the tab that shows
+that device, or adds a tab for it.
+
+- **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device holds its schema, values, control,
+  busy state, operations and frames; every tile and the bar and sidebar of the device share it through a `SessionPool`, so
+  the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
+- **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
+  `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
+  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels. A device's offers are its
+  streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
+  the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
+- **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
+  `{dir: row | col, kids, sizes}` (sizes are weights). The workspace is `{version, tabs, active, defaults}` with a saved
+  default tree per kind, kept as JSON under the `localStorage` key `rfb:workspace` and exported and imported as a file
+  (`rfbench-layout.json`). Version is 1; a file with a newer or missing version, or that is not JSON, is refused, and a tab
+  whose tree is invalid is dropped. A tile whose device is not open shows the error of its watch and keeps its place.
+- **Tiles**: every tile has a header: device select, view select, split side by side, split stacked, maximize or restore
+  (also Alt+M) and close; the last tile of a tab cannot be closed. Alt+1 … 9 focuses a tile. The focused tile (blue
+  border; a press or focus inside it focuses it) drives the top bar, settings line, status strip and softkey sidebar, which
+  show its device. Pointing a tile at another device keeps its view when that device offers it. A maximized tile is the
+  only one mounted, so the others do not draw.
+- **Dividers**: between two neighbours a `separator` is dragged with the pointer or, focused, moved with the arrow keys
+  along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
+  need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a
+  2×2 grid still fits, a row of six tiles scrolls.
+- **Presets**: 1, 2 side by side, 2 stacked, 1+2, 2×2, built for the focused tile's device from its offers (repeated when
+  a preset has more tiles than offers) and replacing the whole tab. "Save as default for this kind" keeps the active tab's
+  tree under the kind; a new tab or Reset (the active tab) starts from the kind's saved tree pointed at the focused device, or
+  from preset 1. A tab's title is the display names of its devices; a tab may mix devices.
+- **Tabs** above the grid: select, close (not the last) and `+` (new tab with the start layout of the focused device).
+  Tabs, sizes, views and tile settings persist per browser.
+
 ## Tests
 
 - Vitest, in `webui/src/lib/`: `format.test.ts` covers `parseQuantity` (every example above, including the
@@ -125,9 +163,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   `formatQuantity` (every example above; at most 4 significant digits when a read-only display asks for them, at most
   6 for the field's own text), `formatReadonly` and `outcomeText` (a `coerced` outcome shows the applied value in the
   settings line's form, a `rejected` one the plugin's message),
+  `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
+  versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
+  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entry, `session.test.ts` the
+  pool (one watch for several panels, unwatch after the last, frames per stream, control), and
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
-  the window key), `groups.test.ts` the
+  the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
   it leaving the key out), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
@@ -147,9 +189,15 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   decreases; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; a write of `unit.power` `dBµV` in the Amplitude
   group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
-  frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the switch shows the canvas aligned to the plot area, rows fill it with more than one colour, a
-  reload keeps the switch, off hides it, a span write clears it, and the screenshots `test-results/waterfall-light.png` and
-  `-dark.png` are made; `responsiveness.spec.ts` runs the sim at its
+  frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the "2 stacked" preset shows the canvas aligned to the plot area, rows fill it with more than one colour, a
+  reload keeps it, the "1" preset hides it, a span write clears it, the Display popup sets rows, palette and scale and a
+  reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made;
+  `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
+  and stops at the minimum; a focused divider moves with the arrow keys; maximize and restore; close (the last tile stays);
+  split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
+  the spec); focus moves the sidebar between devices; the saved default of a kind starts new tabs and Reset returns to it;
+  export and import of the layout file and refusal of a wrong one; at 1366×768 six tiles keep their minimum width and the
+  grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
   another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status
