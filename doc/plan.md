@@ -534,6 +534,11 @@ The owner's rule (2026-12-12): opening a device reads its configuration and chan
 rules and remote operation strictly need, each listed with its reason in the plugin's document; close puts back what
 open had to change. Today the tinySA open sets RBW and attenuation to auto, LNA off and spur auto; the RSA presets.
 
+- [x] P5y: 9ade3bf. tinySA open sends only `output off` and `mode low input` (the mode is unreadable); RBW auto,
+  attenuation auto, LNA and spur show no value until written. FSH, soapy unchanged and classified; RSA preset kept,
+  unverified (not attached). FSH stays in single sweep after close (`INIT:CONT` has no query). Hardware tinySA 13/13,
+  FSH 17/17, asan/tsan 319/319.
+
 ### P5w — Repository cleanup (after P5r)
 
 The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
