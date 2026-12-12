@@ -491,6 +491,9 @@ The owner's report (2026-12-12): a frequency typed with a lower-case `g` (`1g`) 
 shows the value the device applied ("coerced to 120 kHz"), so the user sees what happened; a value outside the
 parameter's range stays `coerced` to the nearest limit, as the analyzers do on their front panels.
 
+- [x] Done: c4c4a73. Open: the FSH still rejects an out-of-range number (no recording of its answers to clamped
+  commands); tinySA window/attenuation/sweep_time/display_range coercions have no recorded test.
+
 ### P5v — Code style and project structure (before the final review)
 
 The owner's review (2026-12-12). Done before P5p3, so the remaining steps are written in the new form.
@@ -507,9 +510,9 @@ The owner's review (2026-12-12). Done before P5p3, so the remaining steps are wr
 - **Plugins split by concern:** the single `<name>_device.cpp` files (1400–2400 lines) are split into files by concern
   (schema, read/write, acquire, the protocol or library seam, …); functions that must be inline go to private headers.
 
-Steps: P5v1 conventions.md, `.clang-tidy`/`.clangd` and the CMake layout (one project moved first as the pattern, then
-the rest); P5v2–P5v8 one project each (sim, tinysa, fsh, rsa, soapy, sdk, server): split, rename, loops, clang-tidy
-clean, no behaviour change, the unit tests unchanged and green.
+Steps: P5v1 conventions.md, `.clang-tidy`, the CMake layout and the sim plugin moved to it as the pattern; P5v2–P5v7
+one project each (tinysa, fsh, rsa, soapy, sdk, server): split, rename, loops, clang-tidy clean, no behaviour change,
+the unit tests unchanged and green.
 
 ### P5w — Repository cleanup (after P5r)
 
