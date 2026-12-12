@@ -518,6 +518,19 @@ the unit tests unchanged and green.
   tinysa 414, fsh 550, rsa 496, soapy 446.
 - [x] P5v2: fef78e2 (tinysa 0 warnings; hardware 11/11).
 
+### P5x — Coupled values read back after a write
+
+The owner's report (2026-12-12, bench-verified): the tinySA recomputes the RBW (auto) and the sweep time from the span
+and the RBW, and the plugin read back only part of them, so the web UI showed RBW 100 kHz while the device held 1 kHz
+and a sweep time of 1.857 s. A write reports in `changed` every value it changed, including the values the device
+recomputed; every plugin is checked against this.
+
+### P5y — Open reads the device's settings
+
+The owner's rule (2026-12-12): opening a device reads its configuration and changes nothing but what the bench safety
+rules and remote operation strictly need, each listed with its reason in the plugin's document; close puts back what
+open had to change. Today the tinySA open sets RBW and attenuation to auto, LNA off and spur auto; the RSA presets.
+
 ### P5w — Repository cleanup (after P5r)
 
 The owner's request (2026-12-12): after the LibreVNA step, remove `attic/`, every placeholder and every piece of outdated
