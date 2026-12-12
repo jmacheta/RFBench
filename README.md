@@ -10,8 +10,7 @@ Device support comes from plugins, one per device family, written in C++ against
 ## Status
 
 Rebuilding to the architecture in [doc/architecture.md](doc/architecture.md); progress follows [doc/plan.md](doc/plan.md).
-Linux only for now. Devices: tinySA, R&S FSH, Tektronix RSA and SoapySDR receivers (LimeSDR, LibreSDR) are implemented;
-LibreVNA is planned.
+Linux only for now. Devices: tinySA, R&S FSH, Tektronix RSA, LibreVNA (through LibreVNA-GUI) and SoapySDR receivers (LimeSDR, LibreSDR) are implemented.
 
 ## Build
 
