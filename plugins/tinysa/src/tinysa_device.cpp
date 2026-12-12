@@ -76,12 +76,12 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   auto device = std::make_unique<TinySaDevice>(std::move(stream));
 
-  if (auto const synced = device->sync_input(progress); !synced) {
+  if (auto const synced = device->sync_input(progress); !synced.has_value()) {
     return std::unexpected(synced.error());
   }
 
   auto const version = device->ask("version", progress); // §2b: version and info pick the model (§2a)
-  if (!version) {
+  if (!version.has_value()) {
     return std::unexpected(version.error());
   }
   const std::string version_first = first_line(*version);
@@ -91,7 +91,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   Model model = version_first.starts_with("tinySA4_") ? Model::ultra_other : Model::basic;
   auto const info = device->ask("info", progress);
-  if (!info) {
+  if (!info.has_value()) {
     return std::unexpected(info.error());
   }
   const std::string info_first = first_line(*info);
@@ -103,7 +103,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->current_schema = device->build_schema();
 
   for (auto const *command : {"output off", "mode low input", "rbw auto", "attenuate auto", "lna off", "spur auto", "resume"}) {
-    if (auto const body = device->ask(command, progress); !body) {
+    if (auto const body = device->ask(command, progress); !body.has_value()) {
       return std::unexpected(body.error());
     }
   }
@@ -111,11 +111,11 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->spur_removal = "auto";
 
   auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window (§2b)
-  if (!sweep) {
+  if (!sweep.has_value()) {
     return std::unexpected(sweep.error());
   }
   auto const window = parse_window(value_line(*sweep));
-  if (!window) {
+  if (!window.has_value()) {
     return std::unexpected(
         device_error("the sweep reply is not '<start> <stop> <points>': '" + std::string{value_line(*sweep)} + "'"));
   }
@@ -124,31 +124,31 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->points = static_cast<std::int64_t>((*window)[2]);
 
   auto const rbw = device->ask("rbw", progress); // the values of §2b's open sequence
-  if (!rbw) {
+  if (!rbw.has_value()) {
     return std::unexpected(rbw.error());
   }
   device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0);
   device->rbw_auto = true; // the mode after `rbw auto`, kept as the plugin's copy (§2b)
 
   auto const attenuate = device->ask("attenuate", progress);
-  if (!attenuate) {
+  if (!attenuate.has_value()) {
     return std::unexpected(attenuate.error());
   }
   device->attenuation_db = parse_with_unit(value_line(*attenuate)).value_or(0);
   device->attenuation_auto = true;
 
   auto const sweeptime = device->ask("sweeptime", progress);
-  if (!sweeptime) {
+  if (!sweeptime.has_value()) {
     return std::unexpected(sweeptime.error());
   }
   device->sweep_time_s = parse_with_unit(value_line(*sweeptime)).value_or(0);
 
   auto const trace = device->ask("trace", progress); // the reference level and the display range (§2b)
-  if (!trace) {
+  if (!trace.has_value()) {
     return std::unexpected(trace.error());
   }
   auto const display = parse_trace(value_line(*trace));
-  if (!display) {
+  if (!display.has_value()) {
     return std::unexpected(device_error("the trace reply is not '<n>: dBm <reflevel> <scale>': '" +
                                         std::string{value_line(*trace)} + "'"));
   }
@@ -156,14 +156,14 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->scale_db_per_div = (*display)[1];
 
   auto const vbat = device->ask("vbat", progress);
-  if (!vbat) {
+  if (!vbat.has_value()) {
     return std::unexpected(vbat.error());
   }
   device->battery_v = parse_with_unit(value_line(*vbat)).value_or(0);
   device->last_vbat = std::chrono::steady_clock::now();
 
   auto const status = device->ask("status", progress);
-  if (!status) {
+  if (!status.has_value()) {
     return std::unexpected(status.error());
   }
   device->status = std::string{trim(*status)};
@@ -195,7 +195,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
   std::vector<Found> found;
   for (auto const &address : context.configured) { // a configured address is listed under itself, the port not again under its path (§1)
     auto const parsed = parse_address(address);
-    if (!parsed || parsed->plugin != "tinysa") {
+    if (!parsed.has_value() || parsed->plugin != "tinysa") {
       continue;
     }
     auto const path = canonical_port_path(parsed->locator);
@@ -220,7 +220,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
 
 Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Host &host, Progress &progress) {
   auto parsed = parse_address(address);
-  if (!parsed) {
+  if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
   std::optional<std::string> record_path;
@@ -243,13 +243,13 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
   }
 
   auto serial = transport::SerialPort::open(port->path, baud_rate); // 115200 is ignored by USB CDC (§1)
-  if (!serial) {
+  if (!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }
   std::unique_ptr<Stream> stream = std::make_unique<transport::SerialPort>(std::move(*serial));
-  if (record_path) {
+  if (record_path.has_value()) {
     auto recorded = transport::record(std::move(stream), *record_path);
-    if (!recorded) {
+    if (!recorded.has_value()) {
       return std::unexpected(to_device_error(recorded.error()));
     }
     stream = std::move(*recorded);

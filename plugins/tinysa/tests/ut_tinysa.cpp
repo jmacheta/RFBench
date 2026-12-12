@@ -156,7 +156,7 @@ std::filesystem::path recording(char const *name) {
 std::vector<std::string> open_logging(char const *name, Level kept) {
   auto stream = transport::replay(recording(name));
   EXPECT_TRUE(stream.has_value());
-  if (!stream) {
+  if (!stream.has_value()) {
     return {};
   }
   LoggingHost host{kept};
@@ -171,12 +171,12 @@ class Session {
 public:
   explicit Session(char const *name) {
     auto stream = transport::replay(recording(name));
-    if (!stream) {
+    if (!stream.has_value()) {
       open_message = stream.error().message;
       return;
     }
     auto device = open_tinysa(std::move(*stream), host, test_progress);
-    if (!device) {
+    if (!device.has_value()) {
       open_message = device.error().message;
       return;
     }
@@ -311,7 +311,7 @@ MatrixSession open_matrix() {
     return matrix;
   }
   auto report = matrix.session->device().write(fm_matrix(), matrix.session->progress());
-  if (report) {
+  if (report.has_value()) {
     matrix.report = std::move(*report);
   } else {
     ADD_FAILURE() << "the matrix write failed: " << report.error().message;
@@ -798,7 +798,7 @@ TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
 std::unique_ptr<Session> open_runner_to_scan(std::unique_ptr<Session> session) {
   auto const batch =
       session->device().write(bounded_batch(3e3, 2.0, 98e6, 98.1e6), session->progress()); // the session's own setup
-  EXPECT_TRUE(batch.has_value()) << (batch ? "" : batch.error().message);
+  EXPECT_TRUE(batch.has_value()) << (batch.has_value() ? "" : batch.error().message);
   auto const first_read = session->device().read({}, session->progress()); // the runner reads all values at start and
   EXPECT_TRUE(first_read.has_value());
   auto const second_read = session->device().read({}, session->progress()); // again when watching begins (§8)
@@ -972,7 +972,7 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
   QuietHost host;
   TestProgress progress;
   auto device = open_tinysa(std::make_unique<DrainStream>(), host, progress);
-  ASSERT_TRUE(device.has_value()) << (device ? "" : device.error().message);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
 }
 

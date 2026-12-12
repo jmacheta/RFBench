@@ -47,7 +47,8 @@ std::string_view SimDriver::name() const { return "sim"; }
 std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
   bool in_use = false;
   for (auto const &address : context.open) {
-    if (auto const parsed = parse_address(address); parsed && parsed->plugin == "sim" && parsed->locator == "analyzer") {
+    if (auto const parsed = parse_address(address);
+        parsed.has_value() && parsed->plugin == "sim" && parsed->locator == "analyzer") {
       in_use = true;
     }
   }
@@ -57,7 +58,7 @@ std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
 Result<std::unique_ptr<Device>>
 SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_unused]] Progress &progress) {
   auto parsed = parse_address(address);
-  if (!parsed) {
+  if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
   if (parsed->locator != "analyzer") {
@@ -74,29 +75,29 @@ SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_u
     auto const it = parsed->options.find(std::string{key});
     return it == parsed->options.end() ? std::nullopt : std::optional<std::string_view>{it->second};
   };
-  if (auto const value = find("speed")) {
+  if (auto const value = find("speed"); value.has_value()) {
     auto parsed_value = parse_double(*value);
-    if (!parsed_value || *parsed_value <= 0) {
+    if (!parsed_value.has_value() || *parsed_value <= 0) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: speed must be a positive number", .id = ""});
     }
     options.speed = *parsed_value;
   }
-  if (auto const value = find("seed")) {
+  if (auto const value = find("seed"); value.has_value()) {
     auto parsed_value = parse_count(*value);
-    if (!parsed_value) {
+    if (!parsed_value.has_value()) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: seed must be a number", .id = ""});
     }
     options.seed = *parsed_value;
   }
-  if (auto const value = find("disconnect_after")) {
+  if (auto const value = find("disconnect_after"); value.has_value()) {
     auto parsed_value = parse_count(*value);
-    if (!parsed_value) {
+    if (!parsed_value.has_value()) {
       return std::unexpected(
           Error{.code = Code::invalid_argument, .message = "sim: disconnect_after must be a number", .id = ""});
     }
     options.disconnect_after = *parsed_value;
   }
-  if (auto const value = find("fail_open")) {
+  if (auto const value = find("fail_open"); value.has_value()) {
     if (*value == "1") {
       options.fail_open = true;
     } else if (*value != "0") {

@@ -70,20 +70,20 @@ constexpr std::array specs = {
 
 // A real as a finite double; non-finite values are rejected (a device would silently misinterpret them).
 std::optional<double> as_real(Value const &value) {
-  if (auto const *real = std::get_if<double>(&value)) {
+  if (auto const *real = std::get_if<double>(&value); real != nullptr) {
     if (std::isfinite(*real)) {
       return *real;
     }
     return std::nullopt;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value)) {
+  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
 }
 
 std::optional<std::int64_t> as_integer(Value const &value) {
-  if (auto const *integer = std::get_if<std::int64_t>(&value)) {
+  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return *integer;
   }
   if (auto const *real = std::get_if<double>(&value);
@@ -94,14 +94,14 @@ std::optional<std::int64_t> as_integer(Value const &value) {
 }
 
 std::optional<bool> as_bool(Value const &value) {
-  if (auto const *boolean = std::get_if<bool>(&value)) {
+  if (auto const *boolean = std::get_if<bool>(&value); boolean != nullptr) {
     return *boolean;
   }
   return std::nullopt;
 }
 
 std::optional<std::string> as_choice(Value const &value) {
-  if (auto const *text = std::get_if<std::string>(&value)) {
+  if (auto const *text = std::get_if<std::string>(&value); text != nullptr) {
     return *text;
   }
   return std::nullopt;
@@ -181,11 +181,11 @@ WindowPlan plan_window(Values const &changes, double current_start, double curre
   WindowPlan plan{.start = current_start, .stop = current_stop};
   for (auto const &[id, value] : changes) {
     auto const wanted = as_real(value);
-    if (id == "sweep.span" && wanted && *wanted < 0) {
+    if (id == "sweep.span" && wanted.has_value() && *wanted < 0) {
       plan.rejected = true; // device model §4.2: the write inverts without a written edge entry
       continue;
     }
-    if (!is_window_id(id) || !wanted) {
+    if (!is_window_id(id) || !wanted.has_value()) {
       continue;
     }
     if (id == "sweep.start") {

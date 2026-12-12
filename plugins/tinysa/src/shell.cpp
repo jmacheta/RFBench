@@ -109,7 +109,7 @@ std::optional<std::array<double, 3>> parse_window(std::string_view text) {
     text = trim(text);
     const auto space = text.find(' ');
     auto const number = parse_number(text.substr(0, space));
-    if (!number) {
+    if (!number.has_value()) {
       return std::nullopt;
     }
     slot = *number;
@@ -166,7 +166,7 @@ Result<std::string> TinySaDevice::read_prompt(Progress &progress, std::chrono::m
           Error{.code = Code::timeout, .message = "tinysa: the prompt did not come within " + std::to_string(timeout.count()) + " ms", .id = ""});
     }
     auto const got = stream->read_until(prompt, slice);
-    if (got) {
+    if (got.has_value()) {
       return std::string{*got}; // the raw reply: echo, output lines, prompt
     }
     if (got.error().status == transport::Status::timeout) {
@@ -178,11 +178,11 @@ Result<std::string> TinySaDevice::read_prompt(Progress &progress, std::chrono::m
 
 Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progress) {
   auto const written = stream->write(std::string{command} + "\r");
-  if (!written) {
+  if (!written.has_value()) {
     return std::unexpected(to_device_error(written.error()));
   }
   auto const raw = read_prompt(progress, command_timeout);
-  if (!raw) {
+  if (!raw.has_value()) {
     return std::unexpected(raw.error());
   }
   std::string_view body = *raw;
@@ -211,7 +211,7 @@ Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
       return {};
     }
     auto const got = stream->read_until(prompt, slice);
-    if (got) {
+    if (got.has_value()) {
       last = std::chrono::steady_clock::now();
     } else if (got.error().status == transport::Status::timeout) {
       continue; // the bytes read stay for the `\r` read below (§2b)
@@ -222,11 +222,11 @@ Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
 }
 
 Result<void> TinySaDevice::sync_input(Progress &progress) {
-  if (auto const ok = drain_stale_input(progress); !ok) {
+  if (auto const ok = drain_stale_input(progress); !ok.has_value()) {
     return ok;
   }
   auto const written = stream->write(std::string{"\r"}); // no device command: the shell answers the empty line with `?` (§2b)
-  if (!written) {
+  if (!written.has_value()) {
     return std::unexpected(to_device_error(written.error()));
   }
   // Read to the prompt; a running scan leaves the device deaf, so this waits up to scan_wait and announces busy (§2b).
@@ -244,7 +244,7 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
       return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: no prompt within 10 min of opening", .id = ""});
     }
     auto const got = stream->read_until(prompt, slice);
-    if (got) {
+    if (got.has_value()) {
       if (waiting_for_scan) {
         progress.not_busy(); // the abandoned scan's output has been read (§2b)
       }
@@ -255,7 +255,7 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
     }
     return std::unexpected(to_device_error(got.error()));
   }
-  if (auto const ok = drain_stale_input(progress); !ok) {
+  if (auto const ok = drain_stale_input(progress); !ok.has_value()) {
     return ok;
   }
   return {};
@@ -264,7 +264,7 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
 std::optional<std::array<double, 2>> parse_trace(std::string_view text) {
   text = trim(text);
   const auto colon = text.find(':');
-  if (colon == std::string_view::npos || !parse_number(text.substr(0, colon))) {
+  if (colon == std::string_view::npos || !parse_number(text.substr(0, colon)).has_value()) {
     return std::nullopt;
   }
   text = trim(text.substr(colon + 1));
@@ -275,11 +275,11 @@ std::optional<std::array<double, 2>> parse_trace(std::string_view text) {
   text = trim(text.substr(unit_end + 1));
   const auto ref_end = text.find(' ');
   auto const ref = parse_number(ref_end == std::string_view::npos ? text : text.substr(0, ref_end));
-  if (!ref) {
+  if (!ref.has_value()) {
     return std::nullopt;
   }
   auto const scale = parse_number(trim(ref_end == std::string_view::npos ? std::string_view{} : text.substr(ref_end + 1)));
-  if (!scale) {
+  if (!scale.has_value()) {
     return std::nullopt;
   }
   return std::array<double, 2>{{*ref, *scale}};

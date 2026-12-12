@@ -88,14 +88,14 @@ Result<bool> TinySaDevice::read_scan(Progress &progress) {
       set_busy(progress, scan.announced_end);
     }
     auto const got = stream->read_until(prompt, slice);
-    if (got) {
+    if (got.has_value()) {
       std::string_view chunk = *got;
       if (chunk.ends_with(prompt)) {
         chunk.remove_suffix(prompt.size());
       }
       scan.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete (§2b)
       auto const levels = parse_scanraw(scan.raw, scan.points);
-      if (!levels) {
+      if (!levels.has_value()) {
         scan.active = false; // the prompt arrived, the device answers again (§4.5)
         clear_busy(progress);
         return std::unexpected(levels.error());
@@ -116,7 +116,7 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   }
   set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan (§2b)
   auto const done = read_scan(progress);
-  if (!done) {
+  if (!done.has_value()) {
     return std::unexpected(done.error());
   }
   if (!*done) {
@@ -153,7 +153,7 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   // Only the three-argument form: every other option starts an endless binary stream (§2b, never send).
   const auto command = "scanraw " + format_hz(scan.start_hz) + " " + format_hz(scan.stop_hz) + " " + std::to_string(scan.points);
   auto const written = stream->write(command + "\r");
-  if (!written) {
+  if (!written.has_value()) {
     scan = Scan{};
     return std::unexpected(to_device_error(written.error()));
   }
@@ -190,7 +190,7 @@ Frame TinySaDevice::build_frame(Scan const &finished) {
 // Reads the running scan's output and delivers its frame; false when a stop ended the wait and the scan stays pending (§2b, §4.5).
 Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
   auto const done = read_scan(sink);
-  if (!done) {
+  if (!done.has_value()) {
     return std::unexpected(done.error());
   }
   if (!*done) {
@@ -219,7 +219,7 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
     return Result<void>{};
   }
   auto const body = ask("vbat", sink);
-  if (!body) {
+  if (!body.has_value()) {
     return std::unexpected(body.error());
   }
   last_vbat = std::chrono::steady_clock::now();
@@ -229,7 +229,7 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
     changed.emplace_back(Id{"battery"}, Value{battery_v});
   }
   auto const trace = ask("trace", sink); // the display values ride the same poll (§2b)
-  if (!trace) {
+  if (!trace.has_value()) {
     return std::unexpected(trace.error());
   }
   if (auto const parsed = parse_trace(value_line(*trace)); parsed.has_value()) {
@@ -268,7 +268,7 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
     }
     if (scan.active) {
       auto const finished = finish_running_scan(sink);
-      if (!finished) {
+      if (!finished.has_value()) {
         return std::unexpected(finished.error());
       }
       continue; // the frame is delivered; the loop goes on with the next scan (§2b)
@@ -276,12 +276,12 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
     if (armed) {
       armed = false; // one scan for the single_sweep action (§4.5)
     } else if (!continuous) { // stopped: poll the battery and the display values when due, and return (§2b)
-      if (auto const polled = poll_stopped_values(sink); !polled) {
+      if (auto const polled = poll_stopped_values(sink); !polled.has_value()) {
         return std::unexpected(polled.error());
       }
       return Result<void>{};
     }
-    if (auto const started = start_scan(sink); !started) {
+    if (auto const started = start_scan(sink); !started.has_value()) {
       return std::unexpected(started.error());
     }
   }

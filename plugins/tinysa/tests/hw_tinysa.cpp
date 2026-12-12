@@ -180,12 +180,12 @@ protected:
 
   void TearDown() override {
     device.reset();
-    if (!port_path) {
+    if (!port_path.has_value()) {
       return;
     }
     // The reopen of tinysa.md §5: its open sends `output off` and shows the port answers again.
     auto reopened = open_device(false);
-    EXPECT_TRUE(reopened.has_value()) << (reopened ? "" : reopened.error().message);
+    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message);
   }
 
   static std::vector<Found> discover_tinysa() {
@@ -197,10 +197,10 @@ protected:
 
   // Opens through the driver; with RFBENCH_RECORD_DIR set and `record` asked, to <dir>/<test>.jsonl (§5).
   Result<std::unique_ptr<Device>> open_recorded(char const *test_name) {
-    std::string address = "tinysa:" + *port_path;
-    if (auto const dir = record_dir()) {
-      std::filesystem::create_directories(*dir);
-      address += "?record=" + (*dir / (std::string{test_name} + ".jsonl")).string();
+    std::string address = "tinysa:" + port_path.value();
+    if (auto const dir = record_dir(); dir.has_value()) {
+      std::filesystem::create_directories(dir.value());
+      address += "?record=" + (dir.value() / (std::string{test_name} + ".jsonl")).string();
     }
     TinySaDriver driver;
     return driver.open(address, host, progress);
@@ -211,7 +211,7 @@ protected:
       return open_recorded(::testing::UnitTest::GetInstance()->current_test_info()->name());
     }
     TinySaDriver driver;
-    return driver.open("tinysa:" + *port_path, host, progress);
+    return driver.open("tinysa:" + port_path.value(), host, progress);
   }
 
   // Opens the test's recorded session and hands it to the test.
@@ -239,11 +239,11 @@ protected:
 TEST_F(TinySaHardware, ATinySaIsDiscovered) {
   auto const found = discover_tinysa(); // discovery opens no port (§10); the identity is sysfs'
   ASSERT_EQ(found.size(), 1U);
-  EXPECT_EQ(found[0].address, "tinysa:" + *port_path);
+  EXPECT_EQ(found[0].address, "tinysa:" + port_path.value());
   EXPECT_TRUE(found[0].label.starts_with("tinySA")) << found[0].label;
   EXPECT_FALSE(found[0].in_use);
   for (auto const &port : transport::list_usb_serial_ports()) {
-    if (port.path != *port_path) {
+    if (port.path != port_path.value()) {
       continue;
     }
     bool const stm32_id = port.vendor_id == 0x0483 && port.product_id == 0x5740;

@@ -44,20 +44,20 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   auto const send_edge = [&](bool stop_first) -> Result<void> {
     auto const body =
         ask(stop_first ? "sweep stop " + format_hz(window.stop_hz) : "sweep start " + format_hz(window.start_hz), progress);
-    if (!body) {
+    if (!body.has_value()) {
       return std::unexpected(body.error());
     }
     return Result<void>{};
   };
   bool const stop_first = window.start_hz > start_hz;
   auto applied = send_edge(stop_first);
-  if (applied) {
+  if (applied.has_value()) {
     applied = send_edge(!stop_first);
   }
-  if (!applied) {
+  if (!applied.has_value()) {
     // The first edge may have reached the device: read the window back so the copy does not stay on the pre-write
     // value (§2b source of truth, §4.2 read-back). A failed re-read keeps the original error.
-    if (auto const back = ask("sweep", progress); back) {
+    if (auto const back = ask("sweep", progress); back.has_value()) {
       if (auto const read_back = parse_window(value_line(*back)); read_back.has_value()) {
         start_hz = (*read_back)[0];
         stop_hz = (*read_back)[1];

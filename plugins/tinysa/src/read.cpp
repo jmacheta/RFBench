@@ -14,7 +14,7 @@ using namespace rfbench::device;
 
 Result<void> TinySaDevice::refresh_rbw(Progress &progress) {
   auto const body = ask("rbw", progress);
-  if (!body) {
+  if (!body.has_value()) {
     return std::unexpected(body.error());
   }
   if (auto const value_hz = parse_with_unit(value_line(*body)); value_hz.has_value()) {
@@ -25,7 +25,7 @@ Result<void> TinySaDevice::refresh_rbw(Progress &progress) {
 
 Result<void> TinySaDevice::refresh_attenuation(Progress &progress) {
   auto const body = ask("attenuate", progress);
-  if (!body) {
+  if (!body.has_value()) {
     return std::unexpected(body.error());
   }
   if (auto const value_db = parse_with_unit(value_line(*body)); value_db.has_value()) {
@@ -36,7 +36,7 @@ Result<void> TinySaDevice::refresh_attenuation(Progress &progress) {
 
 Result<void> TinySaDevice::refresh_sweep_time(Progress &progress) {
   auto const body = ask("sweeptime", progress);
-  if (!body) {
+  if (!body.has_value()) {
     return std::unexpected(body.error());
   }
   if (auto const seconds = parse_with_unit(value_line(*body)); seconds.has_value()) {
@@ -47,7 +47,7 @@ Result<void> TinySaDevice::refresh_sweep_time(Progress &progress) {
 
 Result<void> TinySaDevice::refresh_trace(Progress &progress) {
   auto const body = ask("trace", progress);
-  if (!body) {
+  if (!body.has_value()) {
     return std::unexpected(body.error());
   }
   if (auto const trace = parse_trace(value_line(*body)); trace.has_value()) {
@@ -60,27 +60,27 @@ Result<void> TinySaDevice::refresh_trace(Progress &progress) {
 // The device queries a read triggers: the shaping values the plugin re-reads, the battery and the status line (§2b, §4.2).
 Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bool &trace_refreshed) {
   if (id == "rbw") {
-    if (auto const error = refresh_rbw(progress); !error) {
+    if (auto const error = refresh_rbw(progress); !error.has_value()) {
       return std::unexpected(error.error());
     }
   } else if (id == "attenuation") {
-    if (auto const error = refresh_attenuation(progress); !error) {
+    if (auto const error = refresh_attenuation(progress); !error.has_value()) {
       return std::unexpected(error.error());
     }
   } else if (id == "sweep_time") {
-    if (auto const error = refresh_sweep_time(progress); !error) {
+    if (auto const error = refresh_sweep_time(progress); !error.has_value()) {
       return std::unexpected(error.error());
     }
   } else if (id == "ref_level" || id == "display.range") {
     if (!trace_refreshed) {
-      if (auto const error = refresh_trace(progress); !error) {
+      if (auto const error = refresh_trace(progress); !error.has_value()) {
         return std::unexpected(error.error());
       }
       trace_refreshed = true;
     }
   } else if (id == "battery") {
     auto const body = ask("vbat", progress);
-    if (!body) {
+    if (!body.has_value()) {
       return std::unexpected(body.error());
     }
     if (auto const volts = parse_with_unit(value_line(*body)); volts.has_value()) {
@@ -89,7 +89,7 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
     last_vbat = std::chrono::steady_clock::now();
   } else if (id == "status") {
     auto const body = ask("status", progress);
-    if (!body) {
+    if (!body.has_value()) {
       return std::unexpected(body.error());
     }
     status = std::string{trim(*body)};
@@ -99,7 +99,7 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
 
 Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
   auto const kept = finish_scan(progress);
-  if (!kept) {
+  if (!kept.has_value()) {
     return std::unexpected(kept.error());
   }
   if (kept.has_value()) {
@@ -118,7 +118,7 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
     if (parameter == nullptr || parameter->access == Access::write) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "tinysa: not a readable parameter", .id = id});
     }
-    if (auto const error = refresh_for_read(id, progress, trace_refreshed); !error) {
+    if (auto const error = refresh_for_read(id, progress, trace_refreshed); !error.has_value()) {
       return std::unexpected(error.error());
     }
     out.emplace_back(id, value_of(id));

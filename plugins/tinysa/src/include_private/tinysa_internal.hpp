@@ -94,10 +94,10 @@ inline device::Error device_error(std::string message, device::Id id = {}) {
 
 // The value as a number: an integer counts for a real parameter.
 inline std::optional<double> parse_scalar_real(device::Value const &value) {
-  if (auto const *number = std::get_if<double>(&value)) {
+  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value)) {
+  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;

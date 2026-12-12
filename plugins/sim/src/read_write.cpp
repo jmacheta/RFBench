@@ -29,7 +29,7 @@ Result<Values> SimDevice::read(std::span<const Id> ids, Progress &progress) {
       return std::unexpected(Error{.code = Code::io_error, .message = "sim: the first read failed", .id = ""});
     }
   }
-  if (auto const error = wait_for_pending_sweep(progress); error) {
+  if (auto const error = wait_for_pending_sweep(progress); error.has_value()) {
     return std::unexpected(*error);
   }
   recompute_derived();
@@ -101,7 +101,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       pending.running = false;
       clear_busy(progress);
     }
-  } else if (auto const error = wait_for_pending_sweep(progress); error) {
+  } else if (auto const error = wait_for_pending_sweep(progress); error.has_value()) {
     return std::unexpected(*error);
   }
 
@@ -137,17 +137,17 @@ WriteResult SimDevice::apply_change(Id const &id, Value const &value, WindowPlan
   }
   if (info.type == Type::integer) {
     auto const wanted = as_integer(value);
-    return wanted ? write_integer(id, *wanted)
-                  : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not an integer"};
+    return wanted.has_value() ? write_integer(id, *wanted)
+                              : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not an integer"};
   }
   if (info.type == Type::boolean) {
     auto const wanted = as_bool(value);
-    return wanted ? write_boolean(id, *wanted)
-                  : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
+    return wanted.has_value() ? write_boolean(id, *wanted)
+                              : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
   }
   if (info.type == Type::choice && (id == "detector" || id == "trace[1].mode" || id == "unit.power")) {
     auto const wanted = as_choice(value); // mode is the other choice, handled by write_mode
-    return wanted
+    return wanted.has_value()
                ? write_choice(id, *wanted)
                : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{},
                              .message = "not one of the choices"};
@@ -157,7 +157,7 @@ WriteResult SimDevice::apply_change(Id const &id, Value const &value, WindowPlan
 
 WriteResult SimDevice::write_mode(Id const &id, Value const &value) {
   if (auto const wanted = as_choice(value);
-      wanted && (*wanted == "analyzer" || *wanted == "generator" || *wanted == "iq")) {
+      wanted.has_value() && (*wanted == "analyzer" || *wanted == "generator" || *wanted == "iq")) {
     mode = mode_from(*wanted);
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{*wanted}, .message = ""};
   }
@@ -176,7 +176,7 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
                        .value = Value{},
                        .message = "the window must end above its start"};
   }
-  if (!wanted) {
+  if (!wanted.has_value()) {
     return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
   }
   if (id == "rbw") {
@@ -396,7 +396,7 @@ WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
 
 Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   (void)arguments; // no sim action takes arguments
-  if (auto const error = wait_for_pending_sweep(progress); error) {
+  if (auto const error = wait_for_pending_sweep(progress); error.has_value()) {
     return std::unexpected(*error);
   }
   if (action == "single_sweep") {
