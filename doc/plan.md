@@ -568,7 +568,15 @@ stay until their replacements exist.
 The owner's idea (2026-12-12): tabs or a window system of draggable, resizable panels, so several views of one or more
 devices sit side by side (for the VNA: VSWR, magnitude/phase and Smith chart at once); the waterfall gets display
 settings. Proposal and owner decision first; before the VNA views.
-- [ ] Not started.
+
+The owner chose proposal A (2026-12-12; prototypes in `build/p5ws/`, not committed): a split grid of tiles with draggable
+dividers, each tile with its device and view, split/maximize/close, presets 1, 2 side by side, 2 stacked, 1+2, 2×2 per
+device kind, tabs for whole layouts, no library.
+- P5ws-1: device session store shared by the panels, view registry by stream shape and tags, `Plot.svelte` split into
+  trace and waterfall views (waterfall display settings per panel), versioned layout model in localStorage with
+  export/import; the screen unchanged. [ ]
+- P5ws-2: the grid of proposal A on that model. [ ]
+- P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ]
 
 ### P5w — Repository cleanup (after P5r)
 
