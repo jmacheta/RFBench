@@ -324,7 +324,9 @@
   {/if}
   <div class="work-area">
     {#if focusSession !== null}
-      <Sidebar session={focusSession} />
+      {#key focusSession.deviceId}
+        <Sidebar session={focusSession} />
+      {/key}
     {/if}
     <div class="plot-zone">
       <div class="tabs" role="tablist" aria-label="Layouts">

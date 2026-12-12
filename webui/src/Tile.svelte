@@ -3,6 +3,7 @@
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import type { TileOps } from "./tile_ops";
+  import { deviceColor } from "./lib/name";
   import type { SessionPool } from "./lib/session.svelte";
   import { offersOf, views, viewsFor } from "./lib/views";
   import { viewComponents } from "./view_components";
@@ -71,6 +72,7 @@
 <section class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
   <header class="thead">
     <span class="index">{ops.index}</span>
+    <span class="dot" title={session.deviceName} style:background={deviceColor(tile.device)}></span>
     <select
       aria-label="Device of tile {ops.index}"
       value={tile.device}
@@ -99,6 +101,9 @@
         <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
       {/each}
     </select>
+    {#if session.hasControl}
+      <span class="in-control" title="You control {session.deviceName}">in control</span>
+    {/if}
     <span class="spacer"></span>
     <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
     <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
@@ -139,6 +144,20 @@
   }
   .tile.focused {
     border-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .dot {
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+  }
+  .in-control {
+    font-size: 0.75em;
+    padding: 0 0.4em;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: var(--surface);
   }
   .thead {
     display: flex;

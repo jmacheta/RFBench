@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { deviceColor } from "./lib/name";
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The top bar, the settings line and the status strip of one device (doc/webui.md#screens).
@@ -6,13 +7,13 @@
 </script>
 
   <div class="device-topbar">
-    <h2 title={session.deviceId}>{session.deviceName}</h2>
+    <h2 title={session.deviceId}><span class="dot" style:background={deviceColor(session.deviceId)}></span>{session.deviceName}</h2>
     <a href="#/">All devices</a>
     <span class="spacer"></span>
     {#if session.hasControl}
-      <button onclick={() => session.releaseControl()}>Release control</button>
+      <button onclick={() => session.releaseControl()}>Release control of {session.deviceName}</button>
     {:else}
-      <button onclick={() => session.takeControl()}>Take control</button>
+      <button onclick={() => session.takeControl()}>Take control of {session.deviceName}</button>
     {/if}
     <button onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
   </div>
@@ -24,6 +25,7 @@
   {/if}
   {#if session.settings.length > 0 || session.deviceState !== null}
     <p class="settings-line" aria-label="Current settings">
+      <span class="setting-device"><span class="dot" style:background={deviceColor(session.deviceId)}></span>{session.deviceName}</span>
       {#each session.settings as setting (setting.label)}
         <span class="setting">
           <span class="setting-label">{setting.label}</span>
@@ -79,6 +81,17 @@
   }
   .device-topbar h2 {
     margin: 0;
+  }
+  .dot {
+    display: inline-block;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+    margin-right: 0.4em;
+  }
+  .setting-device {
+    white-space: nowrap;
+    font-weight: 600;
   }
   .spacer {
     margin-left: auto;

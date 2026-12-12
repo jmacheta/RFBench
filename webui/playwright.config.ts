@@ -10,13 +10,13 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   projects: [{ name: "chromium" }],
   use: {
-    baseURL: "http://127.0.0.1:18080",
+    baseURL: `http://127.0.0.1:${process.env.RFBENCH_PORT ?? 18080}`,
     actionTimeout: 10_000,
     navigationTimeout: 10_000,
   },
   webServer: {
-    command: `${process.env.RFBENCH_RFB} serve --port 18080 --webui ${process.env.RFBENCH_WEBUI_DIR}`,
-    url: "http://127.0.0.1:18080",
+    command: `${process.env.RFBENCH_RFB} serve --port ${process.env.RFBENCH_PORT ?? 18080} --webui ${process.env.RFBENCH_WEBUI_DIR}`,
+    url: `http://127.0.0.1:${process.env.RFBENCH_PORT ?? 18080}`,
     timeout: 10_000,
     reuseExistingServer: false,
   },

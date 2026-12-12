@@ -83,4 +83,20 @@ describe("SessionPool", () => {
     emit("device.control", { device: "d1", controller: "you" });
     expect(session.hasControl).toBe(false);
   });
+  it("keeps the control of each device in its own session, shared by every holder of that session", () => {
+    const { client, requests, emit } = fakeClient();
+    const pool = new SessionPool(client, "me");
+    const first = pool.acquire("d1");
+    const second = pool.acquire("d2");
+    expect(pool.acquire("d1")).toBe(first);
+    emit("device.control", { device: "d2", controller: "me" });
+    expect(second.hasControl).toBe(true);
+    expect(first.hasControl).toBe(false);
+    void first.takeControl();
+    expect(requests.filter((request) => request.method === "device.take_control")).toEqual([{ method: "device.take_control", params: { device: "d1" } }]);
+    emit("device.control", { device: "d1", controller: "me" });
+    emit("device.control", { device: "d2", controller: null });
+    expect(first.hasControl).toBe(true);
+    expect(second.hasControl).toBe(false);
+  });
 });

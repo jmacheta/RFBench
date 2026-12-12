@@ -1,6 +1,7 @@
 <script lang="ts">
   import Panel from "./Panel.svelte";
   import SoftkeyBar from "./SoftkeyBar.svelte";
+  import { deviceColor } from "./lib/name";
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The sidebar of doc/plan.md#p5l for one device: the softkey keys and, under them, the fields of the open group; the
@@ -17,7 +18,8 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<aside class="sidebar">
+<aside class="sidebar" aria-label="Settings of {session.deviceName}" data-device={session.deviceId}>
+  <div class="sidebar-device" title={session.deviceId}><span class="dot" style:background={deviceColor(session.deviceId)}></span>{session.deviceName}</div>
   <div class="key-zone">
     {#if session.schema !== null}
       <SoftkeyBar
@@ -52,6 +54,20 @@
     gap: var(--gap);
     min-height: 0;
     min-width: 0;
+  }
+  .sidebar-device {
+    flex: none;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dot {
+    display: inline-block;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+    margin-right: 0.4em;
   }
   .key-zone {
     flex: none;

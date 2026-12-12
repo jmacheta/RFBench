@@ -8,7 +8,7 @@ import { expect, type Page } from "@playwright/test";
  *
  * @param page the page to drive
  */
-async function openSim(page: Page): Promise<void> {
+export async function openSim(page: Page): Promise<void> {
   await page.goto("/");
   // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the specs never click a button.
   // The discovered devices table only: an earlier spec may leave the sim open, and its "Open devices" row would
