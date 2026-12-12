@@ -480,7 +480,7 @@ P5p): the same ids, tags, labels and units as the FSH and the tinySA.
   minor fixes applied, asan/tsan pass. The confirmed important findings (RSA `reference_level` id, sim negative span,
   RSA redundant `generator.output` zeroing `display.range`, FSH `settle()` marking a measurement lost, two stale document
   rows) and the id/label divergences across plugins go to P5t-r1.
-- [x] P5t-r1 done (commit below this plan change): the two bugs fixed with a test each; one id, label and unit per
+- [x] P5t-r1 done: 742b88a: the two bugs fixed with a test each; one id, label and unit per
   tag on every plugin (device_model.md §5 table; RSA `ref_level`, tinySA `preamp`, sim `trace[1].mode`); `ref_level` shapes
   data where it sets the input range (FSH, RSA) and not where it is a display value; sim rejects a negative span like the
   others. asan/tsan 355/355, tinySA hardware 11/11, FSH 16/16; RSA hardware not run (not on USB).
