@@ -593,7 +593,7 @@ Copper Mountain, Tektronix, SDR software) and builds five clickable variants on 
 VNA with four views, an SA and an SDR side by side) for the owner's choice. P5ws-r1 fixes Take control per device first.
 - [x] Research in strata/v2/ux/research.md, variants in build/p5ux/. The owner chose variant 3 (2026-12-13): a rail with
   one card per device (control, menus, calibration state); tiles are views only.
-- P5ux-1: build variant 3 in the web UI. [ ]
+- P5ux-1: build variant 3 in the web UI. [x] Vitest 181, Playwright 61. Open: P6 places markers.
 
 ### P5w — Repository cleanup (after P5r)
 
