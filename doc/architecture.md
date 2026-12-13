@@ -15,7 +15,7 @@ It has two layers:
    (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
                                 ├── plugin rsa     ── vendor lib ── Tektronix RSA
-                                ├── plugin librevna ── TCP SCPI ── LibreVNA-GUI ── LibreVNA
+                                ├── plugin librevna ── USB (libusb) ── LibreVNA
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
                                 └── plugin sim     (simulated devices, tests)
 ```

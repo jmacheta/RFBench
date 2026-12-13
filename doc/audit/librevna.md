@@ -11,6 +11,11 @@ Schema today (LV §4, SCH): `mode` (analyzer/network_analyzer/generator), `sweep
 `trace[1].average_count`, `generator.output/level/offset/port` (tracking generator), stream `spectrum`; generator: `generator.frequency/level/port/output`.
 The LibreVNA has no front panel (the GUI is its panel), so "front panel" = LibreVNA-GUI (MAN) and the protocol (DP).
 
+**Q4 (2026-12-13): the plugin speaks the device protocol over USB itself, no LibreVNA-GUI at run time or for tests**
+([librevna.md](../plugins/librevna.md)); the rows this step closes are marked "Q4 ✓" below, and the marks land with the step's merge.
+`s_parameters.select` loses its `other` choice (it described the GUI's traces) and `calibration.active` reads `None` always until Q8. The Q7d/Q7e rows
+stay for Q7.
+
 ## Frequency and sweep (VNA)
 
 | Function | Offers (source) | Plugin has | Gap | Step |
@@ -40,11 +45,11 @@ The LibreVNA has no front panel (the GUI is its panel), so "front panel" = Libre
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Active calibration | `VNA:CAL:ACTive?`, `ACTivate`, `NUMber`, `RESet`, `TYPE`, `ADD`, `MEASure`, `BUSY`, `SAVE`, `LOAD` (PG) | `calibration.active` read-only | LibreVNA-GUI keeps the calibration; Q4 removes the GUI so the server must compute it | Q8 |
+| Active calibration | `VNA:CAL:ACTive?`, `ACTivate`, `NUMber`, `RESet`, `TYPE`, `ADD`, `MEASure`, `BUSY`, `SAVE`, `LOAD` (PG) | `calibration.active` read-only | LibreVNA-GUI keeps the calibration; Q4 removed the GUI (Q4 ✓ 2026-12-13) so the server must compute it | Q8 |
 | Calibration kits and standards | `VNA:CAL:KIT:*`, open/short/load/reflect/through/line (PG) | none | kit definitions | Q8 |
 | Electronic calibration (LibreCAL) | MAN §Electronic Calibration | none | LibreCAL plugin | Q8 |
 | De-embedding: port extension, 2xThru, matching network, impedance renormalisation | `VNA:DEEMBedding:*` (PG) | none | server-side math | Q6 / Q8 (unverified) |
-| Source amplitude calibration, receiver amplitude calibration (absolute level for SA and generator) | MAN §Amplitude Calibration; `RequestSourceCal`, `SourceCalPoint`, `RequestReceiverCal`, `ReceiverCalPoint` (DP) | not read, not applied | the device holds correction tables; the ASC/ARC flags apply them (see native table) | Q7e |
+| Source amplitude calibration, receiver amplitude calibration (absolute level for SA and generator) | MAN §Amplitude Calibration; `RequestSourceCal`, `SourceCalPoint`, `RequestReceiverCal`, `ReceiverCalPoint` (DP) | not read; the firmware applies the stored tables through the ARC/AC bits the plugin sets as the GUI does (librevna.md §2e) | the device holds correction tables; the ASC/ARC flags apply them (see native table) | Q7e |
 
 ## Spectrum analyzer mode
 
@@ -62,7 +67,7 @@ The LibreVNA has no front panel (the GUI is its panel), so "front panel" = Libre
 | DFT mode | `DFT` bit (DP) | not set | speed-up for low RBW | Q7e |
 | Tracking generator: on/off, port, level, offset | `SA:TRACKing:ENable/PORT/LVL/OFFset` (PG) | yes (`generator.*`) | none | - |
 | Tracking generator normalisation | `SA:TRACKing:NORMalize:ENable/MEASure/LVL` (PG) | none | scalar response normalisation (needed for filter measurements without a VNA calibration) | Q7d |
-| Zero span | `SA:FREQ:ZERO` (PG) | none | level vs time | Q3 |
+| Zero span | `SA:FREQ:ZERO` (PG); the `SpectrumAnalyzerResult.us` field natively (DP) | level vs time on the device's own time axis | Q3's definition, delivered natively (Q4 ✓ 2026-12-13, librevna.md §2d) | Q4 ✓ |
 | Ref level, attenuation, preamp | none (no such hardware) (LV §4 "Not offered") | n/a | none | - |
 
 ## Generator
@@ -70,7 +75,7 @@ The LibreVNA has no front panel (the GUI is its panel), so "front panel" = Libre
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
 | Frequency, level, port 1/2/off | `GEN:FREQ/LVL/PORT` (PG); Generator packet with ports 1-4 (DP) | yes | none | - |
-| Amplitude correction | `AC` bit (DP) | not set | applies the source calibration | Q7e |
+| Amplitude correction | `AC` bit (DP) | the plugin sets it to 1 as the GUI does (librevna.md §2e); the correction tables stay unexposed | applies the source calibration | Q7e |
 | Sweep, modulation | none (CW only) | n/a | none | - |
 
 ## I/O, reference, status, system
@@ -94,14 +99,14 @@ The LibreVNA has no front panel (the GUI is its panel), so "front panel" = Libre
 | Stages / up to four ports | `Stages` bitmap P1-P4 stage numbers (DP SweepSettings) | n/a | the hardware is 2-port; four stages only for synchronised devices (unverified) | Q7e |
 | Fixed power / attenuator step (`FP`), suppress peaks (`SP`) | DP SweepSettings | not exposed by the GUI beyond defaults | trade accuracy vs steps | Q7e |
 | Multi-device sync, external trigger | `syncMode`, `SM`, `SetTrigger`, `ClearTrigger` (DP) | none | trigger in/out and synchronised sweeps | Q7e |
-| Apply source/receiver amplitude corrections | `ASC`, `ARC` bits (DP SpectrumAnalyzerSettings) | not set | with the cal tables above | Q7e |
+| Apply source/receiver amplitude corrections | `ASC`, `ARC` bits (DP SpectrumAnalyzerSettings) | the plugin sets ARC to 1 and never ASC, as the GUI does (librevna.md §2e); exposing the choice stays open | with the cal tables above | Q7e |
 | Reference config incl. forced external | `Reference` (DP) | none | same as REF row | Q7d |
 | Frequency correction | `RequestFrequencyCorrection`, `FrequencyCorrection` (DP) | none | read the device's ppm; write is a stored calibration: never-send | Q7e |
 | DeviceConfig: 1.IF frequency, ADC prescaler, DFT phase increment | DP (hardware version 1) | none | service use; not offered | - |
 | ManualControl: PLLs, switches, attenuator, amplifiers, ADC samples | `ManualStatus`, `ManualControl` (DP); `MAN:*` (PG) | none; never-send | lab-level debugging; owner decides whether a "service" view ever appears | - |
 | Acquisition frequency settings | `RequestAcquisitionFrequencySettings` (DP v12) | none | unverified | - |
-| Status updates on/off, device status | `StartStatusUpdates`, `StopStatusUpdates`, `RequestDeviceStatus` (DP) | none | Q4 detail | Q4 |
-| Ethernet transport | DP §Ethernet interface, device discovery | none | the DP lists an Ethernet interface (unverified which hardware) | Q4 |
+| Status updates on/off, device status | `StartStatusUpdates`, `StopStatusUpdates`, `RequestDeviceStatus` (DP) | the plugin reads the status packets the device sends on its own and requests them with `RequestDeviceStatus` (Q4 ✓ 2026-12-13); it never sends `Start`/`StopStatusUpdates` | closed | Q4 ✓ |
+| Ethernet transport | DP §Ethernet interface, device discovery | none | the owner's Q4 decision says one path, USB: the Ethernet interface stays unimplemented (librevna.md §7 L5) | excluded |
 
 ## Summary and surprises
 

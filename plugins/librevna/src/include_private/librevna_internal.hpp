@@ -3,9 +3,9 @@
 
 #include <array>
 #include <chrono>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -18,10 +18,9 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "rfbench/transport/process.hpp"
-#include "rfbench/transport/scpi.hpp"
+#include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// The librevna plugin's internal interface: the LibreVnaDevice class, the tables of the GUI's choices, and the helpers that more than one
+// The librevna plugin's internal interface: the LibreVnaDevice class, the tables of the schema's choices, and the helpers that more than one
 // source file shares; everything else stays file-local.
 
 namespace rfbench::plugins::librevna {
@@ -32,162 +31,116 @@ using std::views::iota;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
-constexpr std::chrono::milliseconds slice{10};         // the longest sleep without a stop check
-constexpr std::chrono::milliseconds poll_interval{20}; // between two `FIN?` queries of a sweep
-constexpr std::chrono::milliseconds progress_interval{250};
-constexpr std::chrono::milliseconds connection_interval{2000}; // between two `DEV:CONN?` queries of a sweep
-constexpr std::chrono::milliseconds attach_timeout{3000};
-constexpr std::chrono::milliseconds gui_start_limit{10000};
-constexpr std::chrono::milliseconds gui_stop_grace{100};
-constexpr std::int64_t analyzer_points = 1001;      // what the analyzer mode delivers
+[[nodiscard]] inline SteadyTime steady_now() { return std::chrono::steady_clock::now(); }
+
+constexpr std::chrono::milliseconds slice{10};              // the longest sleep without a stop check
+constexpr std::chrono::milliseconds link_slice{20};         // the longest a single read of the link waits (librevna.md §2)
+constexpr std::chrono::milliseconds progress_interval{250}; // between two progress reports of a cycle
+constexpr std::chrono::milliseconds command_limit{5000};    // how long a command's Ack may take
+constexpr std::chrono::milliseconds read_pass_limit{50};    // the read pass of an acquire with nothing to do
+constexpr std::chrono::milliseconds observation_window{100}; // the passive look at open (librevna.md §2b)
+constexpr std::int64_t analyzer_points = 1001;              // what the analyzer mode delivers
+constexpr std::int64_t max_average_count = 65535;
 constexpr std::uint16_t usb_vendor_id = 0x1209;
 constexpr std::uint16_t usb_product_id = 0x4121;
-constexpr std::string_view not_connected = "Not connected";
 
-// The three modes of the GUI.
+// The three modes of the device.
 enum class Mode { vna, sa, gen };
 
-[[nodiscard]] std::string_view mode_command(Mode mode);              // `VNA`, `SA`, `GEN`
-[[nodiscard]] std::string_view mode_id(Mode mode);                   // `network_analyzer`, `analyzer`, `generator`
-[[nodiscard]] std::string_view mode_prefix(Mode mode);               // the command prefix of the acquisition: `VNA` or `SA`
-[[nodiscard]] std::optional<Mode> mode_from_command(std::string_view text);
+[[nodiscard]] std::string_view mode_id(Mode mode);              // `network_analyzer`, `analyzer`, `generator`
 [[nodiscard]] std::optional<Mode> mode_from_id(std::string_view id);
 
-// A choice of the GUI: the option id of the schema, the word the GUI uses and the tag value.
+// A choice of the schema: the option id, its UI label, the tag value and the number the device takes, 0 when the choice is the plugin's own.
 struct Option {
   std::string_view id;
-  std::string_view word;
+  std::string_view label;
   std::string_view tag_value;
+  std::int64_t code = 0;
 };
 
-inline constexpr std::array<Option, 5> detectors{{{"peak", "+PEAK", "peak"},
-                                                  {"neg_peak", "-PEAK", "neg_peak"},
-                                                  {"normal", "NORMAL", "normal"},
-                                                  {"sample", "SAMPLE", "sample"},
-                                                  {"average", "AVERAGE", "vendor:average"}}};
+// The detector options and the window options carry the firmware's numbers (FW SpectrumAnalyzer.hpp:8, FPGA.hpp:98).
+inline constexpr std::array<Option, 5> detectors{{{"peak", "+PEAK", "peak", 0},
+                                                  {"neg_peak", "-PEAK", "neg_peak", 1},
+                                                  {"normal", "NORMAL", "normal", 3},
+                                                  {"sample", "SAMPLE", "sample", 2},
+                                                  {"average", "AVERAGE", "vendor:average", 4}}};
 inline constexpr std::array<Option, 4> dft_windows{
-    {{"none", "NONE", ""}, {"kaiser", "KAISER", ""}, {"hann", "HANN", ""}, {"flattop", "FLATTOP", ""}}};
+    {{"none", "NONE", "", 0}, {"kaiser", "KAISER", "", 1}, {"hann", "HANN", "", 2}, {"flattop", "FLATTOP", "", 3}}};
 inline constexpr std::array<Option, 3> trace_modes{
-    {{"clear_write", "OVERWRITE", "clear_write"}, {"max_hold", "MAXHOLD", "max_hold"}, {"min_hold", "MINHOLD", "min_hold"}}};
+    {{"clear_write", "OVERWRITE", "clear_write", 0}, {"max_hold", "MAXHOLD", "max_hold", 0}, {"min_hold", "MINHOLD", "min_hold", 0}}};
 
 [[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
-[[nodiscard]] Option const *option_by_word(std::span<Option const> options, std::string_view word);
 
-// What the device reports about itself (`DEV:INF:LIM:*`), in the GUI's units.
-struct Limits {
-  double min_frequency_hz = 0;
-  double max_frequency_hz = 0;
-  double min_power_dbm = 0;
-  double max_power_dbm = 0;
-  double min_rbw_hz = 0;
-  double max_rbw_hz = 0;
-  double min_if_bandwidth_hz = 0;
-  double max_if_bandwidth_hz = 0;
-  std::int64_t max_points = 0;
-};
-
-// One trace of the GUI's table: its name and the parameter it shows (`S11`, `PORT1`), upper case.
-struct Trace {
-  std::string name;
-  std::string parameter;
-};
-
-// The settings of the current mode as the last read of them found them.
-struct Settings {
+// What the device holds in one mode: the plugin's copy of what it sent last and the answer of every read but the status
+// (librevna.md §2c). The three modes keep their copies apart, as the GUI's settings do; a fresh open fills them with what
+// a fresh GUI held (recorded 2026-12-12, librevna.md §2b).
+struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
-  std::int64_t points = 0;      // network analyzer
-  double bandwidth_hz = 0;      // IF bandwidth (network analyzer) or RBW (analyzer)
-  std::int64_t average_count = 1;
-  double level_dbm = 0;         // the stimulus (network analyzer), the tracking generator (analyzer) or the generator level
-  std::string calibration;      // network analyzer
-  std::string dft_window;       // analyzer, option id
-  std::string detector;         // analyzer, option id
-  std::string trace_mode;       // analyzer, option id
-  double generator_frequency_hz = 0; // generator mode
-  double generator_offset_hz = 0;    // tracking generator
-  std::int64_t generator_port = 1;   // 1 or 2: the port the output uses, also while it is off
-  bool generator_output = false;     // generator mode or tracking generator
+  std::int64_t average_count = 1; // trace[1].average_count, both sweep modes
+  std::int64_t points = 0;        // network analyzer: sweep.points
+  double if_bandwidth_hz = 0;     // network analyzer: if_bandwidth
+  double stimulus_dbm = 0;        // network analyzer: generator.level, the stimulus of the sweep
+  std::string sparameters = "forward"; // network analyzer: s_parameters.select
+  double rbw_hz = 0;              // analyzer: rbw
+  std::string detector = "peak";  // analyzer: detector
+  std::string dft_window = "kaiser"; // analyzer: dft_window
+  std::string trace_mode = "clear_write"; // analyzer: trace[1].mode
+  double tracking_level_dbm = 0;  // analyzer: generator.level, the tracking generator's
+  double tracking_offset_hz = 0;  // analyzer: generator.offset
+  double frequency_hz = 0;        // generator mode: generator.frequency
+  double level_dbm = 0;           // generator mode: generator.level
+  std::int64_t port = 1;          // analyzer and generator mode: generator.port
+  bool output = false;            // analyzer and generator mode: generator.output
 };
 
-// What the GUI held when the plugin attached and what the plugin has set since: acquire sends only the commands the state needs.
-struct GuiState {
-  bool single_vna = false; // single sweep mode of the network analyzer
-  bool single_sa = false;
-  std::string connected;   // the answer of `DEV:CONN?` at open
-  std::string sweep = "FREQUENCY";
-  std::string sweep_type = "LIN";
-};
-
-// A sweep that was started and whose frame has not been delivered.
-struct Pending {
+// One acquire cycle: the settings packet went out and the frame has not been delivered (librevna.md §2d). The points
+// accumulate by their point number; the frame carries the mean of the cycle's passes.
+struct Cycle {
   SteadyTime started{};
   WallTime wall_started{};
-  std::uint64_t sequence = 1;
-  Settings settings;
-  device::Values provenance;
-  bool uncalibrated = false;
-  std::vector<std::pair<std::string, std::string>> channels; // the channel ids and the traces they read
-  double last_frequency_hz = -1;
-  SteadyTime last_moved{};
+  SteadyTime last_packet{};
   SteadyTime last_progress{};
-  SteadyTime last_connection{};
-  bool restarted = false; // a sweep that did not start was stopped and started once more
+  std::uint64_t sequence = 1; // the settings sequence at the cycle start
+  ModeSettings settings;
+  device::Values provenance;
+  std::vector<std::string> channels;
+  bool zero_span = false;
+  std::int64_t points = 0;    // the points one pass carries
+  std::int64_t passes = 0;    // the passes that arrived complete
+  std::vector<std::vector<std::complex<double>>> sums; // [channel][point], the network analyzer
+  std::vector<double> level_sums;                      // [point], the analyzer's linear levels
+  std::vector<std::uint32_t> counts;                   // [point], the passes each point arrived in
+  std::vector<double> frequencies;                     // [point], Hz
+  std::vector<double> times_us;                        // [point], the device's µs in zero span
+  bool lost = false;    // a point number was missed or repeated within a pass
+  std::uint16_t next_point = 0; // the point number the next packet should carry
 };
 
-// The window a write's start, stop, center and span entries end with.
+// The window a write's start, stop, center and span entries end with (window.cpp).
 struct WindowPlan {
-  std::vector<std::size_t> indices;  // the entries, in request order
+  std::vector<std::size_t> indices; // the entries, in request order
   double start_hz = 0;
   double stop_hz = 0;
-  bool collapsed = false;            // an entry inverted the window and no later edge entry restored it
-  bool rejected = false;             // a negative span leaves no edge to keep
+  bool collapsed = false; // an entry inverted the window and no later edge entry restored it
+  bool rejected = false;  // a negative span leaves no edge to keep
 };
 
-// The text helpers of parse.cpp: numbers, lists and the replies of the GUI.
-[[nodiscard]] std::string_view trim(std::string_view text);
-[[nodiscard]] std::optional<double> parse_number(std::string_view text);
-[[nodiscard]] std::optional<bool> parse_bool(std::string_view text);
-[[nodiscard]] std::vector<std::string> split_list(std::string_view text);
-[[nodiscard]] std::string upper(std::string_view text);
-[[nodiscard]] std::string lower(std::string_view text);
-[[nodiscard]] std::string format_integer(double value);
-[[nodiscard]] std::string format_general(double value);
-
-// The points of a trace reply `[a,b,c],[a,b,c],...`; `second` is empty for two numbers per point.
-struct TracePoints {
-  std::vector<double> frequency_hz;
-  std::vector<float> first;
-  std::vector<float> second;
-};
-[[nodiscard]] std::optional<TracePoints> parse_trace_data(std::string_view text, std::size_t numbers);
-
-// The GUI program and its private configuration (gui_process.cpp).
-[[nodiscard]] std::vector<std::filesystem::path> default_gui_folders();
-[[nodiscard]] device::Result<std::filesystem::path> find_gui(std::vector<std::filesystem::path> const &folders);
-
-// The private GUI of a serial-form open.
-struct PrivateGui {
-  std::unique_ptr<transport::ChildProcess> process;
-  std::unique_ptr<transport::Stream> stream;
-  std::filesystem::path folder;
-  std::uint16_t port = 0;
-};
-[[nodiscard]] device::Result<PrivateGui> start_private_gui(std::filesystem::path const &program, std::string const &serial,
-                                                           device::Host &host, device::Progress &progress);
-void remove_private_folder(std::filesystem::path const &folder);
-
-// The window rule of a write (window.cpp): the valid entries `sweep.start`, `sweep.stop`, `sweep.center` and `sweep.span` of `changes` applied
-// in request order to the window the device holds.
 struct HzRange {
   double low_hz;
   double high_hz;
 };
 [[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed);
 
-// The Error factory of the plugin's messages.
+// The Error factories of the plugin's messages.
 inline device::Error device_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::device_error, .message = "librevna: " + std::move(message), .id = std::move(id)};
+}
+inline device::Error invalid_error(std::string message, device::Id id = {}) {
+  return device::Error{.code = device::Code::invalid_argument, .message = "librevna: " + std::move(message), .id = std::move(id)};
+}
+inline device::Error unsupported_error(std::string message, device::Id id = {}) {
+  return device::Error{.code = device::Code::unsupported, .message = "librevna: " + std::move(message), .id = std::move(id)};
 }
 
 // The value as a number: an integer counts for a real parameter.
@@ -196,17 +149,16 @@ inline device::Error device_error(std::string message, device::Id id = {}) {
 // One open LibreVNA. Every method runs on the caller's one thread (device model §4.1); no locks inside.
 class LibreVnaDevice final : public device::Device {
 public:
-  LibreVnaDevice(std::unique_ptr<transport::Stream> stream, std::unique_ptr<transport::ChildProcess> gui, device::Host &host,
-                 LibreVnaOptions options);
+  LibreVnaDevice(std::unique_ptr<PacketLink> link, device::Host &host, LibreVnaOptions options);
   LibreVnaDevice(LibreVnaDevice const &) = delete;
   LibreVnaDevice &operator=(LibreVnaDevice const &) = delete;
   LibreVnaDevice(LibreVnaDevice &&) = delete;
   LibreVnaDevice &operator=(LibreVnaDevice &&) = delete;
 
-  /** Puts the GUI and the LibreVNA in the state the plugin's document names for close; it reads nothing and waits for nothing. */
+  /** Closes without sending anything (librevna.md §2b): it drops the buffered input and releases the link, which closes the handle. */
   ~LibreVnaDevice() override;
 
-  /** Runs the open sequence on a device that has its stream; on failure the device is destroyed and with it the GUI it started. */
+  /** Runs the open sequence on a device that has its link; on failure the device is destroyed and with it the link. */
   [[nodiscard]] device::Result<void> open(device::Progress &progress);
 
   device::Schema schema() override { return current_schema; }
@@ -216,7 +168,7 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // Makes the running call's Progress the one the Scpi abort callback asks; the previous one is put back at the end.
+  // Makes the running call's Progress the one the waits ask; the previous one is put back at the end.
   class Current {
   public:
     Current(LibreVnaDevice &device, device::Progress *progress) : device{device}, previous{device.current} { device.current = progress; }
@@ -231,43 +183,38 @@ private:
     device::Progress *previous;
   };
 
-  // The commands (librevna_device.cpp): every one passes the never-send guard.
-  [[nodiscard]] device::Result<std::string> ask(std::string_view query);
-  [[nodiscard]] device::Result<double> ask_number(std::string_view query);
-  [[nodiscard]] device::Result<std::vector<double>> ask_numbers(std::initializer_list<std::string_view> queries);
-  [[nodiscard]] device::Result<bool> ask_bool(std::string_view query);
-  [[nodiscard]] device::Result<void> check(std::string_view command);
-  [[nodiscard]] device::Result<void> send(std::string_view command);
-  void send_ignored(std::string_view command);
+  // The packet layer (librevna_device.cpp): every send passes the never-send guard.
+  [[nodiscard]] device::Result<void> command(Packet const &packet, device::Sink *sink = nullptr);
+  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type, device::Sink *sink = nullptr);
+  // Dispatches one received packet: datapoints join the pending cycle, a status packet updates the copies.
+  void handle_packet(Packet const &packet, device::Sink *sink);
   [[nodiscard]] bool stop_requested() const;
-  [[nodiscard]] device::Result<void> sleep_checked(std::chrono::milliseconds duration);
+  // SetIdle without asking the caller's stop: the device goes idle although the call that asked to stop is ending.
+  [[nodiscard]] device::Result<void> set_idle();
+  static void accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle);
+  static void accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle);
 
   // The open sequence (librevna_device.cpp).
-  device::Result<void> read_found_state();
-  device::Result<void> read_running();
-  device::Result<void> send_cls();
-  device::Result<void> connect_device();
-  device::Result<void> read_open_mode();
   device::Result<void> read_identity();
-  device::Result<void> read_limits();
+  device::Result<void> observe();
+  void apply_defaults();
 
-  // The state of a mode (settings.cpp).
-  device::Result<void> read_mode_state(Mode target);
-  device::Result<void> read_traces(Mode target);
-  device::Result<void> read_settings();
-  device::Result<void> read_status();
-  device::Result<void> set_sparameters(bool full);
-  [[nodiscard]] std::optional<std::string> trace_of(std::string_view parameter) const;
-  [[nodiscard]] std::vector<std::pair<std::string, std::string>> channels() const;
-  [[nodiscard]] std::string sparameter_set() const;
+  // The settings and the packets they build (settings.cpp).
+  [[nodiscard]] ModeSettings &active();
+  [[nodiscard]] ModeSettings const &active() const;
+  [[nodiscard]] Packet sweep_packet() const;
+  [[nodiscard]] Packet generator_packet() const;
+  void apply_status(DeviceStatus const &status, device::Sink *sink);
+  [[nodiscard]] std::uint16_t stages_word() const;
 
   // The values and the schema (schema.cpp).
   [[nodiscard]] device::Schema build_schema(Mode target) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Value shape_value(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] bool known_in_any_mode(device::Id const &id) const;
-  [[nodiscard]] double max_level_dbm() const;
+  [[nodiscard]] std::vector<std::string> channels() const;
 
   // Write (read_write.cpp).
   struct WriteState;
@@ -276,9 +223,8 @@ private:
   device::Result<void> apply_sparameters(WriteState &state);
   device::Result<void> apply_window(WriteState &state);
   device::Result<void> apply_entries(WriteState &state);
-  device::Result<void> apply_command(WriteState &state, std::size_t index, std::string const &command);
-  [[nodiscard]] std::string entry_command(std::string_view id, device::Value const &value);
-  device::Result<std::optional<std::string>> read_live(std::vector<device::Id> const &wanted);
+  bool apply_choice(std::string_view id, device::Value const &value);
+  void apply_number(std::string_view id, double number);
   void conclude(WriteState &state);
   [[nodiscard]] bool validate_entries(WriteState &state);
   [[nodiscard]] device::WriteReport report_of(WriteState &state);
@@ -286,47 +232,33 @@ private:
                                                          device::Schema const &target_schema) const;
 
   // Acquire (acquire.cpp).
-  device::Result<bool> poll_status(device::Sink &sink); // true: the mode changed
-  device::Result<void> start_sweep();
-  device::Result<bool> wait_for_sweep(device::Sink &sink); // false: a stop ended the wait
-  device::Result<bool> begin_sweep(device::Sink &sink);
-  device::Result<void> restart_if_not_started(Pending &sweep);
-  device::Result<void> deliver_sweep(device::Sink &sink);
-  void report_progress(device::Sink &sink, Pending &sweep);
-  device::Result<void> stop_sweep();
-  device::Result<void> prepare_sweep();
-  [[nodiscard]] device::Frame build_frame(Pending const &sweep, std::vector<TracePoints> const &data, WallTime finished) const;
+  device::Result<void> start_cycle(device::Sink &sink);
+  static void report_progress(Cycle const &cycle, device::Sink &sink);
+  device::Result<void> finish_cycle(device::Sink &sink);
+  device::Result<void> read_pass(device::Sink &sink);
+  [[nodiscard]] device::Result<bool> wait_for_cycle(device::Sink &sink); // true: the cycle's passes are all in
+  [[nodiscard]] device::Frame build_frame(Cycle const &cycle, WallTime finished);
 
-  transport::Scpi scpi;
-  std::unique_ptr<transport::ChildProcess> gui;
+  std::unique_ptr<PacketLink> link;
   device::Host &host;
   LibreVnaOptions options;
   device::Progress *current = nullptr;
 
-  bool identified = false;
-  bool connected_by_us = false;
-  std::string gui_version;
+  DeviceInfo info;
   std::string firmware;
   std::string hardware;
-  Limits limits;
-  GuiState gui_state;
-
   Mode mode = Mode::vna;
-  Settings settings;
-  std::vector<Trace> traces;
-  bool traces_changed = false; // a read found a trace table the schema does not describe
+  std::array<ModeSettings, 3> settings; // indexed by the mode
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool fresh_session = true; // no sweep has been started in this session: the first one starts from a stopped acquisition
-  bool sweeping = false;
+  bool sweeping = false; // true from a settings packet until SetIdle (librevna.md §2c)
   bool pll_unlocked = false;
   bool level_error = false;
   bool adc_overload = false;
   std::uint64_t settings_sequence = 1;
-
-  std::optional<Pending> pending;
-  SteadyTime last_status{};
+  std::optional<Cycle> pending;
+  std::vector<float> trace_hold; // the analyzer's held linear levels, reset by a shapes_data write (librevna.md §2e)
 };
 
 } // namespace rfbench::plugins::librevna

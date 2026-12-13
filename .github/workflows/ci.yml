@@ -25,9 +25,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 🔧 Install Ninja and GCC 14
+      - name: 🔧 Install Ninja, GCC 14 and libusb-1.0
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14
+          sudo apt-get update && sudo apt-get install -y ninja-build gcc-14 g++-14 libusb-1.0-0-dev
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
 

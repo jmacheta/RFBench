@@ -1,28 +1,30 @@
 #ifndef RFBENCH_LIBREVNA_TEST_SUPPORT_HPP
 #define RFBENCH_LIBREVNA_TEST_SUPPORT_HPP
 
-// What the unit tests of the librevna plugin share: the Progress and Sink, the host, the way a fake GUI is opened in either address form,
-// and helpers over the values a device returns. The replies of the fake GUI are scripted from the document, not recorded.
+// What the unit tests of the librevna plugin share: the Progress and Sink, the host, and a device opened over the
+// scripted fake. The fake device is scripted from the document, not recorded; no hardware is touched here.
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
-#include <fstream>
-#include <memory>
+#include <chrono>
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
-#include "fake_gui.hpp"
+#include "fake_device.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/plugins/librevna/librevna_device.hpp"
 
 namespace rfbench::librevna_test {
 
 using namespace rfbench::device;
 using namespace rfbench::plugins::librevna;
+using namespace std::chrono_literals;
 
 class QuietHost final : public Host {
 public:
@@ -30,8 +32,8 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
-// The Progress and Sink of a test: it keeps what the plugin reports and returns the stop reason the test set, or one set after a number of
-// frames.
+// The Progress and Sink of a test: it keeps what the plugin reports and returns the stop reason the test set, or one set
+// after a number of frames.
 class TestSink final : public Sink {
 public:
   void report(double fraction, [[maybe_unused]] std::string_view note) override {
@@ -94,52 +96,29 @@ private:
   std::vector<std::pair<Values, std::uint64_t>> changes;
 };
 
-// The options of a test: status polls and the stall limit as the test needs them.
-inline LibreVnaOptions test_options(std::chrono::milliseconds status_interval = 10s, std::chrono::milliseconds stall_limit = 60s,
-                                    std::chrono::milliseconds start_limit = 2500ms) {
+// The options of a test: the stall limit as the test needs it (librevna.md §2b, the only knob).
+inline LibreVnaOptions test_options(std::chrono::milliseconds stall_limit = 60s) {
   LibreVnaOptions options;
-  options.status_interval = status_interval;
   options.stall_limit = stall_limit;
-  options.start_limit = start_limit;
-  options.connect_delay = 0ms; // the fake GUI has no settling device
   return options;
 }
 
-// A device opened over a fake GUI, with what the test needs to look at.
+// A device opened over the scripted fake, with what the test needs to look at.
 struct Session {
-  std::shared_ptr<FakeGui> gui = std::make_shared<FakeGui>();
+  std::shared_ptr<FakeDevice> fake = std::make_shared<FakeDevice>();
   QuietHost host;
   TestSink sink;
   std::unique_ptr<Device> device;
-  std::filesystem::path folder; // the private folder of the serial form
   Error error{Code::device_error, "", ""};
 
-  // Opens the attach form: no GUI process.
-  bool open_attached(LibreVnaOptions options = test_options()) {
-    auto opened = open_librevna(std::make_unique<FakeStream>(gui), nullptr, host, sink, std::move(options));
+  bool open(LibreVnaOptions options = test_options()) {
+    auto opened = open_librevna(std::make_unique<FakeLink>(fake), host, sink, std::move(options));
     return finish(std::move(opened));
   }
-
-  // Opens the serial form: a harmless program stands in for the private GUI, and a private folder is made for the device to remove.
-  bool open_private(LibreVnaOptions options = test_options()) {
-    std::string pattern = (std::filesystem::temp_directory_path() / "rfbench-librevna-testXXXXXX").string();
-    if (::mkdtemp(pattern.data()) == nullptr) {
-      return false;
-    }
-    folder = pattern;
-    options.private_folder = folder;
-    options.serial = "209D30805532";
-    auto process = transport::ChildProcess::start("/bin/sleep", {"31337"}, {});
-    if (!process.has_value()) {
-      return false;
-    }
-    auto opened = open_librevna(std::make_unique<FakeStream>(gui), std::make_unique<transport::ChildProcess>(std::move(process.value())), host, sink,
-                                std::move(options));
-    return finish(std::move(opened));
-  }
-
   Result<Values> read_all() { return device->read({}, sink); }
+  Result<Values> read(std::initializer_list<Id> ids) { return device->read({ids.begin(), ids.end()}, sink); }
   Result<WriteReport> write(Values const &changes) { return device->write(changes, sink); }
+  Result<Values> run(std::string_view action) { return device->run(std::string{action}, {}, sink); }
 
 private:
   bool finish(Result<std::unique_ptr<Device>> opened) {
@@ -162,18 +141,39 @@ inline Parameter const *find_parameter(Schema const &schema, std::string_view id
   return found == schema.parameters.end() ? nullptr : &*found;
 }
 
-// The commands a test expects, as the plugin sends them.
-using Commands = std::vector<std::string>;
-
-// How many processes have the given text in their command line; /proc is read, nothing is signalled.
-inline int count_processes_with(std::string_view text) {
-  int count = 0;
-  for (auto const &entry : std::filesystem::directory_iterator{"/proc"}) {
-    std::ifstream file{entry.path() / "cmdline"};
-    std::string line{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    count += line.find(text) != std::string::npos ? 1 : 0;
+// One value of a read, or a monostate the test reports on.
+inline Value read_one(Session &session, std::string const &id) {
+  auto const values = session.read({id});
+  EXPECT_TRUE(values.has_value()) << (values.has_value() ? "" : values.error().message);
+  if (!values.has_value()) {
+    return {};
   }
-  return count;
+  auto const found = find_value(values.value(), id);
+  return found != nullptr ? *found : Value{};
+}
+
+// A text value, the way the choice entries arrive.
+inline Value text(std::string value) { return Value{std::move(value)}; }
+
+// A write the test expects to pass: every entry applied or coerced, none rejected.
+inline void write_ok(Session &session, Values const &changes, char const *what) {
+  auto const report = session.write(changes);
+  ASSERT_TRUE(report.has_value()) << what << ": " << (report.has_value() ? "" : report.error().message);
+  for (auto const &result : report.value().results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
+  }
+}
+
+// Acquire until the fake generated `count` points, then pause: the cycle stays pending, the device keeps sweeping.
+inline void pause_mid_cycle(Session &session, std::int64_t count, TestSink &sink) {
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] { outcome = session.device->acquire(sink); }};
+  for (int attempt = 0; attempt < 400 && session.fake->generated_points() < count; ++attempt) {
+    std::this_thread::sleep_for(5ms);
+  }
+  sink.request(StopReason::pause);
+  acquiring.join();
+  ASSERT_TRUE(outcome.has_value()) << (outcome->has_value() ? "" : outcome->error().message);
 }
 
 } // namespace rfbench::librevna_test

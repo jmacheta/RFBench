@@ -1,14 +1,15 @@
-// acquire of the librevna plugin: single sweeps polled, frames, pause, idle, stalls, lost devices and status polls (doc/plugins/librevna.md
-// §2d). The replies of the fake GUI are scripted from the document, not recorded; the trace of the first analyzer sweep is the reply the
-// bench unit gave to `SA:TRAC:DATA?` (tests/data/SaTraceReply.txt).
+// The acquire cycle of the plugin (doc/plugins/librevna.md §2d): one frame per cycle in each mode, the averaging,
+// the arming, the stops, the stall, the status changes, the missing points and the zero-span time axis. The fake
+// device is scripted from the document, not recorded; no hardware is touched here.
 
-#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <complex>
-#include <fstream>
-#include <functional>
-#include <sstream>
+#include <cstdint>
+#include <limits>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -17,68 +18,15 @@
 namespace {
 
 using namespace rfbench::librevna_test;
+using namespace rfbench::plugins::librevna;
+using namespace std::chrono_literals;
 
-bool wait_until(std::function<bool()> const &condition, std::chrono::milliseconds limit = 5s) {
-  auto const end = std::chrono::steady_clock::now() + limit;
-  while (!condition()) {
-    if (std::chrono::steady_clock::now() > end) {
-      return false;
-    }
-    std::this_thread::sleep_for(2ms);
-  }
-  return true;
-}
-
-std::string recorded_trace() {
-  std::ifstream const file{std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / "SaTraceReply.txt"};
-  std::stringstream text;
-  text << file.rdbuf();
-  std::string reply = text.str();
-  while (reply.ends_with('\n')) {
-    reply.pop_back();
-  }
-  return reply;
-}
-
-// An attached GUI, connected; the continuous flag is off so that acquire sweeps only when a test arms it.
-void attach(Session &session, std::string mode, LibreVnaOptions options = test_options()) {
-  session.gui->connected = "209D30805532";
-  session.gui->mode = std::move(mode);
-  ASSERT_TRUE(session.open_attached(std::move(options)));
-  ASSERT_TRUE(session.write({{"continuous", false}}).has_value());
-}
-
-// Runs acquire on a thread; the result is there once `finished` is true.
-class AcquireThread {
-public:
-  AcquireThread(Device &device, Sink &sink) : worker{[this, &device, &sink] {
-    result = device.acquire(sink);
-    finished = true;
-  }} {}
-  AcquireThread(AcquireThread const &) = delete;
-  AcquireThread &operator=(AcquireThread const &) = delete;
-  AcquireThread(AcquireThread &&) = delete;
-  AcquireThread &operator=(AcquireThread &&) = delete;
-  ~AcquireThread() { worker.join(); }
-
-  std::atomic<bool> finished{false};
-  Result<void> result;
-
-private:
-  std::thread worker;
-};
-
-TEST(LibreVna, ALibreVnaSweepsOnceInTheAnalyzerMode) {
+TEST(LibreVna, ALibreVnaAnalyzerCycleDeliversTheTraceFrame) {
   Session session;
-  session.gui->sa_start = 432920000;
-  session.gui->sa_stop = 434920000;
-  session.gui->trace_reply = recorded_trace();
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const before = session.gui->command_count();
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3}}, "the analyzer write");
+  session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.gui->commands_from(before),
-            (Commands{"SA:ACQ:STOP", "SA:ACQ:SINGLE TRUE", "SA:ACQ:RUN", "SA:ACQ:FIN?", "SA:ACQ:FIN?", "SA:TRAC:DATA? PORT1", "DEV:STA:ADCOVER?"}));
   auto const frames = session.sink.received_frames();
   ASSERT_EQ(frames.size(), 1U);
   Frame const &frame = frames.front();
@@ -86,334 +34,261 @@ TEST(LibreVna, ALibreVnaSweepsOnceInTheAnalyzerMode) {
   ASSERT_EQ(frame.channels.size(), 1U);
   EXPECT_EQ(frame.channels.front().id, "trace[1]");
   EXPECT_EQ(frame.channels.front().unit, "dBm");
-  auto const &levels = std::get<std::vector<float>>(frame.channels.front().data);
-  ASSERT_EQ(levels.size(), 1001U);
-  EXPECT_FLOAT_EQ(levels.front(), -105.021F);
-  EXPECT_FLOAT_EQ(levels.back(), -100.307F);
-  auto const &grid = std::get<Grid>(frame.x.points);
-  EXPECT_EQ(grid.start, 432920000);
-  EXPECT_EQ(grid.stop, 434920000);
-  EXPECT_EQ(grid.count, 1001U);
+  auto const *levels = std::get_if<std::vector<float>>(&frame.channels.front().data);
+  ASSERT_TRUE(levels != nullptr);
+  EXPECT_EQ(levels->size(), 1001U);
+  EXPECT_TRUE(std::ranges::all_of(*levels, [](float level) { return std::isfinite(level); }));
+  EXPECT_FLOAT_EQ(levels->front(), 0.0F); // the fake's level is 1.0 linear, 0 dBm
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_TRUE(grid != nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(frame.settings_sequence, 1U);
-  EXPECT_FALSE(frame.uncalibrated); // the analyzer applies no user calibration
-  EXPECT_FALSE(frame.overload);
-  EXPECT_EQ(std::get<double>(*find_value(frame.provenance, "rbw")), 10000);
-  EXPECT_EQ(std::get<std::string>(*find_value(frame.provenance, "mode")), "analyzer");
-  EXPECT_LE(frame.time_start, frame.time);
-  auto const values = session.read_all();
-  EXPECT_FALSE(std::get<bool>(*find_value(values.value(), "sweeping")));
+  EXPECT_NEAR(grid->start, 432.92e6, 1.0);
+  EXPECT_NEAR(grid->stop, 434.92e6, 1.0);
+  EXPECT_EQ(grid->count, 1001U);
+  EXPECT_FALSE(frame.uncalibrated); // the analyzer mode carries no S-parameters
+  EXPECT_TRUE(frame.complete);
+  EXPECT_FALSE(frame.gap);
+  EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping"))); // the cycle ended with SetIdle
+  EXPECT_FALSE(session.fake->device_sweeping());
 }
 
-TEST(LibreVna, ALibreVnaSweepsOnceInTheNetworkAnalyzerMode) {
+TEST(LibreVna, ALibreVnaNetworkAnalyzerCycleDeliversTheSFrame) {
   Session session;
-  attach(session, "VNA");
-  ASSERT_TRUE(session.write({{"s_parameters.select", Value{std::string{"forward"}}}, {"sweep.start", 400e6}, {"sweep.stop", 500e6},
-                             {"sweep.points", std::int64_t{101}}}).has_value());
-  session.gui->calibration = "None";
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const before = session.gui->command_count();
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.start", 400e6}, {"sweep.stop", 500e6}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}},
+           "the network analyzer write");
+  session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.gui->commands_from(before),
-            (Commands{"VNA:ACQ:STOP", "VNA:ACQ:SINGLE TRUE", "VNA:ACQ:RUN", "VNA:ACQ:FIN?", "VNA:ACQ:FIN?", "VNA:TRAC:DATA? S11", "VNA:TRAC:DATA? S21", "DEV:STA:ADCOVER?"}));
   auto const frames = session.sink.received_frames();
   ASSERT_EQ(frames.size(), 1U);
   Frame const &frame = frames.front();
   EXPECT_EQ(frame.stream, "s_parameters");
   ASSERT_EQ(frame.channels.size(), 2U);
-  EXPECT_EQ(frame.channels.at(0).id, "s11");
+  EXPECT_EQ(frame.channels.front().id, "s11");
   EXPECT_EQ(frame.channels.at(1).id, "s21");
-  EXPECT_EQ(frame.channels.at(0).unit, "");
-  auto const &s11 = std::get<std::vector<std::complex<float>>>(frame.channels.at(0).data);
-  ASSERT_EQ(s11.size(), 101U);
-  EXPECT_FLOAT_EQ(s11.at(1).real(), 0.1F);
-  EXPECT_FLOAT_EQ(s11.at(1).imag(), -0.03F);
-  auto const &grid = std::get<Grid>(frame.x.points);
-  EXPECT_EQ(grid.start, 400e6);
-  EXPECT_EQ(grid.stop, 500e6);
-  EXPECT_EQ(grid.count, 101U);
-  EXPECT_TRUE(frame.uncalibrated);
-  EXPECT_EQ(frame.settings_sequence, session.sink.received_frames().front().settings_sequence);
-  EXPECT_NE(find_value(frame.provenance, "if_bandwidth"), nullptr);
+  auto const *s11 = std::get_if<std::vector<std::complex<float>>>(&frame.channels.front().data);
+  auto const *s21 = std::get_if<std::vector<std::complex<float>>>(&frame.channels.at(1).data);
+  ASSERT_TRUE(s11 != nullptr);
+  ASSERT_TRUE(s21 != nullptr);
+  EXPECT_EQ(s11->size(), 11U);
+  // The fake's receiver values: P1 0.5, P2 0.25, REF 1.0 — the GUI's ratio without calibration (§2e).
+  EXPECT_FLOAT_EQ(s11->front().real(), 0.5F);
+  EXPECT_FLOAT_EQ(s21->front().real(), 0.25F);
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_NEAR(grid->start, 400e6, 1.0);
+  EXPECT_NEAR(grid->stop, 500e6, 1.0);
+  EXPECT_TRUE(frame.uncalibrated); // there is no error correction until Q8
+  EXPECT_TRUE(frame.complete);
+  EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
-TEST(LibreVna, AFrameOfACalibratedGuiIsNotUncalibrated) {
+TEST(LibreVna, ALibreVnaAverageCountMeansThePasses) {
   Session session;
-  session.gui->calibration = "SOLT";
-  attach(session, "VNA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3},
+                     {"trace[1].average_count", std::int64_t{2}}, {"generator.output", false}},
+           "the analyzer write");
+  session.fake->sa_level = 1.0F;
+  session.fake->second_pass_level = 0.5F;
+  session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  ASSERT_EQ(session.sink.received_frames().size(), 1U);
-  EXPECT_FALSE(session.sink.received_frames().front().uncalibrated);
-  EXPECT_EQ(session.sink.received_frames().front().channels.size(), 4U); // the GUI's four traces
-}
-
-TEST(LibreVna, AFrameOfANonUniformAxisCarriesTheFrequencyList) {
-  Session session;
-  session.gui->trace_reply = "[1000,-90],[2000,-91],[4000,-92]";
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.fake->generated_points(), 2002); // two passes of 1001 points, then the cycle ends
   auto const frames = session.sink.received_frames();
-  auto const &points = std::get<std::vector<double>>(frames.front().x.points);
-  EXPECT_EQ(points, (std::vector<double>{1000, 2000, 4000}));
+  ASSERT_EQ(frames.size(), 1U);
+  auto const *levels = std::get_if<std::vector<float>>(&frames.front().channels.front().data);
+  ASSERT_TRUE(levels != nullptr);
+  EXPECT_EQ(levels->size(), 1001U);
+  // The mean of the linear levels: (1.0 + 0.5) / 2 = 0.75, in dBm 20·log10(0.75).
+  EXPECT_NEAR(levels->front(), -2.49877F, 0.001F);
+  EXPECT_FALSE(session.fake->device_sweeping());
 }
 
-TEST(LibreVna, ALibreVnaPreparesTheGuiOnceForItsSweeps) {
+TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
   Session session;
-  session.gui->single_vna = false;
-  session.gui->sweep = "POWER";
-  session.gui->sweep_type = "LOG";
-  attach(session, "VNA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const before = session.gui->command_count();
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"continuous", false}}, "continuous off");
+  ASSERT_TRUE(session.run("single_sweep").has_value());
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  Commands const first_sweep = session.gui->commands_from(before);
-  EXPECT_EQ(Commands(first_sweep.begin(), first_sweep.begin() + 5), (Commands{"VNA:ACQ:STOP", "VNA:ACQ:SINGLE TRUE", "VNA:SWEEP FREQUENCY", "VNA:SWEEPTYPE LIN", "VNA:ACQ:RUN"}));
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const second = session.gui->command_count();
+  EXPECT_EQ(session.sink.received_frames().size(), 1U);
+  // The sweep is not armed again: the next acquire delivers nothing.
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.gui->commands_from(second).front(), "VNA:ACQ:RUN");
+  EXPECT_EQ(session.sink.received_frames().size(), 1U);
+}
+
+TEST(LibreVna, ALibreVnaContinuousDeliversFrameAfterFrame) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 2U);
 }
 
-TEST(LibreVna, ALibreVnaSweepsContinuouslyUntilItIsToldToStop) {
+TEST(LibreVna, ALibreVnaPauseKeepsTheCyclePending) {
   Session session;
-  attach(session, "SA");
-  ASSERT_TRUE(session.write({{"continuous", true}}).has_value());
-  session.sink.request_after_frames(3, StopReason::idle);
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.sink.received_frames().size(), 3U);
-  EXPECT_EQ(session.gui->runs(), 3);
-  EXPECT_EQ(session.gui->commands().back(), "DEV:STA:ADCOVER?"); // idle with nothing pending sends nothing
-}
-
-TEST(LibreVna, AnAcquireWithNothingToSweepOnlyPollsTheStatusAndReturns) {
-  Session session;
-  attach(session, "SA", test_options(0ms));
-  auto const before = session.gui->command_count();
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.gui->commands_from(before), (Commands{"DEV:MODE?", "DEV:STA:UNLO?", "DEV:STA:UNLEV?", "DEV:CONN?"}));
+  ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->budget = 5; // five points, then silence
+  pause_mid_cycle(session, 5, session.sink);
+  // The cycle stays pending and the device keeps sweeping: no SetIdle, no frame.
+  EXPECT_TRUE(session.fake->device_sweeping());
   EXPECT_TRUE(session.sink.received_frames().empty());
-  Session network;
-  attach(network, "VNA", test_options(0ms));
-  auto const first = network.gui->command_count();
-  ASSERT_TRUE(network.device->acquire(network.sink).has_value());
-  EXPECT_EQ(network.gui->commands_from(first), (Commands{"DEV:MODE?", "DEV:STA:UNLO?", "DEV:STA:UNLEV?", "DEV:CONN?", "VNA:CAL:ACTIVE?"}));
+  bool const saw_set_idle = std::ranges::any_of(session.fake->sent_packets(),
+                                                [](Packet const &packet) { return packet.type == PacketType::SetIdle; });
+  EXPECT_FALSE(saw_set_idle);
 }
 
-TEST(LibreVna, ALibreVnaReturnsOnPauseWithTheSweepPendingAndDeliversItNext) {
+TEST(LibreVna, ALibreVnaIdleStopsTheDevice) {
   Session session;
-  session.gui->polls_per_sweep = 100000;
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  {
-    AcquireThread acquire{*session.device, session.sink};
-    ASSERT_TRUE(wait_until([&] { return session.gui->runs() == 1; }));
-    session.sink.request(StopReason::pause);
-    ASSERT_TRUE(wait_until([&] { return acquire.finished.load(); }));
-    EXPECT_TRUE(acquire.result.has_value());
+  ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->budget = 5;
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] { outcome = session.device->acquire(session.sink); }};
+  for (int attempt = 0; attempt < 400 && static_cast<std::size_t>(session.fake->generated_points()) < 5; ++attempt) {
+    std::this_thread::sleep_for(5ms);
   }
+  session.sink.request(StopReason::idle);
+  acquiring.join();
+  ASSERT_TRUE(outcome.has_value()) << (outcome->has_value() ? "" : outcome->error().message);
+  // The idle stop sends SetIdle, drops the cycle and delivers no frame.
+  EXPECT_FALSE(session.fake->device_sweeping());
   EXPECT_TRUE(session.sink.received_frames().empty());
-  session.sink.request(StopReason::none);
-  auto const values = session.read_all(); // a read during the pending sweep leaves it pending
-  ASSERT_TRUE(values.has_value());
-  EXPECT_TRUE(std::get<bool>(*find_value(values.value(), "sweeping")));
-  session.gui->finish_soon();
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.sink.received_frames().size(), 1U);
-  EXPECT_EQ(session.gui->runs(), 1); // the pending sweep was read, no second one started
+  EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
-TEST(LibreVna, ALibreVnaStopsTheSweepOnIdle) {
+TEST(LibreVna, ALibreVnaStallTimesOut) {
   Session session;
-  session.gui->polls_per_sweep = 100000;
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  {
-    AcquireThread acquire{*session.device, session.sink};
-    ASSERT_TRUE(wait_until([&] { return session.gui->runs() == 1; }));
-    session.sink.request(StopReason::idle);
-    ASSERT_TRUE(wait_until([&] { return acquire.finished.load(); }));
-    EXPECT_TRUE(acquire.result.has_value());
-  }
-  Commands const sent = session.gui->commands();
-  EXPECT_EQ(sent.back(), "SA:ACQ:STOP");
+  ASSERT_TRUE(session.open(test_options(150ms))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->silent = true; // the sweep generates nothing at all
+  auto const acquired = session.device->acquire(session.sink);
+  ASSERT_FALSE(acquired.has_value());
+  EXPECT_EQ(acquired.error().code, Code::timeout);
+  // The abandoned cycle gets a best-effort SetIdle and is dropped.
+  EXPECT_FALSE(session.fake->device_sweeping());
   EXPECT_TRUE(session.sink.received_frames().empty());
-  session.sink.request(StopReason::none);
-  auto const before = session.gui->command_count();
-  ASSERT_TRUE(session.write({{"rbw", 50e3}}).has_value());
-  EXPECT_NE(session.gui->commands_from(before).front(), "SA:ACQ:STOP"); // nothing pending, nothing running: no stop first
+  EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
-TEST(LibreVna, ALibreVnaDropsAPendingSweepOnAShapesDataWrite) {
+TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   Session session;
-  session.gui->polls_per_sweep = 100000;
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  {
-    AcquireThread acquire{*session.device, session.sink};
-    ASSERT_TRUE(wait_until([&] { return session.gui->runs() == 1; }));
-    session.sink.request(StopReason::pause);
-    ASSERT_TRUE(wait_until([&] { return acquire.finished.load(); }));
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3}}, "the analyzer write");
+  session.fake->adc_overload = true; // the device reports an overload mid-sweep, and the script keeps it
+  session.fake->announce_after = 3;
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const changes = session.sink.received_changes();
+  bool const saw_overload = std::ranges::any_of(changes, [](auto const &entry) {
+    return std::ranges::any_of(entry.first, [](auto const &value) {
+      return value.first == "status.adc_overload" && std::get<bool>(value.second);
+    });
+  });
+  EXPECT_TRUE(saw_overload);
+  EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
+}
+
+TEST(LibreVna, ALibreVnaMissingPointsMarkTheFrameIncomplete) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->skip_point_at = 5; // the point number never arrives
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_FALSE(frames.front().complete);
+  auto const *s11 = std::get_if<std::vector<std::complex<float>>>(&frames.front().channels.front().data);
+  ASSERT_TRUE(s11 != nullptr);
+  EXPECT_EQ(s11->size(), 11U); // the frame carries the points that arrived at their pointNum positions
+  EXPECT_TRUE(std::isnan(s11->at(5).real()));
+  EXPECT_TRUE(std::isfinite(s11->at(4).real()));
+  EXPECT_TRUE(std::isfinite(s11->at(6).real()));
+}
+
+TEST(LibreVna, ALibreVnaGeneratorModeDeliversNoFrames) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("generator")}}, "the mode");
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.sink.received_frames().empty());
+  // The generator mode sends nothing but the mode switch's SetIdle and the reads of the open.
+  for (Packet const &packet : session.fake->sent_packets()) {
+    EXPECT_TRUE(packet.type == PacketType::RequestDeviceInfo || packet.type == PacketType::RequestDeviceStatus ||
+                packet.type == PacketType::SetIdle)
+        << std::string{packet_name(packet.type)};
   }
-  session.sink.request(StopReason::none);
-  auto const before = session.gui->command_count();
-  ASSERT_TRUE(session.write({{"continuous", true}}).has_value());
-  EXPECT_EQ(session.gui->command_count(), before); // a copy changes nothing on the device
-  ASSERT_TRUE(session.write({{"sweep.center", 150e6}}).has_value());
-  EXPECT_EQ(session.gui->commands_from(before).front(), "SA:ACQ:STOP");
-  session.gui->polls_per_sweep = 1;
-  session.sink.request_after_frames(1, StopReason::idle);
+}
+
+TEST(LibreVna, ALibreVnaZeroSpanFrameCarriesTimeAxis) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  // The analyzer's zero span: the frame's x is the device's own times in seconds (§2d).
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.start", 433.92e6}, {"sweep.stop", 433.92e6}, {"rbw", 100e3}}, "the zero span");
+  session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.gui->runs(), 2); // the next acquire started a new sweep
-  EXPECT_EQ(session.sink.received_frames().size(), 1U);
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames.front().x.unit, "s");
+  auto const *points = std::get_if<std::vector<double>>(&frames.front().x.points);
+  ASSERT_TRUE(points != nullptr);
+  EXPECT_EQ(points->size(), 1001U);
+  EXPECT_DOUBLE_EQ(points->front(), 0.0);
+  EXPECT_DOUBLE_EQ(points->at(1), 0.001);   // the fake's step is 1000 µs
+  EXPECT_DOUBLE_EQ(points->back(), 1.0);
+  // The network analyzer mode gets the same native time axis for free.
+  Session vna;
+  ASSERT_TRUE(vna.open()) << vna.error.message;
+  write_ok(vna, {{"sweep.start", 433.92e6}, {"sweep.stop", 433.92e6}, {"sweep.points", std::int64_t{11}}}, "the zero span");
+  vna.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(vna.device->acquire(vna.sink).has_value());
+  auto const vna_frames = vna.sink.received_frames();
+  ASSERT_EQ(vna_frames.size(), 1U);
+  EXPECT_EQ(vna_frames.front().x.unit, "s");
+  auto const *vna_points = std::get_if<std::vector<double>>(&vna_frames.front().x.points);
+  ASSERT_TRUE(vna_points != nullptr);
+  EXPECT_EQ(vna_points->size(), 11U);
+  EXPECT_DOUBLE_EQ(vna_points->back(), 0.01);
 }
 
-TEST(LibreVna, ALibreVnaTimesOutAStalledSweep) {
+TEST(LibreVna, ALibreVnaProgressReportsWhileSweeping) {
   Session session;
-  session.gui->stalled = true;
-  attach(session, "SA", test_options(10s, 400ms));
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const result = session.device->acquire(session.sink);
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().code, Code::timeout);
-  EXPECT_EQ(session.gui->commands().back(), "SA:ACQ:STOP");
-  auto const values = session.read_all();
-  EXPECT_FALSE(std::get<bool>(*find_value(values.value(), "sweeping")));
-}
-
-TEST(LibreVna, ALibreVnaStopsAndStartsASweepThatDoesNotStartOnce) {
-  Session session;
-  session.gui->lost_runs = 1;
-  session.gui->polls_per_sweep = 3;
-  attach(session, "SA", test_options(10s, 60s, 300ms));
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const before = session.gui->command_count();
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.sink.received_frames().size(), 1U);
-  Commands const sent = session.gui->commands_from(before);
-  EXPECT_EQ(std::ranges::count(sent, std::string{"SA:ACQ:RUN"}), 2); // the second RUN follows a STOP
-  EXPECT_EQ(std::ranges::count(sent, std::string{"SA:ACQ:STOP"}), 2); // the first before the sweep of a session, the second before the restart
-}
-
-TEST(LibreVna, ALibreVnaRestartsAStalledStartOnlyOnceAndThenTimesOut) {
-  Session session;
-  session.gui->lost_runs = 2;
-  attach(session, "SA", test_options(10s, 700ms, 200ms));
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const result = session.device->acquire(session.sink);
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().code, Code::timeout);
-  EXPECT_EQ(std::ranges::count(session.gui->commands(), std::string{"SA:ACQ:RUN"}), 2);
-}
-
-TEST(LibreVna, ALibreVnaReportsTheProgressOfASweep) {
-  Session session;
-  session.gui->polls_per_sweep = 50; // 50 polls of 20 ms
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  ASSERT_TRUE(session.open(test_options(600ms))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->budget = 0; // the sweep generates nothing: the wait reports, then stalls
+  auto const acquired = session.device->acquire(session.sink);
+  ASSERT_FALSE(acquired.has_value());
+  EXPECT_EQ(acquired.error().code, Code::timeout);
   auto const reports = session.sink.received_reports();
-  ASSERT_GE(reports.size(), 2U);
-  EXPECT_TRUE(std::ranges::is_sorted(reports));
-  EXPECT_GT(reports.back(), 0.5);
-  EXPECT_LE(reports.back(), 1.0);
+  EXPECT_FALSE(reports.empty());
+  EXPECT_TRUE(std::ranges::all_of(reports, [](double fraction) { return fraction >= 0.0 && fraction <= 1.0; }));
 }
 
-TEST(LibreVna, ALibreVnaReportsAGuiThatEndedAsDisconnected) {
+TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {
   Session session;
-  session.gui->end_on_run = true;
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const result = session.device->acquire(session.sink);
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().code, Code::disconnected);
-}
-
-TEST(LibreVna, ALibreVnaReportsAnUnpluggedLibreVnaAsDisconnected) {
-  Session status;
-  attach(status, "SA", test_options(0ms));
-  status.gui->connected = "Not connected";
-  auto const polled = status.device->acquire(status.sink);
-  ASSERT_FALSE(polled.has_value());
-  EXPECT_EQ(polled.error().code, Code::disconnected);
-  Session sweep;
-  sweep.gui->unplug_on_run = true;
-  sweep.gui->stalled = true;
-  attach(sweep, "SA");
-  ASSERT_TRUE(sweep.device->run("single_sweep", {}, sweep.sink).has_value());
-  auto const swept = sweep.device->acquire(sweep.sink);
-  ASSERT_FALSE(swept.has_value());
-  EXPECT_EQ(swept.error().code, Code::disconnected);
-}
-
-TEST(LibreVna, ALibreVnaRejectsATraceReplyThatIsNoListOfPoints) {
-  Session session;
-  session.gui->trace_reply = "[1,2],[3]";
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  auto const result = session.device->acquire(session.sink);
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().code, Code::device_error);
-  EXPECT_NE(result.error().message.find("[1,2],[3]"), std::string::npos);
-  EXPECT_TRUE(session.sink.received_frames().empty());
-  session.gui->trace_reply = "[1,2,3],[4,5,6]"; // three numbers where the analyzer has two
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  EXPECT_FALSE(session.device->acquire(session.sink).has_value());
-}
-
-TEST(LibreVna, APollOfTheStatusReportsWhatTheGuiChanged) {
-  Session session;
-  attach(session, "VNA", test_options(0ms));
-  session.gui->pll_unlocked = true;
-  session.gui->calibration = "SOLT";
+  ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->budget = 5;
+  pause_mid_cycle(session, 5, session.sink); // five of the eleven points are in, the cycle pending
+  session.sink.request(StopReason::none);
+  session.fake->budget = -1;                  // the generation goes on
+  session.fake->status_after_points = 2;     // the status answer waits for two points beside it
+  auto const status = session.read({"status.adc_overload"});
+  ASSERT_TRUE(status.has_value()) << status.error().message;
+  EXPECT_FALSE(std::get<bool>(status.value().front().second));
+  // The two datapoints the read waited through joined the pending cycle, so the frame is complete.
+  session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  auto const changes = session.sink.received_changes();
-  ASSERT_EQ(changes.size(), 1U);
-  EXPECT_EQ(std::get<bool>(*find_value(changes.front().first, "status.pll_unlocked")), true);
-  EXPECT_EQ(std::get<std::string>(*find_value(changes.front().first, "calibration.active")), "SOLT");
-  EXPECT_EQ(changes.front().second, 2U); // a calibration is a shapes_data change
-  EXPECT_EQ(session.sink.schema_changes.load(), 0);
-}
-
-TEST(LibreVna, APollOfTheStatusReportsAModeTheUserChangedAsASchemaChange) {
-  Session session;
-  attach(session, "VNA", test_options(0ms));
-  session.gui->mode = "SA";
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  auto const changes = session.sink.received_changes();
-  ASSERT_EQ(changes.size(), 1U);
-  EXPECT_EQ(std::get<std::string>(*find_value(changes.front().first, "mode")), "analyzer");
-  EXPECT_EQ(session.sink.schema_changes.load(), 1);
-  EXPECT_NE(find_parameter(session.device->schema(), "rbw"), nullptr);
-}
-
-TEST(LibreVna, TheGeneratorModeDeliversNoFrames) {
-  Session session;
-  attach(session, "GEN");
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_TRUE(session.sink.received_frames().empty());
-  EXPECT_EQ(session.gui->runs(), 0);
-}
-
-TEST(LibreVna, ALibreVnaClosesDuringASweepWithOnlyTheDisconnect) {
-  Session session;
-  session.gui->polls_per_sweep = 100000;
-  attach(session, "SA");
-  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
-  {
-    AcquireThread acquire{*session.device, session.sink};
-    ASSERT_TRUE(wait_until([&] { return session.gui->runs() == 1; }));
-    session.sink.request(StopReason::close);
-    ASSERT_TRUE(wait_until([&] { return acquire.finished.load(); }));
-    EXPECT_EQ(acquire.result.error().code, Code::cancelled);
-  }
-  auto const before = session.gui->command_count();
-  auto const began = std::chrono::steady_clock::now();
-  session.device.reset();
-  EXPECT_LT(std::chrono::steady_clock::now() - began, 200ms);
-  EXPECT_TRUE(session.gui->commands_from(before).empty()); // the GUI was connected before open: nothing is disconnected
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_TRUE(frames.front().complete);
+  auto const *s11 = std::get_if<std::vector<std::complex<float>>>(&frames.front().channels.front().data);
+  ASSERT_TRUE(s11 != nullptr);
+  EXPECT_EQ(s11->size(), 11U);
+  EXPECT_TRUE(std::ranges::all_of(*s11, [](std::complex<float> point) { return std::isfinite(point.real()); }));
 }
 
 } // namespace
