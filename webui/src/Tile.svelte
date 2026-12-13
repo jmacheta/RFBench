@@ -36,11 +36,11 @@
   const offers = $derived(schema === null ? [] : offersOf(schema));
   const streamCount = $derived(schema?.streams?.length ?? 0);
 
-  // A tile that names no stream of its device (it was just pointed at the device, or the stream is gone) takes the
-  // first offer that has its view, or the first offer.
+  // A tile whose stream and view its device no longer offers together (a new device, a mode change, a saved layout)
+  // takes an offer of its stream, else one with its view, else the first offer.
   $effect(() => {
-    if (schema !== null && stream === undefined && offers.length > 0) {
-      const next = offers.find((offer) => offer.view === tile.view) ?? offers[0];
+    if (schema !== null && !accepted && offers.length > 0) {
+      const next = offers.find((offer) => offer.stream === tile.stream) ?? offers.find((offer) => offer.view === tile.view) ?? offers[0];
       ops.onPatch({ stream: next.stream, view: next.view });
     }
   });

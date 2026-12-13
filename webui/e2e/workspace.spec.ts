@@ -263,6 +263,20 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   await expect(tiles(page)).toHaveCount(2);
 });
 
+test("a tile whose view its stream does not offer takes a view that does", async ({ page }) => {
+  await openAndTakeControl(page);
+  await preset(page, "2×2");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export" }).click();
+  const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
+  const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
+  const edited = { ...exported, tabs: [{ name: "Stale", root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };
+  await page.getByLabel("Layout file").setInputFiles({ name: "layout.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(edited)) });
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(page.getByText(/does not show the stream/)).toHaveCount(0);
+  await expect(tiles(page).first().locator("canvas").first()).toBeVisible();
+});
+
 test("on a narrow screen tiles keep their minimum size and the grid scrolls", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await openAndTakeControl(page);
