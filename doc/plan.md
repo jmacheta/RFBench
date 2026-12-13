@@ -686,7 +686,8 @@ alone has the data, and each computation is checked against the device's own res
 
 Fixes:
 - Q1: LibreVNA mode write during a running sweep fails with a stale `*ESR?` reply, so the analyzer mode shows no
-  plots (bench 2026-12-13). [ ] branch lvfix.
+  plots (bench 2026-12-13). [x] merge 52fe6b1: `ScpiDialect::abort_grace` (50 ms for LibreVNA) drops the reply
+  of an aborted query; hardware test of 8 mode switches under a sweep.
 - Q2: a tile whose view its stream no longer offers (a saved layout, a mode change) picks a view that does. [ ]
 
 Extensions:
