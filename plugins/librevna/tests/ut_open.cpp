@@ -76,7 +76,8 @@ TEST(LibreVna, ALibreVnaOpensTheAttachFormWithoutAnyWriteToAConnectedGui) {
   EXPECT_EQ(queries_in(session.gui->commands()), 31);
   EXPECT_EQ(session.gui->checks(), 0U);
   EXPECT_EQ(session.gui->vna_traces.size(), 4U);
-  auto const *const select = find_parameter(session.device->schema(), "s_parameters.select");
+  auto const schema = session.device->schema();
+  auto const *const select = find_parameter(schema, "s_parameters.select");
   ASSERT_NE(select, nullptr);
   EXPECT_EQ(select->access, Access::read_write);
 }
