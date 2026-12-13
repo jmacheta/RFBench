@@ -12,17 +12,21 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <ranges>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "rfbench/device/clock.hpp"
 
-#include "rsa_api.hpp"
+#include "rfbench/plugins/rsa/rsa_api.hpp"
 
 namespace rfbench::plugins::rsa::fake {
 
 namespace v = vendor;
+
+using std::views::enumerate;
+using std::views::iota;
 
 struct Device {
   std::string serial;
@@ -44,12 +48,12 @@ public:
   double max_center = 7.5e9;
   v::Spectrum_Limits limits{7.5e9, 1e3, 10e6, 10.0, 0, 0, 64001, 801};
   v::Spectrum_TraceInfo trace_info{0, 0};
-  std::vector<float> levels;          // the trace; empty: a ramp of traceLength points
-  std::optional<int> trace_points;    // what SPECTRUM_GetTrace reports as written, when not the requested count
-  int ready_after = 0;                // WaitForTraceReady calls that return "not ready" per acquisition
+  std::vector<float> levels;            // the trace; empty: a ramp of traceLength points
+  std::optional<int> trace_points;      // what SPECTRUM_GetTrace reports as written, when not the requested count
+  int ready_after = 0;                  // WaitForTraceReady calls that return "not ready" per acquisition
   device::ManualClock *clock = nullptr; // advanced by every not-ready wait
-  bool generator_stays_on = false;    // TRKGEN_SetEnable(false) has no effect
-  bool gnss_power_on = false;         // the antenna power at connect
+  bool generator_stays_on = false;      // TRKGEN_SetEnable(false) has no effect
+  bool gnss_power_on = false;           // the antenna power at connect
 
   // ---- state ----
   bool connected = false;
@@ -71,16 +75,17 @@ public:
   int acquisitions = 0;
   bool pending = false;
   int waits = 0;
+  bool gnss_power = false;
 
   Fake() { reset(); }
 
   void reset() {
-    std::scoped_lock const lock{mutex_};
-    gates_.clear();
-    failures_.clear();
-    counts_.clear();
-    coercions_.clear();
-    log_.clear();
+    std::scoped_lock const lock{mutex};
+    gates.clear();
+    failures.clear();
+    call_counts.clear();
+    coercions.clear();
+    call_log.clear();
     version = "1.0.0014";
     devices = {{"B010676", "RSA507A", 1}};
     nomenclature = "RSA507A";
@@ -113,57 +118,57 @@ public:
 
   // fail(function, status, nth): the nth call of the function from now on returns status and has no effect.
   void fail(std::string const &function, int status, int nth = 1) {
-    std::scoped_lock const lock{mutex_};
-    failures_[function].push_back({counts_[function] + nth, status});
+    std::scoped_lock const lock{mutex};
+    failures[function].push_back({call_counts[function] + nth, status});
   }
   // coerce(rbw -> actual): SPECTRUM_GetSettings reports actual as the RBW when rbw was set.
   void coerce(double rbw, double actual) {
-    std::scoped_lock const lock{mutex_};
-    coercions_[rbw] = actual;
+    std::scoped_lock const lock{mutex};
+    coercions[rbw] = actual;
   }
   // gate(function): the next calls of the function block until release(function).
   void gate(std::string const &function) {
-    std::scoped_lock const lock{mutex_};
-    gates_.insert(function);
+    std::scoped_lock const lock{mutex};
+    gates.insert(function);
   }
   void release(std::string const &function) {
     {
-      std::scoped_lock const lock{mutex_};
-      gates_.erase(function);
+      std::scoped_lock const lock{mutex};
+      gates.erase(function);
     }
-    cv_.notify_all();
+    cv.notify_all();
   }
   void release_all() {
     {
-      std::scoped_lock const lock{mutex_};
-      gates_.clear();
+      std::scoped_lock const lock{mutex};
+      gates.clear();
     }
-    cv_.notify_all();
+    cv.notify_all();
   }
 
   [[nodiscard]] std::vector<std::string> calls() const {
-    std::scoped_lock const lock{mutex_};
-    return log_;
+    std::scoped_lock const lock{mutex};
+    return call_log;
   }
   void clear_calls() {
-    std::scoped_lock const lock{mutex_};
-    log_.clear();
+    std::scoped_lock const lock{mutex};
+    call_log.clear();
   }
   [[nodiscard]] int count_of(std::string const &prefix) const {
     auto const all = calls();
-    return static_cast<int>(std::ranges::count_if(all, [&](std::string const &c) { return c.starts_with(prefix); }));
+    return static_cast<int>(std::ranges::count_if(all, [&](std::string const &call) { return call.starts_with(prefix); }));
   }
 
   // ---- the library ----
 
   // Logs the call, blocks on its gate and returns the scripted failure, or noError.
   v::ReturnStatus enter(std::string const &function, std::string const &args = {}) {
-    std::unique_lock lock{mutex_};
-    log_.push_back(function + (args.empty() ? "" : "(" + args + ")"));
-    int const n = ++counts_[function];
-    cv_.wait(lock, [&] { return !gates_.contains(function); });
-    auto &queue = failures_[function];
-    if (!queue.empty() && queue.front().first == n) {
+    std::unique_lock lock{mutex};
+    call_log.push_back(function + (args.empty() ? "" : "(" + args + ")"));
+    int const number = ++call_counts[function];
+    cv.wait(lock, [&] { return !gates.contains(function); });
+    auto &queue = failures[function];
+    if (!queue.empty() && queue.front().first == number) {
       auto const status = static_cast<v::ReturnStatus>(queue.front().second);
       queue.pop_front();
       return status;
@@ -171,9 +176,9 @@ public:
     return v::noError;
   }
 
-  static std::string num(double x) {
+  static std::string num(double value) {
     char buffer[32];
-    std::snprintf(buffer, sizeof buffer, "%.10g", x);
+    std::snprintf(buffer, sizeof buffer, "%.10g", value);
     return buffer;
   }
 
@@ -193,23 +198,21 @@ public:
     settings.verticalUnit = v::SpectrumVerticalUnit_dBm;
   }
 
-  bool gnss_power = false;
+  // The level the library holds for an RBW it was asked to set (a coerced read-back).
+  [[nodiscard]] double coerced_rbw(double rbw) const {
+    std::scoped_lock const lock{mutex};
+    auto const found = coercions.find(rbw);
+    return found == coercions.end() ? rbw : found->second;
+  }
 
 private:
-  mutable std::mutex mutex_;
-  std::condition_variable cv_;
-  std::set<std::string> gates_;
-  std::map<std::string, std::deque<std::pair<int, int>>> failures_;
-  std::map<std::string, int> counts_;
-  std::map<double, double> coercions_;
-  std::vector<std::string> log_;
-
-public:
-  double coerced_rbw(double rbw) const {
-    std::scoped_lock const lock{mutex_};
-    auto const found = coercions_.find(rbw);
-    return found == coercions_.end() ? rbw : found->second;
-  }
+  mutable std::mutex mutex;
+  std::condition_variable cv;
+  std::set<std::string> gates;
+  std::map<std::string, std::deque<std::pair<int, int>>> failures;
+  std::map<std::string, int> call_counts;
+  std::map<double, double> coercions;
+  std::vector<std::string> call_log;
 };
 
 inline Fake &fake() {
@@ -230,10 +233,10 @@ struct Calls {
       return s;
     }
     *n = static_cast<int>(fake().devices.size());
-    for (std::size_t i = 0; i < fake().devices.size(); ++i) {
-      ids[i] = fake().devices[i].id;
-      std::strncpy(serials[i], fake().devices[i].serial.c_str(), v::DEVSRCH_SERIAL_MAX_STRLEN - 1);
-      std::strncpy(types[i], fake().devices[i].type.c_str(), v::DEVSRCH_TYPE_MAX_STRLEN - 1);
+    for (auto const [index, device] : enumerate(fake().devices)) {
+      ids[index] = device.id;
+      std::strncpy(serials[index], device.serial.c_str(), v::DEVSRCH_SERIAL_MAX_STRLEN - 1);
+      std::strncpy(types[index], device.type.c_str(), v::DEVSRCH_TYPE_MAX_STRLEN - 1);
     }
     return v::noError;
   }
@@ -488,9 +491,9 @@ struct Calls {
     }
     fake().pending = false;
     int const points = fake().trace_points.value_or(max_points);
-    for (int i = 0; i < std::min(points, max_points); ++i) {
-      auto const index = static_cast<std::size_t>(i);
-      data[i] = index < fake().levels.size() ? fake().levels[index] : -100.0F + 0.01F * static_cast<float>(i);
+    for (auto const point : iota(0, std::min(points, max_points))) {
+      auto const index = static_cast<std::size_t>(point);
+      data[point] = index < fake().levels.size() ? fake().levels[index] : -100.0F + 0.01F * static_cast<float>(point);
     }
     *out_points = points;
     return v::noError;

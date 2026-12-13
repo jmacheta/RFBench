@@ -25,8 +25,11 @@ enum ReturnStatus : int {
   errorTransfer = 3002,
   errorFailed = 3004,
   errorDisconnectedDeviceRemoved = 3101,
-  errorDisconnectedIOFinishTransfer = 3106,
+  errorDisconnectedDeviceNodeChangedAndRemoved = 3102,
+  errorDisconnectedTimeoutWaitingForADcData = 3103,
+  errorDisconnectedIOBeginTransfer = 3104,
   errorOperationNotSupportedInSimMode = 3105,
+  errorDisconnectedIOFinishTransfer = 3106,
 };
 
 /** The array sizes of DEVICE_Search and DEVICE_GetInfo. */

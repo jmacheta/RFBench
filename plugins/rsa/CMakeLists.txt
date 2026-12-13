@@ -1,12 +1,27 @@
-# The rsa plugin: the Tektronix RSA507A behind its vendor library (doc/plugins/rsa.md). The device is a static library so the module and
-# the tests share it; no source file is compiled into two targets.
-add_library(rfbench_rsa STATIC rsa_device.cpp rsa_library.cpp)
-target_include_directories(rfbench_rsa PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# The rsa plugin: the Tektronix RSA507A behind its vendor library (doc/plugins/rsa.md). The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
+# (doc/architecture.md#project-layout): the vendor library and its status codes, the schema and the values, the read, the
+# write, the acquire loop and the frames, and the device and discovery seam.
+project(rsa LANGUAGES CXX)
+
+add_library(rfbench_rsa STATIC
+  src/rsa_device.cpp
+  src/library.cpp
+  src/schema.cpp
+  src/read.cpp
+  src/write.cpp
+  src/acquire.cpp
+)
+target_include_directories(
+  rfbench_rsa
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_link_libraries(rfbench_rsa PUBLIC rfbench_device rfbench_transport ${CMAKE_DL_LIBS})
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_rsa PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-rfbench_add_plugin(rsa SOURCES plugin.cpp)
+rfbench_add_plugin(rsa SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 
 if (RFBENCH_TESTS)

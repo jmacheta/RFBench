@@ -32,7 +32,7 @@ Step P10a implements the spectrum analyzer with the tracking generator, in proce
 
 ### 2b. The `Api` seam
 
-The plugin calls the vendor library only through `struct Api`, plain function pointers for exactly the functions below, in `plugins/rsa/rsa_api.hpp` (namespace `rfbench::plugins::rsa::vendor`, written
+The plugin calls the vendor library only through `struct Api`, plain function pointers for exactly the functions below, in `plugins/rsa/src/include/rfbench/plugins/rsa/rsa_api.hpp` (namespace `rfbench::plugins::rsa::vendor`, written
 from the header with its names, enum values and C layout; `static_assert`s check the layout). Production fills it with `dlsym`; unit tests fill it with a scripted fake (`tests/fake_rsa.hpp`: script,
 state and an ordered call log, mutex-protected, in a global that each test resets). Every interval of the plugin (status poll, the 10 min timeout, the 250 ms report) uses the injected clock.
 
@@ -53,7 +53,7 @@ The fake: each Get/Set pair is one state field; `SPECTRUM_GetSettings` gives `ac
 `ALIGN_RunAlignment` and `DEVICE_Reset` are not members, so no code can call them. The vendor structs and their enums are those of the header, written with its names: `Spectrum_Settings` (96 bytes; `span, rbw, enableVBW, vbw, traceLength, window, verticalUnit` and the `actual*` read-backs),
 `Spectrum_Limits` (56), `Spectrum_TraceInfo` (16: `timestamp`, `acqDataStatus`), `DEVICE_INFO` (600: six `char[100]`: `nomenclature, serialNum, apiVersion, fwVersion, fpgaVersion, hwVersion`). `acqDataStatus` bits: `ADC_OVERRANGE 0x1`, `REF_OSC_UNLOCK 0x2`, `LOW_SUPPLY_VOLTAGE 0x10`, `ADC_DATA_LOST 0x20`; others are ignored.
 
-Public functions of `plugins/rsa/rsa_device.hpp`, like `open_tinysa`: `library_candidates()` (§2a); `resolve_api(std::function<void *(char const *)> find_symbol)` (names the first missing function); `load_vendor_library(candidates)` (§2a); `claimed_serial()` (`std::optional<std::string>`, the serial of the process-wide claim); `wait_until_released(std::chrono::milliseconds)` (true when no claim exists, i.e. the disconnect has ended; the timeout is real time);
+Public functions of `plugins/rsa/src/include/rfbench/plugins/rsa/rsa_device.hpp`, like `open_tinysa`: `library_candidates()` (§2a); `resolve_api(std::function<void *(char const *)> find_symbol)` (names the first missing function); `load_vendor_library(candidates)` (§2a); `claimed_serial()` (`std::optional<std::string>`, the serial of the process-wide claim); `wait_until_released(std::chrono::milliseconds)` (true when no claim exists, i.e. the disconnect has ended; the timeout is real time);
 ```cpp
 device::Result<std::unique_ptr<device::Device>> open_rsa(Api api, std::string_view serial, device::Host &host,
                                                          device::Progress &progress, device::Clock const &clock);

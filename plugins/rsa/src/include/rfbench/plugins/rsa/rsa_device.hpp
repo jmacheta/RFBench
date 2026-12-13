@@ -13,10 +13,10 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
-#include "rsa_api.hpp"
+#include "rfbench/plugins/rsa/rsa_api.hpp"
 
 // The Tektronix RSA507A of doc/plugins/rsa.md: a spectrum analyzer with a tracking generator behind the vendor library. The device is
-// private to rsa_device.cpp; tests reach it through open_rsa with a scripted Api.
+// private to the plugin's sources; tests reach it through open_rsa with a scripted Api.
 
 namespace rfbench::plugins::rsa {
 
@@ -91,10 +91,10 @@ public:
                                                                     device::Progress &progress) override;
 
 private:
-  std::move_only_function<device::Result<Api>()> loader_;
-  std::function<std::vector<transport::UsbDevice>()> list_usb_;
-  std::optional<Api> api_;
-  device::SteadyClock clock_;
+  std::move_only_function<device::Result<Api>()> loader;
+  std::function<std::vector<transport::UsbDevice>()> list_usb;
+  std::optional<Api> api;
+  device::SteadyClock clock;
 };
 
 } // namespace rfbench::plugins::rsa

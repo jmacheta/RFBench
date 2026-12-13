@@ -1,4 +1,4 @@
-// The rsa plugin on the scripted fake of the vendor library (doc/plugins/rsa.md §5): statuses and values are scripted and every call is
+// The rsa plugin on the scripted fake of the vendor library (doc/plugins/rsa.md §2b): statuses and values are scripted and every call is
 // logged with its arguments. No test needs the analyzer.
 
 #include <atomic>
@@ -7,6 +7,7 @@
 #include <future>
 #include <limits>
 #include <mutex>
+#include <ranges>
 #include <set>
 #include <string>
 #include <thread>
@@ -17,7 +18,7 @@
 #include "rfbench/device/plugin.hpp"
 
 #include "fake_rsa.hpp"
-#include "rsa_device.hpp"
+#include "rfbench/plugins/rsa/rsa_device.hpp"
 
 namespace {
 
@@ -25,7 +26,8 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::rsa;
 using namespace std::chrono_literals;
-using steady_time = std::chrono::steady_clock::time_point;
+using std::views::enumerate;
+using SteadyTime = std::chrono::steady_clock::time_point;
 using fake::fake;
 
 constexpr char const *serial = "B010676";
@@ -33,94 +35,94 @@ constexpr char const *serial = "B010676";
 // Records what the plugin tells its caller; stop_requested follows a script.
 class Probe final : public Sink {
 public:
-  void report(double fraction, std::string_view) override {
-    std::scoped_lock const lock{mutex_};
-    reports_.push_back(fraction);
+  void report(double fraction, [[maybe_unused]] std::string_view note) override {
+    std::scoped_lock const lock{mutex};
+    reported_fractions.push_back(fraction);
   }
-  void busy_until(steady_time end, std::string_view note) override {
-    std::scoped_lock const lock{mutex_};
-    busy_.emplace_back(end, std::string{note});
+  void busy_until(SteadyTime end, std::string_view note) override {
+    std::scoped_lock const lock{mutex};
+    busy_announcements.emplace_back(end, std::string{note});
   }
   void not_busy() override {
-    std::scoped_lock const lock{mutex_};
-    ++not_busy_;
+    std::scoped_lock const lock{mutex};
+    ++not_busy_calls;
   }
   [[nodiscard]] StopReason stop_requested() const override {
     std::function<StopReason()> script;
     {
-      std::scoped_lock const lock{mutex_};
-      script = script_;
+      std::scoped_lock const lock{mutex};
+      script = stop_script;
     }
     return script ? script() : StopReason::none;
   }
   void frame(Frame frame) override {
-    std::scoped_lock const lock{mutex_};
-    frames_.push_back(std::move(frame));
+    std::scoped_lock const lock{mutex};
+    received_frames.push_back(std::move(frame));
   }
   void changed(Values values, std::uint64_t sequence) override {
-    std::scoped_lock const lock{mutex_};
-    changed_.emplace_back(std::move(values), sequence);
+    std::scoped_lock const lock{mutex};
+    reported_changes.emplace_back(std::move(values), sequence);
   }
   void schema_changed() override {}
 
   void script(std::function<StopReason()> script) {
-    std::scoped_lock const lock{mutex_};
-    script_ = std::move(script);
+    std::scoped_lock const lock{mutex};
+    stop_script = std::move(script);
   }
-  // pause once n frames have arrived in total
-  void pause_after_frames(std::size_t n) {
-    script([this, n] { return frames().size() >= n ? StopReason::pause : StopReason::none; });
+  // pause once that many frames have arrived in total
+  void pause_after_frames(std::size_t count) {
+    script([this, count] { return frames().size() >= count ? StopReason::pause : StopReason::none; });
   }
-  // pause once the fake has seen n waits since the log was cleared
-  void pause_after_waits(int n) {
-    script([n] { return fake().count_of("SPECTRUM_WaitForTraceReady") >= n ? StopReason::pause : StopReason::none; });
+  // pause once the fake has seen that many waits since the log was cleared
+  void pause_after_waits(int count) {
+    script([count] { return fake().count_of("SPECTRUM_WaitForTraceReady") >= count ? StopReason::pause : StopReason::none; });
   }
   [[nodiscard]] std::vector<Frame> frames() const {
-    std::scoped_lock const lock{mutex_};
-    return frames_;
+    std::scoped_lock const lock{mutex};
+    return received_frames;
   }
   [[nodiscard]] std::vector<double> reports() const {
-    std::scoped_lock const lock{mutex_};
-    return reports_;
+    std::scoped_lock const lock{mutex};
+    return reported_fractions;
   }
-  [[nodiscard]] std::vector<std::pair<steady_time, std::string>> busy() const {
-    std::scoped_lock const lock{mutex_};
-    return busy_;
+  [[nodiscard]] std::vector<std::pair<SteadyTime, std::string>> busy() const {
+    std::scoped_lock const lock{mutex};
+    return busy_announcements;
   }
   [[nodiscard]] int not_busy_count() const {
-    std::scoped_lock const lock{mutex_};
-    return not_busy_;
+    std::scoped_lock const lock{mutex};
+    return not_busy_calls;
   }
   [[nodiscard]] std::vector<std::pair<Values, std::uint64_t>> changed_values() const {
-    std::scoped_lock const lock{mutex_};
-    return changed_;
+    std::scoped_lock const lock{mutex};
+    return reported_changes;
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::function<StopReason()> script_;
-  std::vector<Frame> frames_;
-  std::vector<double> reports_;
-  std::vector<std::pair<steady_time, std::string>> busy_;
-  std::vector<std::pair<Values, std::uint64_t>> changed_;
-  int not_busy_ = 0;
+  mutable std::mutex mutex;
+  std::function<StopReason()> stop_script;
+  std::vector<Frame> received_frames;
+  std::vector<double> reported_fractions;
+  std::vector<std::pair<SteadyTime, std::string>> busy_announcements;
+  std::vector<std::pair<Values, std::uint64_t>> reported_changes;
+  int not_busy_calls = 0;
 };
 
 class LogHost final : public Host {
 public:
   void log(Level level, std::string message) override {
-    std::scoped_lock const lock{mutex_};
-    messages_.emplace_back(level, std::move(message));
+    std::scoped_lock const lock{mutex};
+    messages.emplace_back(level, std::move(message));
   }
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
   [[nodiscard]] std::size_t count(Level level) const {
-    std::scoped_lock const lock{mutex_};
-    return static_cast<std::size_t>(std::ranges::count_if(messages_, [&](auto const &m) { return m.first == level; }));
+    std::scoped_lock const lock{mutex};
+    return static_cast<std::size_t>(std::ranges::count_if(messages, [&](auto const &entry) { return entry.first == level; }));
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::vector<std::pair<Level, std::string>> messages_;
+  mutable std::mutex mutex;
+  std::vector<std::pair<Level, std::string>> messages;
 };
 
 Value const *find(Values const &values, std::string_view id) {
@@ -132,21 +134,21 @@ Value const *find(Values const &values, std::string_view id) {
   return nullptr;
 }
 
-bool values_equal_for_test(Value const &a, Value const &b) {
-  if (a.index() != b.index()) {
+bool values_equal_for_test(Value const &first, Value const &second) {
+  if (first.index() != second.index()) {
     return false;
   }
-  if (auto const *x = std::get_if<double>(&a)) {
-    return *x == std::get<double>(b);
+  if (auto const *number = std::get_if<double>(&first); number != nullptr) {
+    return *number == std::get<double>(second);
   }
-  if (auto const *x = std::get_if<bool>(&a)) {
-    return *x == std::get<bool>(b);
+  if (auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
+    return *flag == std::get<bool>(second);
   }
-  if (auto const *x = std::get_if<std::int64_t>(&a)) {
-    return *x == std::get<std::int64_t>(b);
+  if (auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
+    return *integer == std::get<std::int64_t>(second);
   }
-  if (auto const *x = std::get_if<std::string>(&a)) {
-    return *x == std::get<std::string>(b);
+  if (auto const *text = std::get_if<std::string>(&first); text != nullptr) {
+    return *text == std::get<std::string>(second);
   }
   return true;
 }
@@ -176,13 +178,14 @@ std::vector<std::string> names(std::vector<std::string> calls) {
 }
 
 bool contains(std::vector<std::string> const &calls, std::string const &prefix) {
-  return std::ranges::any_of(calls, [&](std::string const &c) { return c.starts_with(prefix); });
+  return std::ranges::any_of(calls, [&](std::string const &call) { return call.starts_with(prefix); });
 }
 
 std::ptrdiff_t position(std::vector<std::string> const &calls, std::string const &prefix, std::size_t from = 0) {
-  for (std::size_t i = from; i < calls.size(); ++i) {
-    if (calls[i].starts_with(prefix)) {
-      return static_cast<std::ptrdiff_t>(i);
+  for (auto const [position, call] : enumerate(calls)) {
+    auto const index = static_cast<std::size_t>(position);
+    if (index >= from && call.starts_with(prefix)) {
+      return static_cast<std::ptrdiff_t>(index);
     }
   }
   return -1;
@@ -190,11 +193,11 @@ std::ptrdiff_t position(std::vector<std::string> const &calls, std::string const
 
 // The calls that change something: the Sets, Run and Stop, without the Gets and the waits.
 std::vector<std::string> mutating(std::vector<std::string> calls) {
-  std::erase_if(calls, [](std::string const &c) { return c.find("_Get") != std::string::npos || c.starts_with("SPECTRUM_WaitFor"); });
+  std::erase_if(calls, [](std::string const &call) { return call.find("_Get") != std::string::npos || call.starts_with("SPECTRUM_WaitFor"); });
   return calls;
 }
 
-bool wait_for(std::function<bool()> condition, std::chrono::milliseconds limit = 5s) {
+bool wait_for(std::function<bool()> const &condition, std::chrono::milliseconds limit = 5s) {
   auto const end = std::chrono::steady_clock::now() + limit;
   while (!condition()) {
     if (std::chrono::steady_clock::now() > end) {
@@ -209,47 +212,47 @@ class Rsa : public testing::Test {
 protected:
   void SetUp() override {
     fake().reset();
-    fake().clock = &clock_;
+    fake().clock = &clock;
   }
   // wait_until_released first: a disconnect thread of the test must end before the fake is reset
   void TearDown() override {
-    device_.reset();
+    device.reset();
     fake().release_all();
     EXPECT_TRUE(wait_until_released(5s));
     fake().reset();
   }
 
-  Result<std::unique_ptr<Device>> open_device(std::string_view s = serial) {
-    return open_rsa(fake::make_api(), s, host_, probe_, clock_);
+  Result<std::unique_ptr<Device>> open_device(std::string_view serial_number = serial) {
+    return open_rsa(fake::make_api(), serial_number, host, probe, clock);
   }
   Device &open() {
     auto opened = open_device();
-    EXPECT_TRUE(opened.has_value()) << (opened ? "" : opened.error().message);
-    device_ = std::move(*opened);
-    return *device_;
+    EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
+    device = std::move(*opened);
+    return *device;
   }
-  Device &dev() { return *device_; }
-  Result<WriteReport> write(Values changes) { return dev().write(changes, probe_); }
-  WriteReport written(Values changes) {
-    auto report = write(std::move(changes));
-    EXPECT_TRUE(report.has_value()) << (report ? "" : report.error().message);
-    return report ? *report : WriteReport{};
+  Device &dev() { return *device; }
+  Result<WriteReport> write(Values const &changes) { return dev().write(changes, probe); }
+  WriteReport written(Values const &changes) {
+    auto report = write(changes);
+    EXPECT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
+    return report.has_value() ? *report : WriteReport{};
   }
   Values values(std::vector<Id> ids = {}) {
-    auto out = dev().read(ids, probe_);
-    EXPECT_TRUE(out.has_value()) << (out ? "" : out.error().message);
-    return out ? *out : Values{};
+    auto out = dev().read(ids, probe);
+    EXPECT_TRUE(out.has_value()) << (out.has_value() ? "" : out.error().message);
+    return out.has_value() ? *out : Values{};
   }
-  // runs acquire until n more frames have arrived in total
+  // runs acquire until that many more frames have arrived in total
   Result<void> acquire_until(std::size_t frames) {
-    probe_.pause_after_frames(frames);
-    return dev().acquire(probe_);
+    probe.pause_after_frames(frames);
+    return dev().acquire(probe);
   }
 
-  ManualClock clock_;
-  LogHost host_;
-  Probe probe_;
-  std::unique_ptr<Device> device_;
+  ManualClock clock;
+  LogHost host;
+  Probe probe;
+  std::unique_ptr<Device> device;
 };
 
 DiscoveryContext usb_context(std::vector<transport::UsbDevice> usb) {
@@ -258,8 +261,12 @@ DiscoveryContext usb_context(std::vector<transport::UsbDevice> usb) {
   return context;
 }
 
-transport::UsbDevice rsa_usb(std::string s = serial, std::string product = "RSA507A") {
-  return transport::UsbDevice{0x0699, 0xa500, std::move(s), std::move(product), "Tektronix"};
+transport::UsbDevice rsa_usb(std::string serial_number = serial, std::string product = "RSA507A") {
+  return transport::UsbDevice{.vendor_id = 0x0699,
+                              .product_id = 0xa500,
+                              .serial = std::move(serial_number),
+                              .product = std::move(product),
+                              .manufacturer = "Tektronix"};
 }
 
 TEST_F(Rsa, TheRsaModuleLoads) {
@@ -273,22 +280,23 @@ TEST_F(Rsa, ARsaIsDiscoveredByVendorAndProductString) {
   RsaDriver driver;
   auto context = usb_context({rsa_usb()});
   auto found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u);
+  ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found[0].address, "rsa:B010676");
   EXPECT_EQ(found[0].label, "Tektronix RSA507A B010676");
   EXPECT_EQ(found[0].serial, "B010676");
   EXPECT_FALSE(found[0].in_use);
 
-  context = usb_context({transport::UsbDevice{0x1234, 0xa500, "X1", "RSA507A", ""}, rsa_usb("X2", "Other"), rsa_usb("", "RSA507A"),
-                         transport::UsbDevice{0x0699, 0x1111, "X3", "RSA306B", ""}});
+  context = usb_context({transport::UsbDevice{.vendor_id = 0x1234, .product_id = 0xa500, .serial = "X1", .product = "RSA507A", .manufacturer = ""},
+                         rsa_usb("X2", "Other"), rsa_usb("", "RSA507A"),
+                         transport::UsbDevice{.vendor_id = 0x0699, .product_id = 0x1111, .serial = "X3", .product = "RSA306B", .manufacturer = ""}});
   found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u) << "the product ID is not matched: RSA306B on 0699:1111 is an RSA";
+  ASSERT_EQ(found.size(), 1U) << "the product ID is not matched: RSA306B on 0699:1111 is an RSA";
   EXPECT_EQ(found[0].address, "rsa:X3");
 
   context = usb_context({rsa_usb(), rsa_usb()});
   context.configured = {"rsa:B010676", "rsa:NOTTHERE"};
   found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1u) << "a serial twice or configured and found is listed once; a configured one sysfs lacks is not listed";
+  ASSERT_EQ(found.size(), 1U) << "a serial twice or configured and found is listed once; a configured one sysfs lacks is not listed";
   EXPECT_EQ(found[0].address, "rsa:B010676");
 }
 
@@ -310,11 +318,11 @@ TEST_F(Rsa, ARsaInUseFollowsTheContextAndEveryClaimPhase) {
   fake().release("DEVICE_Connect");
   auto opened = connecting.get();
   ASSERT_TRUE(opened.has_value());
-  device_ = std::move(*opened);
+  device = std::move(*opened);
   EXPECT_TRUE(in_use()) << "connected";
 
   fake().gate("DEVICE_Disconnect");
-  device_.reset();
+  device.reset();
   EXPECT_TRUE(in_use()) << "disconnecting";
   fake().release("DEVICE_Disconnect");
   ASSERT_TRUE(wait_until_released(5s));
@@ -330,7 +338,7 @@ TEST_F(Rsa, ARsaDiscoveryCallsNoVendorFunctionAndNeverLoadsTheLibrary) {
                    [] { return std::vector<transport::UsbDevice>{rsa_usb()}; }};
   auto context = usb_context({rsa_usb()});
   context.configured = {"rsa:B010676"};
-  EXPECT_EQ(driver.discover(context).size(), 1u);
+  EXPECT_EQ(driver.discover(context).size(), 1U);
   EXPECT_EQ(loads, 0);
   EXPECT_TRUE(fake().calls().empty());
 }
@@ -354,20 +362,20 @@ TEST_F(Rsa, ARsaMissingLibraryIsUnsupportedAndNamesEveryCandidate) {
   RsaDriver driver{[&]() -> Result<Api> {
                      ++loads;
                      if (fail_load) {
-                       return std::unexpected{Error{Code::unsupported, "no library", {}}};
+                       return std::unexpected{Error{.code = Code::unsupported, .message = "no library", .id = {}}};
                      }
                      return fake::make_api();
                    },
                    [] { return std::vector<transport::UsbDevice>{rsa_usb()}; }};
-  EXPECT_EQ(driver.open("rsa:B010676", host_, probe_).error().code, Code::unsupported);
-  EXPECT_EQ(driver.open("rsa:B010676", host_, probe_).error().code, Code::unsupported);
+  EXPECT_EQ(driver.open("rsa:B010676", host, probe).error().code, Code::unsupported);
+  EXPECT_EQ(driver.open("rsa:B010676", host, probe).error().code, Code::unsupported);
   EXPECT_EQ(loads, 2) << "a failed load is tried again";
   fail_load = false;
-  auto first = driver.open("rsa:B010676", host_, probe_);
+  auto first = driver.open("rsa:B010676", host, probe);
   ASSERT_TRUE(first.has_value()) << first.error().message;
   first->reset();
   ASSERT_TRUE(wait_until_released(5s));
-  auto second = driver.open("rsa:B010676", host_, probe_);
+  auto second = driver.open("rsa:B010676", host, probe);
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(loads, 3) << "a successful load is kept";
 }
@@ -379,7 +387,7 @@ TEST_F(Rsa, ARsaRefusesLibraryVersion2_0_0096) {
   EXPECT_EQ(opened.error().code, Code::unsupported);
   EXPECT_NE(opened.error().message.find("2.0.0096 is not supported"), std::string::npos);
   EXPECT_FALSE(claimed_serial().has_value());
-  EXPECT_EQ(fake().calls(), std::vector<std::string>{"DEVICE_GetAPIVersion"});
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_GetAPIVersion"}));
   fake().version = "5.6.0295";
   EXPECT_TRUE(open_device().has_value());
 }
@@ -398,8 +406,8 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   auto const calls = fake().calls();
   EXPECT_EQ(calls[2], "DEVICE_Connect(1)");
   EXPECT_EQ(dev().schema().device_label, "Tektronix RSA507A B010676 (firmware FW 3.4)");
-  EXPECT_EQ(written({{Id{"continuous"}, Value{true}}}).settings_sequence, 1u);
-  EXPECT_EQ(claimed_serial(), std::optional<std::string>{serial});
+  EXPECT_EQ(written({{Id{"continuous"}, Value{true}}}).settings_sequence, 1U);
+  EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
 }
 
 // P5z (device model §4): the open switches no output off — a generator or GNSS power the device holds is read,
@@ -416,23 +424,23 @@ TEST_F(Rsa, ARsaOpenSwitchesNoOutputOff) {
   auto const all = values();
   EXPECT_TRUE(std::get<bool>(*find(all, "generator.output")));
   EXPECT_TRUE(std::get<bool>(*find(all, "gnss.antenna_power")));
-  device_.reset();
+  device.reset();
   ASSERT_TRUE(wait_until_released(5s));
 }
 
 TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
   fake().generator_installed = false;
   fake().gnss_installed = false;
-  Device &device = open();
+  open();
   auto const calls = fake().calls();
   EXPECT_FALSE(contains(calls, "TRKGEN_SetEnable"));
   EXPECT_FALSE(contains(calls, "TRKGEN_GetEnable"));
   EXPECT_FALSE(contains(calls, "GNSS_SetAntennaPower"));
   EXPECT_FALSE(contains(calls, "GNSS_GetAntennaPower"));
-  for (auto const &p : device.schema().parameters) {
-    EXPECT_FALSE(p.id.starts_with("generator.") || p.id == "gnss.antenna_power") << p.id;
+  for (auto const &parameter : dev().schema().parameters) {
+    EXPECT_FALSE(parameter.id.starts_with("generator.") || parameter.id == "gnss.antenna_power") << parameter.id;
   }
-  device_.reset();
+  device.reset();
   ASSERT_TRUE(wait_until_released(5s));
   EXPECT_FALSE(contains(fake().calls(), "TRKGEN_SetEnable")) << "no generator call on the close thread either";
 }
@@ -473,44 +481,44 @@ TEST_F(Rsa, ARsaFailedOpenReleasesTheClaimAndDisconnectsWhenItCameAfterTheConnec
   EXPECT_FALSE(contains(fake().calls(), "TRKGEN_SetEnable")) << "before the outputs step no generator call is made";
 
   RsaDriver driver{[] -> Result<Api> { return fake::make_api(); }, [] { return std::vector<transport::UsbDevice>{rsa_usb()}; }};
-  auto option = driver.open("rsa:B010676?speed=fast", host_, probe_);
+  auto option = driver.open("rsa:B010676?speed=fast", host, probe);
   ASSERT_FALSE(option.has_value());
   EXPECT_EQ(option.error().code, Code::invalid_argument);
   EXPECT_NE(option.error().message.find("speed"), std::string::npos);
-  auto absent = driver.open("rsa:ZZZ", host_, probe_);
+  auto absent = driver.open("rsa:ZZZ", host, probe);
   EXPECT_EQ(absent.error().code, Code::invalid_argument) << "sysfs shows no such RSA";
 }
 
 // waits until the probe saw a busy note
 bool busy_noted(Probe const &probe, std::string_view note) {
-  return wait_for([&] { return std::ranges::any_of(probe.busy(), [&](auto const &b) { return b.second == note; }); });
+  return wait_for([&] { return std::ranges::any_of(probe.busy(), [&](auto const &entry) { return entry.second == note; }); });
 }
 
 TEST_F(Rsa, ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect) {
   open();
   fake().gate("DEVICE_Disconnect");
-  device_.reset();
+  device.reset();
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
 
   Probe waiting;
-  auto opening = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host_, waiting, clock_); });
+  auto opening = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host, waiting, clock); });
   ASSERT_TRUE(busy_noted(waiting, "waiting for the previous disconnect"));
   EXPECT_EQ(fake().count_of("DEVICE_Search"), 1) << "only the first open searched";
   fake().release("DEVICE_Disconnect");
   auto opened = opening.get();
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
-  device_ = std::move(*opened);
-  EXPECT_TRUE(std::ranges::any_of(waiting.busy(), [](auto const &b) { return b.second == "connecting to the analyzer"; }));
+  device = std::move(*opened);
+  EXPECT_TRUE(std::ranges::any_of(waiting.busy(), [](auto const &entry) { return entry.second == "connecting to the analyzer"; }));
   EXPECT_GE(waiting.not_busy_count(), 2);
 
   // cancelled on stop
   fake().gate("DEVICE_Disconnect");
-  device_.reset();
+  device.reset();
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 2; }));
   Probe cancelling;
   std::atomic<bool> stop{false};
   cancelling.script([&] { return stop ? StopReason::cancel : StopReason::none; });
-  auto cancelled = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host_, cancelling, clock_); });
+  auto cancelled = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host, cancelling, clock); });
   ASSERT_TRUE(busy_noted(cancelling, "waiting for the previous disconnect"));
   stop = true;
   auto const cancel_result = cancelled.get();
@@ -520,9 +528,9 @@ TEST_F(Rsa, ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect) 
 
   // busy after 30 s on the injected clock
   Probe patient;
-  auto timed_out = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host_, patient, clock_); });
+  auto timed_out = std::async(std::launch::async, [&] { return open_rsa(fake::make_api(), serial, host, patient, clock); });
   ASSERT_TRUE(busy_noted(patient, "waiting for the previous disconnect"));
-  clock_.advance(31s);
+  clock.advance(31s);
   auto const timeout_result = timed_out.get();
   ASSERT_FALSE(timeout_result.has_value());
   EXPECT_EQ(timeout_result.error().code, Code::busy);
@@ -536,14 +544,14 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   fake().gate("DEVICE_Disconnect");
   fake().clear_calls();
   auto const started = std::chrono::steady_clock::now();
-  device_.reset();
+  device.reset();
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms) << "close does not wait for the disconnect";
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
   // P5z (device model §4): close ends the session only — it stops the plugin's own running acquisition and
   // disconnects; it switches no output off.
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(50ms));
-  EXPECT_EQ(claimed_serial(), std::optional<std::string>{serial});
+  EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
   fake().release("DEVICE_Disconnect");
   EXPECT_TRUE(wait_until_released(5s));
   EXPECT_FALSE(claimed_serial().has_value());
@@ -551,7 +559,7 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   // a device that never ran is not stopped
   open();
   fake().clear_calls();
-  device_.reset();
+  device.reset();
   ASSERT_TRUE(wait_until_released(5s));
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Disconnect"}));
 }
@@ -583,11 +591,11 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
     EXPECT_EQ(result.outcome, Outcome::applied) << row.id << ": " << result.message;
     EXPECT_TRUE(values_equal_for_test(result.value, row.value)) << row.id;
     if (!row.call.empty()) {
-      EXPECT_TRUE(std::ranges::any_of(fake().calls(), [&](std::string const &c) { return c.find(row.call) != std::string::npos; }))
+      EXPECT_TRUE(std::ranges::any_of(fake().calls(), [&](std::string const &call) { return call.find(row.call) != std::string::npos; }))
           << row.id << " did not log " << row.call;
     }
     auto const read_back = values({row.id});
-    ASSERT_EQ(read_back.size(), 1u);
+    ASSERT_EQ(read_back.size(), 1U);
     EXPECT_TRUE(values_equal_for_test(read_back[0].second, row.value)) << row.id;
   }
   auto const all = values();
@@ -621,11 +629,11 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
 
   // A derived window the library cannot hold, and a non-finite entry, reject every sweep entry without a call; a
   // written value outside its own range is coerced instead (ARsaCoercesNumbersOutsideTheirRanges).
-  auto const rejected_without_call = [&](Values changes, std::vector<Id> const &ids) {
+  auto const rejected_without_call = [&](Values const &changes, std::vector<Id> const &ids) {
     fake().clear_calls();
-    auto const r = written(std::move(changes));
+    auto const sweep_report = written(changes);
     for (auto const &id : ids) {
-      EXPECT_EQ(result_for(r, id).outcome, Outcome::rejected) << id;
+      EXPECT_EQ(result_for(sweep_report, id).outcome, Outcome::rejected) << id;
     }
     EXPECT_FALSE(contains(mutating(fake().calls()), "SPECTRUM_Set")) << "no sweep call";
     EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
@@ -705,7 +713,7 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(real(now, "sweep.span"), 1000);
 
   // A stop below the start collapses the window onto the written stop.
-  ASSERT_EQ(written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}}).results.size(), 2u);
+  ASSERT_EQ(written({{Id{"sweep.center"}, Value{3e9}}, {Id{"sweep.span"}, Value{2e6}}}).results.size(), 2U);
   fake().clear_calls();
   auto const below = written({{Id{"sweep.stop"}, Value{1e9}}});
   EXPECT_EQ(result_for(below, "sweep.stop").outcome, Outcome::coerced) << result_for(below, "sweep.stop").message;
@@ -729,7 +737,7 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
 TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   open();
   auto const initial = values({"display.range"});
-  ASSERT_EQ(initial.size(), 1u);
+  ASSERT_EQ(initial.size(), 1U);
   EXPECT_DOUBLE_EQ(real(initial, "display.range"), 100); // the default
 
   fake().clear_calls();
@@ -792,7 +800,7 @@ TEST_F(Rsa, ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings) 
                                {Id{"preamp"}, Value{true}},
                                {Id{"sweep.points"}, Value{std::int64_t{1001}}}});
   auto const calls = mutating(fake().calls());
-  ASSERT_EQ(calls.size(), 4u);
+  ASSERT_EQ(calls.size(), 4U);
   EXPECT_EQ(calls[0], "DEVICE_Stop");
   EXPECT_EQ(calls[1], "CONFIG_SetReferenceLevel(-20)");
   EXPECT_EQ(calls[2], "SPECTRUM_SetSettings(span=1000000 rbw=1000 points=1001 window=0 unit=0)") << "one call, at the first sweep entry";
@@ -820,10 +828,10 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
     fake().fail("SPECTRUM_SetSettings", status);
     auto const report = written(all);
     std::set<Id> ids;
-    for (auto const &r : report.results) {
-      if (r.outcome == Outcome::rejected) {
-        ids.insert(r.id);
-        EXPECT_NE(r.message.find("(" + std::to_string(status) + ")"), std::string::npos) << r.message;
+    for (auto const &result : report.results) {
+      if (result.outcome == Outcome::rejected) {
+        ids.insert(result.id);
+        EXPECT_NE(result.message.find("(" + std::to_string(status) + ")"), std::string::npos) << result.message;
       }
     }
     return ids;
@@ -853,22 +861,22 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
 TEST_F(Rsa, ARsaWriteReportsSideEffectsAndRaisesTheSettingsSequenceOncePerChangingWrite) {
   open();
   auto report = written({{Id{"ref_level"}, Value{-10.0}}});
-  EXPECT_EQ(report.settings_sequence, 2u);
+  EXPECT_EQ(report.settings_sequence, 2U);
   EXPECT_NE(find(report.changed, "ref_level"), nullptr);
   ASSERT_NE(find(report.changed, "attenuation"), nullptr) << "the automatic attenuator follows the reference level";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "attenuation")), 6.0);
 
   report = written({{Id{"sweep.center"}, Value{2e9}}});
-  EXPECT_EQ(report.settings_sequence, 3u);
+  EXPECT_EQ(report.settings_sequence, 3U);
   EXPECT_NE(find(report.changed, "sweep.start"), nullptr);
   EXPECT_NE(find(report.changed, "sweep.stop"), nullptr);
 
   report = written({{Id{"continuous"}, Value{false}}});
-  EXPECT_EQ(report.settings_sequence, 3u) << "continuous does not shape data";
+  EXPECT_EQ(report.settings_sequence, 3U) << "continuous does not shape data";
   EXPECT_NE(find(report.changed, "continuous"), nullptr);
 
   report = written({{Id{"sweep.center"}, Value{2e9}}});
-  EXPECT_EQ(report.settings_sequence, 3u) << "no value changed";
+  EXPECT_EQ(report.settings_sequence, 3U) << "no value changed";
   EXPECT_TRUE(report.changed.empty());
 }
 
@@ -879,9 +887,9 @@ TEST_F(Rsa, ARsaWritesToReadOnlyParametersAreRejected) {
                                {Id{"info.model"}, Value{std::string{"x"}}},
                                {Id{"status.warmed_up"}, Value{false}},
                                {Id{"gnss.antenna_power"}, Value{true}}});
-  for (auto const &r : report.results) {
-    EXPECT_EQ(r.outcome, Outcome::rejected) << r.id;
-    EXPECT_EQ(r.message, "read-only") << r.id;
+  for (auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
+    EXPECT_EQ(result.message, "read-only") << result.id;
   }
   EXPECT_TRUE(mutating(fake().calls()).empty());
   EXPECT_FALSE(contains(fake().calls(), "GNSS_SetAntennaPower"));
@@ -913,8 +921,8 @@ TEST_F(Rsa, ARsaReadsStatusInfoAndGnssValues) {
 
   fake().clear_calls();
   values({"status.warmed_up"});
-  EXPECT_EQ(fake().calls(), std::vector<std::string>{"ALIGN_GetWarmupStatus"}) << "only the Gets the ids need";
-  auto unknown = dev().read(std::vector<Id>{"nothing"}, probe_);
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"ALIGN_GetWarmupStatus"})) << "only the Gets the ids need";
+  auto unknown = dev().read(std::vector<Id>{"nothing"}, probe);
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
 }
 
@@ -952,7 +960,7 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   // -43.1 is sent and coerced to the library's clamp
   fake().clear_calls();
   report = written({{Id{"generator.level"}, Value{-43.1}}});
-  EXPECT_EQ(mutating(fake().calls()), std::vector<std::string>{"TRKGEN_SetOutputLevel(-43.1)"});
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetOutputLevel(-43.1)"}));
   EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), -43.0);
 
@@ -969,7 +977,7 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   // a switch off is always sent
   fake().clear_calls();
   written({{Id{"generator.output"}, Value{false}}});
-  EXPECT_EQ(mutating(fake().calls()), std::vector<std::string>{"TRKGEN_SetEnable(0)"});
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetEnable(0)"}));
 }
 
 TEST_F(Rsa, ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects) {
@@ -1013,21 +1021,21 @@ TEST_F(Rsa, ARsaGeneratorStaysOnAcrossAWriteOfASpectrumSetting) {
 TEST_F(Rsa, ARsaTraceBecomesAFrameWithProvenanceSequenceAndFlags) {
   open();
   ASSERT_TRUE(acquire_until(1).has_value());
-  auto frames = probe_.frames();
-  ASSERT_EQ(frames.size(), 1u);
+  auto frames = probe.frames();
+  ASSERT_EQ(frames.size(), 1U);
   Frame const &frame = frames[0];
   EXPECT_EQ(frame.stream, "spectrum");
-  EXPECT_EQ(frame.settings_sequence, 1u);
+  EXPECT_EQ(frame.settings_sequence, 1U);
   EXPECT_EQ(frame.x.unit, "Hz");
   auto const &grid = std::get<Grid>(frame.x.points);
   EXPECT_DOUBLE_EQ(grid.start, 1.5e9 - 20e6);
   EXPECT_DOUBLE_EQ(grid.stop, 1.5e9 + 20e6);
-  EXPECT_EQ(grid.count, 801u);
-  ASSERT_EQ(frame.channels.size(), 1u);
+  EXPECT_EQ(grid.count, 801U);
+  ASSERT_EQ(frame.channels.size(), 1U);
   EXPECT_EQ(frame.channels[0].id, "trace[1]");
   EXPECT_EQ(frame.channels[0].unit, "dBm");
   auto const &data = std::get<std::vector<float>>(frame.channels[0].data);
-  ASSERT_EQ(data.size(), 801u);
+  ASSERT_EQ(data.size(), 801U);
   EXPECT_FLOAT_EQ(data[0], -100.0F);
   EXPECT_DOUBLE_EQ(real(frame.provenance, "sweep.center"), 1.5e9);
   EXPECT_NE(find(frame.provenance, "rbw"), nullptr);
@@ -1047,57 +1055,60 @@ TEST_F(Rsa, ARsaTraceBecomesAFrameWithProvenanceSequenceAndFlags) {
     int info;
   };
   std::size_t total = 1;
-  for (Case c : {Case{0x1, false, true, false, 1}, Case{0x2, false, false, true, 2}, Case{0x20, true, false, false, 0x20},
-                 Case{0x10, false, false, false, 0x10}, Case{0xFFCC, false, false, false, 0x00}}) {
-    fake().trace_info.acqDataStatus = c.status;
+  for (Case const status_case : {Case{.status = 0x1, .gap = false, .overload = true, .uncalibrated = false, .info = 1},
+                                 Case{.status = 0x2, .gap = false, .overload = false, .uncalibrated = true, .info = 2},
+                                 Case{.status = 0x20, .gap = true, .overload = false, .uncalibrated = false, .info = 0x20},
+                                 Case{.status = 0x10, .gap = false, .overload = false, .uncalibrated = false, .info = 0x10},
+                                 Case{.status = 0xFFCC, .gap = false, .overload = false, .uncalibrated = false, .info = 0x00}}) {
+    fake().trace_info.acqDataStatus = status_case.status;
     ASSERT_TRUE(acquire_until(++total).has_value());
-    Frame const f = probe_.frames().back();
-    EXPECT_EQ(f.gap, c.gap) << c.status;
-    EXPECT_EQ(f.overload, c.overload) << c.status;
-    EXPECT_EQ(f.uncalibrated, c.uncalibrated) << c.status;
-    EXPECT_EQ(std::get<std::int64_t>(*find(f.info, "acq_status")), c.info) << "masked with 0x33: " << c.status;
+    Frame const delivered = probe.frames().back();
+    EXPECT_EQ(delivered.gap, status_case.gap) << status_case.status;
+    EXPECT_EQ(delivered.overload, status_case.overload) << status_case.status;
+    EXPECT_EQ(delivered.uncalibrated, status_case.uncalibrated) << status_case.status;
+    EXPECT_EQ(std::get<std::int64_t>(*find(delivered.info, "acq_status")), status_case.info) << "masked with 0x33: " << status_case.status;
   }
   fake().trace_info.acqDataStatus = 0x10;
   ASSERT_TRUE(acquire_until(++total).has_value());
-  EXPECT_EQ(host_.count(Level::warning), 1u) << "LOW_SUPPLY_VOLTAGE is logged once per open";
+  EXPECT_EQ(host.count(Level::warning), 1U) << "LOW_SUPPLY_VOLTAGE is logged once per open";
 }
 
 TEST_F(Rsa, ARsaWaitsInSlicesOfAtMost40MsAndStopsPausesOrCancelsWithinOne) {
   open();
   fake().ready_after = 1000;
   fake().clear_calls();
-  probe_.pause_after_waits(3);
-  ASSERT_TRUE(dev().acquire(probe_).has_value());
+  probe.pause_after_waits(3);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady(40)"), 3);
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 3);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
-  EXPECT_TRUE(probe_.frames().empty());
+  EXPECT_TRUE(probe.frames().empty());
 
   // the second acquire call continues the same acquisition
   fake().ready_after = 5;
   ASSERT_TRUE(acquire_until(1).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "pause keeps the acquisition";
-  EXPECT_EQ(probe_.frames().size(), 1u);
+  EXPECT_EQ(probe.frames().size(), 1U);
 
   // close: cancelled within one slice
   fake().ready_after = 1000;
   fake().clear_calls();
   std::atomic<bool> closing{false};
-  probe_.script([&] {
+  probe.script([&] {
     if (fake().count_of("SPECTRUM_WaitForTraceReady") >= 2) {
       closing = true;
     }
     return closing ? StopReason::close : StopReason::none;
   });
-  auto const closed = dev().acquire(probe_);
+  auto const closed = dev().acquire(probe);
   ASSERT_FALSE(closed.has_value());
   EXPECT_EQ(closed.error().code, Code::cancelled);
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 2) << "no wait after the stop request";
 
   // idle returns at once and leaves the acquisition pending
   fake().clear_calls();
-  probe_.script([] { return StopReason::idle; });
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
+  probe.script([] { return StopReason::idle; });
+  EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 0);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 0);
 }
@@ -1106,32 +1117,32 @@ TEST_F(Rsa, ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirs
   open();
   fake().ready_after = 3;
   fake().clear_calls();
-  probe_.pause_after_waits(1);
-  ASSERT_TRUE(dev().acquire(probe_).has_value());
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
   ASSERT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
   fake().clear_calls();
-  probe_.script({});
+  probe.script({});
   auto const read = values({"sweep.center"});
   EXPECT_DOUBLE_EQ(real(read, "sweep.center"), 1.5e9);
   auto const calls = fake().calls();
-  ASSERT_GE(calls.size(), 5u);
+  ASSERT_GE(calls.size(), 5U);
   EXPECT_EQ(names(calls),
             (std::vector<std::string>{"SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady",
                                       "SPECTRUM_GetTrace", "SPECTRUM_GetTraceInfo", "CONFIG_GetCenterFreq"}))
       << "no other call while the acquisition is pending";
-  EXPECT_TRUE(probe_.frames().empty());
+  EXPECT_TRUE(probe.frames().empty());
 
   // a write after the read: the held frame keeps its own sequence and grid
   auto const report = written({{Id{"sweep.span"}, Value{1e6}}});
-  EXPECT_EQ(report.settings_sequence, 2u);
+  EXPECT_EQ(report.settings_sequence, 2U);
   fake().ready_after = 0;
   ASSERT_TRUE(acquire_until(2).has_value());
-  auto const frames = probe_.frames();
-  ASSERT_EQ(frames.size(), 2u);
-  EXPECT_EQ(frames[0].settings_sequence, 1u);
+  auto const frames = probe.frames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_EQ(frames[0].settings_sequence, 1U);
   EXPECT_DOUBLE_EQ(std::get<Grid>(frames[0].x.points).start, 1.5e9 - 20e6);
   EXPECT_DOUBLE_EQ(real(frames[0].provenance, "sweep.span"), 40e6);
-  EXPECT_EQ(frames[1].settings_sequence, 2u);
+  EXPECT_EQ(frames[1].settings_sequence, 2U);
   EXPECT_DOUBLE_EQ(std::get<Grid>(frames[1].x.points).start, 1.5e9 - 5e5);
   EXPECT_DOUBLE_EQ(real(frames[1].provenance, "sweep.span"), 1e6);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the held frame needed no new acquisition; the second one is counted after the clear";
@@ -1140,16 +1151,16 @@ TEST_F(Rsa, ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirs
 TEST_F(Rsa, ARsaWriteDuringAnAcquisitionStopsItAndDropsTheFrame) {
   open();
   fake().ready_after = 1000;
-  probe_.pause_after_waits(1);
-  ASSERT_TRUE(dev().acquire(probe_).has_value());
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
   fake().clear_calls();
   fake().ready_after = 0;
   written({{Id{"ref_level"}, Value{-20.0}}});
   EXPECT_EQ(mutating(fake().calls())[0], "DEVICE_Stop");
-  EXPECT_TRUE(probe_.frames().empty());
+  EXPECT_TRUE(probe.frames().empty());
   ASSERT_TRUE(acquire_until(1).has_value());
-  EXPECT_EQ(probe_.frames().size(), 1u) << "the aborted acquisition's frame is not delivered";
-  EXPECT_EQ(probe_.frames()[0].settings_sequence, 2u);
+  EXPECT_EQ(probe.frames().size(), 1U) << "the aborted acquisition's frame is not delivered";
+  EXPECT_EQ(probe.frames()[0].settings_sequence, 2U);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "a new acquisition after the clear";
   EXPECT_EQ(fake().count_of("DEVICE_Run"), 1) << "the device runs again";
 }
@@ -1158,90 +1169,90 @@ TEST_F(Rsa, ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleS
   open();
   written({{Id{"continuous"}, Value{false}}});
   fake().clear_calls();
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
+  EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_TRUE(fake().calls().empty()) << "not armed and no poll due";
-  clock_.advance(10s);
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
+  clock.advance(10s);
+  EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded"}));
-  EXPECT_TRUE(probe_.changed_values().empty());
-  clock_.advance(9s);
+  EXPECT_TRUE(probe.changed_values().empty());
+  clock.advance(9s);
   fake().clear_calls();
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
+  EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_TRUE(fake().calls().empty());
-  clock_.advance(1s);
+  clock.advance(1s);
   fake().over_temperature = true;
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
-  auto const changed = probe_.changed_values();
-  ASSERT_EQ(changed.size(), 1u);
+  EXPECT_TRUE(dev().acquire(probe).has_value());
+  auto const changed = probe.changed_values();
+  ASSERT_EQ(changed.size(), 1U);
   EXPECT_TRUE(std::get<bool>(*find(changed[0].first, "status.over_temperature")));
-  EXPECT_EQ(changed[0].first.size(), 1u);
+  EXPECT_EQ(changed[0].first.size(), 1U);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 0);
 
   // single sweep: one frame, then the flag is clear
-  auto const result = dev().run("single_sweep", {}, probe_);
+  auto const result = dev().run("single_sweep", {}, probe);
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->empty());
   ASSERT_TRUE(acquire_until(1).has_value());
-  EXPECT_EQ(probe_.frames().size(), 1u);
+  EXPECT_EQ(probe.frames().size(), 1U);
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
-  probe_.script({});
-  EXPECT_TRUE(dev().acquire(probe_).has_value());
+  probe.script({});
+  EXPECT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the flag was cleared by the frame";
-  EXPECT_EQ(probe_.frames().size(), 1u);
+  EXPECT_EQ(probe.frames().size(), 1U);
 
   // with continuous true single_sweep does nothing
   written({{Id{"continuous"}, Value{true}}});
   fake().clear_calls();
-  EXPECT_TRUE(dev().run("single_sweep", {}, probe_).has_value());
+  EXPECT_TRUE(dev().run("single_sweep", {}, probe).has_value());
   EXPECT_TRUE(fake().calls().empty());
-  EXPECT_EQ(dev().run("nothing", {}, probe_).error().code, Code::invalid_argument);
+  EXPECT_EQ(dev().run("nothing", {}, probe).error().code, Code::invalid_argument);
 }
 
 TEST_F(Rsa, ARsaEstimateAndBusyFollowTheRules) {
   open();
-  auto const base = probe_.busy().size(); // the open announced its connect
-  auto const base_not_busy = probe_.not_busy_count();
+  auto const base = probe.busy().size(); // the open announced its connect
+  auto const base_not_busy = probe.not_busy_count();
   // the first estimate: 1 s + 3 s * 40 MHz / 1 GHz = 1.12 s; 60 not-ready waits are 2.4 s
   fake().ready_after = 60;
   ASSERT_TRUE(acquire_until(1).has_value());
-  auto reports = probe_.reports();
+  auto reports = probe.reports();
   auto const first_count = reports.size();
-  ASSERT_GE(reports.size(), 8u);
+  ASSERT_GE(reports.size(), 8U);
   EXPECT_NEAR(reports.front(), 0.28 / 1.12, 0.01);
-  EXPECT_TRUE(std::ranges::all_of(reports, [](double r) { return r <= 0.99; })) << "never 1";
+  EXPECT_TRUE(std::ranges::all_of(reports, [](double fraction) { return fraction <= 0.99; })) << "never 1";
   EXPECT_DOUBLE_EQ(reports.back(), 0.99);
-  EXPECT_LE(reports.size(), 10u) << "one report per 250 ms";
+  EXPECT_LE(reports.size(), 10U) << "one report per 250 ms";
 
   // the next one expects the last duration plus 20 %: 2.4 s * 1.2 = 2.88 s
   fake().ready_after = 60;
   ASSERT_TRUE(acquire_until(2).has_value());
-  reports = probe_.reports();
+  reports = probe.reports();
   EXPECT_NEAR(reports[first_count], 0.28 / 2.88, 0.01) << "the first report of the second acquisition";
 
   // a write changes the sequence: the estimate is the first one again
   written({{Id{"sweep.span"}, Value{1e9}}});
-  EXPECT_EQ(probe_.busy().size(), base);
+  EXPECT_EQ(probe.busy().size(), base);
 
   // busy for a read of an acquisition expected to take 1 s + 3 s = 4 s
   fake().ready_after = 120; // 4.8 s
-  probe_.pause_after_waits(1);
+  probe.pause_after_waits(1);
   fake().clear_calls();
-  ASSERT_TRUE(dev().acquire(probe_).has_value());
-  EXPECT_EQ(probe_.busy().size(), base) << "acquire never calls busy_until";
-  auto const reads_start = clock_.now();
-  probe_.script({});
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_EQ(probe.busy().size(), base) << "acquire never calls busy_until";
+  auto const reads_start = clock.now();
+  probe.script({});
   values({"sweep.center"});
-  auto const busy = probe_.busy();
+  auto const busy = probe.busy();
   ASSERT_GE(busy.size(), base + 2);
   EXPECT_EQ(busy[base].second, "waiting for an acquisition");
   EXPECT_GT(busy[base].first, reads_start + 3s) << "the first end is t0 + estimate";
   EXPECT_LE(busy[base].first, reads_start + 4s);
   EXPECT_GT(busy[base + 1].first, busy[base].first) << "the extension passes the first end";
-  EXPECT_EQ(probe_.not_busy_count(), base_not_busy + 1);
+  EXPECT_EQ(probe.not_busy_count(), base_not_busy + 1);
   EXPECT_EQ(fake().count_of("SPECTRUM_GetTrace("), 1);
 
   // none for a short wait
-  probe_.script({});
+  probe.script({});
   written({{Id{"sweep.span"}, Value{40e6}}});
   Probe quiet;
   fake().ready_after = 10; // 0.4 s of an expected 1.12 s
@@ -1258,19 +1269,19 @@ TEST_F(Rsa, ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPendi
   open();
   fake().ready_after = 100000;
   fake().clear_calls();
-  auto const start = clock_.now();
-  auto const timed_out = dev().acquire(probe_);
+  auto const start = clock.now();
+  auto const timed_out = dev().acquire(probe);
   ASSERT_FALSE(timed_out.has_value());
   EXPECT_EQ(timed_out.error().code, Code::timeout);
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
-  EXPECT_GE(clock_.now() - start, 10min); // the acquisition ran to its ten minutes on the clock
+  EXPECT_GE(clock.now() - start, 10min); // the acquisition ran to its ten minutes on the clock
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1);
-  EXPECT_TRUE(probe_.frames().empty());
+  EXPECT_TRUE(probe.frames().empty());
 
   fake().ready_after = 0;
   ASSERT_TRUE(acquire_until(1).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the same acquisition is waited for again";
-  EXPECT_EQ(probe_.frames().size(), 1u);
+  EXPECT_EQ(probe.frames().size(), 1U);
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
 }
 
@@ -1281,7 +1292,7 @@ TEST_F(Rsa, ARsaTraceOfAnotherPointCountIsADeviceError) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, Code::device_error);
   EXPECT_NE(result.error().message.find("RSA SPECTRUM_GetTrace returned 800 points, not 801"), std::string::npos) << result.error().message;
-  EXPECT_TRUE(probe_.frames().empty());
+  EXPECT_TRUE(probe.frames().empty());
 }
 
 TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
@@ -1299,7 +1310,7 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
                                  {1102, Code::device_error}};
   for (Row const &row : rows) {
     fake().fail("CONFIG_GetCenterFreq", row.status);
-    auto const read = dev().read(std::vector<Id>{"sweep.center"}, probe_);
+    auto const read = dev().read(std::vector<Id>{"sweep.center"}, probe);
     ASSERT_FALSE(read.has_value()) << row.status;
     EXPECT_EQ(read.error().code, row.code) << row.status;
     EXPECT_EQ(read.error().id, "sweep.center");

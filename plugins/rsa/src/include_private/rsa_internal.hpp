@@ -1,0 +1,378 @@
+#ifndef RFBENCH_PLUGIN_RSA_INTERNAL_HPP
+#define RFBENCH_PLUGIN_RSA_INTERNAL_HPP
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rfbench/device/clock.hpp"
+#include "rfbench/device/device.hpp"
+#include "rfbench/plugins/rsa/rsa_device.hpp"
+
+// The rsa plugin's internal interface: the RsaDevice class, the structs the read-back, the write and the acquire run
+// through, the shared tables and constants and the helpers that more than one source file shares; everything else stays
+// file-local.
+
+namespace rfbench::plugins::rsa {
+
+using std::views::enumerate;
+using std::views::iota;
+
+namespace v = vendor;
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+using WallTime = std::chrono::system_clock::time_point;
+
+// The fixed ranges of rsa.md §2c that the library does not report: the reference level in dBm, the attenuation and the
+// plugin-side display range in dB.
+constexpr double min_ref_level_dbm = -130.0;
+constexpr double max_ref_level_dbm = 30.0;
+constexpr double max_attenuation_db = 51.0;
+constexpr double min_display_range_db = 10.0;
+constexpr double max_display_range_db = 200.0;
+
+// A name of one of the tables below: the id the schema shows, its label and the vendor's value.
+struct Named {
+  char const *id;
+  char const *label;
+  int value;
+};
+
+// The FFT windows and the detectors of the schema, in schema order (rsa.md §4).
+constexpr std::array<Named, 6> windows = {{{.id = "kaiser", .label = "Kaiser", .value = v::SpectrumWindow_Kaiser},
+                                           {.id = "mil_6db", .label = "MIL 6 dB", .value = v::SpectrumWindow_Mil6dB},
+                                           {.id = "blackman_harris", .label = "Blackman-Harris", .value = v::SpectrumWindow_BlackmanHarris},
+                                           {.id = "rectangle", .label = "Rectangle", .value = v::SpectrumWindow_Rectangle},
+                                           {.id = "flat_top", .label = "Flat top", .value = v::SpectrumWindow_FlatTop},
+                                           {.id = "hann", .label = "Hann", .value = v::SpectrumWindow_Hann}}};
+constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive peak", .value = v::SpectrumDetector_PosPeak},
+                                             {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
+                                             {.id = "rms", .label = "RMS (average of voltage)", .value = v::SpectrumDetector_AverageVRMS},
+                                             {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
+
+// The table entry of an id, nullptr when the table holds no such id.
+template <std::size_t Count> Named const *find_named(std::array<Named, Count> const &table, std::string_view id) {
+  for (Named const &named : table) {
+    if (id == named.id) {
+      return &named;
+    }
+  }
+  return nullptr;
+}
+
+// The id a vendor value has in the table, "" when the table holds no such value.
+template <std::size_t Count> std::string name_of(std::array<Named, Count> const &table, int value) {
+  for (Named const &named : table) {
+    if (named.value == value) {
+      return named.id;
+    }
+  }
+  return {};
+}
+
+// The text of one DEVICE_INFO field, which the library NUL-terminates within its length.
+inline std::string_view text_of(char const *field) {
+  return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)};
+}
+
+// The vendor status sets of rsa.md §2g (library.cpp).
+enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, rejecting, unavailable, other };
+
+[[nodiscard]] Kind classify(int status);
+[[nodiscard]] bool ends_write(Kind kind);
+[[nodiscard]] device::Code code_of(Kind kind);
+[[nodiscard]] std::string status_text(Api const &api, std::string_view function, int status);
+[[nodiscard]] device::Error status_error(Api const &api, std::string_view function, int status, device::Id id = {});
+
+// The read-back groups of rsa.md §2e: one bit per group of Gets; a read asks for the groups its ids need.
+using GroupFlags = std::uint16_t;
+constexpr GroupFlags center_group = 1U << 0;
+constexpr GroupFlags settings_group = 1U << 1;
+constexpr GroupFlags reference_group = 1U << 2;
+constexpr GroupFlags attenuation_auto_group = 1U << 3;
+constexpr GroupFlags attenuation_group = 1U << 4;
+constexpr GroupFlags preamp_group = 1U << 5;
+constexpr GroupFlags detector_group = 1U << 6;
+constexpr GroupFlags generator_group = 1U << 7;
+constexpr GroupFlags over_temperature_group = 1U << 8;
+constexpr GroupFlags warmup_group = 1U << 9;
+constexpr GroupFlags alignment_group = 1U << 10;
+constexpr GroupFlags gnss_group = 1U << 11;
+// The groups a write reads back (the entries a write can affect), the three status Gets of a poll and everything an
+// open and a full read read.
+constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group |
+                                    preamp_group | detector_group | generator_group;
+constexpr GroupFlags status_groups = over_temperature_group | warmup_group | alignment_group;
+constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group;
+
+// The group of an id, 0 when the id reads no Gets.
+inline GroupFlags groups_of(std::string_view id) {
+  static std::map<std::string_view, GroupFlags> const table = {
+      {"sweep.center", center_group},
+      {"sweep.start", settings_group},
+      {"sweep.stop", settings_group},
+      {"sweep.span", settings_group},
+      {"sweep.points", settings_group},
+      {"rbw", settings_group},
+      {"window", settings_group},
+      {"ref_level", reference_group},
+      {"attenuation.auto", attenuation_auto_group},
+      {"attenuation", attenuation_group},
+      {"preamp", preamp_group},
+      {"detector", detector_group},
+      {"generator.output", generator_group},
+      {"generator.level", generator_group},
+      {"status.over_temperature", over_temperature_group},
+      {"status.warmed_up", warmup_group},
+      {"status.alignment_needed", alignment_group},
+      {"gnss.antenna_power", gnss_group},
+  };
+  auto const found = table.find(id);
+  return found == table.end() ? GroupFlags{0} : found->second;
+}
+
+// Value equality: the variant has no operator==, so the alternatives are compared here.
+inline bool values_equal(device::Value const &first, device::Value const &second) {
+  if (first.index() != second.index()) {
+    return false;
+  }
+  if (auto const *number = std::get_if<double>(&first); number != nullptr) {
+    return *number == std::get<double>(second);
+  }
+  if (auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
+    return *flag == std::get<bool>(second);
+  }
+  if (auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
+    return *integer == std::get<std::int64_t>(second);
+  }
+  if (auto const *text = std::get_if<std::string>(&first); text != nullptr) {
+    return *text == std::get<std::string>(second);
+  }
+  return true; // monostate
+}
+
+// The last read-back of everything the library reports (rsa.md §2e).
+struct ReadBack {
+  double center_hz = 0;
+  v::Spectrum_Settings settings{};
+  double reference_dbm = 0;
+  bool auto_attenuation = false;
+  double attenuation_db = 0; // positive; the library's value is negative
+  bool preamp = false;
+  v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
+  bool generator_on = false;
+  double generator_dbm = 0; // valid while generator_on
+  bool over_temperature = false;
+  bool warmed_up = false;
+  bool alignment_needed = false;
+  bool gnss_power = false;
+};
+
+// One acquisition started and not yet delivered (rsa.md §2f): when it began on both clocks, under which settings
+// sequence, and the grid and provenance its frame carries.
+struct Pending {
+  SteadyTime start;
+  WallTime time_start;
+  std::uint64_t settings_sequence = 0;
+  double estimate_s = 0;
+  device::Grid grid;
+  device::Values provenance;
+};
+
+// What a ready wait ended with (acquire.cpp).
+enum class Wait : std::uint8_t { ready, stopped };
+
+// One vendor call a write sends, with the request entries it settles (rsa.md §2e step 3).
+enum class WriteCallKind : std::uint8_t {
+  center,
+  settings,
+  reference,
+  auto_attenuation,
+  attenuation,
+  preamp,
+  detector,
+  generator_on,
+  generator_off,
+  generator_level,
+  keep_level,
+  no_call
+};
+
+struct WriteCall {
+  WriteCallKind kind = WriteCallKind::no_call;
+  double number = 0;
+  bool flag = false;
+  std::vector<std::size_t> entries; // indices into the request
+};
+
+// A call that sends something to the library (write.cpp).
+inline bool has_call(WriteCallKind kind) {
+  return kind != WriteCallKind::keep_level && kind != WriteCallKind::no_call;
+}
+
+// What a write accumulates as it validates, sends and reads back (write.cpp).
+struct WriteState {
+  // The working values of §2e step 1: the read-back moved by the entries before this one; a rejected sweep window
+  // goes back to the initial center and span.
+  double start_hz = 0;
+  double stop_hz = 0;
+  double center_hz = 0;
+  double span_hz = 0;
+  double initial_center_hz = 0;
+  double initial_span_hz = 0;
+  double rbw_hz = 0;
+  std::int64_t points = 0;
+  v::SpectrumWindows window = v::SpectrumWindow_Kaiser;
+  bool auto_attenuation = false;
+  bool generator_on = false;
+  std::optional<double> level_dbm;
+  // One rejection message per requested entry, in request order; no value when the entry was accepted.
+  std::vector<std::optional<std::string>> rejected;
+  // The vendor calls of step 3, in request order, and the indices of the sweep entries of the request.
+  std::vector<WriteCall> calls;
+  std::vector<std::size_t> sweep_entries;
+  // Set when the derived window fails a range check; it rejects every sweep entry and sends no sweep call.
+  std::string sweep_problem;
+  bool window_coerced = false; // an edge entry collapsed the window onto the written edge (§2e)
+  bool generator_failed = false;
+  // The two shared calls of §2e step 3, created at their first entry; the indices address calls that validation does
+  // not erase.
+  bool center_call = false;
+  std::size_t center_call_index = 0;
+  bool settings_call = false;
+  std::size_t settings_call_index = 0;
+};
+
+// One open analyzer. Every method runs on the runner's one thread; the only thread besides it is the detached close of
+// the destructor (§2d).
+class RsaDevice final : public device::Device {
+public:
+  /**
+   * Creates the device around a connected unit; initialize() reads its state.
+   *
+   * @param api the vendor library, kept for the life of the claim
+   * @param serial the unit's serial number
+   * @param host where to log
+   * @param clock the time source of every interval of the plugin
+   */
+  RsaDevice(Api api, std::string serial, device::Host &host, device::Clock const &clock);
+
+  /**
+   * Ends the session only: the claim goes to "disconnecting" and a detached thread stops the device's own running
+   * acquisition and disconnects, so close returns at once (§2d). It switches no output off (device model §4).
+   */
+  ~RsaDevice() override;
+  RsaDevice(RsaDevice const &) = delete;
+  RsaDevice &operator=(RsaDevice const &) = delete;
+  RsaDevice(RsaDevice &&) = delete;
+  RsaDevice &operator=(RsaDevice &&) = delete;
+
+  /**
+   * Reads the device's state after the connect: the identity, the installed functions, the limits and the whole
+   * read-back list, and builds the schema (§2d steps 5 to 11). It changes nothing — no preset, no default, no output
+   * switched off (device model §4).
+   *
+   * @return why the open failed, or nothing
+   */
+  device::Result<void> initialize();
+
+  device::Schema schema() override { return built_schema; }
+  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
+                                     device::Progress &progress) override;
+  device::Result<void> acquire(device::Sink &sink) override;
+
+private:
+  // The vendor call results (library.cpp): the error of a call whose status is not noError.
+  [[nodiscard]] device::Result<void> check(std::string_view function, int status, device::Id const &id = {}) const;
+
+  // The read-back (read.cpp).
+  /**
+   * Calls the Gets of the groups in the order of the read-back list (§2e). An unavailable status of a GNSS Get reads
+   * as "not on".
+   *
+   * @param groups the bits of the groups to read
+   *
+   * @return the error of the first Get that failed with an error status, or nothing
+   */
+  device::Result<void> refresh(GroupFlags groups);
+  device::Result<void> refresh_settings(GroupFlags groups);
+  device::Result<void> refresh_outputs(GroupFlags groups);
+  device::Result<void> refresh_status(GroupFlags groups);
+
+  // The schema and the values (schema.cpp).
+  [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Values snapshot() const;
+  [[nodiscard]] device::Values provenance_now() const;
+  [[nodiscard]] device::Schema build_schema() const;
+
+  // The write (write.cpp): the validation, the calls and their read-back.
+  void validate_entries(device::Values const &changes, WriteState &state) const;
+  [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
+  [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                 WriteState &state) const;
+  [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                       WriteState &state);
+  [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                         WriteState &state);
+  void reject_sweep_entries(WriteState &state) const;
+  device::Result<void> send_calls(device::Values const &changes, WriteState &state);
+  static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes,
+                                  WriteState &state);
+  void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
+  device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);
+
+  // The acquire loop and the frames (acquire.cpp).
+  device::Result<Wait> wait_ready(device::Progress &progress, bool acquiring);
+  device::Result<void> start_measurement();
+  device::Result<void> arm_acquisition();
+  device::Result<device::Frame> take_trace(Pending acquisition);
+  device::Result<void> finish_pending(device::Progress &progress);
+  device::Result<void> poll_status(device::Sink &sink);
+
+  Api api;
+  std::string serial;
+  device::Host &host;
+  device::Clock const &clock;
+
+  v::DEVICE_INFO info{};
+  device::Schema built_schema;
+  v::Spectrum_Limits limits{};
+  double min_center_hz = 0;
+  double max_center_hz = 0;
+  bool generator_installed = false;
+  bool gnss_installed = false;
+
+  ReadBack read_back;
+  std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
+  double display_range_db = 100;              // the plugin-side display range; the library has none (rsa.md §4)
+  bool continuous = true;
+  bool armed = false;
+  bool spectrum_enabled = false;
+  bool running = false;
+  bool busy_set = false;         // the busy state currently reported to the Progress
+  bool low_supply_logged = false;
+  std::uint64_t settings_sequence = 1;
+
+  std::optional<Pending> pending;
+  std::optional<device::Frame> held_frame; // a frame finished by read or run, delivered by the next acquire (§2f)
+  std::optional<std::chrono::steady_clock::duration> last_duration;
+  std::uint64_t last_duration_sequence = 0;
+  SteadyTime last_poll;
+};
+
+} // namespace rfbench::plugins::rsa
+
+#endif
