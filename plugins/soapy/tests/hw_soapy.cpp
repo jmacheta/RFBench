@@ -1,7 +1,10 @@
 // The hardware tests of doc/plugins/soapy.md §5 and §6e and doc/development/hardware_bench.md: the LimeSDR-USB and the
 // LibreSDR (plutosdr) on this bench, receive only. They skip unless RFBENCH_HARDWARE=1, and a test whose instrument is not
 // found skips with a message naming it. Nothing transmits: the plugin never sets up TX (§2b). Every test has a time limit
-// and closes its stream on every path, also on failure (the device destructor deactivates and closes it).
+// and closes its stream on every path, also on failure (the device destructor deactivates and closes it). The advanced
+// tests (label hardware_rf, plan P5h2) skip unless RFBENCH_RF_SETUP names the setup they need: the FM band measurements
+// lime_fm_antenna (an FM antenna on LNAW) and the LibreSDR's seam check librevna_p1_libresdr (RX1A through 3 dB to the
+// LibreVNA's port 1, its output off).
 
 #include <algorithm>
 #include <array>
@@ -23,6 +26,7 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/hw_tiers.hpp"
 
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 
@@ -34,11 +38,6 @@ using namespace rfbench::plugins::soapy;
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using std::views::iota;
-
-bool hardware_requested() {
-  char const *value = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe)
-  return value != nullptr && std::string_view{value} == "1";
-}
 
 // A Progress that does nothing but allow the open to run.
 class NullProgress final : public Progress {
@@ -333,12 +332,12 @@ void check_setting(Device &device, NullProgress &progress, Id const &id, Value v
 class SoapyHardware : public testing::Test {
 protected:
   void SetUp() override {
-    if (!hardware_requested()) {
+    if (!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     auto const devices = enumerate_soapy("lime");
     if (devices.empty()) {
-      GTEST_SKIP() << "no LimeSDR (SoapySDR driver=lime) on the bus"; // level 1 skips when the instrument is absent
+      GTEST_SKIP() << "no LimeSDR (SoapySDR driver=lime) on the bus"; // the basic tier skips when the instrument is absent
     }
     auto const serial_it = devices.front().find("serial");
     serial = serial_it != devices.front().end() ? serial_it->second : std::string{};
@@ -487,8 +486,9 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
 
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
   open();
-  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it
-  written({{Id{"sweep.center"}, Value{100e6}}});
+  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it; P5h2 rule 1: the
+  // test writes the whole window instead of relying on the span the device holds
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 30s);
@@ -519,7 +519,12 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
                *std::ranges::max_element(*magnitude));
 }
 
+// P5h2 advanced tier: the "an FM station" assertion is about what the RF input sees, so the test runs only with the
+// setup lime_fm_antenna (an FM antenna on LNAW).
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
+  if (!test_support::rf_setup("lime_fm_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=lime_fm_antenna is not set (an FM antenna on LNAW)";
+  }
   open();
   // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 96–104 MHz at RBW 10 kHz (§3b)
   auto const schema = dev().schema();
@@ -709,7 +714,47 @@ TEST_F(SoapyHardware, ALimeSdrAverageLowersTheFloorSpread) {
   EXPECT_LE(avg_spread, clear_spread / 2.0) << "the average did not lower the floor spread by 2×";
 }
 
+// P5h2 basic tier: the stitched frame's axis is exactly the written window — no assertion on what the RF input sees, so
+// no antenna and no setup is needed; the seams and the FM band are the advanced test below.
+TEST_F(SoapyHardware, ALimeSdrSteppedFrameAxisIsTheWindow) {
+  open();
+  // The window 70–1000 MHz at RBW 100 kHz (§3b step 8): wider than one capture, so the sweep steps the LO and stitches.
+  auto const report = written({{Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{1000e6}},
+                               {Id{"rbw"}, Value{100e3}}, {Id{"sweep.points"}, Value{std::int64_t{32768}}}});
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 120s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  EXPECT_EQ(frame.stream, "trace");
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBFS");
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_GT(magnitude->size(), 0U);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_EQ(grid->count, magnitude->size());
+  // the axis is exactly the written window, not a clamp to one capture
+  EXPECT_DOUBLE_EQ(grid->start, 70e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 1000e6);
+  std::println("[stepped axis] {} points, axis {}..{} Hz", static_cast<std::size_t>(grid->count), grid->start, grid->stop);
+}
+
+// P5h2 advanced tier: the seams and the FM band are assertions over the known RF path, so the test runs only with the
+// setup lime_fm_antenna.
 TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
+  if (!test_support::rf_setup("lime_fm_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=lime_fm_antenna is not set (an FM antenna on LNAW)";
+  }
   open();
   // The window 70–1000 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the device's highest rate, so the
   // sweep runs 40 LO steps and stitches them into one trace frame. The FM antenna is on LNAW (hardware_bench.md).
@@ -842,7 +887,7 @@ TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
 class PlutoHardware : public testing::TestWithParam<std::string> {
 protected:
   void SetUp() override {
-    if (!hardware_requested()) {
+    if (!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     std::string const prefix = GetParam() + ":";
@@ -1026,8 +1071,9 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
-  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it
-  written({{Id{"sweep.center"}, Value{100e6}}});
+  // the 99–101 MHz window (§3b): the frame's axis is exactly the window and the LO sits outside it; P5h2 rule 1: the
+  // test writes the whole window instead of relying on the span the device holds
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
   CountingSink sink;
   sink.stop_after_trace();
   sink.deadline(std::chrono::steady_clock::now() + 30s);
@@ -1089,7 +1135,47 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
                *std::ranges::max_element(*magnitude));
 }
 
+// P5h2 basic tier: the stitched frame's axis is exactly the written window — no assertion on what the RF input sees;
+// the seams are the advanced test below.
+TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
+  // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
+  // runs 45 LO steps stitched into one trace frame.
+  auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}},
+                               {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 60s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  EXPECT_EQ(frame.stream, "trace");
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBFS");
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_GT(magnitude->size(), 0U);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_EQ(grid->count, magnitude->size());
+  // the axis is exactly the written window, not a clamp to one capture
+  EXPECT_DOUBLE_EQ(grid->start, 400e6);
+  EXPECT_DOUBLE_EQ(grid->stop, 500e6);
+  std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
+}
+
+// P5h2 advanced tier: the seam check is an assertion over the known RF path (RX1A terminated by the LibreVNA's port 1),
+// so the test runs only with the setup librevna_p1_libresdr.
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
+  if (!test_support::rf_setup("librevna_p1_libresdr")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_p1_libresdr is not set (RX1A through 3 dB to the LibreVNA's port 1, output off)";
+  }
   // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
   // runs 45 LO steps stitched into one trace frame. RX1A goes to the LibreVNA (output off, no antenna), so no signal is
   // expected: the axis and the seams are all the test checks.

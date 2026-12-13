@@ -363,8 +363,9 @@ Rules of the rows:
   logged. No SoapySDR and no hardware, except `TheSoapyModuleLoads`, which loads the built module and lets its discovery
   enumerate the drivers in the list (it only checks that enumeration does not fail). The plutosdr unit tests run on the
   fake's Pluto-like script and the driver's fake enumeration (§6e).
-- Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, label `hardware`, `TIMEOUT` per test; skipped unless
-  `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). They open the real `SoapySdr` and
+- Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, `TIMEOUT` per test; skipped unless
+  `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). The basic tier carries the
+  label `hardware`, the advanced one `hardware_rf` (plan P5h2, the table below). They open the real `SoapySdr` and
   run receive-only; every test deactivates and closes the stream on every path, also on failure, and has a time limit.
 - The bench ([bench rules](../development/hardware_bench.md)): the LimeSDR is attached, receive only, with an FM antenna on `LNAW`. No signal is needed for these tests. Nothing transmits.
 
@@ -476,24 +477,27 @@ P5s3 — the trace settings (§3), on the fake:
 
 ### Hardware tests
 
-Level 1 needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message naming it. The rate tests
-(`...StreamsTenSecondsOfIq...` and `...FindsTheHighestSustainableSampleRate`) are **measured in a Release build**: a Debug
-build's unoptimized FFT is host-bound, so there the no-gap and continuity assertions still hold but the measured throughput
-says nothing about the device.
+The basic tier (label `hardware`) needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message
+naming it. The advanced tier (label `hardware_rf`, plan P5h2) measures over a known RF path and skips unless
+`RFBENCH_RF_SETUP` names the setup it needs, here `lime_fm_antenna` (an FM antenna on `LNAW`); it carries the assertions
+on what the RF input sees. The rate tests (`...StreamsTenSecondsOfIq...` and `...FindsTheHighestSustainableSampleRate`) are
+**measured in a Release build**: a Debug build's unoptimized FFT is host-bound, so there the no-gap and continuity
+assertions still hold but the measured throughput says nothing about the device.
 
-| Test | What it does and expects |
-| --- | --- |
-| `ALimeSdrIsDiscovered` | `soapy:driver=lime` (or the serial form) is listed with the unit's serial and a label naming the LimeSDR |
-| `ALimeSdrOpens` | opens, `info.hardware` names the unit (`info.serial` is empty on this device, §4), prints the serial and the ranges |
-| `ALimeSdrReadsBackEverySetting` | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
-| `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | a window that derives 10 MS/s (span `0.4 · 10 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
-| `ALimeSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
-| `ALimeSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
-| `ALimeSdrTraceFrameAcrossTheFmBand` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
-| `ALimeSdrTracesAWindowWiderThanOneCapture` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
-| `ALimeSdrMaxHoldIsAtLeastClearWrite` | the FM window 88–108 MHz at RBW 10 kHz with the antenna on `LNAW`: after a clear-write frame, max hold over 2 s — the held frame is ≥ the clear-write frame that started the hold at every point (a fresh hold starts empty, so its first frame is a clear-write frame and the hold never loses its peak). A strict per-point comparison against a frame taken before the hold is printed as a diagnostic, not asserted: one older frame sits below a 2 s maximum only where its own noise excursion beat the hold's maximum — about one point in sixty of the floor — so the assertion would fail on correct code |
-| `ALimeSdrAverageLowersTheFloorSpread` | the same window: the average of 20 frames lowers the noise floor's point-to-point spread — the standard deviation of the differences of adjacent floor points, the floor being the points at or below the clear-write frame's median — by at least 2× against a clear-write frame; prints both spreads |
-| `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
+| Test | Tier | What it does and expects |
+| --- | --- | --- |
+| `ALimeSdrIsDiscovered` | basic | `soapy:driver=lime` (or the serial form) is listed with the unit's serial and a label naming the LimeSDR |
+| `ALimeSdrOpens` | basic | opens, `info.hardware` names the unit (`info.serial` is empty on this device, §4), prints the serial and the ranges |
+| `ALimeSdrReadsBackEverySetting` | basic | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
+| `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | basic | a window that derives 10 MS/s (span `0.4 · 10 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
+| `ALimeSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
+| `ALimeSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window (P5h2 rule 1); a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
+| `ALimeSdrSteppedFrameAxisIsTheWindow` | basic | the window 70–1000 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz and whose levels are finite dBFS — no assertion on what the RF input sees, so no antenna and no setup (P5h2); the seams and the FM band are `ALimeSdrTracesAWindowWiderThanOneCapture` |
+| `ALimeSdrTraceFrameAcrossTheFmBand` | `hardware_rf`, `lime_fm_antenna` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
+| `ALimeSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `lime_fm_antenna` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
+| `ALimeSdrMaxHoldIsAtLeastClearWrite` | basic | the FM window 88–108 MHz at RBW 10 kHz with the antenna on `LNAW`: after a clear-write frame, max hold over 2 s — the held frame is ≥ the clear-write frame that started the hold at every point (a fresh hold starts empty, so its first frame is a clear-write frame and the hold never loses its peak). A strict per-point comparison against a frame taken before the hold is printed as a diagnostic, not asserted: one older frame sits below a 2 s maximum only where its own noise excursion beat the hold's maximum — about one point in sixty of the floor — so the assertion would fail on correct code |
+| `ALimeSdrAverageLowersTheFloorSpread` | basic | the same window: the average of 20 frames lowers the noise floor's point-to-point spread — the standard deviation of the differences of adjacent floor points, the floor being the points at or below the clear-write frame's median — by at least 2× against a clear-write frame; prints both spreads |
+| `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 
 ### P5i measurements
 
@@ -650,25 +654,29 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
 - `ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats` — a `CS16` open delivers iq blocks as complex floats at the
   fake's 2048 full scale, and `setup_stream` carried `CS16`.
 
-Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, label `hardware`, `TIMEOUT` per test, skipped unless
-`RFBENCH_HARDWARE=1`), parameterized by transport (`usb`, `ip`). A variant skips — with a message naming the transport and
+Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, `TIMEOUT` per test, skipped unless `RFBENCH_HARDWARE=1`),
+parameterized by transport (`usb`, `ip`). The basic tier carries the label `hardware`; the advanced test
+`APlutoSdrTracesAWindowWiderThanOneCapture` carries `hardware_rf` and skips unless `RFBENCH_RF_SETUP` names the setup
+`librevna_p1_libresdr` (plan P5h2: its seam check is an assertion over the known RF path, RX1A terminated by the
+LibreVNA's port 1). A variant skips — with a message naming the transport and
 the address — when its transport is not found, and also when its address is listed but the open fails: the module's cache
 can list a device that is no longer attached (§6a), and an open that fails then is the clean skip, not a failure. They open
 the real `SoapySdr` and run receive only; every test deactivates and closes the stream on every path, also on failure, and
 has a time limit. The rate tests are measured in a Release build (§5's note holds).
 
-| Test | What it does and expects |
-| --- | --- |
-| `APlutoSdrIsDiscovered` | `driver.discover` lists this transport's address `soapy:driver=plutosdr,uri=…` with the module's label naming the transport |
-| `APlutoSdrOpens` | opens through the uri; `info.hardware` is `ADALM-PLUTO`; prints the (empty) serial, the ranges and the antenna choices |
-| `APlutoSdrReadsBackEverySetting` | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
-| `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | a window that derives 2 MS/s (span `0.4 · 2 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
-| `APlutoSdrFindsTheHighestSustainableSampleRate` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
-| `APlutoSdrTraceFrameAtOneHundredMHz` | a `trace` frame of the 99–101 MHz window: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
-| `APlutoSdrTraceFrameWithATwoMegahertzWindow` | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
-| `APlutoSdrTracesAWindowWiderThanOneCapture` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A goes to the LibreVNA (output off, no antenna), so no signal is expected; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
-| `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
-| `APlutoSdrSecondOpenIsBusy` | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
+| Test | Tier | What it does and expects |
+| --- | --- | --- |
+| `APlutoSdrIsDiscovered` | basic | `driver.discover` lists this transport's address `soapy:driver=plutosdr,uri=…` with the module's label naming the transport |
+| `APlutoSdrOpens` | basic | opens through the uri; `info.hardware` is `ADALM-PLUTO`; prints the (empty) serial, the ranges and the antenna choices |
+| `APlutoSdrReadsBackEverySetting` | basic | writes each writable setting (the window, `rbw`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`, `ref_level`, `display.range`) to a valid value and reads it back `applied` or `coerced`, never `rejected`; prints the coercions |
+| `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | basic | a window that derives 2 MS/s (span `0.4 · 2 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
+| `APlutoSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
+| `APlutoSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window (P5h2 rule 1); a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
+| `APlutoSdrTraceFrameWithATwoMegahertzWindow` | basic | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
+| `APlutoSdrSteppedFrameAxisIsTheWindow` | basic | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose levels are finite dBFS — no assertion on what the RF input sees (P5h2); the seams are `APlutoSdrTracesAWindowWiderThanOneCapture` |
+| `APlutoSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `librevna_p1_libresdr` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A goes to the LibreVNA (output off, no antenna), so no signal is expected; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
+| `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
+| `APlutoSdrSecondOpenIsBusy` | basic | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
 
 Manual bench checks of the step: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
 web UI — screenshot `build/p5q/libresdr.png`, taken by the Playwright script `webui/e2e/manual/p5q.ts`. P5s1 adds the

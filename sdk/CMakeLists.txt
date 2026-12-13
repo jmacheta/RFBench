@@ -2,3 +2,4 @@
 # first, because device links it.
 add_subdirectory(transport)
 add_subdirectory(device)
+add_subdirectory(test_support)

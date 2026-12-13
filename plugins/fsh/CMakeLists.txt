@@ -33,10 +33,11 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_ut_fsh)
 
   add_executable(rfbench_hw_fsh tests/hw_fsh.cpp)
-  target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh GTest::gtest_main)
-  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
+  target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
+  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
+  # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
   gtest_discover_tests(rfbench_hw_fsh
-    TEST_FILTER "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
+    TEST_FILTER "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen:FshHardware.AFshSweepsOnceSeesTheNoiseFloor"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_fsh
@@ -46,4 +47,8 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
+  # the advanced tier (plan P5h2): the noise floor measurement needs the setup fsh_input_10db and skips without it
+  gtest_discover_tests(rfbench_hw_fsh
+    TEST_FILTER "FshHardware.AFshSweepsOnceSeesTheNoiseFloor"
+    PROPERTIES LABELS hardware_rf TIMEOUT 120)
 endif ()

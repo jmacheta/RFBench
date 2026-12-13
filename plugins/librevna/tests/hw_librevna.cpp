@@ -1,7 +1,9 @@
 // The hardware tests of doc/plugins/librevna.md §5: the LibreVNA on this bench behind a private LibreVNA-GUI the plugin starts itself. They skip
 // unless RFBENCH_HARDWARE=1 and discovery lists the LibreVNA; with RFBENCH_RECORD_DIR set each test records to <dir>/<test>.jsonl. Every test writes
 // the state it needs first and the fixture switches the outputs off at its end. Port 1 never goes above -30 dBm here (port 1 feeds the LibreSDR
-// through 3 dB); the tests of the second tier skip unless RFBENCH_RF_SETUP names the cabling they need.
+// through 3 dB); the advanced tests (label hardware_rf, plan P5h2) skip unless RFBENCH_RF_SETUP names the setup they need:
+// librevna_thru (a thru from port 1 to port 2) for the S21 measurement, librevna_p1_libresdr (port 1 through 3 dB into the
+// LibreSDR) for the test that switches the generator on.
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +24,7 @@
 #include "librevna_internal.hpp"
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 #include "test_support.hpp"
 
@@ -33,11 +36,6 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
 constexpr double stimulus_dbm = -30.0; // port 1 into the LibreSDR through 3 dB
-
-bool environment_is(char const *name, std::string_view wanted) {
-  char const *value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
-  return value != nullptr && std::string_view{value} == wanted;
-}
 
 std::optional<std::filesystem::path> record_dir() {
   char const *value = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
@@ -53,7 +51,7 @@ double seconds_since(Clock::time_point since) { return std::chrono::duration<dou
 class LibreVnaHardware : public ::testing::Test {
 protected:
   void SetUp() override {
-    if (!environment_is("RFBENCH_HARDWARE", "1")) {
+    if (!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     DiscoveryContext context;
@@ -285,7 +283,12 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   settle();
 }
 
+// P5h2 advanced tier: the test switches the generator on, which needs the setup librevna_p1_libresdr (port 1 through
+// 3 dB into the LibreSDR RX1A) even though it measures nothing from it; the fixture switches the output off at its end.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheTrackingGeneratorAndTheGeneratorAndLeavesThemOffAfterClose) {
+  if (!test_support::rf_setup("librevna_p1_libresdr")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_p1_libresdr is not set: the test switches the generator on, which needs port 1 through 3 dB into the LibreSDR";
+  }
   open();
   standard_analyzer_write();
   write_ok({{"generator.level", stimulus_dbm}, {"generator.port", Value{std::string{"port1"}}}, {"generator.offset", 0.0}, {"generator.output", true}},
@@ -344,8 +347,10 @@ TEST_F(LibreVnaHardware, ALibreVnaAttachesToAGuiItStarted) {
   EXPECT_FALSE(gui.process->is_running());
 }
 
+// P5h2 advanced tier: the S21 median is a measurement over the known RF path, so the test runs only with the setup
+// librevna_thru.
 TEST_F(LibreVnaHardware, ALibreVnaMeasuresTheThruOfPortOneToPortTwo) {
-  if (!environment_is("RFBENCH_RF_SETUP", "librevna_thru")) {
+  if (!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 to port 2 through a thru is not cabled";
   }
   open();

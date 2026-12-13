@@ -1,7 +1,8 @@
 // The hardware tests of doc/plugins/fsh.md §5 and doc/development/hardware_bench.md: the FSH20 on this bench at RFBENCH_FSH_HOST, with
 // recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not
 // answer *IDN? within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
-// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on.
+// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on. The advanced test
+// AFshSweepsOnceSeesTheNoiseFloor (label hardware_rf) skips unless RFBENCH_RF_SETUP names the setup fsh_input_10db.
 
 #include <algorithm>
 #include <array>
@@ -29,6 +30,7 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
 
 #include "rfbench/plugins/fsh/fsh_device.hpp"
@@ -42,9 +44,8 @@ using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 
 std::optional<std::string> fsh_host() {
-  char const *enabled = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
   char const *host = std::getenv("RFBENCH_FSH_HOST"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
-  if (enabled == nullptr || std::string_view{enabled} != "1" || host == nullptr || std::string_view{host}.empty()) {
+  if (!test_support::hardware_requested() || host == nullptr || std::string_view{host}.empty()) {
     return std::nullopt;
   }
   return std::string{host};
@@ -264,7 +265,7 @@ protected:
     if (!host_name.has_value()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are required";
     }
-    // Level 1 finds the FSH by *IDN? within 5 s (plan P5h); the probe's connection closes with the socket.
+    // The basic tier finds the FSH by *IDN? within 5 s (plan P5h); the probe's connection closes with the socket.
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     if (!socket.has_value()) {
       GTEST_SKIP() << "no R&S FSH at " << *host_name << ": " << socket.error().message;
@@ -404,6 +405,8 @@ TEST_F(FshHardware, AFshIsDiscoveredAndIdentified) {
 
 TEST_F(FshHardware, AFshOpens) {
   open(1000ms);
+  // P5h2 rule 1: the test writes the mode its assertion needs instead of assuming the instrument's previous state.
+  write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
   auto const schema = device->schema();
   EXPECT_TRUE(schema.device_label.starts_with("R&S FSH20 (")) << schema.device_label;
   auto const start = std::chrono::steady_clock::now();
@@ -466,6 +469,8 @@ TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
   EXPECT_EQ(show((*values)[0].second), "analyzer");
 }
 
+// The basic tier (plan P5h2): one continuous sweep, the frame's shape only — the noise floor at the input is the
+// advanced test AFshSweepsOnceSeesTheNoiseFloor below.
 TEST_F(FshHardware, AFshSweepsOnce) {
   open();
   write_ok(standard_write(), "standard");
@@ -482,13 +487,31 @@ TEST_F(FshHardware, AFshSweepsOnce) {
   std::ranges::sort(sorted);
   std::println("[M] trace min {:.1f} median {:.1f} max {:.1f} dBm", static_cast<double>(sorted.front()),
                static_cast<double>(sorted[315]), static_cast<double>(sorted.back()));
-  EXPECT_LT(sorted[315], -80.0F);
   auto const &grid = std::get<Grid>(frame.x.points);
   EXPECT_EQ(frame.x.unit, "Hz");
   EXPECT_DOUBLE_EQ(grid.start, 432.92e6);
   EXPECT_DOUBLE_EQ(grid.stop, 434.92e6);
   EXPECT_FALSE(frame.uncalibrated);
   EXPECT_FALSE(frame.overload);
+}
+
+// P5h2 advanced tier: the noise floor at the input is an assertion on what the RF input sees, so it runs only with the
+// cabling fsh_input_10db (port 2 through the 10 dB attenuator into port 1, tracking generator off).
+TEST_F(FshHardware, AFshSweepsOnceSeesTheNoiseFloor) {
+  if (!test_support::rf_setup("fsh_input_10db")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set (port 2 through the 10 dB attenuator into port 1, generator off)";
+  }
+  open();
+  write_ok(standard_write(), "standard");
+  auto const frames = measure(1, 15s);
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &frame = *frames[0];
+  ASSERT_EQ(frame.channels.size(), 1U);
+  auto levels = std::get<std::vector<float>>(frame.channels[0].data);
+  ASSERT_EQ(levels.size(), 631U);
+  std::ranges::sort(levels);
+  std::println("[M] trace median {:.1f} dBm", static_cast<double>(levels[315]));
+  EXPECT_LT(levels[315], -80.0F) << "the noise floor at the attenuated input is above -80 dBm (v1 trace: -99 to -90 dBm, median -94.4)";
 }
 
 TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
@@ -1227,17 +1250,19 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
 
 // fsh.md §5: the continuous status poll reads the flags, the two display values and the unit in one round trip; a
 // front-panel change reaches the plot through changed, the sequence raised by one (ref_level and unit.power are
-// shapes_data, §2d step 1), and a unit change is a schema change. The test writes DBUV from the DBM the bench keeps.
+// shapes_data, §2d step 1), and a unit change is a schema change. The test writes DBUV from the DBM it writes first.
 TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   open(300ms);
-  auto const before = device->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress);
-  ASSERT_TRUE(before.has_value()) << before.error().message;
-  double const ref0 = std::get<double>(*find(*before, "ref_level"));
-  double const range0 = std::get<double>(*find(*before, "display.range"));
-  std::string const unit0 = std::get<std::string>(*find(*before, "unit.power"));
-  ASSERT_EQ(unit0, "DBM") << "the bench unit is DBM; every test restores the unit it found";
-  std::println("[M] display values at the start: ref_level {}, display.range {}, unit {}", show(*find(*before, "ref_level")),
-               show(*find(*before, "display.range")), unit0);
+  // P5h2 rule 1: the test reads the display values as found, then writes the unit its conversion assertions need;
+  // the teardown puts the found unit and values back.
+  auto const found = device->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  double const ref0 = std::get<double>(*find(*found, "ref_level"));
+  double const range0 = std::get<double>(*find(*found, "display.range"));
+  std::string const unit0 = std::get<std::string>(*find(*found, "unit.power"));
+  write_ok({{Id{"unit.power"}, Value{std::string{"DBM"}}}}, "unit DBM");
+  std::println("[M] display values at the start: ref_level {}, display.range {}, unit {}", show(*find(*found, "ref_level")),
+               show(*find(*found, "display.range")), unit0);
   // TearDown writes these back, also when one of the test's asserts fails before the changes end.
   restore_lines = {"UNIT:POW " + unit0, "DISP:TRAC:Y:RLEV " + scpi_number(ref0), "DISP:TRAC:Y " + scpi_number(range0)};
 

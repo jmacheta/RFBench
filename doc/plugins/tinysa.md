@@ -256,30 +256,33 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at the
   6th stop check, mid-scan-2 (checks 1–3 are scan 1, check 4 sends scan 2); the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
   pausing at the first would end the very scan whose busy extensions it checks.
-- Hardware tests (`rfbench_hw_tinysa`, label `hardware`): with `RFBENCH_TINYSA_ANTENNA=1` an antenna on the RF port receives
-  the FM band 88–108 MHz and `ATinySaSweepsTheFmBand` expects stations there. The generator output is never switched on.
+- Hardware tests (`rfbench_hw_tinysa`): the basic tier carries the label `hardware` and needs only the tinySA attached;
+  the advanced test `ATinySaSweepsTheFmBand` carries `hardware_rf` and runs only when `RFBENCH_RF_SETUP` names the setup
+  `tinysa_antenna` (an antenna on the RF port receives the FM band 88–108 MHz and the test expects stations there). The
+  generator output is never switched on.
 - `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` (90–110 MHz, 450 points, sweep time 0.2 s): one bare `scanraw` is
   measured through the plugin's stream first, then 10 frames in a `DeviceRunner`; the mean frame interval is at most
   1.1 × that time (§2c).
 
 ### Hardware tests
 
-Level 1 needs only the tinySA attached; a run whose tinySA is not found skips with a message naming it (plan P5h,
-[bench rules](../development/hardware_bench.md)). Level 2 needs the signal path the variable names.
+The basic tier (label `hardware`) needs only the tinySA attached; a run whose tinySA is not found skips with a message
+naming it. The advanced tier (label `hardware_rf`) needs the setup `tinysa_antenna` and skips unless `RFBENCH_RF_SETUP`
+names it (plan P5h2, [bench rules](../development/hardware_bench.md)).
 
-| Test | Level |
+| Test | Tier |
 | --- | --- |
-| `ATinySaIsDiscovered` | 1 |
-| `ATinySaOpens` | 1 |
-| `ATinySaReadsBackAttenuationAndRbw` | 1 |
-| `ATinySaSweepsTheFmBand` | 2: `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) |
-| `ATinySaScanLongerThanTenSecondsReportsBusy` | 1 |
-| `ATinySaScansOnceWhenArmed` | 1 |
-| `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` | 1 |
-| `ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits` | 1 |
-| `ATinySaRunsInARunnerForSixtySeconds` | 1, `hw_long` |
-| `ATinySaWritesAndReadsBackTheDisplayValues` | 1 |
-| `ATinySaCoercesAWindowWithStartAboveStop` | 1 |
-| `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | 1 |
-| `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | 1 |
-| `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | 1 |
+| `ATinySaIsDiscovered` | basic |
+| `ATinySaOpens` | basic |
+| `ATinySaReadsBackAttenuationAndRbw` | basic |
+| `ATinySaSweepsTheFmBand` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |
+| `ATinySaScanLongerThanTenSecondsReportsBusy` | basic |
+| `ATinySaScansOnceWhenArmed` | basic |
+| `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` | basic |
+| `ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits` | basic |
+| `ATinySaRunsInARunnerForSixtySeconds` | basic, `hw_long` |
+| `ATinySaWritesAndReadsBackTheDisplayValues` | basic |
+| `ATinySaCoercesAWindowWithStartAboveStop` | basic |
+| `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | basic |
+| `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | basic |
+| `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | basic |

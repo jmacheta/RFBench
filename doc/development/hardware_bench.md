@@ -20,8 +20,9 @@ Serial ports change names between boots. Identify a port only by its USB identit
 ## Rules for every hardware test
 
 1. **Inputs**: no receiver input gets more than −10 dBm.
-2. **No emission over the air**: the tinySA generator stays off (its port has an antenna); an SDR transmits only when
-   `RFBENCH_RF_LOOPBACK=1` says a cable and attenuator are fitted.
+2. **No emission over the air**: the tinySA generator stays off (its port has an antenna); an SDR transmits only under a
+   setup name of `RFBENCH_RF_SETUP` that says a cable and attenuator are fitted (plan P5h2 replaced `RFBENCH_RF_LOOPBACK`;
+   no test transmits today, the SDR plugins never set up TX).
 3. **Generators** used in a test stay at or below −20 dBm. FSH20 tracking generator: port 2 → 10 dB attenuator → port 1,
    at most 0 dBm allowed, tests use ≤ −20 dBm. RSA507A tracking generator: through 30 dB into its own input, at most
    0 dBm allowed, tests use ≤ −20 dBm. LibreVNA port 1: ≤ −30 dBm into the LibreSDR (agent rule for the tests; the plugin limits nothing).
@@ -36,21 +37,47 @@ These rules belong to the bench, not to the product: RFBench itself applies no l
 
 ## Running
 
-Hardware tests carry the CTest label `hardware` and skip unless `RFBENCH_HARDWARE=1`:
+Both tiers skip unless `RFBENCH_HARDWARE=1` (plan P5h2). A test whose instrument is not found (tinySA, RSA and LibreSDR
+by discovery, LibreVNA by discovery and the GUI, FSH by `RFBENCH_FSH_HOST` not answering `*IDN?` within 5 s) skips with a
+message naming the instrument.
+
+- **Basic** tests carry the CTest label `hardware` (and `hw_long` where they are long). The device only needs to be
+  attached: they check discovery, open, read, write and read-back, frames with the right shape, close and re-open, and
+  timing. They assert nothing about what the RF input sees (no peak, no level, no noise-floor value) and switch no output
+  on.
+- **Advanced** tests carry the label `hardware_rf` (and `hw_long` where they are long). They measure over a known RF path
+  and run only when `RFBENCH_RF_SETUP` — a comma-separated list of setup names — names the setup they need; otherwise
+  they skip with a message naming it.
 
 ```
-RFBENCH_HARDWARE=1 ctest --preset native-linux -L hardware --output-on-failure
+RFBENCH_HARDWARE=1 ctest --preset native-linux -L '^hardware$' --output-on-failure    # basic tier
+RFBENCH_HARDWARE=1 RFBENCH_RF_SETUP=tinysa_antenna,librevna_thru \
+  ctest --preset native-linux -L hardware_rf --output-on-failure                      # advanced tier
 ```
 
-They run at two levels (plan P5h):
+CTest matches `-L` as an unanchored regular expression, so plain `-L hardware` also lists the `hardware_rf` tests — they
+skip unless their setup is named, but `'^hardware$'` is the basic tier alone.
 
-- Level 1 needs only the instrument attached; a test whose instrument is not found (tinySA and RSA by discovery, FSH by
-  `RFBENCH_FSH_HOST` not answering `*IDN?` within 5 s) skips with a message naming the instrument.
-- Level 2 needs a signal path that the environment describes, and skips without it:
-  - `RFBENCH_TINYSA_ANTENNA=1` (an antenna on the RF port) for `ATinySaSweepsTheFmBand`;
-  - `RFBENCH_RSA_LOOPBACK_DB=<dB>` (tracking generator through that attenuation into the input) for
-    `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`. It refuses a value below 20 dB and expects the peak at the
-    generator level minus that attenuation.
-  - The FSH has no level-2 test until P7b (`RFBENCH_FSH_LOOPBACK_DB`).
+## Setup names
 
-Per-device variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices on USB are found by discovery.
+`RFBENCH_RF_SETUP` names the cabling an advanced test measures over; every cabling condition is a setup name (plan P5h2
+replaced `RFBENCH_TINYSA_ANTENNA`, `RFBENCH_RSA_LOOPBACK_DB` and `RFBENCH_RF_LOOPBACK`). Each name says which devices
+and cables it means:
+
+| Setup name | Cabling | Tests that need it |
+| --- | --- | --- |
+| `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand` |
+| `fsh_input_10db` | FSH port 2 through a 10 dB attenuator into port 1, tracking generator off | `AFshSweepsOnceSeesTheNoiseFloor` |
+| `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack` (the last two switch the generator on) |
+| `librevna_thru` | a thru from the LibreVNA's port 1 to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` |
+| `librevna_p1_libresdr` | LibreVNA port 1 through a 3 dB attenuator into the LibreSDR's RX1A | `ALibreVnaDrivesTheTrackingGeneratorAndTheGeneratorAndLeavesThemOffAfterClose` (switches the generator on at −30 dBm), `APlutoSdrTracesAWindowWiderThanOneCapture` (the VNA's output stays off: RX1A sees a 50 Ω load) |
+| `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
+
+On this bench the fitted cabling is the antennas on the tinySA and on the LibreVNA's port 2 and LibreVNA port 1 through
+3 dB into the LibreSDR's RX1A (≤ −30 dBm on port 1), and the FM antenna on the LimeSDR's `LNAW`; the advanced runs name
+the setups they test, e.g. `tinysa_antenna,librevna_thru`. There is no thru from port 1 to port 2 on this bench: the
+`librevna_thru` setup names cabling that is not fitted, and `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` fails here
+until a thru is fitted. The RSA is not attached, so its tests skip.
+
+Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices
+on USB are found by discovery.

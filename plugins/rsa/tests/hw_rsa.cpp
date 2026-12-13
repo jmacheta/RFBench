@@ -1,14 +1,14 @@
 // The hardware tests of doc/plugins/rsa.md §5 and doc/development/hardware_bench.md: the RSA507A on this bench, through the vendor library
 // wrapped in a bench guard. They skip unless RFBENCH_HARDWARE=1, and a test whose RSA is not found skips with a message naming it.
-// ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel (level 2) skips unless RFBENCH_RSA_LOOPBACK_DB names the tracking
-// generator's attenuation into the unit's own input. The generator stays at or below -20 dBm; the GNSS antenna power stays off;
+// The advanced tests (label hardware_rf, plan P5h2) — the noise floor, the tracking response and the two tests that switch the
+// generator on — skip unless RFBENCH_RF_SETUP names the setup rsa_loopback_<dB>db (the tracking generator through that
+// attenuation into the unit's own input, at least 20 dB). The generator stays at or below -20 dBm; the GNSS antenna power stays off;
 // every output is off at the end of a test, also on failure.
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <charconv>
 #include <condition_variable>
 #include <cstdlib>
 #include <memory>
@@ -24,6 +24,7 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 #include "rfbench/plugins/rsa/rsa_device.hpp"
@@ -36,11 +37,6 @@ using namespace rfbench::plugins::rsa;
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 namespace v = vendor;
-
-bool hardware_requested() {
-  char const *value = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
-  return value != nullptr && std::string_view{value} == "1";
-}
 
 // ---- the bench guard (§5) ----
 
@@ -222,7 +218,7 @@ Stats stats_of(Frame const &frame) {
 class RsaHardware : public testing::Test {
 protected:
   void SetUp() override {
-    if (!hardware_requested()) {
+    if (!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     auto real = load_vendor_library(library_candidates());
@@ -235,7 +231,7 @@ protected:
       }
     }
     if (serial.empty()) {
-      GTEST_SKIP() << "no RSA (USB 0699, product RSA*) on the bus"; // level 1 skips when the instrument is absent
+      GTEST_SKIP() << "no RSA (USB 0699, product RSA*) on the bus"; // the basic tier skips when the instrument is absent
     }
     ready = true;
   }
@@ -441,7 +437,12 @@ TEST_F(RsaHardware, ARsaOpens) {
                real_of(*all, "ref_level"));
 }
 
+// P5h2 advanced tier: the floor bounds are an assertion on what the RF input sees, so the test runs only with the setup
+// rsa_loopback_<dB>db (the tracking generator through that attenuation into the input; the generator stays off).
 TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db (the tracking generator through that attenuation into the RF input)";
+  }
   open();
   auto const report = write_ok({{Id{"sweep.center"}, Value{1.05e9}},
                                 {Id{"sweep.span"}, Value{100e6}},
@@ -463,18 +464,16 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
   EXPECT_LT(stats.max - stats.median, 12.0);
 }
 
+// P5h2 advanced tier: the setup rsa_loopback_<dB>db names the tracking generator's attenuation into the RF input (plan P5h).
 TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
-  // Level 2: the tracking generator runs through the attenuator RFBENCH_RSA_LOOPBACK_DB names into the RF input (plan P5h).
-  char const *loopback = std::getenv("RFBENCH_RSA_LOOPBACK_DB"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
-  if (loopback == nullptr || std::string_view{loopback}.empty()) {
-    GTEST_SKIP() << "RFBENCH_RSA_LOOPBACK_DB is not set (the tracking generator's attenuation into the RF input)";
+  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
+  if (!loopback.has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db (the tracking generator through that attenuation into the RF input)";
   }
-  std::string const attenuation{loopback};
-  double loopback_db = 0;
-  auto const parsed = std::from_chars(attenuation.data(), attenuation.data() + attenuation.size(), loopback_db);
-  if (parsed.ec != std::errc{} || parsed.ptr != attenuation.data() + attenuation.size() || !(loopback_db >= 20.0)) {
-    FAIL() << "RFBENCH_RSA_LOOPBACK_DB must be a number of at least 20 dB, got '" << attenuation << "'";
+  if (*loopback < 20.0) {
+    FAIL() << "the rsa_loopback setup must name at least 20 dB of attenuation, got " << *loopback;
   }
+  double const loopback_db = *loopback;
   open();
   GeneratorOff const off{*device};
   ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}},
@@ -709,7 +708,12 @@ private:
   RunnerRecorder &recorder;
 };
 
+// P5h2 advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db (the attenuator
+// cabling into the unit's own input) even though it measures nothing from it.
 TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on, which needs the attenuator cabling";
+  }
   open();
   ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}},
                         {Id{"sweep.span"}, Value{10e6}},
@@ -764,7 +768,11 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
 
 // P5z (device model §4, rsa.md §2d): the close ends the session only — the generator stays on as the device holds it
 // and the next open reads it as the device's; the fixture's teardown switches the output off through the plugin.
+// P5h2 advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on, which needs the attenuator cabling";
+  }
   open();
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
   device.reset(); // closed with the generator on: the close ends the session only (rsa.md §2d)

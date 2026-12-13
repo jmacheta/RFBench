@@ -31,13 +31,19 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_ut_rsa)
 
   add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
-  target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa GTest::gtest_main)
-  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
+  target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
+  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
+  # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
   gtest_discover_tests(rfbench_hw_rsa
-    TEST_FILTER "-RsaHardware.ARsaRunsInARunnerForSixtySeconds"
+    TEST_FILTER "-RsaHardware.ARsaRunsInARunnerForSixtySeconds:RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_rsa
     TEST_FILTER "RsaHardware.ARsaRunsInARunnerForSixtySeconds"
-    PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
+    PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 120)
+  # the advanced tier (plan P5h2): the noise floor and tracking measurements and the generator-switching teardown test
+  # need the setup rsa_loopback_<dB>db and skip without it
+  gtest_discover_tests(rfbench_hw_rsa
+    TEST_FILTER "RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack"
+    PROPERTIES LABELS hardware_rf TIMEOUT 120)
 endif ()

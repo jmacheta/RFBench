@@ -361,10 +361,11 @@ Not offered: `ref_level`, `display.range`, `attenuation`, `preamp`, `sweep_time`
 
 ### Hardware tests (suite `LibreVnaHardware`, `rfbench_hw_librevna`)
 
-- Two tiers. **Basic** (label `hardware`, `TIMEOUT 180`; the runner test `hardware;hw_long`): communication and the plugin's own behaviour, no assertion about what is cabled to the RF
-  ports. **Advanced** (label `hardware_rf`): skip unless `RFBENCH_RF_SETUP` names the cabling the test needs, here `librevna_thru` (a thru from port 1 to port 2). Three `gtest_discover_tests`
-  calls in `plugins/librevna/CMakeLists.txt`. Every test skips unless `RFBENCH_HARDWARE=1` and `discover` lists a `librevna:` address (the LibreVNA on USB and LibreVNA-GUI installed), with a
-  message naming what is missing; recordings go to `$RFBENCH_RECORD_DIR/<test>.jsonl` when set. No test needs another device.
+- Two tiers (plan P5h2). **Basic** (label `hardware`, `TIMEOUT 180`; the runner test `hardware;hw_long`): communication and the plugin's own behaviour, no assertion about what is cabled to the RF
+  ports and no output switched on. **Advanced** (label `hardware_rf`): skip unless `RFBENCH_RF_SETUP` names the cabling the test needs — `librevna_thru` (a thru from port 1 to port 2) for the
+  S21 measurement, `librevna_p1_libresdr` (port 1 through 3 dB into the LibreSDR's RX1A) for the test that switches the generator on. Three hardware `gtest_discover_tests`
+  calls in `plugins/librevna/CMakeLists.txt` (the two advanced tests share one registration). Every test skips unless `RFBENCH_HARDWARE=1` and `discover` lists a `librevna:` address (the LibreVNA on USB and LibreVNA-GUI installed), with a
+  message naming what is missing; recordings go to `$RFBENCH_RECORD_DIR/<test>.jsonl` when set. No test needs another device open at once.
 - **Test rules, not plugin rules.** A test never assumes a configuration: it writes the state it needs first. Port 1 stays at −30 dBm or below. The fixture's teardown writes
   `generator.output` false and destroys the device, and the test fails when a private GUI of the plugin is still running afterwards.
 - **Standard network analyzer write**: `mode` `network_analyzer`, `sweep.start` 400 MHz, `sweep.stop` 500 MHz, `sweep.points` 101, `if_bandwidth` 10 kHz, `trace[1].average_count` 1,
@@ -378,11 +379,11 @@ Not offered: `ref_level`, `display.range`, `attenuation`, `preamp`, `sweep_time`
 | `ALibreVnaReadsBackAndCoercesEverySetting` | basic | IF bandwidth 0.001 Hz, 1 point and −90 dBm are `coerced`; window start above stop; RBW 1 Hz `coerced`; detector, trace mode and RBW read back |
 | `ALibreVnaSwitchesModes` | basic | analyzer → network analyzer → analyzer → generator → analyzer; each mode reads back and the schema has the mode's ids |
 | `ALibreVnaWritesBackTheS12AndS22Traces` | basic | `s_parameters.select` `full`: four channels, one frame; `forward`: two |
-| `ALibreVnaDrivesTheTrackingGeneratorAndTheGeneratorAndLeavesThemOffAfterClose` | basic | tracking generator and generator on at −30 dBm on port 1 read back; after `close` and a reopen the generator output reads false |
+| `ALibreVnaDrivesTheTrackingGeneratorAndTheGeneratorAndLeavesThemOffAfterClose` | `hardware_rf`, `librevna_p1_libresdr` | the test switches the generator on, which needs port 1 through 3 dB into the LibreSDR (P5h2: no basic test switches an output on): tracking generator and generator on at −30 dBm on port 1 read back; after `close` and a reopen the generator output reads false |
 | `ALibreVnaCloseDuringASweepReturnsWithin200Ms` | basic | analyzer, RBW 13 Hz at 2 MHz span, `acquire` on a thread; 2 s in, a `close` request: `acquire` returns within 200 ms, the destructor within 200 ms (Q8) |
 | `ALibreVnaAttachesToAGuiItStarted` | basic | the test starts the GUI with the plugin's own start function, opens `librevna:127.0.0.1:<port>`, closes it: the GUI still runs; the test stops it by its process object |
 | `ALibreVnaRunsInARunnerForSixtySeconds` (`hw_long`) | basic | network analyzer, standard write, a `DeviceRunner`: ≥ 1 frame within 15 s; a `write` of `if_bandwidth` 20 kHz during acquisition delivers its values; at 30 s `continuous` false: no frame until 55 s; sequences non-decreasing; never `unresponsive` |
-| `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` | `hardware_rf`, `librevna_thru` | standard network analyzer write; the median of |S21| in dB is above −15 dB. Skips on this bench |
+| `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` | `hardware_rf`, `librevna_thru` | standard network analyzer write; the median of |S21| in dB is above −15 dB; skips unless `RFBENCH_RF_SETUP` names the thru. This bench has no thru from port 1 to port 2 (port 2 carries the antenna), so the test fails here until a thru is fitted |
 
 ### Recordings made
 

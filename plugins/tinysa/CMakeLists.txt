@@ -34,11 +34,12 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_ut_tinysa)
 
   add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
-  target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa GTest::gtest_main)
-  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test
+  target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
+  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
+  # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
   # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
-    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
+    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_tinysa
@@ -52,4 +53,8 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
+  # the advanced tier (plan P5h2): the FM band measurement needs the setup tinysa_antenna and skips without it
+  gtest_discover_tests(rfbench_hw_tinysa
+    TEST_FILTER "TinySaHardware.ATinySaSweepsTheFmBand"
+    PROPERTIES LABELS hardware_rf TIMEOUT 120)
 endif ()

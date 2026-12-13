@@ -1,8 +1,8 @@
 // The hardware tests of doc/plugins/tinysa.md §5 and doc/development/hardware_bench.md: the tinySA on this bench, found by
 // discovery, with recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found
 // skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an
-// antenna: the generator stays off and nothing here transmits; ATinySaSweepsTheFmBand (level 2) skips unless
-// RFBENCH_TINYSA_ANTENNA=1.
+// antenna: the generator stays off and nothing here transmits; ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips
+// unless RFBENCH_RF_SETUP names the setup tinysa_antenna.
 
 #include <print>
 #include <algorithm>
@@ -31,6 +31,7 @@
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
@@ -94,17 +95,6 @@ std::vector<std::string> recording_tx(std::filesystem::path const &file) {
     }
   }
   return sent;
-}
-
-bool hardware_requested() {
-  const char *value = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
-  return value != nullptr && std::string_view{value} == "1";
-}
-
-// The level-2 variable of ATinySaSweepsTheFmBand: an antenna on the RF port (plan P5h).
-bool antenna_requested() {
-  const char *value = std::getenv("RFBENCH_TINYSA_ANTENNA"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
-  return value != nullptr && std::string_view{value} == "1";
 }
 
 std::optional<std::filesystem::path> record_dir() {
@@ -206,12 +196,12 @@ public:
 class TinySaHardware : public ::testing::Test {
 protected:
   void SetUp() override {
-    if (!hardware_requested()) {
+    if (!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     auto const found = discover_tinysa();
     if (found.empty()) {
-      GTEST_SKIP() << "no tinySA (USB 0483:5740 or 1781:0a44, product tinySA*) on the bus"; // level 1 skips when the instrument is absent
+      GTEST_SKIP() << "no tinySA (USB 0483:5740 or 1781:0a44, product tinySA*) on the bus"; // the basic tier skips when the instrument is absent
     }
     ASSERT_EQ(found.size(), 1U) << "more than one tinySA: which one is the bench unit?";
     port_path = found[0].address.substr(std::strlen("tinysa:"));
@@ -445,9 +435,10 @@ TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing)
   }
 }
 
+// The advanced tier (plan P5h2): the FM band assertion needs the antenna on the RF port, the setup tinysa_antenna.
 TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
-  if (!antenna_requested()) { // level 2: the FM test needs the antenna on the RF port (plan P5h)
-    GTEST_SKIP() << "RFBENCH_TINYSA_ANTENNA=1 is not set (an antenna on the RF port)";
+  if (!test_support::rf_setup("tinysa_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
   }
   open();
   // The write carries every P3 parameter once, so the unit tests replay this session byte-exactly. The front end is

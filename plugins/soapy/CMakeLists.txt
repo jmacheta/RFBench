@@ -33,23 +33,31 @@ if (RFBENCH_TESTS)
   # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
   gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)
 
-  # hardware rules of doc/development/hardware_bench.md: the label, a time limit, and hw_long on the rate-stepping tests.
-  # The filters are suite-scoped (a "-" pattern is excluded, no positive pattern means all) so no test is registered twice:
-  # each suite's non-rate tests get 180 s, the rate-stepping tests hw_long and a longer limit — the plutosdr ladder runs
-  # CF32 and CS16, 10 s a step (doc/plugins/soapy.md §6e).
+  # hardware rules of doc/development/hardware_bench.md: the label, a time limit, and hw_long on the rate-stepping
+  # tests — the plutosdr ladder runs CF32 and CS16, 10 s a step (doc/plugins/soapy.md §6e); the advanced tier (plan
+  # P5h2) carries hardware_rf and is registered separately below. The filters are suite-scoped (a "-" pattern is
+  # excluded, no positive pattern means all) so no test is registered twice.
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
-  target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy GTest::gtest_main)
+  target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
+    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate:SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture"
     PROPERTIES LABELS hardware TIMEOUT 180)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
+  # the advanced tier (plan P5h2): the FM band measurements need the setup lime_fm_antenna and skip without it
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
+    TEST_FILTER "SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture"
+    PROPERTIES LABELS hardware_rf TIMEOUT 180)
+  gtest_discover_tests(rfbench_hw_soapy
+    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*:Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*"
     PROPERTIES LABELS hardware TIMEOUT 180)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
+  # the advanced tier (plan P5h2): the seam check needs the terminated RX1A, the setup librevna_p1_libresdr
+  gtest_discover_tests(rfbench_hw_soapy
+    TEST_FILTER "Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*"
+    PROPERTIES LABELS hardware_rf TIMEOUT 180)
 endif ()
