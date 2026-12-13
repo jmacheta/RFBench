@@ -32,6 +32,8 @@ constexpr double attenuation_step_db = 5;            // the attenuation steps
 constexpr double max_sweep_count = 999;              // the trace[1].average_count range
 constexpr double ref_level_range_min_dbm = -120;     // the bottom of the ref_level range in dBm (fsh.md §4)
 constexpr double ref_level_range_max_dbm = 30;       // the top of the ref_level range in dBm (fsh.md §4)
+constexpr double max_latitude_deg = 90;              // the coordinate ranges of the position (fsh.md §4)
+constexpr double max_longitude_deg = 180;
 
 // The conversions of a level in dBm to the units of fsh.md §3: 0 dBm is 223.6 mV at 50 Ω.
 constexpr double dbuv_offset_db = 106.99;
@@ -145,16 +147,35 @@ Value FshDevice::value_of_transducer(Id const &id) const {
   return unit.has_value() ? Value{*unit} : Value{};
 }
 
-// The value of one id as the settings and the plugin's own state hold it now (§4.2).
-Value FshDevice::value_of(Id const &id) const {
-  if (id == "correction.transducer[1].state" || id == "correction.transducer[2].state" ||
-      id == "correction.transducer[1].select" || id == "correction.transducer[2].select" ||
-      id == "correction.transducer[1].unit" || id == "correction.transducer[2].unit") {
-    return value_of_transducer(id);
+// The value of one of the seven GPS ids (fsh.md §4.2): the receiver, the correction and the five position values,
+// the coordinates and the satellites without a value while no fix is valid.
+Value FshDevice::value_of_gps(Id const &id) const {
+  if (id == "gps.receiver") {
+    return Value{gps_state.receiver};
   }
-  if (id == "mode") {
-    return Value{mode};
+  if (id == "gps.correction") {
+    return Value{gps_state.correction};
   }
+  if (id == "position.fix") {
+    return Value{gps_position.fix};
+  }
+  if (id == "position.satellites") {
+    return gps_position.satellites.has_value() ? Value{*gps_position.satellites} : Value{};
+  }
+  if (id == "position.latitude") {
+    return gps_position.latitude.has_value() ? Value{*gps_position.latitude} : Value{};
+  }
+  if (id == "position.longitude") {
+    return gps_position.longitude.has_value() ? Value{*gps_position.longitude} : Value{};
+  }
+  if (id == "position.altitude") {
+    return gps_position.altitude.has_value() ? Value{*gps_position.altitude} : Value{};
+  }
+  return Value{};
+}
+
+// The value of one of the four window ids, computed from the settings' center and span (fsh.md §4.2).
+Value FshDevice::value_of_window(Id const &id) const {
   if (id == "sweep.start") {
     return Value{settings.center_hz - (settings.span_hz / 2)};
   }
@@ -164,8 +185,24 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "sweep.center") {
     return Value{settings.center_hz};
   }
-  if (id == "sweep.span") {
-    return Value{settings.span_hz};
+  return Value{settings.span_hz};
+}
+
+// The value of one id as the settings and the plugin's own state hold it now (§4.2).
+Value FshDevice::value_of(Id const &id) const {
+  if (id == "correction.transducer[1].state" || id == "correction.transducer[2].state" ||
+      id == "correction.transducer[1].select" || id == "correction.transducer[2].select" ||
+      id == "correction.transducer[1].unit" || id == "correction.transducer[2].unit") {
+    return value_of_transducer(id);
+  }
+  if (id.starts_with("gps.") || id.starts_with("position.")) {
+    return value_of_gps(id);
+  }
+  if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
+    return value_of_window(id);
+  }
+  if (id == "mode") {
+    return Value{mode};
   }
   if (id == "sweep.points") {
     return Value{trace_points};
@@ -242,11 +279,24 @@ Values FshDevice::snapshot() const {
   return out;
 }
 
-// The values of the shapes_data parameters the schema offers (§6.2); the provenance of a frame carries them.
-Values FshDevice::provenance_now() const {
+// The values of the shapes_data parameters the schema offers, without the position ones: the sequence rises for a
+// shaping change only (§6.1).
+Values FshDevice::shapes_now() const {
   Values out;
   for (Parameter const &parameter : built_schema.parameters) {
     if (parameter.shapes_data && parameter.access != Access::write) {
+      out.emplace_back(parameter.id, value_of(parameter.id));
+    }
+  }
+  return out;
+}
+
+// The values the provenance of a frame carries (§6.2): the shapes_data parameters and the five `device.position`
+// values, an entry without a value carrying `std::monostate`.
+Values FshDevice::provenance_now() const {
+  Values out;
+  for (Parameter const &parameter : built_schema.parameters) {
+    if (parameter.access != Access::write && (parameter.shapes_data || parameter.tag == "device.position")) {
       out.emplace_back(parameter.id, value_of(parameter.id));
     }
   }
@@ -391,6 +441,48 @@ Schema FshDevice::build_schema() const {
   charge.access = Access::read;
   charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
   out.push_back(std::move(charge));
+
+  out.push_back(flag_parameter("gps.receiver", "GPS receiver", "the GPS receiver is on; the position needs it.", "",
+                               false));
+  auto latitude = real_parameter("position.latitude", "Latitude",
+                                 "the latitude the GPS reports; no value while no fix is valid.", "°",
+                                 "device.position", false);
+  latitude.access = Access::read;
+  latitude.ranges = {Range{.min = -max_latitude_deg, .max = max_latitude_deg, .step = 0}};
+  out.push_back(std::move(latitude));
+  auto longitude = real_parameter("position.longitude", "Longitude",
+                                  "the longitude the GPS reports; no value while no fix is valid.", "°",
+                                  "device.position", false);
+  longitude.access = Access::read;
+  longitude.ranges = {Range{.min = -max_longitude_deg, .max = max_longitude_deg, .step = 0}};
+  out.push_back(std::move(longitude));
+  auto altitude = real_parameter("position.altitude", "Altitude",
+                                 "the altitude in m above sea level; no value while no fix is valid.", "m",
+                                 "device.position", false);
+  altitude.access = Access::read;
+  out.push_back(std::move(altitude));
+  auto fix = choice_parameter("position.fix", "Fix",
+                              "the fix state: `none` while no fix is valid, else the signal quality.", "device.position",
+                              {Choice{.id = "none", .label = "No fix", .tag_value = "none"},
+                               Choice{.id = "insufficient", .label = "Insufficient", .tag_value = "vendor:insufficient"},
+                               Choice{.id = "low", .label = "Low", .tag_value = "vendor:low"},
+                               Choice{.id = "medium", .label = "Medium", .tag_value = "vendor:medium"},
+                               Choice{.id = "high", .label = "High", .tag_value = "vendor:high"},
+                               Choice{.id = "excellent", .label = "Excellent", .tag_value = "vendor:excellent"}});
+  fix.access = Access::read;
+  fix.shapes_data = false; // the choice helper marks it shaping; the position values are no shapes_data
+  out.push_back(std::move(fix));
+  auto satellites = real_parameter("position.satellites", "Satellites",
+                                   "the satellites the receiver tracks; no value while no fix is valid.", "",
+                                   "device.position", false);
+  satellites.type = Type::integer;
+  satellites.access = Access::read;
+  out.push_back(std::move(satellites));
+  auto correction = real_parameter("gps.correction", "Frequency correction",
+                                   "the frequency correction factor the FSH derives from the GPS reference; 1 while the receiver is inactive.",
+                                   "", "", false);
+  correction.access = Access::read;
+  out.push_back(std::move(correction));
 
   Action single;
   single.id = "single_sweep";

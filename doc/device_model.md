@@ -309,6 +309,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |
 | `spectrum.single_sweep` | action | arm one sweep; its frame comes from `acquire` |
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
+| `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
 | `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `other` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
@@ -350,6 +351,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.continuous` | `continuous` | Continuous | — | no |
 | `spectrum.single_sweep` | `single_sweep` (action) | Single sweep | — | — |
 | `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
+| `device.position` | `position.latitude`, `position.longitude`, `position.altitude`, `position.fix`, `position.satellites` | Latitude, Longitude, Altitude, Fix, Satellites | °, °, m, —, — | no |
 | `device.mode` | `mode` | Mode | — | yes |
 | `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
 | `generator.level` | `generator.level` | Level | dBm | yes |
@@ -380,6 +382,18 @@ of the selected factor). All three carry the tag `correction.transducer` and are
 level, and with a field-strength factor the unit of the axis and of the frames follows it (Units above). A state or
 select change that changes the level unit or the unit choices is a schema change (`WriteReport::schema_changed`, §7;
 `Sink::schema_changed()` in `acquire`, §4.3). A device without transducers has none of these parameters.
+
+**Position.** A device with a GPS receiver carries five read-only parameters tagged `device.position`:
+`position.latitude` (real, °, label Latitude), `position.longitude` (real, °, label Longitude), `position.altitude`
+(real, m, label Altitude), `position.fix` (choice, label Fix) and `position.satellites` (integer, label
+Satellites); with them the receiver switch `gps.receiver` (boolean, read_write, label GPS receiver) and the
+frequency correction `gps.correction` (real, read-only, no unit, label Frequency correction), both untagged. A device without a
+receiver carries none of them. The five travel in the provenance of every frame (§6.2); none of the seven is
+`shapes_data`: a position change raises no settings sequence. A fix is valid when the device's own validity answer
+says so, whatever its quality answer names it. While no fix is valid the coordinates and the
+satellite count carry no value (`std::monostate`) and `position.fix` carries the state that says so; the
+`tag_value`s of `position.fix` are `none` (no valid position) and `vendor:<id>` for the device's own fix
+states until two devices share a scale.
 
 ## 6. Frames
 
@@ -428,7 +442,10 @@ ignores frames with a lower value; the first complete frame with the new value i
 ### 6.2 Provenance
 
 `Frame::provenance` holds the value of every `shapes_data` parameter for that sweep, as the device applied them. The plugin
-may take them from its read-back after the last write; it need not query the device per sweep.
+may take them from its read-back after the last write; it need not query the device per sweep. The values of the parameters
+tagged `device.position` travel with them when the device offers them (§5 Position): the position the plugin's copy
+holds when the sweep starts (the plugin need not query the device per frame), an entry
+without a value carrying `std::monostate`.
 
 ### 6.3 IQ streams
 

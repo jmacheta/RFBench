@@ -61,6 +61,27 @@ struct FshPoll {
   double ref_level = 0;     // in the selected unit
   double display_range_db = 0;
   std::string unit;         // the level unit, the manual's spelling
+  bool gps_receiver = false;   // the GPS receiver is on (field 6)
+  bool gps_connected = false;  // the receiver is connected to a GPS signal (field 7)
+  double gps_correction = 0;   // the frequency correction factor (field 8)
+};
+
+// The GPS state line of fsh.md §2b step 7: the receiver, the connection and the frequency correction.
+struct FshGpsState {
+  bool receiver = false;
+  bool connected = false;
+  double correction = 0;
+};
+
+// The position line of fsh.md §2b step 7: the fix and what it carries. While no fix is valid the coordinates and
+// the satellite count hold nothing and `fix` is `none`; the coordinates are in decimal degrees.
+struct FshGpsPosition {
+  bool valid = false;
+  std::optional<double> latitude;
+  std::optional<double> longitude;
+  std::optional<double> altitude;
+  std::optional<std::int64_t> satellites;
+  std::string fix = "none";
 };
 
 // One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers` (fsh.md §3): the name and the
@@ -105,11 +126,31 @@ struct FshOptions {
 /**
  * Takes the reply of the continuous status poll apart.
  *
- * @param reply the two status flags, the reference level in the selected unit, the display range in dB and the level unit, separated by `;`
+ * @param reply the two status flags, the reference level in the selected unit, the display range in dB, the level unit and the three GPS state values, separated by `;`
  *
- * @return the flags, the two display values and the unit, or Code::device_error naming the reply
+ * @return the flags, the two display values, the unit and the GPS state, or Code::device_error naming the reply
  */
 [[nodiscard]] device::Result<FshPoll> parse_fsh_poll(std::string_view reply);
+
+/**
+ * Takes the reply of the GPS state line apart.
+ *
+ * @param reply the receiver state, the connection and the correction factor, separated by `;`
+ *
+ * @return the state, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<FshGpsState> parse_fsh_gps_state(std::string_view reply);
+
+/**
+ * Takes the reply of the position line apart: the validity, the two coordinates in degrees-minutes-seconds, the
+ * altitude, the satellite count and the quality, separated by `;`.
+ *
+ * @param reply the six values, the coordinates as `<sign><degrees>,<minutes>,<seconds>` with the sign optional
+ *
+ * @return the position — the fix `none` and no coordinate while `VAL?` is `0`, else the fix's choice id and the
+ *         values — or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<FshGpsPosition> parse_fsh_gps_position(std::string_view reply);
 
 /**
  * Reads the flags of the reply to `STAT:QUES?;:STAT:QUES:POW?`.

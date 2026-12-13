@@ -82,5 +82,19 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   } else if ((schema.streams ?? []).some((stream) => stream.kind === "iq")) {
     chips.push({ id: "state", label: "streaming", cal: false });
   }
+  // The position chip of the `device.position` tag: the fix label with the satellite count, the label alone while
+  // no fix is valid (doc/webui.md#screens).
+  const fixParameter = parameters.find((parameter: SchemaParameter) => parameter.tag === "device.position" && parameter.id.endsWith(".fix"));
+  if (fixParameter !== undefined) {
+    const fixValue = values[fixParameter.id];
+    const label = typeof fixValue === "string" ? (fixParameter.choices ?? []).find((choice) => choice.id === fixValue)?.label ?? fixValue : "";
+    if (label === "" || fixValue === "none") {
+      chips.push({ id: "position", label: "No fix", cal: false });
+    } else {
+      const satellites = parameters.find((parameter: SchemaParameter) => parameter.tag === "device.position" && parameter.id.endsWith(".satellites"));
+      const count = satellites === undefined ? undefined : values[satellites.id];
+      chips.push({ id: "position", label: typeof count === "number" ? `${label} · ${count}` : label, cal: false });
+    }
+  }
   return chips;
 }

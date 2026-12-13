@@ -49,8 +49,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
-    the state chips — the correction or calibration state (`vna.calibration`, or the transducer states) and the run
-    state (continuous or armed, streaming for a device with only iq streams) — and Run/Stop and Single; then the
+    the state chips — the correction or calibration state (`vna.calibration`, or the transducer states), the run
+    state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
+    carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
+    `Low · 8` — and the label alone, `No fix`, while no fix is valid) — and Run/Stop and Single; then the
     schema's groups as keys that open their fields inside the card, several at once, the card scrolling when they need
     more room than the rail has; then, behind the Details key, the device's values as a plain list;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
@@ -62,7 +64,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot;
   - the card is built from the schema: the keys are the groups of the parameters' tags (Frequency, Bandwidth,
-    Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key toggles
+    Amplitude, Sweep, Transducers, Position — the five `device.position` values, read-only —, and More for everything
+    a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
     its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
     key; the markers and measurements of the layer-2 steps (doc/plan.md#p6) get their key there when the step comes.
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
@@ -191,15 +194,17 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
   `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries and the rail's
   collapsed state, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
-  not-open addresses after them) and the state chips, `session.test.ts` the
+  not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
+  the fix value with the satellite count, the label alone while no fix is valid, nothing for a schema without the
+  tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
-  tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
-  it leaving the key out), `name.test.ts` the display name (label with the
+  tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag and the Position key
+  of the `device.position` tag, and a schema without them leaving the keys out), `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in

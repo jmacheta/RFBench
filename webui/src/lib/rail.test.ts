@@ -62,4 +62,14 @@ describe("stateChips", () => {
     expect(stateChips({ parameters: [{ id: "trace[1].mode", tag: "spectrum.trace_mode" }] }, {})).toEqual([]);
     expect(stateChips(null, {})).toEqual([]);
   });
+  it("shows the position chip of the device.position tag: the fix label with the satellite count, the label alone while no fix is valid", () => {
+    const schema: SchemaJson = {
+      parameters: [
+        { id: "position.fix", tag: "device.position", choices: [{ id: "none", label: "No fix", tag_value: "none" }, { id: "low", label: "Low", tag_value: "vendor:low" }] },
+        { id: "position.satellites", tag: "device.position" },
+      ],
+    };
+    expect(stateChips(schema, { "position.fix": "low", "position.satellites": 8 })).toEqual([{ id: "position", label: "Low · 8", cal: false }]);
+    expect(stateChips(schema, { "position.fix": "none" })).toEqual([{ id: "position", label: "No fix", cal: false }]);
+  });
 });

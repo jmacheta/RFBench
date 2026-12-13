@@ -74,6 +74,14 @@ describe("softkeyGroups", () => {
     expect(without_tag.map((group) => group.id)).toEqual(["frequency"]);
   });
 
+  it("puts the device.position values into the Position key and leaves the key out of a schema without the tag", () => {
+    const groups = softkeyGroups({ parameters: [{ id: "position.fix", tag: "device.position" }] });
+    expect(groups.map((group) => group.id)).toEqual(["position"]);
+    expect(groups[0].parameterIds).toEqual(["position.fix"]);
+    const without_tag = softkeyGroups({ parameters: [{ id: "gps.receiver" }] });
+    expect(without_tag.map((group) => group.id)).toEqual([more_group_id]);
+  });
+
   it("puts a tagged action into the group of its tag and an untagged one into More", () => {
     const groups = softkeyGroups(analyzerSchema());
     expect(groups[3].actionIds).toEqual(["single_sweep"]);

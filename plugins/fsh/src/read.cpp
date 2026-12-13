@@ -24,6 +24,10 @@ constexpr std::string_view settings_query =
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?";
 constexpr std::string_view transducer_dir = "\\Public\\Transducers"; // the factor directory of §2b step 6 (fsh.md §3)
+constexpr std::string_view gps_state_query =
+    "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the state line of §2b step 7, one round trip
+constexpr std::string_view gps_position_query =
+    "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?"; // the position line, sent only while on and connected
 
 // A string reply without its surrounding quotes and whitespace: `""` for no factor selected, `"label"` for one (fsh.md §3).
 std::string_view unquote(std::string_view text) {
@@ -34,10 +38,12 @@ std::string_view unquote(std::string_view text) {
   return trim(text);
 }
 
-// The ids whose value shapes the measured data: everything but the mode, the watch state and the readings (§5).
+// The ids whose value shapes the measured data: everything but the mode, the watch state, the readings and the GPS
+// ids (§5).
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
-         id != "sweep.points" && !id.starts_with("correction.transducer");
+         id != "sweep.points" && !id.starts_with("correction.transducer") && !id.starts_with("gps.") &&
+         !id.starts_with("position.");
 }
 
 } // namespace
@@ -53,6 +59,7 @@ Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) {
     plan.mode = plan.mode || id == "mode";
     plan.power = plan.power || id == "power_source" || id == "battery_percent";
     plan.transducers = plan.transducers || id.starts_with("correction.transducer");
+    plan.gps = plan.gps || id.starts_with("gps.") || id.starts_with("position.");
   }
   return plan;
 }
@@ -77,7 +84,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   if (!plan.has_value()) {
     return std::unexpected(plan.error());
   }
-  Values const before = provenance_now();
+  Values const before = shapes_now();
   if (plan->mode) {
     auto const reply = read_mode();
     if (!reply.has_value()) {
@@ -105,9 +112,14 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
       return std::unexpected(ok.error());
     }
   }
-  if (!std::ranges::equal(before, provenance_now(),
+  if (plan->gps) {
+    if (auto const ok = read_gps(); !ok.has_value()) {
+      return std::unexpected(ok.error());
+    }
+  }
+  if (!std::ranges::equal(before, shapes_now(),
                           [](auto const &first, auto const &second) { return value_equals(first.second, second.second); })) {
-    ++sequence; // a shaping value changed on the device (§6.1)
+    ++sequence; // a shaping value changed on the device (§6.1); the position values are no shapes_data
   }
   Values out;
   for (Id const &id : wanted) {
@@ -241,6 +253,48 @@ Result<void> FshDevice::read_transducers() {
     return std::unexpected(back.error());
   }
   return read_transducer_state();
+}
+
+// The GPS read of §2b step 7: the state line in every receiver state, then — while the receiver is on and
+// connected — the position line; the position copy resets while the receiver is off or not connected (§3).
+Result<void> FshDevice::read_gps() {
+  auto const reply = ask(gps_state_query);
+  if (!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const parsed = parse_fsh_gps_state(*reply);
+  if (!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  apply_gps_state(*parsed);
+  if (!gps_state.receiver || !gps_state.connected) {
+    return {};
+  }
+  return read_gps_position();
+}
+
+// The position line of §2b step 7: sent only while the receiver is on and connected; a reply with `VAL?` `0`
+// resets the copy to the state `none` without coordinates (§3).
+Result<void> FshDevice::read_gps_position() {
+  auto const reply = ask(gps_position_query);
+  if (!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const parsed = parse_fsh_gps_position(*reply);
+  if (!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  gps_position = *parsed;
+  return {};
+}
+
+// The state line into the copy: the receiver, the connection and the correction; the position copy resets while
+// the receiver is off or the connection lost (§3).
+void FshDevice::apply_gps_state(FshGpsState const &state) {
+  gps_state = state;
+  if (!gps_state.receiver || !gps_state.connected) {
+    gps_position = FshGpsPosition{};
+  }
 }
 
 // The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN, so INST? is repeated until it answers SAN.

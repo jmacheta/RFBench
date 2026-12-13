@@ -103,6 +103,9 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
   if (auto const ok = opened->read_transducers(); !ok.has_value()) { // §2b step 6: the catalog, the selections, the states
     return std::unexpected(ok.error());
   }
+  if (auto const ok = opened->read_gps(); !ok.has_value()) { // §2b step 7: the state, and the position when connected
+    return std::unexpected(ok.error());
+  }
   opened->built_schema = opened->build_schema();
   opened->last_status = std::chrono::steady_clock::now();
   host.log(Level::info, "fsh: opened " + opened->built_schema.device_label);

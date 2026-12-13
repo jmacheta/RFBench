@@ -1314,4 +1314,50 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(third.frames().size(), 1U);
 }
 
+// The P5p3 hardware test (fsh.md §5): the receiver state read at the open, the switch to the opposite of the
+// found state and back with its read-back, and what the bench's receiver gives (M15). The found state goes back
+// in the body and in the fixture's restore_lines, also when an assert fails.
+TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
+  open(1h);
+  auto const gps_ids = std::array<Id, 7>{Id{"gps.receiver"}, Id{"gps.correction"}, Id{"position.fix"}, Id{"position.latitude"},
+                                         Id{"position.longitude"}, Id{"position.altitude"}, Id{"position.satellites"}};
+  std::vector<Id> const wanted{gps_ids.begin(), gps_ids.end()};
+  auto const found = device->read(wanted, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  auto const receiver = std::get<bool>(*find(*found, "gps.receiver"));
+  restore_lines = {std::string{receiver ? "SYST:POS:GPS ON" : "SYST:POS:GPS OFF"}};
+  std::println("[M] gps as found: receiver {}, correction {}, fix {}, latitude {}", show(*find(*found, "gps.receiver")),
+               show(*find(*found, "gps.correction")), show(*find(*found, "position.fix")),
+               show(*find(*found, "position.latitude")));
+  auto const report = write({{Id{"gps.receiver"}, Value{!receiver}}}, "receiver to the opposite of the found state");
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(show(report.results[0].value), receiver ? "false" : "true");
+  auto const back = write({{Id{"gps.receiver"}, Value{receiver}}}, "receiver back to the found state");
+  ASSERT_EQ(back.results.size(), 1U);
+  EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
+  EXPECT_EQ(show(back.results[0].value), receiver ? "true" : "false");
+  auto const read_back = device->read(wanted, progress);
+  ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
+  EXPECT_EQ(show(*find(*read_back, "gps.receiver")), show(*find(*found, "gps.receiver")));
+  // What the bench's receiver gives (M15): with no GPS receiver connected the fix is none and the coordinates and
+  // the satellites carry no value; with a fix all three coordinates and the satellite count carry a value. The
+  // report must be consistent either way, and what it holds is logged, not failed on.
+  auto const fix = std::get<std::string>(*find(*read_back, "position.fix"));
+  bool const has_coordinates = find(*read_back, "position.latitude")->index() != 0U;
+  if (fix == "none") {
+    EXPECT_FALSE(has_coordinates) << "no fix, no coordinate";
+    EXPECT_EQ(find(*read_back, "position.longitude")->index(), 0U);
+    EXPECT_EQ(find(*read_back, "position.altitude")->index(), 0U);
+    EXPECT_EQ(find(*read_back, "position.satellites")->index(), 0U);
+  } else {
+    EXPECT_TRUE(has_coordinates);
+    EXPECT_NE(find(*read_back, "position.longitude")->index(), 0U);
+    EXPECT_NE(find(*read_back, "position.altitude")->index(), 0U);
+    EXPECT_NE(find(*read_back, "position.satellites")->index(), 0U);
+  }
+  std::println("[M] gps after the switch: fix {}, latitude {}, satellites {}", fix,
+               show(*find(*read_back, "position.latitude")), show(*find(*read_back, "position.satellites")));
+}
+
 } // namespace

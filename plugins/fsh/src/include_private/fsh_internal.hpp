@@ -61,14 +61,16 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
 // The ids of the parameters, in schema order (fsh.md §4).
-constexpr std::array<std::string_view, 32> readable{
+constexpr std::array<std::string_view, 39> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
     "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
     "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",
     "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
     "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
-    "options",       "power_source",        "battery_percent"};
+    "options",       "power_source",        "battery_percent",
+    "gps.receiver",  "position.latitude",   "position.longitude", "position.altitude",
+    "position.fix",  "position.satellites", "gps.correction"};
 
 // The errors of the plugin; every message starts with "fsh: " (device model §4.6).
 inline device::Error invalid(std::string message) {
@@ -253,6 +255,7 @@ struct WriteState {
   std::array<bool, 2> state_sent{false, false};  // the state commands it accepted
   bool sent = false;                             // a command went to the device
   bool shapes_sent = false;                     // a command of a shapes_data parameter went
+  bool gps_sent = false;                        // the accepted receiver switch command went (write.cpp)
 };
 
 // What a read must re-query on the device for the ids it was asked for (read.cpp).
@@ -261,6 +264,7 @@ struct ReadPlan {
   bool mode = false;
   bool power = false;
   bool transducers = false;
+  bool gps = false;
 };
 
 // One open FSH over SCPI on a TCP socket. Every method runs on the runner's one thread; no locks inside (§4.1).
@@ -342,6 +346,9 @@ private:
   device::Result<std::string> read_mode();
   device::Result<void> read_transducer_state();
   device::Result<void> read_transducers();
+  device::Result<void> read_gps();
+  device::Result<void> read_gps_position();
+  void apply_gps_state(FshGpsState const &state);
   device::Result<void> mode_switch(device::Progress &progress);
   [[nodiscard]] static device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted);
 
@@ -352,7 +359,10 @@ private:
   [[nodiscard]] std::vector<std::string_view> unit_names() const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_gps(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_window(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
+  [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] device::Schema build_schema() const;
 
@@ -419,6 +429,9 @@ private:
   bool armed = false;
   std::uint64_t sequence = 1;
   SteadyTime last_status{};
+
+  FshGpsState gps_state;   // the plugin's copy of the GPS state line (fsh.md §2b step 7)
+  FshGpsPosition gps_position; // and of the position line, reset while the receiver is off or not connected
 
   std::optional<Pending> pending;
   Await awaiting = Await::none;

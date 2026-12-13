@@ -324,6 +324,11 @@ double longest_gap_ms(std::vector<SteadyTime> const &times) {
 
 double seconds_since(SteadyTime start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
+// One coordinate as the degrees-minutes-seconds the FSH answers, in decimal degrees (fsh.md §2b step 7).
+constexpr double dms(double degrees, double minutes, double seconds) {
+  return degrees + (minutes / 60.0) + (seconds / 3600.0);
+}
+
 // One replayed session: the recording behind a spy, and the device opened on it.
 class Session {
 public:
@@ -400,6 +405,16 @@ constexpr char const *settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?\n";
+
+// The GPS state line of §2b step 7: one query line the open, every read and every poll sends.
+constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
+// The position line of §2b step 7: sent only while the receiver is on and connected.
+constexpr char const *gps_position_query_text =
+    "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?\n";
+// The eight-value continuous status poll of §2d step 1: the flags, the two display values, the unit and the three GPS
+// state values in one round trip.
+constexpr char const *status_poll_text =
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
 
 // The six transducer ids of fsh.md §4, in schema order; the hardware test reads them in one targeted read.
 std::vector<Id> transducer_ids() {
@@ -612,16 +627,60 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV"); // the continuous status poll of §2d step 1
+  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1"); // the continuous status poll of §2d step 1
   ASSERT_TRUE(poll.has_value());
   EXPECT_TRUE(poll->flags.uncalibrated);
   EXPECT_TRUE(poll->flags.overload);
   EXPECT_DOUBLE_EQ(poll->ref_level, -30);
   EXPECT_DOUBLE_EQ(poll->display_range_db, 100);
   EXPECT_EQ(poll->unit, "DBUV");
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());     // four fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV").has_value());  // no number in field 3
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ").has_value()); // no unit in field 5
+  EXPECT_TRUE(poll->gps_receiver);
+  EXPECT_FALSE(poll->gps_connected);
+  EXPECT_DOUBLE_EQ(poll->gps_correction, 1);
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0").has_value());      // seven fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());               // four fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV;1;0;1").has_value());      // no number in field 3
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ;1;0;1").has_value());     // no unit in field 5
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;2;0;1").has_value());    // the receiver state is not 0 or 1
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;2;1").has_value());    // the connection is not 0 or 1
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;x").has_value());    // no number in the correction
+  // fsh.md §5 (P5p3): the GPS state line and the position line parse to their structs; another field count, a
+  // number outside 0-1, a non-number part, a coordinate of another shape and a quality that matches none of the
+  // manual's names are device errors.
+  auto const state = parse_fsh_gps_state("0;0;1");
+  ASSERT_TRUE(state.has_value());
+  EXPECT_FALSE(state->receiver);
+  EXPECT_FALSE(state->connected);
+  EXPECT_DOUBLE_EQ(state->correction, 1);
+  EXPECT_FALSE(parse_fsh_gps_state("0;0").has_value());     // two fields
+  EXPECT_FALSE(parse_fsh_gps_state("x;0;1").has_value());   // no number in the receiver state
+  EXPECT_FALSE(parse_fsh_gps_state("0;0;x").has_value());   // no number in the correction
+  EXPECT_FALSE(parse_fsh_gps_state("2;0;1").has_value());   // the receiver state is not 0 or 1
+  EXPECT_FALSE(parse_fsh_gps_state("0;2;1").has_value());   // the connection is not 0 or 1
+  auto const position = parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;554.1;8;LOW");
+  ASSERT_TRUE(position.has_value());
+  EXPECT_TRUE(position->valid);
+  EXPECT_EQ(position->fix, "low");
+  EXPECT_DOUBLE_EQ(*position->latitude, dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(*position->longitude, dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(*position->altitude, 554.1);
+  EXPECT_EQ(*position->satellites, 8);
+  auto const no_fix = parse_fsh_gps_position("0;0,0,0.000;0,0,0.000;0.0;0;INS");
+  ASSERT_TRUE(no_fix.has_value());
+  EXPECT_FALSE(no_fix->valid);
+  EXPECT_EQ(no_fix->fix, "none");
+  EXPECT_FALSE(no_fix->latitude.has_value());
+  EXPECT_FALSE(no_fix->satellites.has_value());
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;554.1;8").has_value()); // five fields
+  EXPECT_FALSE(parse_fsh_gps_position("2;48,7,40.0;11,36,46.2;554.1;8;LOW").has_value()); // the validity is not 0 or 1
+  EXPECT_FALSE(parse_fsh_gps_position("1;48.0,7.0;11,36,46.2;554.1;8;LOW").has_value());  // no seconds in the latitude
+  EXPECT_FALSE(parse_fsh_gps_position("1;x,7,40.0;11,36,46.2;554.1;8;LOW").has_value());  // no number in the degrees
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,x,40.0;11,36,46.2;554.1;8;LOW").has_value()); // no number in the minutes
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;x;8;LOW").has_value());     // no number in the altitude
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;554.1;x;LOW").has_value()); // no number in the satellites
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;554.1;8;XYZ").has_value()); // a quality that matches none
+  EXPECT_FALSE(parse_fsh_gps_position("1;48,7,40.0;11,36,46.2;554.1;8;LOWX").has_value()); // a quality that matches none
+  EXPECT_TRUE(parse_fsh_gps_position("1;-48,7,40.0;11,36,46.2;554.1;8;MED").has_value());  // the sign and a shorter quality
   std::string real32 = "#42524";
   real32.append(2524, static_cast<char>(0xC2));
   real32 += '\n';
@@ -782,6 +841,7 @@ TEST(Fsh, AnFshOpens) {
   Session session{"AFshOpens", options};
   ASSERT_TRUE(session.ok()) << session.message();
   EXPECT_EQ(session.device().schema().device_label, "R&S FSH20 (V3.50)");
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
   auto const values = session.read();
   EXPECT_EQ(std::get<std::string>(*find(values, "options")), "K40,K42,K43,K15,K16");
   EXPECT_EQ(std::get<std::string>(*find(values, "mode")), "analyzer");
@@ -817,7 +877,9 @@ TEST(Fsh, AnFshOpenSendsNoResetCommand) {
                                       "MMEM:CAT?\n",
                                       "MMEM:CDIR '\\Public'\n",
                                       "CORR:TRAN1:SEL?\n",
-                                      "CORR:TRAN2:SEL?\n"};
+                                      "CORR:TRAN2:SEL?\n",
+                                      "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n",
+                                      gps_state_query_text};
   ASSERT_GE(sent.size(), head.size());
   EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
 }
@@ -1094,6 +1156,7 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
                  {Id{"foo"}, Value{1.0}},
                  {Id{"rbw"}, Value{std::string{"x"}}},
                  {Id{"unit.power"}, Value{std::string{"DUVM"}}}, // a field unit is not one of the choices (§4)
+                 {Id{"gps.correction"}, Value{1.0}},             // a read-only value (§3)
                  {Id{"correction.transducer[1].select"}, Value{std::string{"NOPE.pritrd"}}}};
   auto const report = session.write(changes);
   ASSERT_EQ(report.results.size(), changes.size());
@@ -1254,7 +1317,8 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   std::vector<std::string> const open_head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", settings_query_text, "SYST:POW:SOUR?\n",
                                            "SYST:POW:STAT?\n", "MMEM:CDIR?\n", "MMEM:CDIR '\\Public\\Transducers'\n", "MMEM:CAT?\n",
                                            "MMEM:CDIR '\\Public'\n", "CORR:TRAN1:SEL?\n", "CORR:TRAN2:SEL?\n",
-                                           "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
+                                           "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n",
+                                           gps_state_query_text};
   auto const sent = session.log().writes_from(0);
   ASSERT_GE(sent.size(), open_head.size());
   EXPECT_TRUE(std::equal(open_head.begin(), open_head.end(), sent.begin())) << "the open sent the §2b step-6 read out of its order";
@@ -1306,6 +1370,7 @@ TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
 TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
   Session session{"AFshOpens.catalogchange"};
   ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
   auto const mark = session.log().size();
   auto const values = session.read();
   std::vector<std::string> const expected{"INST?\n",
@@ -1318,7 +1383,8 @@ TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
                                           "MMEM:CDIR '\\Public'\n",
                                           "CORR:TRAN1:SEL?\n",
                                           "CORR:TRAN2:SEL?\n",
-                                          "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
+                                          "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n",
+                                          gps_state_query_text};
   EXPECT_EQ(session.log().writes_from(mark), expected);
   for (auto const &id : transducer_ids()) {
     EXPECT_NE(find(values, id), nullptr) << "the full read lacks " << id;
@@ -1333,6 +1399,7 @@ TEST(Fsh, AnFshFullReadReReadsTheTransducerCatalog) {
 TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
   Session session{"AFshOpens.notransducers"};
   ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
   for (auto const &written : session.log().writes_from(0)) {
     EXPECT_TRUE(written.find("CORR:TRAN1:STAT") == std::string::npos && written.find("CORR:TRAN2:STAT") == std::string::npos
                 && written.find("CORR:TRAN1:UNIT") == std::string::npos && written.find("CORR:TRAN2:UNIT") == std::string::npos)
@@ -1554,6 +1621,7 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   auto const before = session.read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}});
   ASSERT_TRUE(find(before, "ref_level") != nullptr && find(before, "display.range") != nullptr &&
               find(before, "unit.power") != nullptr);
+  session.write({{Id{"unit.power"}, Value{std::string{"DBM"}}}}); // the hardware test's preamble (P5h2 rule 1)
 
   std::this_thread::sleep_for(400ms); // the poll is due at the first watch
   auto first = session.fresh_sink();
@@ -1597,6 +1665,268 @@ TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
   ASSERT_TRUE(session.device().acquire(third).has_value());
   EXPECT_TRUE(third.changed().empty()) << "the next poll, unchanged, reports nothing";
   ASSERT_EQ(third.frames().size(), 1U);
+}
+
+// fsh.md §5 (P5p3): the GPS read of §2b step 7. With the receiver off the open ends with the state line and sends no
+// position query, and the values carry the state line's correction and no position; the read of every id holds the
+// same. The bench's state (2026-12-13, M15): receiver off, not connected, `CORR:FREQ?` answers `1`.
+TEST(Fsh, AnFshOpenWithTheReceiverOffSendsNoPositionQuery) {
+  Session session{"AFshOpens"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const open_sent = session.log().writes_from(0);
+  ASSERT_FALSE(open_sent.empty());
+  EXPECT_EQ(open_sent.back(), gps_state_query_text) << "the open's writes end with the GPS state line";
+  EXPECT_TRUE(std::ranges::none_of(open_sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
+      << "the open sent a position query while the receiver is off";
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
+  auto const mark = session.log().size();
+  auto const values = session.read();
+  EXPECT_EQ(std::get<bool>(*find(values, "gps.receiver")), false);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "gps.correction")), 1.0); // the state line's third field
+  EXPECT_EQ(std::get<std::string>(*find(values, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.latitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.longitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.altitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.satellites")));
+  auto const read_sent = session.log().writes_from(mark);
+  EXPECT_EQ(read_sent.back(), gps_state_query_text) << "the read ends with the GPS state line";
+  EXPECT_TRUE(std::ranges::none_of(read_sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
+      << "the read sent a position query while the receiver is off";
+}
+
+// fsh.md §5 (P5p3): the receiver on without a GPS receiver connected (edit (f)): the open and the read send the state
+// line and no position query, and the values carry no position.
+TEST(Fsh, AnFshOpenWithTheReceiverOnAndNoConnectionSendsNoPositionQuery) {
+  Session session{"AFshOpens.gpson"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const open_sent = session.log().writes_from(0);
+  EXPECT_EQ(open_sent.back(), gps_state_query_text);
+  EXPECT_TRUE(std::ranges::none_of(open_sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }));
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
+  auto const mark = session.log().size();
+  auto const values = session.read();
+  EXPECT_EQ(std::get<bool>(*find(values, "gps.receiver")), true);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "gps.correction")), 1.0); // as the state line's reply holds it
+  EXPECT_EQ(std::get<std::string>(*find(values, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.latitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.longitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.altitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values, "position.satellites")));
+  auto const read_sent = session.log().writes_from(mark);
+  EXPECT_EQ(read_sent.back(), gps_state_query_text);
+  EXPECT_TRUE(std::ranges::none_of(read_sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }));
+}
+
+// fsh.md §5 (P5p3): the on-and-connected state with a fix (edit (g), scripted — the bench cannot reach it): the open
+// sends the state line and then the position line, the values carry the fix and the coordinates, and the read of every
+// id sends both lines again.
+TEST(Fsh, AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition) {
+  Session session{"AFshOpens.gpsfix"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const open_sent = session.log().writes_from(0);
+  ASSERT_GE(open_sent.size(), 2U);
+  EXPECT_EQ(open_sent[open_sent.size() - 2], gps_state_query_text);
+  EXPECT_EQ(open_sent.back(), gps_position_query_text);
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
+  auto const mark = session.log().size();
+  auto const values = session.read();
+  EXPECT_EQ(std::get<std::string>(*find(values, "position.fix")), "low");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "position.latitude")), dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "position.longitude")), dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(values, "position.altitude")), 554.1);
+  EXPECT_EQ(std::get<std::int64_t>(*find(values, "position.satellites")), 8);
+  auto const read_sent = session.log().writes_from(mark);
+  ASSERT_GE(read_sent.size(), 2U);
+  EXPECT_EQ(read_sent[read_sent.size() - 2], gps_state_query_text);
+  EXPECT_EQ(read_sent.back(), gps_position_query_text) << "the read of every id sends both lines again";
+}
+
+// fsh.md §5 (P5p3): the continuous watch's polls write the eight-value line and no position query while the receiver
+// is off, and no `changed` entry holds a position id.
+TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
+  FshOptions options;
+  options.status_interval = 300ms;
+  Session session{"AFshContinuousStatusPollSeesADisplayChange", options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}});
+  session.write({{Id{"unit.power"}, Value{std::string{"DBM"}}}}); // the hardware test's preamble (P5h2 rule 1)
+  std::this_thread::sleep_for(400ms);
+  auto first = session.fresh_sink();
+  first.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  std::this_thread::sleep_for(400ms);
+  auto middle = session.fresh_sink();
+  middle.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(middle).has_value());
+  auto const sent = session.log().writes_from(0);
+  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the eight-value line";
+  EXPECT_TRUE(std::ranges::none_of(sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
+      << "a poll sent a position query while the receiver is off";
+  for (auto const &[values, sequence] : middle.changed()) {
+    for (auto const &[id, value] : values) {
+      EXPECT_FALSE(id.starts_with("position.")) << "the poll holds a position id";
+      EXPECT_NE(id, "gps.receiver") << "the poll holds a gps id";
+    }
+  }
+}
+
+// fsh.md §5 (P5p3): the same watch with the receiver on and connected from the first poll (edit (i)): every poll
+// writes the eight-value line and then the position line, and the first poll's `changed` carries the receiver and the
+// five position ids with the scripted values; the sequence stands (the GPS values are no shapes_data).
+TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
+  FshOptions options;
+  options.status_interval = 300ms;
+  Session session{"AFshContinuousStatusPollSeesADisplayChange.gpspoll", options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}});
+  session.write({{Id{"unit.power"}, Value{std::string{"DBM"}}}}); // the hardware test's preamble (P5h2 rule 1)
+  std::this_thread::sleep_for(400ms);
+  auto first = session.fresh_sink();
+  first.idle_after_frames(1);
+  auto const mark = session.log().size();
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  auto const sent = session.log().writes_from(mark);
+  ASSERT_GE(sent.size(), 3U);
+  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the eight-value line";
+  EXPECT_EQ(sent[2], gps_position_query_text) << "the poll writes the position line after it";
+  auto const changed = first.changed();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_TRUE(std::get<bool>(*find(changed[0].first, "gps.receiver")));
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "position.fix")), "low");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.latitude")), dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.longitude")), dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.altitude")), 554.1);
+  EXPECT_EQ(std::get<std::int64_t>(*find(changed[0].first, "position.satellites")), 8);
+  auto const frames = first.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(changed[0].second, frames[0].settings_sequence) << "the sequence stands";
+}
+
+// fsh.md §5 (P5p3): the single-measurement poll with the receiver on and connected from its one poll (edit (j)): it
+// writes INST?, the settings query, the power queries, the GPS state line and then the position line, and no other
+// position query; its `changed` carries the receiver and the five position ids, and the sequence stands.
+TEST(Fsh, AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
+  FshOptions options;
+  options.status_interval = 1000ms;
+  Session session{"AFshOpens.singlegpsfix", options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
+  session.read();
+  session.write({{Id{"continuous"}, Value{false}}});
+  std::this_thread::sleep_for(1100ms);
+  auto const mark = session.log().size();
+  auto first = session.fresh_sink();
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  EXPECT_EQ(session.log().writes_from(mark),
+            (std::vector<std::string>{"INST?\n", settings_query_text, "SYST:POW:SOUR?\n", "SYST:POW:STAT?\n",
+                                      gps_state_query_text, gps_position_query_text}));
+  auto const changed = first.changed();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_TRUE(std::get<bool>(*find(changed[0].first, "gps.receiver")));
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "position.fix")), "low");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.latitude")), dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.longitude")), dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(changed[0].first, "position.altitude")), 554.1);
+  EXPECT_EQ(std::get<std::int64_t>(*find(changed[0].first, "position.satellites")), 8);
+  EXPECT_EQ(changed[0].second, 1U) << "the sequence stands";
+}
+
+// fsh.md §5 (P5p3): the position copy resets when the fix is lost (edit (k)): the first read of every id holds the
+// fix, and the watch's poll — whose position reply is `VAL?` `0` — resets the copy to `none` without coordinates.
+TEST(Fsh, AnFshReadResetsThePositionCopyWhenTheFixIsLost) {
+  FshOptions options;
+  options.status_interval = 1000ms;
+  Session session{"AFshOpens.gpsfix.lostfix", options};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
+  auto const held = session.read();
+  EXPECT_EQ(std::get<std::string>(*find(held, "position.fix")), "low");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(held, "position.latitude")), dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(held, "position.longitude")), dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(held, "position.altitude")), 554.1);
+  EXPECT_EQ(std::get<std::int64_t>(*find(held, "position.satellites")), 8);
+  session.write({{Id{"continuous"}, Value{false}}});
+  std::this_thread::sleep_for(1100ms);
+  auto first = session.fresh_sink();
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  auto const changed = first.changed();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(changed[0].first, "position.latitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(changed[0].first, "position.longitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(changed[0].first, "position.altitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(changed[0].first, "position.satellites")));
+}
+
+// fsh.md §5 (P5p3): the receiver switch write (§2c): the write of `gps.receiver` sends the `SYST:POS:GPS` command,
+// the state line read-back and no settings query, is `applied` with the read-back and `changed` carrying the switch;
+// the write of the found state goes back the same way; the sequence never rises and no measurement is dropped.
+TEST(Fsh, AnFshWritesTheReceiverSwitchAndReadsItBack) {
+  Session session{"AFshSwitchesTheGpsReceiverAndReadsBackItsState"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<Id> const gps_ids{Id{"gps.receiver"}, Id{"gps.correction"}, Id{"position.fix"}, Id{"position.latitude"},
+                                Id{"position.longitude"}, Id{"position.altitude"}, Id{"position.satellites"}};
+  auto const found = session.read(gps_ids);
+  auto const receiver = std::get<bool>(*find(found, "gps.receiver"));
+  auto const mark = session.log().size();
+  auto const report = session.write({{Id{"gps.receiver"}, Value{!receiver}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(std::get<bool>(report.results[0].value), !receiver);
+  EXPECT_EQ(std::get<bool>(*find(report.changed, "gps.receiver")), !receiver);
+  EXPECT_EQ(report.settings_sequence, 1U) << "the switch raises no sequence";
+  auto const sent = session.log().writes_from(mark);
+  EXPECT_EQ(sent, (std::vector<std::string>{std::string{"SYST:POS:GPS "} + (receiver ? "OFF" : "ON") + "\n",
+                                            gps_state_query_text}))
+      << "the write sends the command and the state line read-back, no settings query";
+  auto const back_mark = session.log().size();
+  auto const back = session.write({{Id{"gps.receiver"}, Value{receiver}}});
+  ASSERT_EQ(back.results.size(), 1U);
+  EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
+  EXPECT_EQ(std::get<bool>(back.results[0].value), receiver);
+  EXPECT_EQ(back.settings_sequence, 1U) << "the switch raises no sequence";
+  auto const back_sent = session.log().writes_from(back_mark);
+  EXPECT_EQ(back_sent, (std::vector<std::string>{std::string{"SYST:POS:GPS "} + (receiver ? "ON" : "OFF") + "\n",
+                                                 gps_state_query_text}));
+  EXPECT_EQ(session.log().count_writes("ABOR\n", ""), 0) << "no measurement is dropped";
+}
+
+// fsh.md §5 (P5p3): the frame's provenance carries the five `device.position` values with the fix the open read
+// (edit (h) of AFshSweepsOnce).
+TEST(Fsh, AnFshFrameProvenanceCarriesThePositionWithAValidFix) {
+  Session session{"AFshSweepsOnce.gpsfix"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &provenance = frames[0].provenance;
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "position.fix")), "low");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "position.latitude")), dms(48, 7, 40));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "position.longitude")), dms(11, 36, 46.2));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "position.altitude")), 554.1);
+  EXPECT_EQ(std::get<std::int64_t>(*find(provenance, "position.satellites")), 8);
+}
+
+// fsh.md §5 (P5p3): without a valid fix the frame's provenance holds the five position ids: `position.fix` `none`,
+// the coordinates and the satellites without a value.
+TEST(Fsh, AnFshFrameProvenanceCarriesNoPositionValuesWithoutAValidFix) {
+  Session session{"AFshSweepsOnce"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &provenance = frames[0].provenance;
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.latitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.longitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.altitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.satellites")));
 }
 
 // ---- recorded sessions: sweeps ----
@@ -1736,8 +2066,8 @@ struct TenSeconds {
     return sink;
   }
   // The pause of a phase: acquire returns after the count-th poll of the measurement and leaves it pending; count is
-  // the last poll the recording kept before the hardware test's next call (12 in phase 2, 24 in phase 3), or any
-  // earlier one (phase 4).
+  // the last poll the recording kept before the hardware test's next call (23 in phases 2 and 3), or any earlier
+  // one (phase 4).
   void pause(int count) {
     arm();
     auto sink = session.fresh_sink();
@@ -1754,14 +2084,14 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(12);
+    pause(23);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 32U); // the readable set grew with display.range (P5f), unit.power (P5p1) and the six transducer ids (P5p2)
+    EXPECT_EQ(values.size(), 39U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2) and the seven GPS ids (P5p3)
     EXPECT_EQ(frame().size(), 1U);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
-    pause(24);
+    pause(23);
     auto const before = session.log().size();
     auto report = session.write({{Id{"rbw"}, Value{10e3}}});
     aborts = session.log().writes_from(before);
@@ -1813,7 +2143,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(12);
+  run.pause(23);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
@@ -1919,6 +2249,7 @@ TEST(Fsh, AnFshPollsStatusAtItsInterval) {
   options.status_interval = 1000ms;
   Session session{"AFshOpens.status", options};
   ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
   session.read();
   session.write({{Id{"continuous"}, Value{false}}});
   std::this_thread::sleep_for(1100ms);
@@ -1926,7 +2257,7 @@ TEST(Fsh, AnFshPollsStatusAtItsInterval) {
   auto first = session.fresh_sink();
   ASSERT_TRUE(session.device().acquire(first).has_value());
   EXPECT_EQ(session.log().writes_from(first_mark),
-            (std::vector<std::string>{"INST?\n", settings_query_text, "SYST:POW:SOUR?\n", "SYST:POW:STAT?\n"}));
+            (std::vector<std::string>{"INST?\n", settings_query_text, "SYST:POW:SOUR?\n", "SYST:POW:STAT?\n", gps_state_query_text}));
   auto const changed = first.changed();
   ASSERT_EQ(changed.size(), 1U);
   EXPECT_EQ(changed[0].second, 2U) << "a shaping change raises the sequence before it is reported";
@@ -1947,6 +2278,7 @@ TEST(Fsh, AnUnchangedStatusReportsNothing) {
   options.status_interval = 1000ms;
   Session session{"AFshOpens", options};
   ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}); // the hardware test's first call (P5h2 rule 1)
   session.read();
   session.write({{Id{"continuous"}, Value{false}}});
   std::this_thread::sleep_for(1100ms);
@@ -2042,13 +2374,15 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                        "CORR:TRAN1:STAT?", "CORR:TRAN2:STAT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?", "CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
-                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?",
-                                       std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1}};
+                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?",
+                                       std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1},
+                                       std::string{gps_state_query_text, std::string_view{gps_state_query_text}.size() - 1},
+                                       std::string{gps_position_query_text, std::string_view{gps_position_query_text}.size() - 1}};
   std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
                                                "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
                                                "SWE:COUN ", "UNIT:POW ", "MMEM:CDIR ", "CORR:TRAN1:SEL ", "CORR:TRAN2:SEL ",
-                                               "CORR:TRAN1 ", "CORR:TRAN2 "};
+                                               "CORR:TRAN1 ", "CORR:TRAN2 ", "SYST:POS:GPS "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {

@@ -27,7 +27,7 @@ constexpr double sweep_overhead_s = 0.3;                           // added to e
 constexpr double sweep_margin_s = 0.1;      // the first frame of a watch waits one sweep time plus this (§2d)
 constexpr double max_progress_fraction = 0.99; // the progress of a sweep never reaches 1 before its frame (§2d)
 constexpr std::string_view continuous_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?"; // the status poll of §2d step 1, one round trip
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the status poll of §2d step 1, one round trip
 // The reply of `TRAC:DATA? TRACE1` in FORM REAL,32: the `#4` header with its four digits, the levels, the newline.
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
@@ -214,8 +214,9 @@ Result<bool> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
   return true;
 }
 
-// The status poll of the continuous mode (§2d step 1): the flags, the reference level, the display range and the unit
-// in one round trip, so a front-panel change reaches the plot and the schema; no settings or power query.
+// The status poll of the continuous mode (§2d step 1): the flags, the reference level, the display range, the unit and
+// the GPS state line in one round trip, so a front-panel change reaches the plot and the schema; no settings or power
+// query, and the position line one more only while the receiver is on and connected.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
   Values const before = snapshot();
   std::string const unit = settings.unit;
@@ -231,6 +232,13 @@ Result<void> FshDevice::poll_continuous(Sink &sink) {
   settings.ref_level = poll->ref_level;
   settings.display_range_db = poll->display_range_db;
   settings.unit = poll->unit;
+  apply_gps_state(FshGpsState{.receiver = poll->gps_receiver, .connected = poll->gps_connected,
+                              .correction = poll->gps_correction});
+  if (gps_state.receiver && gps_state.connected) {
+    if (auto const ok = read_gps_position(); !ok.has_value()) { // the position line, one extra round trip (§2d)
+      return std::unexpected(ok.error());
+    }
+  }
   last_status = std::chrono::steady_clock::now();
   report_changes(sink, before);
   if (settings.unit != unit) {
@@ -248,6 +256,9 @@ Result<void> FshDevice::poll_status(Sink &sink) {
     return ok;
   }
   if (auto const ok = read_power(); !ok.has_value()) {
+    return ok;
+  }
+  if (auto const ok = read_gps(); !ok.has_value()) { // the state line, and the position line while connected (§2d)
     return ok;
   }
   last_status = std::chrono::steady_clock::now();

@@ -104,8 +104,9 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
 std::string FshDevice::check_entry(Id const &id, Value const &value, bool write_selects, bool state_write) const {
   static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
                                                 "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time"};
-  static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous"};
-  if (id == "options" || id == "power_source" || id == "battery_percent") {
+  static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous", "gps.receiver"};
+  if (id == "options" || id == "power_source" || id == "battery_percent" || id == "gps.correction" ||
+      id.starts_with("position.")) {
     return id + " is read-only";
   }
   if (id.starts_with("correction.transducer")) {
@@ -361,6 +362,9 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   if (has("sweep_time")) {
     add("SWE:TIME " + format("%g", number("sweep_time")), {"sweep_time"});
   }
+  if (has("gps.receiver")) {
+    add(std::string{"SYST:POS:GPS "} + on_off("gps.receiver"), {"gps.receiver"});
+  }
   return commands;
 }
 
@@ -410,11 +414,18 @@ Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCo
                                       WriteState &state) {
   for (WriteCommand const &command : commands) {
     auto const done = scpi.command(command.text);
-    state.sent = true;
+    // The receiver switch is no settings command: a write whose only entries are gps.receiver ends without the
+    // settings query (§2c).
+    if (!command.text.starts_with("SYST:POS:GPS ")) {
+      state.sent = true;
+    }
     // The sequence rises for a command of a shapes_data parameter only; the display range command shapes no data (§2c).
     state.shapes_sent =
         state.shapes_sent ||
         std::ranges::any_of(command.entries, [&](std::size_t index) { return shapes_id(changes[index].first); });
+    if (done.has_value() && command.text.starts_with("SYST:POS:GPS ")) {
+      state.gps_sent = true; // the write reads the state line back (§2c)
+    }
     if (!done.has_value()) {
       if (done.error().status != transport::Status::device) {
         return std::unexpected(lift(done.error()));
@@ -589,6 +600,11 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   if (auto const read_back = read_back_transducers(changes, state); !read_back.has_value()) {
     return std::unexpected(read_back.error());
+  }
+  if (state.gps_sent) {
+    if (auto const ok = read_gps(); !ok.has_value()) { // the state line, and the position line while connected (§2c)
+      return std::unexpected(ok.error());
+    }
   }
   apply_continuous(changes, state);
   if (state.sent) {

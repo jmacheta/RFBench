@@ -48,6 +48,11 @@ const group_order: { id: string; label: string; tags: string[] }[] = [
     label: "Transducers",
     tags: ["correction.transducer"],
   },
+  {
+    id: "position",
+    label: "Position",
+    tags: ["device.position"],
+  },
 ];
 
 /** The key of the parameters and actions no tag maps onto a group. */
