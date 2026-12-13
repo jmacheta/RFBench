@@ -4,16 +4,17 @@
  */
 
 import { formatQuantity, formatValue } from "./format";
-import type { SchemaJson } from "./panel";
+import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 import type { DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold";
-export type MarkerKind = "x" | "peak" | "next_peak" | "ndb";
+export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
 
 /** One marker as `measure.set` takes it. */
 export interface MarkerSetting {
   id: string;
   kind: MarkerKind;
+  channel?: string; // the channel the marker reads; the stream's first when unset
   x?: number;
   of?: string;
   db?: number;
@@ -42,6 +43,7 @@ export interface Readout {
   left?: number;
   right?: number;
   bandwidth?: number;
+  noise?: number;
   warnings: string[];
 }
 
@@ -102,12 +104,13 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
 }
 
 /**
- * Adds a marker; next peak and N dB down are relative to a marker (the newest by default), and need one.
+ * Adds a marker; next peak, peak left, peak right and N dB down are relative to a marker (the newest by default), and
+ * need one. A `noise` marker takes the x it is placed at.
  *
  * @param markers the markers
  * @param kind the kind
- * @param value the x of an `x` marker, or the dB of an `ndb` marker
- * @param of the marker next peak and N dB down are relative to
+ * @param value the x of an `x` or `noise` marker, or the dB of an `ndb` marker
+ * @param of the marker the relative kinds are relative to
  *
  * @return the new list, or the same list when the kind needs a marker and there is none
  */
@@ -116,10 +119,14 @@ export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: nu
   const known = markers.some((marker) => marker.id === of);
   switch (kind) {
     case "peak":
+    case "min":
       return [...markers, { id, kind }];
     case "x":
+    case "noise":
       return [...markers, { id, kind, x: value ?? 0 }];
     case "next_peak":
+    case "peak_left":
+    case "peak_right":
       return known ? [...markers, { id, kind, of }] : markers;
     case "ndb":
       return known ? [...markers, { id, kind, of, db: value ?? 3 }] : markers;
@@ -174,6 +181,35 @@ export function setReference(markers: MarkerSetting[], id: string, reference: st
 }
 
 /**
+ * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
+ * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
+ * new `x` marker is added when the stream has none (doc/webui.md#layer-2). A VNA tile passes its shown channel, so the
+ * placed marker reads that channel; the trace views pass none and the marker keeps its channel.
+ *
+ * @param markers the markers
+ * @param activeId the active marker's id, or "" for none
+ * @param x the x to place at, in the frame's x unit
+ * @param channel the channel to place on, or undefined to keep the marker's
+ *
+ * @return the new list
+ */
+export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string): MarkerSetting[] {
+  const placed = channel === undefined ? {} : { channel };
+  if (activeId === "") {
+    return [...markers, { id: nextMarkerId(markers), kind: "x", ...placed, x }];
+  }
+  return markers.map((marker) => {
+    if (marker.id !== activeId) {
+      return marker;
+    }
+    if (marker.kind === "x" || marker.kind === "noise") {
+      return { ...marker, ...placed, x };
+    }
+    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference };
+  });
+}
+
+/**
  * The `measure` header of a frame, when layer 2 processed it for this client.
  *
  * @param frame the frame
@@ -182,6 +218,56 @@ export function setReference(markers: MarkerSetting[], id: string, reference: st
  */
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
   return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
+}
+
+/**
+ * The writable parameter of a tag, or undefined when the schema has none or it is read-only. Marker → Center and
+ * Reference level, and the keyboard's `c`, write the active marker's readout to it.
+ *
+ * @param schema the device schema
+ * @param tag the semantic tag
+ *
+ * @return the parameter, or undefined
+ */
+export function writableParameter(schema: SchemaJson | null, tag: string): SchemaParameter | undefined {
+  return (schema?.parameters ?? []).find((parameter) => parameter.tag === tag && parameter.access !== "read");
+}
+
+/**
+ * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control
+ * (doc/webui.md#layer-2). The value itself comes from the active marker's readout, which the caller reads.
+ *
+ * @param parameter the writable parameter, or undefined
+ * @param hasControl whether this client controls the device
+ *
+ * @return whether the write may happen; narrows the parameter to a defined one
+ */
+export function mayWrite(parameter: SchemaParameter | undefined, hasControl: boolean): parameter is SchemaParameter {
+  return parameter !== undefined && hasControl;
+}
+
+/**
+ * The centre of the current window in the frame's x unit: the parameter tagged `spectrum.center`, else the midpoint of
+ * `spectrum.start` and `spectrum.stop`, else 0. The Noise marker is placed here.
+ *
+ * @param schema the device schema
+ * @param values the device values by id
+ *
+ * @return the centre, in Hz for a frequency window
+ */
+export function windowCentre(schema: SchemaJson, values: Record<string, JsonValue | undefined>): number {
+  const number = (tag: string): number | null => {
+    const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === tag);
+    const value = parameter === undefined ? undefined : values[parameter.id];
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  };
+  const centre = number("spectrum.center");
+  if (centre !== null) {
+    return centre;
+  }
+  const start = number("spectrum.start");
+  const stop = number("spectrum.stop");
+  return start !== null && stop !== null ? (start + stop) / 2 : 0;
 }
 
 /**
@@ -274,6 +360,18 @@ export function plotX(x: number, plotUnit: string): number {
 }
 
 /**
+ * A plot x value back in the frame's x unit, the inverse of {@link plotX}: a click's position becomes a marker's x.
+ *
+ * @param x the value on the plot's axis
+ * @param plotUnit the plot's x unit
+ *
+ * @return the value in the frame's x unit
+ */
+export function frameX(x: number, plotUnit: string): number {
+  return x * (x_factors[plotUnit] ?? 1);
+}
+
+/**
  * The level a marker is drawn at: its value, or for a complex value its magnitude in dB as the plot draws it.
  *
  * @param y the readout's y
@@ -338,7 +436,9 @@ export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
     const extra =
       readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
         ? `${formatQuantity(readout.left, xUnit, 6)} – ${formatQuantity(readout.right, xUnit, 6)}, BW ${formatQuantity(readout.bandwidth, xUnit, 6)}`
-        : "";
+        : readout.noise !== undefined
+          ? formatQuantity(readout.noise, `${readout.unit}/Hz`, 6)
+          : "";
     return {
       id: readout.id,
       x: formatQuantity(readout.x ?? 0, xUnit, 6),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, calibrationText, deleteMarker, markerRows, measureLabel, nextMarkerId, plotLevel, plotX, provenanceLine, setReference, setTrack, type MeasureHeader } from "./measure";
+import { activeMarker, addMarker, calibrationText, deleteMarker, mayWrite, markerRows, measureLabel, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, setReference, setTrack, windowCentre, writableParameter, type MeasureHeader } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -50,6 +50,16 @@ describe("marker list", () => {
     expect(addMarker(next, "ndb", 6)[2]).toEqual({ id: "M3", kind: "ndb", of: "M2", db: 6 });
     expect(addMarker([], "x", 1e8)).toEqual([{ id: "M1", kind: "x", x: 1e8 }]);
   });
+  it("adds min, peak left, peak right and noise; the relative ones need a marker", () => {
+    expect(addMarker([], "min")).toEqual([{ id: "M1", kind: "min" }]);
+    expect(addMarker([], "peak_left")).toEqual([]);
+    expect(addMarker([], "peak_right")).toEqual([]);
+    expect(addMarker([], "noise", 1e8)).toEqual([{ id: "M1", kind: "noise", x: 1e8 }]);
+    const peak = addMarker([], "peak");
+    expect(addMarker(peak, "peak_left", undefined, "M1")[1]).toEqual({ id: "M2", kind: "peak_left", of: "M1" });
+    expect(addMarker(peak, "peak_right", undefined, "M1")[1]).toEqual({ id: "M2", kind: "peak_right", of: "M1" });
+    expect(addMarker(peak, "peak_left", undefined, "M9")).toBe(peak);
+  });
   it("deletes the markers placed relative to a deleted one and clears deltas to them", () => {
     const markers = setReference(
       [
@@ -65,6 +75,49 @@ describe("marker list", () => {
       { id: "M1", kind: "peak" },
       { id: "M4", kind: "x", x: 5, reference: undefined },
     ]);
+  });
+});
+
+describe("placing and writing", () => {
+  it("places the active marker at an x: a fixed one keeps its kind, a tracking one becomes a fixed x, none adds one", () => {
+    expect(placeMarker([], "", 95e6)).toEqual([{ id: "M1", kind: "x", x: 95e6 }]);
+    const fixed = [{ id: "M1", kind: "noise" as const, x: 90e6 }];
+    expect(placeMarker(fixed, "M1", 95e6)).toEqual([{ id: "M1", kind: "noise", x: 95e6 }]);
+    const tracking = [{ id: "M1", kind: "peak" as const }, { id: "M2", kind: "x" as const, x: 90e6, reference: "M1" }];
+    expect(placeMarker(tracking, "M2", 95e6)).toEqual([
+      { id: "M1", kind: "peak" },
+      { id: "M2", kind: "x", x: 95e6, reference: "M1" },
+    ]);
+    expect(placeMarker(tracking, "M1", 95e6)).toEqual([
+      { id: "M1", kind: "x", x: 95e6 },
+      { id: "M2", kind: "x", x: 90e6, reference: "M1" },
+    ]);
+  });
+  it("places a VNA tile's marker on the tile's channel and keeps it when no channel is passed", () => {
+    const placed = placeMarker([], "", 2.5e9, "s21");
+    expect(placed).toEqual([{ id: "M1", kind: "x", channel: "s21", x: 2.5e9 }]);
+    expect(placeMarker(placed, "M1", 2.6e9)).toEqual([{ id: "M1", kind: "x", channel: "s21", x: 2.6e9 }]);
+    expect(placeMarker(placed, "M1", 2.7e9, "s11")).toEqual([{ id: "M1", kind: "x", channel: "s11", x: 2.7e9 }]);
+  });
+  it("finds the window's centre from the schema's tags, and the centre write's gate", () => {
+    const schema = {
+      parameters: [
+        { id: "centre", tag: "spectrum.center", type: "real" },
+        { id: "start", tag: "spectrum.start", type: "real" },
+        { id: "stop", tag: "spectrum.stop", type: "real" },
+        { id: "ref", tag: "spectrum.ref_level", type: "real", access: "read" },
+      ],
+    } as SchemaJson;
+    expect(windowCentre(schema, { centre: 1e9 })).toBe(1e9);
+    expect(windowCentre(schema, { start: 90e6, stop: 110e6 })).toBe(100e6);
+    expect(windowCentre(schema, {})).toBe(0);
+    expect(writableParameter(schema, "spectrum.center")?.id).toBe("centre");
+    expect(writableParameter(schema, "spectrum.ref_level")).toBeUndefined();
+    expect(writableParameter(schema, "spectrum.detector")).toBeUndefined();
+    const centre = writableParameter(schema, "spectrum.center");
+    expect(mayWrite(centre, true)).toBe(true);
+    expect(mayWrite(centre, false)).toBe(false);
+    expect(mayWrite(undefined, true)).toBe(false);
   });
 });
 
@@ -136,6 +189,7 @@ describe("measure header texts", () => {
         { id: "M3", channel: "t", found: true, unit: "dBm", x: 100e6, y: -43, left: 99.985e6, right: 100.015e6, bandwidth: 30e3, warnings: [] },
         { id: "M4", channel: "s21", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] },
         { id: "M5", channel: "t", found: false, unit: "dBm", warnings: [] },
+        { id: "M6", channel: "t", found: true, unit: "dBm", x: 100e6, y: -102.3, noise: -163.7, warnings: [] },
       ],
       "Hz",
     );
@@ -145,6 +199,7 @@ describe("measure header texts", () => {
     expect(rows[2].extra).toBe("99.985 MHz – 100.015 MHz, BW 30 kHz");
     expect(rows[3].y).toBe("-6.02 dB ∠ 90.0°");
     expect(rows[4]).toMatchObject({ x: "not found", y: "" });
+    expect(rows[5].extra).toBe("-163.7 dBm/Hz");
   });
 });
 

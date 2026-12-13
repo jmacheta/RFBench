@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import { mayWrite, markerRows, measureOfFrame, placeMarker, writableParameter } from "./lib/measure";
+  import { measureOf } from "./lib/measure.svelte";
+  import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { formatQuantity } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -37,12 +40,24 @@
   let cursor = $state(-1); // the point under the cursor, −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
+  // The marker drag (doc/webui.md#vna-views): the marker grabbed at the pointer down, moved while it travels.
+  let dragId = "";
+  let downX = 0;
+  let downY = 0;
+  let dragged = false;
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   const values = $derived(frame?.channels.find((candidate) => candidate.id === channel && candidate.complex)?.values ?? null);
   const frequencies = $derived(frame === null ? [] : axisValues(frame.header.x));
   const readout = $derived(readoutAt(cursor));
+
+  // The layer-2 markers of this stream (doc/webui.md#vna-views): a dot at each marker's point on the Γ plane and the
+  // marker table beside the cursor readout; a click places the active marker at the nearest trace point.
+  const measure = $derived(measureOf(session));
+  const streamId = $derived(stream.id);
+  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? ""));
+  let markerDots: { re: number; im: number }[] = [];
 
   // The space left around the chart for the labels at its rim, in CSS pixels.
   const label_margin = 26;
@@ -66,6 +81,11 @@
   });
 
   $effect(() => {
+    // The chart draws the markers of its channel (doc/webui.md#vna-views); the table lists all of the stream's.
+    markerDots = (measureOfFrame(frame)?.markers ?? []).flatMap((readout) => {
+      const y = readout.y;
+      return readout.channel === channel && y !== undefined && typeof y === "object" ? [{ re: y.re, im: y.im }] : [];
+    });
     draw(values, size, scheme, smith, cursor);
   });
 
@@ -204,24 +224,147 @@
       ctx.strokeStyle = axis;
       circle(cx + trace[2 * marked] * radius, cy - trace[2 * marked + 1] * radius, 5);
     }
+    // The layer-2 markers: a ring at each marker's point on the Γ plane.
+    ctx.strokeStyle = cssColor("--accent", "#0057b8");
+    ctx.lineWidth = 1.5;
+    for (const dot of markerDots) {
+      circle(cx + dot.re * radius, cy - dot.im * radius, 4);
+    }
     el.dataset.points = String(trace.length / 2);
   }
 
   /**
-   * The point nearest to the pointer, on the Γ plane.
+   * The Γ-plane coordinates of a pointer event, relative to the chart's centre, with the chart's radius in pixels.
+   *
+   * @param event the pointer event on the canvas
+   *
+   * @return the coordinates, or null before the canvas exists
+   */
+  function planeOf(event: { clientX: number; clientY: number }): { re: number; im: number; radius: number } | null {
+    const el = canvas;
+    if (el === null) {
+      return null;
+    }
+    const bounds = el.getBoundingClientRect();
+    const { cx, cy, radius } = geometry(bounds.width, bounds.height);
+    return { re: (event.clientX - bounds.left - cx) / radius, im: -(event.clientY - bounds.top - cy) / radius, radius };
+  }
+
+  /**
+   * The point nearest to the pointer, on the Γ plane; the cursor readout follows it.
    *
    * @param event the pointer event on the canvas
    */
   function track(event: PointerEvent): void {
-    const el = canvas;
-    if (el === null || values === null) {
+    const plane = planeOf(event);
+    if (plane === null || values === null) {
       return;
     }
-    const bounds = el.getBoundingClientRect();
-    const { cx, cy, radius } = geometry(bounds.width, bounds.height);
-    const re = (event.clientX - bounds.left - cx) / radius;
-    const im = -(event.clientY - bounds.top - cy) / radius;
-    cursor = Math.hypot(re, im) > 1.1 ? -1 : nearestPoint(values, re, im);
+    cursor = Math.hypot(plane.re, plane.im) > 1.1 ? -1 : nearestPoint(values, plane.re, plane.im);
+  }
+
+  /** The id of the tile's own marker whose dot lies within ten pixels of the pointer's, or "" for none. */
+  function markerAt(event: PointerEvent): string {
+    const plane = planeOf(event);
+    if (plane === null) {
+      return "";
+    }
+    let best = "";
+    let bestDistance = 10 / plane.radius;
+    for (const readout of measureOfFrame(frame)?.markers ?? []) {
+      const y = readout.y;
+      if (readout.channel !== channel || y === undefined || typeof y !== "object") {
+        continue;
+      }
+      const distance = Math.hypot(y.re - plane.re, y.im - plane.im);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = readout.id;
+      }
+    }
+    return best;
+  }
+
+  /** Places a marker at the trace point nearest to the pointer, on the tile's channel. */
+  function placeAt(event: PointerEvent, id: string): void {
+    const plane = planeOf(event);
+    if (plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1) {
+      return;
+    }
+    const index = nearestPoint(values, plane.re, plane.im);
+    if (index < 0 || frequencies[index] === undefined) {
+      return;
+    }
+    void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index], channel) });
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    downX = event.clientX;
+    downY = event.clientY;
+    dragged = false;
+    dragId = markerAt(event);
+    if (dragId !== "") {
+      measure.pick(streamId, dragId);
+    }
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    track(event);
+    if (Math.abs(event.clientX - downX) > 3 || Math.abs(event.clientY - downY) > 3) {
+      dragged = true;
+    }
+    if (dragId !== "" && dragged) {
+      placeAt(event, dragId);
+    }
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    if (!dragged) {
+      placeAt(event, dragId !== "" ? dragId : measure.active(streamId));
+    }
+    dragId = "";
+  }
+
+  /** Writes the active marker's x to the centre parameter, when the schema has a writable one and this client controls. */
+  async function writeToCenter(x: number): Promise<void> {
+    const parameter = writableParameter(schema, "spectrum.center");
+    if (!mayWrite(parameter, session.hasControl)) {
+      return;
+    }
+    try {
+      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
+    } catch {
+      // the card's control button shows the state; a refused write needs no banner here
+    }
+  }
+
+  /** The keyboard moves of doc/webui.md#layer-2, on the frequency axis of the shown channel. */
+  function onKeyDown(event: KeyboardEvent): void {
+    const xs = frequencies;
+    if (xs.length < 2) {
+      return;
+    }
+    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const activeId = measure.active(streamId);
+    const activeReadout = readouts.find((readout) => readout.id === activeId);
+    const context: KeyContext = {
+      markers: measure.of(streamId).markers,
+      activeId,
+      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
+      step: xs[1] - xs[0],
+      window: xs[xs.length - 1] - xs[0],
+      centre: (xs[0] + xs[xs.length - 1]) / 2,
+    };
+    const action = keyAction(event.key, event.shiftKey, context);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    if (action.type === "markers") {
+      void measure.update(streamId, { markers: action.markers });
+    } else {
+      void writeToCenter(action.x);
+    }
   }
 
   /**
@@ -256,17 +399,45 @@
     {#if smith}<span class="note">Z0 50 Ω</span>{/if}
   </figcaption>
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
+    <!-- The chart is an interactive widget: the click places a marker, the label says so. -->
+    <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
     <canvas
       bind:this={canvas}
       data-vna-view={view}
       data-stream={stream.id}
       data-channel={channel}
-      onpointermove={track}
-      onpointerleave={() => (cursor = -1)}
+      role="application"
+      aria-label={`${view} chart; click to place the marker`}
+      tabindex="0"
+      title={key_help}
+      onpointerdown={onPointerDown}
+      onpointermove={onPointerMove}
+      onpointerup={onPointerUp}
+      onpointerleave={() => {
+        cursor = -1;
+        dragId = "";
+      }}
+      onkeydown={onKeyDown}
     ></canvas>
   </div>
-  <!-- The cursor readout; the marker readout of the measurement layer (doc/plan.md#p6) takes its place beside it. -->
+  <!-- The cursor readout, and the marker table of the measurement layer beside it (doc/webui.md#vna-views). -->
   <p class="readout" data-readout>{readout}</p>
+  {#if markerTable.length > 0}
+    <table class="marker-table" aria-label="Marker readouts">
+      <tbody>
+        {#each markerTable as row (row.id)}
+          <tr data-marker={row.id}>
+            <th>{row.id}</th>
+            <td class="x">{row.x}</td>
+            <td class="y">{row.y}</td>
+            <td class="delta">{row.delta}</td>
+            <td class="extra">{row.extra}</td>
+            <td class="warnings">{row.warnings}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
   {#if session.detailsOpen}
     <p class="provenance">{provenanceText}</p>
   {/if}
@@ -313,6 +484,22 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .marker-table {
+    width: auto;
+    align-self: flex-start;
+    font-family: var(--font-readout);
+    font-size: 0.8em;
+    border-collapse: collapse;
+  }
+  .marker-table th,
+  .marker-table td {
+    padding: 0 0.6em 0 0;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .warnings {
+    color: var(--text-dim);
   }
   .provenance {
     font-size: 0.85em;

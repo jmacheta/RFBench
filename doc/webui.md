@@ -135,23 +135,52 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
 Nothing is device-specific: it works on every trace stream.
 
-- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count and the
+- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count, the
+  peak excursion and the
   markers, held in the browser and sent whole with `measure.set` on every change. A new session (the device watched
   again) starts with none.
 - **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
-  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers:
-  Peak, Next peak, Delta (a next peak that is a delta to its marker) and N dB down (with its dB value, default 3) add a
-  marker, the last three relative to the active marker; Excursion sets the peak excursion of next peak (dB, default 6);
-  a frequency field adds an `x` marker. The active marker is the one whose name was clicked, or the newest one: adding a
-  marker makes it active. Each marker row has the marker's name (click: active), its rule (`, fixed` when it does not
-  track), a track checkbox for peak and next peak, a Δ select (the marker it is a delta to, or none) and a Delete
+  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); a **Marker →**
+  menu that acts on the active marker — **Center** and **Reference level** write its x and y to the device (ordinary
+  parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`; they show when the schema
+  carries a writable tag — a device without the tag or with a read-only reference level shows no action — and are
+  disabled without control, their tooltip saying to take control, as Run/Stop is). Center writes the marker's x, so it
+  shows only when the shown frame's x axis is in Hz: in a zero span the x is seconds and the centre a frequency, not the
+  marker's x. Reference level writes the marker's level, so it shows only for a marker on a real channel (a complex
+  channel's `y` is re/im, not a level). The relative items — **Next peak**, **Peak left**, **Peak right**, Delta, N dB down and Noise — and Center,
+  Reference level and the keyboard moves need an active marker and are disabled when the stream has none, and **Peak**, **Next
+  peak**, **Peak left**, **Peak right** and **Min** place a marker of that kind relative to the active marker (Peak and
+  Min absolute); then Delta (a next peak that is a delta to its marker), N dB down (with its dB value, default 3) and
+  Noise add a marker: Noise adds a `noise` marker (doc/measurement.md#noise-marker) at the window's centre — the
+  parameter tagged `spectrum.center`, else the midpoint of `spectrum.start` and `spectrum.stop` — fixed there for the
+  user to drag onto the noise; Excursion sets the
+  peak excursion of next peak, peak left and peak right (dB, default 6); a frequency field adds an `x` marker. The
+  active marker is the one whose name was clicked, or the newest one: adding a marker makes it active. Each marker row
+  has the marker's name (click: active), its rule (`, fixed` when it does not track), a track checkbox for the searching
+  kinds (peak, min, next peak, peak left, peak right), a Δ select (the marker it is a delta to, or none) and a Delete
   button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
-  markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own.
+  markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own, except the
+  Marker → Center and Reference level writes, which need it.
+- **Placing and dragging** (`src/TraceView.svelte`, `src/VnaPlot.svelte`, `src/VnaChart.svelte`): a click on the plot
+  places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
+  tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
+  marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
+  it (its x follows the pointer, still fixed). The click and drag work on every trace view, the VNA views included: a
+  click places on the tile's shown channel — the stream's first when the tile shows none — and sets a new marker's
+  channel to it, and a tile draws the markers of its channel while the marker table lists all of the stream's.
+- **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
+  point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
+  the next peak to the right / left of the active marker (Peak right / Peak left), which becomes active; `p` adds a peak
+  marker, `n` adds a new `x` marker at the window's centre, `Delete` removes the active
+  marker, `c` writes it to the centre, as Marker → Center (shown when the schema has a writable `spectrum.center` and the
+  x axis is in Hz, disabled without control). A move, a peak placement or a delete sends the new settings with `measure.set`; layer 2 needs no control, so
+  any client moves its own markers, and only the Marker → Center and Reference level writes need control. The items that
+  need an active marker — the Marker → writes, `c`, `↑`/`↓`, a move, a delete — are disabled when the stream has none.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
-  marker as a bar between its two crossings; complex channels are drawn at their magnitude in dB. Under the plot
-  (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists each marker: name, x, level (a
-  complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left, right and bandwidth for N dB
-  down, `not found`, and the warnings.
+  marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
+  their magnitude in dB. Under the plot (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists
+  each marker: name, x, level (a complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left,
+  right and bandwidth for N dB down, the noise density for a noise marker, `not found`, and the warnings.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state (`average 7/10`, `max hold 12 of 14 sweeps`, `on
   device average`) and the calibration where present (the value of the parameter tagged `vna.calibration` in the
@@ -237,7 +266,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   point.
 - Under every view a readout line shows the point under the cursor: the frequency and the values on the cartesian
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
-  marker readout of the measurement layer (doc/plan.md#p6) goes beside it.
+  markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
+  in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
+  the marker table (`src/TraceReadout.svelte`) lists them beside the cursor readout — a marker on S11 reads its complex
+  value as magnitude in dB and phase in degrees.
 - The card's Bandwidth key holds `vna.if_bandwidth` with the analyzers' RBW.
 - Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
@@ -266,9 +298,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
-  `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, a delete with its
-  dependents, the layer-2 label, the provenance line with calibration and transducer, the marker table with complex,
-  delta, N dB down and not found, and the settings sent whole per stream), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
+  `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, the new kinds min, peak
+  left, peak right and noise added relative to the active marker, the Marker → Center and Reference level writes only
+  with the tag and control, the click and drag placement of a fixed `x` marker, the keyboard moves, the layer-2 label,
+  the provenance line with calibration and transducer, the marker table with complex, delta, N dB down, the noise
+  density and not found, and the settings sent whole per stream), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag and the Position key
@@ -315,6 +349,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   hold is at or above every plain frame of its window, the card's Peak finds the tone at 100 MHz and −40 dBm, Next peak a
   noise peak, a delta, N dB down its bandwidth, a window change restarts the hold, the 2×2 preset shows the markers in
   both trace tiles, and the screenshots `test-results/measure-average.png` and `-max-hold.png` are made;
+  `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — a click places the active marker and
+  a drag moves it (fixed, out of window in a narrower window), the Marker → Center write moves the sim's centre, the
+  keyboard moves the marker one point and `p` places it at the peak, the noise marker (detector `sample`) reads about
+  −164 dBm/Hz, and a marker on the sim VNA's S11 reads its complex value;
   `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.

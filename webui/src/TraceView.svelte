@@ -2,9 +2,12 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame, plotLevel, plotX } from "./lib/measure";
+  import { frameX, mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, writableParameter } from "./lib/measure";
+  import { measureOf } from "./lib/measure.svelte";
+  import { keyAction, key_help, type KeyContext } from "./lib/keys";
+  import { formatQuantity } from "./lib/format";
   import TraceReadout from "./TraceReadout.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
@@ -41,7 +44,7 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   // The layer-2 markers of the drawn frame on the plot's axes; the draw hook paints them (doc/webui.md#layer-2).
-  let markerPoints: { id: string; x: number; y: number; left?: number; right?: number }[] = [];
+  let markerPoints: { id: string; x: number; y: number; left?: number; right?: number; noise?: number; unit?: string }[] = [];
   let observer: ResizeObserver | null = null;
   // The "Autoscale" checkbox of doc/webui.md#screens, kept in the tile's settings, off by default: the level axis stays fixed.
   const autoscale = $derived(settings.autoscale === true);
@@ -55,6 +58,128 @@
   // The fixed y range from the device's display values, or the fallback axis; null when Autoscale is on.
   const deviceLevel = $derived(levelAxis(values, schema));
   const level = $derived(autoscale ? null : (deviceLevel ?? fallbackAxis));
+
+  // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2): a click places the active
+  // marker, a drag moves it, the keyboard moves it; the plot's x unit for the click's value.
+  const measure = $derived(measureOf(session));
+  const streamId = $derived(stream.id);
+  let plotXUnit = "";
+  let dragId = "";
+  let downClientX = 0;
+  let dragged = false;
+
+  /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
+  function frameXAt(event: PointerEvent): number | null {
+    if (plot === null) {
+      return null;
+    }
+    const rect = plot.root.getBoundingClientRect();
+    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
+  }
+
+  /** The x values of the shown frame, in its x unit. */
+  function frameXs(): number[] {
+    return frame === null ? [] : axisValues(frame.header.x);
+  }
+
+  /** The id of the marker whose readout x lies within one point of the pointer's, or "" for none. */
+  function markerAt(event: PointerEvent): string {
+    const xs = frameXs();
+    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const x = frameXAt(event);
+    if (x === null || xs.length < 2 || readouts.length === 0) {
+      return "";
+    }
+    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    let best = "";
+    let bestDistance = spacing;
+    for (const readout of readouts) {
+      if (!readout.found || readout.x === undefined) {
+        continue;
+      }
+      const distance = Math.abs(readout.x - x);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = readout.id;
+      }
+    }
+    return best;
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    downClientX = event.clientX;
+    dragged = false;
+    dragId = markerAt(event);
+    if (dragId !== "") {
+      measure.pick(streamId, dragId);
+    }
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (Math.abs(event.clientX - downClientX) > 3) {
+      dragged = true;
+    }
+    if (dragId === "" || !dragged) {
+      return;
+    }
+    const x = frameXAt(event);
+    if (x !== null) {
+      void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, dragId, x) });
+    }
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    if (!dragged) {
+      const x = frameXAt(event);
+      if (x !== null) {
+        const id = dragId !== "" ? dragId : measure.active(streamId);
+        void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) });
+      }
+    }
+    dragId = "";
+  }
+
+  /** Writes the active marker's x to the centre parameter, when the schema has a writable one, the axis is in Hz and this client controls. */
+  async function writeToCenter(x: number): Promise<void> {
+    const parameter = writableParameter(schema, "spectrum.center");
+    if (frame?.header.x.unit !== "Hz" || !mayWrite(parameter, session.hasControl)) {
+      return;
+    }
+    try {
+      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
+    } catch {
+      // the card's control button shows the state; a refused write needs no banner here
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    const xs = frameXs();
+    if (xs.length === 0) {
+      return;
+    }
+    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const activeId = measure.active(streamId);
+    const activeReadout = readouts.find((readout) => readout.id === activeId);
+    const context: KeyContext = {
+      markers: measure.of(streamId).markers,
+      activeId,
+      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
+      step: xs.length > 1 ? (xs[1] - xs[0]) : 0,
+      window: xs[xs.length - 1] - xs[0],
+      centre: (xs[0] + xs[xs.length - 1]) / 2,
+    };
+    const action = keyAction(event.key, event.shiftKey, context);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    if (action.type === "markers") {
+      void measure.update(streamId, { markers: action.markers });
+    } else {
+      void writeToCenter(action.x);
+    }
+  }
 
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
@@ -91,6 +216,7 @@
     if (data === null) {
       return;
     }
+    plotXUnit = data.xUnit;
     // A device without the level tags keeps a stable axis: its first frame's range, taken once per x window
     // (doc/webui.md#screens, P5s1); Autoscale releases the axis, a window change re-takes it.
     if (deviceLevel === null) {
@@ -108,7 +234,7 @@
         return [];
       }
       const ends = readout.left !== undefined && readout.right !== undefined ? { left: plotX(readout.left, data.xUnit), right: plotX(readout.right, data.xUnit) } : {};
-      return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, ...ends }];
+      return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, unit: readout.unit, ...ends }];
     });
     const key = [
       data.xUnit,
@@ -229,6 +355,10 @@
       ctx.closePath();
       ctx.fill();
       ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
+      // A noise marker carries its density under the point (doc/webui.md#layer-2).
+      if (marker.noise !== undefined) {
+        ctx.fillText(formatQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
+      }
     }
     ctx.restore();
   }
@@ -253,7 +383,23 @@
       Autoscale
     </label>
   </figcaption>
-  <div bind:this={container} class="plot-canvas" data-stream={stream.id} data-stale={stale ? "true" : "false"}></div>
+  <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    bind:this={container}
+    class="plot-canvas"
+    data-stream={stream.id}
+    data-stale={stale ? "true" : "false"}
+    role="application"
+    aria-label={`${stream.label === undefined || stream.label === "" ? stream.id : stream.label} plot; the arrow keys move the marker`}
+    tabindex="0"
+    title={key_help}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointerleave={() => (dragId = "")}
+    onkeydown={onKeyDown}
+  ></div>
   <TraceReadout {frame} {schema} deviceName={session.deviceName} />
   <!-- The provenance line lives behind the Details key, closed by default (doc/plan.md#p5l). -->
   {#if showProvenance}

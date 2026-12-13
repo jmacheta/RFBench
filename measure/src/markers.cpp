@@ -172,15 +172,16 @@ double spacing_at(Trace const &trace, std::size_t index) {
 }
 
 /**
- * Places a marker on a peak run: its middle, refined by the parabola through the dB levels of the point and its two
+ * Places a marker on an extremum run: its middle, refined by the parabola through the dB levels of the point and its two
  * neighbours unless it lies at the edge, on a plateau or on a complex channel.
  *
  * @param trace the trace
  * @param peak the run
+ * @param is_min true for a minimum (the parabola opens up), false for a maximum
  *
  * @return the placed marker
  */
-Placed place_peak(Trace const &trace, Peak const &peak) {
+Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   std::size_t const index = (peak.first + peak.last) / 2;
   Placed placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
   bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data);
@@ -191,7 +192,8 @@ Placed place_peak(Trace const &trace, Peak const &peak) {
   double const middle = trace.level[index];
   double const right = trace.level[index + 1];
   double const curvature = left - (2 * middle) + right;
-  if (!(curvature < 0) || !std::isfinite(curvature)) {
+  bool const proper = is_min ? curvature > 0 : curvature < 0;
+  if (!proper || !std::isfinite(curvature)) {
     return placed;
   }
   double const offset = 0.5 * (left - right) / curvature; // in points, within ±0.5
@@ -199,6 +201,65 @@ Placed place_peak(Trace const &trace, Peak const &peak) {
   placed.x = trace.x[index] + (offset * step);
   placed.level = middle - (vertex_factor * (left - right) * offset);
   return placed;
+}
+
+/**
+ * The run of the lowest value of a trace: the global minimum, the first run when the value repeats.
+ *
+ * @param trace the trace
+ *
+ * @return the run
+ */
+Peak lowest_run(Trace const &trace) {
+  std::size_t best = 0;
+  for (auto [index, value] : enumerate(trace.level)) {
+    if (value < trace.level[best]) {
+      best = static_cast<std::size_t>(index);
+    }
+  }
+  std::size_t first = best;
+  while (first > 0 && trace.level[first - 1] == trace.level[best]) {
+    --first;
+  }
+  std::size_t last = best;
+  while (last + 1 < trace.level.size() && trace.level[last + 1] == trace.level[best]) {
+    ++last;
+  }
+  return Peak{.first = first, .last = last, .level = trace.level[best]};
+}
+
+/**
+ * The next peak to the left (`to_left`) or right of a placed marker that stands out by the excursion: the local maxima
+ * on that side of its x, nearest first, the first that stands out (doc/measurement.md#markers).
+ *
+ * @param trace the trace
+ * @param relative the marker the search is relative to
+ * @param excursion the peak excursion, dB
+ * @param to_left true to search left, false right
+ *
+ * @return the placed marker, or not found
+ */
+Placed place_directional(Trace const &trace, Placed const &relative, double excursion, bool to_left) {
+  struct Side {
+    Peak peak;
+    double x;
+  };
+  std::vector<Side> on_side;
+  for (Peak const &peak : peaks_of(trace)) {
+    double const peak_x = trace.x[(peak.first + peak.last) / 2];
+    if ((to_left ? peak_x < relative.x : peak_x > relative.x)) {
+      on_side.push_back(Side{.peak = peak, .x = peak_x});
+    }
+  }
+  std::ranges::stable_sort(on_side, [to_left](Side const &first_side, Side const &second) {
+    return to_left ? first_side.x > second.x : first_side.x < second.x;
+  });
+  for (Side const &side : on_side) {
+    if (stands_out(trace, side.peak, excursion)) {
+      return place_extremum(trace, side.peak, false);
+    }
+  }
+  return {};
 }
 
 /**
@@ -237,13 +298,132 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
   }
 }
 
+// The log-averaging correction of doc/measurement.md#rules-that-are-fixed: the mean of the logarithm of an
+// exponentially distributed power sits 2.51 dB below the logarithm of its mean.
+constexpr double log_average_correction = 2.51;
+
+/**
+ * The noise power density at a point of a trace (doc/measurement.md#noise-marker): N = P − 10·log10(RBW · ENBW ratio)
+ * + C, P the level in the channel's dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and
+ * names the reason in `warnings`; the ENBW ratio falls back to 1 with a warning.
+ *
+ * @param trace the trace
+ * @param index the point
+ * @param prov the frame's provenance
+ * @param trace_mode the layer-2 trace mode the frame was processed under
+ * @param warnings where the reasons go
+ *
+ * @return the density in the channel's unit per Hz, or nullopt
+ */
+std::optional<double> noise_density(Trace const &trace, std::size_t index, Provenance const &prov, TraceMode trace_mode,
+                                    std::vector<std::string> &warnings) {
+  if (std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data)) {
+    warnings.emplace_back("not a real channel");
+    return std::nullopt;
+  }
+  if (trace.scale == Scale::plain) {
+    warnings.emplace_back("not a power unit");
+    return std::nullopt;
+  }
+  if (!prov.rbw.has_value()) {
+    warnings.emplace_back("no RBW in the provenance");
+    return std::nullopt;
+  }
+  bool const held = trace_mode == TraceMode::max_hold || trace_mode == TraceMode::min_hold ||
+                    prov.device_trace_mode == "max_hold" || prov.device_trace_mode == "min_hold";
+  if (held) {
+    warnings.emplace_back("held trace");
+    return std::nullopt;
+  }
+  if (prov.detector != "sample" && prov.detector != "rms") {
+    warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
+    return std::nullopt;
+  }
+  double correction = 0;
+  if (prov.device_trace_mode == "average") {
+    if (prov.average_domain == "power") {
+      correction = 0;
+    } else if (prov.average_domain == "log") {
+      correction = log_average_correction;
+    } else if (prov.average_domain.empty()) {
+      warnings.emplace_back("the device average has no averaging domain in the provenance");
+      return std::nullopt;
+    } else {
+      warnings.emplace_back("the device average's domain " + prov.average_domain + " has no noise correction");
+      return std::nullopt;
+    }
+  } else if (trace_mode == TraceMode::average) {
+    correction = 0; // layer 2 averages in power
+  } else {
+    correction = prov.detector == "sample" ? log_average_correction : 0;
+  }
+  double enbw = 1;
+  if (prov.enbw_ratio.has_value()) {
+    enbw = *prov.enbw_ratio;
+  } else {
+    warnings.emplace_back("no ENBW ratio, using 1");
+  }
+  return trace.level[index] - (10.0 * std::log10(*prov.rbw * enbw)) + correction;
+}
+
+/**
+ * Places a fixed marker at an x: the nearest point of the trace, or not found with the window warning when the x lies
+ * outside the trace's window.
+ *
+ * @param trace the trace
+ * @param at_x the marker's x, in the frame's x unit
+ * @param readout the readout to fill
+ *
+ * @return where it is
+ */
+Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
+  auto const [low, high] = std::ranges::minmax(trace.x);
+  if (at_x < low || at_x > high) {
+    readout.warnings.emplace_back(window_warning);
+    return {};
+  }
+  auto const nearest = std::ranges::min_element(trace.x, {}, [at_x](double point) { return std::abs(point - at_x); });
+  auto const index = static_cast<std::size_t>(nearest - trace.x.begin());
+  Placed const placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
+  fill_value(readout, trace, placed);
+  return placed;
+}
+
+/**
+ * The next peak after a marker, placed: the first peak beyond the run that holds it (or below its level) that stands
+ * out by the excursion, or nullopt when there is none.
+ *
+ * @param trace the trace
+ * @param relative the marker the search starts from
+ * @param excursion the peak excursion, dB
+ *
+ * @return where the next peak is, or nullopt
+ */
+std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative, double excursion) {
+  auto const peaks = peaks_of(trace);
+  auto const holder = std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative.index && relative.index <= peak.last; });
+  // The peaks below: after the run that holds `of`, or those below its level.
+  auto below = holder;
+  if (holder != peaks.end()) {
+    below = std::next(holder);
+  } else {
+    double const level = trace.level[relative.index];
+    below = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
+  }
+  auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace, peak, excursion); });
+  if (next == peaks.end()) {
+    return std::nullopt;
+  }
+  return place_extremum(trace, *next, false);
+}
+
 /**
  * Places one marker.
  *
  * @param spec the marker
  * @param trace its channel
- * @param relative the marker it is relative to (next_peak, ndb), or nullptr
- * @param excursion the peak excursion of next_peak, dB
+ * @param relative the marker it is relative to (next_peak, peak_left, peak_right, ndb), or nullptr
+ * @param excursion the peak excursion of next_peak, peak_left and peak_right, dB
  * @param readout the readout to fill
  *
  * @return where it is
@@ -254,25 +434,20 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     return {};
   }
   switch (spec.kind) {
-  case MarkerKind::x: {
-    auto const [low, high] = std::ranges::minmax(trace.x);
-    if (spec.x < low || spec.x > high) {
-      readout.warnings.emplace_back(window_warning);
-      return {};
-    }
-    auto const nearest = std::ranges::min_element(trace.x, {}, [&spec](double point) { return std::abs(point - spec.x); });
-    auto const index = static_cast<std::size_t>(nearest - trace.x.begin());
-    Placed const placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
-    fill_value(readout, trace, placed);
-    return placed;
-  }
+  case MarkerKind::x:
+    return place_at_x(trace, spec.x, readout);
   case MarkerKind::peak: {
     auto const peaks = peaks_of(trace);
     if (peaks.empty()) {
       return {};
     }
     // The highest level's first run: peaks_of sorts stably, so equal levels keep their x order.
-    Placed const placed = place_peak(trace, peaks.front());
+    Placed const placed = place_extremum(trace, peaks.front(), false);
+    fill_value(readout, trace, placed);
+    return placed;
+  }
+  case MarkerKind::min: {
+    Placed const placed = place_extremum(trace, lowest_run(trace), true);
     fill_value(readout, trace, placed);
     return placed;
   }
@@ -280,24 +455,27 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
       return {};
     }
-    auto const peaks = peaks_of(trace);
-    auto const holder = std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative->index && relative->index <= peak.last; });
-    // The peaks below: after the run that holds `of`, or those below its level.
-    auto below = holder;
-    if (holder != peaks.end()) {
-      below = std::next(holder);
-    } else {
-      double const level = trace.level[relative->index];
-      below = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
-    }
-    auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace, peak, excursion); });
-    if (next == peaks.end()) {
+    auto const placed = next_peak_place(trace, *relative, excursion);
+    if (!placed.has_value()) {
       return {};
     }
-    Placed const placed = place_peak(trace, *next);
+    fill_value(readout, trace, placed.value());
+    return placed.value();
+  }
+  case MarkerKind::peak_left:
+  case MarkerKind::peak_right: {
+    if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
+      return {};
+    }
+    Placed const placed = place_directional(trace, *relative, excursion, spec.kind == MarkerKind::peak_left);
+    if (!placed.found) {
+      return {};
+    }
     fill_value(readout, trace, placed);
     return placed;
   }
+  case MarkerKind::noise:
+    return place_at_x(trace, spec.x, readout);
   case MarkerKind::ndb: {
     if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
       return {};
@@ -332,12 +510,14 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
 } // namespace
 
 std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                      std::optional<double> rbw, double excursion) {
+                                      Provenance const &prov, double excursion, TraceMode trace_mode) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
   std::vector<std::optional<Trace>> traces(frame.channels.size()); // prepared on first use
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
+  // The point-spacing warning compares an x spacing to the RBW, so it only means something on a frequency axis.
+  bool const hz_axis = frame.x.unit == "Hz";
   auto const placed_of = [&markers, &placed](std::string const &id) -> Placed const * {
     for (auto [index, marker] : enumerate(markers | std::views::take(placed.size()))) {
       if (marker.id == id) {
@@ -348,7 +528,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
   };
   for (MarkerSpec const &spec : markers) {
     Readout readout{.id = spec.id, .channel = spec.channel, .unit = {}, .found = false, .x = 0, .y = {}, .value = {},
-                    .dx = {}, .dy = {}, .left = {}, .right = {}, .warnings = {}};
+                    .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {}, .warnings = {}};
     auto const channel = spec.channel.empty()
                              ? frame.channels.begin()
                              : std::ranges::find(frame.channels, spec.channel, &device::Channel::id);
@@ -366,8 +546,12 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
     readout.channel = channel->id;
     readout.unit = channel->unit;
     Placed const where = place(spec, trace, placed_of(spec.of), excursion, readout);
-    if (where.found && spec.kind != MarkerKind::x && rbw.has_value() && spacing_at(trace, where.index) > *rbw / 2) {
+    if (where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
+        spacing_at(trace, where.index) > *prov.rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);
+    }
+    if (where.found && spec.kind == MarkerKind::noise) {
+      readout.noise = noise_density(trace, where.index, prov, trace_mode, readout.warnings);
     }
     if (Placed const *reference = placed_of(spec.reference); where.found && reference != nullptr && reference->found) {
       readout.dx = where.x - reference->x;

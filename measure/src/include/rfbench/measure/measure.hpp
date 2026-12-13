@@ -18,7 +18,7 @@ namespace rfbench::measure {
 enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold };
 
 // Where a marker is placed (doc/measurement.md#markers).
-enum class MarkerKind : std::uint8_t { x, peak, next_peak, ndb };
+enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_right, ndb, noise };
 
 // One marker rule; it refers only to markers before it in the list.
 struct MarkerSpec {
@@ -62,7 +62,17 @@ struct Readout {
   std::optional<double> dy;                    // dB, or the plain difference for a unit without a power scale
   std::optional<double> left;
   std::optional<double> right;
+  std::optional<double> noise;                 // a noise marker: the noise power density N, in the unit per Hz
   std::vector<std::string> warnings;
+};
+
+// What the noise density reads from a frame's provenance and the layer-2 mode (doc/measurement.md#noise-marker).
+struct Provenance {
+  std::optional<double> rbw = std::nullopt;    // the parameter tagged spectrum.rbw, Hz
+  std::optional<double> enbw_ratio = std::nullopt; // the parameter tagged spectrum.enbw_ratio; nullopt when absent
+  std::string detector;                        // the spectrum.detector tag_value, "" when absent
+  std::string device_trace_mode;               // the spectrum.trace_mode tag_value, "" when absent
+  std::string average_domain;                  // the spectrum.average_domain tag_value, "" when absent
 };
 
 // The result of one used frame.
@@ -98,13 +108,14 @@ struct Result {
  *
  * @param frame the (processed) frame
  * @param markers the marker rules, already checked
- * @param rbw the RBW of the frame's provenance, Hz, when it has one
- * @param excursion the peak excursion of next_peak, dB
+ * @param prov the frame's provenance the noise density reads (RBW, ENBW ratio, detector, trace mode, domain)
+ * @param excursion the peak excursion of next_peak, peak_left and peak_right, dB
+ * @param trace_mode the layer-2 trace mode the frame was processed under
  *
  * @return one readout per marker, in order
  */
 [[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                                    std::optional<double> rbw, double excursion);
+                                                    Provenance const &prov, double excursion, TraceMode trace_mode);
 
 // The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
 class Processor {

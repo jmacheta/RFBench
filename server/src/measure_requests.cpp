@@ -26,11 +26,15 @@ constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> trace_m
     {"max_hold", measure::TraceMode::max_hold},
     {"min_hold", measure::TraceMode::min_hold},
 }};
-constexpr std::array<std::pair<std::string_view, measure::MarkerKind>, 4> marker_kinds{{
+constexpr std::array<std::pair<std::string_view, measure::MarkerKind>, 8> marker_kinds{{
     {"x", measure::MarkerKind::x},
     {"peak", measure::MarkerKind::peak},
+    {"min", measure::MarkerKind::min},
     {"next_peak", measure::MarkerKind::next_peak},
+    {"peak_left", measure::MarkerKind::peak_left},
+    {"peak_right", measure::MarkerKind::peak_right},
     {"ndb", measure::MarkerKind::ndb},
+    {"noise", measure::MarkerKind::noise},
 }};
 
 /**
@@ -41,8 +45,8 @@ constexpr std::array<std::pair<std::string_view, measure::MarkerKind>, 4> marker
  *
  * @return the value, or nullopt for a name the table does not hold
  */
-template <typename Value>
-std::optional<Value> lookup(std::array<std::pair<std::string_view, Value>, 4> const &table, std::string_view name) {
+template <typename Value, std::size_t N>
+std::optional<Value> lookup(std::array<std::pair<std::string_view, Value>, N> const &table, std::string_view name) {
   auto const found = std::ranges::find(table, name, &std::pair<std::string_view, Value>::first);
   return found == table.end() ? std::nullopt : std::optional<Value>{found->second};
 }
@@ -142,12 +146,12 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
   }
   auto const found = lookup(marker_kinds, kind);
   if (!found.has_value()) {
-    why = "marker " + marker.id + ": kind is not x, peak, next_peak or ndb";
+    why = "marker " + marker.id + ": kind is not x, peak, min, next_peak, peak_left, peak_right, ndb or noise";
     return std::nullopt;
   }
   marker.kind = found.value();
-  if (marker.kind == measure::MarkerKind::x && !json.contains("x")) {
-    why = "marker " + marker.id + ": an x marker needs x";
+  if ((marker.kind == measure::MarkerKind::x || marker.kind == measure::MarkerKind::noise) && !json.contains("x")) {
+    why = "marker " + marker.id + ": an x or noise marker needs x";
     return std::nullopt;
   }
   return marker;
@@ -223,7 +227,8 @@ nlohmann::json readout_json(measure::Readout const &readout) {
     out["y"] = nlohmann::json{{"re", readout.value->real()}, {"im", readout.value->imag()}};
   }
   for (auto const &[key, field] : {std::pair{"dx", &readout.dx}, std::pair{"dy", &readout.dy},
-                                   std::pair{"left", &readout.left}, std::pair{"right", &readout.right}}) {
+                                   std::pair{"left", &readout.left}, std::pair{"right", &readout.right},
+                                   std::pair{"noise", &readout.noise}}) {
     if (field->has_value()) {
       out[key] = field->value();
     }

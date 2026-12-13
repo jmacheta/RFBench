@@ -72,7 +72,17 @@ Settings mode(TraceMode trace_mode, std::uint32_t average_count = 10) {
 // The readouts of markers on a frame, without processing; the excursion is 0 unless a test sets it.
 std::vector<Readout> markers(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
                              std::optional<double> rbw = std::nullopt, double excursion = 0) {
-  return rfbench::measure::evaluate_markers(*input, specs, rbw, excursion);
+  return rfbench::measure::evaluate_markers(*input, specs,
+                                            rfbench::measure::Provenance{.rbw = rbw, .enbw_ratio = std::nullopt, .detector = "",
+                                                                         .device_trace_mode = "", .average_domain = ""},
+                                            excursion, TraceMode::clear_write);
+}
+
+// The readouts of markers with a full provenance, for the noise density.
+std::vector<Readout> markers_with(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
+                                  rfbench::measure::Provenance const &prov, double excursion = 0,
+                                  TraceMode trace_mode = TraceMode::clear_write) {
+  return rfbench::measure::evaluate_markers(*input, specs, prov, excursion, trace_mode);
 }
 
 MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
@@ -431,6 +441,186 @@ TEST(Measure, SettingsThatBreakARuleAreRefused) {
   Settings excursion = mode(TraceMode::clear_write);
   excursion.excursion = -1;
   EXPECT_TRUE(rfbench::measure::check(excursion, channels).has_value());
+}
+
+TEST(Measure, AMinIsTheLowestPointAndIsRefinedByTheParabola) {
+  // Samples of (x − 3.7)²: the parabola's vertex is the true minimum.
+  std::vector<float> values;
+  for (int x = 0; x <= 8; ++x) {
+    values.push_back(static_cast<float>((x - 3.7) * (x - 3.7)));
+  }
+  auto const readouts = markers(frame(values), {marker("m1", MarkerKind::min)});
+  ASSERT_TRUE(readouts[0].found);
+  EXPECT_NEAR(readouts[0].x, 3.7, 1e-4);
+  ASSERT_TRUE(readouts[0].y.has_value());
+  EXPECT_NEAR(readouts[0].y.value(), 0.0, 1e-4);
+}
+
+TEST(Measure, AMinOnAPlateauSitsInTheMiddleOfTheFirstLowestRun) {
+  auto const readouts = markers(frame({-10, -30, -30, -30, -10}), {marker("m1", MarkerKind::min)});
+  EXPECT_DOUBLE_EQ(readouts[0].x, 2.0);
+  EXPECT_DOUBLE_EQ(readouts[0].y.value(), -30.0);
+}
+
+TEST(Measure, PeakLeftAndPeakRightFindTheNextPeakEitherSideOfTheirMarker) {
+  // Peaks at x 1 (−20), 3 (−10) and 5 (−30); the marker on the highest (x 3) searches both sides.
+  auto const input = frame({-50, -20, -50, -10, -50, -30, -50});
+  auto const readouts = markers(input, {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_right, "m1"),
+                                        marker("m3", MarkerKind::peak_left, "m1")},
+                                std::nullopt, 0);
+  EXPECT_NEAR(readouts[0].x, 3.0, 1e-9);
+  EXPECT_NEAR(readouts[1].x, 5.0, 1e-9);
+  EXPECT_NEAR(readouts[2].x, 1.0, 1e-9);
+}
+
+TEST(Measure, PeakLeftSkipsAPeakThatDoesNotRiseByTheExcursion) {
+  // The only peak left of the highest (x 4) is at x 1; its dip (x 0, −21) is 1 dB below it, so it stands out at 0 dB
+  // of excursion and not at 2 dB.
+  auto const input = frame({-21, -20, -24, -30, -10, -30});
+  std::vector<MarkerSpec> const specs{marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_left, "m1")};
+  auto const at_zero = markers(input, specs, std::nullopt, 0);
+  ASSERT_TRUE(at_zero[1].found);
+  EXPECT_GT(at_zero[1].x, 0.0); // the peak at x 1, refined by the parabola, lies left of the highest at x 4
+  EXPECT_LT(at_zero[1].x, 4.0);
+  EXPECT_FALSE(markers(input, specs, std::nullopt, 2)[1].found);
+}
+
+TEST(Measure, ANoiseMarkerReportsTheDensityForASampleDetector) {
+  // P = −100 dBm, RBW 1 kHz, no ENBW ratio (uses 1), sample detector with no averaging: C = 2.51.
+  auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                    .device_trace_mode = "", .average_domain = ""};
+  auto const readouts = markers_with(input, {noise}, prov);
+  ASSERT_TRUE(readouts[0].found);
+  ASSERT_TRUE(readouts[0].noise.has_value());
+  EXPECT_NEAR(readouts[0].noise.value(), -127.49, 1e-2); // −100 − 10·log10(1000) + 2.51
+  EXPECT_EQ(readouts[0].warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
+}
+
+TEST(Measure, ANoiseMarkerUsesNoCorrectionForAnRmsDetectorAndTheEnbwRatioWhenPresent) {
+  auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  rfbench::measure::Provenance const rms{.rbw = 1000.0, .enbw_ratio = 1.065, .detector = "rms", .device_trace_mode = "",
+                                   .average_domain = ""};
+  auto const readouts = markers_with(input, {noise}, rms);
+  ASSERT_TRUE(readouts[0].noise.has_value());
+  EXPECT_NEAR(readouts[0].noise.value(), -130.27, 1e-2); // −100 − 10·log10(1065) + 0
+  EXPECT_TRUE(readouts[0].warnings.empty());
+  rfbench::measure::Provenance const with_enbw{.rbw = 1000.0, .enbw_ratio = 1.065, .detector = "sample", .device_trace_mode = "",
+                                         .average_domain = ""};
+  auto const density = markers_with(input, {noise}, with_enbw);
+  ASSERT_TRUE(density[0].noise.has_value());
+  EXPECT_NEAR(density[0].noise.value(), -127.76, 1e-2); // −100 − 10·log10(1065) + 2.51
+  EXPECT_TRUE(density[0].warnings.empty());
+}
+
+TEST(Measure, ANoiseMarkerSaysSoWhenTheProvenanceLacksATerm) {
+  auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  // No RBW.
+  rfbench::measure::Provenance const no_rbw{.rbw = std::nullopt, .enbw_ratio = std::nullopt, .detector = "sample",
+                                      .device_trace_mode = "", .average_domain = ""};
+  auto const without = markers_with(input, {noise}, no_rbw);
+  EXPECT_FALSE(without[0].noise.has_value());
+  EXPECT_EQ(without[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
+  // A detector the rule does not correct.
+  rfbench::measure::Provenance const peak{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "peak", .device_trace_mode = "",
+                                    .average_domain = ""};
+  auto const unsupported = markers_with(input, {noise}, peak);
+  EXPECT_FALSE(unsupported[0].noise.has_value());
+  EXPECT_EQ(unsupported[0].warnings.size(), 1U);
+  EXPECT_NE(unsupported[0].warnings[0].find("peak"), std::string::npos);
+  // A device average whose domain the provenance lacks.
+  rfbench::measure::Provenance const averaged{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                        .device_trace_mode = "average", .average_domain = ""};
+  auto const no_domain = markers_with(input, {noise}, averaged);
+  EXPECT_FALSE(no_domain[0].noise.has_value());
+  EXPECT_EQ(no_domain[0].warnings.size(), 1U);
+}
+
+TEST(Measure, ANoiseMarkerFollowsTheAveragingDomainAndTheLayerTwoTraceMode) {
+  auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  // A device average in the log domain keeps the 2.51 dB correction, in the power domain drops it.
+  rfbench::measure::Provenance const logged{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                            .device_trace_mode = "average", .average_domain = "log"};
+  auto const with_log = markers_with(input, {noise}, logged);
+  ASSERT_TRUE(with_log[0].noise.has_value());
+  EXPECT_NEAR(with_log[0].noise.value(), -127.49, 1e-2); // −100 − 10·log10(1000) + 2.51
+  rfbench::measure::Provenance const powered{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                             .device_trace_mode = "average", .average_domain = "power"};
+  auto const with_power = markers_with(input, {noise}, powered);
+  ASSERT_TRUE(with_power[0].noise.has_value());
+  EXPECT_NEAR(with_power[0].noise.value(), -130.0, 1e-2); // −100 − 10·log10(1000) + 0
+  // A domain the rule does not name carries no density and a warning naming it.
+  rfbench::measure::Provenance const voltage{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                             .device_trace_mode = "average", .average_domain = "voltage"};
+  auto const unnamed = markers_with(input, {noise}, voltage);
+  EXPECT_FALSE(unnamed[0].noise.has_value());
+  EXPECT_EQ(unnamed[0].warnings, std::vector<std::string>{"the device average's domain voltage has no noise correction"});
+  // The layer-2 average runs in power, so it drops the correction whatever the detector.
+  rfbench::measure::Provenance const plain{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                           .device_trace_mode = "", .average_domain = ""};
+  auto const layered = markers_with(input, {noise}, plain, 0, TraceMode::average);
+  ASSERT_TRUE(layered[0].noise.has_value());
+  EXPECT_NEAR(layered[0].noise.value(), -130.0, 1e-2);
+}
+
+TEST(Measure, ANoiseMarkerCarriesNoDensityOnAHeldTraceAPlainUnitOrAComplexChannel) {
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                    .device_trace_mode = "", .average_domain = ""};
+  auto const held = markers_with(frame({-100, -100, -100}, "dBm", 1, 0, 2), {noise}, prov, 0, TraceMode::max_hold);
+  EXPECT_FALSE(held[0].noise.has_value());
+  EXPECT_EQ(held[0].warnings, std::vector<std::string>{"held trace"});
+  auto const plain = markers_with(frame({1, 1, 1}, "xyz", 1, 0, 2), {noise}, prov);
+  EXPECT_FALSE(plain[0].noise.has_value());
+  EXPECT_EQ(plain[0].warnings, std::vector<std::string>{"not a power unit"});
+  auto complex_frame = std::make_shared<Frame>(*frame({0, 0, 0}));
+  complex_frame->channels.front().unit = "";
+  complex_frame->channels.front().data = std::vector<std::complex<float>>{{0.1F, 0}, {0.2F, 0}, {0.1F, 0}};
+  auto const complex = markers_with(complex_frame, {noise}, prov);
+  EXPECT_FALSE(complex[0].noise.has_value());
+  EXPECT_EQ(complex[0].warnings, std::vector<std::string>{"not a real channel"});
+}
+
+TEST(Measure, ANoiseMarkerIsFixedAtItsXAndOutofWindowBeyondIt) {
+  auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
+  MarkerSpec inside = marker("m1", MarkerKind::noise);
+  inside.x = 1.4; // the grid is 0, 1, 2; the nearest point to 1.4 is x 1
+  MarkerSpec outside = marker("m2", MarkerKind::noise);
+  outside.x = 9;
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample",
+                                    .device_trace_mode = "", .average_domain = ""};
+  auto const readouts = markers_with(input, {inside, outside}, prov);
+  EXPECT_NEAR(readouts[0].x, 1.0, 1e-9); // the nearest point
+  EXPECT_FALSE(readouts[1].found);
+  EXPECT_EQ(readouts[1].warnings, std::vector<std::string>{"out of window"});
+}
+
+TEST(Measure, TheNewMarkerKindsAreCheckedAndTheOldSettingsStillLoad) {
+  std::vector<device::Id> const channels{"trace[1]"};
+  Settings old = mode(TraceMode::clear_write);
+  old.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"), marker("m3", MarkerKind::ndb, "m1")};
+  EXPECT_FALSE(rfbench::measure::check(old, channels).has_value());
+  Settings added = mode(TraceMode::clear_write);
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  added.markers = {noise, marker("m2", MarkerKind::min), marker("m3", MarkerKind::peak_left, "m1"),
+                   marker("m4", MarkerKind::peak_right, "m1")};
+  EXPECT_FALSE(rfbench::measure::check(added, channels).has_value());
+  Settings noise_without_x = mode(TraceMode::clear_write);
+  noise_without_x.markers = {marker("m1", MarkerKind::noise)}; // x defaults to 0, finite, so it is accepted
+  EXPECT_FALSE(rfbench::measure::check(noise_without_x, channels).has_value());
+  Settings left_without_of = mode(TraceMode::clear_write);
+  left_without_of.markers = {marker("m1", MarkerKind::peak_left)};
+  EXPECT_TRUE(rfbench::measure::check(left_without_of, channels).has_value());
 }
 
 TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {

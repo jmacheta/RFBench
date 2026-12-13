@@ -86,16 +86,16 @@ device::Value const *provenance_of(device::Frame const &frame, device::Id const 
 }
 
 /**
- * The device's trace mode in a frame's provenance, by the tag_value of the option of the parameter tagged
- * spectrum.trace_mode.
+ * The tag_value of the option of the parameter tagged `tag` whose id a frame's provenance carries.
  *
  * @param frame the frame
  * @param schema the schema
+ * @param tag the semantic tag
  *
- * @return the tag_value, "" when the device has no such parameter
+ * @return the tag_value, "" when the device has no such parameter or the provenance none of its choices
  */
-std::string device_trace_mode(device::Frame const &frame, device::Schema const &schema) {
-  auto const *const parameter = tagged(schema, "spectrum.trace_mode");
+std::string tag_value_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
+  auto const *const parameter = tagged(schema, tag);
   if (parameter == nullptr) {
     return {};
   }
@@ -108,15 +108,16 @@ std::string device_trace_mode(device::Frame const &frame, device::Schema const &
 }
 
 /**
- * The RBW of a frame's provenance, by the parameter tagged spectrum.rbw.
+ * The number a frame's provenance carries for the parameter tagged `tag`.
  *
  * @param frame the frame
  * @param schema the schema
+ * @param tag the semantic tag
  *
- * @return the RBW in Hz, or nullopt
+ * @return the number, or nullopt when the device has no such parameter or the provenance none
  */
-std::optional<double> rbw_of(device::Frame const &frame, device::Schema const &schema) {
-  auto const *const parameter = tagged(schema, "spectrum.rbw");
+std::optional<double> number_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
+  auto const *const parameter = tagged(schema, tag);
   if (parameter == nullptr) {
     return std::nullopt;
   }
@@ -131,6 +132,23 @@ std::optional<double> rbw_of(device::Frame const &frame, device::Schema const &s
     return static_cast<double>(*integer);
   }
   return std::nullopt;
+}
+
+/**
+ * What the noise density reads from a frame's provenance (doc/measurement.md#noise-marker): the RBW, the ENBW ratio,
+ * the detector, the device trace mode and the averaging domain, by their tags.
+ *
+ * @param frame the frame
+ * @param schema the schema
+ *
+ * @return the inputs
+ */
+Provenance provenance_inputs(device::Frame const &frame, device::Schema const &schema) {
+  return Provenance{.rbw = number_of(frame, schema, "spectrum.rbw"),
+                    .enbw_ratio = number_of(frame, schema, "spectrum.enbw_ratio"),
+                    .detector = tag_value_of(frame, schema, "spectrum.detector"),
+                    .device_trace_mode = tag_value_of(frame, schema, "spectrum.trace_mode"),
+                    .average_domain = tag_value_of(frame, schema, "spectrum.average_domain")};
 }
 
 /**
@@ -179,10 +197,11 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
   if (!marker.channel.empty() && std::ranges::find(channels, marker.channel) == channels.end()) {
     return "marker " + marker.id + ": the stream has no channel " + marker.channel;
   }
-  if (marker.kind == MarkerKind::x && !std::isfinite(marker.x)) {
+  if ((marker.kind == MarkerKind::x || marker.kind == MarkerKind::noise) && !std::isfinite(marker.x)) {
     return "marker " + marker.id + ": x is not a finite number";
   }
-  bool const relative = marker.kind == MarkerKind::next_peak || marker.kind == MarkerKind::ndb;
+  bool const relative = marker.kind == MarkerKind::next_peak || marker.kind == MarkerKind::peak_left ||
+                        marker.kind == MarkerKind::peak_right || marker.kind == MarkerKind::ndb;
   if (relative && !earlier(markers, index, marker.of)) {
     return "marker " + marker.id + ": of names no earlier marker";
   }
@@ -322,7 +341,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     result.frame = std::move(processed);
     result.count = count;
     result.sweeps = sweeps;
-    std::string device_mode = device_trace_mode(*frame, schema);
+    std::string device_mode = tag_value_of(*frame, schema, "spectrum.trace_mode");
     if (!device_mode.empty() && device_mode != "clear_write") {
       result.device_trace_mode = std::move(device_mode);
     }
@@ -335,10 +354,11 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       rule.x = pin.value();
     }
   }
-  result.markers = evaluate_markers(*result.frame, rules, rbw_of(*frame, schema), current.excursion);
+  result.markers = evaluate_markers(*result.frame, rules, provenance_inputs(*frame, schema), current.excursion, current.trace_mode);
   for (auto [index, rule] : enumerate(rules)) {
     auto const position = static_cast<std::size_t>(index);
-    bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::next_peak;
+    bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::min || rule.kind == MarkerKind::next_peak ||
+                          rule.kind == MarkerKind::peak_left || rule.kind == MarkerKind::peak_right;
     if (!rule.track && searched && result.markers[position].found) {
       pinned[position] = result.markers[position].x;
     }

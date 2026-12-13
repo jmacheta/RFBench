@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, OwnServer } from "./helpers";
+import { card, controlWrite, OwnServer } from "./helpers";
 
 // Layer 2 on the sim analyzer (doc/measurement.md, doc/webui.md#layer-2): the power average narrows the noise, max hold
 // stays at or above every frame it held, the markers find the sim's tone (100 MHz, −40 dBm, doc/plugins/sim.md), next
@@ -107,30 +107,6 @@ function noiseSpread(frame: Received): number {
   const noise = frame.values.filter((_, index) => Math.abs(start + ((stop - start) * index) / (count - 1) - 100e6) > 1e6);
   const mean = noise.reduce((sum, value) => sum + value, 0) / noise.length;
   return Math.sqrt(noise.reduce((sum, value) => sum + (value - mean) ** 2, 0) / noise.length);
-}
-
-/**
- * Writes settings as a controller of its own: take control, write, and leave (which releases the control).
- *
- * @param changes the changes
- */
-async function controlWrite(device: string, changes: [string, unknown][]): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
-    socket.onerror = () => reject(new Error("socket"));
-    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
-    socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id === 1) {
-        socket.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device } }));
-      } else if (message.id === 2) {
-        socket.send(JSON.stringify({ id: 3, method: "device.write", params: { device, changes } }));
-      } else if (message.id === 3) {
-        socket.close();
-        resolve();
-      }
-    };
-  });
 }
 
 /** Opens the sim and the page on it, with the Measure key of its card pressed. */
@@ -285,13 +261,13 @@ test("a marker that does not track stays at its frequency and is out of window i
   const sweep = await sweepOf(page);
   await expect.poll(() => sweepOf(page)).toBeGreaterThan(sweep + 2); // the search ran on a frame after the change
 
-  await controlWrite(device, [["tone.frequency", 102e6]]);
+  await controlWrite(server, device, [["tone.frequency", 102e6]]);
   await page.getByRole("button", { name: "Peak", exact: true }).click();
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98);
   await expect.poll(() => numberIn(page, "M1", ".y")).toBeLessThan(-80); // the noise where the tone was
   expect(Math.abs((await numberIn(page, "M1", ".x")) - 100)).toBeLessThan(0.02);
 
-  await controlWrite(device, [["sweep.start", 101e6]]);
+  await controlWrite(server, device, [["sweep.start", 101e6]]);
   await expect(row(page, "M1").locator(".x")).toHaveText("not found");
   await expect(row(page, "M1").locator(".warnings")).toHaveText("out of window");
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98);
@@ -327,11 +303,11 @@ test("the active marker drives next peak, N dB down and delta", async ({ page })
 
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
   const device = await openMeasure(page);
-  await controlWrite(device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
+  await controlWrite(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
   await page.getByLabel("Layer-2 trace mode").selectOption("max_hold");
   await page.getByRole("button", { name: "Peak", exact: true }).click();
   await expect(line(page)).toContainText(/max hold ([6-9]|\d\d+) /);
-  await controlWrite(device, [["sweep.span", 10e6]]);
+  await controlWrite(server, device, [["sweep.span", 10e6]]);
   await expect(line(page)).toContainText(/max hold [1-5] /);
 
   await page.getByRole("button", { name: "Preset 2×2" }).click();

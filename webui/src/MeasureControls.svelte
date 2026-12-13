@@ -1,11 +1,12 @@
 <script lang="ts">
   import { formatQuantity, parseQuantity } from "./lib/format";
-  import { addMarker, deleteMarker, setReference, setTrack, trace_modes, type MarkerKind, type MarkerSetting, type TraceMode } from "./lib/measure";
+  import { addMarker, deleteMarker, mayWrite, measureOfFrame, setReference, setTrack, trace_modes, windowCentre, writableParameter, type MarkerKind, type MarkerSetting, type MeasureHeader, type TraceMode } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
+  import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The Measure key's fields on a device card (doc/webui.md#layer-2): the layer-2 trace mode and the markers of one trace
-  // stream. A watcher sets its own; no control is needed.
+  // stream. A watcher sets its own; no control is needed, except the Marker → Center and Reference level writes.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -17,6 +18,40 @@
   let db = $state("3");
   let at = $state("");
   let atError = $state("");
+  let writeError = $state("");
+
+  // The newest frame of the chosen stream, so Marker → Center and Reference level can write the active marker's readout.
+  let header = $state<MeasureHeader | null>(null);
+  let frameXUnit = $state(""); // the shown frame's x unit: Center writes a frequency, so it shows only on a Hz axis
+  $effect(() => {
+    const current = stream;
+    if (current === "") {
+      header = null;
+      frameXUnit = "";
+      return;
+    }
+    return session.onFrame(current, (frame) => {
+      header = measureOfFrame(frame);
+      frameXUnit = frame.header.x.unit ?? "";
+    });
+  });
+  const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
+
+  const centerParameter = $derived(writableParameter(session.schema ?? null, "spectrum.center"));
+  const refLevelParameter = $derived(writableParameter(session.schema ?? null, "spectrum.ref_level"));
+
+  /** Writes the active marker's x to the centre, or its level to the reference level; a refusal is shown. */
+  async function writeTo(parameter: SchemaParameter | undefined, value: number | undefined): Promise<void> {
+    if (value === undefined || !mayWrite(parameter, session.hasControl)) {
+      return;
+    }
+    writeError = "";
+    try {
+      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, value]] });
+    } catch (reason) {
+      writeError = reason instanceof Error ? reason.message : String(reason);
+    }
+  }
 
   /**
    * A marker's rule as text: `peak`, `next peak of M1`, `3 dB down of M1`, `at 100 MHz`; `, fixed` when it does not track.
@@ -30,12 +65,20 @@
     switch (marker.kind) {
       case "peak":
         return `peak${fixed}`;
+      case "min":
+        return `min${fixed}`;
       case "next_peak":
         return `next peak of ${marker.of}${fixed}`;
+      case "peak_left":
+        return `peak left of ${marker.of}${fixed}`;
+      case "peak_right":
+        return `peak right of ${marker.of}${fixed}`;
       case "ndb":
         return `${marker.db} dB down of ${marker.of}`;
       case "x":
         return `at ${formatQuantity(marker.x ?? 0, "Hz", 6)}`;
+      case "noise":
+        return `noise at ${formatQuantity(marker.x ?? 0, "Hz", 6)}`;
     }
   }
 
@@ -85,6 +128,13 @@
     atError = "";
     add("x", parsed.value);
   }
+
+  /** Adds a noise marker at the window's centre, fixed there for the user to drag onto the noise. */
+  function addNoise(): void {
+    const markers = addMarker(settings.markers, "noise", windowCentre(session.schema ?? { parameters: [] }, session.values));
+    measure.pick(stream, "");
+    void measure.update(stream, { markers });
+  }
 </script>
 
 <div class="measure" role="group" aria-label="Measure">
@@ -120,11 +170,28 @@
     {/if}
     <button onclick={() => measure.reset(stream)} disabled={settings.trace_mode === "clear_write"}>Reset</button>
   </div>
-  <div class="row">
+  <div class="row" role="group" aria-label="Marker">
+    <span class="menu-label">Marker →</span>
+    {#if centerParameter !== undefined && frameXUnit === "Hz"}
+      <button onclick={() => writeTo(centerParameter, activeReadout?.x)} disabled={!session.hasControl || activeReadout?.x === undefined} title="Write the marker's frequency to the centre">Center</button>
+    {/if}
+    {#if refLevelParameter !== undefined && typeof activeReadout?.y === "number"}
+      <button
+        onclick={() => writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y : undefined)}
+        disabled={!session.hasControl}
+        title="Write the marker's level to the reference level">Reference level</button
+      >
+    {/if}
     <button onclick={() => add("peak")}>Peak</button>
     <button onclick={() => add("next_peak")} disabled={active === ""}>Next peak</button>
+    <button onclick={() => add("peak_left")} disabled={active === ""}>Peak left</button>
+    <button onclick={() => add("peak_right")} disabled={active === ""}>Peak right</button>
+    <button onclick={() => add("min")}>Min</button>
+  </div>
+  <div class="row">
     <button onclick={addDelta} disabled={active === ""}>Delta</button>
     <button onclick={addNdb} disabled={active === ""}>N dB down</button>
+    <button onclick={addNoise}>Noise</button>
     <input class="db" aria-label="N dB" bind:value={db} />
     <span>dB</span>
   </div>
@@ -148,7 +215,7 @@
           <button class="name" aria-label="Activate {marker.id}" aria-pressed={marker.id === active} onclick={() => measure.pick(stream, marker.id)}>{marker.id}</button>
           <span class="rule">{ruleText(marker)}</span>
           <span class="tools">
-            {#if marker.kind === "peak" || marker.kind === "next_peak"}
+            {#if marker.kind === "peak" || marker.kind === "min" || marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right"}
               <label class="track">
                 <input
                   type="checkbox"
@@ -177,6 +244,9 @@
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
   {/if}
+  {#if writeError !== ""}
+    <p role="alert">{writeError}</p>
+  {/if}
 </div>
 
 <style>
@@ -203,6 +273,10 @@
   }
   .message {
     color: #d13c1e;
+  }
+  .menu-label {
+    color: var(--text-dim);
+    white-space: nowrap;
   }
   .markers {
     list-style: none;

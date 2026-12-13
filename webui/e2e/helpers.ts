@@ -173,3 +173,29 @@ export class OwnServer {
     return ids;
   }
 }
+
+/**
+ * Writes settings as a controller of its own: take control, write, and leave (which releases the control).
+ *
+ * @param server the spec's own server
+ * @param device the device id
+ * @param changes the changes
+ */
+export async function controlWrite(server: OwnServer, device: string, changes: [string, unknown][]): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    socket.onerror = () => reject(new Error("socket"));
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+    socket.onmessage = (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.id === 1) {
+        socket.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device } }));
+      } else if (message.id === 2) {
+        socket.send(JSON.stringify({ id: 3, method: "device.write", params: { device, changes } }));
+      } else if (message.id === 3) {
+        socket.close();
+        resolve();
+      }
+    };
+  });
+}

@@ -4,6 +4,9 @@
   import "uplot/dist/uPlot.min.css";
   import { axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import { frameX, mayWrite, markerRows, measureOfFrame, placeMarker, plotX, writableParameter, type MeasureHeader } from "./lib/measure";
+  import { measureOf } from "./lib/measure.svelte";
+  import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { formatQuantity } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
@@ -61,6 +64,127 @@
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
+  // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2, #vna-views): a click places the
+  // active marker, the keyboard moves it; the marker table beside the cursor readout lists the complex readouts.
+  const measure = $derived(measureOf(session));
+  const streamId = $derived(stream.id);
+  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? ""));
+  let markerPoints: { id: string; x: number }[] = [];
+  let dragId = "";
+  let downClientX = 0;
+  let dragged = false;
+
+  /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
+  function frameXAt(event: PointerEvent): number | null {
+    if (plot === null) {
+      return null;
+    }
+    const rect = plot.root.getBoundingClientRect();
+    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    return Number.isFinite(value) ? frameX(value, xUnit) : null;
+  }
+
+  function frameXs(): number[] {
+    return frame === null ? [] : axisValues(frame.header.x);
+  }
+
+  function markerAt(event: PointerEvent): string {
+    const xs = frameXs();
+    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const x = frameXAt(event);
+    if (x === null || xs.length < 2 || readouts.length === 0) {
+      return "";
+    }
+    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    let best = "";
+    let bestDistance = spacing;
+    for (const readout of readouts) {
+      // Only the tile's own channel: a drag must not grab and re-channel another tile's marker.
+      if (!readout.found || readout.x === undefined || readout.channel !== shown[0]) {
+        continue;
+      }
+      const distance = Math.abs(readout.x - x);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = readout.id;
+      }
+    }
+    return best;
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    downClientX = event.clientX;
+    dragged = false;
+    dragId = markerAt(event);
+    if (dragId !== "") {
+      measure.pick(streamId, dragId);
+    }
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (Math.abs(event.clientX - downClientX) > 3) {
+      dragged = true;
+    }
+    if (dragId === "" || !dragged) {
+      return;
+    }
+    const x = frameXAt(event);
+    if (x !== null) {
+      void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, dragId, x) });
+    }
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    if (!dragged) {
+      const x = frameXAt(event);
+      if (x !== null) {
+        const id = dragId !== "" ? dragId : measure.active(streamId);
+        void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x, shown[0]) });
+      }
+    }
+    dragId = "";
+  }
+
+  async function writeToCenter(x: number): Promise<void> {
+    const parameter = writableParameter(schema, "spectrum.center");
+    if (!mayWrite(parameter, session.hasControl)) {
+      return;
+    }
+    try {
+      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, x]] });
+    } catch {
+      // a refused write needs no banner here
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    const xs = frameXs();
+    if (xs.length === 0) {
+      return;
+    }
+    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const activeId = measure.active(streamId);
+    const activeReadout = readouts.find((readout) => readout.id === activeId);
+    const context: KeyContext = {
+      markers: measure.of(streamId).markers,
+      activeId,
+      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
+      step: xs.length > 1 ? xs[1] - xs[0] : 0,
+      window: xs[xs.length - 1] - xs[0],
+      centre: (xs[0] + xs[xs.length - 1]) / 2,
+    };
+    const action = keyAction(event.key, event.shiftKey, context);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    if (action.type === "markers") {
+      void measure.update(streamId, { markers: action.markers });
+    } else {
+      void writeToCenter(action.x);
+    }
+  }
+
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
       frame = next;
@@ -92,6 +216,11 @@
     const scaled = scaleFrequency(hz, current.header.x.unit ?? "");
     xValues = Float64Array.from(scaled.values);
     xUnit = scaled.unit;
+    // A tile draws the markers of its channel (doc/webui.md#vna-views); the table below lists all of the stream's.
+    const tile = shown[0] ?? "";
+    markerPoints = (measureOfFrame(current)?.markers ?? []).flatMap((readout) =>
+      readout.found && readout.x !== undefined && readout.channel === tile ? [{ id: readout.id, x: plotX(readout.x, xUnit) }] : [],
+    );
     lines = buildLines(current, hz, format, shown, unwrap);
     ranges = rangesOf(lines, format, unwrap);
     const key = [format, xUnit, ...lines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
@@ -226,8 +355,40 @@
       legend: { show: false },
       series: [{}, ...lines.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1 }))],
       axes,
-      hooks: { setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))] },
+      hooks: {
+        setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
+        draw: [drawMarkers],
+      },
     };
+  }
+
+  /**
+   * Paints the layer-2 markers: a vertical line at each marker's x with its name at the top, the marker's frequency on
+   * every format (doc/webui.md#vna-views).
+   *
+   * @param u the plot
+   */
+  function drawMarkers(u: uPlot): void {
+    const ctx = u.ctx;
+    const ratio = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
+    ctx.fillStyle = cssColor("--text", "#1b1f24");
+    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const marker of markerPoints) {
+      const cx = u.valToPos(marker.x, "x", true);
+      if (!Number.isFinite(cx)) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, u.height * ratio);
+      ctx.stroke();
+      ctx.fillText(marker.id, cx, 2 * ratio);
+    }
+    ctx.restore();
   }
 
   /**
@@ -266,9 +427,42 @@
       </label>
     {/if}
   </figcaption>
-  <div bind:this={container} class="plot-canvas" data-vna-view={view} data-stream={stream.id} data-stale={stale ? "true" : "false"}></div>
-  <!-- The cursor readout; the marker readout of the measurement layer (doc/plan.md#p6) takes its place beside it. -->
+  <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    bind:this={container}
+    class="plot-canvas"
+    data-vna-view={view}
+    data-stream={stream.id}
+    data-stale={stale ? "true" : "false"}
+    role="application"
+    aria-label={`${view} plot; the arrow keys move the marker`}
+    tabindex="0"
+    title={key_help}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointerleave={() => (dragId = "")}
+    onkeydown={onKeyDown}
+  ></div>
+  <!-- The cursor readout, and the marker table of the measurement layer beside it (doc/webui.md#vna-views). -->
   <p class="readout" data-readout>{readout}</p>
+  {#if markerTable.length > 0}
+    <table class="marker-table" aria-label="Marker readouts">
+      <tbody>
+        {#each markerTable as row (row.id)}
+          <tr data-marker={row.id}>
+            <th>{row.id}</th>
+            <td class="x">{row.x}</td>
+            <td class="y">{row.y}</td>
+            <td class="delta">{row.delta}</td>
+            <td class="extra">{row.extra}</td>
+            <td class="warnings">{row.warnings}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
   {#if session.detailsOpen}
     <p class="provenance">{provenanceText}</p>
   {/if}
@@ -310,6 +504,22 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .marker-table {
+    width: auto;
+    align-self: flex-start;
+    font-family: var(--font-readout);
+    font-size: 0.8em;
+    border-collapse: collapse;
+  }
+  .marker-table th,
+  .marker-table td {
+    padding: 0 0.6em 0 0;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .warnings {
+    color: var(--text-dim);
   }
   .provenance {
     font-size: 0.85em;

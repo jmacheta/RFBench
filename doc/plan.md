@@ -700,7 +700,19 @@ Extensions:
   LibreVNA firmware sources); same schema, recordings re-made. Gives the raw data Q7 needs. [x] b11342e; GUI comparison in librevna.md §6
   (S11/S21 within 0.03 dB; SA +9 dB from signal ID, Q7d); thru test passes on `librevna_thru`.
 - Q5: markers on the plot (P6b): click to place, drag, a marker table under the plot, Marker → (center, reference
-  level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [ ]
+  level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [ ] Decided (part A):
+  the marker model gains the kinds `min`, `peak_left`, `peak_right` and `noise` (measurement.md, protocol.md); the noise
+  marker computes N = P − 10·log10(RBW · ENBW ratio) + C in layer 2 from the frame's provenance and says so when it
+  lacks a term; the frequency counter is **not offered** in Q5 (the FSH's `CALC:MARK:COUNt:FREQuency?` is a device result
+  the `fsh` plugin does not expose — P7b — and the server's interpolated peak is the marker's own x, so a counter would
+  be fake precision); Marker → Center and Reference level write `spectrum.center` and `spectrum.ref_level` (the task
+  note's `spectrum.reference_level` is not a tag; device_model.md §5 fixes `spectrum.ref_level`) and show only with a
+  writable tag and control; the plot interaction (click to place, drag, the keyboard map) and the VNA markers follow
+  webui.md#layer-2; the hardware
+  advanced-tier comparison against the FSH's own noise marker is deferred to P7b, which exposes it. The `measure/` unit
+  tests cover each new kind (`min`, `peak_left`, `peak_right` with the excursion, `noise`) and the density rule per
+  detector, and that a settings object saved before Q5 still loads; the web UI's Vitest and Playwright tests follow
+  webui.md#tests.
 - Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
   data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ]
 - Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
