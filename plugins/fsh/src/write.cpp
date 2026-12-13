@@ -57,6 +57,12 @@ bool same_value(Value const &requested, Value const &read_back) {
   return value_equals(requested, read_back);
 }
 
+// The empty message when `text` is one of the table's ids, else `id` with the message (fsh.md §2c, §4).
+template <class Table>
+std::string check_choice(Id const &id, std::string const *text, Table const &table, std::string_view message) {
+  return text != nullptr && find_scpi(table, *text).has_value() ? "" : std::string{id} + ": " + std::string{message};
+}
+
 // One command with the entries that asked for it; a command no accepted entry asked for is not sent (§2c).
 void add_command(std::vector<WriteCommand> &commands, WriteState const &state, std::string text,
                  std::initializer_list<char const *> ids, int transducer = -1, bool is_select = false) {
@@ -103,7 +109,8 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
 // transducer the write switches — the axis may move, so its unit goes against the manual's list.
 std::string FshDevice::check_entry(Id const &id, Value const &value, bool write_selects, bool state_write) const {
   static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
-                                                "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time"};
+                                                "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time",
+                                                "input_impedance"};
   static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous", "gps.receiver"};
   if (id == "options" || id == "power_source" || id == "battery_percent" || id == "gps.correction" ||
       id.starts_with("position.")) {
@@ -157,7 +164,7 @@ std::string FshDevice::check_transducer_entry(Id const &id, Value const &value, 
   return holds_factor(slot, *text) ? "" : id + ": not a factor the FSH holds";
 }
 
-// The check of the choice entries: the mode, the detector, the trace mode and the unit (fsh.md §2c, §3, §4).
+// The check of the choice entries: the mode, the table-backed choices and the unit (fsh.md §2c, §3, §4).
 std::string FshDevice::check_choice_entry(Id const &id, Value const &value, bool state_write) const {
   auto const *text = std::get_if<std::string>(&value);
   if (id == "mode") {
@@ -167,10 +174,19 @@ std::string FshDevice::check_choice_entry(Id const &id, Value const &value, bool
     return *text == "analyzer" ? "" : id + ": only the analyzer mode can be entered (P7a)";
   }
   if (id == "detector") {
-    return text != nullptr && find_scpi(detectors, *text).has_value() ? "" : id + ": not one of the detectors";
+    return check_choice(id, text, detectors, "not one of the detectors");
   }
   if (id == "trace[1].mode") {
-    return text != nullptr && find_scpi(trace_modes, *text).has_value() ? "" : id + ": not one of the trace modes";
+    return check_choice(id, text, trace_modes, "not one of the trace modes");
+  }
+  if (id == "trigger.source") {
+    return check_choice(id, text, trigger_sources, "not one of the trigger sources");
+  }
+  if (id == "trigger.slope") {
+    return check_choice(id, text, trigger_slopes, "not one of the trigger slopes");
+  }
+  if (id == "reference_source") {
+    return check_choice(id, text, reference_sources, "not one of the reference sources");
   }
   if (id == "unit.power") {
     if (state_write) {
@@ -283,6 +299,15 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
                        bool is_select = false) {
     add_command(commands, state, std::move(text), ids, transducer, is_select);
   };
+  // A choice spells its command through the table of its names (§2c); validation accepts only a name the table holds,
+  // the value_or is a guard for that, no path reaches it.
+  auto const add_choice = [&](char const *id, std::string_view prefix, auto const &table) {
+    if (!has(id)) {
+      return;
+    }
+    auto const &name = std::get<std::string>(entry(id));
+    add(std::string{prefix} + " " + std::string{find_scpi(table, name).value_or(name)}, {id});
+  };
   // The transducers of §2c position (2): SELect before the state whatever the request order, and both before
   // unit.power — a field-strength factor moved the axis when it is switched on (§3).
   if (has("correction.transducer[1].select")) {
@@ -321,20 +346,12 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   if (has("vbw")) {
     add("BAND:VID " + format("%.0f", number("vbw")), {"vbw"});
   }
-  if (has("trace[1].mode")) {
-    auto const &mode = std::get<std::string>(entry("trace[1].mode"));
-    // Validation accepts only a name the table holds (§2c); the value_or is a guard for that, no path reaches it.
-    add("DISP:TRAC:MODE " + std::string{find_scpi(trace_modes, mode).value_or(mode)}, {"trace[1].mode"});
-  }
+  add_choice("trace[1].mode", "DISP:TRAC:MODE", trace_modes);
   if (has("trace[1].average_count")) {
     add("SWE:COUN " + std::to_string(std::get<std::int64_t>(entry("trace[1].average_count"))),
         {"trace[1].average_count"});
   }
-  if (has("detector")) {
-    auto const &detector = std::get<std::string>(entry("detector"));
-    // Validation accepts only a name the table holds (§2c); the value_or is a guard for that, no path reaches it.
-    add("DET " + std::string{find_scpi(detectors, detector).value_or(detector)}, {"detector"});
-  }
+  add_choice("detector", "DET", detectors);
   if (has("attenuation.auto") && flag("attenuation.auto")) {
     add("INP:ATT:AUTO ON", {"attenuation.auto"});
   }
@@ -362,6 +379,13 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   if (has("sweep_time")) {
     add("SWE:TIME " + format("%g", number("sweep_time")), {"sweep_time"});
   }
+  // The four of §2c position (13); no coupling between them, the commands follow the list.
+  if (has("input_impedance")) {
+    add("INP:IMP " + format("%g", number("input_impedance")), {"input_impedance"});
+  }
+  add_choice("trigger.source", "TRIG:SOUR", trigger_sources);
+  add_choice("trigger.slope", "TRIG:SLOP", trigger_slopes);
+  add_choice("reference_source", "ROSC:SOUR", reference_sources);
   if (has("gps.receiver")) {
     add(std::string{"SYST:POS:GPS "} + on_off("gps.receiver"), {"gps.receiver"});
   }

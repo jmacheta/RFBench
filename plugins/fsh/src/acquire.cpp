@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <thread>
@@ -27,7 +28,7 @@ constexpr double sweep_overhead_s = 0.3;                           // added to e
 constexpr double sweep_margin_s = 0.1;      // the first frame of a watch waits one sweep time plus this (§2d)
 constexpr double max_progress_fraction = 0.99; // the progress of a sweep never reaches 1 before its frame (§2d)
 constexpr std::string_view continuous_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the status poll of §2d step 1, one round trip
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?"; // the status poll of §2d step 1, one round trip
 // The reply of `TRAC:DATA? TRACE1` in FORM REAL,32: the `#4` header with its four digits, the levels, the newline.
 constexpr std::size_t real32_header_bytes = 6;
 constexpr std::size_t real32_data_bytes = 2524;
@@ -111,26 +112,14 @@ Result<void> FshDevice::acquire_continuous(Sink &sink) {
     mode_checked = true;
   }
   for (;;) {
-    if (auto const stop = continuous_stop(sink); stop.has_value()) {
-      return *stop;
+    if (auto const pass = prepare_watch_pass(sink, mode_checked); pass.has_value()) {
+      return *pass; // the stop or the error ends the call as it carries
     }
-    if (!mode_checked) {
-      mode_checked = true;
-      if (auto const ok = check_mode(sink); !ok.has_value()) {
-        return fail_acquire(ok.error(), sink);
+    if (waits_for_trigger(settings.trigger_source)) {
+      if (auto const waited = wait_for_trigger(sink); waited.has_value()) {
+        return *waited;
       }
-    }
-    if (std::chrono::steady_clock::now() - last_status >= options.status_interval) {
-      if (auto const ok = poll_continuous(sink); !ok.has_value()) {
-        return fail_acquire(ok.error(), sink);
-      }
-    }
-    if (!sweeping) {
-      if (auto const sent = scpi.write("INIT:CONT ON"); !sent.has_value()) {
-        return fail_acquire(lift(sent.error()), sink);
-      }
-      sweeping = true;
-      sweep_started = std::chrono::steady_clock::now();
+      continue; // the poll is due: the next pass reads it, and a changed source resumes the normal steps
     }
     if (auto const waited = wait_sweep_window(sink); waited.has_value()) {
       return *waited;
@@ -141,6 +130,54 @@ Result<void> FshDevice::acquire_continuous(Sink &sink) {
     if (auto const ok = read_trace(sink); !ok.has_value()) {
       return fail_acquire(ok.error(), sink);
     }
+  }
+}
+
+// The preamble of a watch pass (§2d): the stop, the mode check and the status poll when they are due, and the sweep
+// state the watch needs. The returned Result ends the call as it carries; nullopt when the pass may read its trace.
+std::optional<Result<void>> FshDevice::prepare_watch_pass(Sink &sink, bool &mode_checked) {
+  if (auto const stop = continuous_stop(sink); stop.has_value()) {
+    return stop;
+  }
+  if (!mode_checked) {
+    mode_checked = true;
+    if (auto const ok = check_mode(sink); !ok.has_value()) {
+      return fail_acquire(ok.error(), sink);
+    }
+  }
+  if (std::chrono::steady_clock::now() - last_status >= options.status_interval) {
+    if (auto const ok = poll_continuous(sink); !ok.has_value()) {
+      return fail_acquire(ok.error(), sink);
+    }
+  }
+  if (!sweeping) {
+    if (auto const sent = scpi.write("INIT:CONT ON"); !sent.has_value()) {
+      return fail_acquire(lift(sent.error()), sink);
+    }
+    sweeping = true;
+    sweep_started = std::chrono::steady_clock::now();
+  }
+  return std::nullopt;
+}
+
+// The wait for a signal trigger the FSH holds its trace for (§2d, §3): the watch writes no query while it waits,
+// reports the wait, and ends at the poll that is due so the next pass reads a changed source.
+std::optional<Result<void>> FshDevice::wait_for_trigger(Sink &sink) {
+  auto last_report = SteadyTime{};
+  for (;;) {
+    if (auto const stop = continuous_stop(sink); stop.has_value()) {
+      return stop;
+    }
+    auto const now = std::chrono::steady_clock::now();
+    if (now - last_report >= progress_interval) {
+      last_report = now;
+      sink.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
+    }
+    auto const left = last_status + options.status_interval - now;
+    if (left <= SteadyTime::duration::zero()) {
+      return std::nullopt;
+    }
+    std::this_thread::sleep_for(std::min<SteadyTime::duration>(left, slice));
   }
 }
 
@@ -232,6 +269,10 @@ Result<void> FshDevice::poll_continuous(Sink &sink) {
   settings.ref_level = poll->ref_level;
   settings.display_range_db = poll->display_range_db;
   settings.unit = poll->unit;
+  settings.trigger_source = poll->trigger_source;
+  settings.trigger_slope = poll->trigger_slope;
+  settings.impedance_ohm = poll->impedance_ohm;
+  settings.reference = poll->reference;
   apply_gps_state(FshGpsState{.receiver = poll->gps_receiver, .connected = poll->gps_connected,
                               .correction = poll->gps_correction});
   if (gps_state.receiver && gps_state.connected) {
@@ -317,10 +358,11 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
     std::ignore = scpi.write("FORM ASC"); // the single measurement reads the trace in ASCII (§2d)
     real32 = false;
   }
-  // The single measurement needs single sweep mode and an immediate trigger: in continuous sweep mode the overall
-  // measurement never ends and the *ESR? poll never completes, and a sweep waiting for a trigger never starts (manual).
+  // The single measurement needs single sweep mode and runs under the trigger source the user set: in continuous sweep
+  // mode the overall measurement never ends and the *ESR? poll never completes (manual); an instrument that refuses the
+  // source in its current state keeps the one it holds, and the *CLS clears the refused command's queue entry (fsh.md §2d).
   std::ignore = scpi.write("INIT:CONT OFF");
-  std::ignore = scpi.write("TRIG:SOUR IMM");
+  std::ignore = scpi.write("TRIG:SOUR " + std::string{find_scpi(trigger_sources, settings.trigger_source).value_or(settings.trigger_source)});
   if (auto const sent = scpi.write("*CLS;:INIT;*OPC"); !sent.has_value()) {
     return std::unexpected(lift(sent.error()));
   }
@@ -333,6 +375,7 @@ Result<void> FshDevice::start_measurement(Sink &sink) {
   measurement.sweep_time_s = settings.sweep_time_s;
   measurement.unit = std::string{unit_label(settings.unit)};
   measurement.provenance = provenance_now();
+  measurement.waiting = waits_for_trigger(settings.trigger_source);
   measurement.estimate_s =
       static_cast<double>(std::max<std::int64_t>(1, settings.sweep_count)) * (settings.sweep_time_s + sweep_overhead_s);
   measurement.last_report = measurement.start;
@@ -490,7 +533,9 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
       return std::unexpected(Error{.code = Code::timeout, .message = "fsh: no reply within 5 s", .id = ""});
     }
   }
-  if (std::chrono::duration<double>(std::chrono::steady_clock::now() - running.start).count() > limit_s()) {
+  // The limit does not run while the measurement waits for a signal trigger: the wait is bounded only by the user (fsh.md §2d).
+  if (!running.waiting &&
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - running.start).count() > limit_s()) {
     running.lost = true; // the measurement is not aborted (§4.5)
     awaiting = Await::none;
     reply.reset();
@@ -499,7 +544,8 @@ Result<void> FshDevice::step_measurement(Sink &sink) {
   return reply.has_value() ? process_reply(sink) : Result<void>{};
 }
 
-// The progress of the running measurement, at most every progress_interval (§2d).
+// The progress of the running measurement, at most every progress_interval (§2d): the sweep's fraction, or the wait
+// for a signal trigger with no fraction while the measurement waits for it.
 void FshDevice::report_progress(Progress &progress) {
   if (!pending.has_value()) {
     return; // the callers report the progress of a running measurement
@@ -507,6 +553,10 @@ void FshDevice::report_progress(Progress &progress) {
   auto const now = std::chrono::steady_clock::now();
   if (now - pending->last_report >= progress_interval) {
     pending->last_report = now;
+    if (pending->waiting) {
+      progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
+      return;
+    }
     auto const elapsed = std::chrono::duration<double>(now - pending->start).count();
     progress.report(std::min(max_progress_fraction, elapsed / pending->estimate_s), "sweep");
   }

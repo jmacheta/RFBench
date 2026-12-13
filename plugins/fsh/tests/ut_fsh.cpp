@@ -148,14 +148,15 @@ private:
 };
 
 // The Progress and Sink of the replay: it counts what the plugin reports, logs the time of every stop check, and returns a stop
-// reason by a rule on the spy's log (the k-th write of a command since another one) or after a number of frames.
+// reason by a rule on the spy's log (the k-th write of a command since another one), after a number of frames, or at a time.
 class TestSink final : public Sink {
 public:
   explicit TestSink(std::shared_ptr<SpyLog> log) : log{std::move(log)} {}
 
-  void report(double fraction, [[maybe_unused]] std::string_view note) override {
+  void report(double fraction, std::string_view note) override {
     std::scoped_lock const lock{mutex};
     report_fractions.push_back(fraction);
+    report_notes.emplace_back(note);
   }
   void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
     std::scoped_lock const lock{mutex};
@@ -168,6 +169,9 @@ public:
   [[nodiscard]] StopReason stop_requested() const override {
     std::scoped_lock const lock{mutex};
     stop_check_times.push_back(std::chrono::steady_clock::now());
+    if (close_at.has_value() && std::chrono::steady_clock::now() >= *close_at) {
+      return StopReason::close;
+    }
     if (rule.has_value() && log->count_writes(rule->command, rule->since, rule->first) >= rule->k) {
       return rule->reason;
     }
@@ -202,6 +206,11 @@ public:
     std::scoped_lock const lock{mutex};
     idle_after = count;
   }
+  // The call ends with close at this time, however a wait runs: the wait for a trigger is bounded only by the user (§2d).
+  void close_in(std::chrono::milliseconds delay) {
+    std::scoped_lock const lock{mutex};
+    close_at = std::chrono::steady_clock::now() + delay;
+  }
 
   [[nodiscard]] std::vector<Frame> frames() const {
     std::scoped_lock const lock{mutex};
@@ -210,6 +219,10 @@ public:
   [[nodiscard]] std::vector<double> reports() const {
     std::scoped_lock const lock{mutex};
     return report_fractions;
+  }
+  [[nodiscard]] std::vector<std::string> notes() const {
+    std::scoped_lock const lock{mutex};
+    return report_notes;
   }
   [[nodiscard]] std::vector<std::pair<Values, std::uint64_t>> changed() const {
     std::scoped_lock const lock{mutex};
@@ -248,9 +261,11 @@ private:
   mutable std::mutex mutex;
   mutable std::vector<SteadyTime> stop_check_times;
   std::optional<Rule> rule;
+  std::optional<SteadyTime> close_at;
   std::size_t idle_after = 0;
   std::vector<Frame> received_frames;
   std::vector<double> report_fractions;
+  std::vector<std::string> report_notes;
   std::vector<std::pair<Values, std::uint64_t>> received_changes;
   std::size_t schema_change_count = 0;
   std::size_t busy_calls = 0;
@@ -327,6 +342,13 @@ double seconds_since(SteadyTime start) { return std::chrono::duration<double>(st
 // One coordinate as the degrees-minutes-seconds the FSH answers, in decimal degrees (fsh.md §2b step 7).
 constexpr double dms(double degrees, double minutes, double seconds) {
   return degrees + (minutes / 60.0) + (seconds / 3600.0);
+}
+
+// The median of a frame's 631 levels, in the frame's unit (fsh.md §5, P5p4).
+double trace_median(Frame const &frame) {
+  auto levels = std::get<std::vector<float>>(frame.channels[0].data);
+  std::ranges::sort(levels);
+  return static_cast<double>(levels[levels.size() / 2]);
 }
 
 // One replayed session: the recording behind a spy, and the device opened on it.
@@ -411,10 +433,11 @@ constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;
 // The position line of §2b step 7: sent only while the receiver is on and connected.
 constexpr char const *gps_position_query_text =
     "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?\n";
-// The eight-value continuous status poll of §2d step 1: the flags, the two display values, the unit and the three GPS
-// state values in one round trip.
+// The twelve-value continuous status poll of §2d step 1: the flags, the two display values, the unit, the three GPS
+// state values and the four P5p4 settings in one round trip.
 constexpr char const *status_poll_text =
-    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
+    "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;"
+    ":TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?\n";
 
 // The six transducer ids of fsh.md §4, in schema order; the hardware test reads them in one targeted read.
 std::vector<Id> transducer_ids() {
@@ -594,11 +617,18 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   wrong_range.replace(wrong_range.rfind(';', example.rfind(';') - 1) + 1, 3, "x");
   std::string wrong_unit = example;
   wrong_unit.replace(wrong_unit.rfind(';') + 1, 3, "XYZ");
-  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range, wrong_unit}) {
+  std::string wrong_trigger = example;
+  wrong_trigger.replace(wrong_trigger.find("IMM"), 3, "XYZ"); // field 17 is no trigger source of §4
+  std::string video_trigger = example;
+  video_trigger.replace(video_trigger.find("IMM"), 3, "VID"); // the video source parses in the query's field 17 too
+  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range, wrong_unit, wrong_trigger}) {
     auto const parsed = parse_fsh_settings(reply);
     ASSERT_FALSE(parsed.has_value()) << reply;
     EXPECT_EQ(parsed.error().code, Code::device_error);
   }
+  auto const parsed_video = parse_fsh_settings(video_trigger);
+  ASSERT_TRUE(parsed_video.has_value());
+  EXPECT_EQ(parsed_video->trigger_source, "VID");
   std::string short_trace;
   for (int i = 0; i < 630; ++i) {
     short_trace += (i == 0 ? "-90.5" : ",-90.5");
@@ -627,7 +657,7 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_FALSE(none->uncalibrated);
   EXPECT_FALSE(none->overload);
   EXPECT_FALSE(fsh_flags("1").has_value());
-  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1"); // the continuous status poll of §2d step 1
+  auto const poll = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;INT"); // the continuous status poll of §2d step 1
   ASSERT_TRUE(poll.has_value());
   EXPECT_TRUE(poll->flags.uncalibrated);
   EXPECT_TRUE(poll->flags.overload);
@@ -637,13 +667,27 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_TRUE(poll->gps_receiver);
   EXPECT_FALSE(poll->gps_connected);
   EXPECT_DOUBLE_EQ(poll->gps_correction, 1);
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0").has_value());      // seven fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());               // four fields
-  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV;1;0;1").has_value());      // no number in field 3
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ;1;0;1").has_value());     // no unit in field 5
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;2;0;1").has_value());    // the receiver state is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;2;1").has_value());    // the connection is not 0 or 1
-  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;x").has_value());    // no number in the correction
+  EXPECT_EQ(poll->trigger_source, "IMM");
+  EXPECT_EQ(poll->trigger_slope, "POS");
+  EXPECT_DOUBLE_EQ(poll->impedance_ohm, 50);
+  EXPECT_EQ(poll->reference, "INT");
+  auto const video = parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;VID;NEG;75.000000;EXT"); // the P5p4 values parse in the poll's fields 9-12
+  ASSERT_TRUE(video.has_value());
+  EXPECT_EQ(video->trigger_source, "VID");
+  EXPECT_EQ(video->trigger_slope, "NEG");
+  EXPECT_DOUBLE_EQ(video->impedance_ohm, 75);
+  EXPECT_EQ(video->reference, "EXT");
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000").has_value()); // eleven fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100").has_value());                              // four fields
+  EXPECT_FALSE(parse_fsh_poll("1024;4;x;100;DBUV;1;0;1;IMM;POS;50.000000;INT").has_value());   // no number in field 3
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;XYZ;1;0;1;IMM;POS;50.000000;INT").has_value());  // no unit in field 5
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;2;0;1;IMM;POS;50.000000;INT").has_value()); // the receiver state is not 0 or 1
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;2;1;IMM;POS;50.000000;INT").has_value()); // the connection is not 0 or 1
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;x;IMM;POS;50.000000;INT").has_value()); // no number in the correction
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;XYZ;POS;50.000000;INT").has_value()); // no name in the trigger source
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;XYZ;50.000000;INT").has_value()); // no name in the slope
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;x;INT").has_value());         // no number in the impedance
+  EXPECT_FALSE(parse_fsh_poll("1024;4;-30;100;DBUV;1;0;1;IMM;POS;50.000000;XYZ").has_value()); // no name in the reference
   // fsh.md §5 (P5p3): the GPS state line and the position line parse to their structs; another field count, a
   // number outside 0-1, a non-number part, a coordinate of another shape and a quality that matches none of the
   // manual's names are device errors.
@@ -1156,6 +1200,7 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
                  {Id{"foo"}, Value{1.0}},
                  {Id{"rbw"}, Value{std::string{"x"}}},
                  {Id{"unit.power"}, Value{std::string{"DUVM"}}}, // a field unit is not one of the choices (§4)
+                 {Id{"trigger.source"}, Value{std::string{"xyz"}}}, // no trigger source of §4
                  {Id{"gps.correction"}, Value{1.0}},             // a read-only value (§3)
                  {Id{"correction.transducer[1].select"}, Value{std::string{"NOPE.pritrd"}}}};
   auto const report = session.write(changes);
@@ -1741,7 +1786,7 @@ TEST(Fsh, AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition) {
   EXPECT_EQ(read_sent.back(), gps_position_query_text) << "the read of every id sends both lines again";
 }
 
-// fsh.md §5 (P5p3): the continuous watch's polls write the eight-value line and no position query while the receiver
+// fsh.md §5 (P5p3): the continuous watch's polls write the twelve-value line and no position query while the receiver
 // is off, and no `changed` entry holds a position id.
 TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   FshOptions options;
@@ -1759,7 +1804,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
   middle.idle_after_frames(1);
   ASSERT_TRUE(session.device().acquire(middle).has_value());
   auto const sent = session.log().writes_from(0);
-  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the eight-value line";
+  EXPECT_TRUE(std::ranges::find(sent, std::string{status_poll_text}) != sent.end()) << "the polls write the twelve-value line";
   EXPECT_TRUE(std::ranges::none_of(sent, [](auto const &written) { return written.starts_with("SYST:POS:VAL?"); }))
       << "a poll sent a position query while the receiver is off";
   for (auto const &[values, sequence] : middle.changed()) {
@@ -1771,7 +1816,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
 }
 
 // fsh.md §5 (P5p3): the same watch with the receiver on and connected from the first poll (edit (i)): every poll
-// writes the eight-value line and then the position line, and the first poll's `changed` carries the receiver and the
+// writes the twelve-value line and then the position line, and the first poll's `changed` carries the receiver and the
 // five position ids with the scripted values; the sequence stands (the GPS values are no shapes_data).
 TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   FshOptions options;
@@ -1787,7 +1832,7 @@ TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
   ASSERT_TRUE(session.device().acquire(first).has_value());
   auto const sent = session.log().writes_from(mark);
   ASSERT_GE(sent.size(), 3U);
-  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the eight-value line";
+  EXPECT_EQ(sent[1], status_poll_text) << "the poll writes the twelve-value line";
   EXPECT_EQ(sent[2], gps_position_query_text) << "the poll writes the position line after it";
   auto const changed = first.changed();
   ASSERT_EQ(changed.size(), 1U);
@@ -1927,6 +1972,190 @@ TEST(Fsh, AnFshFrameProvenanceCarriesNoPositionValuesWithoutAValidFix) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.longitude")));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.altitude")));
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(provenance, "position.satellites")));
+}
+
+// ---- P5p4: the trigger source and slope, the input impedance and the reference source ----
+
+// fsh.md §5 (P5p4): the four settings read as the bench holds them (M18), are written in one combined write in the
+// reverse of the §2c order — the commands still go in the §2c order — and go back in it; every one shapes data, so
+// the sequence rises with each of the two writes.
+TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
+  Session session{"AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
+                               Id{"reference_source"}};
+  auto const found = session.read(wanted);
+  EXPECT_EQ(std::get<std::string>(*find(found, "trigger.source")), "free_run");
+  EXPECT_EQ(std::get<std::string>(*find(found, "trigger.slope")), "rising");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(found, "input_impedance")), 50.0);
+  EXPECT_EQ(std::get<std::string>(*find(found, "reference_source")), "internal");
+  auto const first = session.log().size();
+  auto const report = session.write({{Id{"reference_source"}, Value{std::string{"external"}}},
+                                     {Id{"trigger.slope"}, Value{std::string{"falling"}}},
+                                     {Id{"trigger.source"}, Value{std::string{"external"}}},
+                                     {Id{"input_impedance"}, Value{75.0}}});
+  ASSERT_EQ(report.results.size(), 4U);
+  for (auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(session.log().writes_from(first),
+            (std::vector<std::string>{"INP:IMP 75\n", "TRIG:SOUR EXT\n", "TRIG:SLOP NEG\n", "ROSC:SOUR EXT\n",
+                                      settings_query_text}));
+  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "reference_source"}) {
+    EXPECT_NE(find(report.changed, id), nullptr) << "changed holds " << id;
+  }
+  EXPECT_EQ(report.settings_sequence, 2U); // the four shape data: the sequence rises with the write (§6.1), from its 1 at the open
+  auto const second = session.log().size();
+  auto const back = session.write({{Id{"trigger.source"}, Value{std::string{"free_run"}}},
+                                   {Id{"trigger.slope"}, Value{std::string{"rising"}}},
+                                   {Id{"input_impedance"}, Value{50.0}},
+                                   {Id{"reference_source"}, Value{std::string{"internal"}}}});
+  ASSERT_EQ(back.results.size(), 4U);
+  for (auto const &result : back.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(session.log().writes_from(second),
+            (std::vector<std::string>{"INP:IMP 50\n", "TRIG:SOUR IMM\n", "TRIG:SLOP POS\n", "ROSC:SOUR INT\n",
+                                      settings_query_text}));
+  EXPECT_EQ(back.settings_sequence, 3U);
+  auto const read_back = session.read(wanted);
+  EXPECT_EQ(std::get<std::string>(*find(read_back, "trigger.source")), "free_run");
+  EXPECT_EQ(std::get<std::string>(*find(read_back, "trigger.slope")), "rising");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "input_impedance")), 50.0);
+  EXPECT_EQ(std::get<std::string>(*find(read_back, "reference_source")), "internal");
+}
+
+// fsh.md §5 (P5p4): the continuous watch under an external trigger that never comes (M16): its only writes are the
+// mode check and INIT:CONT ON, no query goes while it waits, its progress says "waiting for trigger", and the user's
+// close ends the call within the wait's stop-check slice.
+TEST(Fsh, AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame) {
+  Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
+                               Id{"reference_source"}};
+  session.read(wanted);
+  auto const external = session.write({{Id{"trigger.source"}, Value{std::string{"external"}}}});
+  ASSERT_EQ(external.results.size(), 1U);
+  EXPECT_EQ(external.results[0].outcome, Outcome::applied) << external.results[0].message;
+  auto const mark = session.log().size();
+  auto sink = session.fresh_sink();
+  sink.close_in(300ms);
+  auto const begin = std::chrono::steady_clock::now();
+  auto const done = session.device().acquire(sink);
+  auto const took = seconds_since(begin);
+  ASSERT_FALSE(done.has_value());
+  EXPECT_EQ(done.error().code, Code::cancelled);
+  EXPECT_LT(took, 0.5) << "the wait ends with the user's close";
+  EXPECT_TRUE(sink.frames().empty()) << "the watch delivers no frame while it waits";
+  auto const notes = sink.notes();
+  EXPECT_TRUE(std::ranges::find(notes, std::string{"waiting for trigger"}) != notes.end())
+      << "the progress says it waits for a trigger";
+  auto const reports = sink.reports();
+  ASSERT_FALSE(reports.empty());
+  EXPECT_TRUE(std::ranges::all_of(reports, [](double fraction) { return std::isnan(fraction); }))
+      << "the wait is reported with no fraction (§2d)";
+  EXPECT_EQ(session.log().writes_from(mark), (std::vector<std::string>{"INST?\n", "INIT:CONT ON\n"}))
+      << "the watch wrote no query while it waits";
+  session.write({{Id{"continuous"}, Value{false}}}); // the instrument leaves the watch's sweep state (§2c)
+}
+
+// fsh.md §5 (P5p4): the single measurement runs under the user's trigger source — TRIG:SOUR EXT is one of its
+// unchecked writes (§2d step 2) — and waits for the trigger like the watch does: the recording's polls are the only
+// queries it writes, no trace query goes while the FSH waits, and the progress says "waiting for trigger". The source
+// found back drops the waiting measurement with its ABOR (§4.2).
+TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
+  Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
+                               Id{"reference_source"}};
+  session.read(wanted);
+  session.write({{Id{"trigger.source"}, Value{std::string{"external"}}}});
+  // The recording's watch comes first: the session follows the hardware test's calls so that the replay stays in step.
+  auto watch = session.fresh_sink();
+  watch.close_in(300ms);
+  auto const watch_done = session.device().acquire(watch);
+  ASSERT_FALSE(watch_done.has_value());
+  EXPECT_EQ(watch_done.error().code, Code::cancelled);
+  session.write({{Id{"continuous"}, Value{false}}});
+  auto arm_sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm_sink).has_value());
+  auto const mark = session.log().size();
+  auto sink = session.fresh_sink();
+  sink.stop_after("*ESR?\n", 18, StopReason::close, "*CLS;:INIT;*OPC\n"); // the recording holds 18 polls before its cancel
+  auto const begin = std::chrono::steady_clock::now();
+  auto const done = session.device().acquire(sink);
+  auto const took = seconds_since(begin);
+  ASSERT_FALSE(done.has_value());
+  EXPECT_EQ(done.error().code, Code::cancelled);
+  EXPECT_LT(took, 1.0) << "the polls run at their 20 ms slice";
+  EXPECT_TRUE(sink.frames().empty()) << "the measurement delivers no frame while it waits";
+  auto const notes = sink.notes();
+  EXPECT_TRUE(std::ranges::find(notes, std::string{"waiting for trigger"}) != notes.end())
+      << "the progress says it waits for a trigger";
+  std::vector<std::string> expected{"INST?\n", "INIT:CONT OFF\n", "TRIG:SOUR EXT\n", "*CLS;:INIT;*OPC\n"};
+  expected.insert(expected.end(), 18, "*ESR?\n");
+  EXPECT_EQ(session.log().writes_from(mark), expected) << "only the *ESR? polls the waiting measurement wrote";
+  auto const during = session.read(wanted); // the connection answers while the FSH waits
+  EXPECT_EQ(std::get<std::string>(*find(during, "trigger.source")), "external");
+  auto const back_mark = session.log().size();
+  auto const back = session.write({{Id{"trigger.source"}, Value{std::string{"free_run"}}}});
+  ASSERT_EQ(back.results.size(), 1U);
+  EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
+  EXPECT_EQ(session.log().writes_from(back_mark),
+            (std::vector<std::string>{"ABOR\n", "*CLS\n", "TRIG:SOUR IMM\n", settings_query_text}));
+  auto const restored = session.read(wanted);
+  EXPECT_EQ(std::get<std::string>(*find(restored, "trigger.source")), "free_run");
+}
+
+// fsh.md §5 (P5p4): the frame's provenance carries the four settings as the session found them — every shapes_data
+// frame does, and these four are shapes_data (§4).
+TEST(Fsh, AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference) {
+  Session session{"AFshSweepsOnce"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &provenance = frames[0].provenance;
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "trigger.source")), "free_run");
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "trigger.slope")), "rising");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "input_impedance")), 50.0);
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "reference_source")), "internal");
+}
+
+// fsh.md §5 (P5p4): the 75 Ω setting corrects the levels (M17, §3): the two frames' medians differ by more than 1 dB
+// and the second frame's provenance carries the impedance.
+TEST(Fsh, AnFshWritesTheImpedanceAndTheLevelsFollow) {
+  Session session{"AFshWritesTheImpedanceAndTheLevelsFollow"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto const found = session.read({Id{"input_impedance"}});
+  double const impedance0 = std::get<double>(*find(found, "input_impedance"));
+  EXPECT_DOUBLE_EQ(impedance0, 50.0);
+  session.write({{Id{"input_impedance"}, Value{50.0}}}); // P5h2 rule 1: the test writes the impedance its assertions need
+  auto const measure = [&] {
+    auto sink = session.fresh_sink();
+    sink.idle_after_frames(1);
+    EXPECT_TRUE(session.device().acquire(sink).has_value());
+    return sink.frames();
+  };
+  auto const frames50 = measure();
+  ASSERT_EQ(frames50.size(), 1U);
+  auto const report = session.write({{Id{"input_impedance"}, Value{75.0}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  auto const frames75 = measure();
+  ASSERT_EQ(frames75.size(), 1U);
+  EXPECT_GT(std::abs(trace_median(frames75[0]) - trace_median(frames50[0])), 1.0)
+      << "the 75 ohm setting corrects the levels (fsh.md §3)";
+  auto const &provenance = frames75[0].provenance;
+  ASSERT_NE(find(provenance, "input_impedance"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "input_impedance")), 75.0);
+  session.write({{Id{"input_impedance"}, Value{impedance0}}}); // the impedance found back
+  auto const back = session.read({Id{"input_impedance"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(back, "input_impedance")), impedance0);
 }
 
 // ---- recorded sessions: sweeps ----
@@ -2086,7 +2315,7 @@ struct TenSeconds {
   void phase2() {
     pause(23);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 39U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2) and the seven GPS ids (P5p3)
+    EXPECT_EQ(values.size(), 43U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2), the seven GPS ids (P5p3) and the four P5p4 settings
     EXPECT_EQ(frame().size(), 1U);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
@@ -2374,7 +2603,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                        "CORR:TRAN1:STAT?", "CORR:TRAN2:STAT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?", "CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
-                                       "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?",
+                                       std::string{status_poll_text, std::string_view{status_poll_text}.size() - 1},
                                        std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1},
                                        std::string{gps_state_query_text, std::string_view{gps_state_query_text}.size() - 1},
                                        std::string{gps_position_query_text, std::string_view{gps_position_query_text}.size() - 1}};
@@ -2382,7 +2611,8 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
                                                "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
                                                "SWE:COUN ", "UNIT:POW ", "MMEM:CDIR ", "CORR:TRAN1:SEL ", "CORR:TRAN2:SEL ",
-                                               "CORR:TRAN1 ", "CORR:TRAN2 ", "SYST:POS:GPS "};
+                                               "CORR:TRAN1 ", "CORR:TRAN2 ", "SYST:POS:GPS ", "TRIG:SOUR ", "TRIG:SLOP ",
+                                               "INP:IMP ", "ROSC:SOUR "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {

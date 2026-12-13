@@ -35,6 +35,10 @@ constexpr double ref_level_range_max_dbm = 30;       // the top of the ref_level
 constexpr double max_latitude_deg = 90;              // the coordinate ranges of the position (fsh.md §4)
 constexpr double max_longitude_deg = 180;
 
+// The two input impedances of fsh.md §4: the 75 ohm one assumes the RAZ matching pad and corrects the levels (§3).
+constexpr double impedance_direct_ohm = 50;
+constexpr double impedance_matching_ohm = 75;
+
 // The conversions of a level in dBm to the units of fsh.md §3: 0 dBm is 223.6 mV at 50 Ω.
 constexpr double dbuv_offset_db = 106.99;
 constexpr double dbmv_offset_db = 46.99;
@@ -188,11 +192,20 @@ Value FshDevice::value_of_window(Id const &id) const {
   return Value{settings.span_hz};
 }
 
+// The plugin's own read-only state values (§4): the options text, the power source and the battery.
+Value FshDevice::value_of_state(Id const &id) const {
+  if (id == "options") {
+    return Value{options_text};
+  }
+  if (id == "power_source") {
+    return Value{power_source};
+  }
+  return battery_percent.has_value() ? Value{*battery_percent} : Value{};
+}
+
 // The value of one id as the settings and the plugin's own state hold it now (§4.2).
 Value FshDevice::value_of(Id const &id) const {
-  if (id == "correction.transducer[1].state" || id == "correction.transducer[2].state" ||
-      id == "correction.transducer[1].select" || id == "correction.transducer[2].select" ||
-      id == "correction.transducer[1].unit" || id == "correction.transducer[2].unit") {
+  if (id.starts_with("correction.transducer")) {
     return value_of_transducer(id);
   }
   if (id.starts_with("gps.") || id.starts_with("position.")) {
@@ -258,14 +271,20 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "continuous") {
     return Value{continuous};
   }
-  if (id == "options") {
-    return Value{options_text};
+  if (id == "trigger.source") {
+    return Value{std::string{find_name(trigger_sources, settings.trigger_source).value_or("")}};
   }
-  if (id == "power_source") {
-    return Value{power_source};
+  if (id == "trigger.slope") {
+    return Value{std::string{find_name(trigger_slopes, settings.trigger_slope).value_or("")}};
   }
-  if (id == "battery_percent") {
-    return battery_percent.has_value() ? Value{*battery_percent} : Value{};
+  if (id == "input_impedance") {
+    return Value{settings.impedance_ohm};
+  }
+  if (id == "reference_source") {
+    return Value{std::string{find_name(reference_sources, settings.reference).value_or("")}};
+  }
+  if (id == "options" || id == "power_source" || id == "battery_percent") {
+    return value_of_state(id);
   }
   return Value{};
 }
@@ -406,6 +425,25 @@ Schema FshDevice::build_schema() const {
   out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "the FSH picks the sweep time.", "", true, "sweep_time"));
   out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.",
                                "spectrum.continuous", false));
+
+  out.push_back(choice_parameter("trigger.source", "Trigger source",
+                                 "the trigger that starts a sweep; external and video wait for their signal trigger.",
+                                 "", {Choice{.id = "free_run", .label = "Free run", .tag_value = ""},
+                                      Choice{.id = "external", .label = "External", .tag_value = ""},
+                                      Choice{.id = "internal", .label = "Internal", .tag_value = ""},
+                                      Choice{.id = "video", .label = "Video", .tag_value = ""}}));
+  out.push_back(choice_parameter("trigger.slope", "Trigger slope", "the edge of the trigger signal a sweep starts on.",
+                                 "", {Choice{.id = "rising", .label = "Rising", .tag_value = ""},
+                                      Choice{.id = "falling", .label = "Falling", .tag_value = ""}}));
+  auto impedance = real_parameter("input_impedance", "Impedance",
+                                  "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",
+                                  "Ω", "", true);
+  impedance.allowed = {impedance_direct_ohm, impedance_matching_ohm};
+  out.push_back(std::move(impedance));
+  out.push_back(choice_parameter("reference_source", "Reference source",
+                                 "the frequency reference: the internal oscillator or an external 10 MHz signal.", "",
+                                 {Choice{.id = "internal", .label = "Internal", .tag_value = ""},
+                                  Choice{.id = "external", .label = "External", .tag_value = ""}}));
 
   for (std::size_t const slot : iota(std::size_t{0}, transducer_count)) { // the two transducers of fsh.md §4, in schema order state, select, unit
     auto const number = std::to_string(slot + 1);

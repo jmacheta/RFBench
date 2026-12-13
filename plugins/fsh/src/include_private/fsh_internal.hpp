@@ -55,22 +55,33 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
     {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
+// The trigger source, slope and reference source as the manual spells them, with the id the schema shows (fsh.md §4);
+// the bench refuses VID outside zero span, where the instrument answers -221 and the entry is rejected (fsh.md §3).
+constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trigger_sources{
+    {{"IMM", "free_run"}, {"EXT", "external"}, {"INT", "internal"}, {"VID", "video"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 2> trigger_slopes{{{"POS", "rising"}, {"NEG", "falling"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 2> reference_sources{{{"INT", "internal"}, {"EXT", "external"}}};
 // The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). Which of them the
 // schema offers follows the axis unit (unit_names, fsh.md §3).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
 // The ids of the parameters, in schema order (fsh.md §4).
-constexpr std::array<std::string_view, 39> readable{
+constexpr std::array<std::string_view, 43> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
     "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
     "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",
+    "trigger.source", "trigger.slope",      "input_impedance",  "reference_source",
     "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
     "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
     "options",       "power_source",        "battery_percent",
     "gps.receiver",  "position.latitude",   "position.longitude", "position.altitude",
     "position.fix",  "position.satellites", "gps.correction"};
+
+// Whether a trigger source waits for a signal trigger the FSH may never see: the external input or the video
+// trigger (fsh.md §2d, §3); the immediate and the internal source start their sweep on their own.
+inline bool waits_for_trigger(std::string_view scpi) { return scpi == "EXT" || scpi == "VID"; }
 
 // The errors of the plugin; every message starts with "fsh: " (device model §4.6).
 inline device::Error invalid(std::string message) {
@@ -199,6 +210,7 @@ struct Pending {
   std::string unit; // the level symbol the trace comes in, captured at the start (§2d)
   device::Values provenance;
   double estimate_s = 0; // T
+  bool waiting = false; // the trigger source waits for a signal trigger: the wait is bounded only by the user (§2d)
   bool lost = false;
   SteadyTime last_report;
   FshFlags flags;
@@ -361,6 +373,7 @@ private:
   [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_gps(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_window(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
@@ -400,7 +413,9 @@ private:
   void report_progress(device::Progress &progress);
   [[nodiscard]] double limit_s() const;
   device::Result<void> acquire_continuous(device::Sink &sink);
+  std::optional<device::Result<void>> prepare_watch_pass(device::Sink &sink, bool &mode_checked);
   std::optional<device::Result<void>> wait_sweep_window(device::Sink &sink);
+  std::optional<device::Result<void>> wait_for_trigger(device::Sink &sink);
   device::Result<void> acquire_single(device::Sink &sink);
   std::optional<device::Result<void>> continuous_stop(device::Sink &sink);
   device::Result<void> poll_continuous(device::Sink &sink);

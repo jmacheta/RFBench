@@ -109,9 +109,10 @@ std::string_view outcome_name(Outcome outcome) {
 // frames, pause or idle at a time, close on request, always idle at a limit so that no call can run on).
 class BenchSink final : public Sink {
 public:
-  void report(double fraction, [[maybe_unused]] std::string_view note) override {
+  void report(double fraction, std::string_view note) override {
     std::scoped_lock const lock{mutex};
     report_fractions.push_back(fraction);
+    report_notes.emplace_back(note);
   }
   void busy_until([[maybe_unused]] SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
     std::scoped_lock const lock{mutex};
@@ -167,6 +168,10 @@ public:
     std::scoped_lock const lock{mutex};
     return report_fractions;
   }
+  [[nodiscard]] std::vector<std::string> notes() const {
+    std::scoped_lock const lock{mutex};
+    return report_notes;
+  }
   [[nodiscard]] std::size_t busy_count() const {
     std::scoped_lock const lock{mutex};
     return busy_calls;
@@ -188,6 +193,7 @@ private:
   std::optional<SteadyTime> stop_at;
   std::vector<std::shared_ptr<Frame>> received_frames;
   std::vector<double> report_fractions;
+  std::vector<std::string> report_notes;
   std::size_t busy_calls = 0;
   std::size_t not_busy_calls = 0;
   std::vector<Values> received_changes;
@@ -216,6 +222,36 @@ std::string scpi_number(double value) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,cert-err33-c): std::format has no %g and the command bytes must stay as the manual spells them; the buffer is far larger than one number
   std::snprintf(buffer.data(), buffer.size(), "%g", value);
   return buffer.data();
+}
+
+// The SCPI name of one of the choice ids of the four P5p4 parameters (fsh.md §4).
+std::string scpi_name(std::string_view id) {
+  if (id == "free_run") {
+    return "IMM";
+  }
+  if (id == "external") {
+    return "EXT";
+  }
+  if (id == "internal") {
+    return "INT";
+  }
+  if (id == "video") {
+    return "VID";
+  }
+  if (id == "rising") {
+    return "POS";
+  }
+  if (id == "falling") {
+    return "NEG";
+  }
+  return std::string{id};
+}
+
+// The median of a frame's 631 levels, in the frame's unit.
+double trace_median(Frame const &frame) {
+  auto levels = std::get<std::vector<float>>(frame.channels[0].data);
+  std::ranges::sort(levels);
+  return static_cast<double>(levels[levels.size() / 2]);
 }
 
 // The commands the open no longer sends (P5z, fsh.md §2b): a recording of the open holds none of them.
@@ -1358,6 +1394,211 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
   }
   std::println("[M] gps after the switch: fix {}, latitude {}, satellites {}", fix,
                show(*find(*read_back, "position.latitude")), show(*find(*read_back, "position.satellites")));
+}
+
+// fsh.md §5 (P5p4): the four settings — trigger source, slope, impedance and reference source — written in one
+// combined write in the reverse of the §2c order, all applied with their read-backs, and the found values back. The
+// bench's reference state is logged as M18.
+TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
+  open(1h);
+  std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
+                               Id{"reference_source"}};
+  auto const found = device->read(wanted, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  std::string const source0 = std::get<std::string>(*find(*found, "trigger.source"));
+  std::string const slope0 = std::get<std::string>(*find(*found, "trigger.slope"));
+  double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
+  std::string const reference0 = std::get<std::string>(*find(*found, "reference_source"));
+  std::println("[M18] the four as found: source {} slope {} impedance {} reference {}", source0, slope0,
+               show(*find(*found, "input_impedance")), reference0);
+  // TearDown writes these back, also when one of the test's asserts fails before the restore ends.
+  restore_lines = {"TRIG:SOUR " + scpi_name(source0), "TRIG:SLOP " + scpi_name(slope0),
+                   "INP:IMP " + scpi_number(impedance0), "ROSC:SOUR " + scpi_name(reference0)};
+
+  auto const other_source = source0 == "free_run" ? std::string{"external"} : std::string{"free_run"};
+  auto const other_slope = slope0 == "rising" ? std::string{"falling"} : std::string{"rising"};
+  auto const other_impedance = impedance0 == 50 ? 75.0 : 50.0;
+  auto const other_reference = reference0 == "internal" ? std::string{"external"} : std::string{"internal"};
+  auto const report = write({{Id{"reference_source"}, Value{other_reference}},
+                             {Id{"trigger.slope"}, Value{other_slope}},
+                             {Id{"trigger.source"}, Value{other_source}},
+                             {Id{"input_impedance"}, Value{other_impedance}}},
+                            "the four in the reverse of the §2c order");
+  ASSERT_EQ(report.results.size(), 4U);
+  for (auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(show(report.results[0].value), other_reference);
+  EXPECT_EQ(show(report.results[1].value), other_slope);
+  EXPECT_EQ(show(report.results[2].value), other_source);
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[3].value), other_impedance);
+  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "reference_source"}) {
+    EXPECT_NE(find(report.changed, id), nullptr) << "changed holds " << id;
+  }
+  std::println("[M] sequence after the combined write: {}", report.settings_sequence);
+
+  auto const back = write({{Id{"trigger.source"}, Value{source0}}, {Id{"trigger.slope"}, Value{slope0}},
+                           {Id{"input_impedance"}, Value{impedance0}}, {Id{"reference_source"}, Value{reference0}}},
+                          "the four found back");
+  ASSERT_EQ(back.results.size(), 4U);
+  for (auto const &result : back.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const read_back = device->read(wanted, progress);
+  ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
+  EXPECT_EQ(show(*find(*read_back, "trigger.source")), source0);
+  EXPECT_EQ(show(*find(*read_back, "trigger.slope")), slope0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "input_impedance")), impedance0);
+  EXPECT_EQ(show(*find(*read_back, "reference_source")), reference0);
+}
+
+// fsh.md §5 (P5p4): the 75 Ω setting corrects the levels (M17): the two frames' medians differ by more than 1 dB and
+// the second frame's provenance carries the impedance. The impedance found at the start goes back.
+TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
+  open();
+  write_ok(standard_write(), "standard");
+  auto const found = device->read({Id{"input_impedance"}}, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
+  restore_lines = {"INP:IMP " + scpi_number(impedance0)};
+  std::println("[M17] impedance as found: {}", show(*find(*found, "input_impedance")));
+  // P5h2 rule 1: the test writes the impedance its level assertions need.
+  write_ok({{Id{"input_impedance"}, Value{50.0}}}, "impedance 50");
+  auto const frames50 = measure(1, 15s);
+  ASSERT_EQ(frames50.size(), 1U);
+  double const median50 = trace_median(*frames50[0]);
+  std::println("[M17] median at 50 ohm: {:.2f} dBm", median50);
+  auto const report = write({{Id{"input_impedance"}, Value{75.0}}}, "impedance 75");
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 75.0);
+  auto const frames75 = measure(1, 15s);
+  ASSERT_EQ(frames75.size(), 1U);
+  double const median75 = trace_median(*frames75[0]);
+  std::println("[M17] median at 75 ohm: {:.2f} dBm (shift {:+.2f} dB)", median75, median75 - median50);
+  EXPECT_GT(std::abs(median75 - median50), 1.0) << "the 75 ohm setting corrects the levels (fsh.md §3)";
+  auto const &provenance = frames75[0]->provenance;
+  ASSERT_NE(find(provenance, "input_impedance"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "input_impedance")), 75.0);
+  write_ok({{Id{"input_impedance"}, Value{impedance0}}}, "the impedance found back");
+  auto const back = device->read({Id{"input_impedance"}}, progress);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "input_impedance")), impedance0);
+}
+
+// fsh.md §5 (P5p4): the wait for an external trigger that never comes ends with the user's cancel (M16): the
+// continuous watch writes no query while it waits and reports "waiting for trigger"; the single measurement runs
+// under the user's source and its only writes while waiting are the *ESR? polls; the next read answers with the
+// connection still working. The found four go back in the body and in the fixture's restore_lines, also on failure.
+TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
+  open(1h);
+  std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
+                               Id{"reference_source"}};
+  auto const found = device->read(wanted, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  std::string const source0 = std::get<std::string>(*find(*found, "trigger.source"));
+  std::string const slope0 = std::get<std::string>(*find(*found, "trigger.slope"));
+  double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
+  std::string const reference0 = std::get<std::string>(*find(*found, "reference_source"));
+  restore_lines = {"TRIG:SOUR " + scpi_name(source0), "TRIG:SLOP " + scpi_name(slope0),
+                   "INP:IMP " + scpi_number(impedance0), "ROSC:SOUR " + scpi_name(reference0)};
+  auto const report = write({{Id{"trigger.source"}, Value{std::string{"external"}}}}, "trigger source external");
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(show(report.results[0].value), "external");
+
+  // The continuous watch: it writes INIT:CONT ON and then no query while the FSH waits for its trigger.
+  BenchSink waiting;
+  std::atomic<bool> returned{false};
+  std::optional<SteadyTime> returned_at;
+  std::thread worker{[&] {
+    auto const result = device->acquire(waiting);
+    returned_at = std::chrono::steady_clock::now();
+    returned.store(true);
+    EXPECT_FALSE(result.has_value());
+    if (!result.has_value()) {
+      EXPECT_EQ(result.error().code, Code::cancelled);
+    }
+  }};
+  std::this_thread::sleep_for(2s);
+  auto const closed_at = std::chrono::steady_clock::now();
+  waiting.request_close();
+  worker.join();
+  ASSERT_TRUE(returned_at.has_value());
+  double const watch_took = std::chrono::duration<double>(*returned_at - closed_at).count();
+  std::println("[M16] the watch's cancel returned after {:.3f} s", watch_took);
+  EXPECT_LT(watch_took, 0.2);
+  EXPECT_TRUE(waiting.frames().empty()) << "the watch delivers no frame while it waits";
+  auto const watch_notes = waiting.notes();
+  EXPECT_TRUE(std::ranges::find(watch_notes, std::string{"waiting for trigger"}) != watch_notes.end())
+      << "the progress says it waits for a trigger";
+
+  // The single measurement: it runs under the user's source and waits for the trigger like the watch does.
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
+  auto const armed = device->run("single_sweep", {}, progress);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
+  BenchSink poll_wait;
+  std::atomic<bool> returned_single{false};
+  std::optional<SteadyTime> returned_single_at;
+  std::thread worker_single{[&] {
+    auto const result = device->acquire(poll_wait);
+    returned_single_at = std::chrono::steady_clock::now();
+    returned_single.store(true);
+    EXPECT_FALSE(result.has_value());
+    if (!result.has_value()) {
+      EXPECT_EQ(result.error().code, Code::cancelled);
+    }
+  }};
+  std::this_thread::sleep_for(2s);
+  auto const closed_single_at = std::chrono::steady_clock::now();
+  poll_wait.request_close();
+  worker_single.join();
+  ASSERT_TRUE(returned_single_at.has_value());
+  double const single_took = std::chrono::duration<double>(*returned_single_at - closed_single_at).count();
+  std::println("[M16] the measurement's cancel returned after {:.3f} s", single_took);
+  EXPECT_LT(single_took, 0.2);
+  EXPECT_TRUE(poll_wait.frames().empty()) << "the measurement delivers no frame while it waits";
+  auto const poll_notes = poll_wait.notes();
+  EXPECT_TRUE(std::ranges::find(poll_notes, std::string{"waiting for trigger"}) != poll_notes.end())
+      << "the progress says it waits for a trigger";
+
+  // The connection works: the next read answers with the four, the source still external.
+  auto const during = device->read(wanted, progress);
+  ASSERT_TRUE(during.has_value()) << "the read answers while the FSH waits";
+  EXPECT_EQ(show(*find(*during, "trigger.source")), "external");
+
+  // The found source back: the write drops the waiting measurement with its ABOR.
+  auto const back = write({{Id{"trigger.source"}, Value{source0}}}, "the source found back");
+  ASSERT_EQ(back.results.size(), 1U);
+  EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
+  auto const restored = device->read(wanted, progress);
+  ASSERT_TRUE(restored.has_value()) << restored.error().message;
+  EXPECT_EQ(show(*find(*restored, "trigger.source")), source0);
+
+  // The recording (M16): no query between the watch's start and its end, and after the measurement's INIT only the
+  // *ESR? polls — no trace query anywhere, and the measurement ran under the user's source.
+  if (auto const dir = record_dir(); dir.has_value()) {
+    auto const sent = recording_tx(*dir / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} +
+                                           ".jsonl"));
+    auto const watch_start = std::ranges::find(sent, std::string{"INIT:CONT ON\n"});
+    ASSERT_NE(watch_start, sent.end());
+    auto const watch_end = std::find_if(watch_start + 1, sent.end(),
+                                        [](auto const &line) { return line == "INIT:CONT OFF\n"; });
+    EXPECT_EQ(watch_start + 1, watch_end) << "the watch wrote no query while it waits";
+    auto const init = std::ranges::find(sent, std::string{"*CLS;:INIT;*OPC\n"});
+    ASSERT_NE(init, sent.end());
+    auto after = init + 1;
+    while (after != sent.end() && *after == "*ESR?\n") {
+      ++after;
+    }
+    EXPECT_GE(after - (init + 1), 3) << "the *ESR? polls while the measurement waits";
+    ASSERT_NE(after, sent.end());
+    EXPECT_TRUE(after->starts_with("FREQ:CENT?")) << "the write after the polls is the read's settings query";
+    EXPECT_TRUE(std::ranges::none_of(sent, [](auto const &line) { return line.starts_with("TRAC:DATA?"); }))
+        << "no trace query was sent while the FSH waited";
+    EXPECT_TRUE(std::ranges::find(sent, std::string{"TRIG:SOUR EXT\n"}) != sent.end())
+        << "the measurement ran under the user's source";
+  }
 }
 
 } // namespace

@@ -42,7 +42,7 @@ struct FshSettings {
   bool preamp = false;
   double sweep_time_s = 0;
   bool sweep_time_auto = false;
-  std::string trigger_source; // IMM or EXT
+  std::string trigger_source; // IMM, EXT, INT or VID
   std::string trigger_slope;  // POS or NEG
   double impedance_ohm = 0;
   std::string reference; // INT or EXT
@@ -64,6 +64,10 @@ struct FshPoll {
   bool gps_receiver = false;   // the GPS receiver is on (field 6)
   bool gps_connected = false;  // the receiver is connected to a GPS signal (field 7)
   double gps_correction = 0;   // the frequency correction factor (field 8)
+  std::string trigger_source; // IMM, EXT, INT or VID (field 9)
+  std::string trigger_slope;  // POS or NEG (field 10)
+  double impedance_ohm = 0;   // 50 or 75 (field 11)
+  std::string reference;      // INT or EXT (field 12)
 };
 
 // The GPS state line of fsh.md §2b step 7: the receiver, the connection and the frequency correction.
@@ -126,9 +130,9 @@ struct FshOptions {
 /**
  * Takes the reply of the continuous status poll apart.
  *
- * @param reply the two status flags, the reference level in the selected unit, the display range in dB, the level unit and the three GPS state values, separated by `;`
+ * @param reply the two status flags, the reference level in the selected unit, the display range in dB, the level unit, the three GPS state values, and the trigger source, slope, impedance and reference source, separated by `;`
  *
- * @return the flags, the two display values, the unit and the GPS state, or Code::device_error naming the reply
+ * @return the flags, the two display values, the unit, the GPS state and the four settings fields 17-20, or Code::device_error naming the reply
  */
 [[nodiscard]] device::Result<FshPoll> parse_fsh_poll(std::string_view reply);
 

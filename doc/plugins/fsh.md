@@ -2,7 +2,7 @@
 
 Step P7a implements the spectrum analyzer mode and the device settings; step P7b the tracking generator, the network analyzer mode, markers and native measurements. Facts
 marked "v1" come from `attic/v1/plugins/fsh/fsh_plugin.cpp` and `attic/v1/tests/data/fsh_*.jsonl`, a source of facts only. Facts marked M1–M9 are measured by the P7a
-hardware tests, M10–M12 by the P5p1 hardware tests, M13–M14 by the P5p2 hardware test and M15 by the P5p3 hardware test, written into the place §5 names before the code relies on them.
+hardware tests, M10–M12 by the P5p1 hardware tests, M13–M14 by the P5p2 hardware test, M15 by the P5p3 hardware test and M16–M18 by the P5p4 raw-SCPI probes and hardware tests, written into the place §5 names before the code relies on them.
 
 ## 1. Identity and connection
 
@@ -49,7 +49,8 @@ hardware tests, M10–M12 by the P5p1 hardware tests, M13–M14 by the P5p2 hard
 | `*CLS` | no reply; clears the event status, the questionable registers (v1 `fsh_plugin.cpp:1137`) and the error queue (`:735`) |
 | `INST?` | `SAN` spectrum analyzer, `NAN` network analyzer, other names (P7b) |
 | `INST SAN` | switches to the spectrum analyzer; silent for 12–16 s (§2b) |
-| `INIT:CONT OFF`, `TRIG:SOUR IMM` | the single measurement's sweep state and trigger source; written when it starts (§2d) |
+| `INIT:CONT OFF`, `TRIG:SOUR <u>` | the single measurement's sweep state and the trigger source the user set (`<u>` one of the four names of §4); written when it starts (§2d) |
+| `TRIG:SOUR <u>`, `TRIG:SLOP <s>`, `INP:IMP <n>`, `ROSC:SOUR <r>` | the trigger source (`IMM`, `EXT`, `INT`, `VID`), slope (`POS`, `NEG`), input impedance (`50`, `75`) and reference source (`INT`, `EXT`) writes of §2c; read back as fields 17–20 of the settings query |
 | `FREQ:MODE SWE` | the sweep mode the window parameters need; written when a window write starts (§2c) |
 | `UNIT:POW <u>` | the level unit; `<u>` is one of the choices of `unit.power` (§4); read back as field 22 of the settings query |
 | the settings query (below) | 22 values separated by `;` |
@@ -63,7 +64,7 @@ hardware tests, M10–M12 by the P5p1 hardware tests, M13–M14 by the P5p2 hard
 | `INIT:CONT ON` | the FSH sweeps by itself; sent by `acquire` at the start of a continuous watch; the watch's sweep state ends at the front panel's normal state — `INIT:CONT ON` at idle and close (§2d) |
 | `*ESR?` | integer: bit 0 operation complete; `0x3C` query, device, execution or command error |
 | `STAT:QUES?;:STAT:QUES:POW?` | two integers, e.g. `0;0` |
-| `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?` | eight values in one line, e.g. `0;0;-30;100.000000;DBM;0;0;1`: the two flags, the reference level in the level unit, the display range in dB, the level unit and the three GPS state values; sent by the continuous status poll (§2d) |
+| `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?` | twelve values in one line, e.g. `0;0;-30;100.000000;DBM;0;0;1;IMM;POS;50.000000;INT`: the two flags, the reference level in the level unit, the display range in dB, the level unit, the three GPS state values, and the trigger source, slope, impedance and reference source; sent by the continuous status poll (§2d) |
 | `TRAC:DATA? TRACE1` | 631 comma-separated levels in the selected level unit (§4) in `FORM ASC` (the single measurement); an IEEE block `#4` + 4 digits + 631 float32 little endian + `\n` in `FORM REAL,32` (the continuous watch, §2d) |
 | `FORM REAL,32` | the trace format the continuous watch holds across its frames (§2d): written once when the watch starts reading traces and the instrument is not already in it; `FORM ASC` is written when the watch ends (idle, close) or a read is abandoned |
 | `ABOR` | ends the running measurement |
@@ -88,11 +89,12 @@ FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP
 ```
 
 Fields: 1 center Hz, 2 span Hz, 3 RBW Hz, 4 RBW auto, 5 VBW Hz, 6 VBW auto, 7 detector, 8 trace mode, 9 sweep count, 10 reference level in the level unit, 11 offset dB,
-12 attenuation dB, 13 attenuation auto, 14 preamp, 15 sweep time s, 16 sweep time auto, 17 trigger source (`IMM`, `EXT`), 18 slope (`POS`, `NEG`), 19 impedance Ω,
+12 attenuation dB, 13 attenuation auto, 14 preamp, 15 sweep time s, 16 sweep time auto, 17 trigger source (`IMM`, `EXT`, `INT`, `VID`), 18 slope (`POS`, `NEG`), 19 impedance Ω,
 20 reference (`INT`, `EXT`), 21 display range dB, 22 level unit (a name of the manual's list, §4). Example (factory state; fields 1–20 as in `fsh_spectrum.jsonl` line 22, fields 21–22 as measured on the bench 2026-12-11):
 `1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50.000000;INT;100.000000;DBM`. Numbers are plain decimals,
 booleans `0` or `1`. Pure function `parse_fsh_settings` (`Result<FshSettings>`): another field count, a non-number in fields 1–6 and 9–16 or 19 or 21, or a name outside the lists (fields 7, 8, 17,
-18, 20) or outside the manual's unit list (field 22) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 have no parameter in P7a.
+18, 20 — field 17 the manual's four sources) or outside the manual's unit list (field 22) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 are the parameters
+`trigger.source`, `trigger.slope`, `input_impedance` and `reference_source` (P5p4, §4).
 
 **Never send:** `*RST`, `SYST:PRES` (reset the setup); any `INST` but `INST SAN` (the network analyzer runs the generator); `SYST:COMM:*` (changes the
 network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but
@@ -125,10 +127,10 @@ Sequence (each a checked `Scpi::command` unless noted; a queue error fails open 
    stale entry.
 3. `INST?` (query). Any reply but `SAN` runs the mode switch below.
 4. No state-changing command besides the mode switch (step 3) and the transducer catalog's directory writes (step 6,
-   set and restored; device model §4): `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM` and `SOUR:TG:POW -40`
+   set and restored; device model §4): `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR ` and `SOUR:TG:POW -40`
    stay out of the open; the operations that need them send them — the continuous watch writes `INIT:CONT ON` at its start
    and `FORM ASC` at its end (§2d), the single measurement writes `FORM ASC` (when the instrument is in `FORM REAL,32`),
-   `INIT:CONT OFF` and `TRIG:SOUR IMM` before its `*CLS;:INIT;*OPC` (§2d), and a window write sends `FREQ:MODE SWE` before
+   `INIT:CONT OFF` and `TRIG:SOUR <the source the user set>` before its `*CLS;:INIT;*OPC` (§2d), and a window write sends `FREQ:MODE SWE` before
    `FREQ:SPAN` and `FREQ:CENT` (§2c). The open resets no setting the instrument reports; no `UNIT:POW` is written: the open
    reads the level unit as field 22 of the settings query and the instrument keeps the unit it had.
 5. The settings query; `SYST:POW:SOUR?`; `SYST:POW:STAT?` (queries).
@@ -180,9 +182,9 @@ The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pend
 in `FORM REAL,32` (§2d), and `INIT:CONT ON` when the FSH sweeps continuously (§2d) — each one the end of a running operation,
 the front panel's normal state (device model §4) — else nothing; it reads nothing and ignores a failed write. The unit is not
 among them: close leaves what the user chose, like every other setting. A single measurement leaves the instrument in single
-sweep and an immediate trigger; the next watch's start writes `INIT:CONT ON` again (§2d). The plugin carries no parameter for
-`FREQ:MODE` or `TRIG:SOUR` (P5p4 adds the trigger source; the settings query reads the trigger source, field 17), and
-`FREQ:MODE` prints no state to read back either.
+sweep and the trigger source the user set; the next watch's start writes `INIT:CONT ON` again (§2d). The plugin carries no
+parameter for `FREQ:MODE`, and `FREQ:MODE` prints no state to read back either; the settings query reads the trigger source,
+slope, impedance and reference source as fields 17–20 (P5p4, §4).
 
 ## 2c. Read, write, run
 
@@ -200,9 +202,10 @@ sweep and an immediate trigger; the next watch's start writes `INIT:CONT ON` aga
 - Order (v1 `fsh_plugin.cpp:1069–1124`, mode first): (1) `mode`; (2) the transducers — for `c` = 1 then 2, `.select` before `.state` whatever the request
   order (the FSH needs the selection before the switch, K40); (3) `unit.power`; (4) the window; (5) `rbw.auto`, `rbw`; (6) `vbw.auto`, `vbw`; (7) `trace[1].mode`,
   `trace[1].average_count`, then `detector` (the trace mode couples the detector); (8) `attenuation.auto` = true; (9) `ref_level.offset`, `ref_level` (with automatic
-  attenuation the level sets the attenuation), `display.range`; (10) `attenuation.auto` = false, `attenuation`; (11) `preamp`; (12) `sweep_time.auto`, `sweep_time`; (13) `gps.receiver`: `SYST:POS:GPS ON` or `OFF`
+  attenuation the level sets the attenuation), `display.range`; (10) `attenuation.auto` = false, `attenuation`; (11) `preamp`; (12) `sweep_time.auto`, `sweep_time`; (13)
+  `input_impedance`, `trigger.source`, `trigger.slope`, `reference_source` (no coupling between them; the commands follow the list); (14) `gps.receiver`: `SYST:POS:GPS ON` or `OFF`
   (checked), read back with the GPS state line and — while the receiver is on and connected — the position line, so
-  the report carries the position the switch made available; (14) `continuous`:
+  the report carries the position the switch made available; (15) `continuous`:
   copy; `false` sends `INIT:CONT OFF` when the FSH sweeps continuously (unchecked, no read-back) and clears the `sweeping` state, `true` sends nothing — `acquire`
   starts the sweep (§2d). A write
   that sent settings commands while the FSH sweeps continuously stamps the time (a mode switch stamps too): the first frame after it waits one sweep time plus 100 ms (§2d).
@@ -223,6 +226,14 @@ sweep and an immediate trigger; the next watch's start writes `INIT:CONT ON` aga
   one ends with the one settings query of the read-back bullet, so the axis unit, the `ref_level` the factor shifted (M14) and the schema's choices follow it. A
   write that sent a transducer command is a schema change when the axis unit moved and the `unit.power` choices with it (§4); the sequence rises for the
   `shapes_data` values as for any other.
+- **Trigger, impedance, reference.** `trigger.source` sends `TRIG:SOUR <name>` with the manual's spelling of the choice; the instrument accepts `IMM`, `EXT` and
+  `INT` in the frequency domain and `VID` in zero span, and refuses `VID` elsewhere with `-221,"Settings conflict;TraceVideo not allowed..."` — the entry is
+  `rejected` with that message, as any refused command (above). The schema offers `video` in every state although the instrument refuses it outside zero span: the
+  FSH reports no per-state source list, and a span-dependent choice would make every zero-span switch a schema change; the device's own refusal reaches the user as
+  the entry's message. `trigger.slope` sends `TRIG:SLOP <POS|NEG>`; `input_impedance` sends
+  `INP:IMP <n>` (`%g`) — 75 Ω assumes the RAZ matching pad and corrects the levels (§3), so the write is a `shapes_data` change: the sequence rises, a pending
+  measurement is dropped and a held frame goes; `reference_source` sends `ROSC:SOUR <INT|EXT>` — with nothing on the Ext Ref input the instrument keeps measuring
+  and reports no lock state (§3). All four are read back in the write's settings query (fields 17–20) and travel in the provenance of every frame (§2d Frame).
 - **Pairs.** In each pair the auto entry's command precedes the value's: `…:AUTO OFF` then the value. A lone value sends only the value command; the FSH then switches
   the value's auto switch off (M1, measured for RBW, VBW, attenuation and sweep time). `BAND:AUTO OFF`, `BAND:VID:AUTO OFF`, `INP:ATT:AUTO OFF` and `SWE:TIME:AUTO OFF` are accepted.
 - **Window.** `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` act in request order on (center, span) of the last settings query: `start` keeps the stop, `stop`
@@ -284,10 +295,11 @@ work), `last_flags` (the flags of the last status poll; false before the first).
 `acquire(sink)` sets `current`, takes a pending trace read first, then loops. It checks `stop_requested()` at the top of every pass, after every slice and every
 sleep (at most 50 ms apart), as the single measurement does.
 
-1. **Status.** When due: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?`
-   (`Scpi::query`, one round trip), read into `last_flags`, into the copies of `ref_level`, `display.range` and the unit, and into the GPS copy — pure function
-   `Result<FshPoll> parse_fsh_poll(std::string_view)`: another field count, a non-number in one of the seven numbers, a number outside 0-1 in the two GPS state fields (6 and 7) or a
-   name outside the manual's unit list in field 5 is
+1. **Status.** When due: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?`
+   (`Scpi::query`, one round trip), read into `last_flags`, into the copies of `ref_level`, `display.range`, the unit, the trigger source, the slope, the impedance and
+   the reference source, and into the GPS copy — pure function
+   `Result<FshPoll> parse_fsh_poll(std::string_view)`: another field count, a non-number in one of the eight numbers (fields 1–4, 6–8 and 11), a number outside 0-1 in the two GPS state fields (6 and 7), a
+   name outside the manual's unit list in field 5 or a name outside the lists of §4 in fields 9, 10 and 12 is
    `Error{Code::device_error}` naming the reply. While the receiver is on and connected the position line (§2b
    step 7) follows in the same poll, one extra round trip; otherwise no position query is sent. Values that
    differ from the copy go to `sink.changed(values, sequence)`, the sequence raised first when one is `shapes_data`, so a
@@ -299,7 +311,14 @@ sleep (at most 50 ms apart), as the single measurement does.
 2. **Start.** When not `sweeping`: write `INIT:CONT ON` (unchecked), set `sweeping` and `stamp`.
 3. **Wait.** Until one sweep time + 100 ms has passed since `stamp`, so the frame belongs to the settings of the last write (the FSH restarts its sweep itself after
    a write, §2c): sleep in slices of at most 50 ms, checking `stop_requested()` between them, and report progress every 200 ms, `min(0.99, elapsed / (sweep time +
-   100 ms))`, "sweep".
+   100 ms))`, "sweep". **When the trigger source is `external` or `video` the FSH does not sweep but waits for its trigger** (the bench has nothing on the trigger
+   input): the watch writes no query — `TRAC:DATA? TRACE1` answers the empty block `#10` in `FORM REAL,32` and an empty line or nothing in `FORM ASC`, never a valid
+   trace (bench 2026-12-13, §3) — reports "waiting for trigger" with no fraction every 200 ms, checks `stop_requested()` at most every 50 ms and returns to the top
+   of the loop when the next status poll is due; the poll reads the source into the copy, so a change to `free_run` or `internal` (a write or the front panel)
+   resumes this step's normal wait at the next pass. While the source stays `external` or `video` the watch delivers no frame: in continuous mode the end of a sweep
+   cannot be synchronized (K40), so the watch cannot see the trigger's sweep. Device model §4.5 ends the call of a device that waits for a trigger while it stays
+   responsive and lets the runner pace it; this wait keeps the call alive instead — the 200 ms reports are the watchdog's heartbeat, the stop is checked at most
+   every 50 ms, and the wait is bounded only by the user (cancel, close, the watch's stop).
 4. **Read.** When the instrument is not in `FORM REAL,32`, write it (unchecked) — the watch holds the format across its frames, one `FORM` per watch, not per frame
    (P5k, bench 2026-12-11: the FSH answers `FORM REAL,32;TRAC:DATA? TRACE1` in a median 98 ms and a bare `TRAC:DATA? TRACE1` in a median 55 ms, the whole reply
    arriving in one segment ~50–90 ms after the query); then write `TRAC:DATA? TRACE1`
@@ -333,7 +352,7 @@ delivers its frame; `read`, `write` and `run` finish the block first — their q
 
 ### Single measurement
 
-State: `pending` (start times, settings sequence, window and provenance at the start, estimate `T`; stage `polling` or `lost`), `awaiting` (one query written, its reply
+State: `pending` (start times, settings sequence, window and provenance at the start, estimate `T`, whether the trigger source waits for a signal trigger; stage `polling` or `lost`), `awaiting` (one query written, its reply
 unread: `*ESR?`, `STAT:QUES?;:STAT:QUES:POW?` or `TRAC:DATA? TRACE1`, plus a kept reply), `armed`. These queries are written with
 `Scpi::write`; their replies are read with `Scpi::read_reply` slices of at most 50 ms. No query is written while one is awaited. A reply unread 5 s after its query:
 `Error{Code::timeout}`, the reply is abandoned; the measurement is `lost` when that reply was `*ESR?`'s, else (`STAT:QUES?` or `TRAC:DATA?`, whose `*ESR?` bit 0 was already read
@@ -347,17 +366,23 @@ sleep (at most 50 ms apart):
    `sink.changed(values, sequence)`, the sequence raised first when one is `shapes_data`. A `unit.power` the
    settings query reads changed is a schema change too: `sink.schema_changed()` follows the `changed` (device model §4.3).
 2. **Start.** Nothing pending and `armed`: write `FORM ASC` when the instrument is in `FORM REAL,32` (the measurement reads
-   its trace in ASCII), then `INIT:CONT OFF` and `TRIG:SOUR IMM` — the sweep state and trigger source the measurement needs:
-   in continuous sweep mode the overall measurement never ends and the `*ESR?` poll never completes, and a sweep waiting for
-   a trigger never starts (manual) — then `*CLS;:INIT;*OPC`; record `time_start` (system clock) and the steady start; clear `armed`; copy window,
-   sequence and provenance. `T = average_count × (sweep_time + 0.3 s)` from the copy (v1: 4 sweeps of 0.02 s took 1.25 s, `fsh_spectrum.jsonl` lines 70–114). Measured durations from `INIT` to the trace (M6): count 1 at 0.02 s
+   its trace in ASCII), then `INIT:CONT OFF` and `TRIG:SOUR <the source the user set>` — the sweep state and the trigger source the measurement runs under: in
+   continuous sweep mode the overall measurement never ends and the `*ESR?` poll never completes, and the plugin honours the user's `trigger.source` instead of
+   forcing an immediate one (a measurement under `external` or `video` waits for its trigger, steps 4 and 5) — then `*CLS;:INIT;*OPC`; record `time_start` (system
+   clock) and the steady start, and whether the source waits for a trigger; clear `armed`; copy window,
+   sequence and provenance. The start writes are unchecked, as `INIT:CONT OFF` is: a source the instrument refuses in its current state — a `video` copy outside
+   zero span — leaves the source the instrument holds in place, the measurement runs under it, and the refused command's queue entry stands until the `*CLS` of
+   `*CLS;:INIT;*OPC` clears it; the refusal reaches the user where it is asked for, the write of §2c. `T = average_count × (sweep_time + 0.3 s)` from the copy (v1: 4 sweeps of 0.02 s took 1.25 s, `fsh_spectrum.jsonl` lines 70–114). Measured durations from `INIT` to the trace (M6): count 1 at 0.02 s
    1.24 s; count 4 at 0.02 s 1.84 s; zero span at 0.1 s 0.72 s; count 1 at 10 s 10.75 s. `T` underestimates short measurements by about 1 s; it only scales the progress and the limit (step 5).
    Not armed: return `Ok`.
 3. **Poll.** Write `*ESR?`. A reply with `bits & 0x3C`: `Scpi::check_errors`, drop the measurement, `Error{Code::device_error}` naming the status. Bit 0: step 6. Else
    sleep 20 ms (v1 `poll_interval`) and poll again.
-4. **Progress.** `progress.report(min(0.99, elapsed / T), "sweep")` at the start and every 200 ms. The FSH answers during a sweep, so `acquire` never calls `busy_until`
+4. **Progress.** `progress.report(min(0.99, elapsed / T), "sweep")` at the start and every 200 ms; while the measurement waits for a signal trigger (`external` or
+   `video`) it reports `progress.report(NaN, "waiting for trigger")` at the same rate — no fraction is known — and the call stays alive through the wait as the
+   continuous watch does (§2d step 3): the reports are the watchdog's heartbeat and the stop is checked at most every 50 ms. The FSH answers during a sweep and while it waits (§3), so `acquire` never calls `busy_until`
    (device model §4.5).
-5. **Limit.** Older than `max(sweep_limit_floor, 2 × T)`: the measurement is `lost`, `Error{Code::timeout}`, no `ABOR` (device model §4.5). The next call polls `*ESR?`
+5. **Limit.** Older than `max(sweep_limit_floor, 2 × T)`: the measurement is `lost`, `Error{Code::timeout}`, no `ABOR` (device model §4.5). The limit does not run
+   while the measurement waits for a signal trigger: the wait for the trigger is bounded only by the user (cancel, close, the watch's stop). The next call polls `*ESR?`
    with `Scpi::query` (it discards a late reply) until bit 0, reporting as step 4, reads no trace and starts a new measurement.
 6. **Complete.** `STAT:QUES?;:STAT:QUES:POW?` (flags), then `TRAC:DATA? TRACE1`: 631 numbers, else `Error{Code::device_error}` naming the reply.
 7. **Deliver.** `sink.frame(...)`, clear `pending`; the next pass starts the next measurement or stops.
@@ -371,7 +396,7 @@ set; `overload` when the second has bit 2 (IF overload). In continuous mode the 
 **Frame** (stream `spectrum`, channel `trace[1]`): `x` is `Grid{center − span/2, center + span/2, 631}` in `Hz` from the window at the start (zero span:
 `Grid{0, sweep_time, 631}` in `s`, M3); 631 `float` in the selected level unit, the channel's `unit` carrying its symbol (the FSH returns
 the trace in the unit of `UNIT:POW`, K40 `TRAC:DATA?`; M12); `time_start` at the `INIT` write, `time` when bit 0 was seen; the sequence at the start; no
-`device_sweep_count`; `provenance` every `shapes_data` parameter as read back before the start, `unit.power` among them, and the five `device.position` values with
+`device_sweep_count`; `provenance` every `shapes_data` parameter as read back before the start — `unit.power`, the trigger source, the slope, the impedance and the reference source among them — and the five `device.position` values with
 the position the plugin's copy holds at the start (no value while no fix is valid, device model §6.2); `complete` true, `gap` false, `info` empty. In continuous mode
 `time_start` and `time` are both the read time and `x`, the sequence and the provenance follow §2d step 5. In `max_hold`, `min_hold`
 and `average` one `INIT` runs `average_count` sweeps and gives one frame (v1).
@@ -384,11 +409,11 @@ Measured on the bench through `rfb serve --log-level trace` (P5d, P5k); FSH20 V3
 | --- | --- | --- |
 | Per frame, continuous | `*CLS;:INIT;*OPC` + 4–5 × `*ESR?` + `STAT:QUES?;:STAT:QUES:POW?` + `TRAC:DATA? TRACE1` in ASCII: 7–8 writes, 6–7 round trips, ~1.05 s per frame | P5e: `FORM REAL,32;TRAC:DATA? TRACE1` + `FORM ASC`: 2 writes, 1 round trip (~0.09 s read) per frame, 7.8–10.9 frames/s. P5k: `TRAC:DATA? TRACE1` with the watch holding `FORM REAL,32`: 1 write, 1 round trip (median 53–67 ms on the bench) per frame, `FORM REAL,32` once per watch; measured 13.0–16.8 frames/s on the owner's unit and 17.9–18.9 on the bench unit |
 | Per frame, single measurement | as before | unchanged |
-| Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?`, 1 round trip, eight values; single: the settings query, the power queries and the GPS state line, 4 round trips; while the receiver is on and connected the position line adds 1 round trip and six queries in both modes; no poll reads a transducer query (§2d) |
+| Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?`, 1 round trip, twelve values; single: the settings query, the power queries and the GPS state line, 4 round trips; while the receiver is on and connected the position line adds 1 round trip and six queries in both modes; no poll reads a transducer query (§2d) |
 | Per open and per `read({})` | the open's settings and power queries; the read's settings query + `INST?` + power queries | plus the transducer read of §2b step 6 at open and at the read of every id: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR`: 4 round trips) + `SEL?` ×2 + one state line when a factor is selected (§2c, §3); plus the GPS state line (§2b step 7) at open and at every read, 1 round trip, and the position line while the receiver is on and connected; the open sends no state-changing command besides the mode switch and the transducer catalog's directory writes (§2b) |
-| Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c); a transducer write adds its `CORR:TRAN` commands and one read-back line (§2c); a `gps.receiver` write adds `SYST:POS:GPS ON\|OFF` (1 checked round trip) and the GPS state line read-back, the position line while the receiver is on and connected (§2c) |
+| Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c); a transducer write adds its `CORR:TRAN` commands and one read-back line (§2c); a write of `input_impedance`, `trigger.source`, `trigger.slope` or `reference_source` adds its command (1 checked round trip each) and the settings read-back (§2c); a `gps.receiver` write adds `SYST:POS:GPS ON\|OFF` (1 checked round trip) and the GPS state line read-back, the position line while the receiver is on and connected (§2c) |
 
-The continuous status poll reads `;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?` with the flags (one round trip, eight values), the
+The continuous status poll reads `;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?` with the flags (one round trip, twelve values), the
 settings query reads `DISP:TRAC:Y?` and `UNIT:POW?` as its fields 21 and 22 (one round trip, 22 values); neither adds a command per
 frame. The GPS state line costs one round trip per poll, per open and per read, and the position line one more only while the receiver is on and connected (§2d).
 
@@ -466,15 +491,45 @@ frame. The GPS state line costs one round trip per poll, per open and per read, 
   `LAT?`, `LONG?`, `ALT?` and `SAT?` while no fix is valid are placeholders, not a position: the plugin carries no
   coordinate and no satellite count while no fix is valid, and `position.fix` the state `none` (device model §5
   Position). The probe cannot reach the on-and-connected state: it keeps every individual GPS query safe, but not a
-  connected receiver's own replies, which the unit tests script. The three-value state line and the eight-value poll
+  connected receiver's own replies, which the unit tests script. The three-value state line and the status poll
   rest on the FSH's `;:` behaviour (§3, the transducer bullet) and are recorded by the hardware tests; the six-value
   position line is never sent on the bench (no GPS receiver is attached, so `CONN?` stays `0`), rests on the same
   `;:` behaviour alone and is scripted in the unit tests.
+- **Trigger sources and the wait for a trigger** (bench FSH20 V3.50, 2026-12-13, raw-SCPI probes; M16). The bench accepts
+  `TRIG:SOUR IMM`, `EXT` and `INT` in the frequency domain and `VID` in zero span; `TRIG:SOUR VID` outside zero span answers
+  `-221,"Settings conflict;TraceVideo not allowed in norm..."` and leaves the source as it was. `TRIG:SLOP POS`/`NEG` are
+  accepted and read back as written. While the FSH waits for an external trigger that never comes (nothing on the trigger
+  input), `*ESR?` answers about every 150 ms with bit 0 clear, and the settings query, `INST?`, `STAT:QUES?`,
+  `SYST:POW:SOUR?`, `SYST:POW:STAT?`, the GPS state line and the twelve-value status poll answer as well — the position
+  line is not probed in the wait state (the bench cannot reach the on-and-connected state; the unit tests script the poll's
+  position line) — while `TRAC:DATA? TRACE1` never returns a valid trace: the empty block `#10` in `FORM REAL,32`, an empty
+  line or nothing in `FORM ASC` (both seen). `ABOR` ends the wait. A single measurement with the `INT` source ends on its own (1.06 s at the
+  bench's window). The video trigger level exists — `TRIG:LEV:VID?` answers `50.000000`, the write is accepted (K40op
+  §3.2.4.3: a percentage of the reference level; K40: 0–100 %, span = 0 only) — but it is no settings-query field; its
+  parameter is a P5p5 row.
+- **Input impedance** (bench 2026-12-13; K40 `INPut:IMPedance`, K40op §3.2.2.7; M17). `INP:IMP 75` assumes the R&S RAZ
+  matching pad (25 Ω in series to the input) and corrects the levels; the manual's correction value is 1.76 dB =
+  10 log(75/50). On the bench with its direct 50 Ω cable the whole trace rises: the median −94.5 dBm at 50 Ω reads −88.5 to
+  −88.9 dBm at 75 Ω, a shift of 5.2–6.2 dB that varies ±0.5 dB between measurements (p10 and p90 shift alike), while the
+  reference level number stays (−30 reads back −30) and field 19 reads `75.000000`. The two numbers describe different
+  setups: the manual's 1.76 dB is the correction for the RAZ pad the 75 Ω setting assumes, the bench's shift is what the FSH
+  applies with its direct cable; the plugin corrects nothing — the trace and the reference level are the instrument's. The
+  level axis changes with it, so `input_impedance` is `shapes_data` and travels in the provenance of every frame (device
+  model §6.2); `50` reads back as written.
+- **Reference source** (bench 2026-12-13; K40 `[SENSe:]ROSCilator:SOURce`; M18). `ROSC:SOUR EXT` with nothing on the Ext
+  Ref input is accepted and reads back `EXT`; the instrument reports no lock state anywhere — no error-queue entry,
+  `STAT:QUES?` and `STAT:QUES:POW?` and `*ESR?` and `*STB?` stay `0`, `SYST:ACC?` answers `NONE`, the status poll unchanged
+  — and it keeps measuring (the trace median as at `INT`). K40 documents no reference-status query, so the plugin reports
+  the selection (`reference_source`) and no lock value. The selection is `shapes_data`: it picks the instrument's frequency
+  reference, so a connected external reference moves the measured frequencies the frames carry; with nothing on the input
+  the bench shows no data change and the plugin corrects nothing.
 
 ## 4. Schema
 
 P7a implements the rows marked P7a. Commands are as sent (§2); "field n" is a field of the settings query. Ranges are for display; the plugin enforces none. The schema
-is the same in every mode: a mode change, also from the front panel, is a `changed` value of `mode` (device model §7 does not apply). No groups.
+is the same in every mode: a mode change, also from the front panel, is a `changed` value of `mode` (device model §7 does not apply). No groups. The four P5p4
+parameters carry no tag: no layer-2 consumer needs them and no other plugin offers the functions, so device model §5 defines nothing for them yet; a tag comes with
+the step that gives two devices the same function, and then device model §5 fixes the id, label and unit once (the consistency rule of plan P5p).
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -495,6 +550,10 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | field 14 / `INP:GAIN:STAT` | P7a |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | min 0.02 s in auto, manual below 0.02 s refused (M3), max 1000 (v1) | rw | yes | `spectrum.sweep_time` | fields 15, 16 / `SWE:TIME`, `SWE:TIME:AUTO` | P7a |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; false: `INIT:CONT OFF` while sweeping, measures only when armed; true: `acquire` reads the continuously running sweep (§2d) | P7a |
+| `trigger.source`, label Trigger source | choice | `free_run` (`IMM`), `external` (`EXT`), `internal` (`INT`), `video` (`VID`) — the choice labels Free run, External, Internal, Video; the bench accepts the first three in the frequency domain and `VID` in zero span, elsewhere the instrument refuses `VID` with `-221` and the entry is rejected with that message (§3) | rw | yes | | field 17 / `TRIG:SOUR`; the single measurement runs under it (§2d), the continuous watch waits for a signal trigger (§2d) | P5p4 |
+| `trigger.slope`, label Trigger slope | choice | `rising` (`POS`), `falling` (`NEG`) — the labels Rising, Falling | rw | yes | | field 18 / `TRIG:SLOP` | P5p4 |
+| `input_impedance`, label Impedance | real, Ω | `allowed` 50, 75 — the number the settings query answers and K40 takes, so the old P7b row's real with the two allowed values (the survey's model column calls it a choice; the tag is empty either way) | rw | yes | | field 19 / `INP:IMP`; 75 Ω assumes the RAZ matching pad and corrects the levels (§3) | P5p4 |
+| `reference_source`, label Reference source | choice | `internal` (`INT`), `external` (`EXT`) — the labels Internal, External | rw | yes | | field 20 / `ROSC:SOUR`; the FSH reports no lock state (§3) | P5p4 |
 | `correction.transducer[1].state`, `correction.transducer[2].state` | boolean | false while no factor is selected | rw | yes | `correction.transducer` | `CORR:TRAN<c> ON/OFF`, `STAT?` read-back; a write while no factor is selected is rejected and sends nothing (§2c) | P5p2 |
 | `correction.transducer[1].select`, `correction.transducer[2].select` | choice | the factor file names the catalog holds: `pritrd` for [1], `sectrd` for [2]; id `<name>.<ext>`, label `<name>`; no value while nothing is selected (§3) | rw | yes | `correction.transducer` | `CORR:TRAN<c>:SEL '<name>.<ext>'`; an id outside the list is rejected and sends nothing; the read-back is the plugin's copy (§2c) | P5p2 |
 | `correction.transducer[1].unit`, `correction.transducer[2].unit` | text | the factor's unit by SCPI name: `DBVM`, `DBAM`, `DB` (§3) | r | yes | `correction.transducer` | `CORR:TRAN<c>:UNIT?`; nothing selected: no value | P5p2 |
@@ -506,9 +565,8 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `gps.correction` | real | | r | no | | state line: the frequency correction factor; `1` while the receiver is inactive (§3) | P5p3 |
 | `options`; `power_source` | text; choice | `mains` (`ADAP`), `battery` (`BATT`) | r | no | | `*OPT?` at open; `SYST:POW:SOUR?` | P7a |
 | `battery_percent` | real, % | 0–100; `std::monostate` when none | r | no | | `SYST:POW:STAT?` | P7a |
-| stream `spectrum` | `trace[1]` in the level unit vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT ON` at idle/close; armed: `INIT:CONT OFF`, `TRIG:SOUR IMM`, `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a, P5p1 |
+| stream `spectrum` | `trace[1]` in the level unit vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT ON` at idle/close, no trace query while the source waits for a trigger (§2d); armed: `INIT:CONT OFF`, `TRIG:SOUR <the user's source>`, `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a, P5p1, P5p4 |
 | `generator.output`, `generator.level` | boolean; real, dBm | network analyzer −40 to 0 dBm, 1 dB steps (v1); off in `SAN` (v1 `fsh_plugin.cpp:885`) | rw | yes | `generator.*` | `SOUR:TG:POW` | P7b |
-| `trigger.source`, `trigger.slope`, `input_impedance`, `reference_source` | choices; real, Ω | `free_run`/`external`; `rising`/`falling`; 50, 75; `internal`/`external` (v1) | rw | yes | | fields 17–20 / `TRIG:SOUR`, `TRIG:SLOP`, `INP:IMP`, `ROSC:SOUR` | P7b |
 | network analyzer: `sweep.start/stop` (100 kHz to min(8 GHz, top)), `if_bandwidth`, `generator.level`, stream `s_parameters` | | | | | | `INST NAN`, `FREQ:STAR`, `FREQ:STOP`, `BAND`, `SOUR:TG:POW`, `MEAS:MODE VECT`, `MEAS:FORM MPH` (v1) | P7b |
 | markers, native measurements, other modes, DTF, power meter | | not in the sources | | | | | P7b or later |
 
@@ -527,8 +585,11 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
   off, and the test says so (bench rules).
 - P5p3 switches the GPS receiver on the bench FSH: the switch changes no RF state, and `AFshSwitchesTheGpsReceiverAndReadsBackItsState` writes the state it
   found back in its body and names it in the fixture's `restore_lines`, so it goes back also when an assert fails (§5).
+- P5p4 switches the trigger source to `external` in `AFshWaitsForAnExternalTriggerAndIsCancelled`: nothing transmits, the
+  trigger input stays unconnected, and the test's last write (the found source back) drops the waiting measurement with its
+  `ABOR`; the fixture's `restore_lines` hold the found source, slope, impedance and reference, also when an assert fails.
 
-### Measurements recorded in P7a, P5p1, P5p2 and P5p3
+### Measurements recorded in P7a, P5p1, P5p2, P5p3 and P5p4
 
 | Id | Question | Test | Lands in |
 | --- | --- | --- | --- |
@@ -546,6 +607,9 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | M13 | Which transducer queries answer in which state; the catalog format; `SEL?` answers the factor's label, not the file name (raw-SCPI probes, bench 2026-12-11) | `AFshSelectsAndSwitchesATransducerFactor` (its open and writes run the state table) | §3 (state table), §2b |
 | M14 | Which units the instrument accepts with a `DBVM`, `DBAM` or `DB` transducer on; the axis and reference level a field-strength factor moves (raw-SCPI probes, bench 2026-12-11) | same (it confirms the `DBVM` path: axis `DUVM`, the three choices, the frame unit) | §3, §4 |
 | M15 | Which GPS queries answer in which receiver state, and the bench's `QUAL?` and `CORR:FREQ?` answers (raw-SCPI probe, bench 2026-12-13) | `AFshSwitchesTheGpsReceiverAndReadsBackItsState` (its open and writes run the state table) | §3 (state table), §2b, §2d |
+| M16 | Which trigger sources the bench accepts and which queries answer while the FSH waits for an external trigger that never comes (raw-SCPI probes, bench 2026-12-13) | `AFshWaitsForAnExternalTriggerAndIsCancelled` (its writes run the wait; the accepted-source table is the probe's) | §3 (the trigger bullet), §2d, §4 |
+| M17 | The level shift 75 Ω makes on the bench's direct 50 Ω cable (raw-SCPI probe and the hardware test's frames, bench 2026-12-13) | `AFshWritesTheImpedanceAndTheLevelsFollow` | §3, §4 |
+| M18 | What `ROSC:SOUR EXT` with nothing on the reference input reports: no error, no status bit, the measurement unaffected (raw-SCPI probe, bench 2026-12-13) | `AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference` (its reference write runs the state) | §3 |
 
 ### Unit tests (suite `Fsh`, `rfbench_ut_fsh`)
 
@@ -554,7 +618,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
   `src/include/rfbench/plugins/fsh/fsh_device.hpp`, the private header `src/include_private/fsh_internal.hpp`, `tests/ut_fsh.cpp`, `tests/hw_fsh.cpp`, `tests/data/`.
 - **Recordings.** `tests/data/<HardwareTest>.jsonl` is a copy of the file that hardware test recorded; `<HardwareTest>.<edit>.jsonl` when a second edit of it is needed.
   Every file is recorded by its hardware test with the queries that test sends — the 22-field settings query, and the
-  eight-value status poll in the continuous tests; the edits
+  twelve-value status poll in the continuous tests; the edits
   below are applied to those files. `AFshSweepsOnce` is a continuous-mode session; the `.late` and `.lostreply` edits hang on the single-measurement session
   `AFshSweepsInZeroSpanAndWithAnAverage`. In `AFshSweepsOnce.quiet` 5 quiet lines sit between the first `TRAC:DATA? TRACE1` write and its reply's `rx`.
   Allowed edits: (a) `{"dir":"quiet"}` lines (each times out one read: a 50 ms `Scpi::read_reply` slice consumes six quiet lines — five 10 ms parts and the final
@@ -587,7 +651,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `TheFshModuleLoads` | none | `PluginLibrary::load` of `rfbench_plugin_fsh`; `discover` of an empty context lists nothing |
 | `AnFshAddressIsParsedOrRejected` | none | `h` → port 5555, `h:6000` → 6000; empty host, `h:`, `h:x`, `h:0`, `h:65536`, `a:b:c`, `fsh:h?speed=2` → `invalid_argument` |
 | `AnIdnReplyIsAnFshOnlyForTheFourModels` | none | the bench reply holds; `Keysight Technologies,N9320B,CN0000,A.01`, `Rohde&Schwarz,FSH20,1` and `Rohde&Schwarz,FSH5,1,V1` do not |
-| `FshRepliesOfAnotherShapeAreDeviceErrors` | none | `parse_fsh_settings` of the §2 example with 21 fields, `x` in field 1, `XYZ` in field 7, `x` in field 21, `XYZ` in field 22 → `device_error`; 630 trace values and `SYST:POW:STAT?` `150` → `device_error`; `parse_fsh_real32_trace` of a reply with another header, a byte count other than 2524 and a length other than 2531 bytes → `device_error`; `fsh_flags("1024;4")` both flags, `"16;0"` uncalibrated only, `"0;0"` none; `parse_fsh_poll("1024;4;-30;100;DBUV;0;0;1")` both flags, −30 in the level unit, 100 dB, unit `DBUV`, state `0;0;1`; five fields, no number in field 3, no unit in field 5 and a `2` in field 6 → `device_error`; `parse_fsh_transducer_catalog` of a reply with the bench's fields (names with spaces, `pritrd`, `sectrd`, `isotrd`) parses to its files, and a one-field reply, a field count after the disk numbers that is no multiple of nine and a non-number size → `device_error`; `parse_fsh_gps_state` of the bench's `0;0;1` parses, of two fields, a `2` in the first field, a non-number in the first and a non-number in the third → `device_error`; `parse_fsh_gps_position` of the scripted `1;48,7,40.0;11,36,46.2;554.1;8;LOW` parses to the fix `low`, the decimal degrees 48.127778 and 11.612833, the altitude 554.1 and the satellites 8, and of a scripted `0;0,0,0.000;0,0,0.000;0.0;0;INS` to the fix `none` with no coordinate; of five fields, a `VAL?` of `2`, a coordinate of two parts, a coordinate with a non-number minute, a non-number altitude, a non-number satellite count and the qualities `XYZ` and `LOWX` → `device_error` |
+| `FshRepliesOfAnotherShapeAreDeviceErrors` | none | `parse_fsh_settings` of the §2 example with 21 fields, `x` in field 1, `XYZ` in field 7, `XYZ` in field 17, `VID` in field 17 (the manual's fourth source), `x` in field 21, `XYZ` in field 22 → `device_error` except `VID`, which parses; 630 trace values and `SYST:POW:STAT?` `150` → `device_error`; `parse_fsh_real32_trace` of a reply with another header, a byte count other than 2524 and a length other than 2531 bytes → `device_error`; `fsh_flags("1024;4")` both flags, `"16;0"` uncalibrated only, `"0;0"` none; `parse_fsh_poll("1024;4;-30;100;DBUV;0;0;1;IMM;POS;50.000000;INT")` both flags, −30 in the level unit, 100 dB, unit `DBUV`, state `0;0;1`, source `IMM`, slope `POS`, impedance 50 and reference `INT`, and `VID` in field 9 parses; eleven fields, no number in field 3, no unit in field 5, a `2` in field 6, `XYZ` in field 9, `x` in field 11 and `XYZ` in field 12 → `device_error`; `parse_fsh_transducer_catalog` of a reply with the bench's fields (names with spaces, `pritrd`, `sectrd`, `isotrd`) parses to its files, and a one-field reply, a field count after the disk numbers that is no multiple of nine and a non-number size → `device_error`; `parse_fsh_gps_state` of the bench's `0;0;1` parses, of two fields, a `2` in the first field, a non-number in the first and a non-number in the third → `device_error`; `parse_fsh_gps_position` of the scripted `1;48,7,40.0;11,36,46.2;554.1;8;LOW` parses to the fix `low`, the decimal degrees 48.127778 and 11.612833, the altitude 554.1 and the satellites 8, and of a scripted `0;0,0,0.000;0,0,0.000;0.0;0;INS` to the fix `none` with no coordinate; of five fields, a `VAL?` of `2`, a coordinate of two parts, a coordinate with a non-number minute, a non-number altitude, a non-number satellite count and the qualities `XYZ` and `LOWX` → `device_error` |
 | `AnFshAtAConfiguredAddressIsDiscovered` | loopback | one entry: label `R&S FSH20`, serial `120655/030`, `in_use` false; the server got only `*IDN?`; `fsh:LOCALHOST:<p>` and `fsh:localhost:<p>` together: one entry, one connection |
 | `AConfiguredAddressThatIsNoFshOrSilentIsNotListed` | loopback | Keysight reply, closed port, silent server (deadline now + 1 s): nothing listed; returns within deadline + 0.2 s |
 | `AnOpenFshIsListedInUseWithoutConnecting` | loopback | address in `context.open`: `in_use` true, label `R&S FSH`, zero connections |
@@ -602,7 +666,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshWritesAndReadsBackEverySetting` | `AFshReadsBackEverySetting` | each write: outcome and value as the recorded read-back (M2 values); `changed` holds the read-back differences; the sequence rises by one per write with a `shapes_data` command, not for `continuous` or `mode` `analyzer` |
 | `AnFshSpanBeyondTheModelIsReportedAsTheFshAnswers` | same, its last write | `sweep.span` 30 GHz with `sweep.center` 433.92 MHz: per M2, `rejected` with the `Scpi::command` message and the center `applied`, or `coerced`; no `Error` |
 | `AnFshWriteAppliesEntriesInTheDocumentedOrder` | `AFshWritesEverySettingInOneWrite` | sent commands in the §2c order (`UNIT:POW DBUV` between `INST?` and the window, `FREQ:MODE SWE` before `FREQ:SPAN`/`FREQ:CENT`, §2b); results in request order |
-| `AnFshWriteThePluginRefusesSendsNothing` | `AFshOpens` | after open, one write: `mode` `network_analyzer`, `options`, `foo`, `rbw` `"x"`, `unit.power` `DUVM`, `gps.correction` `1.0`, `correction.transducer[1].select` `NOPE.pritrd`: all `rejected`, nothing sent |
+| `AnFshWriteThePluginRefusesSendsNothing` | `AFshOpens` | after open, one write: `mode` `network_analyzer`, `options`, `foo`, `rbw` `"x"`, `unit.power` `DUVM`, `trigger.source` `"xyz"`, `gps.correction` `1.0`, `correction.transducer[1].select` `NOPE.pritrd`: all `rejected`, nothing sent |
 | `AnFshWritesAndReadsBackTheDisplayRange` | `AFshWritesAndReadsBackTheDisplayRange` | write `display.range` 50: `applied`, the read-back 50; the write's settings-query read-back carries field 21 |
 | `AnFshReadsTheLevelUnitAtOpen` | `AFshWritesAndReadsBackTheLevelUnit` | after the standard write, the read of `unit.power` has the value field 22 of the recording's settings replies holds (`DBM`); the schema's `ref_level` unit is `dBm` and `unit.power` carries the five choices with the symbols as `tag_value`s; the replay itself proves the open wrote no `UNIT:POW`, for every write must equal the next recorded line |
 | `AnFshWritesTheLevelUnitAndTheSchemaChanges` | same | the hardware test's calls in its order: write `unit.power` `DBM` (the unit the session holds): `applied`, `schema_changed` false, the sequence rises by one (the write sent a command for a `shapes_data` parameter, §2c); its frame has the channel unit `dBm`; write `DBUV`: `applied` with the read-back `DBUV`, `schema_changed` true, the schema's `ref_level` unit `dBµV` and its range −13.01 to 136.99 (the dBm range + 106.99, §4), `changed` carries `ref_level` 76.99 (M11); its frame has the channel unit `dBµV`, `unit.power` in the provenance, the write's settings sequence, and its median within 3 dB of the dBm frame's median plus 106.99; write `DBMV` (to keep the replay in the recording's order), then `V`: the schema's `ref_level` unit `V` and its range 2.236e-7 to 7.071 (the linear conversion of −120 and 30 dBm, §4) |
@@ -615,16 +679,21 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshOpenWithTheReceiverOffSendsNoPositionQuery` | `AFshOpens` | the open's writes end with the GPS state line (§2b step 7) and hold no position query; `gps.receiver` false, `gps.correction` the state line's third field, `position.fix` `none`, the coordinates and the satellites without a value; the read of every id holds the same |
 | `AnFshOpenWithTheReceiverOnAndNoConnectionSendsNoPositionQuery` | `AFshOpens.gpson`, (f) | the open and the read of every id send the state line and no position query; `gps.receiver` true, `gps.correction` as the reply holds it, `position.fix` `none`, the coordinates and the satellites without a value |
 | `AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition` | `AFshOpens.gpsfix`, (g) | the open sends the state line and then the position line; `position.fix` `low`, `position.latitude` 48.127778, `position.longitude` 11.612833, `position.altitude` 554.1, `position.satellites` 8; the read of every id sends both lines again |
-| `AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff` | `AFshContinuousStatusPollSeesADisplayChange` | the watch's polls write the eight-value line and no position query; no `changed` entry holds a position id |
-| `AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected` | `AFshContinuousStatusPollSeesADisplayChange.gpspoll`, (i) | every poll writes the eight-value line and then the position line; the first poll's `changed` carries `gps.receiver` true and the five position ids with the scripted values, and the sequence stands |
+| `AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff` | `AFshContinuousStatusPollSeesADisplayChange` | the watch's polls write the twelve-value line and no position query; no `changed` entry holds a position id |
+| `AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected` | `AFshContinuousStatusPollSeesADisplayChange.gpspoll`, (i) | every poll writes the twelve-value line and then the position line; the first poll's `changed` carries `gps.receiver` true and the five position ids with the scripted values, and the sequence stands |
 | `AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected` | `AFshOpens.singlegpsfix`, (j) | the single-measurement poll writes `INST?`, the settings query, the power queries, the GPS state line and then the position line, and no other position query; its `changed` carries `gps.receiver` true and the five position ids, and the sequence stands |
 | `AnFshReadResetsThePositionCopyWhenTheFixIsLost` | `AFshOpens.gpsfix.lostfix`, (k) | the first read of every id holds the fix (`low`, the coordinates, the satellites); the next read, whose position reply is `VAL?` `0`, resets the copy: `position.fix` `none`, the coordinates and the satellites without a value |
 | `AnFshWritesTheReceiverSwitchAndReadsItBack` | `AFshSwitchesTheGpsReceiverAndReadsBackItsState` | the write of `gps.receiver` sends the `SYST:POS:GPS` command the recording holds (the opposite of the found state), the state line read-back and no settings query, is `applied` with the read-back and `changed` carrying the switch; the write of the found state goes back the same way; the sequence never rises and no measurement is dropped |
 | `AnFshFrameProvenanceCarriesThePositionWithAValidFix` | `AFshSweepsOnce.gpsfix`, (h) | the frame's provenance holds the five position ids with the values of (g): `low`, 48.127778, 11.612833, 554.1, 8 |
 | `AnFshFrameProvenanceCarriesNoPositionValuesWithoutAValidFix` | `AFshSweepsOnce` | the frame's provenance holds the five position ids: `position.fix` `none`, the coordinates and the satellites without a value |
+| `AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference` | `AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference` | one combined write of the four in the reverse of the §2c order: every §2c command sent in the order, every entry `applied` with the read-back, `changed` carrying the values, the sequence rising by one; the found values go back in one write and read back |
+| `AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame` | `AFshWaitsForAnExternalTriggerAndIsCancelled` | with `trigger.source` `external`: the watch's first call writes `INST?` and `INIT:CONT ON` and then no query while it waits; the reports say "waiting for trigger" with no fraction; the close cancel returns at once; no frame |
+| `AnFshSingleMeasurementRunsUnderTheUsersTriggerSource` | `AFshWaitsForAnExternalTriggerAndIsCancelled` | the measurement's start writes `TRIG:SOUR EXT`, not `IMM`; while it waits the only writes are the `*ESR?` polls — no trace query, no unanswered query; no frame; the close cancel returns at once; the next targeted read answers with the four values, the source still `external` |
+| `AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference` | `AFshSweepsOnce` | the frame's provenance holds `trigger.source` `free_run`, `trigger.slope` `rising`, `input_impedance` 50 and `reference_source` `internal` — the values the settings replies hold |
+| `AnFshWritesTheImpedanceAndTheLevelsFollow` | `AFshWritesTheImpedanceAndTheLevelsFollow` | the 50 Ω frame's median and the 75 Ω frame's median differ by more than 1 dB (M17); the second frame's provenance carries `input_impedance` 75; the write `applied` |
 | `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, `FORM REAL,32`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`, `INIT:CONT ON` (idle); 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT ON` (idle) |
 | `AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweeping` | `AFshSweepsOnce` | `close` at the first stop check after the first `TRAC:DATA? TRACE1` write: `cancelled`, the pending read is left as it is; destroying the device: the spy's last entries are the writes `FORM ASC` and `INIT:CONT ON` (the end of its watch, §2d) |
-| `AnFshSweepInZeroSpanAndWithAnAverage` | `AFshSweepsInZeroSpanAndWithAnAverage` | each measurement armed with `single_sweep` as the hardware test does (a call that sends nothing): first frame: `x` in `s`, 0 to the sweep time; second: one `INIT`, one frame, provenance `average` and 4; two `INIT:CONT OFF` and two `TRIG:SOUR IMM` — the sweep state and trigger source each measurement needs (§2d) |
+| `AnFshSweepInZeroSpanAndWithAnAverage` | `AFshSweepsInZeroSpanAndWithAnAverage` | each measurement armed with `single_sweep` as the hardware test does (a call that sends nothing): first frame: `x` in `s`, 0 to the sweep time; second: one `INIT`, one frame, provenance `average` and 4; two `INIT:CONT OFF` and two `TRIG:SOUR IMM` — the sweep state and the trigger source the user set, `free_run` on the bench (§2d) |
 | `AnFshLongSweepReportsProgressAndNoBusy` | `AFshSweepOfTenSecondsReportsProgress` (no edit; every poll kept, the replay's pauses tied to the recorded counts) | phase 1: `report` fractions never decrease, ≤ 0.99; `busy_until` never called; the frame arrives |
 | `AnFshPauseDuringASweepLeavesItPending` | `AFshSweepsOnce.quiet`, (a) 5 lines between the first `TRAC:DATA? TRACE1` write and its reply's `rx` | `pause` at the first stop check after the first `TRAC:DATA? TRACE1` write (the block read has not started): the call returns `Ok` at once on the pause — it ran the step-3 wait (~120 ms at the recorded sweep time) before the write; next call: the spy's next entry is the reply's first read (the pending query is read, not re-written before its reply), the frame arrives after the device's trace is ready (§2d step 4); two `INIT:CONT ON` (the watch's start and the idle end of the resumed call, §2d); stop checks ≤ 50 ms apart |
 | `AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts` | `AFshCloseDuringASweepReturnsWithin200Ms` | `close` after `*ESR?` k = 1: `cancelled` within 50 ms; destroying the device: the spy's last entry is the write `ABOR`, no read after it |
@@ -635,7 +704,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort` | `AFshSweepsInZeroSpanAndWithAnAverage.late`, (a) 102 lines before the first measurement's first `*ESR?` reply | `sweep_limit_floor` 0, T = read-back sweep time + 0.3 s (0.4 s at 0.1 s): `timeout` after 2T to 2T + 0.11 s; no `ABOR` in the spy before the device is destroyed |
 | `AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement` | `AFshSweepsInZeroSpanAndWithAnAverage.lostreply`, (a) 800 lines after the first measurement's `STAT:QUES?` write | first `acquire`: `timeout` after 5 s to 5.2 s; second `acquire`: its first write is `INST?` (no `*ESR?` poll) |
 | `AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement` | same `.lostreply` | a `pause` at the first stop check after the `STAT:QUES?;:STAT:QUES:POW?` write leaves the measurement pending; the `read` settles the awaited reply and returns `timeout` after 5 s to 5.2 s; the next `acquire`'s first write is `INST?` — the measurement ended with the flags reply, no `*ESR?` poll |
-| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y`, `UNIT:POW `, the eight-value continuous status poll, the `MMEM:CDIR?`/`MMEM:CDIR `/`MMEM:CAT?` and `CORR:TRAN…` commands of §2b step 6 and the GPS state and position lines and `SYST:POS:GPS ` of §2b step 7 as well) and none of "never send" |
+| `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y`, `UNIT:POW `, `TRIG:SOUR `, `TRIG:SLOP `, `INP:IMP `, `ROSC:SOUR `, the twelve-value continuous status poll, the `MMEM:CDIR?`/`MMEM:CDIR `/`MMEM:CAT?` and `CORR:TRAN…` commands of §2b step 6 and the GPS state and position lines and `SYST:POS:GPS ` of §2b step 7 as well) and none of "never send" |
 | `ATraceHostSeesEveryExchange`, `AHostBelowTraceSeesNoExchange` (suite `FshTrace`) | `AFshOpens` | a host that keeps `trace` sees `> ` and `< ` lines; a host below `trace` sees no traffic line |
 
 ### Hardware tests (suite `FshHardware`, `rfbench_hw_fsh`)
@@ -674,3 +743,6 @@ needs the setup `fsh_input_10db` and skips unless `RFBENCH_RF_SETUP` names it (p
 | `AFshCoercesAWindowWithStartAboveStop` | basic | write `sweep.start` above `sweep.stop`: the entries `coerced`, the FSH holds the window [start, start + 10 Hz]; write `sweep.stop` below `sweep.start`: `coerced`, it holds [stop − 10 Hz, stop]; restore the window |
 | `AFshContinuousStatusPollSeesADisplayChange` | basic | `status_interval` 300 ms: write `unit.power` `DBM` through the plugin first (P5h2 rule 1: the test writes the unit its conversion assertions need), a continuous watch: after the first poll a second raw connection writes `DISP:TRAC:Y:RLEV -40`, `DISP:TRAC:Y 80` and `UNIT:POW DBUV`; the next poll reports all three with `changed` (the reference level converted to 66.99 dBµV, M11), the sequence raised by one; restore the unit first, then both values |
 | `AFshSwitchesTheGpsReceiverAndReadsBackItsState` | basic | open (the state line and, when connected, the position line are read, §2b step 7); read the seven GPS ids as found; write `gps.receiver` to the opposite of the found state: `applied`, the read-back holds it and `changed` carries it (TearDown writes the found state back, also when an assert fails); write the found state back and read it back; read the position ids again and check the report is consistent — `position.fix` `none` with the coordinates and the satellites without a value, or a fix with all three coordinates and the satellite count; with no GPS receiver connected on the bench the former (M15), logged |
+| `AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference` | basic | open; read the four ids as found and log them (M18); write all four in one combined write in the reverse of the §2c order, each to a value that differs from the one found — the source to `external` when it is `free_run`, else `free_run`; the slope to its opposite; the impedance to 75 when it is 50, else 50; the reference to its opposite — every entry `applied` with the read-back and `changed` carrying its value; write the found values back in one write and read them back; the fixture's `restore_lines` hold the found four |
+| `AFshWritesTheImpedanceAndTheLevelsFollow` | basic | standard write; write `input_impedance` 50 through the plugin first (P5h2 rule 1); one continuous frame (median m50); write 75: one frame whose median differs from m50 by more than 1 dB — the shift logged as M17 — and whose provenance carries `input_impedance` 75; write the impedance found at the start back and read it back; `restore_lines` hold it |
+| `AFshWaitsForAnExternalTriggerAndIsCancelled` | basic | open; read the four as found; `restore_lines` hold them; write `trigger.source` `external` (`applied`); a continuous watch on a thread, `close` 2 s after its start: `cancelled` within 200 ms, no frame, the reports say "waiting for trigger"; write `continuous` false, arm `single_sweep`, a second watch on a thread, `close` 2 s after its `INIT`: `cancelled` within 200 ms, no frame, the writes after the `INIT` are the `*ESR?` polls alone — no trace query (M16); a targeted read of the four answers with the source still `external` (the connection works); write the found source back — the waiting measurement drops with its `ABOR` — and read it back |
