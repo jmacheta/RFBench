@@ -425,7 +425,7 @@ incrementally, one section per step, in the order of doc/analyzer_features.md "P
 | P5p1 | Level unit: `UNIT:POW` as `unit.power`, tag `spectrum.level_unit`; `ref_level`, the plot axis and the frame unit follow (the Units rule of analyzer_features.md into device_model.md); open reads the unit instead of forcing dBm and close leaves it as the session set it | [x] see below |
 | P5p2 | Transducers: primary and secondary state, selection from the `MMEM:CAT?` list, unit; the frame unit follows a field-strength transducer; the Transducers softkey group of webui.md via the `correction.transducer` tag (`groups.ts`) | [x] see below |
 | P5p3 | GPS: receiver switch, position/fix/satellites (tag `device.position`), frequency correction; position in provenance | [x] 3e597fa |
-| P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [ ] |
+| P5p4 | Trigger, input impedance, reference source (settings fields 17–20) | [x] 918e786 |
 | P5p5 | The remaining FSH front-panel functions from analyzer_features.md (trace modes and count, detectors per trace, display, limit lines, …), split further when it is started; it supersedes the document's steps 5–6 (the other analyzers' units and corrections, the RBW filter type and VBW), which stay unscheduled | [ ] |
 
 P5p1 done: 1e7d573 (r1 89f4812). The bench FSH accepts five units without a transducer (dBm, dBµV, dBmV, V, W);
@@ -688,7 +688,7 @@ Fixes:
 - Q1: LibreVNA mode write during a running sweep fails with a stale `*ESR?` reply, so the analyzer mode shows no
   plots (bench 2026-12-13). [x] merge 52fe6b1: `ScpiDialect::abort_grace` (50 ms for LibreVNA) drops the reply
   of an aborted query; hardware test of 8 mode switches under a sweep.
-- Q2: a tile whose view its stream no longer offers (a saved layout, a mode change) picks a view that does. [ ]
+- Q2: a tile whose view its stream no longer offers (a saved layout, a mode change) picks a view that does. [x] 98dd7ef.
 
 Extensions:
 - Q3: zero span on every analyzer (span 0: level vs time, `x` in s, sweep time sets the window). Today only the FSH has
