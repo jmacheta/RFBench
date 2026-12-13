@@ -85,8 +85,8 @@ export async function rpc(page: Page, method: string, params: Record<string, unk
   );
 }
 
-/** The port of the specs' own servers: the shared server's port plus one. */
-export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 1;
+/** The port of the specs' own servers: the shared server's port plus 100, clear of the ports of server/tests/ut_rfb.cpp. */
+export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 100;
 
 /** A server of the spec's own, started and stopped (killed by its PID) by the spec; its sim devices start closed. */
 export class OwnServer {
