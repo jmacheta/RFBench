@@ -2,11 +2,12 @@
 // server; SIGINT and SIGTERM end serve through the shutdown order of doc/server.md#threads.
 
 #include <poll.h>
-#include <signal.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -36,9 +37,12 @@ using rfbench::server::SendQueue;
 // The exit codes: 1 for a run that failed, 2 for a command line the usage does not cover.
 constexpr int exit_error = 1;
 constexpr int exit_usage = 2;
+// The port serve listens on when --port does not name one (doc/server.md#command-line).
+constexpr std::uint16_t default_port = 8080;
 
 // The self-pipe the signal handlers write to; poll on it is what ends serve.
-int signal_pipe[2] = {-1, -1};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the signal handler writes it; it must stay mutable and outlive the handler
+std::array<int, 2> signal_pipe{{-1, -1}};
 
 /**
  * The directory of the running executable; the default plugin and web UI directories hang next to it
@@ -59,7 +63,7 @@ std::filesystem::path executable_dir(std::string const &argv0) {
 // One parsed command line: the subcommand and its options, with the defaults of doc/server.md#command-line.
 struct CommandLine {
   std::string subcommand;
-  std::uint16_t port = 8080;
+  std::uint16_t port = default_port;
   std::string bind = "127.0.0.1";
   std::vector<std::filesystem::path> plugin_dirs;
   std::filesystem::path webui;
@@ -96,6 +100,7 @@ Level level_from_name(std::string const &name) {
  *
  * @return the command line, or nullopt when it is not one the usage covers
  */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): error and usage_text are different outputs; a wrapper type adds noise
 std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string &error, std::string &usage_text) {
   argparse::ArgumentParser program{"rfb", RFBENCH_VERSION};
   program.add_description("Controls RF measurement instruments from a web browser.");
@@ -133,7 +138,7 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
 
   argparse::ArgumentParser serve{"serve", RFBENCH_VERSION, argparse::default_arguments::help};
   serve.add_description("Run the server and the web UI.");
-  std::uint16_t port = 8080;
+  std::uint16_t port = default_port;
   std::string bind = "127.0.0.1";
   std::filesystem::path webui;
   serve.add_argument("--port")
@@ -181,7 +186,7 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   cmd.log_level = level_from_name(level_text);
   cmd.log_file = log_file;
   for (std::string const &dir : plugin_texts) {
-    cmd.plugin_dirs.push_back(std::filesystem::path{dir});
+    cmd.plugin_dirs.emplace_back(dir);
   }
   cmd.configured = address_texts;
   return cmd;
@@ -204,7 +209,7 @@ std::optional<nlohmann::json> wait_answer(std::shared_ptr<SendQueue> const &queu
     if (!message.has_value() || !std::holds_alternative<nlohmann::json>(*message)) {
       continue;
     }
-    nlohmann::json const &text = std::get<nlohmann::json>(*message);
+    auto const &text = std::get<nlohmann::json>(*message);
     if (text.contains("id") && text["id"] == id) {
       return std::optional<nlohmann::json>{text};
     }
@@ -228,11 +233,11 @@ int run_devices(CommandLine const &cmd) {
   // The manager gives the round its 5 s deadline; the wait only covers the queue and the pool.
   auto const answer = wait_answer(queue, 2, std::chrono::seconds(15));
   if (!answer.has_value()) {
-    std::fprintf(stderr, "rfb: the discovery did not answer\n");
+    std::cerr << "rfb: the discovery did not answer\n";
     return exit_error;
   }
   if (answer->contains("error")) {
-    std::fprintf(stderr, "rfb: %s\n", (*answer)["error"].value("message", std::string{}).c_str());
+    std::cerr << "rfb: " << (*answer)["error"].value("message", std::string{}) << '\n';
     return exit_error;
   }
   for (auto const &device : (*answer)["result"].at("devices")) {
@@ -255,7 +260,7 @@ int run_devices(CommandLine const &cmd) {
  * @return the exit code: 0, or 1 when civetweb could not listen
  */
 int run_serve(CommandLine const &cmd) {
-  if (pipe(signal_pipe) != 0) {
+  if (pipe(signal_pipe.data()) != 0) {
     std::perror("rfb: pipe");
     return exit_error;
   }
@@ -277,7 +282,7 @@ int run_serve(CommandLine const &cmd) {
       return exit_error; // the process ends here; the pipe goes with it
     }
     // The server goes first (it stops civetweb), then the manager (worker pool, then every runner).
-    HttpServer server{std::move(*started)};
+    HttpServer const server{std::move(*started)};
     std::string const plugins = [&] {
       std::string names;
       for (std::string const &name : manager.plugins()) {
@@ -287,7 +292,7 @@ int run_serve(CommandLine const &cmd) {
     }();
     rfbench::server::logging::server_log(Level::info, "listening on " + cmd.bind + ":" + std::to_string(server.port()) +
                                                           ", web UI " + cmd.webui.string() + ", plugins: " + plugins);
-    struct pollfd watcher {signal_pipe[0], POLLIN, 0};
+    struct pollfd watcher {.fd = signal_pipe[0], .events = POLLIN, .revents = 0};
     poll(&watcher, 1, -1); // until SIGINT or SIGTERM
   }
   // The pipe closes only after both destructors, so a signal during shutdown cannot write into a reused descriptor.
@@ -298,12 +303,13 @@ int run_serve(CommandLine const &cmd) {
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): a top-level catch would change how an unexpected failure exits, which is out of scope here
 int main(int argc, char **argv) {
   std::string error;
   std::string usage_text;
   auto const cmd = parse_command_line(argc, argv, error, usage_text);
   if (!cmd.has_value()) {
-    std::fprintf(stderr, "rfb: %s\n%s", error.c_str(), usage_text.c_str());
+    std::cerr << "rfb: " << error << '\n' << usage_text;
     return exit_usage;
   }
   CommandLine options = *cmd;

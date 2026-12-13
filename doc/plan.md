@@ -157,7 +157,7 @@ Verification: tests with civetweb's WebSocket client: `AWebSocketClientCompletes
 
 ### P4c — Command line
 
-- [x] Done: c2ddb1f. `rfb devices`, `rfb serve` (`server/main.cpp`); 3 tests in suite `Rfb`. Deviations: civetweb
+- [x] Done: c2ddb1f. `rfb devices`, `rfb serve` (`server/src/main.cpp`); 3 tests in suite `Rfb`. Deviations: civetweb
   built with `SOCKET_TIMEOUT_QUANTUM=100` so `serve` ends within 2 s of SIGINT (2 s by default); `ut_rfb.cpp` and
   `ut_http.cpp` share `http_get` in `server/tests/ws_client.hpp`. On the bench `rfb devices` lists the tinySA, RSA507A,
   FSH20 and sim.

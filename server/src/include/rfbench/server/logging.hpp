@@ -32,7 +32,7 @@ void start(device::Level level, std::filesystem::path const &file);
  * @param level the severity
  * @param message the text
  */
-void server_log(device::Level level, std::string message);
+void server_log(device::Level level, std::string const &message);
 
 /**
  * One line of a plugin's log, on the logger named after it.
@@ -41,7 +41,7 @@ void server_log(device::Level level, std::string message);
  * @param level the severity
  * @param message the text
  */
-void plugin_log(std::string const &plugin, device::Level level, std::string message);
+void plugin_log(std::string const &plugin, device::Level level, std::string const &message);
 
 } // namespace rfbench::server::logging
 

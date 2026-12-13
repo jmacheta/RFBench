@@ -37,42 +37,42 @@ constexpr auto limit = std::chrono::seconds(5);
 class Http : public ::testing::Test {
 protected:
   void SetUp() override {
-    manager_ = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS},
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS},
                                                std::vector<std::string>{});
-    webui_ = std::filesystem::temp_directory_path() / ("rfbench_ut_http_" + std::to_string(static_cast<long>(getpid())));
-    std::filesystem::create_directories(webui_);
-    auto started = HttpServer::start(*manager_, "127.0.0.1", 0, webui_);
+    webui = std::filesystem::temp_directory_path() / ("rfbench_ut_http_" + std::to_string(static_cast<long>(getpid())));
+    std::filesystem::create_directories(webui);
+    auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui);
     ASSERT_TRUE(started.has_value()) << started.error().message;
-    server_ = std::make_unique<HttpServer>(std::move(*started));
+    server = std::make_unique<HttpServer>(std::move(*started));
   }
 
   void TearDown() override {
-    server_.reset(); // stops civetweb and joins the sender threads before the manager goes away
-    manager_.reset();
+    server.reset(); // stops civetweb and joins the sender threads before the manager goes away
+    manager.reset();
     std::error_code ignored;
-    std::filesystem::remove_all(webui_, ignored);
+    std::filesystem::remove_all(webui, ignored);
   }
 
-  [[nodiscard]] nlohmann::json request(int id, std::string const &method,
-                                       nlohmann::json params = nlohmann::json::object()) {
-    return nlohmann::json{{"id", id}, {"method", std::move(method)}, {"params", std::move(params)}};
+  [[nodiscard]] static nlohmann::json request(int id, std::string const &method,
+                                              nlohmann::json params = nlohmann::json::object()) {
+    return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
-  std::unique_ptr<DeviceManager> manager_;
-  std::unique_ptr<HttpServer> server_;
-  std::filesystem::path webui_;
+  std::unique_ptr<DeviceManager> manager;
+  std::unique_ptr<HttpServer> server;
+  std::filesystem::path webui;
 };
 
 TEST_F(Http, AWebSocketClientCompletesHello) {
   WsClient client;
-  ASSERT_TRUE(client.connect(server_->port(), std::chrono::steady_clock::now() + limit));
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
   client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
   EXPECT_FALSE((*answer)["result"]["client"].get<std::string>().empty());
   EXPECT_EQ((*answer)["result"]["protocol"], 1);
-  EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0u);
+  EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
   // The server answers with the plugins it loaded; the sim one is among them.
   bool has_sim = false;
   for (auto const &plugin : (*answer)["result"]["plugins"]) {
@@ -83,7 +83,7 @@ TEST_F(Http, AWebSocketClientCompletesHello) {
 
 TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   WsClient client;
-  ASSERT_TRUE(client.connect(server_->port(), std::chrono::steady_clock::now() + limit));
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
   client.send_raw("{");
   auto const answer = client.wait_answer(nullptr);
   ASSERT_TRUE(answer.has_value());
@@ -91,24 +91,24 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
 }
 
 TEST_F(Http, AServerOnAPortInUseFailsToStart) {
-  auto const second = HttpServer::start(*manager_, "127.0.0.1", server_->port(), webui_);
+  auto const second = HttpServer::start(*manager, "127.0.0.1", server->port(), webui);
   ASSERT_FALSE(second.has_value());
-  EXPECT_NE(second.error().message.find(std::to_string(server_->port())), std::string::npos) << second.error().message;
+  EXPECT_NE(second.error().message.find(std::to_string(server->port())), std::string::npos) << second.error().message;
 }
 
 TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
   WsClient client;
-  ASSERT_TRUE(client.connect(server_->port(), std::chrono::steady_clock::now() + limit));
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
   client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   auto const begin = std::chrono::steady_clock::now();
-  server_.reset();
+  server.reset();
   EXPECT_LT(std::chrono::steady_clock::now() - begin, limit);
 }
 
 TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   WsClient client;
-  ASSERT_TRUE(client.connect(server_->port(), std::chrono::steady_clock::now() + limit));
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
   int next_id = 0;
   auto const ask = [&](std::string const &method, nlohmann::json params = nlohmann::json::object()) {
     int const id = ++next_id;
@@ -180,7 +180,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
 
 TEST_F(Http, AFrameArrivesAsOneBinaryMessage) {
   WsClient client;
-  ASSERT_TRUE(client.connect(server_->port(), std::chrono::steady_clock::now() + limit));
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
   client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   client.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
@@ -199,34 +199,34 @@ TEST_F(Http, AFrameArrivesAsOneBinaryMessage) {
   ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
   EXPECT_EQ(decoded->first, device);
   EXPECT_EQ(decoded->second.stream, "spectrum");
-  EXPECT_GT(decoded->second.sequence, 0u);
+  EXPECT_GT(decoded->second.sequence, 0U);
 }
 
 TEST_F(Http, StaticFilesAreServed) {
   {
-    std::ofstream index{webui_ / "index.html"};
+    std::ofstream index{webui / "index.html"};
     index << "<html><body>rfbench webui</body></html>\n";
   }
 
   std::string body;
-  EXPECT_EQ(http_get(server_->port(), "/", body), 200);
+  EXPECT_EQ(http_get(server->port(), "/", body), 200);
   EXPECT_NE(body.find("rfbench webui"), std::string::npos) << body;
 
   body.clear();
-  EXPECT_EQ(http_get(server_->port(), "/no-such-file.html", body), 404);
+  EXPECT_EQ(http_get(server->port(), "/no-such-file.html", body), 404);
 
   // A file next to the webui directory is out of the document root.
-  std::filesystem::path const outside = webui_.parent_path() / (webui_.filename().string() + "_secret.txt");
+  std::filesystem::path const outside = webui.parent_path() / (webui.filename().string() + "_secret.txt");
   { std::ofstream{outside} << "secret\n"; }
   body.clear();
-  EXPECT_EQ(http_get(server_->port(), "/../" + outside.filename().string(), body), 404);
+  EXPECT_EQ(http_get(server->port(), "/../" + outside.filename().string(), body), 404);
   std::filesystem::remove(outside);
 
   // A directory is not listed.
-  std::filesystem::create_directories(webui_ / "assets");
-  { std::ofstream{webui_ / "assets" / "a.js"} << "x\n"; }
+  std::filesystem::create_directories(webui / "assets");
+  { std::ofstream{webui / "assets" / "a.js"} << "x\n"; }
   body.clear();
-  int const status = http_get(server_->port(), "/assets/", body);
+  int const status = http_get(server->port(), "/assets/", body);
   EXPECT_TRUE(status == 403 || status == 404) << status;
   EXPECT_EQ(body.find("a.js"), std::string::npos) << body;
 }

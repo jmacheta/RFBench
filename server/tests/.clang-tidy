@@ -1,5 +1,4 @@
-# Test code relaxes the three checks of the repository root's configuration that the sim and tinysa tests relax, as the
-# root configuration instructs; the rest of this file's warnings are the server's P5v7 cleanup backlog, not relaxed here.
+# Test code relaxes three checks of the repository root's configuration; every other warning is fixed in the tests.
 # bugprone-unchecked-optional-access: it flags x.value(), which the conventions allow (it throws and gtest reports the
 # failure), and it does not see ASSERT_TRUE(x.has_value()) as a check; clang-tidy 21 has no option to ignore value().
 # readability-magic-numbers: the expected values of a test are the literal numbers it pins down.

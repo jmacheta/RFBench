@@ -26,9 +26,9 @@ public:
   WsClient &operator=(WsClient const &) = delete;
 
   ~WsClient() {
-    if (conn_ != nullptr) {
-      mg_close_connection(conn_); // joins civetweb's client thread
-      conn_ = nullptr;
+    if (conn != nullptr) {
+      mg_close_connection(conn); // joins civetweb's client thread
+      conn = nullptr;
     }
   }
 
@@ -43,9 +43,9 @@ public:
   bool connect(std::uint16_t port, std::chrono::steady_clock::time_point end) {
     while (std::chrono::steady_clock::now() < end) {
       char error[256] = {0};
-      conn_ = mg_connect_websocket_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error), "/ws", nullptr,
+      conn = mg_connect_websocket_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error), "/ws", nullptr,
                                           &WsClient::on_data, &WsClient::on_close, this);
-      if (conn_ != nullptr) {
+      if (conn != nullptr) {
         return true;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -53,7 +53,7 @@ public:
     return false;
   }
 
-  [[nodiscard]] bool connected() const { return conn_ != nullptr; }
+  [[nodiscard]] bool connected() const { return conn != nullptr; }
 
   /**
    * Sends one text message to the server.
@@ -68,7 +68,7 @@ public:
    * @param text the message bytes
    */
   void send_raw(std::string const &text) {
-    mg_websocket_client_write(conn_, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size());
+    mg_websocket_client_write(conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size());
   }
 
   /**
@@ -80,22 +80,22 @@ public:
    */
   std::optional<nlohmann::json> wait_answer(nlohmann::json const &id) {
     auto const end = std::chrono::steady_clock::now() + limit;
-    std::unique_lock lock{mutex_};
+    std::unique_lock lock{mutex};
     for (;;) {
-      auto const found = std::find_if(texts_.begin(), texts_.end(),
+      auto const found = std::find_if(texts.begin(), texts.end(),
                                       [id](nlohmann::json const &message) {
                                         return message.contains("id") && message["id"] == id;
                                       });
-      if (found != texts_.end()) {
+      if (found != texts.end()) {
         nlohmann::json answer = *found;
-        texts_.erase(found);
+        texts.erase(found);
         return std::optional<nlohmann::json>{std::move(answer)};
       }
       auto const left = end - std::chrono::steady_clock::now();
-      if (left <= std::chrono::milliseconds::zero() || closed_) {
+      if (left <= std::chrono::milliseconds::zero() || closed) {
         return std::nullopt;
       }
-      cv_.wait_for(lock, left);
+      cv.wait_for(lock, left);
     }
   }
 
@@ -106,18 +106,18 @@ public:
    */
   std::optional<std::string> wait_binary() {
     auto const end = std::chrono::steady_clock::now() + limit;
-    std::unique_lock lock{mutex_};
+    std::unique_lock lock{mutex};
     for (;;) {
-      if (!binary_.empty()) {
-        std::string frame = std::move(binary_.front());
-        binary_.pop_front();
+      if (!binary.empty()) {
+        std::string frame = std::move(binary.front());
+        binary.pop_front();
         return std::optional<std::string>{std::move(frame)};
       }
       auto const left = end - std::chrono::steady_clock::now();
-      if (left <= std::chrono::milliseconds::zero() || closed_) {
+      if (left <= std::chrono::milliseconds::zero() || closed) {
         return std::nullopt;
       }
-      cv_.wait_for(lock, left);
+      cv.wait_for(lock, left);
     }
   }
 
@@ -126,37 +126,37 @@ private:
     auto *self = static_cast<WsClient *>(user);
     std::string const payload(data, data_len);
     {
-      std::lock_guard lock{self->mutex_};
+      std::lock_guard lock{self->mutex};
       if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_BINARY) {
-        self->binary_.push_back(payload);
+        self->binary.push_back(payload);
       } else if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_TEXT) {
         auto const message = nlohmann::json::parse(payload, nullptr, false);
         if (!message.is_discarded()) {
-          self->texts_.push_back(message);
+          self->texts.push_back(message);
         }
       }
     }
-    self->cv_.notify_all();
+    self->cv.notify_all();
     return 1;
   }
 
   static void on_close(const struct mg_connection *, void *user) {
     auto *self = static_cast<WsClient *>(user);
     {
-      std::lock_guard lock{self->mutex_};
-      self->closed_ = true;
+      std::lock_guard lock{self->mutex};
+      self->closed = true;
     }
-    self->cv_.notify_all();
+    self->cv.notify_all();
   }
 
   static constexpr auto limit = std::chrono::seconds(5);
 
-  struct mg_connection *conn_ = nullptr;
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::deque<nlohmann::json> texts_;
-  std::deque<std::string> binary_;
-  bool closed_ = false;
+  struct mg_connection *conn = nullptr;
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::deque<nlohmann::json> texts;
+  std::deque<std::string> binary;
+  bool closed = false;
 };
 
 /**

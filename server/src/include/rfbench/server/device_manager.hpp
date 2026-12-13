@@ -64,7 +64,7 @@ public:
    * @param modes the delivery mode of every stream of that device: "latest", "all" or "none"
    * @param only_new when true, only the streams that have no mode yet are set
    */
-  void set_streams(std::string const &device, std::map<device::Id, std::string> modes, bool only_new = false);
+  void set_streams(std::string const &device, std::map<device::Id, std::string> const &modes, bool only_new = false);
 
   /**
    * Tells whether the client receives the frames of one stream of a device.
@@ -95,12 +95,12 @@ private:
     EncodedFrame bytes;
   };
 
-  mutable std::mutex mutex_;
-  std::condition_variable cv_;
-  std::deque<nlohmann::json> text_;
-  std::deque<Frame> frames_;
-  std::map<std::pair<std::string, device::Id>, std::string> modes_; // per (device, stream): latest, all or none
-  bool closed_ = false;
+  mutable std::mutex mutex;
+  std::condition_variable cv;
+  std::deque<nlohmann::json> text;
+  std::deque<Frame> frames;
+  std::map<std::pair<std::string, device::Id>, std::string> stream_modes; // per (device, stream): latest, all or none
+  bool closed = false;
 };
 
 // Loads the plugins, runs one DeviceRunner per open device and speaks the protocol to its clients.
@@ -161,7 +161,7 @@ public:
 private:
   class Impl;
 
-  std::unique_ptr<Impl> impl_;
+  std::unique_ptr<Impl> impl;
 };
 
 } // namespace rfbench::server

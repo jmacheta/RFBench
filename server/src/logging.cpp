@@ -5,7 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -18,11 +18,14 @@ namespace rfbench::server::logging {
 namespace {
 
 // The line of a log entry: the time, the level in colour, the logger and the message.
-constexpr char pattern[] = "%H:%M:%S.%e %^%-7l%$ [%n] %v";
+constexpr std::string_view pattern = "%H:%M:%S.%e %^%-7l%$ [%n] %v";
 
 // The sinks every logger writes to; empty until start() ran, so a line goes nowhere then.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the module's sink list, filled by start() and read by every logger
 std::vector<spdlog::sink_ptr> sinks;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the kept level, set by start() and read on every write
 std::atomic<device::Level> kept = device::Level::debug;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): guards the registry look-up-or-make in logger_of
 std::mutex mutex;
 
 // One device Level as the spdlog level of the same name.
@@ -55,7 +58,7 @@ std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
   }
   auto created = std::make_shared<spdlog::logger>(name, sinks.begin(), sinks.end());
   created->set_level(to_spdlog(kept));
-  created->set_pattern(pattern);
+  created->set_pattern(std::string{pattern});
   created->flush_on(spdlog::level::warn); // the rest is flushed every second (start)
   spdlog::register_logger(created);
   return created;
@@ -68,22 +71,22 @@ std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
  * @param level the message's level
  * @param message what to write
  */
-void write(std::string const &name, device::Level level, std::string message) {
+void write(std::string const &name, device::Level level, std::string const &message) {
   if (level < kept) {
     return;
   }
   std::shared_ptr<spdlog::logger> logger;
   {
-    std::lock_guard lock{mutex}; // the registry is thread safe; its look-up-or-make is not
+    std::scoped_lock const lock{mutex}; // the registry is thread safe; its look-up-or-make is not
     logger = logger_of(name);
   }
-  logger->log(to_spdlog(level), std::move(message)); // the sinks lock themselves; no global lock while writing
+  logger->log(to_spdlog(level), message); // the sinks lock themselves; no global lock while writing
 }
 
 } // namespace
 
 void start(device::Level level, std::filesystem::path const &file) {
-  std::lock_guard lock{mutex};
+  std::scoped_lock const lock{mutex};
   kept = level;
   sinks.clear();
   sinks.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
@@ -97,10 +100,10 @@ void start(device::Level level, std::filesystem::path const &file) {
 
 device::Level level() { return kept; }
 
-void server_log(device::Level level, std::string message) { write("server", level, std::move(message)); }
+void server_log(device::Level level, std::string const &message) { write("server", level, message); }
 
-void plugin_log(std::string const &plugin, device::Level level, std::string message) {
-  write(plugin, level, std::move(message));
+void plugin_log(std::string const &plugin, device::Level level, std::string const &message) {
+  write(plugin, level, message);
 }
 
 } // namespace rfbench::server::logging

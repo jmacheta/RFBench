@@ -44,9 +44,9 @@ public:
 private:
   class Impl;
 
-  explicit HttpServer(std::unique_ptr<Impl> impl);
+  explicit HttpServer(std::unique_ptr<Impl> owned);
 
-  std::unique_ptr<Impl> impl_;
+  std::unique_ptr<Impl> impl;
 };
 
 } // namespace rfbench::server

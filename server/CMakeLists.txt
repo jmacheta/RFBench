@@ -1,7 +1,11 @@
 # The server core (doc/server.md): the device manager, the protocol and the HTTP/WebSocket server, and the rfb command
-# line (doc/server.md#command-line).
+# line (doc/server.md#command-line). The sources are split by concern (doc/architecture.md#project-layout): the device
+# manager and its clients, the send queue, discovery and the device list, open and close and control, watch and the frame
+# fan-out, the writes and actions, and the answering and logging of requests.
 # argparse: the rfb command line (doc/server.md#command-line); spdlog: the server's logging (doc/server.md#logging), the
 # std::format backend keeps the project free of fmt; civetweb: the HTTP and WebSocket layer (doc/server.md#civetweb).
+project(server LANGUAGES CXX)
+
 CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYSTEM YES)
 CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM YES
   OPTIONS "SPDLOG_USE_STD_FORMAT ON" "SPDLOG_BUILD_SHARED OFF")
@@ -11,25 +15,29 @@ CPMAddPackage(NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SY
   OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF"
           "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF" "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF")
 unset(CMAKE_POLICY_VERSION_MINIMUM)
-add_library(rfbench_server STATIC device_manager.cpp http_server.cpp logging.cpp)
-target_sources(
+add_library(rfbench_server STATIC
+  src/device_manager.cpp
+  src/send_queue.cpp
+  src/discovery.cpp
+  src/open_close.cpp
+  src/watch.cpp
+  src/write_action.cpp
+  src/request_log.cpp
+  src/http_server.cpp
+  src/logging.cpp
+)
+target_include_directories(
   rfbench_server
-  PUBLIC FILE_SET
-         HEADERS
-         BASE_DIRS
-         include
-         FILES
-         include/rfbench/server/device_manager.hpp
-         include/rfbench/server/http_server.hpp
-         include/rfbench/server/logging.hpp
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_compile_features(rfbench_server PUBLIC cxx_std_26)
 target_link_libraries(rfbench_server PUBLIC rfbench_device PRIVATE civetweb-c-library spdlog::spdlog)
-target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 
-add_executable(rfb main.cpp)
+add_executable(rfb src/main.cpp)
 target_link_libraries(rfb PRIVATE rfbench_server argparse::argparse)
-target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 
 # civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c),
 # so mg_stop would outlast the 2 s the SIGINT shutdown must stay within; a 100 ms quantum keeps shutdown prompt.
@@ -45,7 +53,7 @@ if (RFBENCH_TESTS)
     PRIVATE
       RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>"
       RFBENCH_RFB="$<TARGET_FILE:rfb>"
-      RFBENCH_VERSION="${PROJECT_VERSION}"
+      RFBENCH_VERSION="${RFBench_VERSION}"
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfb)
   # The frame statistics are logged every 10 s, so their test watches a device for 11 s and carries the slow label.

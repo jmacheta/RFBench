@@ -99,8 +99,8 @@ civetweb v1.16 needs
 
 ## Layout
 
-`server/` builds the static library `rfbench_server` (headers `server/include/rfbench/server/device_manager.hpp` for the core
-API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d) and the executable `rfb` (`server/main.cpp`, P4c). P4b adds:
+`server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
+(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp` — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -130,7 +130,7 @@ class SendQueue {                                   // one per client; thread sa
 public:
   void push_text(nlohmann::json message);           // merges device.values as in "Send queue per client"
   void push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame);
-  void set_streams(std::string const &device, std::map<device::Id, std::string> modes, bool only_new = false);   // "latest", "all", "none"; only_new keeps the streams that have a mode
+  void set_streams(std::string const &device, std::map<device::Id, std::string> const &modes, bool only_new = false);   // "latest", "all", "none"; only_new keeps the streams that have a mode
   bool wants(std::string const &device, device::Id const &stream) const;   // true when the client receives that stream
   std::optional<Outgoing> pop(std::chrono::milliseconds timeout);  // text first in order, then frames; nullopt on timeout or close
   void close();

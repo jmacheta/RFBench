@@ -1,5 +1,6 @@
 #include "rfbench/server/http_server.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -16,12 +17,15 @@
 namespace rfbench::server {
 namespace {
 
+// The low four bits of a WebSocket frame's first byte hold the opcode; the rest are flags.
+constexpr unsigned const websocket_opcode_mask = 0xFU;
+
 // One WebSocket client of the server: its id, its send queue and the thread that sends the queue's messages to it.
 struct WsClient {
   ClientId id;
   std::shared_ptr<SendQueue> queue;
   std::string peer;           // "<address>:<port>" at connect, for the line of a client leaving
-  struct mg_connection *conn; // owned by civetweb; valid until the close handler returns
+  struct mg_connection *conn = nullptr; // owned by civetweb; valid until the close handler returns
   std::atomic_bool stopping{false};
   std::jthread sender;
 };
@@ -45,12 +49,14 @@ std::string peer_of(struct mg_connection *conn) {
 
 class HttpServer::Impl {
 public:
-  Impl(DeviceManager &manager, mg_context *ctx, std::uint16_t port) : manager_(manager), ctx_(ctx), port_(port) {}
+  Impl(DeviceManager &manager, mg_context *ctx, std::uint16_t port) : manager(manager), ctx(ctx), bound_port(port) {}
   ~Impl();
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
+  Impl(Impl &&) = delete;
+  Impl &operator=(Impl &&) = delete;
 
-  [[nodiscard]] std::uint16_t port() const { return port_; }
+  [[nodiscard]] std::uint16_t port() const { return bound_port; }
 
 private:
   static void ws_ready(struct mg_connection *conn, void *cbdata);
@@ -58,27 +64,27 @@ private:
   static void ws_close(const struct mg_connection *conn, void *cbdata);
 
   void stop_client(WsClient *client);
-  void send_messages(WsClient &client);
+  static void send_messages(WsClient &client);
 
   friend class HttpServer;
 
-  DeviceManager &manager_;
-  mg_context *ctx_;
-  std::uint16_t port_;
-  std::mutex mutex_;
-  std::set<WsClient *> clients_;
+  DeviceManager &manager;
+  mg_context *ctx;
+  std::uint16_t bound_port;
+  std::mutex mutex;
+  std::set<WsClient *> clients;
 };
 
 HttpServer::Impl::~Impl() {
-  if (ctx_ != nullptr) {
-    mg_stop(ctx_); // closes every connection; each close handler stops its client
-    ctx_ = nullptr;
+  if (ctx != nullptr) {
+    mg_stop(ctx); // closes every connection; each close handler stops its client
+    ctx = nullptr;
   }
   // A client whose close handler did not run is stopped here, so that no sender thread outlives the server.
   std::vector<WsClient *> left;
   {
-    std::lock_guard lock{mutex_};
-    left.assign(clients_.begin(), clients_.end());
+    std::scoped_lock const lock{mutex};
+    left.assign(clients.begin(), clients.end());
   }
   for (WsClient *client : left) {
     stop_client(client);
@@ -94,17 +100,17 @@ HttpServer::Impl::~Impl() {
 void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = new WsClient;
-  client->id = self->manager_.connect();
-  client->queue = self->manager_.queue(client->id);
+  client->id = self->manager.connect();
+  client->queue = self->manager.queue(client->id);
   client->conn = conn;
   client->peer = peer_of(conn); // the connection may be gone when it leaves, so the address is kept here
   {
-    std::lock_guard lock{self->mutex_};
-    self->clients_.insert(client);
+    std::scoped_lock const lock{self->mutex};
+    self->clients.insert(client);
   }
   mg_set_user_connection_data(conn, client);
   logging::server_log(device::Level::info, "client " + client->id + " connected from " + client->peer);
-  client->sender = std::jthread([self, client] { self->send_messages(*client); });
+  client->sender = std::jthread([client] { Impl::send_messages(*client); });
 }
 
 /**
@@ -122,7 +128,7 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
 int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
-  if (client == nullptr || (bits & 0xF) != MG_WEBSOCKET_OPCODE_TEXT) {
+  if (client == nullptr || (static_cast<unsigned>(bits) & websocket_opcode_mask) != MG_WEBSOCKET_OPCODE_TEXT) {
     return 1; // the protocol sends only text to the server; keep the connection open
   }
   std::string const payload(data, data_len);
@@ -132,7 +138,7 @@ int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, 
                               {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
     return 1;
   }
-  self->manager_.request(client->id, message);
+  self->manager.request(client->id, message);
   return 1;
 }
 
@@ -152,13 +158,13 @@ void HttpServer::Impl::ws_close(const struct mg_connection *conn, void *cbdata) 
  */
 void HttpServer::Impl::stop_client(WsClient *client) {
   client->stopping.store(true);
-  manager_.disconnect(client->id);
+  manager.disconnect(client->id);
   if (client->sender.joinable()) {
     client->sender.join();
   }
   {
-    std::lock_guard lock{mutex_};
-    clients_.erase(client);
+    std::scoped_lock const lock{mutex};
+    clients.erase(client);
   }
   logging::server_log(device::Level::info, "client " + client->id + " left " + client->peer);
   delete client;
@@ -179,13 +185,13 @@ void HttpServer::Impl::send_messages(WsClient &client) {
       continue;
     }
     if (std::holds_alternative<EncodedFrame>(*message)) {
-      EncodedFrame const &frame = std::get<EncodedFrame>(*message);
+      auto const &frame = std::get<EncodedFrame>(*message);
       if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()) <= 0) {
         break; // the client is gone
       }
       continue;
     }
-    nlohmann::json const &text_message = std::get<nlohmann::json>(*message);
+    auto const &text_message = std::get<nlohmann::json>(*message);
     std::string const text = text_message.dump();
     if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()) <= 0) {
       break;
@@ -199,31 +205,33 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   std::string const root = webui.string();
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays): mg_start takes a null-terminated C array
   const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
                            root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1", nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
   if (ctx == nullptr) {
-    return std::unexpected(device::Error{device::Code::io_error, "civetweb could not listen on " + listening, {}});
+    return std::unexpected(
+        device::Error{.code = device::Code::io_error, .message = "civetweb could not listen on " + listening, .id = {}});
   }
-  struct mg_server_port bound[1] = {};
-  if (mg_get_server_ports(ctx, 1, bound) < 1) {
+  std::array<mg_server_port, 1> bound{};
+  if (mg_get_server_ports(ctx, 1, bound.data()) < 1) {
     mg_stop(ctx);
     return std::unexpected(
-        device::Error{device::Code::io_error, "civetweb reports no listening port for " + listening, {}});
+        device::Error{.code = device::Code::io_error, .message = "civetweb reports no listening port for " + listening, .id = {}});
   }
   auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
   mg_set_websocket_handler(ctx, "/ws", nullptr, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
   return HttpServer(std::move(impl));
 }
 
-HttpServer::HttpServer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+HttpServer::HttpServer(std::unique_ptr<Impl> owned) : impl(std::move(owned)) {}
 
 HttpServer::HttpServer(HttpServer &&) noexcept = default;
 HttpServer &HttpServer::operator=(HttpServer &&) noexcept = default;
 HttpServer::~HttpServer() = default;
 
 std::uint16_t HttpServer::port() const {
-  return impl_->port();
+  return impl->port();
 }
 
 } // namespace rfbench::server
