@@ -1,0 +1,285 @@
+<script lang="ts">
+  import { getContext, onDestroy } from "svelte";
+  import Panel from "./Panel.svelte";
+  import { formatQuantity, formatValue } from "./lib/format";
+  import { softkeyGroups } from "./lib/groups";
+  import { deviceColor } from "./lib/name";
+  import { stateChips } from "./lib/rail";
+  import type { SessionPool } from "./lib/session.svelte";
+
+  // One card of the device rail (doc/webui.md#workspace): the device's name and colour, its control, Run/Stop and
+  // Single, its state chips, and the schema's groups as keys that open their fields inside the card. It holds a share
+  // of its device's session for as long as it lives.
+  let {
+    deviceId,
+    address,
+    rung,
+  }: {
+    deviceId: string;
+    address: string;
+    rung: boolean;
+  } = $props();
+
+  const pool = getContext<SessionPool>("pool");
+  // The device of a card does not change while the component lives: the rail keys its cards by the session id.
+  // svelte-ignore state_referenced_locally
+  const heldId = deviceId;
+  const session = pool.acquire(heldId);
+  onDestroy(() => pool.release(heldId));
+
+  let cardEl = $state<HTMLElement | null>(null);
+
+  const groups = $derived(session.schema === null ? [] : softkeyGroups(session.schema));
+  const chips = $derived(stateChips(session.schema, session.values));
+  // The colour of the device: its edge and its ring, the same colour as its tiles' dots.
+  const color = $derived(deviceColor(session.deviceId));
+
+  // The ring ties the focused tile to its device: when the ring comes to this card, it scrolls into view.
+  $effect(() => {
+    if (rung) {
+      cardEl?.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  /** Closes the open groups on Escape, as an analyzer's menu does. */
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && session.openGroups.length > 0) {
+      session.closeAllGroups();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
+  <header class="cardhead">
+    <span class="dot" style:background={color}></span>
+    <h2 title={session.deviceId}>{session.deviceName}</h2>
+    <span class="spacer"></span>
+    <button class="refresh" onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
+    {#if session.hasControl}
+      <span class="in-control" title="You control {session.deviceName}">In control</span>
+      <button onclick={() => session.releaseControl()}>Release control</button>
+    {:else}
+      <button onclick={() => session.takeControl()}>Take control</button>
+    {/if}
+  </header>
+  <div class="cardcontrols">
+    {#each chips as chip (chip.id)}
+      <span class="chip" class:cal={chip.cal}>{chip.label}</span>
+    {/each}
+    <span class="spacer"></span>
+    {#if session.runParameter !== null}
+      <!-- The title sits on a span: a disabled button shows none in every browser. -->
+      <span title={session.hasControl ? `${session.continuous === false ? "Run" : "Stop"} the sweep of ${session.deviceName} (Alt+R)` : `Take control of ${session.deviceName} to run or stop it`}>
+        <button class="run-stop" disabled={!session.hasControl} onclick={() => session.setContinuous(session.continuous !== true)}>{session.continuous === false ? "Run" : "Stop"}</button>
+      </span>
+    {/if}
+    {#if session.singleAction !== null}
+      <span title={session.hasControl ? `One sweep of ${session.deviceName} (Alt+S)` : `Take control of ${session.deviceName} to start a single sweep`}>
+        <button class="single" disabled={!session.hasControl} onclick={() => session.runSingle()}>Single</button>
+      </span>
+    {/if}
+  </div>
+  {#if session.error !== null}
+    <p role="alert">{session.error}</p>
+  {/if}
+  {#if session.takeError !== null}
+    <p role="alert">{session.takeError}</p>
+  {/if}
+  <!-- The status strip of the device: the busy countdown, the running operations with their Cancel buttons and the
+       outcome of the last one, visible whichever group is open or closed (doc/plan.md#p5l). -->
+  {#if session.stripVisible}
+    <div class="status-strip" role="status" aria-label="Operation status">
+      {#if session.busy !== null}
+        <span class="busy">{session.busyText}</span>
+      {/if}
+      {#each Object.entries(session.running) as [operationId, op] (operationId)}
+        <span class="operation">
+          <span>{op.label}</span>
+          {#if op.fraction !== null}
+            <progress value={op.fraction} max={1}></progress>
+          {:else}
+            <progress></progress>
+          {/if}
+          {#if op.note !== ""}
+            <span class="note">{op.note}</span>
+          {/if}
+          {#if op.cancellable}
+            <button onclick={() => session.cancelOperation(operationId)}>Cancel</button>
+          {/if}
+        </span>
+      {/each}
+      {#if session.operationStatus !== null}
+        <span class={session.operationStatus.error ? "operation-error" : "operation-result"}>
+          {session.operationStatus.label}: {session.operationStatus.text}
+        </span>
+      {/if}
+    </div>
+  {/if}
+  <div class="keys" role="toolbar" aria-label="Softkeys">
+    {#each groups as group (group.id)}
+      <button aria-pressed={session.openGroups.includes(group.id)} onclick={() => session.toggleGroup(group.id)}>
+        {group.label}
+      </button>
+    {/each}
+    <!-- The raw values list lives behind this key, closed by default (doc/plan.md#p5l). -->
+    <button aria-pressed={session.detailsOpen} onclick={() => (session.detailsOpen = !session.detailsOpen)}>Details</button>
+  </div>
+  {#if session.schema !== null}
+    <div class="fields">
+      {#each session.openGroups as groupId (groupId)}
+        <Panel
+          client={session.client}
+          deviceId={session.deviceId}
+          values={session.values}
+          schema={session.schema}
+          hasControl={session.hasControl}
+          openGroup={groupId}
+          onSettingsSequence={session.noteWrite}
+          onRun={(action) => session.runAction(action)}
+        />
+      {/each}
+    </div>
+  {/if}
+  {#if session.detailsOpen}
+    {#if session.valueIds.length === 0}
+      <p>No values yet.</p>
+    {:else}
+      <ul class="values-list" aria-label="Device values">
+        {#each session.valueIds as id (id)}
+          <li>
+            {id} = {typeof session.values[id] === "number" ? formatQuantity(session.values[id], session.units[id] ?? "") : formatValue(session.values[id])}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .card {
+    background: var(--surface);
+    border: var(--border-w) solid var(--border);
+    border-left: 4px solid var(--card-color);
+    border-radius: var(--radius);
+    padding: var(--pad);
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    flex: none;
+  }
+  .card.rung {
+    box-shadow: 0 0 0 2px var(--card-color);
+  }
+  .cardhead {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .cardhead h2 {
+    margin: 0;
+    font-size: 0.95em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .dot {
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+  }
+  .cardcontrols {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .chip {
+    font-size: 0.75em;
+    padding: 0 0.4em;
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .chip.cal {
+    background: var(--accent);
+    color: var(--surface);
+  }
+  .in-control {
+    font-size: 0.75em;
+    padding: 0 0.4em;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: var(--surface);
+    white-space: nowrap;
+  }
+  .spacer {
+    margin-left: auto;
+  }
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+  }
+  .keys button {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 0.72em;
+    padding: 0.15rem 0.45rem;
+  }
+  .keys button[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
+    border-color: var(--key-active-bg);
+  }
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .status-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    background: var(--surface-2);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.25rem 0.5rem;
+    font-size: 0.85em;
+  }
+  .operation {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .note {
+    color: var(--text-dim);
+  }
+  .operation-error {
+    color: #d13c1e;
+  }
+  .operation-result {
+    color: var(--text-dim);
+  }
+  .busy {
+    color: var(--text-dim);
+  }
+  .values-list {
+    font-family: var(--font-readout);
+    font-size: 0.75em;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    max-height: 10rem;
+  }
+  .values-list li {
+    overflow-wrap: anywhere;
+  }
+</style>

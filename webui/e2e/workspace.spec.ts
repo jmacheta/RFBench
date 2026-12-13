@@ -198,7 +198,7 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
   }
 });
 
-test("the focused tile drives the sidebar and the settings line", async ({ page }) => {
+test("the focused tile rings its card", async ({ page }) => {
   await openAndTakeControl(page);
   const second = await openSecondDevice(page);
   try {
@@ -206,23 +206,25 @@ test("the focused tile drives the sidebar and the settings line", async ({ page 
     await page.getByLabel("Device of tile 2").focus();
     await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
-    const heading = page.locator(".device-topbar h2");
+    // Two devices in the tab, two cards; the ring sits on the card of the focused tile.
+    await expect(page.locator(".card")).toHaveCount(2);
     // Using the select of tile 2 focused it; Alt+1 returns to tile 1.
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
-    const first = await heading.getAttribute("title");
+    const ring = page.locator(".card.rung");
+    const first = await ring.getAttribute("data-device");
     expect(first).not.toBe(second);
     await tiles(page).nth(1).click({ position: { x: 40, y: 150 } });
     await expect(tiles(page).nth(1)).toHaveAttribute("data-focused", "true");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "false");
-    await expect(heading).toHaveAttribute("title", second);
-    // The sidebar belongs to the second device now: a group opens its own fields, and the settings line shows its values.
-    await page.getByRole("button", { name: "Frequency", exact: true }).click();
-    await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Current settings")).toContainText("Center");
+    await expect(ring).toHaveAttribute("data-device", second);
+    // The ringed card is the second device's: a group opens its fields there and only there.
+    await page.locator(`.card[data-device="${second}"]`).getByRole("button", { name: "Frequency", exact: true }).click();
+    await expect(page.getByLabel("Center", { exact: true })).toHaveCount(1);
+    await expect(page.locator(`.card[data-device="${second}"]`).getByLabel("Center", { exact: true })).toBeVisible();
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
-    await expect(heading).toHaveAttribute("title", first!);
+    await expect(ring).toHaveAttribute("data-device", first!);
   } finally {
     await closeDevice(page, second);
   }

@@ -1,9 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount, setContext, untrack } from "svelte";
-  import DeviceBar from "./DeviceBar.svelte";
-  import Sidebar from "./Sidebar.svelte";
+  import Rail from "./Rail.svelte";
   import Tree from "./Tree.svelte";
-  import { errorMessage, formatQuantity, formatValue } from "./lib/format";
+  import { errorMessage } from "./lib/format";
   import {
     addTab,
     applyPreset,
@@ -34,8 +33,8 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
 
-  // The workspace of doc/webui.md#workspace: tabs of split-tree layouts, the focused tile's device driving the settings
-  // line, the status strip and the softkey sidebar.
+  // The workspace of doc/webui.md#workspace: tabs of split-tree layouts beside the device rail; the tiles are views
+  // and the focused tile's device is the one its card rings.
   let { client, pool, deviceId, scheme }: { client: ProtocolClient; pool: SessionPool; deviceId: string; scheme: "light" | "dark" } = $props();
 
   // The tiles find the pool in the context.
@@ -61,13 +60,12 @@
   const tiles = $derived(tab === undefined ? [] : tilesOf(tab.root));
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
   const focused = $derived(tiles.find((candidate) => candidate.id === focusId) ?? tiles[0]);
-  // The device that drives the bar and the sidebar: the focused tile's, or the page's own while the tab is made.
+  // The device the page's actions start from: the focused tile's, or the page's own while the tab is made.
   const focusDevice = $derived(focused?.device ?? routeKey);
   const focusSessionId = $derived(focusDevice === null ? null : idOf(devices, focusDevice));
 
-  // The device the bar and the sidebar show: the focused tile's. Focusing a tile whose device is not open keeps the
-  // previous device (the screen would otherwise jump under the pointer, losing the click on that tile's Open button)
-  // until that device closes.
+  // The device the layout actions and Alt+R/Alt+S act on: the focused tile's. Focusing a tile whose device is not open
+  // keeps the previous device until that device closes, so the actions stay on a device that exists.
   let barDeviceId = $state<string | null>(null);
   $effect(() => {
     const id = focusSessionId;
@@ -406,13 +404,8 @@
   </div>
 {:else}
 <div class="device-screen">
-  <DeviceBar session={focusSession} />
   <div class="work-area">
-    {#if focusSession !== null}
-      {#key focusSession.deviceId}
-        <Sidebar session={focusSession} />
-      {/key}
-    {/if}
+    <Rail {tiles} {devices} focusedAddress={focused?.device ?? null} {client} onOpened={() => void listDevices()} />
     <div class="plot-zone">
       <div class="tabs" role="tablist" aria-label="Layouts">
         {#each workspace.tabs as _, index (index)}
@@ -457,21 +450,6 @@
       </div>
     </div>
   </div>
-  {#if focusSession !== null && focusSession.detailsOpen}
-    <div class="details-zone">
-      {#if focusSession.valueIds.length === 0}
-        <p>No values yet.</p>
-      {:else}
-        <ul class="values-list" aria-label="Device values">
-          {#each focusSession.valueIds as id (id)}
-            <li>
-              {id} = {typeof focusSession.values[id] === "number" ? formatQuantity(focusSession.values[id], focusSession.units[id] ?? "") : formatValue(focusSession.values[id])}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-  {/if}
 </div>
 {/if}
 
@@ -489,7 +467,7 @@
     min-height: 0;
     display: grid;
     gap: var(--gap);
-    grid-template-columns: 12.5rem minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
   }
   .plot-zone {
     display: flex;
@@ -569,23 +547,5 @@
     flex: 1;
     display: flex;
     min-width: 0;
-  }
-  .details-zone {
-    flex: none;
-    max-height: 11rem;
-    overflow-y: auto;
-  }
-  .values-list {
-    background: var(--surface);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    padding: var(--pad);
-    font-family: var(--font-readout);
-    font-size: 0.8em;
-    list-style: none;
-    margin: 0;
-  }
-  .values-list li {
-    overflow-wrap: anywhere;
   }
 </style>

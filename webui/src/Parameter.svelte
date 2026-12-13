@@ -208,7 +208,9 @@
     return String(toPos(number));
   }
 
-  const fieldId = $derived(`param-${parameter.id}`);
+  // The id names the field of one device's card: two cards of two devices draw the same parameter ids, and a label
+  // associates with the first element of its id in the document.
+  const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
 </script>
 
 <div class="parameter">
@@ -339,12 +341,12 @@
     padding: 0.2rem 0;
   }
   .parameter label {
-    /* The narrow sidebar leaves no room for wide field labels (doc/plan.md#p5l). */
+    /* The rail's card is narrow: wide field labels would push the controls out of it. */
     min-width: 5.5rem;
     font-size: 0.9em;
   }
-  /* The sidebar is 12.5rem wide: each field control takes a line of its own at the sidebar's width; min-width: 0
-     lets it shrink below its intrinsic one, which flex alone does not do. A switch keeps its own size. */
+  /* The card's field column is narrow: each field control takes a line of its own; min-width: 0 lets it shrink below
+     its intrinsic one, which flex alone does not do. A switch keeps its own size. */
   .parameter input[type="text"],
   .parameter input[type="range"],
   .parameter select {

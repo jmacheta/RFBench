@@ -31,7 +31,7 @@ export function displayName(label: string | undefined, serial: string | undefine
 const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007d79"];
 
 /**
- * The colour of a device's dot, shown by its tiles, the top bar, the settings line and the sidebar.
+ * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card.
  *
  * @param deviceId the device id (`d1`, `d2`, ...)
  *

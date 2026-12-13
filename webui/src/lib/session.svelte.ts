@@ -8,7 +8,6 @@ import { errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
 import type { ActionModel, JsonValue, SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
-import { settingsEntries } from "./settings";
 
 interface SchemaEvent {
   device: string;
@@ -100,8 +99,9 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The open softkey group and the Details pane, both closed by default (doc/plan.md#p5l).
-  openGroup = $state<string | null>(null);
+  // The open softkey groups of the device's card, several at once, and the Details pane, both closed by default
+  // (doc/webui.md#workspace).
+  openGroups = $state<string[]>([]);
   detailsOpen = $state(false);
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
@@ -109,7 +109,6 @@ export class DeviceSession {
   // Assigned in the constructor, after the ids they read.
   readonly hasControl: boolean;
   readonly deviceName: string;
-  readonly settings = $derived(this.schema === null ? [] : settingsEntries(this.schema, this.values));
   // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the Run/Stop
   // and Single buttons exist only for a schema that has them (doc/webui.md#workspace).
   readonly runParameter = $derived(
@@ -122,7 +121,6 @@ export class DeviceSession {
     const value = parameter === undefined ? undefined : this.values[parameter.id];
     return typeof value === "boolean" ? value : null;
   });
-  readonly deviceState = $derived(this.continuous === null ? null : this.continuous ? "continuous" : "armed");
   readonly busyText = $derived.by(() => {
     if (this.busy === null) {
       return "";
@@ -185,9 +183,14 @@ export class DeviceSession {
     this.lastWriteSequence = sequence;
   };
 
-  /** Opens or closes a softkey group: the pressed key toggles it, another key replaces it. */
+  /** Opens or closes a softkey group: the pressed key toggles it; the other groups stay open. */
   toggleGroup = (id: string): void => {
-    this.openGroup = this.openGroup === id ? null : id;
+    this.openGroups = this.openGroups.includes(id) ? this.openGroups.filter((held) => held !== id) : [...this.openGroups, id];
+  };
+
+  /** Closes every open group, as Escape does on an analyzer's menu. */
+  closeAllGroups = (): void => {
+    this.openGroups = [];
   };
 
   /** Starts watching: subscribes to the device's events and asks the server for its schema, values and frames. */

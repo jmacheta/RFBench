@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { openAndTakeControl, openGroup } from "./helpers";
 
-// Step P5l (doc/plan.md#p5l): the softkeys work like an analyzer's — a key opens only its group's fields, the same
-// key or Escape closes it, and the device view fits one screen. The viewport is the 1280×800 of the requirement;
-// every wait stays within 10 s (playwright.config.ts).
+// Step P5l (doc/plan.md#p5l) on the device rail of doc/webui.md#workspace: a card's key opens its group's fields
+// inside the card, several groups may be open, and the card scrolls instead of the page. The viewport is the
+// 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test("a key opens only its group and another key replaces it", async ({ page }) => {
+test("a key opens its group's fields and another key opens its own too", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
@@ -16,19 +16,20 @@ test("a key opens only its group and another key replaces it", async ({ page }) 
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await expect(page.getByLabel("RBW", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
 });
 
-test("the same key again and Escape close the open group", async ({ page }) => {
+test("the same key again and Escape close the open groups", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Frequency", exact: true }).click();
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
   await openGroup(page, "Sweep");
-  await expect(page.getByLabel("Sweep time", { exact: true })).toBeVisible();
+  await openGroup(page, "Frequency");
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
 });
 
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
@@ -39,7 +40,7 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
     return canvas !== null && canvas.width > 0;
   });
   // The page never scrolls and nothing is clipped: the document, the screen and the plot zone all fit their box
-  // (the sidebar's field zone is the one region allowed to scroll, doc/plan.md#p5l).
+  // (the rail is the one region allowed to scroll, doc/webui.md#workspace).
   const overflow = await page.evaluate(() => {
     const screen = document.querySelector(".device-screen") as HTMLElement;
     const plot = document.querySelector(".plot-zone") as HTMLElement;
@@ -59,7 +60,7 @@ test("the status strip shows a running operation with every group closed", async
   // Self test carries no tag, so it is a key of the More group (doc/plan.md#p5l).
   await openGroup(page, "More");
   await page.getByRole("button", { name: "Self test" }).click();
-  // The group closes again, and the strip under the settings line keeps showing the operation (doc/plan.md#p5l).
+  // The group closes again, and the strip in the card keeps showing the operation (doc/plan.md#p5l).
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Self test", exact: true })).toHaveCount(0);
   const strip = page.getByRole("status", { name: "Operation status" });
@@ -69,13 +70,13 @@ test("the status strip shows a running operation with every group closed", async
   await strip.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("a group with more fields than fit scrolls in the sidebar, not on the page", async ({ page }) => {
-  // A viewport too short for the open group's fields: the sidebar's field zone is the scroller.
+test("a group with more fields than fit scrolls in the rail, not on the page", async ({ page }) => {
+  // A viewport too short for the open group's fields: the rail's card column is the scroller.
   await page.setViewportSize({ width: 1280, height: 300 });
   await openAndTakeControl(page);
   await openGroup(page, "More");
-  const fields = page.locator(".fields-zone");
-  expect(await fields.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  const rail = page.locator(".rail-cards");
+  expect(await rail.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
   expect(overflow).toBeLessThanOrEqual(0);
 });

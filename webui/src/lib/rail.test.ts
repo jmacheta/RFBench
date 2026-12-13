@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { makeTile } from "./layout";
+import { railCards, stateChips } from "./rail";
+import type { SchemaJson } from "./panel";
+
+/** An open device as `devices.list` carries it. */
+const device = (id: string, address: string) => ({ id, address, name: address });
+
+describe("railCards", () => {
+  it("gives one card per device of the tab, the open ones in the server's order", () => {
+    const tiles = [makeTile("b", "s", "trace"), makeTile("a", "s", "trace"), makeTile("c", "s", "trace")];
+    // d3 is open but no tile names it, so it has no card; c is not open.
+    const cards = railCards(tiles, [device("d2", "b"), device("d1", "a"), device("d3", "z")]);
+    expect(cards.map((card) => card.address)).toEqual(["b", "a", "c"]);
+    expect(cards.map((card) => card.id)).toEqual(["d2", "d1", null]);
+    expect(cards.map((card) => card.open)).toEqual([true, true, false]);
+  });
+  it("keeps one card per address when the server has an address open twice", () => {
+    const tiles = [makeTile("a", "s", "trace")];
+    const cards = railCards(tiles, [device("d1", "a"), device("d2", "a")]);
+    expect(cards).toEqual([{ open: true, id: "d1", address: "a", name: "a" }]);
+  });
+  it("names the addresses a tab holds that are not open and puts them after the open ones", () => {
+    const tiles = [makeTile("gone", "s", "trace"), makeTile("a", "s", "trace"), makeTile("gone", "s", "waterfall")];
+    const cards = railCards(tiles, [device("d1", "a")]);
+    expect(cards).toEqual([
+      { open: true, id: "d1", address: "a", name: "a" },
+      { open: false, id: null, address: "gone", name: "gone" },
+    ]);
+  });
+});
+
+describe("stateChips", () => {
+  it("shows continuous and armed from the spectrum.continuous value", () => {
+    const schema: SchemaJson = { parameters: [{ id: "continuous", tag: "spectrum.continuous" }] };
+    expect(stateChips(schema, { continuous: true })).toEqual([{ id: "state", label: "continuous", cal: false }]);
+    expect(stateChips(schema, { continuous: false })).toEqual([{ id: "state", label: "armed", cal: false }]);
+    expect(stateChips(schema, {})).toEqual([]);
+  });
+  it("shows streaming for a device that carries only iq streams", () => {
+    const schema: SchemaJson = { streams: [{ id: "rx", kind: "iq" }] };
+    expect(stateChips(schema, {})).toEqual([{ id: "state", label: "streaming", cal: false }]);
+  });
+  it("names the calibration of a vna.calibration parameter and says no correction without one", () => {
+    const schema: SchemaJson = { parameters: [{ id: "calibration.active", tag: "vna.calibration" }] };
+    expect(stateChips(schema, { "calibration.active": "SOLT" })).toEqual([{ id: "correction", label: "cal SOLT", cal: true }]);
+    expect(stateChips(schema, { "calibration.active": "None" })).toEqual([{ id: "correction", label: "no correction", cal: false }]);
+  });
+  it("reads the transducer states for a device without vna.calibration", () => {
+    const schema: SchemaJson = {
+      parameters: [
+        { id: "correction.transducer[1].state", tag: "correction.transducer" },
+        { id: "correction.transducer[2].state", tag: "correction.transducer" },
+      ],
+    };
+    expect(stateChips(schema, { "correction.transducer[1].state": false, "correction.transducer[2].state": true })).toEqual([
+      { id: "correction", label: "correction on", cal: true },
+    ]);
+    expect(stateChips(schema, { "correction.transducer[1].state": false })).toEqual([{ id: "correction", label: "no correction", cal: false }]);
+  });
+  it("says nothing for a schema without either", () => {
+    expect(stateChips({ parameters: [{ id: "trace[1].mode", tag: "spectrum.trace_mode" }] }, {})).toEqual([]);
+    expect(stateChips(null, {})).toEqual([]);
+  });
+});

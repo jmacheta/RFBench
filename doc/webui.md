@@ -44,31 +44,29 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
-  - the top bar: the display name of the device — the `label` and short `serial` of its `devices.list` entry, the
-    schema's `device_label` until that entry arrives, the session id as a tooltip — the "All devices" button (back to
-    the list), Run/Stop and Single, "Take control"/"Release control" and "Refresh". Run/Stop writes the parameter tagged
-    `spectrum.continuous` (the button reads Stop while it is true, Run while it is false) and Single runs the action
-    tagged `spectrum.single_sweep`; each exists only for a schema that has the parameter (writable boolean) or the
-    action, acts on the focused tile's device, and is disabled without control, its tooltip saying to take control.
-    Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused device when this client controls it. A
-    stopped device sends no frames, so every tile of it — trace and waterfall — keeps the last frame, not greyed;
-  - the settings line: the current settings — one entry per tag the schema carries among Center, Span, Start, Stop,
-    RBW, VBW, reference level and sweep time, in that order — and the device state (continuous or armed), in the
-    monospace readout form;
-  - the status strip: the busy countdown, every running operation with its progress and, when it is cancellable, its
-    Cancel button, and the outcome of the last one; it stays visible whichever group is open or closed;
-  - the work area: the narrow sidebar left with the softkey keys and, under them, the fields of the open group; the
-    plot right. The sidebar's field zone scrolls on its own when a group has more fields than fit, so the page itself
-    never scrolls at 1280×800;
-  - the Details pane under the work area when the Details key is pressed: the device's values as a plain list, and
-    the provenance of the shown frame under every plot.
-  - The panel is built from the schema: the softkey keys are the groups of the parameters' tags (Frequency, Bandwidth,
-    Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key opens
-    only its group's fields, the same key or Escape closes it. The bar also holds the Details key and a disabled
-    `Markers…` placeholder key for the layer-2 steps (doc/plan.md#p6). A key appears only for a group the schema fills: a group
-    with no parameter and no action has no key, so an SDR — which carries no `correction.transducer` — has no Transducers
-    key.
+- **Device**: the workspace of doc/plan.md#p5l: the device rail left, one card per device of the active tab, and the
+  tile grid right; the tiles are views only and carry no device chrome (Workspace below).
+  - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
+    entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
+    and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
+    the state chips — the correction or calibration state (`vna.calibration`, or the transducer states) and the run
+    state (continuous or armed, streaming for a device with only iq streams) — and Run/Stop and Single; then the
+    schema's groups as keys that open their fields inside the card, several at once, the card scrolling when they need
+    more room than the rail has; then, behind the Details key, the device's values as a plain list;
+  - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
+    false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
+    parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control.
+    Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused tile's device when this client controls it.
+    A stopped device sends no frames, so every tile of it — trace and waterfall — keeps the last frame, not greyed;
+  - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
+    cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
+    closed; the provenance of the shown frame stands under every plot;
+  - the card is built from the schema: the keys are the groups of the parameters' tags (Frequency, Bandwidth,
+    Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key toggles
+    its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
+    key; the markers and measurements of the layer-2 steps (doc/plan.md#p6) get their key there when the step comes.
+    A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
+    which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
     (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
@@ -83,11 +81,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     zeros dropped, then the unit: `100 MHz`, `433.92 MHz`, `2.4 GHz`, `999 Hz`, `200 ms`; `dB` units stay plain
     (`-30 dBm`). A value of an empty unit stays plain when it is an integer (`450`); a non-integer of an empty unit
     takes the prefix rule with no unit appended; 0 shows plain whatever the unit. Integer parameters still reject
-    fractions after the prefix is applied. A read-only display — the settings line and the read-only value fields —
+    fractions after the prefix is applied. A read-only display — the read-only value fields —
     shows at most 4 significant digits after the prefix choice (`9.863 kHz`, `100 MHz`, `2.5 MS/s`).
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
     event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
-    shows the value the device applied (`coerced to 12.35 kHz`, the settings line's formatting), a `rejected` outcome
+    shows the value the device applied (`coerced to 12.35 kHz`, the read-only form), a `rejected` outcome
     shows the plugin's message.
   - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
@@ -118,7 +116,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
   stable level axis (P5s1): the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
   on or the frame's x window changes — generic, no device-specific code.
-  The level unit is the schema's: the settings line and the reference-level field show the `unit` of the `spectrum.ref_level`
+  The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
 - **Transducers**: the parameters tagged `correction.transducer` (device model §5) sit in the Transducers group — the
@@ -137,12 +135,12 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
 - **Device keys** (`lib/devices.ts`): a layout names a device by its address, which outlives a server run, and the
   workspace looks the session id up in `devices.list` (read at load and after every `device.closed`). A tile whose
   address is not open shows "Device <address> is not open" and an Open button (`device.open`, no error banner); the tile
-  keeps its place and turns into the device's tile when it opens or reopens, under whatever id it got. Focusing such a
-  tile leaves the bar and sidebar on the previous device until that device closes.
+  keeps its place and turns into the device's tile when it opens or reopens, under whatever id it got. The layout
+  actions stay on the previous open device until that device closes.
 
 - **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device (created in an `$effect.root`, so no
   effect's teardown freezes its derived state) holds its schema, values, control,
-  busy state, operations and frames; every tile and the bar and sidebar of the device share it through a `SessionPool`, so
+  busy state, operations and frames; every tile and the device's card share it through a `SessionPool`, so
   the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
@@ -155,15 +153,21 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
   ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
   JSON, is refused, and a tab whose tree is invalid is dropped.
-- **Tiles**: every tile has a header: device select, view select, split side by side, split stacked, maximize or restore
-  (also Alt+M) and close; the last tile of a tab cannot be closed. a press, focus inside or Alt+1 … 9 focuses a tile. The focused tile (blue
-  border; a press or focus inside it focuses it) drives the top bar, settings line, status strip and softkey sidebar, which
-  show its device. Pointing a tile at another device keeps its view when that device offers it. A maximized tile is the
-  only one mounted, so the others do not draw.
-- **Control per device**: control belongs to the device's session, so every tile of a device shares it. The top bar's
-  "Take control of …"/"Release control of …" acts on the focused tile's device. The top bar, the settings line and the
-  sidebar name that device with its colour dot (the dot of its tile headers), the focused tile has a double blue frame, and
-  tiles of a device this client controls show an "in control" badge. A write from the sidebar goes to the sidebar's device.
+- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): the column left of the grid holds one card per device the active
+  tab shows, in the server's list order, and a card with only its name and an Open button for an address the tab names
+  that is not open; a device no tile names has no card. Nothing is device-specific: the groups, the chips and the buttons
+  come from the schema and its tags. A button at its top collapses the rail to a strip of colour dots and names, kept
+  under the `localStorage` key `rfb:rail`, apart from the layout and its version. The card column scrolls on its own
+  when the cards need more room than the screen has, so the page itself never scrolls.
+- **Tiles**: every tile is a view only. It has a header: device select, view select, split side by side, split stacked,
+  maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
+  Alt+1 … 9 focuses a tile; the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
+  its card rings — the ring, with a scroll into view, is the only mark of the active device. Pointing a tile at another
+  device keeps its view when that device offers it. A maximized tile is the only one mounted, so the others do not draw.
+- **Control per device**: control belongs to the device's session, so every tile of a device shares it. Each card
+  carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
+  card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
+  "In control" mark; no other chrome names the active device.
 - **Dividers**: between two neighbours a `separator` is dragged with the pointer or, focused, moved with the arrow keys
   along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
   need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a
@@ -182,10 +186,12 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   message of text that is no quantity — `not a number` or `unknown unit `x``; a prefix on a `dB` unit is invalid),
   `formatQuantity` (every example above; at most 4 significant digits when a read-only display asks for them, at most
   6 for the field's own text), `formatReadonly` and `outcomeText` (a `coerced` outcome shows the applied value in the
-  settings line's form, a `rejected` one the plugin's message),
+  read-only form, a `rejected` one the plugin's message),
   `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
-  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entry, `session.test.ts` the
+  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries and the rail's
+  collapsed state, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
+  not-open addresses after them) and the state chips, `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
@@ -193,7 +199,7 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
-  it leaving the key out), `settings.test.ts` the settings line, `name.test.ts` the display name (label with the
+  it leaving the key out), `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in
@@ -215,23 +221,24 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   reload keeps it, the "1" preset hides it, a span write clears it, the Display popup sets rows, palette and scale and a
   reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
-  a mixed tab with focus by click and Alt+1 … 4, control per device and a write that reaches only the focused device;
-  Run/Stop, Single and Alt+R with the last frame kept (waterfall rows stop growing while the other device's go on), the
-  disabled buttons without control and their absence in the sim's iq mode; maximize, close and reload; closing a device
+  two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
+  that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
+  the last frame kept (waterfall rows stop growing while the other device's go on), the disabled buttons without control
+  and their absence in the sim's iq mode; the rail's collapse over a reload; maximize, close and reload; closing a device
   under its tiles and Open; a server restart that swaps the ids of the stored layout's devices, a restart with no device
   open and a version 1 layout in storage; the order of the discovery and open lists over reloads and discovery rounds;
   the "All devices" button; and the whole focus, control and Run/Stop scenario three times in a row. Every test fails
   on a console error, a page error or an error banner. `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
   and stops at the minimum; a focused divider moves with the arrow keys; maximize and restore; close (the last tile stays);
   split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
-  the spec); focus moves the sidebar between devices; the saved default of a kind starts new tabs and Reset returns to it;
+  the spec); the focused tile rings its card and a group opens its fields there and only there; the saved default of a kind starts new tabs and Reset returns to it;
   export and import of the layout file and refusal of a wrong one; at 1366×768 six tiles keep their minimum width and the
   grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
-  animation frame with the newest frame only; `softkeys.spec.ts` checks the analyzer view: a key opens only its group and
-  another key replaces it, the same key and Escape close it, the page has no vertical scroll at 1280×800, the status
-  strip shows a running operation with every group closed, and a group with more fields than fit scrolls in the sidebar
-  instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
+  animation frame with the newest frame only; `softkeys.spec.ts` checks the rail's cards: a key opens its group's fields
+  and another key opens its own too, the same key and Escape close them, the page has no vertical scroll at 1280×800,
+  the card's status strip shows a running operation with every group closed, and a group with more fields than fit
+  scrolls in the rail instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.
 - `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not

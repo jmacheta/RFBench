@@ -117,13 +117,12 @@ describe("SessionPool", () => {
     expect(session.runParameter?.id).toBe("run");
     expect(session.singleAction?.id).toBe("one");
     expect(session.continuous).toBe(true);
-    expect(session.deviceState).toBe("continuous");
     await session.setContinuous(false);
     await session.runSingle();
     expect(requests.find((request) => request.method === "device.write")?.params).toEqual({ device: "d1", changes: [["run", false]] });
     expect(requests.find((request) => request.method === "device.run")?.params).toEqual({ device: "d1", action: "one", arguments: {} });
     emit("device.values", { device: "d1", values: { run: false } });
-    expect(session.deviceState).toBe("armed");
+    expect(session.continuous).toBe(false);
   });
   it("does not offer Run/Stop for a continuous parameter that is read-only", () => {
     const { client, emit } = fakeClient();

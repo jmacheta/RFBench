@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addTab, emptyWorkspace, makeTile } from "./layout";
-import { loadWorkspace, saveWorkspace, workspace_key } from "./workspace_store";
+import { loadRailCollapsed, loadWorkspace, rail_key, saveRailCollapsed, saveWorkspace, workspace_key } from "./workspace_store";
 
 /** A storage over a map. */
 function fake(initial: Record<string, string> = {}) {
@@ -20,6 +20,16 @@ describe("workspace store", () => {
     const ws = loadWorkspace(storage);
     expect(ws.tabs).toHaveLength(1);
     expect(ws.tabs[0].root).toMatchObject({ t: "tile", device: "a" });
+  });
+  it("keeps the rail's collapsed state on its own key", () => {
+    const storage = fake();
+    expect(loadRailCollapsed(storage)).toBe(false);
+    saveRailCollapsed(true, storage);
+    expect(loadRailCollapsed(storage)).toBe(true);
+    expect(storage.getItem(workspace_key)).toBeNull();
+    saveRailCollapsed(false, storage);
+    expect(loadRailCollapsed(storage)).toBe(false);
+    expect(loadRailCollapsed(fake({ [rail_key]: "anything" }))).toBe(false);
   });
   it("ignores a storage that refuses the write", () => {
     const refusing = {

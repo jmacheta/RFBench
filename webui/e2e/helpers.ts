@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
@@ -32,18 +32,25 @@ export async function openAndTakeControl(page: Page): Promise<void> {
 }
 
 /**
- * Opens a softkey group (or the Details pane) on the device screen, so that a spec can touch its fields; a group that
- * is already open stays open, because pressing its key again would close it.
+ * Opens a softkey group (or the Details pane) of a device card, so that a spec can touch its fields; a group that is
+ * already open stays open, because pressing its key again would close it.
  *
  * @param page the page to drive
  * @param name the key's label, e.g. "Frequency", "Sweep" or "Details"
+ * @param scope the card the keys belong to; the page's when every device of the tab has one card
  */
-export async function openGroup(page: Page, name: string): Promise<void> {
-  const key = page.getByRole("button", { name, exact: true });
+export async function openGroup(page: Page, name: string, scope?: Locator): Promise<void> {
+  const key = (scope ?? page).getByRole("button", { name, exact: true });
   if ((await key.getAttribute("aria-pressed")) !== "true") {
     await key.click();
   }
 }
+
+/** The card of the device rail that names an address. */
+export const card = (page: Page, address: string): Locator => page.locator(`.card[data-address="${address}"]`);
+
+/** The card the focused tile rings. */
+export const ring = (page: Page): Locator => page.locator(".card.rung");
 
 /**
  * Shows the waterfall: the "2 stacked" preset puts the trace over its waterfall.
