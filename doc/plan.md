@@ -700,7 +700,7 @@ Extensions:
   LibreVNA firmware sources); same schema, recordings re-made. Gives the raw data Q7 needs. [x] b11342e; GUI comparison in librevna.md §6
   (S11/S21 within 0.03 dB; SA +9 dB from signal ID, Q7d); thru test passes on `librevna_thru`.
 - Q5: markers on the plot (P6b): click to place, drag, a marker table under the plot, Marker → (center, reference
-  level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [ ] Decided (part A):
+  level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [x] 1d03442. Decided (part A):
   the marker model gains the kinds `min`, `peak_left`, `peak_right` and `noise` (measurement.md, protocol.md); the noise
   marker computes N = P − 10·log10(RBW · ENBW ratio) + C in layer 2 from the frame's provenance and says so when it
   lacks a term; the frequency counter is **not offered** in Q5 (the FSH's `CALC:MARK:COUNt:FREQuency?` is a device result
