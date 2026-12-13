@@ -13,5 +13,6 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
 # One directory per component; each one builds its own tests (doc/development/building_and_testing.md).
 add_subdirectory(sdk)
 add_subdirectory(plugins)
+add_subdirectory(measure)
 add_subdirectory(server)
 add_subdirectory(webui)

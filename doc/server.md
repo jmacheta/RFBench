@@ -228,6 +228,10 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   discover real devices on the bench, so tests assert only on `sim:` entries.
 - P4b: the server in-process on port 0 (civetweb picks a free port, read back with `mg_get_server_ports`), clients with
   civetweb's client API (`mg_connect_websocket_client`).
+- P6: `measure.set` gives the client processed frames with its readouts (the sim's tone found at 100 MHz, −40 dBm) and
+  `measure.reset` restarts them; settings that break a rule are `bad_request`; three clients keep their own settings, a
+  client without settings gets the device's frames, and an unwatch drops a client's settings. `measure/tests/` tests the
+  library on synthetic frames.
 - P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
   a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
   for 11 s (label `slow`), and `traced` on a scripted stream.

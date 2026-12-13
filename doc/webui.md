@@ -138,10 +138,11 @@ Nothing is device-specific: it works on every trace stream.
   stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers: Peak,
   Next peak and N dB down (with its dB value, default 3) add a marker of that kind, the last two relative to the newest
   marker; a frequency field adds an `x` marker; each marker row has a Δ select (the marker it is a delta to, or none) and
-  a Delete button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names and
-  drops the markers that referred to it. Layer 2 needs no control: a watcher sets its own.
-- **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name; complex
-  channels are drawn at their magnitude in dB. Under the plot a marker table lists each marker: name, x, level (a
+  a Delete button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names,
+  drops the markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own.
+- **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
+  marker as a bar between its two crossings; complex channels are drawn at their magnitude in dB. Under the plot
+  (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists each marker: name, x, level (a
   complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left, right and bandwidth for N dB
   down, `not found`, and the warnings.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
@@ -220,7 +221,9 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
-  `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
+  `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, a delete with its
+  dependents, the layer-2 label, the provenance line with calibration and transducer, the marker table with complex,
+  delta, N dB down and not found, and the settings sent whole per stream), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag, and a schema without
@@ -263,7 +266,11 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail's cards: a key opens its group's fields
   and another key opens its own too, the same key and Escape close them, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every group closed, and a group with more fields than fit
-  scrolls in the rail instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
+  scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
+  hold is at or above every plain frame of its window, the card's Peak finds the tone at 100 MHz and −40 dBm, Next peak a
+  noise peak, a delta, N dB down its bandwidth, a window change restarts the hold, the 2×2 preset shows the markers in
+  both trace tiles, and the screenshots `test-results/measure-average.png` and `-max-hold.png` are made;
+  `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.
 - `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not

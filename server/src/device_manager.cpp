@@ -1,6 +1,6 @@
 // The server core (doc/server.md): the plugin loader, the client table, the request dispatch and the worker pool that
 // runs discovery, Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, request_log.cpp and send_queue.cpp.
+// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 #include <algorithm>
 #include <filesystem>
@@ -243,6 +243,10 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
     do_write(who, id, device_id, params, log);
     return;
   }
+  if (method == "measure.set" || method == "measure.reset") {
+    do_measure(client, who, id, method, device_id, params, log);
+    return;
+  }
   if (method == "device.run") {
     do_run(client, who, id, device_id, params, log);
     return;
@@ -293,6 +297,7 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
       if (entry->watchers.erase(client) > 0) {
         entry->runner->unwatch();
       }
+      drop_measures(*entry, client);
       if (entry->controller.has_value() && *entry->controller == client) {
         entry->controller.reset();
         push_to_watchers(*entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));

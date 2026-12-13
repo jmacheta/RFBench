@@ -27,6 +27,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/measure/measure.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
@@ -34,7 +35,7 @@
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source file
 // shares, and the constants; everything else stays file-local. The sources are split by concern
 // (doc/architecture.md#project-layout): device_manager.cpp (the clients and the request dispatch), discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, request_log.cpp and send_queue.cpp.
+// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
@@ -236,6 +237,8 @@ public:
     std::vector<OpenWaiter> opening;
     std::shared_ptr<device::PluginLibrary> library;
     bool dead = false; // the device closed itself; no request joins it any more
+    // Layer 2: the processor of each client and trace stream that has settings (doc/measurement.md).
+    std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
 
     // A device answers requests only once its first schema event filled the cache, and none after it closed itself
     // (doc/server.md).
@@ -402,6 +405,14 @@ public:
   void on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note);
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
+
+  // Layer 2: measure.set and measure.reset, and the processed frames (measure_requests.cpp).
+  void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
+                  std::string const &method, std::string const &device_id, nlohmann::json const &params,
+                  RequestLog const &log);
+  static void drop_measures(DeviceEntry &entry, ClientId const &client);
+  [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
+                                                   std::shared_ptr<device::Frame const> const &frame);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,

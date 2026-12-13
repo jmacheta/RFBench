@@ -152,5 +152,5 @@ The header field `measure` of a processed frame:
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not
   `clear_write` and the layer-2 trace mode is not `clear_write` either.
 - A readout that is not found has `found` false and no `x`, `y`, `dx`, `dy`, `left`, `right`, `bandwidth`. On a complex
-  channel `y` is `{"re", "im"}`. `dx`, `dy` come with `reference`; `left`, `right`, `bandwidth` with `ndb`, whose `x` is
+  channel `y` is `{"re", "im"}`, and an `ndb` readout there has no `y`. `dx`, `dy` come with `reference`; `left`, `right`, `bandwidth` with `ndb`, whose `x` is
   the middle of the two and `y` the level `db` below `of`.

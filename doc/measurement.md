@@ -98,7 +98,8 @@ Markers are listed in order, and a marker refers only to markers before it.
   formats the trace.
 - **Warnings.** `peak`, `next_peak` and `ndb` warn `point spacing above RBW / 2` when the x spacing at the marker exceeds
   half the RBW of the provenance (the parameter tagged `spectrum.rbw`); without an RBW there is no such check.
-- A marker whose `of` or `reference` is not found is not found either (for `reference`: found, without `dx`, `dy`).
+- A marker whose `of` is not found, or lies on another channel, is not found either; one whose `reference` is not found
+  is found, without `dx` and `dy`.
 
 ## Results
 
@@ -112,6 +113,6 @@ device's frame as encoded once for all.
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-per channel for the processing, one per marker, and one frame encoding. At 10001 points that is about 0.1 ms per
-client and frame (unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate`). A client without settings costs nothing
+per channel for the processing, one per marker, and one frame encoding. At 10001 points, average and three markers
+take 0.8 ms per frame in a debug build (unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate`, which allows 10 ms). A client without settings costs nothing
 beyond the shared encoding.

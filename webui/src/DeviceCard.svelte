@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
+  import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
   import { formatQuantity, formatValue } from "./lib/format";
   import { softkeyGroups } from "./lib/groups";
@@ -28,6 +29,9 @@
   onDestroy(() => pool.release(heldId));
 
   let cardEl = $state<HTMLElement | null>(null);
+  // The Measure key of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
+  let measureOpen = $state(false);
+  const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   const groups = $derived(session.schema === null ? [] : softkeyGroups(session.schema));
   const chips = $derived(stateChips(session.schema, session.values));
@@ -123,6 +127,9 @@
         {group.label}
       </button>
     {/each}
+    {#if hasTrace}
+      <button aria-pressed={measureOpen} onclick={() => (measureOpen = !measureOpen)}>Measure</button>
+    {/if}
     <!-- The raw values list lives behind this key, closed by default (doc/plan.md#p5l). -->
     <button aria-pressed={session.detailsOpen} onclick={() => (session.detailsOpen = !session.detailsOpen)}>Details</button>
   </div>
@@ -141,6 +148,9 @@
         />
       {/each}
     </div>
+  {/if}
+  {#if measureOpen && hasTrace}
+    <MeasureControls {session} />
   {/if}
   {#if session.detailsOpen}
     {#if session.valueIds.length === 0}

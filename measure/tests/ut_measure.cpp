@@ -1,0 +1,396 @@
+// Unit tests of layer 2 (doc/measurement.md): the power average, the max/min hold with its restart and sweep counter, the
+// markers on synthetic traces, and the settings check.
+
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/measure/measure.hpp"
+
+namespace {
+
+using rfbench::device::Frame;
+using rfbench::measure::MarkerKind;
+using rfbench::measure::MarkerSpec;
+using rfbench::measure::Processor;
+using rfbench::measure::Readout;
+using rfbench::measure::Settings;
+using rfbench::measure::TraceMode;
+namespace device = rfbench::device;
+
+// A schema with the two tags layer 2 reads: trace mode and RBW.
+device::Schema schema() {
+  device::Schema out;
+  device::Parameter mode;
+  mode.id = "trace[1].mode";
+  mode.type = device::Type::choice;
+  mode.tag = "spectrum.trace_mode";
+  mode.choices = {{.id = "clear", .label = "Clear/write", .tag_value = "clear_write"},
+                  {.id = "avg", .label = "Average", .tag_value = "average"}};
+  device::Parameter rbw;
+  rbw.id = "rbw";
+  rbw.tag = "spectrum.rbw";
+  out.parameters = {mode, rbw};
+  return out;
+}
+
+// A frame of one real channel on a grid from start to stop.
+std::shared_ptr<Frame const> frame(std::vector<float> values, std::string unit = "dBm", std::uint64_t sequence = 1,
+                                   double start = 0, double stop = 0, device::Values provenance = {}) {
+  auto out = std::make_shared<Frame>();
+  out->stream = "spectrum";
+  out->sequence = sequence;
+  out->settings_sequence = 1;
+  auto const count = static_cast<std::uint32_t>(values.size());
+  out->x = device::Axis{.points = device::Grid{.start = start, .stop = stop == 0 ? count - 1.0 : stop, .count = count},
+                        .unit = "Hz"};
+  out->channels.push_back(device::Channel{.id = "trace[1]", .unit = std::move(unit), .data = std::move(values)});
+  out->provenance = std::move(provenance);
+  return out;
+}
+
+// The first channel's values of a result.
+std::vector<float> const &values_of(rfbench::measure::Result const &result) {
+  return std::get<std::vector<float>>(result.frame->channels.front().data);
+}
+
+Settings mode(TraceMode trace_mode, std::uint32_t average_count = 10) {
+  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}};
+}
+
+// The readouts of markers on a frame, without processing.
+std::vector<Readout> markers(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
+                             std::optional<double> rbw = std::nullopt) {
+  return rfbench::measure::evaluate_markers(*input, specs, rbw);
+}
+
+MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
+  return MarkerSpec{.id = std::move(id), .channel = "", .kind = kind, .x = 0, .of = std::move(relative), .db = below,
+                    .reference = std::move(reference)};
+}
+
+TEST(Measure, AnAverageOfMinus10AndMinus20DbmIsMinus12Point6Dbm) {
+  Processor processor{mode(TraceMode::average)};
+  auto const tags = schema();
+  ASSERT_TRUE(processor.process(frame({-10}), tags, 1).has_value());
+  auto const result = processor.process(frame({-20}, "dBm", 2), tags, 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_NEAR(values_of(result.value())[0], -12.596, 1e-3);
+  EXPECT_EQ(result->count, 2U);
+  EXPECT_EQ(result->sweeps, 2U);
+}
+
+TEST(Measure, ADbMicroVoltTraceAveragesInPowerAsDbmDoes) {
+  Processor processor{mode(TraceMode::average)};
+  auto const tags = schema();
+  std::ignore = processor.process(frame({96.99F}, "dBµV"), tags, 1);
+  auto const result = processor.process(frame({86.99F}, "dBµV", 2), tags, 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_NEAR(values_of(result.value())[0], 96.99 - 2.596, 1e-3);
+}
+
+TEST(Measure, WattsAverageAsTheyAreAndVoltsInTheirSquare) {
+  auto const tags = schema();
+  Processor watts{mode(TraceMode::average)};
+  std::ignore = watts.process(frame({1e-3F}, "W"), tags, 1);
+  auto const in_watts = watts.process(frame({3e-3F}, "W", 2), tags, 1);
+  ASSERT_TRUE(in_watts.has_value());
+  EXPECT_NEAR(values_of(in_watts.value())[0], 2e-3, 1e-9);
+  Processor volts{mode(TraceMode::average)};
+  std::ignore = volts.process(frame({1.0F}, "V"), tags, 1);
+  auto const in_volts = volts.process(frame({0.0F}, "V", 2), tags, 1);
+  ASSERT_TRUE(in_volts.has_value());
+  EXPECT_NEAR(values_of(in_volts.value())[0], std::sqrt(0.5), 1e-6);
+}
+
+TEST(Measure, AnAverageIsExponentialWithWeightOneOverNAfterNFrames) {
+  Processor processor{mode(TraceMode::average, 2)};
+  auto const tags = schema();
+  std::ignore = processor.process(frame({1.0F}, "W", 1), tags, 1);
+  std::ignore = processor.process(frame({3.0F}, "W", 2), tags, 1);  // mean 2
+  auto const result = processor.process(frame({6.0F}, "W", 3), tags, 1); // 2 + (6 − 2) / 2
+  ASSERT_TRUE(result.has_value());
+  EXPECT_NEAR(values_of(result.value())[0], 4.0, 1e-6);
+  EXPECT_EQ(result->count, 3U);
+}
+
+TEST(Measure, MaxHoldKeepsTheLargestAndMinHoldTheSmallestValue) {
+  auto const tags = schema();
+  Processor max{mode(TraceMode::max_hold)};
+  Processor min{mode(TraceMode::min_hold)};
+  for (auto const &[sequence, values] : std::vector<std::pair<std::uint64_t, std::vector<float>>>{
+           {1, {-50, -10, -30}}, {2, {-20, -40, -35}}, {3, {-60, -15, -5}}}) {
+    std::ignore = max.process(frame(values, "dBm", sequence), tags, 1);
+    std::ignore = min.process(frame(values, "dBm", sequence), tags, 1);
+  }
+  auto const held_max = max.process(frame({-100, -100, -100}, "dBm", 4), tags, 1);
+  auto const held_min = min.process(frame({0, 0, 0}, "dBm", 4), tags, 1);
+  ASSERT_TRUE(held_max.has_value());
+  ASSERT_TRUE(held_min.has_value());
+  EXPECT_EQ(values_of(held_max.value()), (std::vector<float>{-20, -10, -5}));
+  EXPECT_EQ(values_of(held_min.value()), (std::vector<float>{-60, -40, -35}));
+}
+
+TEST(Measure, AHoldRestartsWhenTheWindowTheUnitOrTheProvenanceChanges) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::max_hold)};
+  std::ignore = processor.process(frame({-10, -10}, "dBm", 1, 0, 100), tags, 1);
+  auto const window = processor.process(frame({-50, -50}, "dBm", 2, 0, 200), tags, 1);
+  ASSERT_TRUE(window.has_value());
+  EXPECT_EQ(values_of(window.value()), (std::vector<float>{-50, -50}));
+  EXPECT_EQ(window->count, 1U);
+  auto const unit = processor.process(frame({40, 40}, "dBµV", 3, 0, 200), tags, 1);
+  ASSERT_TRUE(unit.has_value());
+  EXPECT_EQ(unit->count, 1U);
+  auto const same = processor.process(frame({30, 30}, "dBµV", 4, 0, 200), tags, 1);
+  ASSERT_TRUE(same.has_value());
+  EXPECT_EQ(same->count, 2U);
+  EXPECT_EQ(values_of(same.value()), (std::vector<float>{40, 40}));
+  auto const rbw = processor.process(frame({30, 30}, "dBµV", 5, 0, 200, {{"rbw", 1000.0}}), tags, 1);
+  ASSERT_TRUE(rbw.has_value());
+  EXPECT_EQ(rbw->count, 1U);
+  EXPECT_EQ(values_of(rbw.value()), (std::vector<float>{30, 30}));
+}
+
+TEST(Measure, AHoldCountsMissedSweepsByTheDeviceCounterAndOtherwiseBySequence) {
+  auto const tags = schema();
+  Processor counter{mode(TraceMode::max_hold)};
+  auto with_count = [](std::uint64_t sequence, std::uint64_t sweeps) {
+    auto out = std::make_shared<Frame>(*frame({-10}, "dBm", sequence));
+    out->device_sweep_count = sweeps;
+    return std::shared_ptr<Frame const>(out);
+  };
+  std::ignore = counter.process(with_count(1, 100), tags, 1);
+  auto const counted = counter.process(with_count(2, 104), tags, 1);
+  ASSERT_TRUE(counted.has_value());
+  EXPECT_EQ(counted->count, 2U);
+  EXPECT_EQ(counted->sweeps, 5U);
+  Processor sequence{mode(TraceMode::min_hold)};
+  std::ignore = sequence.process(frame({-10}, "dBm", 1), tags, 1);
+  auto const jumped = sequence.process(frame({-10}, "dBm", 4), tags, 1);
+  ASSERT_TRUE(jumped.has_value());
+  EXPECT_EQ(jumped->count, 2U);
+  EXPECT_EQ(jumped->sweeps, 4U);
+}
+
+TEST(Measure, IncompleteFramesAndFramesOlderThanTheSettingsAreNotUsed) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::average)};
+  auto partial = std::make_shared<Frame>(*frame({-10}));
+  partial->complete = false;
+  EXPECT_FALSE(processor.process(partial, tags, 1).has_value());
+  EXPECT_FALSE(processor.process(frame({-10}), tags, 2).has_value()); // settings sequence 1 < 2
+  auto const used = processor.process(frame({-10}), tags, 1);
+  ASSERT_TRUE(used.has_value());
+  EXPECT_EQ(used->count, 1U);
+}
+
+TEST(Measure, ConfigureRestartsOnlyWhenTheModeOrTheCountChanges) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::average)};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), tags, 1);
+  Settings with_marker = mode(TraceMode::average);
+  with_marker.markers.push_back(marker("m1", MarkerKind::peak));
+  processor.configure(with_marker);
+  auto const kept = processor.process(frame({-10}, "dBm", 2), tags, 1);
+  ASSERT_TRUE(kept.has_value());
+  EXPECT_EQ(kept->count, 2U);
+  processor.configure(mode(TraceMode::average, 5));
+  auto const restarted = processor.process(frame({-10}, "dBm", 3), tags, 1);
+  ASSERT_TRUE(restarted.has_value());
+  EXPECT_EQ(restarted->count, 1U);
+  processor.reset();
+  auto const reset = processor.process(frame({-10}, "dBm", 4), tags, 1);
+  ASSERT_TRUE(reset.has_value());
+  EXPECT_EQ(reset->count, 1U);
+}
+
+TEST(Measure, ComplexChannelsPassThroughTraceProcessing) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::max_hold)};
+  auto complex_frame = [](std::uint64_t sequence, std::complex<float> value) {
+    auto out = std::make_shared<Frame>(*frame({0}, "", sequence));
+    out->channels.front().data = std::vector<std::complex<float>>{value};
+    return std::shared_ptr<Frame const>(out);
+  };
+  std::ignore = processor.process(complex_frame(1, {1, 0}), tags, 1);
+  auto const result = processor.process(complex_frame(2, {0.1F, 0.2F}), tags, 1);
+  ASSERT_TRUE(result.has_value());
+  auto const &data = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  EXPECT_EQ(data.front(), std::complex<float>(0.1F, 0.2F));
+}
+
+TEST(Measure, TheDeviceTraceModeIsNamedWhenBothTheDeviceAndLayer2Process) {
+  auto const tags = schema();
+  Processor processor{mode(TraceMode::max_hold)};
+  auto const on_average = processor.process(frame({-10}, "dBm", 1, 0, 0, {{"trace[1].mode", std::string{"avg"}}}), tags, 1);
+  ASSERT_TRUE(on_average.has_value());
+  EXPECT_EQ(on_average->device_trace_mode, "average");
+  auto const on_clear = processor.process(frame({-10}, "dBm", 2, 0, 0, {{"trace[1].mode", std::string{"clear"}}}), tags, 1);
+  ASSERT_TRUE(on_clear.has_value());
+  EXPECT_EQ(on_clear->device_trace_mode, "");
+  Processor markers_only{Settings{.trace_mode = TraceMode::clear_write, .average_count = 10,
+                                  .markers = {marker("m1", MarkerKind::peak)}}};
+  auto const plain = markers_only.process(frame({-10}, "dBm", 1, 0, 0, {{"trace[1].mode", std::string{"avg"}}}), tags, 1);
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_EQ(plain->device_trace_mode, "");
+}
+
+TEST(Measure, APeakIsRefinedByTheParabolaThroughItsNeighbours) {
+  // Samples of −(x − 5.3)² at x = 0 … 10: the parabola's vertex is the true peak.
+  std::vector<float> values;
+  for (int x = 0; x <= 10; ++x) {
+    values.push_back(static_cast<float>(-((x - 5.3) * (x - 5.3))));
+  }
+  auto const readouts = markers(frame(values), {marker("m1", MarkerKind::peak)});
+  ASSERT_EQ(readouts.size(), 1U);
+  EXPECT_TRUE(readouts[0].found);
+  EXPECT_NEAR(readouts[0].x, 5.3, 1e-5);
+  ASSERT_TRUE(readouts[0].y.has_value());
+  EXPECT_NEAR(readouts[0].y.value(), 0.0, 1e-5);
+}
+
+TEST(Measure, APeakAtTheTraceEdgeKeepsItsPoint) {
+  auto const readouts = markers(frame({-5, -10, -20, -30}), {marker("m1", MarkerKind::peak)});
+  EXPECT_TRUE(readouts[0].found);
+  EXPECT_DOUBLE_EQ(readouts[0].x, 0.0);
+  EXPECT_DOUBLE_EQ(readouts[0].y.value(), -5.0);
+}
+
+TEST(Measure, APeakOnAPlateauSitsInTheMiddleOfTheFirstHighestRun) {
+  auto const readouts = markers(frame({-30, -10, -10, -10, -30, -10, -30}), {marker("m1", MarkerKind::peak)});
+  EXPECT_DOUBLE_EQ(readouts[0].x, 2.0);
+  EXPECT_DOUBLE_EQ(readouts[0].y.value(), -10.0);
+}
+
+TEST(Measure, NextPeakStepsDownThePeaksAndIsNotFoundBelowTheLast) {
+  auto const input = frame({-50, -20, -50, -10, -50, -30, -50});
+  auto const readouts = markers(input, {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"),
+                                        marker("m3", MarkerKind::next_peak, "m2"), marker("m4", MarkerKind::next_peak, "m3"),
+                                        marker("m5", MarkerKind::next_peak, "m4")});
+  EXPECT_NEAR(readouts[0].x, 3.0, 1e-9);
+  EXPECT_NEAR(readouts[1].x, 1.0, 1e-9);
+  EXPECT_NEAR(readouts[2].x, 5.0, 1e-9);
+  EXPECT_FALSE(readouts[3].found); // the edge points (−50 beside a higher one) are no peaks
+  EXPECT_FALSE(readouts[4].found);
+}
+
+TEST(Measure, NDbDownInterpolatesBothSidesLinearly) {
+  // Peak 0 dB at x 2; −3 dB is crossed halfway between x 1 (−2) and x 0 (−4) and a quarter of the way from x 3 (−1) to x 4 (−9).
+  MarkerSpec at_peak = marker("m1", MarkerKind::x);
+  at_peak.x = 2;
+  auto const readouts = markers(frame({-4, -2, 0, -1, -9}), {at_peak, marker("m2", MarkerKind::ndb, "m1", 3)});
+  ASSERT_TRUE(readouts[1].found);
+  EXPECT_NEAR(readouts[1].left.value(), 0.5, 1e-9);
+  EXPECT_NEAR(readouts[1].right.value(), 3.25, 1e-9);
+  EXPECT_NEAR(readouts[1].right.value() - readouts[1].left.value(), 2.75, 1e-9);
+  EXPECT_NEAR(readouts[1].y.value(), -3.0, 1e-9);
+}
+
+TEST(Measure, NDbDownIsNotFoundWhenTheTraceNeverFallsThatFar) {
+  auto const readouts = markers(frame({-2, -1, 0, -1, -9}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::ndb, "m1", 3)});
+  EXPECT_TRUE(readouts[0].found);
+  EXPECT_FALSE(readouts[1].found);
+  EXPECT_FALSE(readouts[1].left.has_value());
+}
+
+TEST(Measure, ADeltaMarkerReportsItsDistanceAndLevelDifference) {
+  auto const readouts = markers(frame({-50, -20, -50, -10, -50}, "dBm", 1, 0, 400),
+                                {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1", 3, "m1")});
+  EXPECT_FALSE(readouts[0].dx.has_value());
+  EXPECT_NEAR(readouts[1].dx.value(), -200.0, 1e-9);
+  EXPECT_NEAR(readouts[1].dy.value(), -10.0, 1e-9);
+}
+
+TEST(Measure, AnXMarkerReadsTheNearestPointAndIsNotFoundOutsideTheWindow) {
+  MarkerSpec inside = marker("m1", MarkerKind::x);
+  inside.x = 260;
+  MarkerSpec outside = marker("m2", MarkerKind::x);
+  outside.x = 401;
+  auto const readouts = markers(frame({-1, -2, -3, -4, -5}, "dBm", 1, 0, 400), {inside, outside});
+  EXPECT_DOUBLE_EQ(readouts[0].x, 300.0);
+  EXPECT_DOUBLE_EQ(readouts[0].y.value(), -4.0);
+  EXPECT_FALSE(readouts[1].found);
+}
+
+TEST(Measure, MarkersInWattsReadWattsAndDeltaInDb) {
+  auto const readouts = markers(frame({1e-3F, 1e-2F, 1e-3F, 1e-4F, 1e-3F}, "W"),
+                                {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1", 3, "m1")});
+  EXPECT_NEAR(readouts[0].y.value(), 1e-2, 1e-6);
+  EXPECT_EQ(readouts[0].unit, "W");
+  EXPECT_NEAR(readouts[1].x, 4.0, 1e-9); // the edge run at x 4 rises above its neighbour
+  EXPECT_NEAR(readouts[1].dy.value(), -10.0, 1e-4);
+}
+
+TEST(Measure, AMarkerOnAComplexChannelIsPlacedByMagnitudeAndReadsTheComplexValue) {
+  auto input = std::make_shared<Frame>(*frame({0, 0, 0}));
+  input->channels.front().id = "s21";
+  input->channels.front().unit = "";
+  input->channels.front().data = std::vector<std::complex<float>>{{0.1F, 0}, {0, 0.5F}, {0.2F, 0.2F}};
+  auto const readouts = markers(input, {marker("m1", MarkerKind::peak)});
+  ASSERT_TRUE(readouts[0].found);
+  EXPECT_DOUBLE_EQ(readouts[0].x, 1.0);
+  EXPECT_FALSE(readouts[0].y.has_value());
+  ASSERT_TRUE(readouts[0].value.has_value());
+  EXPECT_NEAR(readouts[0].value->imag(), 0.5, 1e-7);
+  EXPECT_EQ(readouts[0].channel, "s21");
+}
+
+TEST(Measure, APeakWarnsWhenThePointSpacingExceedsHalfTheRbw) {
+  auto const input = frame({-30, -10, -30}, "dBm", 1, 0, 2000);
+  EXPECT_EQ(markers(input, {marker("m1", MarkerKind::peak)}, 1000.0)[0].warnings.size(), 1U);
+  EXPECT_TRUE(markers(input, {marker("m1", MarkerKind::peak)}, 3000.0)[0].warnings.empty());
+}
+
+TEST(Measure, SettingsThatBreakARuleAreRefused) {
+  std::vector<device::Id> const channels{"trace[1]"};
+  EXPECT_FALSE(rfbench::measure::check(mode(TraceMode::average), channels).has_value());
+  EXPECT_TRUE(rfbench::measure::check(mode(TraceMode::average, 1), channels).has_value());
+  Settings twice = mode(TraceMode::clear_write);
+  twice.markers = {marker("m1", MarkerKind::peak), marker("m1", MarkerKind::peak)};
+  EXPECT_TRUE(rfbench::measure::check(twice, channels).has_value());
+  Settings forward = mode(TraceMode::clear_write);
+  forward.markers = {marker("m1", MarkerKind::next_peak, "m2"), marker("m2", MarkerKind::peak)};
+  EXPECT_TRUE(rfbench::measure::check(forward, channels).has_value());
+  Settings no_db = mode(TraceMode::clear_write);
+  no_db.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::ndb, "m1", 0)};
+  EXPECT_TRUE(rfbench::measure::check(no_db, channels).has_value());
+  Settings channel = mode(TraceMode::clear_write);
+  channel.markers = {marker("m1", MarkerKind::peak)};
+  channel.markers[0].channel = "trace[9]";
+  EXPECT_TRUE(rfbench::measure::check(channel, channels).has_value());
+}
+
+TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
+  auto const tags = schema();
+  Settings settings = mode(TraceMode::average);
+  settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"),
+                      marker("m3", MarkerKind::ndb, "m1")};
+  Processor processor{settings};
+  std::vector<float> values(10001);
+  for (auto [index, value] : std::views::enumerate(values)) {
+    value = static_cast<float>(-100.0 + (50.0 * std::exp(-std::pow((static_cast<double>(index) - 5000.0) / 50.0, 2))));
+  }
+  constexpr int frames = 50;
+  auto const begin = std::chrono::steady_clock::now();
+  for (int sequence = 1; sequence <= frames; ++sequence) {
+    ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1).has_value());
+  }
+  double const per_frame_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
+  std::cout << "10001 points, average and 3 markers: " << per_frame_ms << " ms per frame\n";
+  EXPECT_LT(per_frame_ms, 10.0); // 100 frames/s; the frame building above is counted too
+}
+
+} // namespace

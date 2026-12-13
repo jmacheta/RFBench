@@ -1,0 +1,155 @@
+#ifndef RFBENCH_MEASURE_MEASURE_HPP
+#define RFBENCH_MEASURE_MEASURE_HPP
+
+#include <complex>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+
+// Layer 2 of doc/measurement.md: trace processing and markers on the frames of one trace stream, for one client.
+
+namespace rfbench::measure {
+
+// The layer-2 trace mode; the names are the device model's spectrum.trace_mode tag_values.
+enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold };
+
+// Where a marker is placed (doc/measurement.md#markers).
+enum class MarkerKind : std::uint8_t { x, peak, next_peak, ndb };
+
+// One marker rule; it refers only to markers before it in the list.
+struct MarkerSpec {
+  std::string id;
+  device::Id channel;                     // "" = the stream's first channel
+  MarkerKind kind = MarkerKind::peak;
+  double x = 0;                           // kind x: the position in the frame's x unit
+  std::string of;                         // next_peak, ndb: an earlier marker
+  double db = 3;                          // ndb: how far below `of`, dB
+  std::string reference;                  // "" or an earlier marker: the readout adds dx and dy to it
+};
+
+// What one client asked for on one stream.
+struct Settings {
+  TraceMode trace_mode = TraceMode::clear_write;
+  std::uint32_t average_count = 10;
+  std::vector<MarkerSpec> markers;
+};
+
+// One marker's result on one frame.
+struct Readout {
+  std::string id;
+  device::Id channel;
+  std::string unit;                            // the channel's unit
+  bool found = false;
+  double x = 0;
+  std::optional<double> y;                     // the level in the channel's unit (real channels)
+  std::optional<std::complex<double>> value;   // the value of its point (complex channels)
+  std::optional<double> dx;
+  std::optional<double> dy;                    // dB, or the plain difference for a unit without a power scale
+  std::optional<double> left;
+  std::optional<double> right;
+  std::vector<std::string> warnings;
+};
+
+// The result of one used frame.
+struct Result {
+  std::shared_ptr<device::Frame const> frame; // the processed frame; the input itself under clear_write
+  std::uint64_t count = 1;                    // frames in the result since the restart
+  std::uint64_t sweeps = 1;                   // sweeps since the restart by the sweep counter
+  std::string device_trace_mode;              // the device's trace mode when both it and layer 2 process, else ""
+  std::vector<Readout> markers;
+};
+
+/**
+ * Checks settings against the rules of doc/protocol.md#layer-2.
+ *
+ * @param settings the settings
+ * @param channels the channel ids of the stream
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
+[[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels);
+
+/**
+ * Whether settings ask layer 2 for anything: a trace mode other than clear_write or a marker.
+ *
+ * @param settings the settings
+ *
+ * @return true when a processor is needed
+ */
+[[nodiscard]] bool active(Settings const &settings);
+
+/**
+ * The marker readouts of one frame (doc/measurement.md#markers).
+ *
+ * @param frame the (processed) frame
+ * @param markers the marker rules, already checked
+ * @param rbw the RBW of the frame's provenance, Hz, when it has one
+ *
+ * @return one readout per marker, in order
+ */
+[[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
+                                                    std::optional<double> rbw);
+
+// The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
+class Processor {
+public:
+  /**
+   * @param settings checked settings
+   */
+  explicit Processor(Settings settings);
+
+  /**
+   * Replaces the settings; a change of the trace mode or the average count restarts the average or hold.
+   *
+   * @param settings checked settings
+   */
+  void configure(Settings settings);
+
+  /** Restarts the average or hold: the next used frame is the first. */
+  void reset();
+
+  /**
+   * The settings in force.
+   *
+   * @return the settings
+   */
+  [[nodiscard]] Settings const &settings() const { return current; }
+
+  /**
+   * Processes one frame of the stream.
+   *
+   * @param frame the device's frame
+   * @param schema the device's schema, for the tags of the provenance
+   * @param settings_sequence the device's current settings sequence; older frames are not used
+   *
+   * @return the result, or nullopt when the frame is not used (incomplete, 2-D or older than the settings)
+   */
+  [[nodiscard]] std::optional<Result> process(std::shared_ptr<device::Frame const> const &frame,
+                                              device::Schema const &schema, std::uint64_t settings_sequence);
+
+private:
+  /**
+   * Counts a used frame: restarts when what the result depends on changed, then adds the frame and its sweeps.
+   *
+   * @param frame the frame
+   */
+  void advance(device::Frame const &frame);
+
+  Settings current;
+  std::uint64_t count = 0;                 // 0: restarted, no frame yet
+  std::uint64_t sweeps = 0;
+  std::uint64_t last_sequence = 0;
+  std::optional<std::uint64_t> last_sweep_count;
+  device::Axis held_x;                     // what the result depends on, of the last used frame
+  std::string held_channels;
+  std::string held_provenance;
+  std::vector<std::vector<double>> held;   // per channel: the power average or the hold; empty for complex channels
+};
+
+} // namespace rfbench::measure
+
+#endif

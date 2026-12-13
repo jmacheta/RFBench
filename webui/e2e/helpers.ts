@@ -98,11 +98,18 @@ export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 100;
 /** A server of the spec's own, started and stopped (killed by its PID) by the spec; its sim devices start closed. */
 export class OwnServer {
   private process: ChildProcess | null = null;
-  readonly base = `http://127.0.0.1:${own_port}`;
+  readonly base: string;
 
-  /** Starts `rfb serve` on `own_port` and waits until it answers. */
+  /**
+   * @param port the port it listens on
+   */
+  constructor(readonly port = own_port) {
+    this.base = `http://127.0.0.1:${port}`;
+  }
+
+  /** Starts `rfb serve` on its port and waits until it answers. */
   async start(): Promise<void> {
-    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(own_port), "--webui", process.env.RFBENCH_WEBUI_DIR as string], { stdio: "ignore" });
+    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(this.port), "--webui", process.env.RFBENCH_WEBUI_DIR as string], { stdio: "ignore" });
     for (let attempt = 0; attempt < 100; ++attempt) {
       try {
         if ((await fetch(this.base)).ok) {
@@ -138,7 +145,7 @@ export class OwnServer {
    */
   rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(`ws://127.0.0.1:${own_port}/ws`);
+      const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
       socket.onerror = () => reject(new Error("socket"));
       socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
       socket.onmessage = (event) => {

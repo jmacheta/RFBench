@@ -1,0 +1,21 @@
+# Layer 2 (doc/measurement.md): trace processing and markers on the frames of a trace stream, linked into the server. The
+# sources are split by concern (doc/architecture.md#project-layout): the processing with its settings check, and the markers.
+project(measure LANGUAGES CXX)
+
+add_library(rfbench_measure STATIC
+  src/processor.cpp
+  src/markers.cpp
+)
+target_include_directories(
+  rfbench_measure
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
+target_compile_features(rfbench_measure PUBLIC cxx_std_26)
+target_link_libraries(rfbench_measure PUBLIC rfbench_device)
+
+if (RFBENCH_TESTS)
+  add_executable(rfbench_ut_measure tests/ut_measure.cpp)
+  target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
+  gtest_discover_tests(rfbench_ut_measure)
+endif ()
