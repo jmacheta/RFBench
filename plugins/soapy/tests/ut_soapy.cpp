@@ -7,8 +7,9 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <numeric>
+#include <ranges>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,7 +21,7 @@
 #include "rfbench/device/runner.hpp"
 
 #include "fake_soapy.hpp"
-#include "soapy_device.hpp"
+#include "rfbench/plugins/soapy/soapy_device.hpp"
 
 namespace {
 
@@ -28,78 +29,80 @@ using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::soapy;
 using namespace std::chrono_literals;
-using steady_time = std::chrono::steady_clock::time_point;
+using SteadyTime = std::chrono::steady_clock::time_point;
 namespace fake = rfbench::plugins::soapy::fake;
 
 // Records the frames and the busy states of a direct acquire; stop_requested follows a script.
 class Probe final : public Sink {
 public:
   void report(double fraction, std::string_view note) override {
-    std::scoped_lock const lock{mutex_};
-    reports_.emplace_back(fraction, std::string{note});
+    std::scoped_lock const lock{mutex};
+    reports.emplace_back(fraction, std::string{note});
   }
-  void busy_until(steady_time, std::string_view) override {}
+  void busy_until([[maybe_unused]] SteadyTime until, [[maybe_unused]] std::string_view note) override {}
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
     std::function<StopReason()> script;
     {
-      std::scoped_lock const lock{mutex_};
-      script = script_;
+      std::scoped_lock const lock{mutex};
+      script = stop_script;
     }
     return script ? script() : StopReason::none;
   }
   void frame(Frame frame) override {
-    std::scoped_lock const lock{mutex_};
-    frames_.push_back(std::move(frame));
+    std::scoped_lock const lock{mutex};
+    recorded_frames.push_back(std::move(frame));
   }
-  void changed(Values, std::uint64_t) override {}
+  void changed([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t sequence) override {}
   void schema_changed() override {}
 
-  void pause_after_frames(std::size_t n) {
-    std::scoped_lock const lock{mutex_};
-    script_ = [this, n] { return frames_.size() >= n ? StopReason::pause : StopReason::none; };
+  void pause_after_frames(std::size_t wanted) {
+    std::scoped_lock const lock{mutex};
+    stop_script = [this, wanted] { return recorded_frames.size() >= wanted ? StopReason::pause : StopReason::none; };
   }
-  // Stops once n trace frames have arrived — the trace stream runs at its own pace (§3), so the frame count does not.
-  void pause_after_trace_frames(std::size_t n) {
-    std::scoped_lock const lock{mutex_};
-    script_ = [this, n] { return trace_frames() >= n ? StopReason::pause : StopReason::none; };
+  // Stops once `wanted` trace frames have arrived — the trace stream runs at its own pace (§3), so the frame count does not.
+  void pause_after_trace_frames(std::size_t wanted) {
+    std::scoped_lock const lock{mutex};
+    stop_script = [this, wanted] { return trace_frames() >= wanted ? StopReason::pause : StopReason::none; };
   }
-  void idle_after_frames(std::size_t n) {
-    std::scoped_lock const lock{mutex_};
-    script_ = [this, n] { return frames_.size() >= n ? StopReason::idle : StopReason::none; };
+  void idle_after_frames(std::size_t wanted) {
+    std::scoped_lock const lock{mutex};
+    stop_script = [this, wanted] { return recorded_frames.size() >= wanted ? StopReason::idle : StopReason::none; };
   }
-  void idle_after_iq_frames(std::size_t n) {
-    std::scoped_lock const lock{mutex_};
-    script_ = [this, n] { return iq_frames() >= n ? StopReason::idle : StopReason::none; };
+  void idle_after_iq_frames(std::size_t wanted) {
+    std::scoped_lock const lock{mutex};
+    stop_script = [this, wanted] { return iq_frames() >= wanted ? StopReason::idle : StopReason::none; };
   }
-  // Requests a stop once the fake has read n blocks: the way a queued write interrupts a run mid-sweep (§8, the runner
-  // reports a non-empty command queue as pause to the acquire).
-  void stop_after_reads(std::size_t n, StopReason reason) {
-    std::scoped_lock const lock{mutex_};
-    script_ = [n, reason] { return static_cast<std::size_t>(fake::fake().read_count) >= n ? reason : StopReason::none; };
+  // Requests a stop once the fake has read `wanted` blocks: the way a queued write interrupts a run mid-sweep (§8, the
+  // runner reports a non-empty command queue as pause to the acquire).
+  void stop_after_reads(std::size_t wanted, StopReason reason) {
+    std::scoped_lock const lock{mutex};
+    stop_script = [wanted, reason] {
+      return std::cmp_greater_equal(static_cast<std::size_t>(fake::fake().read_count), wanted) ? reason : StopReason::none;
+    };
   }
   void clear_stop() {
-    std::scoped_lock const lock{mutex_};
-    script_ = nullptr;
+    std::scoped_lock const lock{mutex};
+    stop_script = nullptr;
   }
   [[nodiscard]] std::vector<Frame> frames() const {
-    std::scoped_lock const lock{mutex_};
-    return frames_;
+    std::scoped_lock const lock{mutex};
+    return recorded_frames;
   }
   [[nodiscard]] std::size_t iq_frames() const {
-    std::scoped_lock const lock{mutex_};
-    return std::ranges::count_if(frames_, [](Frame const &f) { return f.stream == "iq"; });
+    std::scoped_lock const lock{mutex};
+    return static_cast<std::size_t>(std::ranges::count_if(recorded_frames, [](Frame const &frame) { return frame.stream == "iq"; }));
   }
   [[nodiscard]] std::size_t trace_frames() const {
-    std::scoped_lock const lock{mutex_};
-    return std::ranges::count_if(frames_, [](Frame const &f) { return f.stream == "trace"; });
+    std::scoped_lock const lock{mutex};
+    return static_cast<std::size_t>(std::ranges::count_if(recorded_frames, [](Frame const &frame) { return frame.stream == "trace"; }));
   }
   // The points of the most recent trace frame; empty when no trace frame arrived.
   [[nodiscard]] std::vector<float> last_trace_points() const {
-    std::scoped_lock const lock{mutex_};
-    for (auto it = frames_.rbegin(); it != frames_.rend(); ++it) {
-      if (it->stream == "trace") {
-        if (auto const *magnitude = std::get_if<std::vector<float>>(&it->channels[0].data)) {
+    std::scoped_lock const lock{mutex};
+    for (Frame const &frame : std::ranges::reverse_view(recorded_frames)) {
+      if (frame.stream == "trace") {
+        if (auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data); magnitude != nullptr) {
           return *magnitude;
         }
       }
@@ -108,38 +111,40 @@ public:
   }
   // The fractions the sweep reported, in order (§3: the progress of a stepped sweep).
   [[nodiscard]] std::vector<double> reported_fractions() const {
-    std::scoped_lock const lock{mutex_};
+    std::scoped_lock const lock{mutex};
     std::vector<double> out;
-    out.reserve(reports_.size());
-    for (auto const &[fraction, note] : reports_) {
+    out.reserve(reports.size());
+    for (auto const &[fraction, note] : reports) {
       out.push_back(fraction);
     }
     return out;
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::function<StopReason()> script_;
-  std::vector<Frame> frames_;
-  std::vector<std::pair<double, std::string>> reports_;
+  mutable std::mutex mutex;
+  std::function<StopReason()> stop_script;
+  std::vector<Frame> recorded_frames;
+  std::vector<std::pair<double, std::string>> reports;
 };
 
 class QuietHost final : public Host {
 public:
-  void log(Level, std::string) override {}
+  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
 // The runner events of the close test; it only has to not block.
 class RunnerRecorder final : public RunnerEvents {
 public:
-  void schema(Schema, Values, std::uint64_t) override {}
-  void values(Values, std::uint64_t) override {}
-  void frame(std::shared_ptr<Frame const>) override {}
-  void busy(std::optional<steady_time>, std::string) override {}
-  void unresponsive(std::optional<steady_time>) override {}
-  void progress(OperationId, double, std::string) override {}
-  void closed(std::optional<Error>) override {}
+  void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values,
+              [[maybe_unused]] std::uint64_t sequence) override {}
+  void values([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t sequence) override {}
+  void frame([[maybe_unused]] std::shared_ptr<Frame const> received) override {}
+  void busy([[maybe_unused]] std::optional<SteadyTime> until, [[maybe_unused]] std::string note) override {}
+  void unresponsive([[maybe_unused]] std::optional<SteadyTime> since) override {}
+  void progress([[maybe_unused]] OperationId id, [[maybe_unused]] double fraction,
+                [[maybe_unused]] std::string note) override {}
+  void closed([[maybe_unused]] std::optional<Error> error) override {}
 };
 
 Value const *find(Values const &values, std::string_view id) {
@@ -157,7 +162,7 @@ double real(Values const &values, std::string_view id) {
 }
 
 Parameter const *find_param(Schema const &schema, std::string_view id) {
-  auto const it = std::ranges::find_if(schema.parameters, [&](Parameter const &p) { return p.id == id; });
+  auto const it = std::ranges::find_if(schema.parameters, [&](Parameter const &param) { return param.id == id; });
   return it == schema.parameters.end() ? nullptr : &*it;
 }
 
@@ -173,7 +178,11 @@ Frame const *find_trace(std::vector<Frame> const &frames) {
 
 // The point-to-point spread of a set of dBFS levels: their standard deviation.
 double spread_db(std::vector<float> const &values) {
-  double const mean = std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+  double mean = 0;
+  for (float const value : values) {
+    mean += value;
+  }
+  mean /= static_cast<double>(values.size());
   double variance = 0;
   for (float const value : values) {
     variance += (value - mean) * (value - mean);
@@ -192,9 +201,9 @@ double mean_power(std::vector<float> const &values) {
 
 // The crop of the trace frame of a written window (soapy.md §3b step 7): the first and last FFT bin index whose centre
 // lies inside [start, stop], computed from the read-back LO, rate and FFT size.
-std::pair<long, long> crop_bins(double lo, double rate, std::int64_t fft_size, double start, double stop) {
+std::pair<long, long> crop_bins(double lo_hz, double rate, std::int64_t fft_size, double start, double stop) { // NOLINT(bugprone-easily-swappable-parameters): the doubles are the LO, the rate and the window edges; every call names them
   double const bin_hz = rate / static_cast<double>(fft_size);
-  double const bin0 = lo - rate / 2;
+  double const bin0 = lo_hz - (rate / 2);
   double const last_index = static_cast<double>(fft_size) - 1;
   long const first = static_cast<long>(std::clamp(std::ceil((start - bin0) / bin_hz), 0.0, last_index));
   long const last = static_cast<long>(std::clamp(std::floor((stop - bin0) / bin_hz), 0.0, last_index));
@@ -208,11 +217,11 @@ std::pair<long, long> crop_bins(double lo, double rate, std::int64_t fft_size, d
 std::size_t expected_stepped_points(double start, double span, std::size_t n_steps, double rate, std::int64_t fft_size,
                                     double guard) {
   std::size_t total = 0;
-  for (std::size_t step = 0; step < n_steps; ++step) {
-    double const sub_start = start + span * static_cast<double>(step) / static_cast<double>(n_steps);
-    double const sub_stop = start + span * static_cast<double>(step + 1) / static_cast<double>(n_steps);
+  for (std::size_t const step : std::views::iota(std::size_t{0}, n_steps)) {
+    double const sub_start = start + (span * static_cast<double>(step) / static_cast<double>(n_steps));
+    double const sub_stop = start + (span * static_cast<double>(step + 1) / static_cast<double>(n_steps));
     auto const [first, last] = crop_bins(sub_start - guard, rate, fft_size, sub_start, sub_stop);
-    total += last >= first ? static_cast<std::size_t>(last - first + 1) : 1u;
+    total += last >= first ? static_cast<std::size_t>(last - first + 1) : 1U;
   }
   return total;
 }
@@ -224,52 +233,52 @@ protected:
     fake::pluto_enumerated().clear();
   }
   void TearDown() override {
-    device_.reset();
+    device.reset();
     fake::fake().release_reads();
     fake::fake().reset();
   }
 
   Device &open() {
-    auto opened = open_soapy(fake::make(), host_, probe_, clock_);
-    EXPECT_TRUE(opened.has_value()) << (opened ? "" : opened.error().message);
-    device_ = std::move(*opened);
-    return *device_;
+    auto opened = open_soapy(fake::make(), host, probe, clock);
+    EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
+    device = std::move(*opened);
+    return *device;
   }
-  Device &dev() { return *device_; }
-  Result<WriteReport> write(Values changes) { return dev().write(changes, probe_); }
-  WriteReport written(Values changes) {
-    auto report = write(std::move(changes));
-    EXPECT_TRUE(report.has_value()) << (report ? "" : report.error().message);
-    return report ? *report : WriteReport{};
+  Device &dev() { return *device; }
+  Result<WriteReport> write(Values const &changes) { return dev().write(changes, probe); }
+  WriteReport written(Values const &changes) {
+    auto report = write(changes);
+    EXPECT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
+    return report.has_value() ? *report : WriteReport{};
   }
   Values values(std::vector<Id> ids = {}) {
-    auto out = dev().read(ids, probe_);
-    EXPECT_TRUE(out.has_value()) << (out ? "" : out.error().message);
-    return out ? *out : Values{};
+    auto out = dev().read(ids, probe);
+    EXPECT_TRUE(out.has_value()) << (out.has_value() ? "" : out.error().message);
+    return out.has_value() ? *out : Values{};
   }
-  // runs acquire until n more frames have arrived in total
+  // runs acquire until `frames` more frames have arrived in total
   void acquire_until(std::size_t frames) {
-    probe_.pause_after_frames(frames);
-    auto result = dev().acquire(probe_);
-    EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+    probe.pause_after_frames(frames);
+    auto result = dev().acquire(probe);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   }
-  // runs acquire until n trace frames have arrived in total
+  // runs acquire until `traces` trace frames have arrived in total
   void acquire_trace_until(std::size_t traces) {
-    probe_.pause_after_trace_frames(traces);
-    auto result = dev().acquire(probe_);
-    EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+    probe.pause_after_trace_frames(traces);
+    auto result = dev().acquire(probe);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   }
-  // runs acquire until n more frames have arrived, then returns on idle (the stream is deactivated, §3)
+  // runs acquire until `frames` more frames have arrived, then returns on idle (the stream is deactivated, §3)
   void acquire_until_idle(std::size_t frames) {
-    probe_.idle_after_frames(frames);
-    auto result = dev().acquire(probe_);
-    EXPECT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+    probe.idle_after_frames(frames);
+    auto result = dev().acquire(probe);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   }
 
-  SteadyClock clock_;
-  QuietHost host_;
-  Probe probe_;
-  std::unique_ptr<Device> device_;
+  SteadyClock clock;
+  QuietHost host;
+  Probe probe;
+  std::unique_ptr<Device> device;
 };
 
 TEST_F(Soapy, TheSoapyModuleLoads) {
@@ -280,8 +289,8 @@ TEST_F(Soapy, TheSoapyModuleLoads) {
   DiscoveryContext context;
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = library.value()->driver().discover(context);
-  for (Found const &device_found : found) {
-    EXPECT_TRUE(device_found.address.starts_with("soapy:driver=")) << device_found.address;
+  for (Found const &found_device : found) {
+    EXPECT_TRUE(found_device.address.starts_with("soapy:driver=")) << found_device.address;
   }
 }
 
@@ -292,7 +301,7 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   auto const *rate = find_param(schema, "rf.sample_rate");
   ASSERT_NE(rate, nullptr);
   // the fake's sample rate range has a gap, so the schema carries both ranges (device model §3)
-  ASSERT_EQ(rate->ranges.size(), 2u);
+  ASSERT_EQ(rate->ranges.size(), 2U);
   EXPECT_DOUBLE_EQ(rate->ranges[0].min, 1);
   EXPECT_DOUBLE_EQ(rate->ranges[0].max, 20e6);
   EXPECT_DOUBLE_EQ(rate->ranges[1].min, 20e6 + 1);
@@ -300,7 +309,7 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
 
   auto const *freq = find_param(schema, "rf.frequency");
   ASSERT_NE(freq, nullptr);
-  ASSERT_EQ(freq->ranges.size(), 1u);
+  ASSERT_EQ(freq->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(freq->ranges[0].min, 70e6);
   EXPECT_DOUBLE_EQ(freq->ranges[0].max, 6e9);
 
@@ -311,15 +320,15 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
 
   auto const *bandwidth = find_param(schema, "rf.bandwidth");
   ASSERT_NE(bandwidth, nullptr);
-  ASSERT_EQ(bandwidth->ranges.size(), 1u);
+  ASSERT_EQ(bandwidth->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(bandwidth->ranges[0].min, 200e3);
   EXPECT_DOUBLE_EQ(bandwidth->ranges[0].max, 28e6);
 
   // the info parameters are read-only in the schema (the document says access r)
   for (char const *id : {"info.driver", "info.hardware", "info.serial", "info.name"}) {
-    auto const *p = find_param(schema, id);
-    ASSERT_NE(p, nullptr) << id;
-    EXPECT_EQ(p->access, Access::read) << id;
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->access, Access::read) << id;
   }
 
   // one gain parameter per listGains element, and the antenna choices
@@ -327,7 +336,7 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_NE(find_param(schema, "gain.tia"), nullptr);
   auto const *antenna = find_param(schema, "antenna");
   ASSERT_NE(antenna, nullptr);
-  ASSERT_EQ(antenna->choices.size(), 3u);
+  ASSERT_EQ(antenna->choices.size(), 3U);
   EXPECT_EQ(antenna->choices[0].id, "lnap");
   EXPECT_EQ(antenna->choices[0].label, "LNAP");
 
@@ -341,14 +350,14 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   for (auto const &[id, tag] : {std::pair{"sweep.start", "spectrum.start"}, std::pair{"sweep.stop", "spectrum.stop"},
                                 std::pair{"sweep.center", "spectrum.center"}, std::pair{"sweep.span", "spectrum.span"},
                                 std::pair{"rbw", "spectrum.rbw"}}) {
-    auto const *p = find_param(schema, id);
-    ASSERT_NE(p, nullptr) << id;
-    EXPECT_EQ(p->tag, tag) << id;
-    EXPECT_EQ(p->access, Access::read_write) << id;
-    EXPECT_TRUE(p->shapes_data) << id;
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->tag, tag) << id;
+    EXPECT_EQ(param->access, Access::read_write) << id;
+    EXPECT_TRUE(param->shapes_data) << id;
   }
   auto const *start = find_param(schema, "sweep.start");
-  ASSERT_EQ(start->ranges.size(), 1u);
+  ASSERT_EQ(start->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(start->ranges[0].min, 70e6);
   EXPECT_DOUBLE_EQ(start->ranges[0].max, 6e9);
   EXPECT_TRUE(find_param(schema, "sweep.span")->ranges.empty()) << "the span is a plugin copy, not device-ranged (§3b)";
@@ -363,12 +372,12 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_EQ(range->unit, "dB");
   EXPECT_FALSE(range->shapes_data);
   for (char const *id : {"rf.frequency", "rf.sample_rate", "rf.bandwidth"}) {
-    auto const *p = find_param(schema, id);
-    ASSERT_NE(p, nullptr) << id;
-    EXPECT_EQ(p->access, Access::read) << id << " is a derived result of the window (§3b)";
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->access, Access::read) << id << " is a derived result of the window (§3b)";
   }
 
-  ASSERT_EQ(schema.streams.size(), 2u);
+  ASSERT_EQ(schema.streams.size(), 2U);
   EXPECT_EQ(schema.streams[0].id, "iq");
   EXPECT_EQ(schema.streams[0].kind, StreamKind::iq);
   EXPECT_EQ(schema.streams[1].id, "trace");
@@ -402,10 +411,10 @@ TEST_F(Soapy, ASoapyOpenWritesNothingAndReadsTheDevicesValues) {
 // P5z (soapy.md §2c): the open writes no frequency, so open and close leave the device's LO where it is — five
 // cycles on a fake at 100 MHz leave it at 100 MHz.
 TEST_F(Soapy, ASoapyFiveOpenCloseCyclesLeaveTheFrequencyUnwritten) {
-  for (int cycle = 0; cycle < 5; ++cycle) {
+  for (int const cycle : std::views::iota(0, 5)) {
     open();
     EXPECT_DOUBLE_EQ(fake::fake().frequency, 100e6) << "cycle " << cycle;
-    device_.reset();
+    device.reset();
   }
 }
 
@@ -414,7 +423,7 @@ TEST_F(Soapy, ASoapyFiveOpenCloseCyclesLeaveTheFrequencyUnwritten) {
 TEST_F(Soapy, ASoapyCloseOfAnIdleDeviceMakesNoDeviceCall) {
   open();
   auto const calls_before = fake::fake().calls().size();
-  device_.reset();
+  device.reset();
   EXPECT_EQ(fake::fake().calls().size(), calls_before) << "the close made a device call";
 }
 
@@ -465,22 +474,22 @@ TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
   double const rate = real(back0, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back0, "trace.fft_size"));
   double const block_s = static_cast<double>(fft_size) / rate;
-  auto const frames = probe_.frames();
-  ASSERT_GE(frames.size(), 1u);
-  Frame const &iq = frames[0];
-  EXPECT_EQ(iq.stream, "iq");
-  auto const *samples = std::get_if<std::vector<std::complex<float>>>(&iq.channels[0].data);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 1U);
+  Frame const &iq_frame = frames[0];
+  EXPECT_EQ(iq_frame.stream, "iq");
+  auto const *samples = std::get_if<std::vector<std::complex<float>>>(&iq_frame.channels[0].data);
   ASSERT_NE(samples, nullptr);
   EXPECT_EQ(samples->size(), static_cast<std::size_t>(fft_size));
-  auto const &grid = std::get<Grid>(iq.x.points);
+  auto const &grid = std::get<Grid>(iq_frame.x.points);
   EXPECT_EQ(grid.count, static_cast<std::uint32_t>(fft_size));
   EXPECT_DOUBLE_EQ(grid.start, 0.0);
   EXPECT_DOUBLE_EQ(grid.stop, block_s);
-  EXPECT_EQ(iq.x.unit, "s");
+  EXPECT_EQ(iq_frame.x.unit, "s");
 
   acquire_until(4); // the next block continues the stream
-  auto const more = probe_.frames();
-  ASSERT_GE(more.size(), 3u);
+  auto const more = probe.frames();
+  ASSERT_GE(more.size(), 3U);
   EXPECT_EQ(more[2].stream, "iq");
   auto const &grid2 = std::get<Grid>(more[2].x.points);
   EXPECT_DOUBLE_EQ(grid2.start, block_s);
@@ -490,8 +499,8 @@ TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
   Values const changes{{Id{"sweep.center"}, Value{200e6}}};
   (void)written(changes);
   acquire_until(6);
-  auto const restarted = probe_.frames();
-  ASSERT_GE(restarted.size(), 5u);
+  auto const restarted = probe.frames();
+  ASSERT_GE(restarted.size(), 5U);
   EXPECT_EQ(restarted[4].stream, "iq");
   auto const &grid3 = std::get<Grid>(restarted[4].x.points);
   EXPECT_DOUBLE_EQ(grid3.start, 0.0);
@@ -502,8 +511,8 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
   fake::fake().overflow_nth = 2; // the second read_stream call overflows
   open();
   acquire_until(4); // read 1 -> 2 frames, read 2 overflows, read 3 -> 2 frames with gap
-  auto const frames = probe_.frames();
-  ASSERT_GE(frames.size(), 3u);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 3U);
   EXPECT_EQ(frames[0].stream, "iq");
   EXPECT_FALSE(frames[0].gap);
   EXPECT_EQ(frames[2].stream, "iq");
@@ -518,8 +527,8 @@ TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
   auto const back0 = values();
   double const block_s =
       static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) / real(back0, "rf.sample_rate");
-  auto const frames = probe_.frames();
-  ASSERT_GE(frames.size(), 3u);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 3U);
   EXPECT_EQ(frames[0].stream, "iq");
   EXPECT_FALSE(frames[0].gap);
   EXPECT_EQ(frames[2].stream, "iq");
@@ -532,14 +541,14 @@ TEST_F(Soapy, ASoapyDeliversAtMostThirtyTraceFramesPerSecondOfStream) {
   open(); // the derived default: FFT 512 at 5.575 MS/s, so rate/fft blocks are 1 s of stream time
   acquire_until(1); // the acquisition wrote the rate (§2c)
   auto const back0 = values();
-  std::size_t const blocks = static_cast<std::size_t>(
+  auto const blocks = static_cast<std::size_t>(
       real(back0, "rf.sample_rate") / static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))));
-  probe_.idle_after_iq_frames(blocks + 1); // one frame is already in
-  auto const result = dev().acquire(probe_);
-  ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
-  EXPECT_EQ(probe_.iq_frames(), blocks + 1);
-  EXPECT_GE(probe_.trace_frames(), 29u) << "one trace frame per 1/30 s of stream time is fewer than 29";
-  EXPECT_LE(probe_.trace_frames(), 31u) << "the trace stream runs faster than 30 frames/s of stream time";
+  probe.idle_after_iq_frames(blocks + 1); // one frame is already in
+  auto const result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  EXPECT_EQ(probe.iq_frames(), blocks + 1);
+  EXPECT_GE(probe.trace_frames(), 29U) << "one trace frame per 1/30 s of stream time is fewer than 29";
+  EXPECT_LE(probe.trace_frames(), 31U) << "the trace stream runs faster than 30 frames/s of stream time";
 }
 
 TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
@@ -548,16 +557,16 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   auto const back0 = values();
   // the first two blocks after the write carry the stream time before it, so they are dropped (§3); the fake advances
   // its clock by the truncated block time, so the lag uses the same integer
-  long long const block_ns =
+  auto const block_ns =
       static_cast<long long>(static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) * 1e9 / real(back0, "rf.sample_rate"));
   fake::fake().time_lag_ns = 2 * block_ns;
   int const reads_before = fake::fake().read_count;
-  std::size_t const iq_before = probe_.iq_frames();
+  std::size_t const iq_before = probe.iq_frames();
   (void)written({{Id{"sweep.center"}, Value{200e6}}}); // the window write moves the LO, so the samples are stale (§3)
-  probe_.pause_after_frames(probe_.frames().size() + 2); // the next run delivers one iq and one trace frame
-  auto const result = dev().acquire(probe_);
-  ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
-  EXPECT_EQ(probe_.iq_frames(), iq_before + 1u);
+  probe.pause_after_frames(probe.frames().size() + 2); // the next run delivers one iq and one trace frame
+  auto const result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  EXPECT_EQ(probe.iq_frames(), iq_before + 1U);
   EXPECT_EQ(fake::fake().read_count, reads_before + 3) << "the stale blocks were not dropped";
 }
 
@@ -568,18 +577,18 @@ TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
   open();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
-  auto const frames = probe_.frames(); // the frames outlive the pointer into them
+  auto const frames = probe.frames(); // the frames outlive the pointer into them
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
   ASSERT_NE(magnitude, nullptr);
   auto const back = values();
-  double const lo = real(back, "rf.frequency");
+  double const lo_hz = real(back, "rf.frequency");
   double const rate = real(back, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
-  auto const [first, last] = crop_bins(lo, rate, fft_size, 96e6, 104e6);
+  auto const [first, last] = crop_bins(lo_hz, rate, fft_size, 96e6, 104e6);
   ASSERT_EQ(magnitude->size(), static_cast<std::size_t>(last - first + 1));
-  auto const peak = std::max_element(magnitude->begin(), magnitude->end());
+  auto const peak = std::ranges::max_element(*magnitude);
   // fft-shift puts bin 414 at index (414 + fft_size/2) mod fft_size; the crop starts at the first bin in the window
   std::size_t const expected = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
   EXPECT_EQ(static_cast<std::size_t>(peak - magnitude->begin()), expected);
@@ -593,11 +602,11 @@ TEST_F(Soapy, ASoapyPlacesTheLoOutsideTheWindow) {
   // 96–104 MHz at RBW 10 kHz: the guard is 150 kHz + 8 bins = 230 kHz and the LO sits below the start, inside the range
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   auto const back = values();
-  double const lo = real(back, "rf.frequency");
-  EXPECT_LT(lo, 96e6) << "the LO is not below the window's start";
-  EXPECT_GE(96e6 - lo, 230e3 - 1e-6) << "the LO is closer to the window than the guard";
+  double const lo_hz = real(back, "rf.frequency");
+  EXPECT_LT(lo_hz, 96e6) << "the LO is not below the window's start";
+  EXPECT_GE(96e6 - lo_hz, 230e3 - 1e-6) << "the LO is closer to the window than the guard";
   // the rate holds the window in the usable band: span + guard ≤ 0.8 · rate / 2 (§3b steps 2 and 4)
-  EXPECT_LE(8e6 + 230e3, 0.8 * real(back, "rf.sample_rate") / 2 + 1e-6);
+  EXPECT_LE(8e6 + 230e3, (0.8 * real(back, "rf.sample_rate") / 2) + 1e-6);
   // near the bottom of the fake's range the LO goes above the window instead (§3b step 3)
   (void)written({{Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{70.5e6}}});
   auto const edge = values();
@@ -608,7 +617,7 @@ TEST_F(Soapy, ASoapyTraceFrameAxisIsTheWindow) {
   open();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
@@ -636,17 +645,17 @@ TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
   open();
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
   ASSERT_NE(magnitude, nullptr);
   auto const back = values();
-  double const lo = real(back, "rf.frequency");
+  double const lo_hz = real(back, "rf.frequency");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
-  auto const [first, last] = crop_bins(lo, real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
-  EXPECT_LT(lo, 96e6) << "the LO — where the DC spike sits — is inside the window";
-  auto const peak = std::max_element(magnitude->begin(), magnitude->end());
+  auto const [first, last] = crop_bins(lo_hz, real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
+  EXPECT_LT(lo_hz, 96e6) << "the LO — where the DC spike sits — is inside the window";
+  auto const peak = std::ranges::max_element(*magnitude);
   std::size_t const tone_index = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
   EXPECT_EQ(static_cast<std::size_t>(peak - magnitude->begin()), tone_index) << "the frame peaks on the DC spike, not the tone";
   EXPECT_NEAR(*peak, 0.0, 0.1);
@@ -659,7 +668,7 @@ TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
   // RBW 30 kHz: the guard grows to 390 kHz, the rate to 5.975 MS/s, and the FFT size to the power of two closest to
   // ENBW · rate / rbw = 199.2 (§3b step 5)
   auto const report = written({{Id{"rbw"}, Value{30e3}}});
-  ASSERT_EQ(report.results.size(), 1u);
+  ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "RBW 30 kHz resolves to 23339.8 Hz, not 30 kHz";
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.975e6);
@@ -676,11 +685,11 @@ TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
 
 TEST_F(Soapy, ASoapySweepsAWindowWiderThanOneCaptureInSteps) {
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   auto const report = written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
-  ASSERT_EQ(report.results.size(), 2u);
+  ASSERT_EQ(report.results.size(), 2U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << "the wide window was not accepted as written";
   EXPECT_EQ(report.results[1].outcome, Outcome::applied);
   EXPECT_NEAR(real(values(), "sweep.span"), span, 1.0) << "the span was clamped instead of swept in steps";
@@ -688,9 +697,9 @@ TEST_F(Soapy, ASoapySweepsAWindowWiderThanOneCaptureInSteps) {
   std::size_t const writes_before = fake::fake().frequency_writes.size();
   acquire_until(1); // one stitched frame
   auto const &writes = fake::fake().frequency_writes;
-  ASSERT_EQ(writes.size() - writes_before, 5u) << "the window was not swept in 5 steps";
-  for (std::size_t step = 0; step < 5; ++step) {
-    double const sub_start = start + span * static_cast<double>(step) / 5.0;
+  ASSERT_EQ(writes.size() - writes_before, 5U) << "the window was not swept in 5 steps";
+  for (std::size_t const step : std::views::iota(std::size_t{0}, std::size_t{5})) {
+    double const sub_start = start + (span * static_cast<double>(step) / 5.0);
     EXPECT_LE(writes[writes_before + step], sub_start - 6e6 + 1.0)
         << "step " << step << "'s LO is not at least the near-LO strip below its sub-window";
   }
@@ -698,7 +707,7 @@ TEST_F(Soapy, ASoapySweepsAWindowWiderThanOneCaptureInSteps) {
 
 TEST_F(Soapy, ASoapyTheSteppedTraceFrameAxisIsTheWindow) {
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
@@ -706,7 +715,7 @@ TEST_F(Soapy, ASoapyTheSteppedTraceFrameAxisIsTheWindow) {
   // sub-windows' tiling of the window rather than the detector's combining.
   (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
   acquire_until(1);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
@@ -731,14 +740,14 @@ TEST_F(Soapy, ASoapyASteppedToneLandsInTheRightBin) {
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
   // One bin per point (§3): the test locates the tone's bin in the stitched frame, so the detector must not combine.
   (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
   acquire_until(1);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
@@ -747,10 +756,10 @@ TEST_F(Soapy, ASoapyASteppedToneLandsInTheRightBin) {
   double const rate = real(back, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
   double const sub_width = span / 5.0;
-  double const sub_start_2 = start + 2.0 * sub_width;
+  double const sub_start_2 = start + (2.0 * sub_width);
   auto const [k_first, k_last] = crop_bins(sub_start_2 - 6e6, rate, fft_size, sub_start_2, sub_start_2 + sub_width);
-  std::size_t const per_step = static_cast<std::size_t>(k_last - k_first + 1);
-  std::size_t const expected = 2 * per_step + static_cast<std::size_t>(5096 - k_first);
+  auto const per_step = static_cast<std::size_t>(k_last - k_first + 1);
+  auto const expected = (2 * per_step) + static_cast<std::size_t>(5096 - k_first);
   ASSERT_LT(expected, magnitude->size());
   EXPECT_NEAR((*magnitude)[expected], 0.0, 0.1) << "the tone in the 3rd sub-window is not at its bin";
 }
@@ -762,30 +771,30 @@ TEST_F(Soapy, ASoapyTheSteppedFrameHoldsNoDcSpike) {
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
   acquire_until(1);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
   ASSERT_NE(magnitude, nullptr);
-  auto const peak = std::max_element(magnitude->begin(), magnitude->end());
+  auto const peak = std::ranges::max_element(*magnitude);
   EXPECT_NEAR(*peak, 0.0, 0.1) << "the frame does not peak on the tone (0 dBFS)";
   EXPECT_LT(*peak, 3.0) << "a DC spike leaked into the stitched frame"; // the spike would read 20 · log10(2) = 6 dBFS
 }
 
 TEST_F(Soapy, ASoapyTheSteppedSweepReportsProgressRisingToOne) {
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
   acquire_until(1);
-  auto const fractions = probe_.reported_fractions();
-  ASSERT_EQ(fractions.size(), 5u) << "the sweep did not report once per step";
-  for (std::size_t i = 0; i < fractions.size(); ++i) {
-    EXPECT_DOUBLE_EQ(fractions[i], static_cast<double>(i + 1) / 5.0) << "the progress fraction is not rising to 1";
+  auto const fractions = probe.reported_fractions();
+  ASSERT_EQ(fractions.size(), 5U) << "the sweep did not report once per step";
+  for (std::size_t const index : std::views::iota(std::size_t{0}, fractions.size())) {
+    EXPECT_DOUBLE_EQ(fractions[index], static_cast<double>(index + 1) / 5.0) << "the progress fraction is not rising to 1";
   }
   EXPECT_DOUBLE_EQ(fractions.back(), 1.0);
 }
@@ -795,30 +804,30 @@ TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {
   // a 200 MHz window at RBW 1 kHz would give 200e6 · 16384 / 61e6 = 53600 points, over the 32768 cap (§3b step 8); the
   // RBW is coerced up to the smallest that fits: FFT 8192, resolved RBW 61e6 / 8192 = 7446.3 Hz
   auto const report = written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}, {Id{"rbw"}, Value{1e3}}});
-  ASSERT_EQ(report.results.size(), 3u);
+  ASSERT_EQ(report.results.size(), 3U);
   EXPECT_EQ(report.results[2].outcome, Outcome::coerced) << "the RBW over the point cap was not coerced";
   ASSERT_TRUE(std::holds_alternative<double>(report.results[2].value));
   EXPECT_NEAR(std::get<double>(report.results[2].value), 61e6 / 8192.0, 1.0);
   // and the stitched frame holds at most max_trace_points points
   acquire_until(1);
-  auto const frames = probe_.frames();
+  auto const frames = probe.frames();
   Frame const *trace = find_trace(frames);
   ASSERT_NE(trace, nullptr);
   auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
   ASSERT_NE(magnitude, nullptr);
-  EXPECT_LE(magnitude->size(), 32768u) << "the stitched frame exceeded max_trace_points";
+  EXPECT_LE(magnitude->size(), 32768U) << "the stitched frame exceeded max_trace_points";
 }
 
 TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
-  auto opened = open_soapy(fake::make(), host_, probe_, clock_);
+  auto opened = open_soapy(fake::make(), host, probe, clock);
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
-  auto const report = (*opened)->write({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}}, probe_);
-  ASSERT_TRUE(report.has_value()) << (report ? "" : report.error().message);
+  auto const report = (*opened)->write({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}}, probe);
+  ASSERT_TRUE(report.has_value()) << (report.has_value() ? "" : report.error().message);
   fake::fake().block_reads = true; // a step's read blocks; the close is seen within the read's timeout (§3)
   RunnerRecorder recorder;
-  DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock_};
+  DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
   std::this_thread::sleep_for(100ms); // let the acquire start and block in a step's read
   auto const start = std::chrono::steady_clock::now();
@@ -830,32 +839,32 @@ TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
 
 TEST_F(Soapy, ASoapyAWriteDuringASteppedSweepDropsThePartialSweep) {
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
   // a queued write interrupts the sweep: the runner reports it as pause once the first block has been read (§8)
-  probe_.stop_after_reads(1, StopReason::pause);
-  auto const dropped = dev().acquire(probe_);
-  EXPECT_TRUE(dropped.has_value()) << (dropped ? "" : dropped.error().message);
-  EXPECT_EQ(probe_.trace_frames(), 0u) << "the partial sweep was delivered instead of dropped";
+  probe.stop_after_reads(1, StopReason::pause);
+  auto const dropped = dev().acquire(probe);
+  EXPECT_TRUE(dropped.has_value()) << (dropped.has_value() ? "" : dropped.error().message);
+  EXPECT_EQ(probe.trace_frames(), 0U) << "the partial sweep was delivered instead of dropped";
   // the next acquire starts the sweep again and delivers the stitched frame
-  probe_.clear_stop();
+  probe.clear_stop();
   acquire_until(1);
-  EXPECT_EQ(probe_.trace_frames(), 1u);
+  EXPECT_EQ(probe.trace_frames(), 1U);
 }
 
 TEST_F(Soapy, ASoapyTheSteppedSweepDeliversNoIqUntilTheWindowFitsOneCapture) {
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
   acquire_until(1);
-  EXPECT_EQ(probe_.iq_frames(), 0u) << "the stepped sweep delivered iq frames";
-  EXPECT_EQ(probe_.trace_frames(), 1u) << "the stepped sweep did not deliver one stitched frame";
+  EXPECT_EQ(probe.iq_frames(), 0U) << "the stepped sweep delivered iq frames";
+  EXPECT_EQ(probe.trace_frames(), 1U) << "the stepped sweep did not deliver one stitched frame";
   // a window that fits one capture resumes the iq stream (§3b step 8)
   (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{202e6}}});
   acquire_until(2);
-  EXPECT_GT(probe_.iq_frames(), 0u) << "the iq stream did not resume when the window fits one capture";
+  EXPECT_GT(probe.iq_frames(), 0U) << "the iq stream did not resume when the window fits one capture";
 }
 
 // ---- P5s3: the trace settings (soapy.md §3) ----
@@ -871,18 +880,18 @@ TEST_F(Soapy, ASoapySweepPointsAboveTheBinCountIsCoerced) {
   ASSERT_GT(bins, 101);
   // A request above the window's bin count is coerced to it — one bin per point — and reads back as a number (§3).
   auto const report = written({{Id{"sweep.points"}, Value{std::int64_t{bins + 1000}}}});
-  ASSERT_EQ(report.results.size(), 1u);
+  ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
   ASSERT_TRUE(std::holds_alternative<std::int64_t>(report.results[0].value));
   EXPECT_EQ(std::get<std::int64_t>(report.results[0].value), bins);
   EXPECT_EQ(std::get<std::int64_t>(*find(values(), "sweep.points")), bins);
   // At or below the bin count the write applies, and the frame holds that many points.
   auto const applied = written({{Id{"sweep.points"}, Value{std::int64_t{150}}}});
-  ASSERT_EQ(applied.results.size(), 1u);
+  ASSERT_EQ(applied.results.size(), 1U);
   EXPECT_EQ(applied.results[0].outcome, Outcome::applied);
   acquire_trace_until(1);
-  auto const points = probe_.last_trace_points();
-  ASSERT_EQ(points.size(), 150u);
+  auto const points = probe.last_trace_points();
+  ASSERT_EQ(points.size(), 150U);
 }
 
 TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
@@ -897,41 +906,41 @@ TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
   auto const back = values();
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
   auto const [first, last] = crop_bins(real(back, "rf.frequency"), real(back, "rf.sample_rate"), fft_size, 96e6, 104e6);
-  std::size_t const n = static_cast<std::size_t>(last - first + 1);
+  auto const bin_count = static_cast<std::size_t>(last - first + 1);
   std::size_t const tone = static_cast<std::size_t>((416 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
-  std::size_t const group = tone * 101 / n;                // the point whose group holds the tone's bin
-  std::size_t const group_first = group * n / 101;
-  std::size_t const group_last = (group + 1) * n / 101;   // exclusive
-  ASSERT_GT(n, 101u);
+  std::size_t const group = tone * 101 / bin_count;      // the point whose group holds the tone's bin
+  std::size_t const group_first = group * bin_count / 101;
+  std::size_t const group_last = (group + 1) * bin_count / 101; // exclusive
+  ASSERT_GT(bin_count, 101U);
   ASSERT_GE(tone, group_first);
   ASSERT_LT(tone, group_last);
-  ASSERT_NE(group_first + (group_last - group_first) / 2, tone) << "the tone sits on its group's middle bin";
+  ASSERT_NE(group_first + ((group_last - group_first) / 2), tone) << "the tone sits on its group's middle bin";
 
   // peak: the group's maximum is the tone at 0 dBFS.
   acquire_trace_until(1);
-  auto const peak = probe_.last_trace_points();
-  ASSERT_EQ(peak.size(), 101u);
+  auto const peak = probe.last_trace_points();
+  ASSERT_EQ(peak.size(), 101U);
   EXPECT_NEAR(peak[group], 0.0, 0.1);
 
   // neg_peak: the group's minimum is the floor, never the tone.
   (void)written({{Id{"detector"}, Value{std::string{"neg_peak"}}}});
   acquire_trace_until(2);
-  auto const neg = probe_.last_trace_points();
-  ASSERT_EQ(neg.size(), 101u);
+  auto const neg = probe.last_trace_points();
+  ASSERT_EQ(neg.size(), 101U);
   EXPECT_LT(neg[group], -15.0F);
 
   // sample: the group's middle bin misses the tone between the point centres.
   (void)written({{Id{"detector"}, Value{std::string{"sample"}}}});
   acquire_trace_until(3);
-  auto const sample = probe_.last_trace_points();
-  ASSERT_EQ(sample.size(), 101u);
+  auto const sample = probe.last_trace_points();
+  ASSERT_EQ(sample.size(), 101U);
   EXPECT_LT(sample[group], -15.0F);
 
   // rms: the power mean of the group sits between the floor and the tone.
   (void)written({{Id{"detector"}, Value{std::string{"rms"}}}});
   acquire_trace_until(4);
-  auto const rms = probe_.last_trace_points();
-  ASSERT_EQ(rms.size(), 101u);
+  auto const rms = probe.last_trace_points();
+  ASSERT_EQ(rms.size(), 101U);
   EXPECT_GT(rms[group], -15.0F);
   EXPECT_LT(rms[group], -3.0F);
 }
@@ -948,13 +957,13 @@ TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
   // The hold starts empty, so its first frame is the raw frame: the tone at 0 dBFS.
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
   acquire_trace_until(1);
-  auto const held0 = probe_.last_trace_points();
+  auto const held0 = probe.last_trace_points();
   ASSERT_EQ(held0.size(), static_cast<std::size_t>(last - first + 1));
   EXPECT_NEAR(held0[tone], 0.0, 0.1);
   // The tone is gone from the next frames; the hold keeps its peak.
   fake::fake().tone_amplitude = 0.0;
   acquire_trace_until(2);
-  auto const held = probe_.last_trace_points();
+  auto const held = probe.last_trace_points();
   ASSERT_EQ(held.size(), held0.size());
   EXPECT_NEAR(held[tone], 0.0, 0.1) << "the max hold lost the tone";
   EXPECT_LT(held[(tone + 1) % held.size()], -20.0F) << "the held frame is not the floor away from the tone";
@@ -973,19 +982,19 @@ TEST_F(Soapy, ASoapyMinHoldKeepsTheLowestLevelAcrossFrames) {
   std::size_t const tone = static_cast<std::size_t>((414 + fft_size / 2) % fft_size) - static_cast<std::size_t>(first);
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"min_hold"}}}});
   acquire_trace_until(1);
-  auto const held0 = probe_.last_trace_points();
+  auto const held0 = probe.last_trace_points();
   ASSERT_EQ(held0.size(), static_cast<std::size_t>(last - first + 1));
   EXPECT_LT(held0[tone], -20.0F); // the first frame is the floor
   // The tone appears; the min hold keeps the earlier, lower frames at the tone's point.
   fake::fake().tone_amplitude = 1.0;
   acquire_trace_until(2);
-  auto const held = probe_.last_trace_points();
+  auto const held = probe.last_trace_points();
   ASSERT_EQ(held.size(), held0.size());
   EXPECT_LT(held[tone], -20.0F) << "the min hold kept the tone instead of the lower frames";
   // The tone is present in a clear-write frame: the held floor at the tone's point is the min hold's, not a missing tone.
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"clear_write"}}}});
   acquire_trace_until(3);
-  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1) << "the tone never appeared";
+  EXPECT_NEAR(probe.last_trace_points()[tone], 0.0, 0.1) << "the tone never appeared";
 }
 
 TEST_F(Soapy, ASoapyTheAverageLowersTheNoiseSpreadAndKeepsTheMean) {
@@ -995,13 +1004,13 @@ TEST_F(Soapy, ASoapyTheAverageLowersTheNoiseSpreadAndKeepsTheMean) {
   open();
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
   acquire_trace_until(1); // the first averaged frame is the raw frame
-  auto const raw = probe_.last_trace_points();
-  ASSERT_GT(raw.size(), 100u);
+  auto const raw = probe.last_trace_points();
+  ASSERT_GT(raw.size(), 100U);
   double const raw_spread = spread_db(raw);
   double const raw_mean = mean_power(raw);
   // Twelve frames fill the default average of 10, so the last one is the mean of a full window of power.
   acquire_trace_until(12);
-  auto const averaged = probe_.last_trace_points();
+  auto const averaged = probe.last_trace_points();
   ASSERT_EQ(averaged.size(), raw.size());
   EXPECT_LE(spread_db(averaged), raw_spread / 2.0) << "the average did not lower the floor's spread";
   EXPECT_NEAR(mean_power(averaged), raw_mean, 0.2 * raw_mean) << "the average moved the mean power";
@@ -1020,20 +1029,20 @@ TEST_F(Soapy, ASoapyAWindowWriteRestartsTheHoldAndAverage) {
   // which restarts the hold — the next frame is the raw frame, without the tone.
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
   acquire_trace_until(1);
-  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  EXPECT_NEAR(probe.last_trace_points()[tone], 0.0, 0.1);
   fake::fake().tone_amplitude = 0.0;
   (void)written({{Id{"sweep.center"}, Value{101e6}}});
   acquire_trace_until(2);
-  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the window write did not restart the max hold";
+  EXPECT_LT(probe.last_trace_points()[tone], -20.0F) << "the window write did not restart the max hold";
   // Average: the same restart clears the power ring — the next frame is the raw frame, not an average over the old ones.
   fake::fake().tone_amplitude = 1.0;
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
   acquire_trace_until(3);
-  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  EXPECT_NEAR(probe.last_trace_points()[tone], 0.0, 0.1);
   fake::fake().tone_amplitude = 0.0;
   (void)written({{Id{"sweep.center"}, Value{102e6}}});
   acquire_trace_until(4);
-  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the window write did not restart the average";
+  EXPECT_LT(probe.last_trace_points()[tone], -20.0F) << "the window write did not restart the average";
 }
 
 TEST_F(Soapy, ASoapyTheModeWriteRestartsTheHoldAndAverage) {
@@ -1049,27 +1058,27 @@ TEST_F(Soapy, ASoapyTheModeWriteRestartsTheHoldAndAverage) {
   // rise — the write itself restarts the hold.
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
   acquire_trace_until(1);
-  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  EXPECT_NEAR(probe.last_trace_points()[tone], 0.0, 0.1);
   fake::fake().tone_amplitude = 0.0;
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
   acquire_trace_until(2);
-  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the mode write did not restart the max hold";
+  EXPECT_LT(probe.last_trace_points()[tone], -20.0F) << "the mode write did not restart the max hold";
   // Average: the same write of the current mode clears the power ring.
   fake::fake().tone_amplitude = 1.0;
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
   acquire_trace_until(3);
-  EXPECT_NEAR(probe_.last_trace_points()[tone], 0.0, 0.1);
+  EXPECT_NEAR(probe.last_trace_points()[tone], 0.0, 0.1);
   fake::fake().tone_amplitude = 0.0;
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"average"}}}});
   acquire_trace_until(4);
-  EXPECT_LT(probe_.last_trace_points()[tone], -20.0F) << "the mode write did not restart the average";
+  EXPECT_LT(probe.last_trace_points()[tone], -20.0F) << "the mode write did not restart the average";
 }
 
 TEST_F(Soapy, ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone) {
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
   open();
-  double const capture_hz = 0.8 * 61e6 / 2 - 230e3;
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
@@ -1077,21 +1086,21 @@ TEST_F(Soapy, ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone) {
   (void)written({{Id{"sweep.points"}, Value{std::int64_t{32768}}}});
   (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
   acquire_trace_until(1); // the first stitched sweep: the hold starts empty, so it is the raw sweep
-  auto const held0 = probe_.last_trace_points();
+  auto const held0 = probe.last_trace_points();
   auto const back = values();
   double const rate = real(back, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
   double const sub_width = span / 5.0;
-  double const sub_start_2 = start + 2.0 * sub_width;
+  double const sub_start_2 = start + (2.0 * sub_width);
   auto const [k_first, k_last] = crop_bins(sub_start_2 - 6e6, rate, fft_size, sub_start_2, sub_start_2 + sub_width);
-  std::size_t const per_step = static_cast<std::size_t>(k_last - k_first + 1);
-  std::size_t const tone = 2 * per_step + static_cast<std::size_t>((1000 + fft_size / 2) % fft_size - k_first);
+  auto const per_step = static_cast<std::size_t>(k_last - k_first + 1);
+  auto const tone = (2 * per_step) + static_cast<std::size_t>(((1000 + fft_size / 2) % fft_size) - k_first);
   ASSERT_LT(tone, held0.size());
   EXPECT_NEAR(held0[tone], 0.0, 0.1);
   // The tone is gone from the next sweep; the hold — acting on the whole stitched frame — keeps it.
   fake::fake().tone_amplitude = 0.0;
   acquire_trace_until(2);
-  auto const held = probe_.last_trace_points();
+  auto const held = probe.last_trace_points();
   ASSERT_EQ(held.size(), held0.size());
   EXPECT_NEAR(held[tone], 0.0, 0.1) << "the stepped max hold lost the tone";
 }
@@ -1106,13 +1115,13 @@ TEST_F(Soapy, ASoapyRefLevelAndDisplayRangeArePluginSideValues) {
   for (auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
   }
-  EXPECT_EQ(report.settings_sequence, 1u) << "a display write rose the settings sequence";
+  EXPECT_EQ(report.settings_sequence, 1U) << "a display write rose the settings sequence";
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "ref_level"), -30.0);
   EXPECT_DOUBLE_EQ(real(back, "display.range"), 80.0);
   // the stream did not restart: the frames keep the sequence the open started with
   acquire_until(2);
-  EXPECT_EQ(probe_.frames()[0].settings_sequence, 1u);
+  EXPECT_EQ(probe.frames()[0].settings_sequence, 1U);
 }
 
 TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
@@ -1135,22 +1144,22 @@ TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
   EXPECT_DOUBLE_EQ(real(moved2, "sweep.span"), 6e6);
   // an inverted window collapses onto the written edge with span 0, and every window entry reads back coerced (§3b step 1)
   auto const report = written({{Id{"sweep.start"}, Value{210e6}}});
-  ASSERT_EQ(report.results.size(), 1u);
+  ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
   auto const collapsed = values();
   EXPECT_DOUBLE_EQ(real(collapsed, "sweep.span"), 0.0);
   EXPECT_DOUBLE_EQ(real(collapsed, "sweep.center"), 210e6);
   // a later edge entry that lands as written ends the collapse
   auto const ends = written({{Id{"sweep.stop"}, Value{212e6}}});
-  ASSERT_EQ(ends.results.size(), 1u);
+  ASSERT_EQ(ends.results.size(), 1U);
   EXPECT_EQ(ends.results[0].outcome, Outcome::applied);
   auto const reopened = values();
   EXPECT_DOUBLE_EQ(real(reopened, "sweep.start"), 210e6);
   EXPECT_DOUBLE_EQ(real(reopened, "sweep.stop"), 212e6);
   // a negative span rejects every window entry and sends nothing: the LO stays where the last write placed it
   auto const rejected = write({{Id{"sweep.span"}, Value{-1.0}}});
-  ASSERT_EQ(rejected.has_value(), true) << rejected.error().message;
-  ASSERT_EQ(rejected->results.size(), 1u);
+  ASSERT_TRUE(rejected.has_value()) << rejected.error().message;
+  ASSERT_EQ(rejected->results.size(), 1U);
   EXPECT_EQ(rejected->results[0].outcome, Outcome::rejected);
   EXPECT_NE(rejected->results[0].message.find("window must end above its start"), std::string::npos)
       << rejected->results[0].message;
@@ -1189,14 +1198,14 @@ TEST_F(Soapy, ASoapyCoercesWindowEdgesOutsideTheFrequencyRange) {
   // clamped edges (device model §4.2, §3b step 1).
   auto const low = write({{Id{"sweep.start"}, Value{1e6}}});
   ASSERT_TRUE(low.has_value());
-  ASSERT_EQ(low->results.size(), 1u);
+  ASSERT_EQ(low->results.size(), 1U);
   EXPECT_EQ(low->results[0].outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(low->results[0].value), 70e6); // the device's lowest frequency
   // a start that leaves the LO room below it keeps the coerced high window placeable (§3b step 3); a stop alone at the
   // top of the range would leave the LO no room outside the window and reject it
   auto const high = write({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{7e9}}});
   ASSERT_TRUE(high.has_value());
-  ASSERT_EQ(high->results.size(), 2u);
+  ASSERT_EQ(high->results.size(), 2U);
   EXPECT_EQ(high->results[1].outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(high->results[1].value), 6e9); // the device's highest frequency
   // the clamped window reached the device: the LO moved off the 98.77 MHz the open placed
@@ -1238,7 +1247,7 @@ TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
                              {Id{"rf.bandwidth"}, Value{2e6}},
                              {Id{"trace.fft_size"}, Value{std::int64_t{2048}}}});
   ASSERT_TRUE(report.has_value()) << report.error().message;
-  ASSERT_EQ(report->results.size(), 5u);
+  ASSERT_EQ(report->results.size(), 5U);
   for (auto const &result : report->results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_NE(result.message.find("read-only"), std::string::npos) << result.message;
@@ -1257,12 +1266,12 @@ TEST_F(Soapy, ASoapyIdleStopsTheHardwareStream) {
                                                  [](fake::Call const &call) { return call.method == "deactivate_stream"; });
   EXPECT_EQ(deactivated, 1);
   // the next acquire re-activates the same handle (no second setup_stream) and delivers again
-  probe_.pause_after_frames(6);
-  auto result = dev().acquire(probe_);
-  ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  probe.pause_after_frames(6);
+  auto result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   EXPECT_EQ(fake::fake().activate_count, 2);
   EXPECT_EQ(fake::fake().setup_count, 1);
-  EXPECT_GE(probe_.frames().size(), 5u); // a frame arrived after the re-activation
+  EXPECT_GE(probe.frames().size(), 5U); // a frame arrived after the re-activation
 }
 
 TEST_F(Soapy, ASoapyRateWriteDoesNotRebuildTheStream) {
@@ -1285,7 +1294,7 @@ TEST_F(Soapy, ASoapyChannelWriteRebuildsTheSchemaOfTheNewChannel) {
   EXPECT_NE(find_param(schema, "gain.vga"), nullptr) << "the new channel's gain element is missing";
   auto const *antenna = find_param(schema, "antenna");
   ASSERT_NE(antenna, nullptr);
-  EXPECT_EQ(antenna->choices.size(), 4u) << "the new channel's antennas are missing";
+  EXPECT_EQ(antenna->choices.size(), 4U) << "the new channel's antennas are missing";
   EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 1);
 }
 
@@ -1296,21 +1305,21 @@ TEST_F(Soapy, ASoapyWriteWhileIdleKeepsTheStreamIdle) {
   (void)written({{Id{"channel"}, Value{std::int64_t{1}}}}); // a channel write rebuilds the stream (§4)
   EXPECT_EQ(fake::fake().setup_count, 2) << "the rebuild did not set the stream up again";
   EXPECT_EQ(fake::fake().activate_count, activates) << "a rebuild while idle activated the stream";
-  probe_.pause_after_frames(probe_.frames().size() + 1);
-  auto const result = dev().acquire(probe_);
-  ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+  probe.pause_after_frames(probe.frames().size() + 1);
+  auto const result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   EXPECT_EQ(fake::fake().activate_count, activates + 1) << "the next acquire did not re-activate the stream";
 }
 
 TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
   SoapyDriver driver;
   // none of these makes a device: the rejection comes before the SoapySDR call
-  EXPECT_EQ(driver.open("fsh:/dev/null", host_, probe_).error().code, Code::invalid_argument);
-  EXPECT_EQ(driver.open("soapy:bogus=1", host_, probe_).error().code, Code::invalid_argument);
-  EXPECT_EQ(driver.open("soapy:driver=lime?extra=1", host_, probe_).error().code, Code::invalid_argument);
-  EXPECT_EQ(driver.open("soapy:", host_, probe_).error().code, Code::invalid_argument);
+  EXPECT_EQ(driver.open("fsh:/dev/null", host, probe).error().code, Code::invalid_argument);
+  EXPECT_EQ(driver.open("soapy:bogus=1", host, probe).error().code, Code::invalid_argument);
+  EXPECT_EQ(driver.open("soapy:driver=lime?extra=1", host, probe).error().code, Code::invalid_argument);
+  EXPECT_EQ(driver.open("soapy:", host, probe).error().code, Code::invalid_argument);
   // a driver the plugin does not list is rejected before any device is made (§1)
-  auto const unlisted = driver.open("soapy:driver=rtlsdr", host_, probe_);
+  auto const unlisted = driver.open("soapy:driver=rtlsdr", host, probe);
   ASSERT_FALSE(unlisted.has_value());
   EXPECT_EQ(unlisted.error().code, Code::invalid_argument);
   EXPECT_NE(unlisted.error().message.find("rtlsdr"), std::string::npos) << unlisted.error().message;
@@ -1318,10 +1327,10 @@ TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
 
 TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   fake::fake().block_reads = true; // read_stream waits out its timeout instead of returning data
-  auto opened = open_soapy(fake::make(), host_, probe_, clock_);
+  auto opened = open_soapy(fake::make(), host, probe, clock);
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   RunnerRecorder recorder;
-  DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock_};
+  DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
   runner.watch();
   std::this_thread::sleep_for(100ms); // let acquire start and block in read_stream
   auto const start = std::chrono::steady_clock::now();
@@ -1338,7 +1347,7 @@ TEST_F(Soapy, ASoapyPlutoDiscoversTheUsbAndIpAddresses) {
   DiscoveryContext context;
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 2u);
+  ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].address, "soapy:driver=plutosdr,uri=usb:3.45.5");
   EXPECT_EQ(found[0].label, "PlutoSDR #0 usb:3.45.5"); // the module's label shows the transport (§6a)
   EXPECT_TRUE(found[0].serial.empty());
@@ -1354,7 +1363,7 @@ TEST_F(Soapy, ASoapyPlutoDiscoveryMakesNoDevice) {
   DiscoveryContext context;
   context.deadline = std::chrono::steady_clock::now() + 10s;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 2u);
+  ASSERT_EQ(found.size(), 2U);
   // Discovery walked the plugin's driver list and touched nothing else: it never makes a device, so the fake saw no call
   // into the Soapy interface at all (§6a).
   EXPECT_EQ(fake::pluto_enumerated(), (std::vector<std::string>{"lime", "plutosdr"})) << "discovery did not walk the list";
@@ -1369,12 +1378,12 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   EXPECT_EQ(schema.device_label, "ADALM-PLUTO"); // no "name" key and no serial, so the hardware key stands (§6b)
   auto const *rate = find_param(schema, "rf.sample_rate");
   ASSERT_NE(rate, nullptr);
-  ASSERT_EQ(rate->ranges.size(), 1u);
+  ASSERT_EQ(rate->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(rate->ranges[0].min, 25e6 / 384);
   EXPECT_DOUBLE_EQ(rate->ranges[0].max, 61440000);
   auto const *bandwidth = find_param(schema, "rf.bandwidth");
   ASSERT_NE(bandwidth, nullptr);
-  EXPECT_EQ(bandwidth->ranges.size(), 11u) << "the module's discrete bandwidth list is not the schema's ranges";
+  EXPECT_EQ(bandwidth->ranges.size(), 11U) << "the module's discrete bandwidth list is not the schema's ranges";
   EXPECT_DOUBLE_EQ(bandwidth->ranges.front().min, 0.2e6);
   EXPECT_DOUBLE_EQ(bandwidth->ranges.back().max, 10e6);
   auto const *gain = find_param(schema, "gain");
@@ -1384,7 +1393,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   EXPECT_NE(find_param(schema, "gain.pga"), nullptr) << "the single PGA element is missing";
   auto const *antenna = find_param(schema, "antenna");
   ASSERT_NE(antenna, nullptr);
-  ASSERT_EQ(antenna->choices.size(), 1u);
+  ASSERT_EQ(antenna->choices.size(), 1U);
   EXPECT_EQ(antenna->choices[0].id, "a_balanced");
   EXPECT_EQ(antenna->choices[0].label, "A_BALANCED");
   auto const *channel = find_param(schema, "channel");
@@ -1412,14 +1421,14 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
 
 TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
   fake::fake().set_pluto();
-  auto opened = open_soapy(fake::make(), host_, probe_, clock_, "CS16");
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
-  device_ = std::move(*opened);
+  device = std::move(*opened);
   std::int64_t const fft_size = std::get<std::int64_t>(*find(values(), "trace.fft_size"));
   acquire_until(2); // the first acquire set up the stream (§2c: the open writes nothing)
   EXPECT_EQ(fake::fake().last_setup_format, "CS16");
-  auto const frames = probe_.frames();
-  ASSERT_GE(frames.size(), 1u);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 1U);
   auto const *samples = std::get_if<std::vector<std::complex<float>>>(&frames[0].channels[0].data);
   ASSERT_NE(samples, nullptr);
   ASSERT_EQ(samples->size(), static_cast<std::size_t>(fft_size));

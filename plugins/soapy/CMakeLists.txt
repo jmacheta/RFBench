@@ -1,13 +1,29 @@
 # The soapy plugin: SDRs over SoapySDR, receive only (doc/plugins/soapy.md). Built only where find_package(SoapySDR) found it
-# (plugins/CMakeLists.txt); CI has no SoapySDR and builds the rest without it. The device is a static library so the module
-# and the tests share it; no source file is compiled into two targets.
-add_library(rfbench_soapy STATIC soapy_device.cpp soapy_sdr.cpp fft.cpp)
-target_include_directories(rfbench_soapy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# (plugins/CMakeLists.txt); CI has no SoapySDR and builds the rest without it. The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
+# (doc/architecture.md#project-layout): the device and discovery seam, the §3b derivation, the schema and the values, the
+# read and the write, the acquire loop and the frames, the FFT, and the SoapySDR seam.
+project(soapy LANGUAGES CXX)
+
+add_library(rfbench_soapy STATIC
+  src/soapy_device.cpp
+  src/derive.cpp
+  src/schema.cpp
+  src/read_write.cpp
+  src/acquire.cpp
+  src/fft.cpp
+  src/soapy_sdr.cpp
+)
+target_include_directories(
+  rfbench_soapy
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_link_libraries(rfbench_soapy PUBLIC rfbench_device rfbench_transport SoapySDR)
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_soapy PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-rfbench_add_plugin(soapy SOURCES plugin.cpp)
+rfbench_add_plugin(soapy SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_soapy PRIVATE rfbench_soapy)
 
 if (RFBENCH_TESTS)

@@ -1,21 +1,20 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_DEVICE_HPP
 #define RFBENCH_PLUGIN_SOAPY_DEVICE_HPP
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <map>
-
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 
-#include "soapy_api.hpp"
+#include "rfbench/plugins/soapy/soapy_api.hpp"
 
-// The SDR plugin of doc/plugins/soapy.md: a receive-only SoapySDR device. The Device stays in soapy_device.cpp; tests reach
-// it through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
+// The SDR plugin of doc/plugins/soapy.md: a receive-only SoapySDR device. The device itself is private to the plugin's
+// sources; tests reach it through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
 
 namespace rfbench::plugins::soapy {
 
@@ -69,9 +68,9 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
 class SoapyDriver final : public device::Driver {
 public:
   /**
-   * @param enumerate the enumeration of one driver; the product uses enumerate_soapy, a unit test injects a fake list
+   * @param enumeration the enumeration of one driver; the product uses enumerate_soapy, a unit test injects a fake list
    */
-  explicit SoapyDriver(EnumerateFn enumerate = &enumerate_soapy);
+  explicit SoapyDriver(EnumerateFn enumeration = &enumerate_soapy);
 
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
@@ -80,11 +79,11 @@ public:
 
 private:
   // The drivers discovery enumerates and opens (doc/plugins/soapy.md §1); LimeSDR first, the LibreSDR with P5q.
-  std::vector<std::string> drivers_ = {"lime", "plutosdr"};
+  std::vector<std::string> drivers = {"lime", "plutosdr"};
   // The RX wire format each driver keeps, decided by the measurements of soapy.md §5 and §6d.
-  std::map<std::string, std::string> stream_formats_ = {{"lime", "CF32"}, {"plutosdr", "CF32"}};
-  EnumerateFn enumerate_;
-  device::SteadyClock clock_;
+  std::map<std::string, std::string> stream_formats = {{"lime", "CF32"}, {"plutosdr", "CF32"}};
+  EnumerateFn enumeration;
+  device::SteadyClock clock; // the driver outlives its devices
 };
 
 } // namespace rfbench::plugins::soapy

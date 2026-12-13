@@ -2,6 +2,6 @@
 
 #include "rfbench/device/plugin.hpp"
 
-#include "soapy_device.hpp"
+#include "rfbench/plugins/soapy/soapy_device.hpp"
 
 RFBENCH_PLUGIN(rfbench::plugins::soapy::SoapyDriver)

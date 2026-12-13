@@ -41,7 +41,7 @@ destructor deactivates and closes it. No output exists to switch off, so no test
 
 ### 2a. The `Soapy` interface
 
-The plugin calls SoapySDR only through the abstract interface `Soapy` (`plugins/soapy/soapy_api.hpp`), one real
+The plugin calls SoapySDR only through the abstract interface `Soapy` (`plugins/soapy/src/include/rfbench/plugins/soapy/soapy_api.hpp`), one real
 implementation (`SoapySdr`, over `SoapySDR::Device`) and one fake for the unit tests (`tests/fake_soapy.hpp`). Every method
 carries the SoapySDR direction (`SOAPY_SDR_RX`/`SOAPY_SDR_TX`) and channel as the library does. The calls that can fail
 (the setters, `setup_stream`, `activate_stream`, `deactivate_stream`) return `device::Result<T>`, and the real
