@@ -677,6 +677,40 @@ and tiles.
 Scope: markers (peak, next peak, delta, N dB down), trace averaging in power, max/min hold with the sweep counter, provenance
 shown with every trace.
 
+### Q — Owner review 2026-12-13: a complete instrument application
+
+The goal: the web UI replaces the devices' front panels entirely, as a competent application for analyzers and VNAs. The
+server is standalone: no vendor application runs beside it. Everything is computed in the server unless the device
+alone has the data, and each computation is checked against the device's own result where the device has one
+(an advanced-tier test). Fixes first, then the extensions in this order.
+
+Fixes:
+- Q1: LibreVNA mode write during a running sweep fails with a stale `*ESR?` reply, so the analyzer mode shows no
+  plots (bench 2026-12-13). [ ] branch lvfix.
+- Q2: a tile whose view its stream no longer offers (a saved layout, a mode change) picks a view that does. [ ]
+
+Extensions:
+- Q3: zero span on every analyzer (span 0: level vs time, `x` in s, sweep time sets the window). Today only the FSH has
+  it; the tinySA natively, the LibreVNA analyzer mode if the device supports it, the SDRs from IQ in the plugin. [ ]
+- Q4: LibreVNA without LibreVNA-GUI: the plugin talks to the device over USB itself (the device protocol of the
+  LibreVNA firmware sources); same schema, recordings re-made. Gives the raw data Q7 needs. [ ]
+- Q5: markers on the plot (P6b): click to place, drag, a marker table under the plot, Marker → (center, reference
+  level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [ ]
+- Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
+  data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ]
+- Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
+  the gaps become steps. FSH has analyzer_features.md; tinySA, LibreVNA, LimeSDR, LibreSDR, RSA get theirs. [ ]
+- Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
+  standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
+  FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]
+- Q9: EMI receiver and advanced measurements: research what R&S (ESR, ESW, ESL, FSH/FPH EMI options), Keysight (MXE,
+  N9048), Rigol, Siglent and Tekbox offer (scan tables, CISPR detectors and bandwidths, limit lines of the standards,
+  transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
+  ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. [ ]
+- Q10: IQ mode for the SDRs (and the RSA when it can be attached): research what a real-time analyzer offers, then
+  views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback. Last but one. [ ]
+- Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
+
 ### Later steps (planned after M1)
 
 | Step | Scope |
