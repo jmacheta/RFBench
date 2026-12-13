@@ -521,6 +521,7 @@ the unit tests unchanged and green.
 - [x] P5v4: 5f9a422 (rsa 0 warnings, was 475; unit 37/37, asan/tsan 37/37; not run on hardware, the RSA is not attached).
 - [x] P5v5: 3117b99 (soapy 0 warnings, was 387; unit and asan/tsan 51/51; hardware 30/31: the LimeSDR wide-window seam test fails as before P5v5).
 - [x] P5v6: 1b05902 (sdk 0 warnings, was 547; no public rename, ABI unchanged; asan/tsan 76/76; hardware tinySA 14/14, FSH 18/18).
+- [x] P5v7: 9d40cf7 (server 0 warnings, was 270; asan/tsan 43/43; plain 395/395). P5v done.
 
 ### P5x — Coupled values read back after a write
 
