@@ -42,8 +42,8 @@ public:
   void advance(std::chrono::nanoseconds step);
 
 private:
-  mutable std::mutex mutex_;
-  std::chrono::steady_clock::time_point time_{};
+  mutable std::mutex mutex;
+  std::chrono::steady_clock::time_point current_time{};
 };
 
 } // namespace rfbench::device

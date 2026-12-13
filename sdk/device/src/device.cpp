@@ -28,7 +28,7 @@ std::optional<std::string> percent_decode(std::string_view text) {
     if (high == std::string_view::npos || low == std::string_view::npos) {
       return std::nullopt;
     }
-    out += static_cast<char>(high * 16 + low);
+    out += static_cast<char>((high * 16) + low);
     i += 2;
   }
   return out;

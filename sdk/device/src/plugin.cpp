@@ -30,10 +30,11 @@ Error mismatch(std::filesystem::path const &path, std::string_view field, std::u
 Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path const &path) {
   void *const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the loader keeps dlerror's text per thread, and no other thread loads here yet
     char const *const reason = dlerror(); // reading clears it: read once
     return std::unexpected(unsupported(path, reason != nullptr ? reason : "dlopen failed"));
   }
-  auto const entry = reinterpret_cast<Entry>(dlsym(handle, "rfbench_plugin_entry"));
+  auto const entry = reinterpret_cast<Entry>(dlsym(handle, "rfbench_plugin_entry")); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): dlsym returns void *, the entry point is a function
   if (entry == nullptr) {
     return std::unexpected(unsupported(path, "no rfbench_plugin_entry"));
   }

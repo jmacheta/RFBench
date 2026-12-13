@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -22,6 +23,9 @@ constexpr std::string_view header_key = "rfbench_serial_recording";
 constexpr int format_version = 1;
 constexpr std::size_t shown_size = 80;
 constexpr std::string_view hex_digits = "0123456789abcdef";
+// One hexadecimal digit is 4 bits of a byte.
+constexpr std::uint32_t hex_digit_bits = 4;
+constexpr std::uint32_t hex_digit_mask = 0xFU;
 
 /**
  * Quotes bytes for a message: escaped, cut at a length that fits a line.
@@ -32,7 +36,7 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
  */
 [[nodiscard]] std::string quote_text(std::string_view data) {
   bool const cut = data.size() > shown_size;
-  std::string text = nlohmann::json(std::string{data.substr(0, shown_size)}).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+  std::string const text = nlohmann::json(std::string{data.substr(0, shown_size)}).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
   return cut ? text + "..." : text;
 }
 
@@ -46,8 +50,8 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 [[nodiscard]] std::string to_hex(std::string_view data) {
   std::string text;
   for(char const byte : data) {
-    text += hex_digits[static_cast<unsigned char>(byte) >> 4U];
-    text += hex_digits[static_cast<unsigned char>(byte) & 0xFU];
+    text += hex_digits[static_cast<unsigned char>(byte) >> hex_digit_bits];
+    text += hex_digits[static_cast<unsigned char>(byte) & hex_digit_mask];
   }
   return text;
 }
@@ -70,7 +74,7 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
     if(high == std::string_view::npos || low == std::string_view::npos) {
       return std::nullopt;
     }
-    data += static_cast<char>(high << 4U | low);
+    data += static_cast<char>((high << hex_digit_bits) | low);
   }
   return data;
 }
@@ -105,6 +109,7 @@ public:
 private:
   std::unique_ptr<Stream> inner;
   std::ofstream file;
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the recording's zero point is fixed when it opens and never moves again
   std::chrono::steady_clock::time_point const start = std::chrono::steady_clock::now();
 
   /**
@@ -140,7 +145,7 @@ private:
 };
 
 // What a recording has at a point: the driver's write, the device's reply, a read that finds nothing, a closed port, a failing call.
-enum class Kind { write, read, quiet, eof, error };
+enum class Kind : std::uint8_t { write, read, quiet, eof, error };
 
 // One event of a recording.
 struct Event {
@@ -244,6 +249,38 @@ private:
   return std::unexpected{Error{.status = Status::failed, .message = std::move(message)}};
 }
 
+/**
+ * Decodes one recording line into its event: the data or hex of a tx or rx line, the fixed data of quiet, eof or error.
+ *
+ * @param json the parsed line
+ * @param line the line's number, which the event carries
+ *
+ * @return the event, or nothing when the dir is none of those
+ */
+[[nodiscard]] std::optional<Event> event_from_line(nlohmann::json const &json, std::size_t line) {
+  std::string const direction = json.value("dir", "");
+  std::optional<std::string> data;
+  if(json.contains("data") && json["data"].is_string()) {
+    data = json["data"].get<std::string>();
+  } else if(json.contains("hex") && json["hex"].is_string()) {
+    data = from_hex(json["hex"].get<std::string>());
+  }
+  std::optional<Kind> kind;
+  if((direction == "tx" || direction == "rx") && data.has_value()) {
+    kind = direction == "tx" ? Kind::write : Kind::read;
+  } else if(direction == "quiet" || direction == "eof") {
+    kind = direction == "quiet" ? Kind::quiet : Kind::eof;
+    data = "";
+  } else if(direction == "error") {
+    kind = Kind::error;
+    data = data.value_or("error");
+  }
+  if(!kind.has_value() || !data.has_value()) { // every kind above sets its data; the check keeps the read visible
+    return std::nullopt;
+  }
+  return Event{.kind = *kind, .data = std::move(*data), .line = line};
+}
+
 } // namespace
 
 Result<std::unique_ptr<Stream>> record(std::unique_ptr<Stream> inner, std::filesystem::path const &file) {
@@ -256,14 +293,14 @@ Result<std::unique_ptr<Stream>> record(std::unique_ptr<Stream> inner, std::files
 }
 
 Result<std::unique_ptr<Stream>> replay(std::filesystem::path const &file) {
-  std::ifstream in{file};
-  if(!in) {
+  std::ifstream input{file};
+  if(!input) {
     return unreadable("cannot read the recording " + file.string());
   }
   std::vector<Event> events;
   std::string text;
   std::size_t line = 1;
-  for(; std::getline(in, text); ++line) {
+  for(; std::getline(input, text); ++line) {
     auto const json = nlohmann::json::parse(text, nullptr, false);
     if(!json.is_object()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": not a JSON object");
@@ -274,27 +311,11 @@ Result<std::unique_ptr<Stream>> replay(std::filesystem::path const &file) {
       }
       continue;
     }
-    std::string const direction = json.value("dir", "");
-    std::optional<std::string> data;
-    if(json.contains("data") && json["data"].is_string()) {
-      data = json["data"].get<std::string>();
-    } else if(json.contains("hex") && json["hex"].is_string()) {
-      data = from_hex(json["hex"].get<std::string>());
-    }
-    std::optional<Kind> kind;
-    if((direction == "tx" || direction == "rx") && data.has_value()) {
-      kind = direction == "tx" ? Kind::write : Kind::read;
-    } else if(direction == "quiet" || direction == "eof") {
-      kind = direction == "quiet" ? Kind::quiet : Kind::eof;
-      data = "";
-    } else if(direction == "error") {
-      kind = Kind::error;
-      data = data.value_or("error");
-    }
-    if(!kind.has_value()) {
+    auto event = event_from_line(json, line);
+    if(!event.has_value()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": no dir tx or rx with data or hex, quiet, eof or error");
     }
-    events.push_back({.kind = *kind, .data = std::move(*data), .line = line});
+    events.push_back(std::move(*event));
   }
   if(line == 1) {
     return unreadable(file.string() + " is empty");

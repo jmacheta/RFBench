@@ -115,8 +115,8 @@ struct StatusMapCase {
   Code code;
 };
 
-void PrintTo(StatusMapCase const &c, std::ostream *os) {
-  *os << static_cast<int>(c.status) << "_to_" << static_cast<int>(c.code);
+void PrintTo(StatusMapCase const &status_case, std::ostream *stream) {
+  *stream << static_cast<int>(status_case.status) << "_to_" << static_cast<int>(status_case.code);
 }
 
 class TransportStatusMap : public ::testing::TestWithParam<StatusMapCase> {};

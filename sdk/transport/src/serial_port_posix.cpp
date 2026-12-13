@@ -30,19 +30,21 @@ using posix::wait_for;
 } // namespace
 
 struct SerialPort::Impl {
-  int fd;
+  int descriptor;
   std::string pending; // bytes read and not returned yet
   termios original{};  // the port's settings before open, restored on close
   bool has_original = false;
 
-  explicit Impl(int fd) : fd{fd} {}
+  explicit Impl(int descriptor) : descriptor{descriptor} {}
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
+  Impl(Impl &&) = delete;
+  Impl &operator=(Impl &&) = delete;
   ~Impl() {
     if(has_original) {
-      std::ignore = ::tcsetattr(fd, TCSANOW, &original); // a port that is gone cannot be restored
+      std::ignore = ::tcsetattr(descriptor, TCSANOW, &original); // a port that is gone cannot be restored
     }
-    ::close(fd);
+    ::close(descriptor);
   }
 };
 
@@ -52,17 +54,18 @@ SerialPort &SerialPort::operator=(SerialPort &&other) noexcept = default;
 SerialPort::~SerialPort() = default;
 
 Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
-  auto const speed = std::ranges::find(speeds, baud, &std::pair<unsigned, speed_t>::first);
+  auto const *const speed = std::ranges::find(speeds, baud, &std::pair<unsigned, speed_t>::first);
   if(speed == speeds.end()) {
     return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
   }
-  int const fd = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-  if(fd < 0) {
+  int const descriptor = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  if(descriptor < 0) {
     return system_error("open " + path);
   }
-  auto impl = std::make_unique<Impl>(fd); // closes the port on every return below
+  auto impl = std::make_unique<Impl>(descriptor); // closes the port on every return below
   termios settings{};
-  if(::flock(fd, LOCK_EX | LOCK_NB) != 0 || ::ioctl(fd, TIOCEXCL) != 0 || ::tcgetattr(fd, &settings) != 0) { // flock: programs that ignore TIOCEXCL
+  if(::flock(descriptor, LOCK_EX | LOCK_NB) != 0 || ::ioctl(descriptor, TIOCEXCL) != 0 || // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): ioctl's interface is variadic
+     ::tcgetattr(descriptor, &settings) != 0) { // flock: programs that ignore TIOCEXCL
     return system_error("configure " + path);
   }
   impl->original = settings;
@@ -72,7 +75,8 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
   settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS);
   settings.c_cc[VMIN] = 0;
   settings.c_cc[VTIME] = 0;
-  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(fd, TCSANOW, &settings) != 0 || ::tcflush(fd, TCIOFLUSH) != 0) {
+  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(descriptor, TCSANOW, &settings) != 0 ||
+     ::tcflush(descriptor, TCIOFLUSH) != 0) {
     return system_error("configure " + path);
   }
   return SerialPort{std::move(impl)};
@@ -80,11 +84,11 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
 
 Result<void> SerialPort::write(std::string_view data) {
   while(!data.empty()) {
-    ssize_t const written = ::write(impl->fd, data.data(), data.size());
+    ssize_t const written = ::write(impl->descriptor, data.data(), data.size());
     if(written >= 0) {
       data.remove_prefix(static_cast<std::size_t>(written));
     } else if(errno == EAGAIN || errno == EINTR) {
-      auto const ready = wait_for(impl->fd, POLLOUT, write_timeout);
+      auto const ready = wait_for(impl->descriptor, POLLOUT, write_timeout);
       if(!ready.has_value()) {
         return std::unexpected{ready.error()};
       }
@@ -99,12 +103,12 @@ Result<void> SerialPort::write(std::string_view data) {
 }
 
 Result<std::string> SerialPort::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
-  return posix::read_until(impl->fd, impl->pending, delimiter, timeout);
+  return posix::read_until(impl->descriptor, impl->pending, delimiter, timeout);
 }
 
 void SerialPort::discard_input() {
   impl->pending.clear();
-  std::ignore = ::tcflush(impl->fd, TCIFLUSH); // a port that is gone fails the next read anyway
+  std::ignore = ::tcflush(impl->descriptor, TCIFLUSH); // a port that is gone fails the next read anyway
 }
 
 } // namespace rfbench::transport

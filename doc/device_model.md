@@ -6,7 +6,7 @@ parameters, actions and streams, answers **read** and **write** of parameter val
 parameters it needs ([architecture](architecture.md)).
 
 All types live in namespace `rfbench::device`, in the library `rfbench_device` (`sdk/device/`, headers in
-`sdk/device/include/rfbench/device/`: `device.hpp` for §1–§7 and §10, `plugin.hpp` for §9, `clock.hpp` and `runner.hpp` for
+`sdk/device/src/include/rfbench/device/`: `device.hpp` for §1–§7 and §10, `plugin.hpp` for §9, `clock.hpp` and `runner.hpp` for
 §8, `json.hpp` for §11). `rfbench_device` is a static library built position independent with hidden
 visibility, linked into the server and into every plugin module. It depends on `rfbench_transport` (USB enumeration for
 discovery).

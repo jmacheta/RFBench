@@ -27,7 +27,7 @@
 
 namespace rfbench::device::fake {
 
-using steady_time = std::chrono::steady_clock::time_point;
+using SteadyTime = std::chrono::steady_clock::time_point;
 using namespace std::chrono_literals;
 
 inline char const *code_name(Code code) {
@@ -73,7 +73,7 @@ struct Entry {
   std::string kind;                             // schema, values, frame, busy, unresponsive, progress, closed, log,
                                                 // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
   std::uint64_t number = 0;                     // settings sequence, frame sequence, operation id, call count
-  std::optional<steady_time> time;              // busy until, unresponsive since, clock at a device call
+  std::optional<SteadyTime> time;               // busy until, unresponsive since, clock at a device call
   std::string text;                             // note, stream, label, message, code or reason name, "ok"
   Values values;                                // the values of a values event
   std::thread::id thread = std::this_thread::get_id();
@@ -96,11 +96,11 @@ public:
 
   void acquire_started() override { add(Entry{.kind = "acquire_begin"}); }
 
-  void busy(std::optional<steady_time> until, std::string note) override {
+  void busy(std::optional<SteadyTime> until, std::string note) override {
     add(Entry{.kind = "busy", .time = until, .text = std::move(note)});
   }
 
-  void unresponsive(std::optional<steady_time> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
+  void unresponsive(std::optional<SteadyTime> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
 
   void progress(OperationId operation, double fraction, std::string note) override {
     add(Entry{.kind = "progress", .number = operation, .text = std::move(note), .values = {{Id{"f"}, Value{fraction}}}});
@@ -117,20 +117,20 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; } // the runner only logs
 
   void add(Entry entry) {
-    std::lock_guard lock{mutex_};
-    entries_.push_back(entry);
+    std::scoped_lock const lock{mutex};
+    entries.push_back(entry);
     if (on_add) {
-      on_add(entries_.back()); // the event handler runs under the recorder's recursive mutex, on the caller's thread
+      on_add(entries.back()); // the event handler runs under the recorder's recursive mutex, on the caller's thread
     }
-    cv_.notify_all();
+    condition.notify_all();
   }
 
   std::function<void(Entry const &)> on_add; // a test hook: what an event handler does to the runner
 
   [[nodiscard]] std::size_t count(std::string_view kind) {
-    std::lock_guard lock{mutex_};
+    std::scoped_lock const lock{mutex};
     std::size_t n = 0;
-    for (auto const &entry : entries_) {
+    for (auto const &entry : entries) {
       n += entry.kind == kind;
     }
     return n;
@@ -138,8 +138,8 @@ public:
 
   // The last entry of the kind, or nullopt.
   [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
-    std::lock_guard lock{mutex_};
-    for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+    std::scoped_lock const lock{mutex};
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
       if (it->kind == kind) {
         return *it;
       }
@@ -147,21 +147,21 @@ public:
     return std::nullopt;
   }
 
-  // The index of the n-th entry of the kind in arrival order, or entries_.size() when there are fewer.
+  // The index of the n-th entry of the kind in arrival order, or entries.size() when there are fewer.
   [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
-    std::lock_guard lock{mutex_};
-    for (std::size_t i = 0; i < entries_.size(); ++i) {
-      if (entries_[i].kind == kind && occurrence-- == 0) {
-        return i;
+    std::scoped_lock const lock{mutex};
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+      if (entries[index].kind == kind && occurrence-- == 0) {
+        return index;
       }
     }
-    return entries_.size();
+    return entries.size();
   }
 
   [[nodiscard]] std::vector<Entry> of(std::string_view kind) {
-    std::lock_guard lock{mutex_};
+    std::scoped_lock const lock{mutex};
     std::vector<Entry> found;
-    for (auto const &entry : entries_) {
+    for (auto const &entry : entries) {
       if (entry.kind == kind) {
         found.push_back(entry);
       }
@@ -171,25 +171,25 @@ public:
 
   // Waits until the predicate holds; predicates touch only this recorder and atomics (§8: tests wait with a real-time limit).
   template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 5000ms) {
-    std::unique_lock lock{mutex_};
-    return cv_.wait_for(lock, timeout, [&] { return predicate(); });
+    std::unique_lock lock{mutex};
+    return condition.wait_for(lock, timeout, [&] { return predicate(); });
   }
 
 private:
-  mutable std::recursive_mutex mutex_;
-  std::condition_variable_any cv_;
-  std::vector<Entry> entries_;
+  mutable std::recursive_mutex mutex;
+  std::condition_variable_any condition;
+  std::vector<Entry> entries;
 };
 
 // Gives the runner a Host that logs into the Recorder; the Recorder itself is owned by the test.
 class HostProxy final : public Host {
 public:
-  explicit HostProxy(Recorder &recorder) : recorder_(recorder) {}
-  void log(Level level, std::string message) override { recorder_.log(level, std::move(message)); }
+  explicit HostProxy(Recorder &recorder) : recorder(recorder) {}
+  void log(Level level, std::string message) override { recorder.log(level, std::move(message)); }
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 
 private:
-  Recorder &recorder_;
+  Recorder &recorder; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): the proxy borrows the recorder the test owns; a pointer would only add a check that can never fail
 };
 
 // A Device whose every method is a script the test installs; every call is recorded through the Recorder.
@@ -219,14 +219,14 @@ public:
   }
 
   Result<Values> run(Id const &action, Values const &arguments, Progress &progress) override {
-    if (rec) {
+    if (rec != nullptr) {
       rec->add(Entry{.kind = "run", .text = action});
     }
     return run_fn ? run_fn(action, arguments, progress) : Values{};
   }
 
   Result<void> acquire(Sink &sink) override {
-    if (rec) {
+    if (rec != nullptr) {
       rec->add(Entry{.kind = "acquire"});
     }
     return acquire_fn ? acquire_fn(sink) : Result<void>{};
@@ -267,7 +267,7 @@ struct Harness {
   }
 
   ~Harness() {
-    if (runner) {
+    if (runner != nullptr) {
       runner->close();
     }
   }

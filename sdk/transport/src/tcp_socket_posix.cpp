@@ -23,13 +23,15 @@ constexpr std::chrono::milliseconds write_timeout{1000};
 } // namespace
 
 struct TcpSocket::Impl {
-  int fd;
+  int descriptor;
   std::string pending; // bytes read and not returned yet
 
-  explicit Impl(int fd) : fd{fd} {}
+  explicit Impl(int descriptor) : descriptor{descriptor} {}
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
-  ~Impl() { ::close(fd); }
+  Impl(Impl &&) = delete;
+  Impl &operator=(Impl &&) = delete;
+  ~Impl() { ::close(descriptor); }
 };
 
 TcpSocket::TcpSocket(std::unique_ptr<Impl> impl) noexcept : impl{std::move(impl)} {}
@@ -47,20 +49,20 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
   }
   std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> const addresses{found, ::freeaddrinfo};
   std::string const where = host + ":" + std::to_string(port);
-  int const fd = ::socket(found->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if(fd < 0) {
+  int const descriptor = ::socket(found->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if(descriptor < 0) {
     return posix::system_error("socket");
   }
-  auto impl = std::make_unique<Impl>(fd); // closes the socket on every return below
-  int const on = 1;
-  if(::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) != 0) {
+  auto impl = std::make_unique<Impl>(descriptor); // closes the socket on every return below
+  int const nodelay = 1;
+  if(::setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) != 0) {
     return posix::system_error("configure the connection to " + where);
   }
-  if(::connect(fd, found->ai_addr, found->ai_addrlen) != 0) {
+  if(::connect(descriptor, found->ai_addr, found->ai_addrlen) != 0) {
     if(errno != EINPROGRESS) {
       return posix::system_error("connect to " + where);
     }
-    auto const ready = posix::wait_for(fd, POLLOUT, timeout);
+    auto const ready = posix::wait_for(descriptor, POLLOUT, timeout);
     if(!ready.has_value()) {
       return std::unexpected{ready.error()};
     }
@@ -69,7 +71,7 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
     }
     int code = 0;
     socklen_t size = sizeof(code);
-    if(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
+    if(::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
       errno = code;
       return posix::system_error("connect to " + where);
     }
@@ -79,11 +81,11 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
 
 Result<void> TcpSocket::write(std::string_view data) {
   while(!data.empty()) {
-    ssize_t const written = ::send(impl->fd, data.data(), data.size(), MSG_NOSIGNAL); // a closed peer is an error, not SIGPIPE
+    ssize_t const written = ::send(impl->descriptor, data.data(), data.size(), MSG_NOSIGNAL); // a closed peer is an error, not SIGPIPE
     if(written >= 0) {
       data.remove_prefix(static_cast<std::size_t>(written));
     } else if(errno == EAGAIN || errno == EINTR) {
-      auto const ready = posix::wait_for(impl->fd, POLLOUT, write_timeout);
+      auto const ready = posix::wait_for(impl->descriptor, POLLOUT, write_timeout);
       if(!ready.has_value()) {
         return std::unexpected{ready.error()};
       }
@@ -98,13 +100,13 @@ Result<void> TcpSocket::write(std::string_view data) {
 }
 
 Result<std::string> TcpSocket::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
-  return posix::read_until(impl->fd, impl->pending, delimiter, timeout);
+  return posix::read_until(impl->descriptor, impl->pending, delimiter, timeout);
 }
 
 void TcpSocket::discard_input() {
   impl->pending.clear();
   std::array<char, 4096> chunk{};
-  while(::recv(impl->fd, chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) { // a closed connection fails the next read anyway
+  while(::recv(impl->descriptor, chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) { // a closed connection fails the next read anyway
   }
 }
 

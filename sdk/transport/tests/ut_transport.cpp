@@ -44,7 +44,8 @@ public:
     written += data;
     return {};
   }
-  rfbench::transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds) override {
+  rfbench::transport::Result<std::string>
+  read_until(std::string_view delimiter, [[maybe_unused]] std::chrono::milliseconds timeout) override {
     if(replies.empty()) {
       return std::unexpected{rfbench::transport::Error{.status = Status::timeout, .message = "nothing"}};
     }
@@ -86,14 +87,14 @@ TEST(Recording, ReplaysWhatWasRecorded) {
     ASSERT_TRUE((*recorder)->read_until("ch> ", 1s).has_value());
     EXPECT_EQ((*recorder)->read_until("ch> ", 1ms).error().status, Status::timeout); // leaves no line
   }
-  std::ifstream in{file};
+  std::ifstream input{file};
   std::string line;
-  std::getline(in, line);
+  std::getline(input, line);
   EXPECT_EQ(line, "{\"rfbench_serial_recording\":1}");
-  std::getline(in, line);
+  std::getline(input, line);
   EXPECT_NE(line.find("\"dir\":\"tx\",\"data\":\"version\\r\""), std::string::npos) << line;
   int lines = 2;
-  while(std::getline(in, line)) {
+  while(std::getline(input, line)) {
     ++lines;
   }
   EXPECT_EQ(lines, 5);
@@ -140,7 +141,7 @@ namespace {
 
 TEST(Tracing, ReportsEveryWriteAndReadWithTheTimeSinceTheWrite) {
   auto inner = std::make_unique<ScriptedStream>();
-  ScriptedStream *const seen = inner.get();
+  ScriptedStream const *const seen = inner.get();
   inner->replies = {"version\r\n"};
   std::vector<std::string> lines;
   auto traced_stream = rfbench::transport::traced(std::move(inner), collector(lines));
@@ -208,10 +209,12 @@ struct Terminal {
     EXPECT_GE(master, 0);
     EXPECT_EQ(::grantpt(master), 0);
     EXPECT_EQ(::unlockpt(master), 0);
-    slave = ::ptsname(master);
+    slave = ::ptsname(master); // NOLINT(concurrency-mt-unsafe): ptsname is the POSIX interface; this test owns the terminal and no other thread calls it
   }
   Terminal(Terminal const &) = delete;
   Terminal &operator=(Terminal const &) = delete;
+  Terminal(Terminal &&) = delete;
+  Terminal &operator=(Terminal &&) = delete;
   ~Terminal() { ::close(master); }
 
   /**
@@ -257,7 +260,7 @@ TEST(SerialPort, IsExclusiveAndRefusesWhatItCannotOpen) {
 
 TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
   Terminal const terminal;
-  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
   ASSERT_GE(other, 0);
   ASSERT_EQ(::flock(other, LOCK_EX | LOCK_NB), 0); // a program that ignores the exclusive-open flag, as flock users do
   EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
@@ -266,7 +269,7 @@ TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
 
 TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
   Terminal const terminal;
-  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // the port's settings are those of the terminal, whoever opens it
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; the port's settings are those of the terminal, whoever opens it
   ASSERT_GE(other, 0);
   termios before{};
   ASSERT_EQ(::tcgetattr(other, &before), 0);
@@ -277,7 +280,7 @@ TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
     ASSERT_TRUE(port.has_value());
     termios during{};
     ASSERT_EQ(::tcgetattr(other, &during), 0);
-    EXPECT_EQ(during.c_lflag & (ECHO | ICANON), 0U) << "raw mode while open";
+    EXPECT_EQ(during.c_lflag & static_cast<tcflag_t>(ECHO | ICANON), 0U) << "raw mode while open";
   }
   termios after{};
   ASSERT_EQ(::tcgetattr(other, &after), 0);
@@ -291,7 +294,7 @@ TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
 namespace {
 
 /** Does nothing: a signal handler without SA_RESTART makes a blocked poll fail with EINTR. */
-void ignore_signal(int) {}
+void ignore_signal([[maybe_unused]] int signal_number) {}
 
 } // namespace
 
@@ -386,14 +389,16 @@ namespace {
 // A server on a free loopback port that answers each line it reads with the line in capitals, once.
 class UpperServer {
 public:
-  UpperServer() {
-    listener = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  UpperServer() : listener(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof(address);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the socket interface takes struct sockaddr *, and sockaddr_in is its IPv4 form
+    // NOLINTNEXTLINE(clang-analyzer-unix.StdCLibraryFunctions): a failed socket() would fail the bind below and the test with it; the analyzer cannot see that
     EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
     EXPECT_EQ(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size), 0);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     EXPECT_EQ(::listen(listener, 1), 0);
     port = ntohs(address.sin_port);
     thread = std::thread{[this] {
@@ -412,6 +417,8 @@ public:
   }
   UpperServer(UpperServer const &) = delete;
   UpperServer &operator=(UpperServer const &) = delete;
+  UpperServer(UpperServer &&) = delete;
+  UpperServer &operator=(UpperServer &&) = delete;
   ~UpperServer() {
     thread.join();
     ::close(listener);
@@ -420,13 +427,14 @@ public:
   std::uint16_t port = 0;
 
 private:
-  int listener = -1;
+  int listener;
   std::thread thread;
 };
 
 // A replayed SCPI session of an instrument with the event status register only.
 [[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
-scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
+scpi_replay(std::string const &name, std::string const &lines, // NOLINT(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
+            bool const &aborted,
             rfbench::transport::ScpiDialect dialect = {
                 .terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
   auto const file = temporary(name);
@@ -441,7 +449,7 @@ scpi_replay(std::string const &name, std::string const &lines, bool const &abort
 TEST(TcpSocket, ConnectsWritesReadsAndIsRecordedLikeAnyStream) {
   auto const file = temporary("tcp.jsonl");
   {
-    UpperServer server;
+    UpperServer const server;
     auto socket = rfbench::transport::TcpSocket::connect("127.0.0.1", server.port, 1s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
     auto recorder = rfbench::transport::record(std::make_unique<rfbench::transport::TcpSocket>(*std::move(socket)), file);
@@ -460,7 +468,7 @@ TEST(TcpSocket, ConnectsWritesReadsAndIsRecordedLikeAnyStream) {
 TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
   std::uint16_t port = 0;
   {
-    UpperServer server;
+    UpperServer const server;
     port = server.port;
     auto socket = rfbench::transport::TcpSocket::connect("127.0.0.1", port, 1s);
     ASSERT_TRUE(socket.has_value());
@@ -537,7 +545,7 @@ TEST(Scpi, PollsUntilTheExpectedReplyAndStopsOnATimeoutOrAnAbort) {
                           aborted);
   EXPECT_TRUE(scpi->poll("FIN?", "TRUE", 1s, 1ms).has_value());
   EXPECT_EQ(scpi->poll("FIN?", "TRUE", 5ms, 10ms).error().status, Status::timeout);
-  aborted = true;
+  aborted = true; // NOLINT(clang-analyzer-deadcode.DeadStores): poll reads it through the abort function the Scpi holds
   EXPECT_EQ(scpi->poll("FIN?", "TRUE", 1s, 1ms).error().status, Status::aborted);
 }
 

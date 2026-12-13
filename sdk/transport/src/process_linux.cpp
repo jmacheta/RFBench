@@ -14,13 +14,17 @@
 #include "posix_io.hpp"
 #include "rfbench/transport/process.hpp"
 
-extern char **environ; // NOLINT(readability-redundant-declaration): POSIX declares it nowhere
+// NOLINTBEGIN(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX declares environ as a non-const global; that is the interface, and the program reads it only
+extern char **environ;
+// NOLINTEND(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables)
 
 namespace rfbench::transport {
 
 namespace {
 
 constexpr std::chrono::milliseconds wait_step{10};
+// The exit status a shell reports when it cannot exec the program.
+constexpr int exec_failed_status = 127;
 
 } // namespace
 
@@ -38,12 +42,13 @@ ChildProcess &ChildProcess::operator=(ChildProcess &&other) noexcept {
 
 ChildProcess::~ChildProcess() { stop(); }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): arguments and environment are both string lists in the public signature; every caller names them
 Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, std::vector<std::string> const &arguments,
                                          std::vector<std::string> const &environment) {
   // everything the child needs is made before fork, which in a threaded program allows only async-signal-safe calls afterwards
   std::string const path = program.string();
   std::vector<std::string> variables = environment;
-  for(char **entry = environ; *entry != nullptr; ++entry) {
+  for(char *const *entry = environ; *entry != nullptr; ++entry) {
     std::string_view const variable{*entry};
     std::string_view const name = variable.substr(0, variable.find('='));
     if(std::ranges::none_of(environment,
@@ -57,26 +62,27 @@ Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, s
   }
   argv.push_back(nullptr);
   std::vector<char *> envp;
+  envp.reserve(variables.size() + 1);
   for(std::string &variable : variables) {
     envp.push_back(variable.data());
   }
   envp.push_back(nullptr);
-  int const null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+  int const null = ::open("/dev/null", O_RDWR | O_CLOEXEC); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
   if(null < 0) {
     return posix::system_error("open /dev/null");
   }
   pid_t const parent = ::getpid();
   pid_t const child = ::fork();
   if(child == 0) {
-    ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+    ::prctl(PR_SET_PDEATHSIG, SIGTERM); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
     if(::getppid() != parent) { // the parent ended before prctl
-      ::_exit(127);
+      ::_exit(exec_failed_status);
     }
     ::dup2(null, STDIN_FILENO);
     ::dup2(null, STDOUT_FILENO);
     ::dup2(null, STDERR_FILENO);
     ::execve(path.c_str(), argv.data(), envp.data());
-    ::_exit(127);
+    ::_exit(exec_failed_status);
   }
   ::close(null);
   if(child < 0) {

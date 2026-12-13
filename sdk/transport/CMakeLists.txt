@@ -1,24 +1,39 @@
-# Byte streams for drivers: serial ports, TCP, SCPI over a stream, USB enumeration, child processes, and the recording and replay of sessions.
-# Plugins may link it.
-add_library(rfbench_transport STATIC)
+# The transport SDK: byte streams for drivers (doc/plugin_guide.md#transport): serial ports, TCP, SCPI over a stream, USB
+# enumeration, child processes, and the recording and replay of sessions. Plugins may link it. The sources are split by
+# concern (doc/architecture.md#project-layout): the POSIX seam the streams share, each stream, the SCPI layer, and the
+# recording and tracing.
+project(rfbench_transport LANGUAGES CXX)
+
+add_library(rfbench_transport STATIC
+  src/recording.cpp
+  src/scpi.cpp
+  src/tracing.cpp
+)
+if (UNIX)
+  target_sources(
+    rfbench_transport
+    PRIVATE src/posix_io.cpp src/process_linux.cpp src/serial_port_posix.cpp src/tcp_socket_posix.cpp src/usb_serial_linux.cpp
+  )
+endif ()
+target_include_directories(
+  rfbench_transport
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_sources(
   rfbench_transport
-  PRIVATE recording.cpp scpi.cpp tracing.cpp
   PUBLIC FILE_SET
          HEADERS
          BASE_DIRS
-         include
+         src/include
          FILES
-         include/rfbench/transport/process.hpp
-         include/rfbench/transport/scpi.hpp
-         include/rfbench/transport/serial_port.hpp
-         include/rfbench/transport/stream.hpp
-         include/rfbench/transport/tcp_socket.hpp
-         include/rfbench/transport/usb_serial.hpp
+         src/include/rfbench/transport/process.hpp
+         src/include/rfbench/transport/scpi.hpp
+         src/include/rfbench/transport/serial_port.hpp
+         src/include/rfbench/transport/stream.hpp
+         src/include/rfbench/transport/tcp_socket.hpp
+         src/include/rfbench/transport/usb_serial.hpp
 )
-if (UNIX)
-  target_sources(rfbench_transport PRIVATE posix_io.cpp process_linux.cpp serial_port_posix.cpp tcp_socket_posix.cpp usb_serial_linux.cpp)
-endif ()
 target_compile_features(rfbench_transport PUBLIC cxx_std_26)
 target_link_libraries(rfbench_transport PRIVATE nlohmann_json::nlohmann_json)
 # plugin modules link it, and export only their entry points

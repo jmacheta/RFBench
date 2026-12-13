@@ -22,26 +22,32 @@ std::unexpected<Error> system_error(std::string const &what) {
   return std::unexpected{Error{.status = status, .message = what + ": " + std::generic_category().message(code)}};
 }
 
-Result<bool> wait_for(int fd, short events, std::chrono::milliseconds timeout) {
+Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout) {
   constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()};
   auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest); // a longer wait would overflow poll's int
-  pollfd request{.fd = fd, .events = events, .revents = 0};
+  pollfd request{.fd = descriptor, .events = events, .revents = 0};
   int ready = 0;
-  do {
+  for(;;) {
     auto const left =
         std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
     ready = ::poll(&request, 1, static_cast<int>(left.count()));
-  } while(ready < 0 && errno == EINTR);
+    if(ready >= 0 || errno != EINTR) {
+      break; // a signal does not shorten the wait: only an interrupted poll is repeated
+    }
+  }
   if(ready < 0) {
     return system_error("poll");
   }
-  if(ready > 0 && (request.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0 && (request.revents & events) == 0) {
+  auto const revents = static_cast<unsigned>(request.revents);
+  auto const failure_events =
+      static_cast<unsigned>(POLLERR) | static_cast<unsigned>(POLLHUP) | static_cast<unsigned>(POLLNVAL);
+  if(ready > 0 && (revents & failure_events) != 0 && (revents & static_cast<unsigned>(events)) == 0) {
     return std::unexpected{Error{.status = Status::disconnected, .message = "the connection is gone"}};
   }
   return ready > 0;
 }
 
-Result<std::string> read_until(int fd, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
+Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
   auto const deadline = std::chrono::steady_clock::now() + timeout;
   std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
   while(true) {
@@ -53,7 +59,7 @@ Result<std::string> read_until(int fd, std::string &pending, std::string_view de
     searched = pending.size() >= delimiter.size() ? pending.size() - delimiter.size() + 1 : 0;
     auto const left =
         std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
-    auto const ready = wait_for(fd, POLLIN, left);
+    auto const ready = wait_for(descriptor, POLLIN, left);
     if(!ready.has_value()) {
       return std::unexpected{ready.error()};
     }
@@ -61,7 +67,7 @@ Result<std::string> read_until(int fd, std::string &pending, std::string_view de
       return std::unexpected{Error{.status = Status::timeout, .message = "no " + std::to_string(delimiter.size()) + "-byte delimiter in time"}};
     }
     std::array<char, 4096> chunk{};
-    ssize_t const count = ::read(fd, chunk.data(), chunk.size());
+    ssize_t const count = ::read(descriptor, chunk.data(), chunk.size());
     if(count > 0) {
       pending.append(chunk.data(), static_cast<std::size_t>(count));
     } else if(count == 0) { // readable and empty: the other end hung up

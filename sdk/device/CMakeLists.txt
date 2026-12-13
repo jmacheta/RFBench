@@ -1,19 +1,35 @@
-# The device model: types, interfaces, addresses, the plugin module loader and the DeviceRunner. The server and every plugin
-# link it.
-add_library(rfbench_device STATIC)
+# The device SDK: types, interfaces, addresses, the plugin module loader and the DeviceRunner (doc/device_model.md). The
+# server and every plugin link it. The sources are split by concern (doc/architecture.md#project-layout): the device types
+# and the address parser, the clock, the runner, the module loader, and the codec of doc/protocol.md in its three parts
+# (values, schema, frames).
+project(rfbench_device LANGUAGES CXX)
+
+add_library(rfbench_device STATIC
+  src/device.cpp
+  src/clock.cpp
+  src/runner.cpp
+  src/plugin.cpp
+  src/codec_value.cpp
+  src/codec_schema.cpp
+  src/codec_frame.cpp
+)
+target_include_directories(
+  rfbench_device
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
+)
 target_sources(
   rfbench_device
-  PRIVATE device.cpp json.cpp plugin.cpp clock.cpp runner.cpp
   PUBLIC FILE_SET
          HEADERS
          BASE_DIRS
-         include
+         src/include
          FILES
-         include/rfbench/device/clock.hpp
-         include/rfbench/device/device.hpp
-         include/rfbench/device/json.hpp
-         include/rfbench/device/plugin.hpp
-         include/rfbench/device/runner.hpp
+         src/include/rfbench/device/clock.hpp
+         src/include/rfbench/device/device.hpp
+         src/include/rfbench/device/json.hpp
+         src/include/rfbench/device/plugin.hpp
+         src/include/rfbench/device/runner.hpp
 )
 target_compile_features(rfbench_device PUBLIC cxx_std_26)
 find_package(Threads REQUIRED)

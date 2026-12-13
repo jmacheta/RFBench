@@ -25,9 +25,9 @@ constexpr int hex_base = 16;
  * @return the line, empty when the file is missing
  */
 [[nodiscard]] std::string read_attribute(std::filesystem::path const &file) {
-  std::ifstream in{file};
+  std::ifstream input{file};
   std::string line;
-  std::getline(in, line);
+  std::getline(input, line);
   return line;
 }
 
@@ -94,6 +94,7 @@ std::vector<UsbDevice> list_usb_devices(std::filesystem::path const &devices) {
   }
   std::ranges::sort(found, {}, &std::pair<std::string, UsbDevice>::first);
   std::vector<UsbDevice> list;
+  list.reserve(found.size());
   for(auto &[name, device] : found) {
     list.push_back(std::move(device));
   }

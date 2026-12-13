@@ -24,25 +24,26 @@ namespace rfbench::transport::posix {
 /**
  * Waits until a file descriptor is ready; a signal does not shorten the wait.
  *
- * @param fd the file descriptor
+ * @param descriptor the file descriptor
  * @param events POLLIN or POLLOUT
  * @param timeout how long to wait
  *
  * @return true when it is ready, false on a timeout
  */
-[[nodiscard]] Result<bool> wait_for(int fd, short events, std::chrono::milliseconds timeout);
+[[nodiscard]] Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout);
 
 /**
  * Reads up to and including a delimiter, keeping the bytes after it for the next call.
  *
- * @param fd the file descriptor, non-blocking
+ * @param descriptor the file descriptor, non-blocking
  * @param pending the bytes read and not returned yet
  * @param delimiter the bytes that end the reply
  * @param timeout how long to wait for the delimiter
  *
  * @return the bytes with the delimiter at their end, or why there are none
  */
-[[nodiscard]] Result<std::string> read_until(int fd, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout);
+[[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter,
+                                             std::chrono::milliseconds timeout);
 
 } // namespace rfbench::transport::posix
 
