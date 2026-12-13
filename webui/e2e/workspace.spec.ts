@@ -183,7 +183,7 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
     await expect(tiles(page)).toHaveCount(2);
     // Tile 2 shows the second device; the tab then mixes two devices side by side.
     await page.getByLabel("Device of tile 2").focus();
-    await page.getByLabel("Device of tile 2").selectOption(second);
+    await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
     // The tile keeps its view and draws the second device's frames.
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
@@ -204,7 +204,7 @@ test("the focused tile drives the sidebar and the settings line", async ({ page 
   try {
     await preset(page, "2 side by side");
     await page.getByLabel("Device of tile 2").focus();
-    await page.getByLabel("Device of tile 2").selectOption(second);
+    await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
     const heading = page.locator(".device-topbar h2");
     // Using the select of tile 2 focused it; Alt+1 returns to tile 1.
@@ -248,7 +248,7 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   const file = await download;
   const text = await (await import("node:fs/promises")).readFile((await file.path())!, "utf8");
   const exported = JSON.parse(text);
-  expect(exported.version).toBe(1);
+  expect(exported.version).toBe(2);
   expect(exported.tabs).toHaveLength(1);
   // The same file with a 2 side by side layout replaces the workspace.
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
@@ -288,8 +288,8 @@ for (const [width, height] of [
     try {
       await preset(page, "2×2");
       await page.getByLabel("Device of tile 2").focus();
-      await page.getByLabel("Device of tile 2").selectOption(second);
-      await page.getByLabel("Device of tile 4").selectOption(second);
+      await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
+      await page.getByLabel("Device of tile 4").selectOption("sim:analyzer?seed=2");
       await expect(page.getByLabel("View of tile 4")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
       const canvases = page.locator('canvas[data-waterfall="spectrum"]');
       for (const index of [0, 1]) {

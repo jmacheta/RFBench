@@ -37,6 +37,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     soapy 21 ms (SoapySDR enumerates its drivers), and 80 ms with all of them in one run — the round waits for the
     slowest driver under the server's shared 5 s deadline. The interval is 25 times the slowest driver, so a page never
     asks for a discovery the server is still answering.
+  - The discovered and the open devices come in the server's order, sorted by plugin name, then label, then address
+    (doc/protocol.md); the page never reorders them, and rows are keyed by address.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
   - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
@@ -44,8 +46,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
 - **Device**: the analyzer view of doc/plan.md#p5l, from top to bottom:
   - the top bar: the display name of the device — the `label` and short `serial` of its `devices.list` entry, the
-    schema's `device_label` until that entry arrives, the session id as a tooltip — the link back to the list,
-    "Take control"/"Release control" and "Refresh";
+    schema's `device_label` until that entry arrives, the session id as a tooltip — the "All devices" button (back to
+    the list), Run/Stop and Single, "Take control"/"Release control" and "Refresh". Run/Stop writes the parameter tagged
+    `spectrum.continuous` (the button reads Stop while it is true, Run while it is false) and Single runs the action
+    tagged `spectrum.single_sweep`; each exists only for a schema that has the parameter (writable boolean) or the
+    action, acts on the focused tile's device, and is disabled without control, its tooltip saying to take control.
+    Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused device when this client controls it. A
+    stopped device sends no frames, so every tile of it — trace and waterfall — keeps the last frame, not greyed;
   - the settings line: the current settings — one entry per tag the schema carries among Center, Span, Start, Stop,
     RBW, VBW, reference level and sweep time, in that order — and the device state (continuous or armed), in the
     monospace readout form;
@@ -124,9 +131,17 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 ## Workspace
 
 The device screen is a workspace (`webui/src/Workspace.svelte`); the route `#/device/<id>` opens it on the tab that shows
-that device, or adds a tab for it.
+that device, or adds a tab for it. The id is the session id of the current server run; when the server has no open device
+with it, the page says "Device <id> is not open" with an "All devices" button.
 
-- **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device holds its schema, values, control,
+- **Device keys** (`lib/devices.ts`): a layout names a device by its address, which outlives a server run, and the
+  workspace looks the session id up in `devices.list` (read at load and after every `device.closed`). A tile whose
+  address is not open shows "Device <address> is not open" and an Open button (`device.open`, no error banner); the tile
+  keeps its place and turns into the device's tile when it opens or reopens, under whatever id it got. Focusing such a
+  tile leaves the bar and sidebar on the previous device until that device closes.
+
+- **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device (created in an `$effect.root`, so no
+  effect's teardown freezes its derived state) holds its schema, values, control,
   busy state, operations and frames; every tile and the bar and sidebar of the device share it through a `SessionPool`, so
   the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
@@ -137,8 +152,9 @@ that device, or adds a tab for it.
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
   `{dir: row | col, kids, sizes}` (sizes are weights). The workspace is `{version, tabs, active, defaults}` with a saved
   default tree per kind, kept as JSON under the `localStorage` key `rfb:workspace` and exported and imported as a file
-  (`rfbench-layout.json`). Version is 1; a file with a newer or missing version, or that is not JSON, is refused, and a tab
-  whose tree is invalid is dropped. A tile whose device is not open shows the error of its watch and keeps its place.
+  (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
+  ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
+  JSON, is refused, and a tab whose tree is invalid is dropped.
 - **Tiles**: every tile has a header: device select, view select, split side by side, split stacked, maximize or restore
   (also Alt+M) and close; the last tile of a tab cannot be closed. a press, focus inside or Alt+1 … 9 focuses a tile. The focused tile (blue
   border; a press or focus inside it focuses it) drives the top bar, settings line, status strip and softkey sidebar, which
@@ -170,7 +186,9 @@ that device, or adds a tab for it.
   `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
   `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entry, `session.test.ts` the
-  pool (one watch for several panels, unwatch after the last, frames per stream, control), and
+  pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
+  control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
+  order of the list, and
   `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
@@ -196,7 +214,14 @@ that device, or adds a tab for it.
   frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the "2 stacked" preset shows the canvas aligned to the plot area, rows fill it with more than one colour, a
   reload keeps it, the "1" preset hides it, a span write clears it, the Display popup sets rows, palette and scale and a
   reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made;
-  `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
+  `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
+  a mixed tab with focus by click and Alt+1 … 4, control per device and a write that reaches only the focused device;
+  Run/Stop, Single and Alt+R with the last frame kept (waterfall rows stop growing while the other device's go on), the
+  disabled buttons without control and their absence in the sim's iq mode; maximize, close and reload; closing a device
+  under its tiles and Open; a server restart that swaps the ids of the stored layout's devices, a restart with no device
+  open and a version 1 layout in storage; the order of the discovery and open lists over reloads and discovery rounds;
+  the "All devices" button; and the whole focus, control and Run/Stop scenario three times in a row. Every test fails
+  on a console error, a page error or an error banner. `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
   and stops at the minimum; a focused divider moves with the arrow keys; maximize and restore; close (the last tile stays);
   split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
   the spec); focus moves the sidebar between devices; the saved default of a kind starts new tabs and Reset returns to it;

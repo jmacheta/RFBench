@@ -15,7 +15,7 @@ function fakeClient() {
     },
     request(method: string, params: unknown) {
       requests.push({ method, params });
-      return Promise.resolve({ devices: [] });
+      return Promise.resolve({ devices: [], results: [], operation: "o1" });
     },
   };
   const emit = (name: string, params: unknown) => handlers.get(name)?.forEach((handler) => handler(params));
@@ -98,5 +98,48 @@ describe("SessionPool", () => {
     emit("device.control", { device: "d2", controller: null });
     expect(first.hasControl).toBe(true);
     expect(second.hasControl).toBe(false);
+  });
+  it("offers Run/Stop and Single only for the tags, writes the continuous parameter and runs the action", async () => {
+    const { client, requests, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p" }], actions: [] } });
+    expect(session.runParameter).toBeNull();
+    expect(session.singleAction).toBeNull();
+    expect(session.continuous).toBeNull();
+    emit("device.schema", {
+      device: "d1",
+      schema: {
+        parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }],
+        actions: [{ id: "one", label: "One", tag: "spectrum.single_sweep" }],
+      },
+    });
+    emit("device.values", { device: "d1", values: { run: true } });
+    expect(session.runParameter?.id).toBe("run");
+    expect(session.singleAction?.id).toBe("one");
+    expect(session.continuous).toBe(true);
+    expect(session.deviceState).toBe("continuous");
+    await session.setContinuous(false);
+    await session.runSingle();
+    expect(requests.find((request) => request.method === "device.write")?.params).toEqual({ device: "d1", changes: [["run", false]] });
+    expect(requests.find((request) => request.method === "device.run")?.params).toEqual({ device: "d1", action: "one", arguments: {} });
+    emit("device.values", { device: "d1", values: { run: false } });
+    expect(session.deviceState).toBe("armed");
+  });
+  it("does not offer Run/Stop for a continuous parameter that is read-only", () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read", tag: "spectrum.continuous" }] } });
+    expect(session.runParameter).toBeNull();
+  });
+  it("does not unwatch a device that closed", async () => {
+    vi.useFakeTimers();
+    const { client, requests, emit } = fakeClient();
+    const pool = new SessionPool(client, "me");
+    pool.acquire("d1");
+    emit("device.closed", { device: "d1", reason: null });
+    pool.release("d1");
+    await vi.runAllTimersAsync();
+    expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
+    vi.useRealTimers();
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openGroup, openSim } from "./helpers";
+import { openGroup, openSim, rpc } from "./helpers";
 
 // Control per device session (doc/webui.md#workspace): the top bar and the sidebar act on the focused tile's device.
 // Every wait stays within 10 s (playwright.config.ts).
@@ -8,28 +8,6 @@ test.use({ viewport: { width: 1920, height: 1080 } });
 test.setTimeout(30_000);
 
 const tiles = (page: Page) => page.locator("section.tile");
-
-/** Calls a protocol method through a fresh WebSocket of the page and returns its result. */
-async function rpc(page: Page, method: string, params: Record<string, unknown>): Promise<any> {
-  return page.evaluate(
-    ([name, args]) =>
-      new Promise<any>((resolve, reject) => {
-        const socket = new WebSocket(`ws://${location.host}/ws`);
-        socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
-        socket.onmessage = (event) => {
-          const message = JSON.parse(String(event.data));
-          if (message.id === 1) {
-            socket.send(JSON.stringify({ id: 2, method: name, params: args }));
-          } else if (message.id === 2) {
-            socket.close();
-            resolve(message.result ?? message.error);
-          }
-        };
-      }),
-    [method, params] as [string, Record<string, unknown>],
-  );
-}
 
 /** The value of the RBW read through the protocol. */
 async function rbwOf(page: Page, device: string): Promise<unknown> {
@@ -78,7 +56,7 @@ test("a mixed tab: control follows the focused tile's device", async ({ page }) 
   try {
     await page.getByRole("button", { name: "Preset 2 side by side" }).click();
     await page.getByLabel("Device of tile 2").focus();
-    await page.getByLabel("Device of tile 2").selectOption(second);
+    await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall");
     await tiles(page).nth(1).click();
     await expect(page.locator(".device-topbar h2")).toHaveAttribute("title", second);

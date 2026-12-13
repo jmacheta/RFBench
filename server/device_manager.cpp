@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -840,9 +841,18 @@ public:
     }
   }
 
+  // The sort key of a listed device: the plugin (the address up to its first ':'), then the label, then the address.
+  [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label) {
+    return std::make_tuple(address.substr(0, address.find(':')), label, address);
+  }
+
   void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                        std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log) {
     nlohmann::json devices = nlohmann::json::array();
+    // The drivers answer in the order their tasks finish; the list a client sees is sorted (doc/protocol.md).
+    std::ranges::sort(*found, [](device::Found const &left, device::Found const &right) {
+      return listing_key(left.address, left.label) < listing_key(right.address, right.label);
+    });
     {
       std::lock_guard lock{mutex_};
       std::map<std::string, device::Found> round;
@@ -1799,6 +1809,12 @@ public:
                                                                                      : nlohmann::json{}}});
       }
     }
+    // Sorted like the discovery list (doc/protocol.md), so the order does not follow the ids' text order (d10 before d2).
+    // NOLINTNEXTLINE(modernize-use-ranges,boost-use-ranges): nlohmann::json is not a std::ranges random-access range
+    std::sort(devices.begin(), devices.end(), [](nlohmann::json const &left, nlohmann::json const &right) {
+      return listing_key(left["address"].get<std::string>(), left["label"].get<std::string>()) <
+             listing_key(right["address"].get<std::string>(), right["label"].get<std::string>());
+    });
     reply(who, id, nlohmann::json{{"devices", std::move(devices)}}, log);
   }
 

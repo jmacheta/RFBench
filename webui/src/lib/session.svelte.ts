@@ -80,9 +80,6 @@ function formatResult(result: Record<string, JsonValue>): string {
   return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
 }
 
-/** The display names the sessions have learned, by device id; tab titles read it. */
-export const deviceNames = $state<Record<string, string>>({});
-
 /** One open device as the screen sees it. */
 export class DeviceSession {
   readonly client: ProtocolClient;
@@ -113,11 +110,19 @@ export class DeviceSession {
   readonly hasControl: boolean;
   readonly deviceName: string;
   readonly settings = $derived(this.schema === null ? [] : settingsEntries(this.schema, this.values));
-  readonly deviceState = $derived.by(() => {
+  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the Run/Stop
+  // and Single buttons exist only for a schema that has them (doc/webui.md#workspace).
+  readonly runParameter = $derived(
+    (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous" && candidate.type === "boolean" && candidate.access !== "read") ?? null,
+  );
+  readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
+  // Whether the device sweeps on its own; null when the schema has no such parameter or the value is not known yet.
+  readonly continuous = $derived.by(() => {
     const parameter = (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous");
     const value = parameter === undefined ? undefined : this.values[parameter.id];
-    return typeof value === "boolean" ? (value ? "continuous" : "armed") : null;
+    return typeof value === "boolean" ? value : null;
   });
+  readonly deviceState = $derived(this.continuous === null ? null : this.continuous ? "continuous" : "armed");
   readonly busyText = $derived.by(() => {
     if (this.busy === null) {
       return "";
@@ -133,6 +138,8 @@ export class DeviceSession {
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.operationStatus !== null);
   readonly valueIds = $derived(Object.keys(this.values).sort());
 
+  // The device closed (`device.closed`): there is nothing left to unwatch.
+  private closed = false;
   private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
@@ -215,6 +222,11 @@ export class DeviceSession {
           this.values = { ...this.values, ...event.values };
         }
       }),
+      client.on("device.closed", (params) => {
+        if ((params as { device: string }).device === deviceId) {
+          this.closed = true;
+        }
+      }),
       client.on("device.busy", (params) => {
         const event = params as BusyEvent;
         if (event.device === deviceId) {
@@ -259,7 +271,6 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
-        deviceNames[deviceId] = this.deviceName;
         if (!this.sawControlEvent) {
           this.controller = entry.controller ?? null;
         }
@@ -276,8 +287,13 @@ export class DeviceSession {
     }
     this.subscriptions = [];
     this.setBusy(null);
+    if (this.closed) {
+      return;
+    }
     void this.client.request("device.unwatch", { device: this.deviceId }).catch((reason: unknown) => {
-      console.error("device.unwatch failed", reason);
+      if (!this.closed) {
+        console.error("device.unwatch failed", reason);
+      }
     });
   }
 
@@ -337,6 +353,46 @@ export class DeviceSession {
     });
   }
 
+  /**
+   * Starts or stops the continuous sweep; the shown frames stay as they are (the write does not grey them).
+   *
+   * @param run true to sweep continuously, false to stop
+   */
+  async setContinuous(run: boolean): Promise<void> {
+    const parameter = this.runParameter;
+    if (parameter === null) {
+      return;
+    }
+    this.takeError = null;
+    try {
+      const result = await this.client.request<{ results: { id: string; outcome: string; message?: string }[] }>("device.write", {
+        device: this.deviceId,
+        changes: [[parameter.id, run]],
+      });
+      const refused = result.results.find((entry) => entry.outcome === "rejected");
+      if (refused !== undefined) {
+        this.takeError = refused.message ?? "rejected";
+      }
+    } catch (reason) {
+      this.takeError = errorMessage(reason);
+    }
+  }
+
+  /** Runs the `single_sweep` action when the schema has one (the Single button). */
+  async runSingle(): Promise<void> {
+    const action = this.singleAction;
+    if (action !== null) {
+      await this.runAction({
+        id: action.id,
+        label: action.label ?? action.id,
+        description: action.description ?? "",
+        prompt: action.prompt ?? "",
+        longRunning: action.long_running ?? false,
+        cancellable: action.cancellable ?? false,
+      });
+    }
+  }
+
   /** Takes control of the device; a `busy` error names the holder and is shown. */
   async takeControl(): Promise<void> {
     this.takeError = null;
@@ -373,7 +429,7 @@ export class DeviceSession {
 
 /** The sessions of one page: a panel acquires the session of its device and releases it when it goes away. */
 export class SessionPool {
-  private readonly entries = new Map<string, { session: DeviceSession; refs: number; drop: ReturnType<typeof setTimeout> | null }>();
+  private readonly entries = new Map<string, { session: DeviceSession; refs: number; drop: ReturnType<typeof setTimeout> | null; dispose: () => void }>();
   private readonly client: ProtocolClient;
   private readonly clientId: string;
 
@@ -396,8 +452,15 @@ export class SessionPool {
   acquire(deviceId: string): DeviceSession {
     let entry = this.entries.get(deviceId);
     if (entry === undefined) {
-      const session = new DeviceSession(this.client, deviceId, this.clientId);
-      entry = { session, refs: 0, drop: null };
+      // The session's deriveds must not belong to whichever effect or component asks first: that owner's teardown would
+      // freeze them (a stale `hasControl`), so they get a root of their own that lives until the last holder lets go.
+      let session: DeviceSession | undefined;
+      const dispose = $effect.root(() => {
+        session = new DeviceSession(this.client, deviceId, this.clientId);
+      });
+      // Vitest compiles for the server, where `$effect.root` runs nothing and deriveds are plain getters.
+      session ??= new DeviceSession(this.client, deviceId, this.clientId);
+      entry = { session, refs: 0, drop: null, dispose };
       this.entries.set(deviceId, entry);
       session.start();
     }
@@ -426,6 +489,7 @@ export class SessionPool {
     }
     entry.drop = setTimeout(() => {
       entry.session.stop();
+      entry.dispose();
       this.entries.delete(deviceId);
     }, 0);
   }

@@ -192,7 +192,7 @@ test("a second context sees the first's changes, is read-only and cannot take co
 test("control survives leaving and re-entering the device screen", async ({ page }) => {
   await openAndTakeControl(page);
   // Leaving unwatches but does not release control; the server sends no device.control when watching again.
-  await page.getByRole("link", { name: "All devices" }).click();
+  await page.getByRole("button", { name: "All devices" }).click();
   await expect(page.getByRole("table").filter({ hasText: "Open devices" })).toBeVisible();
   // The list names a device by its display name, not by its session id (doc/plan.md#p5n).
   await page.getByRole("link", { name: "Simulated analyzer · sim-1" }).click();

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Tree from "./Tree.svelte";
   import Tile from "./Tile.svelte";
+  import TileClosed from "./TileClosed.svelte";
   import type { TileOps } from "./tile_ops";
   import { divider_size, minSize, resizeSizes, tile_min, type LayoutNode } from "./lib/layout";
 
@@ -96,8 +97,14 @@
 </script>
 
 {#if node.t === "tile"}
-  {#key node.device}
-    <Tile tile={node} {scheme} ops={opsFor(node.id)} />
+  {@const ops = opsFor(node.id)}
+  <!-- The key is the session id: a tile moves between "not open" and its device when the id appears or goes. -->
+  {#key `${node.device}|${ops.sessionId}`}
+    {#if ops.sessionId === null}
+      <TileClosed tile={node} {ops} />
+    {:else}
+      <Tile tile={node} {scheme} {ops} sessionId={ops.sessionId} />
+    {/if}
   {/key}
 {:else}
   <div class="split {node.dir}" data-split={node.dir}>

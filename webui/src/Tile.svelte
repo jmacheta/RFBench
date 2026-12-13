@@ -14,16 +14,18 @@
     tile,
     scheme,
     ops,
+    sessionId,
   }: {
     tile: Tile;
     scheme: "light" | "dark";
     ops: TileOps;
+    sessionId: string;
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
-  // The device of a tile does not change while the component lives: the tree keys its tiles by device.
+  // The device of a tile does not change while the component lives: the tree keys its tiles by device and session id.
   // svelte-ignore state_referenced_locally
-  const deviceId = tile.device;
+  const deviceId = sessionId;
   const session = pool.acquire(deviceId);
   onDestroy(() => pool.release(deviceId));
 
@@ -72,7 +74,7 @@
 <section class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
   <header class="thead">
     <span class="index">{ops.index}</span>
-    <span class="dot" title={session.deviceName} style:background={deviceColor(tile.device)}></span>
+    <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
     <select
       aria-label="Device of tile {ops.index}"
       value={tile.device}
@@ -80,9 +82,9 @@
       onchange={(event) => ops.onPatch({ device: event.currentTarget.value, stream: "" })}
     >
       {#each ops.devices as device (device.id)}
-        <option value={device.id}>{device.name}</option>
+        <option value={device.address}>{device.name}</option>
       {/each}
-      {#if !ops.devices.some((device) => device.id === tile.device)}
+      {#if !ops.devices.some((device) => device.address === tile.device)}
         <option value={tile.device}>{session.deviceName}</option>
       {/if}
     </select>

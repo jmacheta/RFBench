@@ -25,7 +25,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | --- | --- | --- |
 | `hello` | `{"client": "webui", "protocol": 1}` | `{"server": "rfbench <version>", "protocol": 1, "client": "c1", "plugins": ["tinysa", ...]}` |
 | `devices.discover` | `{}` | `{"devices": [{"address", "label", "serial", "in_use", "open": bool}]}` |
-| `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial", "controller": client id or null}]}` (open devices; `serial` the text `devices.discover` gave, empty when none) |
+| `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial", "controller": client id or null}]}` (open devices; `serial` the text `devices.discover` gave, empty when none); both lists are sorted by plugin (the address up to `:`), then `label`, then `address`) |
 | `device.open` | `{"address"}` | `{"device": "<device id>"}`; opening an open address, or another address of a device with the same plugin and serial, returns its id |
 | `device.close` | `{"device"}` | `{}`; controller, or any client when nobody holds control |
 | `device.watch` | `{"device", "streams": {stream id: "latest" \| "all" \| "none"}}` (`streams` optional) | `{}`; then events `device.schema`, `device.values` (all values), frames; watching again changes the choice |

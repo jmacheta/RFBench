@@ -228,7 +228,7 @@ describe("serialisation", () => {
   it("drops a tab or default whose tree is invalid and keeps the rest", () => {
     const good = { t: "tile", device: "a", stream: "s", view: "trace", settings: {} };
     const text = JSON.stringify({
-      version: 1,
+      version: layout_version,
       active: 7,
       tabs: [{ name: "x", root: { t: "tile", device: 3 } }, { name: "y", root: good }, { root: { t: "split", dir: "diagonal", kids: [good] } }],
       defaults: { k: { t: "nope" }, j: good },
@@ -238,9 +238,16 @@ describe("serialisation", () => {
     expect(ws.active).toBe(0);
     expect(Object.keys(ws.defaults)).toEqual(["j"]);
   });
+  it("migrates a version 1 file: its tabs named session ids and go, the saved defaults stay", () => {
+    const tile = { t: "tile", device: "d1", stream: "s", view: "trace", settings: {} };
+    const ws = parseWorkspace(JSON.stringify({ version: 1, active: 1, tabs: [{ name: "x", root: tile }], defaults: { k: tile } }))!;
+    expect(ws.version).toBe(layout_version);
+    expect(ws.tabs).toEqual([]);
+    expect(Object.keys(ws.defaults)).toEqual(["k"]);
+  });
   it("repairs sizes that do not match the children", () => {
     const good = { t: "tile", device: "a", stream: "s", view: "trace" };
-    const ws = parseWorkspace(JSON.stringify({ version: 1, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [good, good], sizes: [1] } }] }))!;
+    const ws = parseWorkspace(JSON.stringify({ version: layout_version, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [good, good], sizes: [1] } }] }))!;
     expect((ws.tabs[0].root as Split).sizes).toEqual([1, 1]);
   });
 });

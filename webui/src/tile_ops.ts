@@ -6,11 +6,15 @@ export interface TileOps {
   focused: boolean;
   maximized: boolean;
   canClose: boolean;
-  devices: { id: string; name: string }[];
+  /** The session id of the tile's device in this server run; null when the device is not open. */
+  sessionId: string | null;
+  devices: { id: string; address: string; name: string }[];
   onFocus: () => void;
   onPatch: (patch: Partial<Omit<Tile, "t" | "id">>) => void;
   onSplit: (dir: Direction) => void;
   onMaximize: () => void;
   onClose: () => void;
   onDevices: () => void;
+  /** Opens the device the tile names (`device.open`); rejects with the server's error. */
+  onOpen: () => Promise<void>;
 }

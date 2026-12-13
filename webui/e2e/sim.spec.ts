@@ -38,7 +38,7 @@ test("Close on the list releases the device", async ({ page }) => {
   await page.goto("/");
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
   await expect(page).toHaveURL(/#\/device\//);
-  await page.getByRole("link", { name: "All devices" }).click();
+  await page.getByRole("button", { name: "All devices" }).click();
   const open = page.getByRole("table").filter({ hasText: "Open devices" });
   const openRow = open.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(openRow).toBeVisible();

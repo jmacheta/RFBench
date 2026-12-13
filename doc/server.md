@@ -171,7 +171,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the client that asked to open. `data_directory()` creates `$XDG_DATA_HOME/rfbench/<plugin>` on first call.
 - **Delivery modes.** P4a2 implements `latest` and `none`; `all` comes with step P8, and until then the server treats it as
   `latest`.
-- **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline.
+- **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline; the answer is sorted by plugin (the address up to `:`), then label, then address, not in the order the tasks finished, and `devices.list` is sorted the same way.
 - **Device manager.** Clients are held by `std::shared_ptr`; a `done` callback captures a `std::weak_ptr` and drops the
   response when the client is gone. One mutex guards the table of open devices, the control holders, the watcher sets and the per-device
   cache (last schema, merged values, last settings sequence, the last `busy` and `unresponsive` state). The enqueue methods of `DeviceRunner` (`read`, `write`, `run`, `cancel`, `watch`, `unwatch`) are called while holding it,
