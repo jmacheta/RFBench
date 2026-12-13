@@ -1,9 +1,7 @@
 // The hardware tests of doc/plugins/librevna.md §5: the LibreVNA on this bench behind a private LibreVNA-GUI the plugin starts itself. They skip
 // unless RFBENCH_HARDWARE=1 and discovery lists the LibreVNA; with RFBENCH_RECORD_DIR set each test records to <dir>/<test>.jsonl. Every test writes
-// the state it needs first and the fixture switches the outputs off at its end. Port 1 never goes above -30 dBm here (port 1 feeds the LibreSDR
-// through 3 dB); the advanced tests (label hardware_rf, plan P5h2) skip unless RFBENCH_RF_SETUP names the setup they need:
-// librevna_thru (a thru from port 1 to port 2) for the S21 measurement, librevna_p1_libresdr (port 1 through 3 dB into the
-// LibreSDR) for the test that switches the generator on.
+// the state it needs first and the fixture switches the outputs off at its end. Port 1 feeds port 2 through 3 dB; the advanced tests (label hardware_rf, plan P5h2) skip unless RFBENCH_RF_SETUP names the setup they need:
+// librevna_thru (port 1 through 3 dB to port 2) for the S21 measurement and the test that switches the generator on.
 
 #include <algorithm>
 #include <atomic>
@@ -283,11 +281,11 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   settle();
 }
 
-// P5h2 advanced tier: the test switches the generator on, which needs the setup librevna_p1_libresdr (port 1 through
-// 3 dB into the LibreSDR RX1A) even though it measures nothing from it; the fixture switches the output off at its end.
+// P5h2 advanced tier: the test switches the generator on, which needs the setup librevna_thru (port 1 through 3 dB
+// to port 2) even though it measures nothing over it; the fixture switches the output off at its end.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheTrackingGeneratorAndTheGeneratorAndLeavesThemOffAfterClose) {
-  if (!test_support::rf_setup("librevna_p1_libresdr")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_p1_libresdr is not set: the test switches the generator on, which needs port 1 through 3 dB into the LibreSDR";
+  if (!test_support::rf_setup("librevna_thru")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: the test switches the generator on, which needs port 1 through 3 dB to port 2";
   }
   open();
   standard_analyzer_write();
@@ -351,7 +349,7 @@ TEST_F(LibreVnaHardware, ALibreVnaAttachesToAGuiItStarted) {
 // librevna_thru.
 TEST_F(LibreVnaHardware, ALibreVnaMeasuresTheThruOfPortOneToPortTwo) {
   if (!test_support::rf_setup("librevna_thru")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 to port 2 through a thru is not cabled";
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
   }
   open();
   standard_network_analyzer_write();

@@ -569,8 +569,8 @@ tests (label `hardware`): discovery, open, read, write and read back, frames arr
 thru, a generator into an analyzer). In production no test needs two devices at once; today's cross-device tests may
 stay until their replacements exist.
 - [x] 6cf834b: 76 basic, 12 advanced (RFBENCH_RF_SETUP names, sdk/test_support). Basic tier passes on every attached
-  device; `ctest -L '^hardware$'` runs the basic tier only. Open: the bench has no LibreVNA thru (port 2 carries the
-  antenna), so `librevna_thru` is not a bench setup today.
+  device; `ctest -L '^hardware$'` runs the basic tier only. Bench cabling of 2026-12-13: LibreVNA port 1 → 3 dB → port 2
+  (`librevna_thru`, both LibreVNA advanced tests pass), an antenna on the LibreSDR's RX1A (`libresdr_antenna`, seam test passes).
 
 ### P5ws — Workspace: panels and tabs in the web UI
 

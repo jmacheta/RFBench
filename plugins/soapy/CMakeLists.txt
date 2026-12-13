@@ -56,7 +56,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
-  # the advanced tier (plan P5h2): the seam check needs the terminated RX1A, the setup librevna_p1_libresdr
+  # the advanced tier (plan P5h2): the seam check needs the setup libresdr_antenna
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*"
     PROPERTIES LABELS hardware_rf TIMEOUT 180)

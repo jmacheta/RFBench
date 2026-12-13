@@ -3,8 +3,7 @@
 // found skips with a message naming it. Nothing transmits: the plugin never sets up TX (§2b). Every test has a time limit
 // and closes its stream on every path, also on failure (the device destructor deactivates and closes it). The advanced
 // tests (label hardware_rf, plan P5h2) skip unless RFBENCH_RF_SETUP names the setup they need: the FM band measurements
-// lime_fm_antenna (an FM antenna on LNAW) and the LibreSDR's seam check librevna_p1_libresdr (RX1A through 3 dB to the
-// LibreVNA's port 1, its output off).
+// lime_fm_antenna (an FM antenna on LNAW) and the LibreSDR's seam check libresdr_antenna (an antenna on RX1A).
 
 #include <algorithm>
 #include <array>
@@ -1170,11 +1169,11 @@ TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
   std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
-// P5h2 advanced tier: the seam check is an assertion over the known RF path (RX1A terminated by the LibreVNA's port 1),
-// so the test runs only with the setup librevna_p1_libresdr.
+// P5h2 advanced tier: the seam check is an assertion over the known RF path (an antenna on RX1A),
+// so the test runs only with the setup libresdr_antenna.
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
-  if (!test_support::rf_setup("librevna_p1_libresdr")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_p1_libresdr is not set (RX1A through 3 dB to the LibreVNA's port 1, output off)";
+  if (!test_support::rf_setup("libresdr_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
   }
   // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
   // runs 45 LO steps stitched into one trace frame. RX1A goes to the LibreVNA (output off, no antenna), so no signal is

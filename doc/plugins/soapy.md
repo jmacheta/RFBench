@@ -657,8 +657,7 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
 Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, `TIMEOUT` per test, skipped unless `RFBENCH_HARDWARE=1`),
 parameterized by transport (`usb`, `ip`). The basic tier carries the label `hardware`; the advanced test
 `APlutoSdrTracesAWindowWiderThanOneCapture` carries `hardware_rf` and skips unless `RFBENCH_RF_SETUP` names the setup
-`librevna_p1_libresdr` (plan P5h2: its seam check is an assertion over the known RF path, RX1A terminated by the
-LibreVNA's port 1). A variant skips — with a message naming the transport and
+`libresdr_antenna` (plan P5h2: its seam check is an assertion over the known RF path, an antenna on RX1A). A variant skips — with a message naming the transport and
 the address — when its transport is not found, and also when its address is listed but the open fails: the module's cache
 can list a device that is no longer attached (§6a), and an open that fails then is the clean skip, not a failure. They open
 the real `SoapySdr` and run receive only; every test deactivates and closes the stream on every path, also on failure, and
@@ -674,7 +673,7 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window (P5h2 rule 1); a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `APlutoSdrTraceFrameWithATwoMegahertzWindow` | basic | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
 | `APlutoSdrSteppedFrameAxisIsTheWindow` | basic | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose levels are finite dBFS — no assertion on what the RF input sees (P5h2); the seams are `APlutoSdrTracesAWindowWiderThanOneCapture` |
-| `APlutoSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `librevna_p1_libresdr` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A goes to the LibreVNA (output off, no antenna), so no signal is expected; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
+| `APlutoSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `libresdr_antenna` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A has an antenna, so a station at a seam can move both sides; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
 | `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 | `APlutoSdrSecondOpenIsBusy` | basic | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
 
