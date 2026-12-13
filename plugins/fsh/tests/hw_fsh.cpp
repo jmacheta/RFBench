@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
@@ -215,6 +217,29 @@ std::string scpi_number(double value) {
   return buffer.data();
 }
 
+// The commands the open no longer sends (P5z, fsh.md §2b): a recording of the open holds none of them.
+constexpr std::array<std::string_view, 5> open_state_changes{"INIT:CONT", "FORM ", "FREQ:MODE", "TRIG:SOUR ", "SOUR:TG:POW"};
+
+/**
+ * Reads the data of every write of a recording, in order.
+ *
+ * @param file the recording to read
+ *
+ * @return the bytes of its "tx" lines; a line that is no JSON object counts as nothing
+ */
+std::vector<std::string> recording_tx(std::filesystem::path const &file) {
+  std::vector<std::string> sent;
+  std::ifstream input{file};
+  std::string text;
+  while (std::getline(input, text)) {
+    auto const json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_object() && json.value("dir", "") == "tx" && json.contains("data") && json["data"].is_string()) {
+      sent.push_back(json["data"].get<std::string>());
+    }
+  }
+  return sent;
+}
+
 // The one write of fsh.md §5 after open.
 Values standard_write() {
   return {{Id{"sweep.center"}, Value{433.92e6}},
@@ -265,25 +290,31 @@ protected:
       }
     }
     auto reopened = connect(false, {});
-    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // open leaves SAN and the generator off (§5)
+    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // the open switches to SAN only in network mode and changes nothing else (§2b)
   }
 
-  Result<std::unique_ptr<Device>> connect(bool recorded, FshOptions options, std::optional<std::string> name = std::nullopt) {
+  Result<std::unique_ptr<Device>> connect(bool recorded, FshOptions options, std::optional<std::string> name = std::nullopt,
+                                          std::optional<std::filesystem::path> record_path = std::nullopt) {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     if (!socket.has_value()) {
       return std::unexpected{to_device_error(socket.error())};
     }
     std::unique_ptr<transport::Stream> stream = std::make_unique<transport::TcpSocket>(std::move(*socket));
-    if (recorded) {
+    std::optional<std::filesystem::path> file;
+    if (record_path.has_value()) {
+      file = *record_path; // the test's own recording, whatever RFBENCH_RECORD_DIR says
+    } else if (recorded) {
       if (auto const dir = record_dir(); dir.has_value()) {
         std::filesystem::create_directories(*dir);
-        auto const file = *dir / ((name.has_value() ? *name : ::testing::UnitTest::GetInstance()->current_test_info()->name()) + std::string{".jsonl"});
-        auto wrapped = transport::record(std::move(stream), file);
-        if (!wrapped.has_value()) {
-          return std::unexpected{to_device_error(wrapped.error())};
-        }
-        stream = std::move(*wrapped);
+        file = *dir / ((name.has_value() ? *name : ::testing::UnitTest::GetInstance()->current_test_info()->name()) + std::string{".jsonl"});
       }
+    }
+    if (file.has_value()) {
+      auto wrapped = transport::record(std::move(stream), *file);
+      if (!wrapped.has_value()) {
+        return std::unexpected{to_device_error(wrapped.error())};
+      }
+      stream = std::move(*wrapped);
     }
     return open_fsh(std::move(stream), host, progress, options);
   }
@@ -401,7 +432,7 @@ TEST_F(FshHardware, AFshOpens) {
 }
 
 TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
-  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until open lowers it (§5).
+  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers it (§5).
   {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
@@ -904,6 +935,34 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   ASSERT_TRUE(after.has_value()) << after.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "rbw")), 10e3) << "the next open reset the RBW";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
+}
+
+// P5z (device model §4, fsh.md §2b): the open changes nothing — the non-default RBW and attenuation of the previous
+// write survive the close and the next open, and the recording of that open holds no state-changing command: none of
+// the commands the open no longer sends is in it.
+TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
+  open();
+  write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
+
+  device.reset(); // close: the instrument keeps its settings; the open resets none (fsh.md §2b)
+  std::filesystem::path const recording = std::filesystem::temp_directory_path() / "p5z_fsh_open_recording.jsonl";
+  std::filesystem::remove(recording);
+  auto reopened = connect(false, FshOptions{}, std::nullopt, recording);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  device = std::move(*reopened);
+
+  auto const after = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  ASSERT_NE(find(*after, "rbw"), nullptr);
+  ASSERT_NE(find(*after, "attenuation"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "rbw")), 10e3) << "the next open reset the RBW";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
+
+  for (std::string const &sent : recording_tx(recording)) {
+    for (std::string_view const forbidden : open_state_changes) {
+      EXPECT_FALSE(sent.starts_with(forbidden)) << "the open sent a state-changing command: " << sent;
+    }
+  }
 }
 
 // fsh.md §5 (P5p1): the level unit writes and reads back, the schema and the frames follow it, and the instrument

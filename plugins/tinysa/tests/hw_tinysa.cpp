@@ -6,6 +6,7 @@
 
 #include <print>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -13,16 +14,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
@@ -66,6 +71,30 @@ bool value_equals(Value const &left, Value const &right) {
 }
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
+
+// The commands the open reads with (tinysa.md §2b); a recording of an open may hold nothing else.
+constexpr std::array<std::string_view, 10> open_reads{
+    "\r", "version\r", "info\r", "sweep\r", "rbw\r", "attenuate\r", "sweeptime\r", "trace\r", "vbat\r", "status\r"};
+
+/**
+ * Reads the data of every write of a recording, in order.
+ *
+ * @param file the recording to read
+ *
+ * @return the bytes of its "tx" lines; a line that is no JSON object counts as nothing
+ */
+std::vector<std::string> recording_tx(std::filesystem::path const &file) {
+  std::vector<std::string> sent;
+  std::ifstream input{file};
+  std::string text;
+  while (std::getline(input, text)) {
+    auto const json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_object() && json.value("dir", "") == "tx" && json.contains("data") && json["data"].is_string()) {
+      sent.push_back(json["data"].get<std::string>());
+    }
+  }
+  return sent;
+}
 
 bool hardware_requested() {
   const char *value = std::getenv("RFBENCH_HARDWARE"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
@@ -193,7 +222,7 @@ protected:
     if (!port_path.has_value()) {
       return;
     }
-    // The reopen of tinysa.md §5: its open sends `output off` and shows the port answers again.
+    // The reopen of tinysa.md §5: its open changes nothing (P5z) and shows the port answers again.
     auto reopened = open_device(false);
     EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message);
   }
@@ -292,10 +321,10 @@ TEST_F(TinySaHardware, ATinySaOpens) {
     ADD_FAILURE() << "no value " << id;
     return nullptr;
   };
-  if (auto const *mode = find("mode"); mode != nullptr && std::get_if<std::string>(mode) != nullptr) {
-    EXPECT_EQ(std::get<std::string>(*mode), "analyzer");
-  } else {
-    ADD_FAILURE() << "mode is no text";
+  // P5z: the device prints no mode, so after the open the plugin does not know it (tinysa.md §2b); the first
+  // acquisition sends the mode it needs and the value appears from then on.
+  if (auto const *mode = find("mode"); mode != nullptr) {
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(*mode)) << "mode is no monostate after the open";
   }
   if (auto const *battery = find("battery"); battery != nullptr && std::get_if<double>(battery) != nullptr) {
     EXPECT_GT(std::get<double>(*battery), 2.5);
@@ -388,6 +417,32 @@ TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   ASSERT_EQ(after->size(), 2U);
   EXPECT_DOUBLE_EQ(std::get<double>(after->at(0).second), 30e3) << "the next open reset the RBW";
   EXPECT_DOUBLE_EQ(std::get<double>(after->at(1).second), 10.0) << "the next open reset the attenuation";
+}
+
+// P5z (device model §4, tinysa.md §2b): the open changes nothing — the non-default RBW and attenuation of the previous
+// write survive the close and the next open, and the recording of that open holds no state-changing command: every
+// write of it is one of the reads of §2b.
+TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
+  open();
+  expect_write_ok({{Id{"rbw"}, Value{30e3}}, {Id{"attenuation"}, Value{10.0}}}, "RBW 30 kHz, attenuation 10 dB");
+  device.reset(); // close: the open changed no setting to put back (tinysa.md §2b)
+
+  std::filesystem::path const recording = std::filesystem::temp_directory_path() / "p5z_tinysa_open_recording.jsonl";
+  std::filesystem::remove(recording);
+  TinySaDriver driver;
+  auto reopened = driver.open("tinysa:" + port_path.value() + "?record=" + recording.string(), host, progress);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  device = std::move(*reopened);
+
+  auto const after = device->read({Id{"rbw"}, Id{"attenuation"}}, progress);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  ASSERT_EQ(after->size(), 2U);
+  EXPECT_DOUBLE_EQ(std::get<double>(after->at(0).second), 30e3) << "the next open reset the RBW";
+  EXPECT_DOUBLE_EQ(std::get<double>(after->at(1).second), 10.0) << "the next open reset the attenuation";
+
+  for (std::string const &sent : recording_tx(recording)) {
+    EXPECT_NE(std::ranges::find(open_reads, sent), open_reads.end()) << "the open sent a state-changing command: " << sent;
+  }
 }
 
 TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {

@@ -259,6 +259,7 @@ public:
 private:
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
   bool apply_derivation(Derivation const &d, std::string &error_message);
+  Result<void> apply_stream_settings();
   void read_ranges();
   void read_settings();
   Result<void> switch_channel(std::size_t new_channel);
@@ -390,10 +391,12 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   }
   read_ranges();
 
-  // Bring the device into a known state before the stream is activated (§2c step 4): the plugin's default window around
-  // the device's frequency, derived the way §3b derives it; SoapyLMS7 needs the sample rate configured first.
+  // The open writes nothing (device model §4): it reads the LO the device holds and places the default window so
+  // that the derivation's LO is exactly it (§3b step 3: lo = start − guard), so no setFrequency goes out and the LO
+  // stays where the device holds it across open and close.
   frequency_ = fit(sdr_->get_frequency(soapysdr_rx, channel_), frequency_range_, 100e6);
-  center_hz_ = frequency_;
+  double const open_guard = lo_guard_hz + lo_guard_bins * default_rbw_hz / enbw_of(Window::rectangle);
+  center_hz_ = frequency_ + open_guard + default_span_hz / 2;
   span_hz_ = default_span_hz;
   rbw_target_hz_ = default_rbw_hz;
   Derivation const derived = derive_window(center_hz_, span_hz_, rbw_target_hz_);
@@ -406,21 +409,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   stepped_ = derived.stepped;
   read_block_ = static_cast<std::size_t>(fft_size_);
   prepare_trace();
-  if (auto const r = sdr_->set_frequency(soapysdr_rx, channel_, derived.lo); !r) {
-    return std::unexpected(r.error());
-  }
-  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, derived.rate); !r) {
-    return std::unexpected(r.error());
-  }
-  if (!bandwidth_range_.empty()) {
-    if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, derived.bandwidth); !r) {
-      return std::unexpected(r.error());
-    }
-  }
 
-  if (auto const opened = setup_and_activate(true); !opened) {
-    return std::unexpected(opened.error());
-  }
   if (progress.stop_requested() != StopReason::none) { // a stop is seen between the open's steps (§2c)
     return std::unexpected{Error{Code::cancelled, "soapy: the open was cancelled", {}}};
   }
@@ -564,6 +553,27 @@ bool SoapyDevice::apply_derivation(Derivation const &d, std::string &error_messa
   sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
   bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
   return true;
+}
+
+// The rate and the bandwidth the current window derives, written before the stream runs (§2c): the acquisition is
+// their moment — SoapyLMS7 needs the sample rate configured before activateStream — and the open writes neither.
+// The LO is not written: the window was placed around the LO the device holds (§2c).
+Result<void> SoapyDevice::apply_stream_settings() {
+  Derivation const derived = derive_window(center_hz_, span_hz_, rbw_target_hz_);
+  if (!derived.ok) {
+    return std::unexpected{Error{Code::device_error, "soapy: " + derived.rejection, {}}};
+  }
+  if (auto const r = sdr_->set_sample_rate(soapysdr_rx, channel_, derived.rate); !r) {
+    return std::unexpected(r.error());
+  }
+  if (!bandwidth_range_.empty()) {
+    if (auto const r = sdr_->set_bandwidth(soapysdr_rx, channel_, derived.bandwidth); !r) {
+      return std::unexpected(r.error());
+    }
+  }
+  sample_rate_ = sdr_->get_sample_rate(soapysdr_rx, channel_);
+  bandwidth_ = sdr_->get_bandwidth(soapysdr_rx, channel_);
+  return {};
 }
 
 // Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back (§2c, §4).
@@ -1648,6 +1658,13 @@ Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vect
 }
 
 Result<void> SoapyDevice::acquire(Sink &sink) {
+  if (stream_ == nullptr || !stream_active_) {
+    // The rate and the bandwidth the window derives go with the stream's moment (§2c): SoapyLMS7 needs the rate
+    // configured before activateStream, and the open wrote neither.
+    if (auto const ok = apply_stream_settings(); !ok.has_value()) {
+      return std::unexpected(ok.error());
+    }
+  }
   if (stream_ == nullptr) {
     if (auto const opened = setup_and_activate(true); !opened) {
       return std::unexpected(opened.error());

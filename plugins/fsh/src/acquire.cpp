@@ -90,7 +90,7 @@ std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
       real32 = false;
     }
     if (sweeping) {
-      std::ignore = scpi.write("INIT:CONT OFF"); // the watch is over; the instrument is left as the next open found it (§2d)
+      std::ignore = scpi.write("INIT:CONT ON"); // the watch's sweep state ends at the front panel's normal state (§2d)
       sweeping = false;
     }
   }
@@ -299,13 +299,17 @@ void FshDevice::report_changes(Sink &sink, Values const &before) {
   }
 }
 
-// Starts one measurement: *CLS;:INIT;*OPC, and the frame it delivers carries the settings and the sequence it ran
-// under (§2d).
+// Starts one measurement: the sweep mode and the trigger source the measurement needs, then *CLS;:INIT;*OPC, and the
+// frame it delivers carries the settings and the sequence it ran under (§2d).
 Result<void> FshDevice::start_measurement(Sink &sink) {
   if (real32) {
     std::ignore = scpi.write("FORM ASC"); // the single measurement reads the trace in ASCII (§2d)
     real32 = false;
   }
+  // The single measurement needs single sweep mode and an immediate trigger: in continuous sweep mode the overall
+  // measurement never ends and the *ESR? poll never completes, and a sweep waiting for a trigger never starts (manual).
+  std::ignore = scpi.write("INIT:CONT OFF");
+  std::ignore = scpi.write("TRIG:SOUR IMM");
   if (auto const sent = scpi.write("*CLS;:INIT;*OPC"); !sent.has_value()) {
     return std::unexpected(lift(sent.error()));
   }

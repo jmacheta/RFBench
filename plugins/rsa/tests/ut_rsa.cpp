@@ -386,61 +386,38 @@ TEST_F(Rsa, ARsaRefusesLibraryVersion2_0_0096) {
 
 TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   open();
+  // P5z (device model §4): the open reads every value with the library's getters and changes nothing — no preset,
+  // no default, no output switched off, no stop of a running measurement.
   std::vector<std::string> const expected = {
       "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
-      "TRKGEN_SetEnable", "GNSS_SetAntennaPower", "DEVICE_Stop", "CONFIG_Preset", "CONFIG_SetFrequencyReferenceSource", "TRKGEN_SetEnable",
-      "TRKGEN_GetEnable", "GNSS_GetAntennaPower", "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits",
-      "SPECTRUM_SetDefault", "SPECTRUM_SetTraceType", "SPECTRUM_SetTraceType", "SPECTRUM_SetTraceType", "SPECTRUM_GetSettings",
-      "SPECTRUM_SetSettings", "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings", "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable",
-      "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable", "SPECTRUM_GetTraceType", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
-      "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
+      "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings",
+      "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
+      "SPECTRUM_GetTraceType", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus",
+      "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
   EXPECT_EQ(names(fake().calls()), expected);
   auto const calls = fake().calls();
   EXPECT_EQ(calls[2], "DEVICE_Connect(1)");
-  EXPECT_EQ(calls[10], "CONFIG_SetFrequencyReferenceSource(0)");
-  EXPECT_EQ(calls[18], "SPECTRUM_SetTraceType(0,1,0)");
-  EXPECT_EQ(calls[19], "SPECTRUM_SetTraceType(1,0,1)");
-  EXPECT_EQ(calls[20], "SPECTRUM_SetTraceType(2,0,2)");
-  EXPECT_NE(calls[22].find("unit=0"), std::string::npos) << calls[22];
   EXPECT_EQ(dev().schema().device_label, "Tektronix RSA507A B010676 (firmware FW 3.4)");
   EXPECT_EQ(written({{Id{"continuous"}, Value{true}}}).settings_sequence, 1u);
   EXPECT_EQ(claimed_serial(), std::optional<std::string>{serial});
 }
 
-TEST_F(Rsa, ARsaOpenSwitchesOutputsOffBeforeThePresetAndFailsWhenOneStaysOn) {
+// P5z (device model §4): the open switches no output off — a generator or GNSS power the device holds is read,
+// not switched, and no value stays on fails the open.
+TEST_F(Rsa, ARsaOpenSwitchesNoOutputOff) {
   fake().generator_on = true;
   fake().gnss_power_on = true;
   open();
   auto const calls = fake().calls();
-  EXPECT_LT(position(calls, "TRKGEN_SetEnable(0)"), position(calls, "CONFIG_Preset"));
-  EXPECT_LT(position(calls, "GNSS_SetAntennaPower(0)"), position(calls, "CONFIG_Preset"));
-  EXPECT_FALSE(fake().generator_on);
-  EXPECT_FALSE(fake().gnss_power);
-  EXPECT_FALSE(contains(calls, "TRKGEN_SetEnable(1)"));
-  EXPECT_FALSE(contains(calls, "GNSS_SetAntennaPower(1)"));
+  EXPECT_FALSE(contains(calls, "TRKGEN_SetEnable"));
+  EXPECT_FALSE(contains(calls, "GNSS_SetAntennaPower"));
+  EXPECT_TRUE(fake().generator_on);
+  EXPECT_TRUE(fake().gnss_power);
+  auto const all = values();
+  EXPECT_TRUE(std::get<bool>(*find(all, "generator.output")));
+  EXPECT_TRUE(std::get<bool>(*find(all, "gnss.antenna_power")));
   device_.reset();
   ASSERT_TRUE(wait_until_released(5s));
-
-  fake().fail("GNSS_SetAntennaPower", 107); // 107 counts as success
-  fake().fail("GNSS_GetAntennaPower", 107);
-  open();
-  device_.reset();
-  ASSERT_TRUE(wait_until_released(5s));
-
-  fake().generator_stays_on = true;
-  auto opened = open_device();
-  ASSERT_FALSE(opened.has_value());
-  EXPECT_EQ(opened.error().code, Code::device_error);
-  EXPECT_NE(opened.error().message.find("tracking generator"), std::string::npos);
-  ASSERT_TRUE(wait_until_released(5s));
-  EXPECT_TRUE(contains(fake().calls(), "DEVICE_Disconnect"));
-  fake().generator_stays_on = false;
-
-  fake().gnss_power_on = true;
-  fake().fail("GNSS_SetAntennaPower", 107); // no effect: the power stays on
-  opened = open_device();
-  ASSERT_FALSE(opened.has_value());
-  EXPECT_NE(opened.error().message.find("GNSS"), std::string::npos);
 }
 
 TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
@@ -553,7 +530,7 @@ TEST_F(Rsa, ARsaOpenReportsBusyForTheConnectAndTheWaitForThePreviousDisconnect) 
   fake().release("DEVICE_Disconnect");
 }
 
-TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopGeneratorOffDisconnectOnTheThread) {
+TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThread) {
   open();
   ASSERT_TRUE(acquire_until(1).has_value()); // the device runs
   fake().gate("DEVICE_Disconnect");
@@ -562,7 +539,9 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopGeneratorOffDiscon
   device_.reset();
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms) << "close does not wait for the disconnect";
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
-  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "TRKGEN_SetEnable(0)", "DEVICE_Disconnect"}));
+  // P5z (device model §4): close ends the session only — it stops the plugin's own running acquisition and
+  // disconnects; it switches no output off.
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(50ms));
   EXPECT_EQ(claimed_serial(), std::optional<std::string>{serial});
   fake().release("DEVICE_Disconnect");
@@ -574,7 +553,7 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopGeneratorOffDiscon
   fake().clear_calls();
   device_.reset();
   ASSERT_TRUE(wait_until_released(5s));
-  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"TRKGEN_SetEnable(0)", "DEVICE_Disconnect"}));
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Disconnect"}));
 }
 
 TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
@@ -706,13 +685,6 @@ TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   auto const range = written({{Id{"display.range"}, Value{201.0}}});
   EXPECT_EQ(result_for(range, "display.range").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(range, "display.range").value), 200.0);
-  EXPECT_TRUE(mutating(fake().calls()).empty());
-
-  // A generator level above the -3 dBm safety limit is coerced to it; while the output is off it is kept, no call.
-  fake().clear_calls();
-  auto const level = written({{Id{"generator.level"}, Value{-2.9}}});
-  EXPECT_EQ(result_for(level, "generator.level").outcome, Outcome::coerced);
-  EXPECT_DOUBLE_EQ(std::get<double>(result_for(level, "generator.level").value), -3.0);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 }
 
@@ -954,11 +926,12 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_NE(result_for(report, "generator.output").message.find("set generator.level first"), std::string::npos);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
-  // A level above -3 dBm is coerced to the safety limit (device model §4.2); NaN is rejected.
+  // P5z (device model §4.2): a level above -3 dBm is applied as the device takes it — the plugin adds no limit of
+  // its own; NaN is rejected.
   for (double level : {-2.9, 0.0}) {
     report = written({{Id{"generator.level"}, Value{level}}});
-    EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::coerced) << level;
-    EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), -3.0);
+    EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::applied) << level;
+    EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), level);
   }
   report = written({{Id{"generator.level"}, Value{std::nan("")}}});
   EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::rejected);

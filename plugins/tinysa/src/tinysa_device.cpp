@@ -1,5 +1,5 @@
 // The device and the discovery seam of the tinySA plugin (doc/plugins/tinysa.md §1, §2b): the open sequence that reads
-// the device's settings and sends only the safety and required commands, and the driver that finds and opens the ports.
+// the device's settings and changes nothing, and the driver that finds and opens the ports.
 
 #include "tinysa_internal.hpp"
 
@@ -102,15 +102,8 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->device_label = info_first + " (" + version_first + ")"; // §2b: info line and firmware version
   device->current_schema = device->build_schema();
 
-  // The two commands the open sends (tinysa.md §2b): `output off` is the bench safety rule (the generator stays off,
-  // hardware_bench.md rule 2), and `mode low input` is the mode the plugin cannot work without — the device cannot scan
-  // in another mode and prints no mode to read (bare `mode` answers its usage, bench 2026-12-12); it is a no-op in the
-  // low input and switches an RF output path off. The RBW, attenuation, LNA and spur settings are read, not reset.
-  for (auto const *command : {"output off", "mode low input"}) {
-    if (auto const body = device->ask(command, progress); !body.has_value()) {
-      return std::unexpected(body.error());
-    }
-  }
+  // The open sends no state-changing command (tinysa.md §2b): it reads the window and the values and leaves the
+  // device's mode, output and settings as the device holds them; the acquisition sends the mode it needs (§2b).
 
   auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window (§2b)
   if (!sweep.has_value()) {

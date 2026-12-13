@@ -244,13 +244,7 @@ Result<void> FshDevice::read_transducers() {
 }
 
 // The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN, so INST? is repeated until it answers SAN.
-Result<void> FshDevice::mode_switch(Progress &progress, bool generator_first) {
-  if (generator_first) { // the generator runs at its kept level until it is lowered (§2b)
-    if (auto const lowered = scpi.command("SOUR:TG:POW -40");
-        !lowered.has_value() && lowered.error().status != transport::Status::device) {
-      return std::unexpected(lift(lowered.error()));
-    }
-  }
+Result<void> FshDevice::mode_switch(Progress &progress) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
   progress.busy_until(end, "switching to the spectrum analyzer");
   auto const leave = [&](Error error) -> Result<void> {

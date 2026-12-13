@@ -1,68 +1,54 @@
 {"rfbench_serial_recording":1}
-{"t":7.1e-05,"dir":"tx","data":"*IDN?\n"}
-{"t":0.17168,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
-{"t":0.171901,"dir":"tx","data":"*OPT?\n"}
-{"t":0.2772,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
-{"t":0.277343,"dir":"tx","data":"*CLS\n"}
-{"t":0.277382,"dir":"tx","data":"INST?\n"}
-{"t":0.399042,"dir":"rx","data":"NAN\n"}
-{"t":0.39926,"dir":"tx","data":"SOUR:TG:POW -40\n"}
-{"t":0.399308,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.546067,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.546214,"dir":"tx","data":"INST SAN\n"}
-{"t":0.546248,"dir":"tx","data":"INST?\n"}
-{"t":0.742846,"dir":"rx","data":"NAN\n"}
-{"t":1.04342,"dir":"tx","data":"INST?\n"}
-{"t":1.297109,"dir":"rx","data":"NAN\n"}
-{"t":1.59757,"dir":"tx","data":"INST?\n"}
-{"t":2.59678,"dir":"tx","data":"INST?\n"}
-{"t":3.596052,"dir":"tx","data":"INST?\n"}
-{"t":4.59525,"dir":"tx","data":"INST?\n"}
-{"t":5.594407,"dir":"tx","data":"INST?\n"}
-{"t":6.593563,"dir":"tx","data":"INST?\n"}
-{"t":7.592771,"dir":"tx","data":"INST?\n"}
-{"t":8.591983,"dir":"tx","data":"INST?\n"}
-{"t":9.591188,"dir":"tx","data":"INST?\n"}
-{"t":10.590412,"dir":"tx","data":"INST?\n"}
-{"t":11.589617,"dir":"tx","data":"INST?\n"}
-{"t":12.588891,"dir":"tx","data":"INST?\n"}
-{"t":12.870708,"dir":"rx","data":"SAN\n"}
-{"t":13.171479,"dir":"tx","data":"*CLS\n"}
-{"t":13.17162,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":13.398012,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":13.398161,"dir":"tx","data":"INIT:CONT OFF\n"}
-{"t":13.398204,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":14.202056,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":14.202202,"dir":"tx","data":"FORM ASC\n"}
-{"t":14.202241,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":14.300633,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":14.300886,"dir":"tx","data":"FREQ:MODE SWE\n"}
-{"t":14.300944,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":14.427294,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":14.42742,"dir":"tx","data":"TRIG:SOUR IMM\n"}
-{"t":14.42745,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":15.021296,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":15.021508,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
-{"t":15.328462,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
-{"t":15.328742,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":15.416667,"dir":"rx","data":"ADAP\n"}
-{"t":15.416852,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":15.531655,"dir":"rx","data":"99.1e+36\n"}
-{"t":15.531924,"dir":"tx","data":"MMEM:CDIR?\n"}
-{"t":15.73672,"dir":"rx","data":"\"\\Public\"\n"}
-{"t":15.736877,"dir":"tx","data":"MMEM:CDIR '\\Public\\Transducers'\n"}
-{"t":15.736917,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":15.879309,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":15.87953,"dir":"tx","data":"MMEM:CAT?\n"}
-{"t":16.411956,"dir":"rx","data":"8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,BBHA9170,pritrd,736,2023,07,25,13,14,48,CBL6111,pritrd,888,2023,07,25,13,14,48,CBL6112,pritrd,993,2023,07,25,13,14,48,FSH-Z38,sectrd,214,2023,07,25,13,14,48,HA-Z1900,pritrd,178,2023,07,25,13,14,48,HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,HA-Z901,pritrd,174,2023,07,25,13,14,48,HE200A-200-500,pritrd,710,2023,07,25,13,14,48,HE200A-20-200,pritrd,1079,2023,07,25,13,14,48,HE200A-500-3000,pritrd,1823,2023,07,25,13,14,48,HE200A-HF,pritrd,2675,2023,07,25,13,14,48,HE200P-200-500,pritrd,704,2023,07,25,13,14,48,HE200P-20-200,pritrd,1085,2023,07,25,13,14,48,HE200P-500-3000,pritrd,1824,2023,07,25,13,14,48,HE200P-HF,pritrd,2676,2023,07,25,13,14,48,HE300A-200-500,pritrd,332,2023,07,25,13,14,48,HE300A-20-200,pritrd,225,2023,07,25,13,14,48,HE300A-500-7500,pritrd,439,2023,07,25,13,14,48,HE300A-HF,pritrd,597,2023,07,25,13,14,48,HE300P-200-500,pritrd,333,2023,07,25,13,14,48,HE300P-20-200,pritrd,224,2023,07,25,13,14,48,HE300P-500-7500,pritrd,440,2023,07,25,13,14,48,HE300P-HF,pritrd,596,2023,07,25,13,14,48,HE400A-CEL,pritrd,512,2023,07,25,13,14,48,HE400A-HF,pritrd,779,2023,07,25,13,14,48,HE400A-LP,pritrd,654,2023,07,25,13,14,48,HE400A-SCB,pritrd,1946,2023,07,25,13,14,48,HE400A-SHF,pritrd,770,2023,07,25,13,14,48,HE400A-UWB,pritrd,1012,2023,07,25,13,14,48,HE400A-VHF,pritrd,510,2023,07,25,13,14,48,HE400BC-A-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-A-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400BC-P-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-P-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400MW-A-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-A-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-A-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400MW-P-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-P-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-P-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400P-CEL,pritrd,513,2023,07,25,13,14,48,HE400P-HF,pritrd,780,2023,07,25,13,14,48,HE400P-LP,pritrd,655,2023,07,25,13,14,48,HE400P-SCB,pritrd,1947,2023,07,25,13,14,48,HE400P-SHF,pritrd,771,2023,07,25,13,14,48,HE400P-UWB,pritrd,1014,2023,07,25,13,14,48,HE400P-VHF,pritrd,511,2023,07,25,13,14,48,HF907,pritrd,9161,2023,07,25,13,14,48,HFH2-Z1,pritrd,156,2023,07,25,13,14,48,HFH2-Z2,pritrd,155,2023,07,25,13,14,48,HFH2-Z2E,pritrd,3181,2023,07,25,13,14,48,HFH2-Z6,pritrd,147,2023,07,25,13,14,48,HFH2-Z6E,pritrd,3180,2023,07,25,13,14,48,HK116,pritrd,1304,2023,07,25,13,14,48,HK116E,pritrd,6010,2023,07,25,13,14,48,HL024,pritrd,585,2023,07,25,13,14,48,HL050,pritrd,10898,2023,07,25,13,14,48,HL050E,pritrd,10102,2023,07,25,13,14,48,HL223,pritrd,1049,2023,07,25,13,14,48,HL300 450-8000,pritrd,508,2023,07,25,13,14,48,HL562,pritrd,1156,2023,07,25,13,14,48,HL562E,pritrd,12099,2023,07,25,13,14,48,HUF-Z2,pritrd,892,2023,07,25,13,14,48,HUF-Z3,pritrd,808,2023,07,25,13,14,48,HUF-Z4,pritrd,808,2023,07,25,13,14,48,HZ-11,pritrd,219,2023,07,25,13,14,48,HZ-12,pritrd,513,2023,07,25,13,14,48,HZ-13,pritrd,513,2023,07,25,13,14,48,HZ-14_E,pritrd,400,2023,07,25,13,14,48,HZ-14_H_high,pritrd,269,2023,07,25,13,14,48,HZ-14_H_low,pritrd,226,2023,07,25,13,14,48,PreAmp,sectrd,174,2023,07,25,13,14,48,RAM,sectrd,252,2023,07,25,13,14,48,RFEX_Dummy,isotrd,251,2023,07,25,13,14,48,TS-EMF_Example,isotrd,3327,2023,07,25,13,14,48,TSEMF-B1_typical,isotrd,3340,2023,07,25,13,14,48,TSEMF-B2_typical,isotrd,3592,2023,07,25,13,14,48,TSEMF-B3_typical,isotrd,3905,2023,07,25,13,14,48,TSEMFZ2 example,sectrd,852,2023,07,25,13,14,48\n"}
-{"t":16.412431,"dir":"tx","data":"MMEM:CDIR '\\Public'\n"}
-{"t":16.412466,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":16.540358,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":16.540508,"dir":"tx","data":"CORR:TRAN1:SEL?\n"}
-{"t":16.761325,"dir":"rx","data":"\"HE200A-500-3000\"\n"}
-{"t":16.761411,"dir":"tx","data":"CORR:TRAN2:SEL?\n"}
-{"t":16.804015,"dir":"rx","data":"\"FSH-Z38\"\n"}
-{"t":16.804095,"dir":"tx","data":"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"}
-{"t":16.965819,"dir":"rx","data":"0;DBVM;0;DB\n"}
-{"t":16.966638,"dir":"tx","data":"INST?\n"}
-{"t":17.06473,"dir":"rx","data":"SAN\n"}
+{"t":5.1e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.173426,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.173568,"dir":"tx","data":"*OPT?\n"}
+{"t":0.306883,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.307031,"dir":"tx","data":"*CLS\n"}
+{"t":0.307071,"dir":"tx","data":"INST?\n"}
+{"t":0.432377,"dir":"rx","data":"NAN\n"}
+{"t":0.432478,"dir":"tx","data":"INST SAN\n"}
+{"t":0.432504,"dir":"tx","data":"INST?\n"}
+{"t":0.62561,"dir":"rx","data":"NAN\n"}
+{"t":0.926315,"dir":"tx","data":"INST?\n"}
+{"t":1.925517,"dir":"tx","data":"INST?\n"}
+{"t":2.924658,"dir":"tx","data":"INST?\n"}
+{"t":3.923788,"dir":"tx","data":"INST?\n"}
+{"t":4.922927,"dir":"tx","data":"INST?\n"}
+{"t":5.922073,"dir":"tx","data":"INST?\n"}
+{"t":6.921188,"dir":"tx","data":"INST?\n"}
+{"t":7.920294,"dir":"tx","data":"INST?\n"}
+{"t":8.919455,"dir":"tx","data":"INST?\n"}
+{"t":9.918567,"dir":"tx","data":"INST?\n"}
+{"t":10.917645,"dir":"tx","data":"INST?\n"}
+{"t":11.916826,"dir":"tx","data":"INST?\n"}
+{"t":12.915992,"dir":"tx","data":"INST?\n"}
+{"t":13.915121,"dir":"tx","data":"INST?\n"}
+{"t":14.914278,"dir":"tx","data":"INST?\n"}
+{"t":15.207665,"dir":"rx","data":"SAN\n"}
+{"t":15.507892,"dir":"tx","data":"*CLS\n"}
+{"t":15.507995,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":15.718318,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":15.718411,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":16.708201,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;15.000000;0;0;0.161000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
+{"t":16.708322,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":16.812574,"dir":"rx","data":"ADAP\n"}
+{"t":16.812694,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":16.998493,"dir":"rx","data":"99.1e+36\n"}
+{"t":16.998637,"dir":"tx","data":"MMEM:CDIR?\n"}
+{"t":17.0794,"dir":"rx","data":"\"\\Public\"\n"}
+{"t":17.079492,"dir":"tx","data":"MMEM:CDIR '\\Public\\Transducers'\n"}
+{"t":17.079523,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":17.212493,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":17.212593,"dir":"tx","data":"MMEM:CAT?\n"}
+{"t":17.920369,"dir":"rx","data":"8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,BBHA9170,pritrd,736,2023,07,25,13,14,48,CBL6111,pritrd,888,2023,07,25,13,14,48,CBL6112,pritrd,993,2023,07,25,13,14,48,FSH-Z38,sectrd,214,2023,07,25,13,14,48,HA-Z1900,pritrd,178,2023,07,25,13,14,48,HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,HA-Z901,pritrd,174,2023,07,25,13,14,48,HE200A-200-500,pritrd,710,2023,07,25,13,14,48,HE200A-20-200,pritrd,1079,2023,07,25,13,14,48,HE200A-500-3000,pritrd,1823,2023,07,25,13,14,48,HE200A-HF,pritrd,2675,2023,07,25,13,14,48,HE200P-200-500,pritrd,704,2023,07,25,13,14,48,HE200P-20-200,pritrd,1085,2023,07,25,13,14,48,HE200P-500-3000,pritrd,1824,2023,07,25,13,14,48,HE200P-HF,pritrd,2676,2023,07,25,13,14,48,HE300A-200-500,pritrd,332,2023,07,25,13,14,48,HE300A-20-200,pritrd,225,2023,07,25,13,14,48,HE300A-500-7500,pritrd,439,2023,07,25,13,14,48,HE300A-HF,pritrd,597,2023,07,25,13,14,48,HE300P-200-500,pritrd,333,2023,07,25,13,14,48,HE300P-20-200,pritrd,224,2023,07,25,13,14,48,HE300P-500-7500,pritrd,440,2023,07,25,13,14,48,HE300P-HF,pritrd,596,2023,07,25,13,14,48,HE400A-CEL,pritrd,512,2023,07,25,13,14,48,HE400A-HF,pritrd,779,2023,07,25,13,14,48,HE400A-LP,pritrd,654,2023,07,25,13,14,48,HE400A-SCB,pritrd,1946,2023,07,25,13,14,48,HE400A-SHF,pritrd,770,2023,07,25,13,14,48,HE400A-UWB,pritrd,1012,2023,07,25,13,14,48,HE400A-VHF,pritrd,510,2023,07,25,13,14,48,HE400BC-A-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-A-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400BC-P-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-P-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400MW-A-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-A-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-A-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400MW-P-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-P-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-P-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400P-CEL,pritrd,513,2023,07,25,13,14,48,HE400P-HF,pritrd,780,2023,07,25,13,14,48,HE400P-LP,pritrd,655,2023,07,25,13,14,48,HE400P-SCB,pritrd,1947,2023,07,25,13,14,48,HE400P-SHF,pritrd,771,2023,07,25,13,14,48,HE400P-UWB,pritrd,1014,2023,07,25,13,14,48,HE400P-VHF,pritrd,511,2023,07,25,13,14,48,HF907,pritrd,9161,2023,07,25,13,14,48,HFH2-Z1,pritrd,156,2023,07,25,13,14,48,HFH2-Z2,pritrd,155,2023,07,25,13,14,48,HFH2-Z2E,pritrd,3181,2023,07,25,13,14,48,HFH2-Z6,pritrd,147,2023,07,25,13,14,48,HFH2-Z6E,pritrd,3180,2023,07,25,13,14,48,HK116,pritrd,1304,2023,07,25,13,14,48,HK116E,pritrd,6010,2023,07,25,13,14,48,HL024,pritrd,585,2023,07,25,13,14,48,HL050,pritrd,10898,2023,07,25,13,14,48,HL050E,pritrd,10102,2023,07,25,13,14,48,HL223,pritrd,1049,2023,07,25,13,14,48,HL300 450-8000,pritrd,508,2023,07,25,13,14,48,HL562,pritrd,1156,2023,07,25,13,14,48,HL562E,pritrd,12099,2023,07,25,13,14,48,HUF-Z2,pritrd,892,2023,07,25,13,14,48,HUF-Z3,pritrd,808,2023,07,25,13,14,48,HUF-Z4,pritrd,808,2023,07,25,13,14,48,HZ-11,pritrd,219,2023,07,25,13,14,48,HZ-12,pritrd,513,2023,07,25,13,14,48,HZ-13,pritrd,513,2023,07,25,13,14,48,HZ-14_E,pritrd,400,2023,07,25,13,14,48,HZ-14_H_high,pritrd,269,2023,07,25,13,14,48,HZ-14_H_low,pritrd,226,2023,07,25,13,14,48,PreAmp,sectrd,174,2023,07,25,13,14,48,RAM,sectrd,252,2023,07,25,13,14,48,RFEX_Dummy,isotrd,251,2023,07,25,13,14,48,TS-EMF_Example,isotrd,3327,2023,07,25,13,14,48,TSEMF-B1_typical,isotrd,3340,2023,07,25,13,14,48,TSEMF-B2_typical,isotrd,3592,2023,07,25,13,14,48,TSEMF-B3_typical,isotrd,3905,2023,07,25,13,14,48,TSEMFZ2 example,sectrd,852,2023,07,25,13,14,48\n"}
+{"t":17.920873,"dir":"tx","data":"MMEM:CDIR '\\Public'\n"}
+{"t":17.92091,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":17.988454,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":17.988622,"dir":"tx","data":"CORR:TRAN1:SEL?\n"}
+{"t":18.124639,"dir":"rx","data":"\"HE200A-500-3000\"\n"}
+{"t":18.124772,"dir":"tx","data":"CORR:TRAN2:SEL?\n"}
+{"t":18.279646,"dir":"rx","data":"\"FSH-Z38\"\n"}
+{"t":18.279773,"dir":"tx","data":"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"}
+{"t":18.532189,"dir":"rx","data":"0;DBVM;0;DB\n"}
+{"t":18.532881,"dir":"tx","data":"INST?\n"}
+{"t":18.740174,"dir":"rx","data":"SAN\n"}

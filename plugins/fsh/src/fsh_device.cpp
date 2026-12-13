@@ -87,15 +87,13 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
     return std::unexpected(mode.error());
   }
   if (*mode != "SAN") {
-    if (auto const switched = opened->mode_switch(progress, true); !switched.has_value()) {
+    if (auto const switched = opened->mode_switch(progress); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
   }
-  for (auto const *command : {"INIT:CONT OFF", "FORM ASC", "FREQ:MODE SWE", "TRIG:SOUR IMM"}) { // no UNIT:POW: the open reads the unit (§2b)
-    if (auto const sent = opened->send(command); !sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
-  }
+  // The open sends no state-changing command besides the mode switch and the transducer catalog's directory writes,
+  // which step 6 restores (fsh.md §2b): INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need
+  // them, and the instrument keeps the settings it holds.
   if (auto const ok = opened->read_settings(); !ok.has_value()) {
     return std::unexpected(ok.error());
   }

@@ -368,16 +368,13 @@ private:
   steady_time last_poll_{};
 };
 
-// The destructor makes no vendor call: the claim goes to "disconnecting" and a detached thread stops the device, switches the generator
-// off and disconnects, so close returns at once (§2d).
+// The destructor ends the session only: the claim goes to "disconnecting" and a detached thread stops the device's own
+// running acquisition and disconnects, so close returns at once (§2d). It switches no output off (device model §4).
 RsaDevice::~RsaDevice() {
   set_phase(Phase::disconnecting);
-  auto close_sequence = [api = api_, running = running_, generator = generator_installed_] {
+  auto close_sequence = [api = api_, running = running_] {
     if (running) {
       api.DEVICE_Stop();
-    }
-    if (generator) {
-      api.TRKGEN_SetEnable(false);
     }
     api.DEVICE_Disconnect();
     release_claim();
@@ -636,12 +633,10 @@ Schema RsaDevice::build_schema() const {
   }
   list.push_back(std::move(detector));
   if (generator_installed_) {
-    list.push_back(make("generator.output", "Output", "the tracking generator output; it is off after open and at close.",
-                        Type::boolean, Access::read_write, "", true, "generator.output"));
-    auto level = make("generator.level", "Level", "the output level, at most -3 dBm; the library clamps levels below -43 dBm.",
-                       Type::real, Access::read_write, "dBm", true, "generator.level");
-    level.ranges = {Range{std::numeric_limits<double>::lowest(), -3, 0}};
-    list.push_back(std::move(level));
+    list.push_back(make("generator.output", "Output", "the tracking generator output.", Type::boolean, Access::read_write, "",
+                        true, "generator.output"));
+    list.push_back(make("generator.level", "Level", "the output level; the library clamps levels below -43 dBm.",
+                        Type::real, Access::read_write, "dBm", true, "generator.level"));
   }
   list.push_back(make("continuous", "Continuous", "false: the analyzer acquires only after a single sweep is armed.", Type::boolean,
                       Access::read_write, "", false, "spectrum.continuous"));
@@ -680,58 +675,19 @@ Schema RsaDevice::build_schema() const {
   return schema;
 }
 
-// §2d steps 5 to 11, after the connect.
+// §2d steps 5 to 11, after the connect: the open reads every value with the library's getters and changes nothing
+// (device model §4) — no preset, no default, no output switched off.
 Result<void> RsaDevice::initialize() {
   RSA_TRY(check("DEVICE_GetInfo", api_.DEVICE_GetInfo(&info_)));
   if (text_of(info_.serialNum) != serial_) {
     return std::unexpected{Error{Code::device_error,
                                  "the analyzer reports the serial number " + std::string{text_of(info_.serialNum)} + ", not " + serial_, {}}};
   }
-  // Outputs off, before anything else touches the device (§2d step 6).
   RSA_TRY(check("TRKGEN_GetHwInstalled", api_.TRKGEN_GetHwInstalled(&generator_installed_)));
   RSA_TRY(check("GNSS_GetHwInstalled", api_.GNSS_GetHwInstalled(&gnss_installed_)));
-  if (generator_installed_) {
-    RSA_TRY(check("TRKGEN_SetEnable", api_.TRKGEN_SetEnable(false)));
-  }
-  if (gnss_installed_) {
-    if (int const status = api_.GNSS_SetAntennaPower(false); classify(status) != Kind::unavailable) {
-      RSA_TRY(check("GNSS_SetAntennaPower", status));
-    }
-  }
-  RSA_TRY(check("DEVICE_Stop", api_.DEVICE_Stop()));
-  RSA_TRY(check("CONFIG_Preset", api_.CONFIG_Preset()));
-  RSA_TRY(check("CONFIG_SetFrequencyReferenceSource", api_.CONFIG_SetFrequencyReferenceSource(v::FRS_INTERNAL)));
-  // The outputs once more, read back (§2d step 8).
-  if (generator_installed_) {
-    RSA_TRY(check("TRKGEN_SetEnable", api_.TRKGEN_SetEnable(false)));
-    bool on = false;
-    RSA_TRY(check("TRKGEN_GetEnable", api_.TRKGEN_GetEnable(&on)));
-    if (on) {
-      return std::unexpected{Error{Code::device_error, "the tracking generator stays on", "generator.output"}};
-    }
-  }
-  if (gnss_installed_) {
-    bool on = false;
-    if (int const status = api_.GNSS_GetAntennaPower(&on); classify(status) == Kind::unavailable) {
-      on = false;
-    } else {
-      RSA_TRY(check("GNSS_GetAntennaPower", status));
-    }
-    if (on) {
-      return std::unexpected{Error{Code::device_error, "the GNSS antenna power stays on", "gnss.antenna_power"}};
-    }
-  }
   RSA_TRY(check("CONFIG_GetMinCenterFreq", api_.CONFIG_GetMinCenterFreq(&min_center_)));
   RSA_TRY(check("CONFIG_GetMaxCenterFreq", api_.CONFIG_GetMaxCenterFreq(&max_center_)));
   RSA_TRY(check("SPECTRUM_GetLimits", api_.SPECTRUM_GetLimits(&limits_)));
-  RSA_TRY(check("SPECTRUM_SetDefault", api_.SPECTRUM_SetDefault()));
-  RSA_TRY(check("SPECTRUM_SetTraceType", api_.SPECTRUM_SetTraceType(v::SpectrumTrace1, true, v::SpectrumDetector_PosPeak)));
-  RSA_TRY(check("SPECTRUM_SetTraceType", api_.SPECTRUM_SetTraceType(v::SpectrumTrace2, false, v::SpectrumDetector_NegPeak)));
-  RSA_TRY(check("SPECTRUM_SetTraceType", api_.SPECTRUM_SetTraceType(v::SpectrumTrace3, false, v::SpectrumDetector_AverageVRMS)));
-  v::Spectrum_Settings settings{};
-  RSA_TRY(check("SPECTRUM_GetSettings", api_.SPECTRUM_GetSettings(&settings)));
-  settings.verticalUnit = v::SpectrumVerticalUnit_dBm;
-  RSA_TRY(check("SPECTRUM_SetSettings", api_.SPECTRUM_SetSettings(settings)));
   RSA_TRY(refresh(all_groups));
   schema_ = build_schema();
   last_poll_ = clock_.now();
@@ -1143,10 +1099,10 @@ Result<WriteReport> RsaDevice::write(Values const &changes, Progress &) {
       if (!number || !std::isfinite(*number)) {
         reject("a number is expected");
       } else {
-        // device model §4.2: the safety limit stays a limit — a level above the maximum is coerced to it.
-        double const level = std::min(*number, -3.0);
-        work_level = level;
-        add_op(work_generator_on ? OpKind::generator_level : OpKind::keep_level, i, level, false);
+        // The level is sent as the device takes it: the library clamps below −43 dBm and the read-back reports it
+        // coerced; the plugin adds no limit of its own (device model §4.2).
+        work_level = *number;
+        add_op(work_generator_on ? OpKind::generator_level : OpKind::keep_level, i, *number, false);
       }
     } else if (id == "generator.output") {
       if (flag == nullptr) {

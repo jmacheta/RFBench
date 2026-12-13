@@ -247,6 +247,21 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   return Result<void>{};
 }
 
+// The mode the acquisition needs: the device cannot scan in another mode and prints no mode to read (§2b), so the
+// plugin sends `mode low input` when it does not know the device is in it — once after open, and after a mode write
+// left it in the generator mode.
+Result<void> TinySaDevice::ensure_low_input(Progress &progress) {
+  if (mode.has_value() && *mode == "analyzer") {
+    return Result<void>{};
+  }
+  auto const body = ask("mode low input", progress);
+  if (!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  mode = "analyzer";
+  return Result<void>{};
+}
+
 Result<void> TinySaDevice::acquire(Sink &sink) {
   for (;;) {
     auto const stop = sink.stop_requested();
@@ -280,6 +295,9 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
         return std::unexpected(polled.error());
       }
       return Result<void>{};
+    }
+    if (auto const low = ensure_low_input(sink); !low.has_value()) {
+      return std::unexpected(low.error());
     }
     if (auto const started = start_scan(sink); !started.has_value()) {
       return std::unexpected(started.error());

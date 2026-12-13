@@ -47,6 +47,9 @@ struct ModelInfo {
   double f_max_hz = 0;
   std::int64_t max_points = 0;
   std::vector<double> rbw_allowed_khz; // the plugin's allowed list; the device rounds other values
+  double generator_f_max_hz = 0; // the low output's highest frequency, where its level is specified (§4)
+  double generator_level_min_dbm = 0;
+  double generator_level_max_dbm = 0;
 };
 
 // The §2a table as the document lists it: the frequency range and the points of each model.
@@ -57,6 +60,16 @@ constexpr double basic_max_hz = 350e6;
 constexpr std::int64_t ultra_points = 450;
 constexpr std::int64_t basic_points = 290;
 
+// The generator's low output, where its level is specified, per model (tinysa.md §4; the attic's v1 model table).
+constexpr double generator_min_hz = 100e3;
+constexpr double generator_basic_max_hz = 350e6;
+constexpr double generator_ultra_other_max_hz = 800e6;
+constexpr double generator_zs407_max_hz = 900e6;
+constexpr double generator_level_min_dbm = -115.0;
+constexpr double generator_level_max_dbm = -19.0;
+constexpr double generator_basic_level_min_dbm = -76.0;
+constexpr double generator_basic_level_max_dbm = -7.0;
+
 // The RBW ladders in kHz. NOLINT: naming every step of a documented ladder would say less than the values themselves.
 // NOLINTNEXTLINE(readability-magic-numbers) the §2a ladder of the Ultras as the document lists it
 constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 300, 600, 850};
@@ -66,11 +79,14 @@ constexpr std::array<double, 6> basic_rbw_ladder_khz = {3, 10, 30, 100, 300, 600
 inline ModelInfo model_info(Model model) {
   switch (model) {
   case Model::ultra_zs407:
-    return {0, zs407_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}};
+    return {0, zs407_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_zs407_max_hz,
+            generator_level_min_dbm, generator_level_max_dbm};
   case Model::ultra_other:
-    return {0, ultra_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}};
+    return {0, ultra_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_ultra_other_max_hz,
+            generator_level_min_dbm, generator_level_max_dbm};
   case Model::basic:
-    return {basic_min_hz, basic_max_hz, basic_points, {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()}};
+    return {basic_min_hz, basic_max_hz, basic_points, {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
+            generator_basic_max_hz, generator_basic_level_min_dbm, generator_basic_level_max_dbm};
   }
   return {};
 }
@@ -156,6 +172,7 @@ struct WriteState {
   bool read_back_attenuation = false;
   bool read_back_sweep_time = false;
   bool read_back_trace = false;
+  bool schema_changed = false; // a mode write changed the schema (device model §5)
 };
 
 // One open tinySA. Every method runs on the caller's one thread (§4.1); no locks inside.
@@ -190,6 +207,8 @@ private:
   device::Result<void> poll_stopped_values(device::Sink &sink); // the battery and display poll while stopped (§2b)
 
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  // The value of one of the three generator ids (tinysa.md §4): the device reports none, so the plugin answers what it wrote.
+  [[nodiscard]] device::Value value_of_generator(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now() const; // every readable shapes_data value now (§6.2)
   [[nodiscard]] device::Schema build_schema() const;
   [[nodiscard]] ModelInfo info() const { return model_info(model); }
@@ -214,6 +233,13 @@ private:
   device::Result<device::WriteResult> write_preamp(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_spur_removal(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_continuous(device::Value const &value);
+  device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_generator_frequency(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_generator_level(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_generator_output(device::Value const &value, std::size_t index, WriteState &state);
+  // The acquisition sends the mode it needs when the plugin does not know the device is in the low input (§2b).
+  device::Result<void> ensure_low_input(device::Progress &progress);
+  [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
   // Sends one command of a write and records the answer (§4.2).
   device::Result<bool> send_command(std::string const &command, std::size_t index, WriteState &state);
@@ -252,6 +278,10 @@ private:
   double scale_db_per_div = 0; // the vertical scale, read from `trace`; the display range is it times display_divisions
   std::optional<bool> lna;                 // no value until a write: the device does not report its state (§3)
   std::optional<std::string> spur_removal; // no value until a write: the device does not report its state (§3)
+  std::optional<std::string> mode;         // no value until the plugin knows it: the device prints no mode (§2b)
+  std::optional<double> generator_frequency_hz; // the generator's values the plugin writes; the device reports none (§4)
+  std::optional<double> generator_level_dbm;
+  bool generator_output = false;
   bool continuous = true;
   bool armed = false; // the single_sweep action armed one scan (§4.5)
   double battery_v = 0;

@@ -375,22 +375,17 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_EQ(schema.streams[1].kind, StreamKind::trace);
 }
 
-// P5y (device model §4, soapy.md §2c): the open reads the device's state and sets only what its measurement model
-// needs — the LO outside the window, the rate that holds it in the usable band and the bandwidth that follows the rate
-// (§3b) — besides the stream; it resets no gain, element gain or antenna, and the values it reads back are the device's.
-TEST_F(Soapy, ASoapyOpenResetsNoGainOrAntennaAndReadsTheDevicesValues) {
+// P5z (device model §4, soapy.md §2c): the open reads the device's state and writes nothing — the window is placed
+// around the LO the device holds (start = LO + guard, §3b step 3), so no setFrequency goes out, and the rate and the
+// bandwidth go with the acquisition that needs them; it resets no gain, element gain or antenna, and the values it
+// reads back are the device's.
+TEST_F(Soapy, ASoapyOpenWritesNothingAndReadsTheDevicesValues) {
   open();
   auto const calls = fake::fake().calls();
-  // The settings the device reports and the plugin need not change are not reset at open.
-  for (auto const &call : calls) {
-    EXPECT_NE(call.method, "set_gain") << "the open set the gain";
-    EXPECT_NE(call.method, "set_gain_element") << "the open set an element gain";
-    EXPECT_NE(call.method, "set_antenna") << "the open set the antenna";
-  }
-  // The derivation's three writes are the only ones (§3b step 6): the LO, the rate, the bandwidth.
-  EXPECT_EQ(std::ranges::count_if(calls, [](auto const &call) { return call.method.starts_with("set_"); }), 3);
-  // The values read back are the device's: the gain and antenna as the fake reports them, the window centred on the
-  // device's frequency, and the derived LO, rate and bandwidth (§3b steps 3 and 4).
+  // The open writes nothing: no LO, no rate, no bandwidth, no gain, no antenna (§2c).
+  EXPECT_EQ(std::ranges::count_if(calls, [](auto const &call) { return call.method.starts_with("set_"); }), 0);
+  // The values read back are the device's: the gain and antenna as the fake reports them, the window placed around
+  // the device's frequency, and the LO, rate and bandwidth the device holds (§3b step 3).
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "gain"), 20);
   EXPECT_DOUBLE_EQ(real(back, "gain.lna"), 20);
@@ -398,10 +393,29 @@ TEST_F(Soapy, ASoapyOpenResetsNoGainOrAntennaAndReadsTheDevicesValues) {
   auto const *antenna = find(back, "antenna");
   ASSERT_NE(antenna, nullptr);
   EXPECT_EQ(std::get<std::string>(*antenna), "lnap");
-  EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 100e6);       // the device's frequency is the window's centre
-  EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 98.77e6);     // the derived LO: start − guard (§3b step 3)
-  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.575e6);   // the smallest rate that holds the window (§3b step 4)
-  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 5.575e6);     // the bandwidth that follows the rate (§3b step 4)
+  EXPECT_DOUBLE_EQ(real(back, "sweep.center"), 101.23e6);    // the window starts at the LO + the guard (§3b step 3)
+  EXPECT_DOUBLE_EQ(real(back, "rf.frequency"), 100e6);       // the LO the device holds, unwritten (§2c)
+  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 2e6);       // the rate the device holds, unwritten (§2c)
+  EXPECT_DOUBLE_EQ(real(back, "rf.bandwidth"), 1e6);         // the bandwidth the device holds, unwritten (§2c)
+}
+
+// P5z (soapy.md §2c): the open writes no frequency, so open and close leave the device's LO where it is — five
+// cycles on a fake at 100 MHz leave it at 100 MHz.
+TEST_F(Soapy, ASoapyFiveOpenCloseCyclesLeaveTheFrequencyUnwritten) {
+  for (int cycle = 0; cycle < 5; ++cycle) {
+    open();
+    EXPECT_DOUBLE_EQ(fake::fake().frequency, 100e6) << "cycle " << cycle;
+    device_.reset();
+  }
+}
+
+// P5z (device model §4, soapy.md §2c): the open sets up no stream, so the close of an idle device makes no device
+// call — the destructor has no stream to deactivate or close.
+TEST_F(Soapy, ASoapyCloseOfAnIdleDeviceMakesNoDeviceCall) {
+  open();
+  auto const calls_before = fake::fake().calls().size();
+  device_.reset();
+  EXPECT_EQ(fake::fake().calls().size(), calls_before) << "the close made a device call";
 }
 
 TEST_F(Soapy, ASoapyReadsBackEverySetting) {
@@ -445,12 +459,12 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
 }
 
 TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
-  open(); // the derived default window: FFT 512 at 5.575 MS/s (§3b)
+  open(); // the derived default window: FFT 512 at 5.575 MS/s (§3b); the open writes no rate (§2c)
+  acquire_until(2); // the acquisition writes the rate the window derives (§2c)
   auto const back0 = values();
   double const rate = real(back0, "rf.sample_rate");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back0, "trace.fft_size"));
   double const block_s = static_cast<double>(fft_size) / rate;
-  acquire_until(2);
   auto const frames = probe_.frames();
   ASSERT_GE(frames.size(), 1u);
   Frame const &iq = frames[0];
@@ -500,10 +514,10 @@ TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
   // SoapyLMS7's readStream never reports the drop: only the stream time shows it (doc/plugins/soapy.md §3).
   fake::fake().time_jump_ns = 6000000; // one read's timestamp jumps 6 ms ahead of the next block
   open();                              // the derived default: FFT 512 at 5.575 MS/s, one block is 91.84 µs
+  acquire_until(3); // block 0 -> iq + trace, block 1 -> the jumped iq frame; the acquisition wrote the rate (§2c)
   auto const back0 = values();
   double const block_s =
       static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) / real(back0, "rf.sample_rate");
-  acquire_until(3); // block 0 -> iq + trace, block 1 -> the jumped iq frame
   auto const frames = probe_.frames();
   ASSERT_GE(frames.size(), 3u);
   EXPECT_EQ(frames[0].stream, "iq");
@@ -516,26 +530,27 @@ TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
 
 TEST_F(Soapy, ASoapyDeliversAtMostThirtyTraceFramesPerSecondOfStream) {
   open(); // the derived default: FFT 512 at 5.575 MS/s, so rate/fft blocks are 1 s of stream time
+  acquire_until(1); // the acquisition wrote the rate (§2c)
   auto const back0 = values();
   std::size_t const blocks = static_cast<std::size_t>(
       real(back0, "rf.sample_rate") / static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))));
-  probe_.idle_after_iq_frames(blocks);
+  probe_.idle_after_iq_frames(blocks + 1); // one frame is already in
   auto const result = dev().acquire(probe_);
   ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
-  EXPECT_EQ(probe_.iq_frames(), blocks);
+  EXPECT_EQ(probe_.iq_frames(), blocks + 1);
   EXPECT_GE(probe_.trace_frames(), 29u) << "one trace frame per 1/30 s of stream time is fewer than 29";
   EXPECT_LE(probe_.trace_frames(), 31u) << "the trace stream runs faster than 30 frames/s of stream time";
 }
 
 TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   open();
+  acquire_until(1); // the acquisition wrote the rate (§2c); one block: iq + trace
   auto const back0 = values();
   // the first two blocks after the write carry the stream time before it, so they are dropped (§3); the fake advances
   // its clock by the truncated block time, so the lag uses the same integer
   long long const block_ns =
       static_cast<long long>(static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) * 1e9 / real(back0, "rf.sample_rate"));
   fake::fake().time_lag_ns = 2 * block_ns;
-  acquire_until(2); // one block: iq + trace; the fake's clock is now one block ahead of the start
   int const reads_before = fake::fake().read_count;
   std::size_t const iq_before = probe_.iq_frames();
   (void)written({{Id{"sweep.center"}, Value{200e6}}}); // the window write moves the LO, so the samples are stale (§3)
@@ -1228,13 +1243,14 @@ TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_NE(result.message.find("read-only"), std::string::npos) << result.message;
   }
-  EXPECT_DOUBLE_EQ(fake::fake().frequency, 98.77e6) << "a read-only write touched the device";
+  EXPECT_DOUBLE_EQ(fake::fake().frequency, 100e6) << "a read-only write touched the device";
 }
 
 TEST_F(Soapy, ASoapyIdleStopsTheHardwareStream) {
   open();
   acquire_until(2);
-  // the open already activated the stream; idle deactivates it (device model §4.5) without closing it
+  // the first acquire activated the stream (§2c: the open writes nothing); idle deactivates it (device model §4.5)
+  // without closing it
   EXPECT_EQ(fake::fake().activate_count, 1);
   acquire_until_idle(4);
   auto const deactivated = std::ranges::count_if(fake::fake().calls(),
@@ -1251,6 +1267,7 @@ TEST_F(Soapy, ASoapyIdleStopsTheHardwareStream) {
 
 TEST_F(Soapy, ASoapyRateWriteDoesNotRebuildTheStream) {
   open();
+  acquire_until(1); // the first acquire set up and activated the stream (§2c: the open writes nothing)
   // a window write moves the rate (5.575 → 10.575 MS/s); SoapyLMS7 deactivates and re-activates its own streams in
   // setSampleRate, so the plugin does not rebuild (§3)
   (void)written({{Id{"sweep.span"}, Value{4e6}}});
@@ -1398,9 +1415,9 @@ TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
   auto opened = open_soapy(fake::make(), host_, probe_, clock_, "CS16");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device_ = std::move(*opened);
-  EXPECT_EQ(fake::fake().last_setup_format, "CS16");
   std::int64_t const fft_size = std::get<std::int64_t>(*find(values(), "trace.fft_size"));
-  acquire_until(2);
+  acquire_until(2); // the first acquire set up the stream (§2c: the open writes nothing)
+  EXPECT_EQ(fake::fake().last_setup_format, "CS16");
   auto const frames = probe_.frames();
   ASSERT_GE(frames.size(), 1u);
   auto const *samples = std::get_if<std::vector<std::complex<float>>>(&frames[0].channels[0].data);

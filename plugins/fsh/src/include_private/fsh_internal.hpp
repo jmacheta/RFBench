@@ -278,11 +278,11 @@ public:
       std::ignore = scpi.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
     }
     if (real32) {
-      std::ignore = scpi.write("FORM ASC"); // the instrument is left as the next open found it (§2d)
+      std::ignore = scpi.write("FORM ASC"); // the watch's format ends with the watch (§2d)
       real32 = false;
     }
     if (sweeping) {
-      std::ignore = scpi.write("INIT:CONT OFF"); // the instrument is left as the next open found it (§2d)
+      std::ignore = scpi.write("INIT:CONT ON"); // the watch's sweep state ends at the front panel's normal state (§2d)
     }
   }
   FshDevice(FshDevice const &) = delete;
@@ -291,7 +291,7 @@ public:
   FshDevice &operator=(FshDevice &&) = delete;
 
   /**
-   * Opens an FSH on the stream: the identity and the options, the analyzer mode, the four commands the plugin needs,
+   * Opens an FSH on the stream: the identity and the options, the analyzer mode when the instrument is not in it,
    * and every value (fsh.md §2b).
    *
    * @param stream the byte stream, already recorded when the address asked for it
@@ -342,7 +342,7 @@ private:
   device::Result<std::string> read_mode();
   device::Result<void> read_transducer_state();
   device::Result<void> read_transducers();
-  device::Result<void> mode_switch(device::Progress &progress, bool generator_first);
+  device::Result<void> mode_switch(device::Progress &progress);
   [[nodiscard]] static device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted);
 
   // The schema and the values (schema.cpp).

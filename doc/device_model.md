@@ -177,12 +177,14 @@ public:
 };
 ```
 
-**Open reads, close restores.** Opening a device reads its current configuration; it resets nothing, so that someone
-using the device (its front panel, another program before) is not disturbed. Open sends only what the bench safety rules
-require (outputs off, generator off) and what remote operation strictly needs (a data format, a mode the plugin cannot
-work without), each listed with its reason in the plugin's document; everything else the plugin learns by reading. Close
-puts back what open had to change, where that is not a safety state; each plugin's document says what close leaves
-behind.
+**Open reads, close ends the session.** Opening a device reads its current configuration and changes nothing, so that
+someone using the device (its front panel, another program before) is not disturbed; a device the plugin cannot work in
+is the exception — the open switches it into the mode it works in (the FSH's `INST SAN`, fsh.md §2b). Closing ends the
+session — the connection, the stream, the library handle — and changes nothing either; each plugin's document says what
+close leaves behind. An operation sends what it needs when it runs (a sweep mode for acquisition, a data format for a
+trace read), not open; where an operation changed a state the device cannot report back (an FSH `INIT:CONT`), the end
+of a continuous watch puts the device back to its normal state (fsh.md §2d: a single measurement leaves the instrument
+in the state its measurement needed).
 
 ### 4.1 Threading and exceptions
 
@@ -227,9 +229,8 @@ behind.
 - A number outside the parameter's range is `coerced` to the nearest limit, as the analyzers' front panels do, and the
   result carries the value applied. `rejected` stays for a wrong type, an unknown choice, a non-finite number, a parameter
   not writable in the current mode, and the rules that already reject by design (a negative span, `set generator.level
-  first`). A safety limit stays a limit: a generator level above the plugin's maximum is coerced to that maximum. A device
-  that answers a number outside its range with an error of its own keeps that answer, and its plugin document states it
-  (fsh.md §2c).
+  first`). A device that answers a number outside its range with an error of its own keeps that answer, and its plugin
+  document states it (fsh.md §2c).
 - If a sweep started by an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts
   that sweep (or, on a device that cannot abort, waits for its end with `busy_until`) before applying.
 

@@ -796,12 +796,11 @@ TEST(Fsh, AnFshOpens) {
   EXPECT_EQ(session.write({{Id{"continuous"}, Value{false}}}).settings_sequence, 1U); // the sequence after open
 }
 
-// P5y (device model §4, fsh.md §2b): the open reads the instrument's settings and sends only the classified commands —
-// the identity, status and transducer reads, `*CLS` (a stale error-queue entry of another program would fail the first
-// checked command, §3), the mode read, and the four the plugin needs: `INIT:CONT OFF` (its single measurement needs
-// single sweep mode, and the instrument prints no continuous state to read — INIT:CONT has no query), `FORM ASC` (the
-// data format its single measurement reads), `FREQ:MODE SWE` and `TRIG:SOUR IMM` (the domain and the trigger its sweeps
-// need). It resets no setting the instrument reports. The replay pins the rest of the open's writes to the recording.
+// P5z (device model §4, fsh.md §2b): the open reads the instrument's settings and changes nothing besides the mode
+// switch when the instrument is not in SAN — the identity, status and transducer reads, `*CLS` (a stale error-queue
+// entry of another program would fail the first checked command, §3) and the mode read. `INIT:CONT OFF`, `FORM ASC`,
+// `FREQ:MODE SWE` and `TRIG:SOUR IMM` moved into the operations that need them (§2b). The replay pins the rest of the
+// open's writes to the recording.
 TEST(Fsh, AnFshOpenSendsNoResetCommand) {
   Session session{"AFshOpens"};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -810,10 +809,6 @@ TEST(Fsh, AnFshOpenSendsNoResetCommand) {
                                       "*OPT?\n",
                                       "*CLS\n",
                                       "INST?\n",
-                                      "INIT:CONT OFF\n",
-                                      "FORM ASC\n",
-                                      "FREQ:MODE SWE\n",
-                                      "TRIG:SOUR IMM\n",
                                       settings_query_text,
                                       "SYST:POW:SOUR?\n",
                                       "SYST:POW:STAT?\n",
@@ -827,17 +822,25 @@ TEST(Fsh, AnFshOpenSendsNoResetCommand) {
   EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
 }
 
+// P5z (device model §4, fsh.md §2b): the destructor of an idle device writes nothing — no pending measurement, no
+// `FORM REAL,32` and no sweeping, so the close path of §2d has nothing to end.
+TEST(Fsh, AnFshCloseOfAnIdleDeviceWritesNothing) {
+  Session session{"AFshOpens"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const open_entries = session.log().size();
+  auto device = session.take();
+  device.reset(); // the close of an idle device
+  EXPECT_EQ(session.log().size(), open_entries) << "the close wrote something";
+}
+
 TEST(Fsh, AnFshOpenedInNetworkModeSwitchesToTheAnalyzer) {
   Session session{"AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen"};
   ASSERT_TRUE(session.ok()) << session.message();
   auto const sent = session.log().writes_from(0);
-  std::vector<std::string> const head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", "SOUR:TG:POW -40\n", "INST SAN\n", "INST?\n", "INST?\n", "INST?\n"};
+  std::vector<std::string> const head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", "INST SAN\n", "INST?\n", "INST?\n", "INST?\n"};
   ASSERT_GE(sent.size(), head.size() + 3);
   EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
   auto const entries = session.log().entries();
-  auto const san_at = std::ranges::find_if(entries, [](Entry const &entry) { return entry.write && entry.data == "INST SAN\n"; });
-  ASSERT_NE(san_at, entries.end());
-  EXPECT_EQ((san_at - 2)->data, "SYST:ERR?\n"); // the checked SOUR:TG:POW before the switch, and its queue reply
   auto const last_poll = std::ranges::find_if(entries.rbegin(), entries.rend(), [](Entry const &entry) { return entry.write && entry.data == "INST?\n"; });
   ASSERT_NE(last_poll, entries.rend());
   auto const after = last_poll.base(); // the entry after the last poll
@@ -1057,6 +1060,7 @@ TEST(Fsh, AnFshWriteAppliesEntriesInTheDocumentedOrder) {
   auto const report = session.write(changes);
   std::vector<std::string> const expected{"INST?\n",
                                           "UNIT:POW DBUV\n", // the unit goes before the window and the level (§2c)
+                                          "FREQ:MODE SWE\n", // the window write puts the instrument in the mode it needs (§2b)
                                           "FREQ:SPAN 2000000.000\n",
                                           "FREQ:CENT 433920000.000\n",
                                           "BAND:AUTO OFF\n",
@@ -1247,8 +1251,7 @@ TEST(Fsh, AnFshWritesTheLevelUnitAndTheSchemaChanges) {
 TEST(Fsh, AnFshTransducerCatalogIsReadAtOpen) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
   ASSERT_TRUE(session.ok()) << session.message();
-  std::vector<std::string> const open_head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", "INIT:CONT OFF\n", "FORM ASC\n",
-                                           "FREQ:MODE SWE\n", "TRIG:SOUR IMM\n", settings_query_text, "SYST:POW:SOUR?\n",
+  std::vector<std::string> const open_head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", settings_query_text, "SYST:POW:SOUR?\n",
                                            "SYST:POW:STAT?\n", "MMEM:CDIR?\n", "MMEM:CDIR '\\Public\\Transducers'\n", "MMEM:CAT?\n",
                                            "MMEM:CDIR '\\Public'\n", "CORR:TRAN1:SEL?\n", "CORR:TRAN2:SEL?\n",
                                            "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"};
@@ -1499,10 +1502,11 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_EQ(above.results[0].outcome, Outcome::coerced) << above.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(above.results[0].value), stop0 + 10e6); // the read-back start of the collapsed window
   auto const sent = session.log().writes_from(first);
-  ASSERT_EQ(sent.size(), 3U);
-  EXPECT_EQ(sent[0], "FREQ:SPAN 10.000\n"); // the window collapses onto the written edge, span 10 Hz
-  EXPECT_TRUE(sent[1].starts_with("FREQ:CENT "));
-  EXPECT_EQ(sent[2], settings_query_text);
+  ASSERT_EQ(sent.size(), 4U);
+  EXPECT_EQ(sent[0], "FREQ:MODE SWE\n"); // the window write puts the instrument in the mode it needs (§2b)
+  EXPECT_EQ(sent[1], "FREQ:SPAN 10.000\n"); // the window collapses onto the written edge, span 10 Hz
+  EXPECT_TRUE(sent[2].starts_with("FREQ:CENT "));
+  EXPECT_EQ(sent[3], settings_query_text);
   auto const collapsed = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
   EXPECT_DOUBLE_EQ(std::get<double>(*find(collapsed, "sweep.start")), stop0 + 10e6);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(collapsed, "sweep.stop")), stop0 + 10e6 + 10);
@@ -1513,8 +1517,8 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
   EXPECT_EQ(below.results[0].outcome, Outcome::coerced) << below.results[0].message;
   EXPECT_DOUBLE_EQ(std::get<double>(below.results[0].value), start0);
   auto const sent2 = session.log().writes_from(second_mark);
-  ASSERT_EQ(sent2.size(), 3U);
-  EXPECT_EQ(sent2[0], "FREQ:SPAN 10.000\n");
+  ASSERT_EQ(sent2.size(), 4U);
+  EXPECT_EQ(sent2[1], "FREQ:SPAN 10.000\n");
   auto const low = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
   EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.start")), start0 - 10);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(low, "sweep.stop")), start0);
@@ -1616,7 +1620,7 @@ TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   EXPECT_TRUE(std::all_of(sent.begin() + 3, sent.end() - 2,
                           [](auto const &written) { return written == "TRAC:DATA? TRACE1\n"; }));
   EXPECT_EQ(sent[sent.size() - 2], "FORM ASC\n"); // the idle of §2d leaves the instrument in ASC
-  EXPECT_EQ(sent.back(), "INIT:CONT OFF\n");
+  EXPECT_EQ(sent.back(), "INIT:CONT ON\n"); // the watch's sweep state ends at the front panel's normal state (§2d)
   EXPECT_EQ(session.log().count_writes("*ESR?\n", ""), 0);
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 0);
   auto const frames = sink.frames();
@@ -1647,7 +1651,7 @@ TEST(Fsh, AnFshContinuousSweepBecomesAFrame) {
   EXPECT_FALSE(frame.device_sweep_count.has_value());
 }
 
-TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff) {
+TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweeping) {
   Session session{"AFshSweepsOnce"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -1658,13 +1662,13 @@ TEST(Fsh, AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff) {
   EXPECT_EQ(done.error().code, Code::cancelled);
   EXPECT_TRUE(sink.frames().empty()) << "the pending read is left as it is (§2d)";
   auto device = session.take();
-  device.reset(); // the destructor writes FORM ASC and INIT:CONT OFF (§2d)
+  device.reset(); // the destructor writes FORM ASC and INIT:CONT ON — the end of its watch (§2d)
   auto const entries = session.log().entries();
   ASSERT_GE(entries.size(), 2U);
   EXPECT_TRUE(entries[entries.size() - 2].write);
   EXPECT_EQ(entries[entries.size() - 2].data, "FORM ASC\n");
   EXPECT_TRUE(entries.back().write);
-  EXPECT_EQ(entries.back().data, "INIT:CONT OFF\n");
+  EXPECT_EQ(entries.back().data, "INIT:CONT ON\n");
 }
 
 TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
@@ -1704,6 +1708,8 @@ TEST(Fsh, AnFshSweepInZeroSpanAndWithAnAverage) {
   EXPECT_EQ(std::get<std::string>(*find(second_frames[0].provenance, "trace[1].mode")), "average");
   EXPECT_EQ(std::get<std::int64_t>(*find(second_frames[0].provenance, "trace[1].average_count")), 4);
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", ""), 2) << "one INIT per frame, also for the average of 4 sweeps";
+  EXPECT_EQ(session.log().count_writes("INIT:CONT OFF\n", ""), 2) << "the single measurement sets the sweep state it needs (§2d)";
+  EXPECT_EQ(session.log().count_writes("TRIG:SOUR IMM\n", ""), 2) << "and the trigger source it needs (§2d)";
 }
 
 // The phases of AFshSweepOfTenSecondsReportsProgress; each runs on the state the earlier ones left. As the hardware
@@ -1730,7 +1736,7 @@ struct TenSeconds {
     return sink;
   }
   // The pause of a phase: acquire returns after the count-th poll of the measurement and leaves it pending; count is
-  // the last poll the recording kept before the hardware test's next call (26 in phase 2, 24 in phase 3), or any
+  // the last poll the recording kept before the hardware test's next call (12 in phase 2, 24 in phase 3), or any
   // earlier one (phase 4).
   void pause(int count) {
     arm();
@@ -1748,7 +1754,7 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(26);
+    pause(12);
     auto const values = session.read();
     EXPECT_EQ(values.size(), 32U); // the readable set grew with display.range (P5f), unit.power (P5p1) and the six transducer ids (P5p2)
     EXPECT_EQ(frame().size(), 1U);
@@ -1807,7 +1813,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(26);
+  run.pause(12);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
@@ -1878,7 +1884,9 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   ASSERT_GT(entries.size(), mark);
   EXPECT_FALSE(entries[mark].write) << "the pending query is read, not re-written before its reply";
   EXPECT_EQ(resumed.frames().size(), 1U);
-  EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 1);
+  // The watch's start and the idle end of the resumed call both write INIT:CONT ON: the watch's sweep state ends at
+  // the front panel's normal state (§2d, device model §4).
+  EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 2);
   EXPECT_LE(longest_gap_ms(resumed.stop_times()), 60.0) << "stop checks are at most 50 ms apart";
 }
 
@@ -2026,7 +2034,7 @@ TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
 }
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
-  std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "SOUR:TG:POW -40", "INIT:CONT OFF", "INIT:CONT ON",
+  std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "INIT:CONT OFF", "INIT:CONT ON",
                                        "FORM ASC", "FORM REAL,32", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
@@ -2061,9 +2069,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                          std::ranges::any_of(with_argument, [&](auto const &prefix) { return command.starts_with(prefix) && command.size() > prefix.size(); });
       EXPECT_TRUE(known) << entry.path().filename() << " sends '" << command << "'";
       for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM", "SOUR:"}) {
-        if (command.starts_with(never)) {
-          EXPECT_EQ(command, "SOUR:TG:POW -40") << "a forbidden command: " << command;
-        }
+        EXPECT_FALSE(command.starts_with(never)) << "a forbidden command: " << command;
       }
       if (command.starts_with("INST ")) {
         EXPECT_EQ(command, "INST SAN");

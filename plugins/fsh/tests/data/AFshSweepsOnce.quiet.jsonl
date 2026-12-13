@@ -1,103 +1,92 @@
 {"rfbench_serial_recording":1}
-{"t":5e-05,"dir":"tx","data":"*IDN?\n"}
-{"t":0.052482,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
-{"t":0.052614,"dir":"tx","data":"*OPT?\n"}
-{"t":0.091811,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
-{"t":0.092058,"dir":"tx","data":"*CLS\n"}
-{"t":0.09218,"dir":"tx","data":"INST?\n"}
-{"t":0.138628,"dir":"rx","data":"SAN\n"}
-{"t":0.138851,"dir":"tx","data":"INIT:CONT OFF\n"}
-{"t":0.138895,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.314196,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.314364,"dir":"tx","data":"FORM ASC\n"}
-{"t":0.314393,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.368173,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.368396,"dir":"tx","data":"FREQ:MODE SWE\n"}
-{"t":0.368441,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.421038,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.421188,"dir":"tx","data":"TRIG:SOUR IMM\n"}
-{"t":0.421208,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":0.689066,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":0.689312,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
-{"t":0.953447,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
-{"t":0.953718,"dir":"tx","data":"SYST:POW:SOUR?\n"}
-{"t":0.991637,"dir":"rx","data":"ADAP\n"}
-{"t":0.991865,"dir":"tx","data":"SYST:POW:STAT?\n"}
-{"t":1.029949,"dir":"rx","data":"99.1e+36\n"}
-{"t":1.030077,"dir":"tx","data":"MMEM:CDIR?\n"}
-{"t":1.065816,"dir":"rx","data":"\"\\Public\"\n"}
-{"t":1.065909,"dir":"tx","data":"MMEM:CDIR '\\Public\\Transducers'\n"}
-{"t":1.065938,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.114426,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.114551,"dir":"tx","data":"MMEM:CAT?\n"}
-{"t":1.508186,"dir":"rx","data":"8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,BBHA9170,pritrd,736,2023,07,25,13,14,48,CBL6111,pritrd,888,2023,07,25,13,14,48,CBL6112,pritrd,993,2023,07,25,13,14,48,FSH-Z38,sectrd,214,2023,07,25,13,14,48,HA-Z1900,pritrd,178,2023,07,25,13,14,48,HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,HA-Z901,pritrd,174,2023,07,25,13,14,48,HE200A-200-500,pritrd,710,2023,07,25,13,14,48,HE200A-20-200,pritrd,1079,2023,07,25,13,14,48,HE200A-500-3000,pritrd,1823,2023,07,25,13,14,48,HE200A-HF,pritrd,2675,2023,07,25,13,14,48,HE200P-200-500,pritrd,704,2023,07,25,13,14,48,HE200P-20-200,pritrd,1085,2023,07,25,13,14,48,HE200P-500-3000,pritrd,1824,2023,07,25,13,14,48,HE200P-HF,pritrd,2676,2023,07,25,13,14,48,HE300A-200-500,pritrd,332,2023,07,25,13,14,48,HE300A-20-200,pritrd,225,2023,07,25,13,14,48,HE300A-500-7500,pritrd,439,2023,07,25,13,14,48,HE300A-HF,pritrd,597,2023,07,25,13,14,48,HE300P-200-500,pritrd,333,2023,07,25,13,14,48,HE300P-20-200,pritrd,224,2023,07,25,13,14,48,HE300P-500-7500,pritrd,440,2023,07,25,13,14,48,HE300P-HF,pritrd,596,2023,07,25,13,14,48,HE400A-CEL,pritrd,512,2023,07,25,13,14,48,HE400A-HF,pritrd,779,2023,07,25,13,14,48,HE400A-LP,pritrd,654,2023,07,25,13,14,48,HE400A-SCB,pritrd,1946,2023,07,25,13,14,48,HE400A-SHF,pritrd,770,2023,07,25,13,14,48,HE400A-UWB,pritrd,1012,2023,07,25,13,14,48,HE400A-VHF,pritrd,510,2023,07,25,13,14,48,HE400BC-A-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-A-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400BC-P-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-P-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400MW-A-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-A-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-A-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400MW-P-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-P-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-P-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400P-CEL,pritrd,513,2023,07,25,13,14,48,HE400P-HF,pritrd,780,2023,07,25,13,14,48,HE400P-LP,pritrd,655,2023,07,25,13,14,48,HE400P-SCB,pritrd,1947,2023,07,25,13,14,48,HE400P-SHF,pritrd,771,2023,07,25,13,14,48,HE400P-UWB,pritrd,1014,2023,07,25,13,14,48,HE400P-VHF,pritrd,511,2023,07,25,13,14,48,HF907,pritrd,9161,2023,07,25,13,14,48,HFH2-Z1,pritrd,156,2023,07,25,13,14,48,HFH2-Z2,pritrd,155,2023,07,25,13,14,48,HFH2-Z2E,pritrd,3181,2023,07,25,13,14,48,HFH2-Z6,pritrd,147,2023,07,25,13,14,48,HFH2-Z6E,pritrd,3180,2023,07,25,13,14,48,HK116,pritrd,1304,2023,07,25,13,14,48,HK116E,pritrd,6010,2023,07,25,13,14,48,HL024,pritrd,585,2023,07,25,13,14,48,HL050,pritrd,10898,2023,07,25,13,14,48,HL050E,pritrd,10102,2023,07,25,13,14,48,HL223,pritrd,1049,2023,07,25,13,14,48,HL300 450-8000,pritrd,508,2023,07,25,13,14,48,HL562,pritrd,1156,2023,07,25,13,14,48,HL562E,pritrd,12099,2023,07,25,13,14,48,HUF-Z2,pritrd,892,2023,07,25,13,14,48,HUF-Z3,pritrd,808,2023,07,25,13,14,48,HUF-Z4,pritrd,808,2023,07,25,13,14,48,HZ-11,pritrd,219,2023,07,25,13,14,48,HZ-12,pritrd,513,2023,07,25,13,14,48,HZ-13,pritrd,513,2023,07,25,13,14,48,HZ-14_E,pritrd,400,2023,07,25,13,14,48,HZ-14_H_high,pritrd,269,2023,07,25,13,14,48,HZ-14_H_low,pritrd,226,2023,07,25,13,14,48,PreAmp,sectrd,174,2023,07,25,13,14,48,RAM,sectrd,252,2023,07,25,13,14,48,RFEX_Dummy,isotrd,251,2023,07,25,13,14,48,TS-EMF_Example,isotrd,3327,2023,07,25,13,14,48,TSEMF-B1_typical,isotrd,3340,2023,07,25,13,14,48,TSEMF-B2_typical,isotrd,3592,2023,07,25,13,14,48,TSEMF-B3_typical,isotrd,3905,2023,07,25,13,14,48,TSEMFZ2 example,sectrd,852,2023,07,25,13,14,48\n"}
-{"t":1.509003,"dir":"tx","data":"MMEM:CDIR '\\Public'\n"}
-{"t":1.509066,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.554832,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.555045,"dir":"tx","data":"CORR:TRAN1:SEL?\n"}
-{"t":1.594347,"dir":"rx","data":"\"HE200A-500-3000\"\n"}
-{"t":1.594526,"dir":"tx","data":"CORR:TRAN2:SEL?\n"}
-{"t":1.633309,"dir":"rx","data":"\"FSH-Z38\"\n"}
-{"t":1.633455,"dir":"tx","data":"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"}
-{"t":1.703533,"dir":"rx","data":"0;DBVM;0;DB\n"}
-{"t":1.704515,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
-{"t":1.704607,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.783503,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.783728,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
-{"t":1.783779,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.850658,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.850847,"dir":"tx","data":"BAND:AUTO OFF\n"}
-{"t":1.850887,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":1.916476,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":1.916701,"dir":"tx","data":"BAND 30000\n"}
-{"t":1.916743,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.130412,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.13053,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
-{"t":2.130561,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.189552,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.189657,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
-{"t":2.189688,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.274707,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.274846,"dir":"tx","data":"SWE:COUN 1\n"}
-{"t":2.274881,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.532534,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.532781,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
-{"t":2.532836,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.840687,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.840915,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
-{"t":2.840964,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":2.932799,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":2.932998,"dir":"tx","data":"INP:ATT 10\n"}
-{"t":2.933043,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.263041,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.263229,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
-{"t":3.263281,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.335878,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.336007,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
-{"t":3.336064,"dir":"tx","data":"SYST:ERR?\n"}
-{"t":3.430294,"dir":"rx","data":"0,\"No error\"\n"}
-{"t":3.430413,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
-{"t":4.063471,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
-{"t":4.063832,"dir":"tx","data":"INST?\n"}
-{"t":4.10753,"dir":"rx","data":"SAN\n"}
-{"t":4.107636,"dir":"tx","data":"INIT:CONT ON\n"}
-{"t":4.22787,"dir":"tx","data":"FORM REAL,32\n"}
-{"t":4.228003,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":6.2e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.056302,"dir":"rx","data":"Rohde&Schwarz,FSH20,120655/030,V3.50\n"}
+{"t":0.056406,"dir":"tx","data":"*OPT?\n"}
+{"t":0.098082,"dir":"rx","data":"K40,K42,K43,K15,K16\n"}
+{"t":0.098171,"dir":"tx","data":"*CLS\n"}
+{"t":0.098199,"dir":"tx","data":"INST?\n"}
+{"t":0.15038,"dir":"rx","data":"SAN\n"}
+{"t":0.150465,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":0.597822,"dir":"rx","data":"433920000.000000;2000000.000000;10000.000000;0;100000.000000;1;RMS;WRIT;1;-30;0.000000;15.000000;0;0;0.161000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
+{"t":0.597964,"dir":"tx","data":"SYST:POW:SOUR?\n"}
+{"t":0.637557,"dir":"rx","data":"ADAP\n"}
+{"t":0.637664,"dir":"tx","data":"SYST:POW:STAT?\n"}
+{"t":0.678489,"dir":"rx","data":"99.1e+36\n"}
+{"t":0.678628,"dir":"tx","data":"MMEM:CDIR?\n"}
+{"t":0.717431,"dir":"rx","data":"\"\\Public\"\n"}
+{"t":0.717556,"dir":"tx","data":"MMEM:CDIR '\\Public\\Transducers'\n"}
+{"t":0.717598,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":0.76839,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":0.768606,"dir":"tx","data":"MMEM:CAT?\n"}
+{"t":1.09699,"dir":"rx","data":"8269824,7643136,BBHA9120,pritrd,8421,2023,07,25,13,14,48,BBHA9170,pritrd,736,2023,07,25,13,14,48,CBL6111,pritrd,888,2023,07,25,13,14,48,CBL6112,pritrd,993,2023,07,25,13,14,48,FSH-Z38,sectrd,214,2023,07,25,13,14,48,HA-Z1900,pritrd,178,2023,07,25,13,14,48,HA-Z350 700-4000,pritrd,7069,2023,07,25,13,14,48,HA-Z901,pritrd,174,2023,07,25,13,14,48,HE200A-200-500,pritrd,710,2023,07,25,13,14,48,HE200A-20-200,pritrd,1079,2023,07,25,13,14,48,HE200A-500-3000,pritrd,1823,2023,07,25,13,14,48,HE200A-HF,pritrd,2675,2023,07,25,13,14,48,HE200P-200-500,pritrd,704,2023,07,25,13,14,48,HE200P-20-200,pritrd,1085,2023,07,25,13,14,48,HE200P-500-3000,pritrd,1824,2023,07,25,13,14,48,HE200P-HF,pritrd,2676,2023,07,25,13,14,48,HE300A-200-500,pritrd,332,2023,07,25,13,14,48,HE300A-20-200,pritrd,225,2023,07,25,13,14,48,HE300A-500-7500,pritrd,439,2023,07,25,13,14,48,HE300A-HF,pritrd,597,2023,07,25,13,14,48,HE300P-200-500,pritrd,333,2023,07,25,13,14,48,HE300P-20-200,pritrd,224,2023,07,25,13,14,48,HE300P-500-7500,pritrd,440,2023,07,25,13,14,48,HE300P-HF,pritrd,596,2023,07,25,13,14,48,HE400A-CEL,pritrd,512,2023,07,25,13,14,48,HE400A-HF,pritrd,779,2023,07,25,13,14,48,HE400A-LP,pritrd,654,2023,07,25,13,14,48,HE400A-SCB,pritrd,1946,2023,07,25,13,14,48,HE400A-SHF,pritrd,770,2023,07,25,13,14,48,HE400A-UWB,pritrd,1012,2023,07,25,13,14,48,HE400A-VHF,pritrd,510,2023,07,25,13,14,48,HE400BC-A-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-A-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400BC-P-HF,pritrd,794,2023,07,25,13,14,48,HE400BC-P-LP,pritrd,773,2023,07,25,13,14,48,HE400BC-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400BC-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400BC-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400MW-A-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-A-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-A-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-A-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-A-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-A-VHF,pritrd,899,2023,07,25,13,14,48,HE400MW-P-CEL,pritrd,522,2023,07,25,13,14,48,HE400MW-P-LP,pritrd,962,2023,07,25,13,14,48,HE400MW-P-SCB,pritrd,1950,2023,07,25,13,14,48,HE400MW-P-SHF,pritrd,1719,2023,07,25,13,14,48,HE400MW-P-UWB,pritrd,1866,2023,07,25,13,14,48,HE400MW-P-VHF,pritrd,900,2023,07,25,13,14,48,HE400P-CEL,pritrd,513,2023,07,25,13,14,48,HE400P-HF,pritrd,780,2023,07,25,13,14,48,HE400P-LP,pritrd,655,2023,07,25,13,14,48,HE400P-SCB,pritrd,1947,2023,07,25,13,14,48,HE400P-SHF,pritrd,771,2023,07,25,13,14,48,HE400P-UWB,pritrd,1014,2023,07,25,13,14,48,HE400P-VHF,pritrd,511,2023,07,25,13,14,48,HF907,pritrd,9161,2023,07,25,13,14,48,HFH2-Z1,pritrd,156,2023,07,25,13,14,48,HFH2-Z2,pritrd,155,2023,07,25,13,14,48,HFH2-Z2E,pritrd,3181,2023,07,25,13,14,48,HFH2-Z6,pritrd,147,2023,07,25,13,14,48,HFH2-Z6E,pritrd,3180,2023,07,25,13,14,48,HK116,pritrd,1304,2023,07,25,13,14,48,HK116E,pritrd,6010,2023,07,25,13,14,48,HL024,pritrd,585,2023,07,25,13,14,48,HL050,pritrd,10898,2023,07,25,13,14,48,HL050E,pritrd,10102,2023,07,25,13,14,48,HL223,pritrd,1049,2023,07,25,13,14,48,HL300 450-8000,pritrd,508,2023,07,25,13,14,48,HL562,pritrd,1156,2023,07,25,13,14,48,HL562E,pritrd,12099,2023,07,25,13,14,48,HUF-Z2,pritrd,892,2023,07,25,13,14,48,HUF-Z3,pritrd,808,2023,07,25,13,14,48,HUF-Z4,pritrd,808,2023,07,25,13,14,48,HZ-11,pritrd,219,2023,07,25,13,14,48,HZ-12,pritrd,513,2023,07,25,13,14,48,HZ-13,pritrd,513,2023,07,25,13,14,48,HZ-14_E,pritrd,400,2023,07,25,13,14,48,HZ-14_H_high,pritrd,269,2023,07,25,13,14,48,HZ-14_H_low,pritrd,226,2023,07,25,13,14,48,PreAmp,sectrd,174,2023,07,25,13,14,48,RAM,sectrd,252,2023,07,25,13,14,48,RFEX_Dummy,isotrd,251,2023,07,25,13,14,48,TS-EMF_Example,isotrd,3327,2023,07,25,13,14,48,TSEMF-B1_typical,isotrd,3340,2023,07,25,13,14,48,TSEMF-B2_typical,isotrd,3592,2023,07,25,13,14,48,TSEMF-B3_typical,isotrd,3905,2023,07,25,13,14,48,TSEMFZ2 example,sectrd,852,2023,07,25,13,14,48\n"}
+{"t":1.097525,"dir":"tx","data":"MMEM:CDIR '\\Public'\n"}
+{"t":1.097564,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.14866,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.148751,"dir":"tx","data":"CORR:TRAN1:SEL?\n"}
+{"t":1.192785,"dir":"rx","data":"\"HE200A-500-3000\"\n"}
+{"t":1.192939,"dir":"tx","data":"CORR:TRAN2:SEL?\n"}
+{"t":1.23637,"dir":"rx","data":"\"FSH-Z38\"\n"}
+{"t":1.236528,"dir":"tx","data":"CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?\n"}
+{"t":1.33309,"dir":"rx","data":"0;DBVM;0;DB\n"}
+{"t":1.334129,"dir":"tx","data":"FREQ:MODE SWE\n"}
+{"t":1.334197,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.396211,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.396314,"dir":"tx","data":"FREQ:SPAN 2000000.000\n"}
+{"t":1.396345,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.487765,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.487981,"dir":"tx","data":"FREQ:CENT 433920000.000\n"}
+{"t":1.488052,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.566493,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.566648,"dir":"tx","data":"BAND:AUTO OFF\n"}
+{"t":1.566694,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":1.648414,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":1.648527,"dir":"tx","data":"BAND 30000\n"}
+{"t":1.648555,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.338777,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.338877,"dir":"tx","data":"BAND:VID:AUTO ON\n"}
+{"t":2.338905,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.407042,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.407171,"dir":"tx","data":"DISP:TRAC:MODE WRIT\n"}
+{"t":2.407199,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.521246,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.521326,"dir":"tx","data":"SWE:COUN 1\n"}
+{"t":2.521356,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":2.748226,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":2.748321,"dir":"tx","data":"DISP:TRAC:Y:RLEV -30\n"}
+{"t":2.748349,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.056635,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.056736,"dir":"tx","data":"INP:ATT:AUTO OFF\n"}
+{"t":3.056765,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.12789,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.127969,"dir":"tx","data":"INP:ATT 10\n"}
+{"t":3.127997,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.466668,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.466877,"dir":"tx","data":"INP:GAIN:STAT OFF\n"}
+{"t":3.466918,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.527179,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.527322,"dir":"tx","data":"SWE:TIME:AUTO ON\n"}
+{"t":3.527358,"dir":"tx","data":"SYST:ERR?\n"}
+{"t":3.631341,"dir":"rx","data":"0,\"No error\"\n"}
+{"t":3.631488,"dir":"tx","data":"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?\n"}
+{"t":4.152797,"dir":"rx","data":"433920000.000000;2000000.000000;30000.000000;0;300000.000000;1;RMS;WRIT;1;-30;0.000000;10.000000;0;0;0.020000;1;IMM;POS;50.000000;INT;100.000000;DBM\n"}
+{"t":4.153338,"dir":"tx","data":"INST?\n"}
+{"t":4.194297,"dir":"rx","data":"SAN\n"}
+{"t":4.194396,"dir":"tx","data":"INIT:CONT ON\n"}
+{"t":4.31479,"dir":"tx","data":"FORM REAL,32\n"}
+{"t":4.314889,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
 {"dir":"quiet"}
 {"dir":"quiet"}
 {"dir":"quiet"}
 {"dir":"quiet"}
 {"dir":"quiet"}
-{"t":4.408899,"dir":"rx","data":"#10\n"}
-{"t":4.409071,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.481327,"dir":"rx","data":"#10\n"}
-{"t":4.481528,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.550379,"dir":"rx","data":"#10\n"}
-{"t":4.550632,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
-{"t":4.649752,"dir":"rx","hex":"2334323532345a14bbc24b16bbc22761c0c2a2a2c1c29e82b7c276c5bcc2d639bfc26e50c8c285dbbfc24ce5c2c2cc35c3c2ce00b7c2373ab8c2e1c2c2c231e0c5c20604c1c26b92bec28fecbcc20114c1c2a0fac0c26024bbc2ea08c6c2a9cdc6c2de61c6c29feac6c26402c2c2f2a6b8c242aebfc2bf7ab7c21c2eb4c20f66c1c24b23c1c2034dc4c2fb1abcc26d10c4c2665bbdc259ccb7c24ed9b8c2c0e3b8c2709ac3c29a0bc1c22987c2c20529bcc24066c5c264bbc1c2e4ceb7c21ff3c5c2f411bac27dccc1c297e1bcc22a6abbc27a1fbac24554ccc2a9a5b7c291b2c2c29d5ac4c27e53c4c21ff9d2c27947c5c2895ab7c2d973b2c2a661b3c2f75bb9c23b62bac29862bec24dcdb6c2857eb9c22529c0c28327c0c21936b9c277a6b9c26345b9c262d7bac26900b4c2de2ab7c2b8ffb9c279dab7c2bbdabbc238b8b8c265bac9c20759c1c23dffbcc28777b7c203a3bbc25d04bec244f4c2c26cdcbac25b59bdc2b749bec2eb2fcbc2e36ec5c20477bec24d02bac21877bfc2c2dcb8c2e43fc4c27a2ec1c28d90c0c2d831bbc2c578c1c2a79bd2c201f9bec2c7afb7c258c4b8c28400c3c272d1bbc2f1a7bfc240fbbac20a"}
-{"t":4.650054,"dir":"rx","hex":"4db9c23187b8c2105abcc26807bcc24238bac2e97bb9c24d76b8c2c934afc2043abcc21c32c9c2677bbfc2d1a1bec247adbfc212d3c0c24da6bfc2e758c0c2c8c2c4c2730a"}
-{"t":4.650108,"dir":"rx","hex":"c5c2439dc3c27e32b6c24d14b8c26eeabbc24ba0c0c27975b8c2afe5b7c25dbcbec2ce61bdc26760c0c28a9ec0c27c2abec273a0c3c23119bec2f699c7c26085bac29e68b8c2a345b6c212bfbfc25f98b8c2a9babbc24a9db7c2893eb6c2aa2fbac226a7c0c2b968b8c2b44abdc207c7c2c20b0dc0c2db90bac263c9bfc26b69c4c2e45dbac2ac61b8c2b047bcc2993abac24e30b9c25470c5c2747cc3c29d53bcc2da05b6c2fe0a"}
-{"t":4.650194,"dir":"rx","hex":"b8c24fcfbac2231bbec280ddbac21285b3c23aa0bac2d32fc4c267d6c2c25b8ebec2a81cc1c23df2bec22683bbc20f19bbc2874abbc2a949c7c2e08abfc2440a"}
-{"t":4.656368,"dir":"rx","hex":"c4c279f5c6c213a3c6c23097c2c20cefb6c24791bdc22746c1c2057bc4c2a073c2c2df82c3c2b6acc6c220b8c1c21f33c0c2ca5bc0c20347c2c24b52c3c27361bcc2db0cb7c207acbbc2ca07bdc2fca5bac2d4abb3c2a0f5b9c268c8b7c20db6bac26ddec0c26fe5c1c282b9bcc22ae0b8c20152c2c22e59c5c28853c0c21668c0c22a7cbec2a15dc1c2129dc3c2fa19bac246f0bac2ce0ebcc2d197c1c234c2bdc2503fcac2fa88c7c2de70c2c2af78c1c28f3db7c223f4bbc28618c4c29e58bdc26aeabac2ff26bbc2ebecbbc24977c0c20737c0c21a5fbfc2ac9fc2c258cec6c27d54c1c25ecfb9c2553eb8c21180c2c2b6b2b2c20765b2c299a9bac200d4c0c25981b8c29523b7c225a0bcc2d277c0c2deb1c1c256d1bec292bbc1c24a2ac4c25698bac2897cb6c27423bec2c00bbcc2645eb6c20b4abec2c4d1c6c2b1bebfc2fe73b9c2b33bb9c267c8b6c2424cbec277b1c2c26ffabbc28583c2c2febfc8c2839dc5c204ecc1c28155b8c2b510bfc202d4c2c2c777c3c2f838bcc28db7bcc2900fc1c258bcc4c2ef8ac0c21e9dbbc26342c4c2288fbec2dfccb8c254c7b8c2ae41bec269d0c0c2f9a9c0c2d845bdc23e45b6c241e8b2c2fc6eb8c2d6c9bbc21a6dbbc2f05cbfc2dc5bbfc21364bec28864bec2619cbac26932c1c22f57cbc224bdc6c25fe0cbc2b7eac2c26432bdc239a6bdc281e3bbc2f3f4bdc243bcbec238b0cac2d4febdc2e401bac2804fbcc29b35bcc20d2fbec264b0bcc2c9e0b4c292ffbdc29e67b4c27f31bbc274f6bbc2d2cab8c295b1c0c28412c4c22dc8b9c2d952b7c26c46b8c20667b8c2d38dc0c2e217b4c2b45cbdc260b4bbc29cf4c1c2d241c9c2fc29c3c2c49bc3c26cdebcc29b24c2c2a89ec7c2cd32c3c26d2cbbc22058cac2ea23c9c225aabbc24172b8c2edcdc6c2a963cac22e20c6c2d45fc8c20650c5c27724d2c20253c1c2620fb9c25e33c0c24918b9c2e466bbc24bd5bfc2d8eebbc2256ebbc29f14bbc2c3ddbfc2e771c7c2a7abc1c2537ec8c24b76c4c2d6acc1c2a842bfc21463c1c2b0ffb6c2d564bac2e1a9bec28d02c0c256a2bfc2b738c0c2e221bec2cfd8c1c25003bfc21a11c4c2eccdc8c2329dc0c2e53bb7c27e4ec1c26f3fbfc2459bbdc224ebb8c2f96db8c2b96eb9c21c8ebec2c288b9c2098abfc29c8fbcc23c03bcc29fc7c1c2fa4ebfc227d5bcc2e4fcbec231f1bbc202b0b8c298f1bdc21fbbbdc2e860c2c2c22ac5c2a8b9bdc2fcb5b9c21ff1bcc24664c4c26514c5c27fe5c3c23259bdc2cafabfc2e93cc7c27289c1c22f56bac27a6cc2c2fb81c6c20202c7c27bcdc8c254d3bcc209fcb9c2d8fcc2c240acbac209d2c1c2c923c1c2866abec2422ec2c22afac3c2f110bac2e02dbfc257f4b7c28e9abac27a7bbfc26849c4c24615c1c21601bdc2b021bac29c30c4c20bf6b8c296bdc1c25244bac23266b3c2ee72bdc20210b3c2f460c1c2dd9bb8c28b6fb9c21266bac2c11dcbc23fd0b8c2a3bfbfc2fd7ec0c28adbbac2a7d1adc28c29b5c2c538c3c2f3b2bdc2d93cb7c2521abec28884bac24d60b6c2f384b5c2ac09b9c2949fb7c26dd8bac2d6fec6c28a75ccc24f1bbac20660bbc21330bac2e252bfc2ed2bbcc2d5ecbfc2e642c3c2e62ecfc264f4bbc2875db7c21da9bac25896c2c27e1cbdc222e9b6c20beab8c27272c2c2553bb6c229b5bec2085bc4c299adb8c2727cbac223bbbbc280dbb5c21990b6c2ac57b8c29c0eb8c28fc7bdc25310cac2c701c2c28ab3c2c2149bc2c27402bfc295ebc0c2316bc6c2ac6dbfc2a28cbec25d0fbcc23e0ebac2c89ebcc2119fc3c2cdb0c2c20b7bbfc25873c5c2eac5cac29ebbc3c2847fb8c2ef5bbbc2d943bfc2c1d2b8c2cbd9c0c2ec99c7c2247fbec2d4f2b5c23d7ebac25106bfc23a98bec2160cbbc238e4bac2d7ccbfc27f43c4c269f4bec2c3c9bfc2c8ffbfc2773ac0c2bf27c2c2f126c7c2386bc4c2efb5bac2b172bcc244eec5c2886cc4c26facbec2a881b6c239c6bac26a82bcc245eac1c21582bfc2e515bcc2de40bcc2212dbcc2fafeb7c23056b4c2729cbac26892bcc27077b9c2af03bfc2e8cfbcc2df51bbc2c05cc4c21cf9c2c2157dcbc20cfdc4c2801dbdc2468cbfc21ccbc1c2dddac0c239a5c9c2fa95ccc253b1bfc2ecc6b8c2f421b4c2b661b9c2d358c2c20214c7c24c71c7c2d8cfc6c27225c6c2b83ec1c2001ac2c2bba0b8c22c19bac28381bcc2a4f1c7c23da1c5c2c693cac2982dcec21b71c6c2f19dc3c2a13dc1c230d7bfc2b260bfc2e306c2c283facfc2e496c6c267eac6c2973ac8c289deb7c2ff0db0c22e49bec21553bfc2ab52b6c2b200b8c2a20cc1c2ff79c1c20e62bfc203deb7c25e09c8c2f811c2c2abf2b5c22199b4c2ca44c4c24fe0bbc20936b9c2a1b8c3c2bff3b6c28b15b4c26ae5c0c2e863bbc2e23fc0c2a295c4c2c4cac5c2bca8bec26a70c8c23ebbbfc2317fb4c20505c0c204ebbdc25903c3c2d5e1c0c281b9bfc206a6bec2a32fbfc2a63fc0c20a"}
-{"t":4.657106,"dir":"tx","data":"FORM ASC\n"}
-{"t":4.65717,"dir":"tx","data":"INIT:CONT OFF\n"}
+{"t":4.471023,"dir":"rx","data":"#10\n"}
+{"t":4.471282,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.534652,"dir":"rx","data":"#10\n"}
+{"t":4.534817,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.601789,"dir":"rx","data":"#10\n"}
+{"t":4.60206,"dir":"tx","data":"TRAC:DATA? TRACE1\n"}
+{"t":4.698802,"dir":"rx","hex":"2334323532349f36b3c2583bb3c26c1dc0c2dcf7c1c20300bac24f42bac222b8c2c236efbcc23f2eb9c2bc00cec2f6fabac26a9cb2c22397c4c2aa7ec0c23d2fbcc2bf24bdc23800b7c2e8b1c5c27d7dbec2ba9bb7c22f31bbc20905b5c2b87bbec224b5c5c2ca96c9c2b224b9c2b0ccbcc2f278c0c22fefc4c2dd44ccc228b0bbc226a6b1c28e9ab9c28b1bbec2951ecec20829c2c2c21bb6c277aeb7c28c95bcc27be3bcc2d24dbac2af4fc3c267cbbbc27896b7c2a6edb3c28598bbc20a"}
+{"t":4.699055,"dir":"rx","hex":"24c4c2ecd9bcc26a8bbfc2387dc8c23afbc1c20c75c2c22e86bec2e992bac25212c0c2e5d5bcc2ae35b6c28ce4bfc284f4b8c21fa3b6c248bcbbc234a5c3c232efc0c2256ebac28178b4c2614db3c2f6d9c1c2488bbac28b9db9c2ccc7b8c28a39aec2cbb4b2c20528c1c2662dbbc29ccabfc26fcfbbc2951bbdc283ccc4c2a8ddc2c263e2cac2a184bac28259c7c2f7bdc1c25311bac201cfbdc2e29ebdc21a46bcc25b13c7c2782ac9c2b0b1d2c2cd75bdc21472b9c23cacc2c2776cc5c28ebbbec293cdc6c268cac0c26852bac2a964b8c25f63bbc2f845c4c2fc27bfc26dc2cac2c5a7d6c2e857c7c266dfb7c2c583c0c2a8adc2c22f69b8c2ca50bac243a8b7c2dc09b4c2e3afbac2f4acb6c29ce3b5c28376bcc262b9bec26abab9c251b2c0c25e54bac25f52b8c23f9db9c284b6bfc2e164bec25d35bdc22792bcc215eabec280d8c8c2c13bcac29bcbbfc28384b9c26fd1b6c28b28b8c266b2b5c21e58b7c2735ebac27a52c0c2d6f2b8c28e1dbfc24781bec2af8fb9c2a966b6c27927c0c2ed1fbbc25b3ec2c2541cbdc2ea38c0c22dfdbac20a"}
+{"t":4.699348,"dir":"rx","hex":"33c1c2ba16c2c276e8c1c2d803b9c2a57eb7c2b806bcc2b57ec2c2b787bdc2430bc1c26da4c8c20c78c3c24accbcc2cd13bbc2a0ffbdc26b63c1c2565cc3c25807c5c2a83bb6c2d243b6c22278bcc26e5bbdc24ac5bac2a53ab6c2d186b9c20053b7c26f78bbc23cedb1c20363bbc23838bdc247abc1c2af34c0c29176c8c24855c4c20f3fc1c29860bbc29106c3c2d619bbc23e6db3c2a638c0c2ca75c7c2d31dc9c22ecfc2c2e1b8bac25033c1c21e93bec2c6adbdc22002bcc2f287bfc2e80fbcc256f5b5c287c5b9c2febcbdc23133b6c2cfffb8c28f6abac2dc0bb7c2d639bec225d9b7c285dab4c25e6bbdc2b4c8bfc2be37bdc2c883c0c211bcbcc2b5edb8c283bec1c27d42c5c2ccf6c2c2ec57c1c2be56bfc2ad9bc4c2a353c0c2ddd6b8c28217bcc276c9bdc27375b6c26cceb7c2ffeac6c2eda8bdc2dfc3b7c2b341b8c2c429b8c26be4c1c26756c2c2eaefb7c206a1b6c2961fbdc232d6c1c29413c9c2045dc3c2ae15bac22dd0bbc2ab38bec231c7c3c20f4bc2c29faab9c2d290c0c20116c9c226e4c6c25481bac23cc2b7c29023bec29db3c0c2e329c0c2f3cfbec2dc0fc2c2ef96bbc2c9eeb9c27dfab9c2a2d8b6c291c2b7c2c231b9c244d9bbc2a0e3bac2f043b2c21062b4c24a26bac27045bdc262febcc226d7bdc24bd1c3c2ba65bcc22a94b4c2f5d8bcc240d5c6c27637c6c22d16c4c2f54db7c2aa49b0c2b9c5b8c286e9c0c2ab1fc4c2711cc1c2a511bcc25cfac0c21417c0c22486bec2ac85bec26767b7c2794bbac28e51c0c20c5fbbc26fb1b9c29146bac25cbbb9c2700dbdc2c923bdc2b34cbdc2d78cbec2869ebec250d6c7c20461c4c22748bec222c2c2c2eaa2c6c2b0bec3c2d7f4b9c2a813b8c2fae7b6c2d6dabec2a299c1c2acc1c6c26d44bec2f2bab7c2a971bec21dcdbdc2b56cb7c22f8fb6c2484ebdc2b3dcc3c20ff2cec2f5babcc2ffd3bbc2ea25bcc23ecbb3c20b84b8c2037cbdc2c6eac4c203e1bac25334c1c250b2bbc2d15ab9c2d052b8c2cf2ebcc2cc3dc9c23af1bdc2633cc0c21eadb9c2e011bfc2562dbdc296b3bcc294feb9c26c00bdc279c9bdc2eb8ec0c21a49bac26c91b3c2f2afc4c27ea4c2c21e4fc1c29fbabbc2b829c1c2fe1dbcc2c9dac4c2eba7b9c262b5b5c2ee47c1c284e0b5c2bad0bbc2cb9cb3c221dab5c2bd54bdc2ce5fb9c25b37b6c2a6b6b3c220e4b7c25d51bac27af9b7c22ec3c3c27ea8c6c22a3bc3c291c9c0c29b69c5c2c3b3bfc23eabbcc22d12c2c28aaabec2c85bbac25d78b7c2ba00bcc28981c3c20d20bfc2c827bbc254e4bec2a94ec1c2dcadbec2b25abac26357c0c2f0a4bfc29bbbb9c24fb9bac2f5a0bec27c36b9c26854c2c2e8fdc6c2ec78c5c2ae04bdc2a822bdc29961c1c2c167b9c2fa50cbc2aa31c4c22684bcc294d3bcc25454bec2027fb5c28074bac22f31c0c246f0b7c21790bdc29e5fc5c27c77bfc29f8fbfc281b7c4c24bc6bac23208c1c291aeb4c2b77fbac2ab47b8c2b4e0cfc28469c0c2186cb7c28effbbc21ebcb8c2875dbec23cf5bec2d464c6c2cb09b9c2d9e4b6c25553bec295d9c1c2ae3ec6c27c7fc4c2e82cbbc26bf6bbc217feb9c2cef5bac2303bc5c2ecafbcc2d044b6c2a368b7c28ce5b8c2986eb8c2ffeab6c244dfc1c23a13b5c2e702bec2f2cdb9c2f1eabac26214bcc2cbeeb6c23dadbbc2c944c1c21ac8c6c214d8c9c29e60b8c289c1c2c27a00bbc2aa27bdc2b5abbdc25f4ebac2b7dcbcc21235b8c28cd2c2c27bb3b2c22103b7c2523fb8c21b4dbac28e30c1c28a14bfc200ffbcc2e043bec2c31fbcc26588bec269e3c9c27b93cac2ee88b8c23a4bb9c24846c4c24413cdc2ed42bdc23253bdc2861bbec2a265bec2f1a8bec26685cac2ac80c1c20c99bfc2f293c5c2d2e1c3c265f2bfc24a23b8c2890dc3c2127cc4c24f5dc1c2dde0c6c266dac0c25672c4c2302cc2c279ffbcc27b1cb6c24469bac2a524c2c27fb6c3c26cb5b8c264f9b1c2675bb3c2fe93b4c2757bb8c2a855bfc29ed4c4c201afc7c279f0bfc2c861b8c2ceeab8c215babac220ecbac258dbbcc20752c5c29e8dc6c222c5c1c281dbc0c29ca3c3c2c332c1c20eb8bcc276a1bdc20005bcc22d9cbac28abbb9c2b0cabdc2feb9bfc2ee4fb9c2b8d3b4c21f30b9c2239abec2f144c2c2a1e7c0c2e030b9c2e9dcbec28683c2c283abbbc249a2bfc29f9fc3c2e904c0c21c7ebec286febdc20c01c8c2672ec9c2170cbfc23702b9c25fbbbdc29780b9c2dd0bb4c2b53cbfc27e4fc0c291e9bcc23066bbc2f35fc6c22e47c1c27828b6c2ec95bac23b8abac29cd9bac2f40dbcc2a9f3bdc20f39b9c272f6bec21d6dbfc21355c4c2a1c7c8c23005c2c26100b9c2fc16bec2736fbec20b41bec2b3a2c9c2ca70bdc200beb7c20413c8c24b89c1c2b09ebbc2f0a2b5c29fadc4c2f46cc4c2f853c0c21077bdc27af0c0c2c37ab9c2f5cabdc29d15cac211f3c6c22aa9bdc218fbc0c29f2fbbc24350c3c222afbbc24e06bdc2b054bac2a204bdc2b87cc2c2a53dbac20849c4c21e6cbfc238a3bec206f8c6c2589cb9c21d3ec0c2fdc3bec2db2ebcc26a97b6c2b172b8c29c75bdc27a3db9c2e1d8cac26812c0c27dd4b5c26612bec2dabdbac26f8fbfc2353ac0c2f462bdc2a290c2c23862c0c23419cec2af2ac3c2025ab5c2acefb1c24288afc238c2bac25ea9bac2e6e2bdc29d79bcc20617bfc20a"}
+{"t":4.699982,"dir":"tx","data":"FORM ASC\n"}
+{"t":4.700015,"dir":"tx","data":"INIT:CONT ON\n"}

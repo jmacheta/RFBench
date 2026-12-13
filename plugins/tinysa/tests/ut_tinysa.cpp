@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -226,6 +227,37 @@ public:
 
 private:
   std::unique_ptr<transport::Stream> inner;
+};
+
+// A stream that answers each written command from a map, for the tests whose commands no recording holds (§5).
+class ScriptedStream final : public transport::Stream {
+public:
+  transport::Result<void> write(std::string_view data) override {
+    writes.emplace_back(data);
+    std::string command{data};
+    while (!command.empty() && (command.back() == '\r' || command.back() == '\n')) {
+      command.pop_back();
+    }
+    auto const found = answers.find(command);
+    pending = found != answers.end() ? std::optional<std::string>{found->second} : std::nullopt;
+    return {};
+  }
+  transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
+    if (pending.has_value()) {
+      std::string out = *pending + std::string{delimiter};
+      pending.reset();
+      return out;
+    }
+    std::this_thread::sleep_for(timeout);
+    return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "the scripted stream holds no answer"});
+  }
+  void discard_input() override {}
+
+  std::map<std::string, std::string> answers; // the command (without its \r) and the reply it answers with
+  std::vector<std::string> writes;            // every write, in order
+
+private:
+  std::optional<std::string> pending;
 };
 
 [[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
@@ -465,10 +497,15 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // §2b: the firmware answers its build's git hash
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
                          "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "preamp", "spur_removal",
-                         "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous"}) {
+                         "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous",
+                         "generator.frequency", "generator.level", "generator.output"}) {
     EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; }))
         << "no parameter " << id;
   }
+  auto const &mode = *std::ranges::find(schema.parameters, Id{"mode"}, &Parameter::id);
+  ASSERT_EQ(mode.choices.size(), 2U);
+  EXPECT_EQ(mode.choices[0].id, "analyzer");
+  EXPECT_EQ(mode.choices[1].id, "generator");
   ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams[0].id, "spectrum");
   ASSERT_EQ(schema.streams[0].channels.size(), 1U);
@@ -480,7 +517,7 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   ASSERT_TRUE(values.has_value()) << values.error().message;
   auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
   ASSERT_TRUE(find("mode") != nullptr);
-  EXPECT_EQ(std::get<std::string>(*find("mode")), "analyzer"); // §2a: the analyzer only in P3
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find("mode"))); // the open reads no mode: the device prints none (§2b)
   EXPECT_GT(std::get<double>(*find("battery")), 2.5);
   EXPECT_LT(std::get<double>(*find("battery")), 5.5);
   EXPECT_GT(std::get<double>(*find("rbw")), 0.0);
@@ -489,10 +526,9 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   EXPECT_TRUE(std::get<bool>(*find("continuous")));
 }
 
-// P5y (device model §4, tinysa.md §2b): the open reads the device's settings and sends only the two classified
-// commands — `output off` (safety) and `mode low input` (the mode the plugin cannot work without) — besides the reads;
-// it resets no RBW, attenuation, LNA or spur state and does not resume a paused device (a `scanraw` answers while the
-// device is `Paused`, bench 2026-12-12).
+// P5z (device model §4, tinysa.md §2b): the open reads the device's settings and changes nothing — no `output off`,
+// no `mode low input`, no reset of an RBW, attenuation, LNA or spur state and no resume of a paused device; the
+// acquisition sends the mode it needs (§2b).
 TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   auto stream = transport::replay(recording("ATinySaOpens"));
   ASSERT_TRUE(stream.has_value()) << stream.error().message;
@@ -502,10 +538,10 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   TestProgress progress;
   auto device = open_tinysa(std::move(spy), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
-  std::vector<std::string> const classified = {"\r",         "version\r",      "info\r",        "output off\r",
-                                               "mode low input\r", "sweep\r",  "rbw\r",         "attenuate\r",
-                                               "sweeptime\r", "trace\r",       "vbat\r",        "status\r"};
-  EXPECT_EQ(log.writes, classified);
+  std::vector<std::string> const reads_only = {"\r",      "version\r",   "info\r",     "sweep\r",
+                                               "rbw\r",   "attenuate\r", "sweeptime\r", "trace\r",
+                                               "vbat\r",  "status\r"};
+  EXPECT_EQ(log.writes, reads_only);
 }
 
 // P5y (tinysa.md §3): the device prints no RBW or attenuation auto state, no LNA and no spur-removal state; the open
@@ -528,6 +564,89 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
     ASSERT_TRUE(find(id) != nullptr) << "no value entry for " << id;
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(id))) << id << " should hold no value";
   }
+}
+
+// P5z (device model §4, tinysa.md §2b): the acquisition sends the mode it needs — `mode low input` — once, because
+// the plugin does not know the device is in it after the open; the open's list holds none and the next acquisition
+// sends none.
+Values short_window(); // defined below with the sessions that write it
+
+TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
+  auto stream = transport::replay(recording("ATinySaScansOnceWhenArmed"));
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+  auto spy = std::make_unique<SpyStream>(std::move(*stream));
+  SpyStream const &log = *spy;
+  QuietHost host;
+  TestProgress progress;
+  progress.pause_after_frames(1); // one frame ends the call (§4.5)
+  auto device = open_tinysa(std::move(spy), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  auto changes = short_window(); // the session's write: the recording holds it between the open and the scan
+  auto const written = (*device)->write(changes, progress);
+  ASSERT_TRUE(written.has_value()) << (written.has_value() ? "" : written.error().message);
+  auto const acquired = (*device)->acquire(progress);
+  ASSERT_TRUE(acquired.has_value()) << (acquired.has_value() ? "" : acquired.error().message);
+  ASSERT_EQ(progress.frames().size(), 1U);
+  auto const modes = std::ranges::count(log.writes, std::string{"mode low input\r"});
+  EXPECT_EQ(modes, 1) << "the acquisition sent the mode " << modes << " times";
+  auto const scan = std::ranges::count_if(log.writes, [](std::string const &write) { return write.starts_with("scanraw "); });
+  EXPECT_EQ(scan, 1);
+}
+
+// P5z (tinysa.md §4): the generator mode is offered; its writes go to the device in the generator mode and are
+// rejected outside it. The scripted replies stand in for the device (no hardware test: its port carries an antenna).
+TEST(TinySa, ATinySaGeneratorModeWrites) {
+  auto stream = std::make_unique<ScriptedStream>();
+  // Each reply carries the device's echo of the command and its lines; the stream appends the `ch> ` prompt.
+  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?` (§2b)
+                     {"version", "version\r\ntinySA4_v1.4-347\r\n"},
+                     {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
+                     {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
+                     {"rbw", "rbw\r\n100kHz\r\n"},
+                     {"attenuate", "attenuate\r\n30\r\n"},
+                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
+                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+                     {"vbat", "vbat\r\n4275 mV\r\n"},
+                     {"status", "status\r\nready\r\n"},
+                     {"mode low output", "mode low output\r\n"},
+                     {"freq 433000000", "freq 433000000\r\n"},
+                     {"level -20", "level -20\r\n"},
+                     {"level -19", "level -19\r\n"}, // the coerced limit of the write below
+                     {"output on", "output on\r\n"},
+                     {"output off", "output off\r\n"}};
+  ScriptedStream *const spy = stream.get();
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::move(stream), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  // Outside the generator mode the generator's entries are rejected and send nothing (§4).
+  auto report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}}}, progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(result_for(*report, "generator.frequency")->outcome, Outcome::rejected);
+  // The mode write switches the device and changes the schema (device model §5).
+  report = (*device)->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(result_for(*report, "mode")->outcome, Outcome::applied);
+  EXPECT_TRUE(report->schema_changed);
+  EXPECT_EQ(std::ranges::count(spy->writes, std::string{"mode low output\r"}), 1);
+  // In the generator mode the entries are sent as the device takes them.
+  report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}},
+                             {Id{"generator.level"}, Value{-20.0}},
+                             {Id{"generator.output"}, Value{true}}},
+                            progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(result_for(*report, "generator.frequency")->outcome, Outcome::applied);
+  EXPECT_EQ(result_for(*report, "generator.level")->outcome, Outcome::applied);
+  EXPECT_EQ(result_for(*report, "generator.output")->outcome, Outcome::applied);
+  auto const &writes = spy->writes;
+  EXPECT_NE(std::ranges::find(writes, std::string{"freq 433000000\r"}), writes.end());
+  EXPECT_NE(std::ranges::find(writes, std::string{"level -20\r"}), writes.end());
+  EXPECT_NE(std::ranges::find(writes, std::string{"output on\r"}), writes.end());
+  // A level outside the device's range is coerced to its limit (device model §4.2).
+  report = (*device)->write({{Id{"generator.level"}, Value{0.0}}}, progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(result_for(*report, "generator.level")->outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(*report, "generator.level")->value), -19.0);
 }
 
 // One test per P3 parameter: the write's outcome and the value as read back (§4.2).
@@ -1065,11 +1184,9 @@ private:
   bool streaming = true;
   std::string buffer;
   std::size_t answer_index = 0;
-  // the answers of the open sequence of §2b, in the order the driver sends them (P5y: no reset commands)
+  // the answers of the open sequence of §2b, in the order the driver sends them (P5z: the open sends reads only)
   std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
                                           "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
-                                          "output off\r\nch> ",
-                                          "mode low input\r\nch> ",
                                           "sweep\r\n88000000 108000000 450\r\nch> ",
                                           "rbw\r\n100kHz\r\nch> ",
                                           "attenuate\r\n30\r\nch> ",

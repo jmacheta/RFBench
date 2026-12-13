@@ -410,8 +410,10 @@ TEST_F(RsaHardware, ARsaOpens) {
   ASSERT_TRUE(all.has_value()) << all.error().message;
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.model")), "RSA507A");
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.serial")), serial_);
-  EXPECT_FALSE(std::get<bool>(*find(*all, "generator.output")));
-  EXPECT_FALSE(std::get<bool>(*find(*all, "gnss.antenna_power")));
+  // P5z: the open reads the device's state and changes nothing (rsa.md §2d), so the generator and the GNSS power are
+  // what the device holds; the test prints them instead of expecting them off.
+  std::printf("[open] generator.output %s, gnss.antenna_power %s\n", std::get<bool>(*find(*all, "generator.output")) ? "true" : "false",
+              std::get<bool>(*find(*all, "gnss.antenna_power")) ? "true" : "false");
   auto const schema = device_->schema();
   std::printf("[open] %s fw=%s fpga=%s hw=%s api=%s\n", schema.device_label.c_str(), std::get<std::string>(*find(*all, "info.firmware")).c_str(),
               std::get<std::string>(*find(*all, "info.fpga")).c_str(), std::get<std::string>(*find(*all, "info.hardware")).c_str(),
@@ -602,12 +604,15 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
     auto const found = std::find(watch, log.end(), entry);
     return found - log.begin();
   };
+  // P5z (device model §4, rsa.md §2d): the close ends the session only — it stops the plugin's own running
+  // acquisition and disconnects, and switches no output off.
   auto const stop = index("DEVICE_Stop");
-  auto const gen = index("TRKGEN_SetEnable(false)");
   auto const disconnect = index("DEVICE_Disconnect");
-  EXPECT_LT(stop, gen);
-  EXPECT_LT(gen, disconnect);
+  EXPECT_LT(stop, disconnect);
   EXPECT_LT(disconnect, static_cast<std::ptrdiff_t>(log.size()));
+  for (auto it = log.begin() + stop; it != log.end(); ++it) {
+    EXPECT_FALSE(it->starts_with("TRKGEN_")) << "the close switched the generator: " << *it;
+  }
   open(); // the next open succeeds
 }
 
@@ -731,34 +736,28 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
   runner_->close();
 }
 
-TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndTheGnssPowerOff) {
+// P5z (device model §4, rsa.md §2d): the close ends the session only — the generator stays on as the device holds it
+// and the next open reads it as the device's; the fixture's teardown switches the output off through the plugin.
+TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   open();
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
-  device_.reset(); // closed with the generator on
+  device_.reset(); // closed with the generator on: the close ends the session only (rsa.md §2d)
   ASSERT_TRUE(wait_until_released(30s));
   auto const log = guard().entries();
-  auto const last_disconnect = std::find(log.rbegin(), log.rend(), std::string{"DEVICE_Disconnect"});
-  ASSERT_NE(last_disconnect, log.rend());
-  std::string last_generator;
-  for (auto it = last_disconnect + 1; it != log.rend(); ++it) {
-    if (it->starts_with("TRKGEN_")) {
-      last_generator = *it;
-      break;
-    }
+  for (auto const &entry : log) {
+    EXPECT_NE(entry, "TRKGEN_SetEnable(false)") << "the close switched the generator off";
+    EXPECT_NE(entry, "GNSS_SetAntennaPower(false)") << "the close switched the GNSS power off";
   }
-  EXPECT_EQ(last_generator, "TRKGEN_SetEnable(false)");
 
-  open();
+  open(); // the next open reads the device's state and changes nothing (rsa.md §2d)
   auto const all = device_->read({}, sink_);
   ASSERT_TRUE(all.has_value());
-  EXPECT_FALSE(std::get<bool>(*find(*all, "generator.output")));
-  EXPECT_FALSE(std::get<bool>(*find(*all, "gnss.antenna_power")));
+  EXPECT_TRUE(std::get<bool>(*find(*all, "generator.output"))) << "the close left the generator on and the open read it as the device's";
+  std::printf("[teardown] gnss.antenna_power %s\n", std::get<bool>(*find(*all, "gnss.antenna_power")) ? "true" : "false");
   double level = 0;
   auto const status = api_.TRKGEN_GetOutputLevel(&level);
-  std::printf("[teardown] TRKGEN_GetOutputLevel with the output off: status %d, %.2f dBm\n", static_cast<int>(status), level);
-  device_.reset();
-  ASSERT_TRUE(wait_until_released(30s));
-  EXPECT_FALSE(claimed_serial().has_value());
+  std::printf("[teardown] TRKGEN_GetOutputLevel with the output on: status %d, %.2f dBm\n", static_cast<int>(status), level);
+  // device_ stays open: the fixture's teardown switches the generator off (hardware_bench.md rule 4) and checks the claim ends.
 }
 
 } // namespace

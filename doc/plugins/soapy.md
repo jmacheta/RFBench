@@ -92,32 +92,34 @@ the wire format of the RX stream the driver uses (§6d); the default is the form
 2. `num_channels(SOAPY_SDR_RX)`; the plugin receives on channel 0 (`channel` parameter, §4).
 3. Read the ranges and lists the schema needs: `frequency_range`, `sample_rate_range`, `bandwidth_range`, `gain_range`
    (overall), `list_gains`, `list_antennas`, and `gain_range` per element.
-4. Bring the device into a known state **before** the stream is activated: read the current frequency, replacing one
-   outside its range with 100 MHz. The open then runs the derivation of §3b on the plugin's default window — the device's
-   frequency as the center, span 2 MHz, RBW 10 kHz — and writes the LO, the sample rate and the bandwidth it derives (the
-   open always starts at the plugin's own window, never at whatever the device happens to run at). SoapyLMS7 needs the
-   sample rate configured before `activateStream`.
-5. Set the stream: `setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})`, `activate_stream` (§2b). The
-   read block is the FFT size (§3); buffers are allocated here and reused across frames.
-6. Read every setting back (§4); the settings sequence starts at 1; `Schema::device_label` is `<name> <serial>`.
+4. Read the current frequency, replacing one outside its range with 100 MHz, and place the default window around it —
+   start = LO + the §3b guard, span 2 MHz, RBW 10 kHz — so the derivation of §3b keeps the LO the device holds exactly
+   (`lo = start − guard`, §3b step 3): the open writes no `setFrequency` (device model §4) and the LO stays where the
+   device holds it across open and close. The derivation runs host-side only (no device call) for the center, span, FFT
+   size and the stepped flag; until the first acquisition writes the rate (§2c), `rf.sample_rate` shows the device's held
+   rate while `trace.fft_size` is the derived one.
+5. Read every setting back (§4); the settings sequence starts at 1; `Schema::device_label` is `<name> <serial>`.
 
-`open` reports `busy_until` around the whole initialize and checks `progress.stop_requested()` at the start and after the
-stream setup, so a hung open is cancellable. A failure at any step closes what was opened and returns the mapped `Error`.
+The open sets up no stream: the first `acquire` writes the rate and the bandwidth the window derives and runs
+`setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})` + `activate_stream` (§2b, §3) — SoapyLMS7 needs
+the rate configured before `activateStream` — and the read block is the FFT size (§3); buffers are allocated there.
 
-**Open classification (P5y, device model §4.1: open sends only what safety and remote operation strictly need).** Open
-writes nothing the driver can report: identity, channels, ranges, lists and the current frequency are read, and the
-frequency read becomes the window center (step 4). The step-4 writes are required: the plugin cannot work at whatever
-sample rate the device happens to run at — the derived rate must fit the USB link (a rate above the link's safe maximum
-corrupts the stream) and SoapyLMS7 needs the sample rate configured before `activateStream` — and the bandwidth follows
-the rate and the LO follows the window (§3b). Gain and antenna are never set at open; the device's values are read.
+`open` reports `busy_until` around the whole initialize and checks `progress.stop_requested()` at the start, so a hung open
+is cancellable. A failure at any step closes what was opened and returns the mapped `Error`.
+
+**Open classification (P5z, device model §4: open reads only; close ends the session).** Open writes nothing at all:
+identity, channels, ranges, lists and the current frequency are read, and the frequency read becomes the window start's
+reference (step 4). The rate and the bandwidth the window derives go with the acquisition that needs them (§2c above, §3):
+the plugin cannot work at whatever sample rate the device happens to run at — the derived rate must fit the USB link (a
+rate above the link's safe maximum corrupts the stream) — but that is the acquisition's business, not open's. Gain and
+antenna are never set at open; the device's values are read.
 
 **Close.** The destructor deactivates and closes the stream (`deactivate_stream`, `close_stream`) and `unmake`s the device.
 It makes no blocking wait, so `close` during a `readStream` returns within 200 ms (§3: the read is in slices with a short
-timeout and checks `stop_requested()`; the destructor's `close_stream` ends it). Close restores nothing beyond that: the
-destructor's contract is no blocking device writes, and what open changed (LO, rate, bandwidth) is the derived window the
-plugin works from. One known gap: each open places the LO about 1.23 MHz below the frequency it read (window center minus
-half the span minus the §3b guard), so repeated open/close with no write in between walks the tuned frequency down; the
-plugin does not correct for it at close.
+timeout and checks `stop_requested()`; the destructor's `close_stream` ends it); a `close` during the *first* `acquire`
+waits for the stream setup the acquisition runs before its first read (§2c), so the 200 ms guarantee is scoped to a
+running `readStream`. Close switches nothing off and writes nothing (device model §4): the LO, the rate, the bandwidth,
+the gains and the antenna stay as the device holds them — open changed none of them.
 
 ## 3. Acquire: the `iq` and `trace` streams
 
@@ -203,7 +205,7 @@ re-sized when `trace.fft_size` changes, and a held or averaged trace restarts (�
 
 | | Per frame (`acquire`) | Per write |
 | --- | --- | --- |
-| Calls | one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`); the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
+| Calls | the first `acquire` after open — and each re-activation after `idle` — also writes the rate and the bandwidth the window derives (`setSampleRate`, `setBandwidth`); the first one also sets up and activates the stream (§2c); then one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`) per block; the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | one Set per entry that needs a device call: a `sweep.*` or `rbw` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `gain`, `gain.<element>` and `antenna` write one Set and read it back each; one `readStreamStatus` when a frequency, gain or antenna write applied (a window write moves the frequency too), to date the stale samples (§3); `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` are read-only results (§3b) and are never written |
 | Audit | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side; in a stepped sweep each `setFrequency` moves the LO to the next sub-window, so it is needed too. Unchanged from the first audit; no query answers a value the plugin already knows. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. |
 
 ### 3b. The sweep window: LO placement and derivation (P5s1, P5s2)
@@ -212,7 +214,8 @@ Step P5s1 turns the SDR into an analyzer (the consistency rule of plan P5p): `sw
 `sweep.span` and `rbw` (§4) are the settings a user writes; `rf.frequency`, `rf.sample_rate`, `rf.bandwidth` and
 `trace.fft_size` are read-only results of them — they still show what the device does. Step P5s2 adds the wide-window sweep
 of step 8: a window wider than one capture is swept in LO steps and stitched into one trace frame. One derivation runs per
-write of any `sweep.*` or `rbw` entry, after all entries of the write are applied, and at open (§2c step 4):
+write of any `sweep.*` or `rbw` entry, after all entries of the write are applied, and at open host-side only (§2c step 4:
+the open places the default window around the LO it reads and writes nothing):
 
 1. **Coupling and collapse.** The window entries act in request order on the plugin's (center, span), as on the FSH
    (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. A written
@@ -371,9 +374,13 @@ Rules of the rows:
 - `ASoapyBuildsTheSchemaFromTheFakeRanges` (the `rf.sample_rate`, `rf.bandwidth`, `rf.frequency`, `gain` ranges and the
   `gain.<element>`, `antenna` lists come from the fake's `getSampleRateRange`/`getBandwidthRange`/`getFrequencyRange`/
   `getGainRange`/`listGains`/`listAntennas`).
-- `ASoapyOpenResetsNoGainOrAntennaAndReadsTheDevicesValues` (P5y, §2c classification: open calls no `set_gain`,
-  `set_gain_element` or `set_antenna` — the device's gain and antenna are read, not set; the only `set_` calls are the
-  three derived writes of §3b; the read-back shows the device's gain, antenna and frequency).
+- `ASoapyOpenWritesNothingAndReadsTheDevicesValues` (P5z, §2c classification: open makes no `set_` call at all — no LO,
+  no rate, no bandwidth, no gain, no antenna; the window is placed around the LO the device holds, `start = LO + guard`
+  (§3b step 3); the read-back shows the device's gain, antenna, frequency, rate and bandwidth).
+- `ASoapyFiveOpenCloseCyclesLeaveTheFrequencyUnwritten` (P5z: on a fake at 100 MHz, five open/close cycles leave the
+  device's frequency at 100 MHz — the open writes no `setFrequency`, so open and close do not move it).
+- `ASoapyCloseOfAnIdleDeviceMakesNoDeviceCall` (P5z: the open sets up no stream, so the close of an idle device makes no
+  device call — the destructor has no stream to deactivate or close).
 - `ASoapyReadsBackEverySetting` (write each of `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span`, `rbw`, `ref_level`,
   `display.range`, `gain`, `gain.<element>`, `antenna`, `channel`, `trace.window`; each reads back `applied` or `coerced`,
   never `rejected`; the read-only derived values `rf.*` and `trace.fft_size` read back what the device does).
@@ -416,8 +423,8 @@ Rules of the rows:
   rate at the next range above the gap, 20 MHz + 1).
 - `ASoapyDriverRejectsABadAddress` (a non-`soapy` plugin, an unknown locator key or option, a missing driver, and a `driver`
   that is not in the plugin's list are `invalid_argument`; no device is made).
-- `ASoapyIdleStopsTheHardwareStream` (`idle` deactivates the stream without closing it, and the next `acquire` re-activates
-  the same handle).
+- `ASoapyIdleStopsTheHardwareStream` (the first `acquire` sets up and activates the stream (§2c: the open writes nothing);
+  `idle` deactivates it without closing it, and the next `acquire` re-activates the same handle).
 - `ASoapyWriteWhileIdleKeepsTheStreamIdle` (a channel write after `idle` sets the stream up again but does not activate it;
   the next `acquire` does).
 - `ASoapyRateWriteDoesNotRebuildTheStream` (a window write that moves the rate leaves the stream set up once: SoapyLMS7

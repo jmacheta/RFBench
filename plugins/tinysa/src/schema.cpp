@@ -20,7 +20,7 @@ constexpr double enbw_ratio = 1.065;
 
 Value TinySaDevice::value_of(Id const &id) const {
   if (id == "mode") {
-    return Value{std::string{"analyzer"}};
+    return mode.has_value() ? Value{*mode} : Value{}; // no value until the plugin knows it: the device prints no mode (§2b)
   }
   if (id == "sweep.start") {
     return Value{start_hz};
@@ -76,7 +76,21 @@ Value TinySaDevice::value_of(Id const &id) const {
   if (id == "continuous") {
     return Value{continuous};
   }
+  if (id.starts_with("generator.")) {
+    return value_of_generator(id);
+  }
   return Value{};
+}
+
+// The value of one of the three generator ids (tinysa.md §4): the device reports none, so the plugin answers what it wrote.
+Value TinySaDevice::value_of_generator(Id const &id) const {
+  if (id == "generator.frequency") {
+    return generator_frequency_hz.has_value() ? Value{*generator_frequency_hz} : Value{};
+  }
+  if (id == "generator.level") {
+    return generator_level_dbm.has_value() ? Value{*generator_level_dbm} : Value{};
+  }
+  return Value{generator_output};
 }
 
 Values TinySaDevice::provenance_now() const {
@@ -106,16 +120,31 @@ Schema TinySaDevice::build_schema() const {
     return parameter;
   };
 
-  Parameter mode; // the analyzer mode only; the generator stays off the bench (§3)
+  Parameter mode; // the two modes exclude each other; a change changes the schema (device model §5)
   mode.id = "mode";
   mode.label = "Mode";
-  mode.description = "the tinySA measures on its low input; the generator mode is not offered.";
+  mode.description = "the analyzer measures on the low input; the generator outputs on the low output.";
   mode.type = Type::choice;
-  mode.access = Access::read;
   mode.shapes_data = true;
   mode.tag = "device.mode";
-  mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}};
+  mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
+                  Choice{.id = "generator", .label = "Signal generator", .tag_value = ""}};
   schema.parameters.push_back(std::move(mode));
+
+  auto generator_frequency = real("generator.frequency", "Frequency", "the generator's output frequency.", "Hz",
+                                  "generator.frequency", true);
+  generator_frequency.ranges = {Range{.min = generator_min_hz, .max = model.generator_f_max_hz, .step = 0}};
+  auto generator_level = real("generator.level", "Level", "the generator's output level.", "dBm", "generator.level", true);
+  generator_level.ranges = {Range{.min = model.generator_level_min_dbm, .max = model.generator_level_max_dbm, .step = 0}};
+  Parameter generator_output;
+  generator_output.id = "generator.output";
+  generator_output.label = "Output";
+  generator_output.description = "the generator's RF output; the device prints no state, so the plugin answers what it wrote.";
+  generator_output.type = Type::boolean;
+  generator_output.shapes_data = true;
+  generator_output.tag = "generator.output";
+  schema.parameters.insert(schema.parameters.end(),
+                           {std::move(generator_frequency), std::move(generator_level), std::move(generator_output)});
 
   auto start = real("sweep.start", "Start", "the low edge of the sweep window.", "Hz", "spectrum.start", true);
   start.ranges = {Range{.min = model.f_min_hz, .max = model.f_max_hz, .step = 0}};

@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -72,9 +74,17 @@ public:
     return StopReason::none;
   }
   void frame(Frame frame) override {
-    if (std::chrono::steady_clock::now() - start_ < skip_) {
+    auto const now = std::chrono::steady_clock::now();
+    if (!first_frame_.has_value()) {
+      first_frame_ = now; // the stream is set up by the first acquire (§2c): the rate counts from its first frame
+    }
+    if (now - first_frame_.value() < skip_) {
       return; // the blocks the driver buffered before the rate write are not part of the measured rate
     }
+    if (!counted_from_.has_value()) {
+      counted_from_ = now;
+    }
+    counted_until_ = now;
     if (frame.stream == "iq") {
       ++iq_frames_;
       if (frame.gap) {
@@ -116,10 +126,14 @@ public:
     keep_first_trace_ = true;
     keep_last_trace_ = true;
   }
-  // Skips the first `ms` of the run when the rate is measured: the driver's buffers hold older blocks then.
-  void skip_first(steady_time start, std::chrono::milliseconds ms) {
-    start_ = start;
-    skip_ = ms;
+  // Skips the first `ms` after the first frame when the rate is measured: the driver's buffers hold older blocks then.
+  void skip_first(std::chrono::milliseconds ms) { skip_ = ms; }
+  // The time between the first and the last counted frame, in seconds.
+  [[nodiscard]] double counted_seconds() const {
+    if (!counted_from_.has_value()) {
+      return 0;
+    }
+    return std::chrono::duration<double>(counted_until_ - counted_from_.value()).count();
   }
   [[nodiscard]] std::size_t iq_frames() const { return iq_frames_; }
   [[nodiscard]] std::size_t trace_frames() const { return trace_frames_; }
@@ -130,7 +144,9 @@ public:
   [[nodiscard]] std::optional<Frame> const &last_trace() const { return last_trace_; }
 
 private:
-  steady_time start_ = std::chrono::steady_clock::now(); // when the run starts, so a sink without skip_first counts every frame
+  std::optional<steady_time> first_frame_;
+  std::optional<steady_time> counted_from_;
+  steady_time counted_until_;
   std::chrono::milliseconds skip_ = 0ms;
   steady_time deadline_ = steady_time::max();
   bool stop_after_trace_ = false;
@@ -152,11 +168,27 @@ class RunnerRecorder final : public RunnerEvents {
 public:
   void schema(Schema, Values, std::uint64_t) override {}
   void values(Values, std::uint64_t) override {}
-  void frame(std::shared_ptr<Frame const>) override {}
+  void frame(std::shared_ptr<Frame const>) override {
+    {
+      std::scoped_lock const lock{mutex};
+      ++frames;
+    }
+    condition.notify_all();
+  }
   void busy(std::optional<steady_time>, std::string) override {}
   void unresponsive(std::optional<steady_time>) override {}
   void progress(OperationId, double, std::string) override {}
   void closed(std::optional<Error>) override {}
+
+  // Waits until n frames arrived, up to the timeout; true when they did.
+  [[nodiscard]] bool wait_for_frames(std::size_t wanted, std::chrono::milliseconds timeout) {
+    std::unique_lock lock{mutex};
+    return condition.wait_for(lock, timeout, [this, wanted] { return frames >= wanted; });
+  }
+
+  std::mutex mutex;
+  std::condition_variable condition;
+  std::size_t frames = 0;
 };
 
 Value const *find(Values const &values, std::string_view id) {
@@ -431,10 +463,10 @@ TEST_F(SoapyHardware, ALimeSdrFindsTheHighestSustainableSampleRate) {
     double const read_back = real(*back, "rf.sample_rate"); // the chip's rate, which is not always the requested one
     CountingSink sink;
     auto const start = std::chrono::steady_clock::now();
-    sink.skip_first(start, 100ms);
+    sink.skip_first(100ms);
     sink.deadline(start + 10s);
     (void)dev().acquire(sink);
-    double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start - 100ms).count();
+    double const elapsed_s = sink.counted_seconds();
     double const measured_msps = static_cast<double>(sink.iq_samples()) / elapsed_s / 1e6;
     // sustained: no gap and the host keeps up with what the device reads out (§5)
     bool const sustained = sink.gaps() == 0 && measured_msps >= 0.98 * read_back / 1e6;
@@ -775,11 +807,13 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
-  open(); // the open already brings the device into its known state (§2c)
+  open(); // the open reads the device's state and writes nothing (§2c)
   RunnerRecorder recorder;
   runner_ = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock_);
   runner_->watch();
-  std::this_thread::sleep_for(200ms); // let the acquisition start
+  // The first acquire sets up the stream (§2c: the open writes nothing), so the test waits for the first frame and
+  // closes during the readStream — the case its name names.
+  ASSERT_TRUE(recorder.wait_for_frames(1, 30s)) << "no frame from the acquisition";
   auto const start = std::chrono::steady_clock::now();
   runner_->close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
@@ -955,10 +989,10 @@ TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
       double const read_back = real(*back, "rf.sample_rate");
       CountingSink sink;
       auto const start = std::chrono::steady_clock::now();
-      sink.skip_first(start, 100ms);
+      sink.skip_first(100ms);
       sink.deadline(start + 10s);
       (void)dev().acquire(sink);
-      double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start - 100ms).count();
+      double const elapsed_s = sink.counted_seconds();
       double const measured_msps = static_cast<double>(sink.iq_samples()) / elapsed_s / 1e6;
       // sustained: no gap and the host keeps up with what the device reads out (§6e); this module never reports a gap (§6d)
       bool const sustained = sink.gaps() == 0 && measured_msps >= 0.98 * read_back / 1e6;
@@ -1092,7 +1126,9 @@ TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   RunnerRecorder recorder;
   runner_ = std::make_unique<DeviceRunner>(nullptr, std::move(device_), std::make_unique<QuietHost>(), recorder, clock_);
   runner_->watch();
-  std::this_thread::sleep_for(200ms); // let the acquisition start
+  // The first acquire sets up the stream (§2c: the open writes nothing), so the test waits for the first frame and
+  // closes during the readStream — the case its name names.
+  ASSERT_TRUE(recorder.wait_for_frames(1, 30s)) << "no frame from the acquisition";
   auto const start = std::chrono::steady_clock::now();
   runner_->close();
   auto const elapsed = std::chrono::steady_clock::now() - start;

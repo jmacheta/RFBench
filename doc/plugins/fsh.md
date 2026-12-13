@@ -49,8 +49,8 @@ hardware tests, M10–M12 by the P5p1 hardware tests and M13–M14 by the P5p2 h
 | `*CLS` | no reply; clears the event status, the questionable registers (v1 `fsh_plugin.cpp:1137`) and the error queue (`:735`) |
 | `INST?` | `SAN` spectrum analyzer, `NAN` network analyzer, other names (P7b) |
 | `INST SAN` | switches to the spectrum analyzer; silent for 12–16 s (§2b) |
-| `SOUR:TG:POW -40` | the network analyzer's generator level; sent only by the mode switch (§2b) |
-| `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM` | open sequence (§2b) |
+| `INIT:CONT OFF`, `TRIG:SOUR IMM` | the single measurement's sweep state and trigger source; written when it starts (§2d) |
+| `FREQ:MODE SWE` | the sweep mode the window parameters need; written when a window write starts (§2c) |
 | `UNIT:POW <u>` | the level unit; `<u>` is one of the choices of `unit.power` (§4); read back as field 22 of the settings query |
 | the settings query (below) | 22 values separated by `;` |
 | `FREQ:SPAN <n>`, `FREQ:CENT <n>` | Hz, 3 decimals: `FREQ:SPAN 2000000.000` |
@@ -60,7 +60,7 @@ hardware tests, M10–M12 by the P5p1 hardware tests and M13–M14 by the P5p2 h
 | `DISP:TRAC:Y:RLEV <n>`, `DISP:TRAC:Y:RLEV:OFFS <n>`, `INP:ATT <n>`, `SWE:TIME <n>`; `SWE:COUN <n>` | `%g`; integer (v1 `fsh_plugin.cpp:1083–1104`) |
 | `DISP:TRAC:Y <n>` | the display range in dB, `%g`; the FSH rounds it to whole dB and refuses a value outside 1–150 (`-222,"Data out of range;FsmScaleRangeManual[0] out of ..."`, bench 2026-12-11: 50.5 reads back 51) |
 | `*CLS;:INIT;*OPC` | starts one measurement; no reply, not checked; `*ESR?` bit 0 is set at its end |
-| `INIT:CONT ON` | the FSH sweeps by itself; sent by `acquire` at the start of a continuous watch and turned off at idle and close (§2d) |
+| `INIT:CONT ON` | the FSH sweeps by itself; sent by `acquire` at the start of a continuous watch; the watch's sweep state ends at the front panel's normal state — `INIT:CONT ON` at idle and close (§2d) |
 | `*ESR?` | integer: bit 0 operation complete; `0x3C` query, device, execution or command error |
 | `STAT:QUES?;:STAT:QUES:POW?` | two integers, e.g. `0;0` |
 | `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?` | five values in one line, e.g. `0;0;-30;100.000000;DBM`: the two flags, the reference level in the level unit, the display range in dB and the level unit; sent by the continuous status poll (§2d) |
@@ -92,8 +92,9 @@ booleans `0` or `1`. Pure function `parse_fsh_settings` (`Result<FshSettings>`):
 18, 20) or outside the manual's unit list (field 22) is `Error{Code::device_error}` naming the reply (v1 `State::read`). Fields 17–20 have no parameter in P7a.
 
 **Never send:** `*RST`, `SYST:PRES` (reset the setup); any `INST` but `INST SAN` (the network analyzer runs the generator); `SYST:COMM:*` (changes the
-network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but `SOUR:TG:POW -40`. This is policy; the sources do not list them. `INIT:CONT ON` is not on this
-list: the continuous watch (§2d) sends it and turns it off at idle and close, so the instrument is left as the next open found it.
+network address); `MMEM` commands that store, load, copy or delete files (`MMEM:STOR`, `MMEM:LOAD`, `MMEM:COPY`, `MMEM:DEL`, …); any generator command but
+`SOUR:TG:POW -40`, which a raw probe may send to lower the generator before switching back to `SAN` (§5). This is policy; the sources do not list them. `INIT:CONT ON` is not on this
+list: the continuous watch (§2d) sends it, and idle and close keep the front panel's normal state.
 
 Any other `MMEM` command stays forbidden. The transducer read of P5p2 is allowed and scoped: its queries (`MMEM:CDIR?`, `MMEM:CAT?`, `SEL?`, `STAT?`,
 `UNIT?`) are allowed by hardware_bench.md rule 8, and the owner's transducer decision (plan P5p) allows the two `MMEM:CDIR` writes — only to
@@ -120,17 +121,13 @@ Sequence (each a checked `Scpi::command` unless noted; a queue error fails open 
    hold an entry a stuck query of another program left behind (§3): the first checked command of the open would fail on a
    stale entry.
 3. `INST?` (query). Any reply but `SAN` runs the mode switch below.
-4. `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM` — the four commands the open sends besides the reads, each
-   one the plugin needs (device model §4); the open resets no setting the instrument reports. `INIT:CONT OFF`: the plugin's
-   single measurement needs single sweep mode — in continuous sweep mode synchronization to the sweep end is impossible (the
-   overall measurement never ends, R&S manual), and the plugin's completion poll (`*ESR?` bit 0) never completes; the
-   instrument prints no continuous state to read (`INIT:CONT` has no query — manual), so the open puts the instrument in the
-   state the plugin works from. `FORM ASC`: the data format the single measurement reads — its `TRAC:DATA? TRACE1` goes
-   through `Scpi`, which cannot parse the binary block of `FORM REAL,32` (§2d); ASCii is the instrument's `*RST` value.
-   `FREQ:MODE SWE`: the plugin's window parameters are the frequency-domain setters (the manual lists `FREQ:SPAN` under
-   `SWEep`), and the plugin offers no time-domain mode. `TRIG:SOUR IMM`: a sweep waiting for a trigger never ends, and the
-   instrument's trigger source is no plugin parameter (P5p4 adds it). No `UNIT:POW` is written: the open reads the level unit
-   as field 22 of the settings query and the instrument keeps the unit it had.
+4. No state-changing command besides the mode switch (step 3) and the transducer catalog's directory writes (step 6,
+   set and restored; device model §4): `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM` and `SOUR:TG:POW -40`
+   stay out of the open; the operations that need them send them — the continuous watch writes `INIT:CONT ON` at its start
+   and `FORM ASC` at its end (§2d), the single measurement writes `FORM ASC` (when the instrument is in `FORM REAL,32`),
+   `INIT:CONT OFF` and `TRIG:SOUR IMM` before its `*CLS;:INIT;*OPC` (§2d), and a window write sends `FREQ:MODE SWE` before
+   `FREQ:SPAN` and `FREQ:CENT` (§2c). The open resets no setting the instrument reports; no `UNIT:POW` is written: the open
+   reads the level unit as field 22 of the settings query and the instrument keeps the unit it had.
 5. The settings query; `SYST:POW:SOUR?`; `SYST:POW:STAT?` (queries).
 6. The transducer read (§3): `MMEM:CDIR?` (query — the directory the catalog read returns to); `MMEM:CDIR '\Public\Transducers'` (checked);
    `MMEM:CAT?` (query — the factor catalog, which the FSH answers on one line: the bench's 92 files arrived as a single reply, 2026-12-11; `Scpi::query`
@@ -147,24 +144,26 @@ After open: `Schema::device_label` is `R&S <model> (<firmware>)`, e.g. `R&S FSH2
 the FSH kept them between sessions (`fsh_settings.jsonl` line 22 opens at 433.92 MHz, span 2 MHz, RBW 30 kHz auto; `fsh_spectrum.jsonl` line 22 at the factory state);
 the transducer selection and state persist between sessions too, and open reads them and leaves them (§3).
 
-**Mode switch** (v1 `fsh_plugin.cpp:887–925`, `:715–745`; also run by a write of `mode` = `analyzer`):
+**Mode switch** (v1 `fsh_plugin.cpp:887–925`, `:715–745`; also run by a write of `mode` = `analyzer`; the open runs it only when `INST?` answered anything but `SAN`):
 
-1. When `INST?` answered anything but `SAN` (as v1): `SOUR:TG:POW -40`, checked, a refusal ignored (the generator runs at its kept level until the switch; −40 dBm is v1's lowest).
-2. `progress.busy_until(now + mode_switch_limit, "switching to the spectrum analyzer")`.
-3. Write `INST SAN`. Loop: write `INST?`, `Scpi::read_reply(min(1 s, time left))`. `SAN` ends the loop; another reply waits `min(300 ms, time left)` and repeats; a
+1. `progress.busy_until(now + mode_switch_limit, "switching to the spectrum analyzer")`.
+2. Write `INST SAN`. Loop: write `INST?`, `Scpi::read_reply(min(1 s, time left))`. `SAN` ends the loop; another reply waits `min(300 ms, time left)` and repeats; a
    timeout repeats at once. The FSH answers the old mode for under 0.5 s, then nothing until `SAN`: 15.4 s after `INST SAN` in `fsh_open_in_network_mode.jsonl`
    (lines 12–18), 12.2 s in `fsh_vna.jsonl` (lines 259–267). Both recordings omit the unanswered polls.
-4. After `SAN`: wait 300 ms (a late `INST?` reply, v1 `late_reply_time`), `*CLS` checked (clears the errors the unanswered polls left), `progress.not_busy()`.
-5. No `SAN` within `mode_switch_limit`: `progress.not_busy()`, `Error{Code::timeout}`, message `the FSH did not enter the mode SAN in time`. An abort:
+3. After `SAN`: wait 300 ms (a late `INST?` reply, v1 `late_reply_time`), `*CLS` checked (clears the errors the unanswered polls left), `progress.not_busy()`.
+4. No `SAN` within `mode_switch_limit`: `progress.not_busy()`, `Error{Code::timeout}`, message `the FSH did not enter the mode SAN in time`. An abort:
    `progress.not_busy()`, `Error{Code::cancelled}`.
 
+The switch sends no generator command: the instrument keeps the generator level it holds (P5z removed the mode switch's
+`SOUR:TG:POW -40`; the bench rules keep the generator off on the cabled port).
+
 The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pending (also `lost`), `FORM ASC` when the instrument is
-in `FORM REAL,32` (§2d), and `INIT:CONT OFF` when the FSH sweeps continuously (§2d), else nothing; it reads nothing and ignores a
-failed write. The unit is not among them: close leaves what the user chose, like every other setting. Close puts back what open
-had to change where it can: the trace format ends in ASCii, the instrument's `*RST` value; the continuous state open found
-cannot be put back, for the instrument prints none (`INIT:CONT` has no query — manual), so the instrument stays in single
-sweep. `FREQ:MODE` and `TRIG:SOUR` stay as open set them: the plugin carries no parameter for either (P5p4 adds the trigger
-source), and `FREQ:MODE` prints no state to read back either.
+in `FORM REAL,32` (§2d), and `INIT:CONT ON` when the FSH sweeps continuously (§2d) — each one the end of a running operation,
+the front panel's normal state (device model §4) — else nothing; it reads nothing and ignores a failed write. The unit is not
+among them: close leaves what the user chose, like every other setting. A single measurement leaves the instrument in single
+sweep and an immediate trigger; the next watch's start writes `INIT:CONT ON` again (§2d). The plugin carries no parameter for
+`FREQ:MODE` or `TRIG:SOUR` (P5p4 adds the trigger source; the settings query reads the trigger source, field 17), and
+`FREQ:MODE` prints no state to read back either.
 
 ## 2c. Read, write, run
 
@@ -211,7 +210,8 @@ source), and `FREQ:MODE` prints no state to read back either.
   reads back STAR 434919990, STOP 434920000) — and the entries of a coerced window write are `coerced` with the window
   the FSH holds, whatever the read-back equality of the read-back bullet below would say. A `sweep.span`
   entry with a negative span rejects every window entry (`the window must end above its start`) and sends no window
-  command. Otherwise `FREQ:SPAN` then `FREQ:CENT` are sent (v1 order). `FREQ:SPAN` belongs to `sweep.span`, `FREQ:CENT` to `sweep.center`, both to
+  command. Otherwise `FREQ:MODE SWE` (the sweep mode the window parameters need — the manual lists `FREQ:SPAN` under `SWEep`,
+  and the plugin offers no time-domain mode), then `FREQ:SPAN` then `FREQ:CENT` are sent (v1 order). `FREQ:SPAN` belongs to `sweep.span`, `FREQ:CENT` to `sweep.center`, both to
   `sweep.start` and `sweep.stop`; an entry is `rejected` when a command it belongs to is refused. Span 0 is zero span.
 - **Mode.** `mode` = `analyzer`: `INST?`; `SAN` is `applied` with no command, anything else runs the mode switch (§2b). Other values are `rejected` with
   `only the analyzer mode can be entered (P7a)` and send nothing.
@@ -294,11 +294,11 @@ sleep (at most 50 ms apart), as the single measurement does.
    empty. A read returns the FSH's newest trace: when the reads run faster than the sweeps, consecutive frames can hold the same trace.
 6. **Loop.** The next pass reads again (step 3 has passed by then); a pass that ends on a stop reason leaves a pending trace read as it is.
 
-Stop: `close` returns `Error{Code::cancelled}` at once. `idle` returns `Ok` at once, writing `FORM ASC` when the instrument is in `FORM REAL,32` and `INIT:CONT OFF`
-when `sweeping`, clearing both (unchecked; a failed write is ignored, as the destructor's): the watch is over, and the instrument is left as the next open found it —
-§2b's open sequence turns continuous off and sets `FORM ASC`, and
-the next `acquire` writes `INIT:CONT ON` again and stamps, so its first frame waits one sweep time + 100 ms as after a write. The destructor writes `FORM ASC` when
-the instrument is in `FORM REAL,32` and `INIT:CONT OFF` when `sweeping` (the close path). A command-pause leaves the sweep running: the queued write's settings restart it and stamp (§2c), and the resumed `acquire`
+Stop: `close` returns `Error{Code::cancelled}` at once. `idle` returns `Ok` at once, writing `FORM ASC` when the instrument is in `FORM REAL,32` and `INIT:CONT ON`
+when `sweeping`, clearing both (unchecked; a failed write is ignored, as the destructor's): the watch is over, and its sweep state ends at the
+front panel's normal state (device model §4) — the next `acquire` writes `INIT:CONT ON` again and stamps, so its first frame waits
+one sweep time + 100 ms as after a write. The destructor writes `FORM ASC` when
+the instrument is in `FORM REAL,32` and `INIT:CONT ON` when `sweeping` (the close path). A command-pause leaves the sweep running: the queued write's settings restart it and stamp (§2c), and the resumed `acquire`
 continues without a new `INIT:CONT ON`.
 A trace query that timed out does not stay (step 4); a trace query whose reply was only partly read stays pending: the next `acquire` finishes the block and
 delivers its frame; `read`, `write` and `run` finish the block first — their queries would otherwise overtake it on the stream — and keep the finished frame in
@@ -318,7 +318,10 @@ sleep (at most 50 ms apart):
 1. **Status.** Nothing pending and `status_interval` passed since `last_status`: the mode check (not repeated in this call), then the settings query, `SYST:POW:SOUR?`,
    `SYST:POW:STAT?`; values that differ from the copy go to `sink.changed(values, sequence)`, the sequence raised first when one is `shapes_data`. A `unit.power` the
    settings query reads changed is a schema change too: `sink.schema_changed()` follows the `changed` (device model §4.3).
-2. **Start.** Nothing pending and `armed`: write `*CLS;:INIT;*OPC`; record `time_start` (system clock) and the steady start; clear `armed`; copy window,
+2. **Start.** Nothing pending and `armed`: write `FORM ASC` when the instrument is in `FORM REAL,32` (the measurement reads
+   its trace in ASCII), then `INIT:CONT OFF` and `TRIG:SOUR IMM` — the sweep state and trigger source the measurement needs:
+   in continuous sweep mode the overall measurement never ends and the `*ESR?` poll never completes, and a sweep waiting for
+   a trigger never starts (manual) — then `*CLS;:INIT;*OPC`; record `time_start` (system clock) and the steady start; clear `armed`; copy window,
    sequence and provenance. `T = average_count × (sweep_time + 0.3 s)` from the copy (v1: 4 sweeps of 0.02 s took 1.25 s, `fsh_spectrum.jsonl` lines 70–114). Measured durations from `INIT` to the trace (M6): count 1 at 0.02 s
    1.24 s; count 4 at 0.02 s 1.84 s; zero span at 0.1 s 0.72 s; count 1 at 10 s 10.75 s. `T` underestimates short measurements by about 1 s; it only scales the progress and the limit (step 5).
    Not armed: return `Ok`.
@@ -353,7 +356,7 @@ Measured on the bench through `rfb serve --log-level trace` (P5d, P5k); FSH20 V3
 | Per frame, continuous | `*CLS;:INIT;*OPC` + 4–5 × `*ESR?` + `STAT:QUES?;:STAT:QUES:POW?` + `TRAC:DATA? TRACE1` in ASCII: 7–8 writes, 6–7 round trips, ~1.05 s per frame | P5e: `FORM REAL,32;TRAC:DATA? TRACE1` + `FORM ASC`: 2 writes, 1 round trip (~0.09 s read) per frame, 7.8–10.9 frames/s. P5k: `TRAC:DATA? TRACE1` with the watch holding `FORM REAL,32`: 1 write, 1 round trip (median 53–67 ms on the bench) per frame, `FORM REAL,32` once per watch; measured 13.0–16.8 frames/s on the owner's unit and 17.9–18.9 on the bench unit |
 | Per frame, single measurement | as before | unchanged |
 | Per status poll | settings query + `SYST:POW:SOUR?` + `SYST:POW:STAT?`: 3 round trips (~0.4 s) every `status_interval` (the `INST?` mode check runs once per call in both columns) | continuous: `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?`, 1 round trip; single: unchanged; no poll reads a transducer query (§2d) |
-| Per open and per `read({})` | the open's settings and power queries; the read's settings query + `INST?` + power queries | plus the transducer read of §2b step 6 at open and at the read of every id: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR`: 4 round trips) + `SEL?` ×2 + one state line when a factor is selected (§2c, §3) |
+| Per open and per `read({})` | the open's settings and power queries; the read's settings query + `INST?` + power queries | plus the transducer read of §2b step 6 at open and at the read of every id: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR`: 4 round trips) + `SEL?` ×2 + one state line when a factor is selected (§2c, §3); the open sends no state-changing command besides the mode switch (§2b) |
 | Per write | the settings commands (one checked round trip each) + one settings query read-back | unchanged; a `continuous` false write while sweeping adds `INIT:CONT OFF` (1 unchecked write, no read-back); a write that sent settings commands while sweeping stamps the time (§2c); a transducer write adds its `CORR:TRAN` commands and one read-back line (§2c) |
 
 The continuous status poll reads `;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?` with the flags (one round trip, five values), the
@@ -440,7 +443,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `correction.transducer[1].unit`, `correction.transducer[2].unit` | text | the factor's unit by SCPI name: `DBVM`, `DBAM`, `DB` (§3) | r | yes | `correction.transducer` | `CORR:TRAN<c>:UNIT?`; nothing selected: no value | P5p2 |
 | `options`; `power_source` | text; choice | `mains` (`ADAP`), `battery` (`BATT`) | r | no | | `*OPT?` at open; `SYST:POW:SOUR?` | P7a |
 | `battery_percent` | real, % | 0–100; `std::monostate` when none | r | no | | `SYST:POW:STAT?` | P7a |
-| stream `spectrum` | `trace[1]` in the level unit vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT OFF` at idle/close; armed: `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a, P5p1 |
+| stream `spectrum` | `trace[1]` in the level unit vs Hz (zero span: s) | | | | | continuous: `INIT:CONT ON`, `FORM REAL,32` (held across the frames), `TRAC:DATA? TRACE1`, `FORM ASC` + `INIT:CONT ON` at idle/close; armed: `INIT:CONT OFF`, `TRIG:SOUR IMM`, `*CLS;:INIT;*OPC`, `*ESR?`, `TRAC:DATA? TRACE1` | P7a, P5p1 |
 | `generator.output`, `generator.level` | boolean; real, dBm | network analyzer −40 to 0 dBm, 1 dB steps (v1); off in `SAN` (v1 `fsh_plugin.cpp:885`) | rw | yes | `generator.*` | `SOUR:TG:POW` | P7b |
 | `trigger.source`, `trigger.slope`, `input_impedance`, `reference_source` | choices; real, Ω | `free_run`/`external`; `rising`/`falling`; 50, 75; `internal`/`external` (v1) | rw | yes | | fields 17–20 / `TRIG:SOUR`, `TRIG:SLOP`, `INP:IMP`, `ROSC:SOUR` | P7b |
 | network analyzer: `sweep.start/stop` (100 kHz to min(8 GHz, top)), `if_bandwidth`, `generator.level`, stream `s_parameters` | | | | | | `INST NAN`, `FREQ:STAR`, `FREQ:STOP`, `BAND`, `SOUR:TG:POW`, `MEAS:MODE VECT`, `MEAS:FORM MPH` (v1) | P7b |
@@ -450,7 +453,7 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 
 ### Safety ([bench rules](../development/hardware_bench.md))
 
-- P7a switches no generator on; its only generator command is `SOUR:TG:POW -40` (§2b). Port 2 → 10 dB attenuator → port 1 stays cabled; sweep tests see the noise floor.
+- P7a switches no generator on; the plugin sends no generator command (P5z removed the mode switch's `SOUR:TG:POW -40`). Port 2 → 10 dB attenuator → port 1 stays cabled; sweep tests see the noise floor.
 - `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen` sends `INST NAN` and then `SOUR:TG:POW -40` on a raw `TcpSocket`. In between, for under a second, the generator runs
   at its kept level: at most 0 dBm (v1 range), −10 dBm at port 1 (rule 1). In `SAN` the generator is off.
 - Every fixture's teardown, also on failure, closes the device. The network-mode test's teardown then opens with `open_fsh` once more (its mode switch leaves `SAN`,
@@ -516,12 +519,13 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AnFshOnUsbIsListedWithoutConnecting` | none | `UsbDevice{0x0aad, …, product "FSH20"}` → `fsh:172.16.10.10`, `R&S FSH20 on USB`; vendor 0x0483 or product `FSH5` → nothing |
 | `AnotherInstrumentFailsOpen` | loopback | `Driver::open("fsh:127.0.0.1:<p>")` against the Keysight reply: `unsupported`, the §2b message; the server got only `*IDN?` |
 | `AnFshOpens` | `AFshOpens` | label `R&S FSH20 (V3.50)`; `options` `K40,K42,K43,K15,K16`; `mode` `analyzer`; `continuous` true; sequence 1; `read({})` has every readable id, `battery_percent` `monostate` on mains |
-| `AnFshOpenSendsNoResetCommand` | `AFshOpens` | (P5y) the spy's open writes begin with the classified head of §2b — `*IDN?`, `*OPT?`, `*CLS`, `INST?`, `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR IMM`, the settings query, the power queries and the transducer catalog reads — and no reset of a setting the instrument reports |
-| `AnFshOpenedInNetworkModeSwitchesToTheAnalyzer` | `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen`, (b) | sent: `SOUR:TG:POW -40`, `SYST:ERR?`, `INST SAN`, polls, `*CLS` after `SAN`; one `busy_until`, then `not_busy`; label and `mode` as `AnFshOpens` |
+| `AnFshOpenSendsNoResetCommand` | `AFshOpens` | (P5z) the spy's open writes begin with the classified head of §2b — `*IDN?`, `*OPT?`, `*CLS`, `INST?`, the settings query, the power queries and the transducer catalog reads — and no state-changing command besides the mode switch the instrument does not need |
+| `AnFshCloseOfAnIdleDeviceWritesNothing` | `AFshOpens` | (P5z) the destructor of an idle device writes nothing — no pending measurement, no `FORM REAL,32`, no sweeping (§2b) |
+| `AnFshOpenedInNetworkModeSwitchesToTheAnalyzer` | `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen`, (b) | sent: `INST SAN`, `INST?` polls, `*CLS` after `SAN` (no generator command, §2b); one `busy_until`, then `not_busy`; label and `mode` as `AnFshOpens` |
 | `AnFshThatStaysInTheNetworkModeFailsOpen` | same, (b) | `mode_switch_limit` 50 ms: `timeout` within 0.5 s, `not_busy` called; with `close` at the first stop check after `INST SAN`: `cancelled` within 50 ms, `not_busy` called |
 | `AnFshWritesAndReadsBackEverySetting` | `AFshReadsBackEverySetting` | each write: outcome and value as the recorded read-back (M2 values); `changed` holds the read-back differences; the sequence rises by one per write with a `shapes_data` command, not for `continuous` or `mode` `analyzer` |
 | `AnFshSpanBeyondTheModelIsReportedAsTheFshAnswers` | same, its last write | `sweep.span` 30 GHz with `sweep.center` 433.92 MHz: per M2, `rejected` with the `Scpi::command` message and the center `applied`, or `coerced`; no `Error` |
-| `AnFshWriteAppliesEntriesInTheDocumentedOrder` | `AFshWritesEverySettingInOneWrite` | sent commands in the §2c order (`UNIT:POW DBUV` between `INST?` and the window); results in request order |
+| `AnFshWriteAppliesEntriesInTheDocumentedOrder` | `AFshWritesEverySettingInOneWrite` | sent commands in the §2c order (`UNIT:POW DBUV` between `INST?` and the window, `FREQ:MODE SWE` before `FREQ:SPAN`/`FREQ:CENT`, §2b); results in request order |
 | `AnFshWriteThePluginRefusesSendsNothing` | `AFshOpens` | after open, one write: `mode` `network_analyzer`, `options`, `foo`, `rbw` `"x"`, `unit.power` `DUVM`, `correction.transducer[1].select` `NOPE.pritrd`: all `rejected`, nothing sent |
 | `AnFshWritesAndReadsBackTheDisplayRange` | `AFshWritesAndReadsBackTheDisplayRange` | write `display.range` 50: `applied`, the read-back 50; the write's settings-query read-back carries field 21 |
 | `AnFshReadsTheLevelUnitAtOpen` | `AFshWritesAndReadsBackTheLevelUnit` | after the standard write, the read of `unit.power` has the value field 22 of the recording's settings replies holds (`DBM`); the schema's `ref_level` unit is `dBm` and `unit.power` carries the five choices with the symbols as `tag_value`s; the replay itself proves the open wrote no `UNIT:POW`, for every write must equal the next recorded line |
@@ -532,11 +536,11 @@ is the same in every mode: a mode change, also from the front panel, is a `chang
 | `AFshSelectsATransducerFactorAndSwitchesItOn` | `AFshSelectsAndSwitchesATransducerFactor` | the hardware test's calls in its order: the targeted read holds the found values; the `.select` write `applied` with the written file name read back and `schema_changed` false (the axis stands); the combined write all `applied`, the commands sent `SEL` → `ON` → `UNIT:POW DUVM` (§2c order, the request's reverse), `schema_changed` true, `changed` carrying the shifted `ref_level` and `unit.power` (M14); the schema's `unit.power` choices `DUVM`, `V_M`, `W_M2` and `ref_level` unit `dBµV/m` with no range; the frame's channel unit `dBµV/m` and the six transducer ids in the provenance; the `[1].state` false write restores the axis and the five choices; the secondary select, on and off `applied` with the axis untouched; the found selection, state and unit go back |
 | `AnFshWindowWithStartAboveStopIsCoerced` | `AFshCoercesAWindowWithStartAboveStop` | write `sweep.start` above `sweep.stop`: the entries `coerced`, `FREQ:SPAN 10.000` and `FREQ:CENT` sent with the window collapsed onto the written edge (span 10 Hz); write `sweep.stop` below `sweep.start`: coerced likewise; the read-back equals the collapsed window |
 | `AnFshContinuousStatusPollReportsADisplayChange` | `AFshContinuousStatusPollSeesADisplayChange` | replay with the test's `status_interval`: the poll that reads the changed `DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?` values reports `changed` with `ref_level` 66.99 (−40 dBm converted, M11), `display.range` and `unit.power` `DBUV`, the sequence raised by one (`ref_level` and `unit.power` are `shapes_data`) and one `schema_changed`; the frame of that watch carries the channel unit `dBµV`; the next poll, unchanged, reports nothing |
-| `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, `FORM REAL,32`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`, `INIT:CONT OFF` (idle); 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT OFF` (idle) |
-| `AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweepingOff` | `AFshSweepsOnce` | `close` at the first stop check after the first `TRAC:DATA? TRACE1` write: `cancelled`, the pending read is left as it is; destroying the device: the spy's last entries are the writes `FORM ASC` and `INIT:CONT OFF` |
-| `AnFshSweepInZeroSpanAndWithAnAverage` | `AFshSweepsInZeroSpanAndWithAnAverage` | each measurement armed with `single_sweep` as the hardware test does (a call that sends nothing): first frame: `x` in `s`, 0 to the sweep time; second: one `INIT`, one frame, provenance `average` and 4 |
+| `AnFshContinuousSweepBecomesAFrame` | `AFshSweepsOnce` | sent after the window write: `INST?`, `INIT:CONT ON`, `FORM REAL,32`, the trace query — asked again while the device's trace is not ready (§2d step 4) — and `FORM ASC`, `INIT:CONT ON` (idle); 631 floats in dBm; `x` Hz equals the window; provenance has every `shapes_data` id; `time_start <= time`; flags false; no `*ESR?` and no `*CLS;:INIT;*OPC` anywhere; the call ends with `INIT:CONT ON` (idle) |
+| `AnFshCloseDuringAContinuousWatchLeavesTheInstrumentSweeping` | `AFshSweepsOnce` | `close` at the first stop check after the first `TRAC:DATA? TRACE1` write: `cancelled`, the pending read is left as it is; destroying the device: the spy's last entries are the writes `FORM ASC` and `INIT:CONT ON` (the end of its watch, §2d) |
+| `AnFshSweepInZeroSpanAndWithAnAverage` | `AFshSweepsInZeroSpanAndWithAnAverage` | each measurement armed with `single_sweep` as the hardware test does (a call that sends nothing): first frame: `x` in `s`, 0 to the sweep time; second: one `INIT`, one frame, provenance `average` and 4; two `INIT:CONT OFF` and two `TRIG:SOUR IMM` — the sweep state and trigger source each measurement needs (§2d) |
 | `AnFshLongSweepReportsProgressAndNoBusy` | `AFshSweepOfTenSecondsReportsProgress` (no edit; every poll kept, the replay's pauses tied to the recorded counts) | phase 1: `report` fractions never decrease, ≤ 0.99; `busy_until` never called; the frame arrives |
-| `AnFshPauseDuringASweepLeavesItPending` | `AFshSweepsOnce.quiet`, (a) 5 lines between the first `TRAC:DATA? TRACE1` write and its reply's `rx` | `pause` at the first stop check after the first `TRAC:DATA? TRACE1` write (the block read has not started): the call returns `Ok` at once on the pause — it ran the step-3 wait (~120 ms at the recorded sweep time) before the write; next call: the spy's next entry is the reply's first read (the pending query is read, not re-written before its reply), the frame arrives after the device's trace is ready (§2d step 4); one `INIT:CONT ON`; stop checks ≤ 50 ms apart |
+| `AnFshPauseDuringASweepLeavesItPending` | `AFshSweepsOnce.quiet`, (a) 5 lines between the first `TRAC:DATA? TRACE1` write and its reply's `rx` | `pause` at the first stop check after the first `TRAC:DATA? TRACE1` write (the block read has not started): the call returns `Ok` at once on the pause — it ran the step-3 wait (~120 ms at the recorded sweep time) before the write; next call: the spy's next entry is the reply's first read (the pending query is read, not re-written before its reply), the frame arrives after the device's trace is ready (§2d step 4); two `INIT:CONT ON` (the watch's start and the idle end of the resumed call, §2d); stop checks ≤ 50 ms apart |
 | `AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts` | `AFshCloseDuringASweepReturnsWithin200Ms` | `close` after `*ESR?` k = 1: `cancelled` within 50 ms; destroying the device: the spy's last entry is the write `ABOR`, no read after it |
 | `AnFshWriteDuringASweepAbortsItAndDropsTheFrame` | `AFshSweepOfTenSecondsReportsProgress` | phase 3: `ABOR`, `*CLS` sent before `BAND 10000`; sequence +1; `single_sweep` re-arms as the hardware test does; the next frame has the new sequence and `rbw` 10 kHz; no frame between |
 | `AnFshWriteOfContinuousAndReadDuringASweepKeepIt` | same | phases 2 and 4: `read({})` returns values, no `ABOR`; the paused measurement's frame arrives with no second `INIT` |
@@ -565,7 +569,7 @@ Every test is level 1: it needs only the FSH at `RFBENCH_FSH_HOST` (plan P5h; P7
 | `AFshIsDiscoveredAndIdentified` | 1 | `discover` with `configured = {address}`: one entry, label starts `R&S FSH20`, serial non-empty; `Driver::open(address)` succeeds; while open, a raw second connection sends `*IDN?`: reply or refusal logged, then a `read({})` on the open device succeeds (M5) |
 | `AFshOpens` | 1 | `status_interval` 1 s: label `R&S FSH20 (<firmware>)`; `mode` `analyzer`; `sweep.points` 631; `read({})` has every readable id; write `continuous` false; after 1.1 s `acquire` returns `Ok`, then `acquire` once more returns `Ok` |
 | `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen` | 1 | raw `TcpSocket`: `INST NAN`, `INST?` every 1 s until `NAN` (≤ 20 s), `SOUR:TG:POW -40`, close; `open_fsh`: `busy_until` called once, open returns in 10–20 s, `mode` `analyzer` |
-| `AFshSweepsOnce` | 1 | standard write (continuous stays true); `acquire` until one frame — the continuous mode: `INIT:CONT ON`, `FORM REAL,32`, one sweep time + 100 ms, `TRAC:DATA? TRACE1` (asked again while the device's trace is not ready, §2d step 4), idle: `FORM ASC`, `INIT:CONT OFF`: 631 finite levels, `x` equals the window, median below −80 dBm (v1 trace: −99 to −90 dBm, median −94.4), flags false; duration logged |
+| `AFshSweepsOnce` | 1 | standard write (continuous stays true); `acquire` until one frame — the continuous mode: `INIT:CONT ON`, `FORM REAL,32`, one sweep time + 100 ms, `TRAC:DATA? TRACE1` (asked again while the device's trace is not ready, §2d step 4), idle: `FORM ASC`, `INIT:CONT ON`: 631 finite levels, `x` equals the window, median below −80 dBm (v1 trace: −99 to −90 dBm, median −94.4), flags false; duration logged |
 | `AFshSweepsInZeroSpanAndWithAnAverage` | 1 | standard write, `continuous` false, `sweep.span` 0, `sweep_time.auto` false, `sweep_time` 0.1 s, `single_sweep`: one frame, `x` in `s`, 631 values; then `sweep.span` 2 MHz, `sweep_time.auto` true, `trace[1].mode` `average`, count 4, `single_sweep`: one frame, provenance has both (M3, M6) |
 | `AFshReadsBackEverySetting` | 1 | standard write; one write per entry, each read back: center 433.5 MHz; span 4 MHz; start 433 MHz; stop 435 MHz (the window ends at 433–435 MHz); RBW 30 kHz, 4 kHz; `rbw.auto` true, a lone RBW 100 kHz, `rbw.auto` false; VBW 10 kHz; `vbw.auto` true, false; `ref_level` −30; offset 3, 0; attenuation 10, 7; `attenuation.auto` true, a lone attenuation 10, false; preamp true (attenuation range: also 40 dB), false; `sweep_time` 0.0001, 0.001, 0.01 s (manual minimum), 0.5 s; `sweep_time.auto` true; every detector, then every trace mode each preceded by detector `neg_peak` (M8); count 4; `continuous` false, true; `mode` `analyzer`; last: `sweep.center` 433.92 MHz with `sweep.span` 30 GHz; outcomes logged (M1–M3, M8, M9) |
 | `AFshWritesEverySettingInOneWrite` | 1 | one write: the standard entries with `vbw.auto` false, plus `vbw` 10 kHz, `detector` `rms`, `ref_level.offset` 0, `unit.power` `DBUV`, `mode` `analyzer`, `continuous` true, in the reverse of the §2c order: all `applied` or `coerced`, and `schema_changed` when the written unit differs from the one found; then the unit found at the start and `ref_level` −30 go back |
@@ -575,6 +579,7 @@ Every test is level 1: it needs only the FSH at `RFBENCH_FSH_HOST` (plan P5h; P7
 | `AFshRunsInARunnerForSixtySeconds` (`hw_long`) | 1 | standard write, then a `DeviceRunner` (the frames of the first 15 s are continuous reads): ≥ 1 frame within 15 s; a `write` of `rbw` 10 kHz during acquisition delivers its values (the `rbw` write drops a frame held from a read it interrupted); at 15 s `continuous` false: no frame from a new measurement until 55 s — a frame held from a read in progress may arrive right after this write, because `continuous` is no `shapes_data` value; never `unresponsive`; the settings sequence never decreases |
 | `AFshWritesAndReadsBackTheDisplayRange` | 1 | write `display.range` 50: read back 50 (`applied`); restore the value read at the start and read it back |
 | `AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | 1 | (P5y) write `rbw` 10 kHz and `attenuation` 15 dB through the plugin, read them back, close, open again and read them back as the instrument's (§2b): the open resets neither |
+| `AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | 1 | (P5z) the same write, close, then a recorded reopen (`?record` to a temp file): the values stay as the instrument holds them, and every write of the recording is free of the moved commands `INIT:CONT`, `FORM `, `FREQ:MODE`, `TRIG:SOUR ` and `SOUR:TG:POW` (§2b) |
 | `AFshWritesAndReadsBackTheLevelUnit` | 1 | open (the unit is read, none written); standard write; read the unit found; for each unit of the list (`DBM`, `DBUV`, `DBMV`, `V`, `W`, M10): write `unit.power`, expect `applied` and the read-back, and one continuous frame whose channel unit is the symbol and whose median converted back to dBm lies within 3 dB of the dBm frame's median; when the written unit differs from the one found: `schema_changed` and `changed` carrying the converted `ref_level` (M11); restore the unit found at the start and read it back |
 | `AFshSelectsAndSwitchesATransducerFactor` | 1 | open (the catalog and the transducer state are read, §2b); standard write; a **targeted read** of the six `correction.transducer` ids — the selection, state and unit found (§2c's targeted path, no new catalog); the primary factor to switch: `HE200A-500-3000.pritrd` when the catalog holds it (the bench's, 2026-12-11), else the first primary choice whose `.unit` reads `DBVM`, found by selecting the candidates one by one and reading `.unit` (M14: the catalog carries no unit); write `.select` → `applied`, the written file name read back, `schema_changed` false (the axis stands); one **combined write**, request order `{unit.power: DUVM, [1].state: true, [1].select: <the chosen>}` — the reverse of the §2c order — all `applied`, the commands sent `SEL` before `ON` before `UNIT:POW DUVM` (DUVM is accepted only because the factor is on first), `schema_changed` true, `changed` carrying a `ref_level` in `dBµV/m` — the factor's shift, logged as M14 (−30 dBm reads 107.5 dBµV/m with `HE200A-500-3000`) — and `unit.power`; read `unit.power` `DUVM`; one continuous frame whose channel unit is `dBµV/m` and whose provenance carries the six transducer ids; write `[1].state` false: the axis and the five choices come back; the secondary `FSH-Z38` (a catalog choice): select, on, off — `applied`, the axis untouched; **restore**: the selection found — re-selected when it is one of the catalog's ids, and left selected-but-off, said aloud, when it is none (nothing selected or a label the catalog does not name: there is no documented deselect) — the state, the `unit.power` of the axis and the `ref_level` found at the start, and reads them back |
 | `AFshCoercesAWindowWithStartAboveStop` | 1 | write `sweep.start` above `sweep.stop`: the entries `coerced`, the FSH holds the window [start, start + 10 Hz]; write `sweep.stop` below `sweep.start`: `coerced`, it holds [stop − 10 Hz, stop]; restore the window |

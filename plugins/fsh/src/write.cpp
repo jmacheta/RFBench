@@ -302,6 +302,9 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
     add("UNIT:POW " + std::get<std::string>(entry("unit.power")), {"unit.power"});
   }
   if (!window.rejected && !window.entries.empty()) {
+    // The window parameters are the frequency-domain setters (the manual lists FREQ:SPAN under SWEep), and the
+    // instrument prints no FREQ:MODE to read: the write puts it in the mode it needs (§2b).
+    add("FREQ:MODE SWE", {"sweep.start", "sweep.stop", "sweep.span", "sweep.center"});
     add("FREQ:SPAN " + format("%.3f", window.span), {"sweep.start", "sweep.stop", "sweep.span"});
     add("FREQ:CENT " + format("%.3f", window.center), {"sweep.start", "sweep.stop", "sweep.center"});
   }
@@ -393,7 +396,7 @@ Result<bool> FshDevice::apply_mode_write(Progress &progress) {
     return std::unexpected(reply.error());
   }
   if (*reply != "SAN") {
-    if (auto const switched = mode_switch(progress, true); !switched.has_value()) {
+    if (auto const switched = mode_switch(progress); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
     return true;
