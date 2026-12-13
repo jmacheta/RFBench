@@ -1,0 +1,292 @@
+/**
+ * The network analyzer views of doc/webui.md#vna-views: which streams carry S-parameters (from the `vna.parameters`
+ * tag), the formats of a complex reflection or transmission coefficient and the Smith chart geometry. Pure functions,
+ * no Svelte, no canvas; complex data is re and im back to back, as `DecodedChannel` holds it.
+ */
+
+import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
+
+/** The reference impedance the Smith chart and the impedance readout are normalised to. */
+export const z0_ohm = 50;
+
+/**
+ * The S-parameter channel ids a schema names: the `tag_value`s of the choices of its `vna.parameters` parameter.
+ *
+ * @param schema the device schema
+ *
+ * @return the channel ids, empty for a schema without the tag
+ */
+export function sParameterChannels(schema: SchemaJson): Set<string> {
+  const ids = new Set<string>();
+  for (const parameter of schema.parameters ?? []) {
+    if (parameter.tag === "vna.parameters") {
+      for (const choice of parameter.choices ?? []) {
+        for (const id of (choice.tag_value ?? "").split(",")) {
+          if (id.trim() !== "") {
+            ids.add(id.trim());
+          }
+        }
+      }
+    }
+  }
+  return ids;
+}
+
+/**
+ * Whether a stream carries S-parameters: a trace stream whose channels are all named by the schema's `vna.parameters`.
+ *
+ * @param schema the device schema
+ * @param stream the stream
+ *
+ * @return true for an S-parameter stream
+ */
+export function isSParameterStream(schema: SchemaJson, stream: SchemaStream): boolean {
+  const channels = stream.channels ?? [];
+  const named = sParameterChannels(schema);
+  return (stream.kind ?? "trace") === "trace" && channels.length > 0 && channels.every((id) => named.has(id));
+}
+
+/** Whether a channel id is a transmission (`s21`, `s12`) rather than a reflection (`s11`, `s22`). */
+export function isTransmission(id: string): boolean {
+  return /^s\d\d$/.test(id) && id[1] !== id[2];
+}
+
+/** The value of a tile's `channel` setting that shows every channel of the stream. */
+export const all_channels = "all";
+
+/**
+ * The channels a tile shows: its `channel` setting when the stream has it (or `all` where the view allows it), else the
+ * first transmission for a transmission view, else the first reflection, else the first channel.
+ *
+ * @param settings the tile's settings
+ * @param channels the stream's channels
+ * @param transmission whether the view is about transmission (mag + phase, group delay)
+ * @param allowAll whether the view draws several channels at once
+ *
+ * @return the channel ids to draw, in stream order
+ */
+export function shownChannels(settings: Record<string, JsonValue>, channels: string[], transmission: boolean, allowAll: boolean): string[] {
+  const wanted = settings.channel;
+  if (allowAll && wanted === all_channels) {
+    return [...channels];
+  }
+  if (typeof wanted === "string" && channels.includes(wanted)) {
+    return [wanted];
+  }
+  const fallback = channels.find((id) => isTransmission(id) === transmission) ?? channels[0];
+  return fallback === undefined ? [] : [fallback];
+}
+
+/**
+ * The magnitude in dB of each point, 20·log10|S|.
+ *
+ * @param values re and im back to back
+ *
+ * @return one value per point
+ */
+export function magnitudeDb(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    const re = values[2 * index];
+    const im = values[2 * index + 1];
+    out[index] = 10 * Math.log10(re * re + im * im);
+  }
+  return out;
+}
+
+/**
+ * The phase in degrees of each point, wrapped to −180 … 180.
+ *
+ * @param values re and im back to back
+ *
+ * @return one value per point
+ */
+export function phaseDeg(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    out[index] = (Math.atan2(values[2 * index + 1], values[2 * index]) * 180) / Math.PI;
+  }
+  return out;
+}
+
+/**
+ * Unwraps a phase: every step between neighbours larger than 180° is taken as the short way round, so the result is
+ * continuous and starts at the first value.
+ *
+ * @param phase the wrapped phase in degrees
+ *
+ * @return the unwrapped phase in degrees
+ */
+export function unwrapDeg(phase: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(phase.length);
+  let offset = 0;
+  for (let index = 0; index < phase.length; ++index) {
+    if (index > 0) {
+      const step = phase[index] - phase[index - 1];
+      offset -= 360 * Math.round(step / 360);
+    }
+    out[index] = phase[index] + offset;
+  }
+  return out;
+}
+
+/**
+ * The group delay −dφ/dω from the unwrapped phase, as the slope over an aperture of `aperture` points either side
+ * (fewer at the ends).
+ *
+ * @param unwrapped the unwrapped phase in degrees
+ * @param frequencyHz the frequency of each point
+ * @param aperture the points taken either side of each point
+ *
+ * @return the delay in seconds, one per point; NaN where the aperture holds no frequency step
+ */
+export function groupDelay(unwrapped: ArrayLike<number>, frequencyHz: ArrayLike<number>, aperture = 2): Float64Array {
+  const count = unwrapped.length;
+  const out = new Float64Array(count);
+  for (let index = 0; index < count; ++index) {
+    const low = Math.max(0, index - aperture);
+    const high = Math.min(count - 1, index + aperture);
+    const df = frequencyHz[high] - frequencyHz[low];
+    out[index] = df === 0 ? NaN : -(unwrapped[high] - unwrapped[low]) / (360 * df);
+  }
+  return out;
+}
+
+/**
+ * The VSWR of each point, (1 + |Γ|) / (1 − |Γ|); Infinity where |Γ| ≥ 1.
+ *
+ * @param values re and im back to back
+ *
+ * @return one value per point
+ */
+export function vswr(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    const magnitude = Math.hypot(values[2 * index], values[2 * index + 1]);
+    out[index] = magnitude >= 1 ? Infinity : (1 + magnitude) / (1 - magnitude);
+  }
+  return out;
+}
+
+/**
+ * The impedance a reflection coefficient means, Z = Z0·(1 + Γ) / (1 − Γ).
+ *
+ * @param re the real part of Γ
+ * @param im the imaginary part of Γ
+ * @param z0 the reference impedance
+ *
+ * @return resistance and reactance in Ω; Infinity for Γ = 1
+ */
+export function impedance(re: number, im: number, z0 = z0_ohm): { r: number; x: number } {
+  const denominator = (1 - re) * (1 - re) + im * im;
+  if (denominator === 0) {
+    return { r: Infinity, x: Infinity };
+  }
+  // (1 + Γ)(1 − Γ*) / |1 − Γ|²
+  return { r: (z0 * (1 - re * re - im * im)) / denominator, x: (z0 * 2 * im) / denominator };
+}
+
+/**
+ * The reflection coefficient of a normalised impedance, Γ = (z − 1) / (z + 1); the inverse of `impedance`.
+ *
+ * @param r the normalised resistance
+ * @param x the normalised reactance
+ *
+ * @return Γ
+ */
+export function gammaOf(r: number, x: number): { re: number; im: number } {
+  const denominator = (r + 1) * (r + 1) + x * x;
+  return { re: (r * r + x * x - 1) / denominator, im: (2 * x) / denominator };
+}
+
+/** The circle of constant normalised resistance r on the Γ plane: centre (r / (1 + r), 0), radius 1 / (1 + r). */
+export function resistanceCircle(r: number): { cx: number; cy: number; radius: number } {
+  return { cx: r / (1 + r), cy: 0, radius: 1 / (1 + r) };
+}
+
+/** The circle of constant normalised reactance x on the Γ plane: centre (1, 1 / x), radius 1 / |x|; drawn inside |Γ| ≤ 1. */
+export function reactanceCircle(x: number): { cx: number; cy: number; radius: number } {
+  return { cx: 1, cy: 1 / x, radius: 1 / Math.abs(x) };
+}
+
+/** The normalised values the Smith chart's grid draws, as resistance circles and ± reactance arcs. */
+export const smith_grid = [0.2, 0.5, 1, 2, 5];
+
+/**
+ * The point of a complex trace nearest to a point of the Γ plane, for the cursor readout.
+ *
+ * @param values re and im back to back
+ * @param re the real part of the point
+ * @param im the imaginary part of the point
+ *
+ * @return the index of the nearest point, −1 for an empty trace
+ */
+export function nearestPoint(values: ArrayLike<number>, re: number, im: number): number {
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let index = 0; index < values.length / 2; ++index) {
+    const distance = (values[2 * index] - re) ** 2 + (values[2 * index + 1] - im) ** 2;
+    if (distance < bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/**
+ * A y range for a format that is stable from frame to frame: the finite values rounded out to whole `step`s.
+ *
+ * @param series the values of every drawn channel
+ * @param step the rounding step
+ *
+ * @return the range, null when no value is finite
+ */
+export function roundedRange(series: ArrayLike<number>[], step: number): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const values of series) {
+    for (let index = 0; index < values.length; ++index) {
+      if (Number.isFinite(values[index])) {
+        min = Math.min(min, values[index]);
+        max = Math.max(max, values[index]);
+      }
+    }
+  }
+  if (!Number.isFinite(min)) {
+    return null;
+  }
+  const low = Math.floor(min / step) * step;
+  const high = Math.ceil(max / step) * step;
+  return { min: low || 0, max: high === low ? low + step : high || 0 };
+}
+
+/**
+ * The group delay range of the points within `windowDb` of the channel's largest magnitude, where the phase is above
+ * the noise; outside the pass band of a filter the delay of noise would swamp the axis.
+ *
+ * @param delays the delay of each point
+ * @param magnitudes the magnitude in dB of each point
+ * @param windowDb how far below the peak a point still counts
+ *
+ * @return the range, null when no point counts
+ */
+export function delayRange(delays: ArrayLike<number>, magnitudes: ArrayLike<number>, windowDb = 30): { min: number; max: number } | null {
+  let peak = -Infinity;
+  for (let index = 0; index < magnitudes.length; ++index) {
+    peak = Math.max(peak, magnitudes[index]);
+  }
+  const kept: number[] = [];
+  for (let index = 0; index < delays.length; ++index) {
+    if (magnitudes[index] >= peak - windowDb && Number.isFinite(delays[index])) {
+      kept.push(delays[index]);
+    }
+  }
+  if (kept.length === 0) {
+    return null;
+  }
+  const min = Math.min(0, ...kept);
+  const max = Math.max(...kept);
+  const margin = (max - min) * 0.1 || 1;
+  return { min, max: max + margin };
+}

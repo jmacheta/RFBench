@@ -61,6 +61,16 @@
   /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
   const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
 
+  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag (doc/webui.md#vna-views).
+  let uncalibrated = $state(false);
+  $effect(() => {
+    const id = tile.stream;
+    uncalibrated = false;
+    return session.onFrame(id, (frame) => {
+      uncalibrated = frame.header.uncalibrated;
+    });
+  });
+
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
   /** Moves the focus to this tile when it is pressed or when focus enters it. */
@@ -103,6 +113,9 @@
         <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
       {/each}
     </select>
+    {#if uncalibrated}
+      <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
+    {/if}
     {#if session.hasControl}
       <span class="in-control" title="You control {session.deviceName}">in control</span>
     {/if}
@@ -127,7 +140,7 @@
     {:else if !accepted || View === undefined}
       <p>The view {tile.view} does not show the stream {stream.id}.</p>
     {:else}
-      <View {session} {stream} settings={tile.settings} {onSettings} {scheme} />
+      <View {session} {stream} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
     {/if}
   </div>
 </section>
@@ -160,6 +173,14 @@
     border-radius: var(--radius);
     background: var(--accent);
     color: var(--surface);
+  }
+  .uncal {
+    font-size: 0.75em;
+    padding: 0 0.4em;
+    border-radius: var(--radius);
+    border: 1px solid var(--text-dim);
+    color: var(--text-dim);
+    white-space: nowrap;
   }
   .thead {
     display: flex;

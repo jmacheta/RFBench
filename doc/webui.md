@@ -93,8 +93,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     pending beside their field.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
-- **Plots**: one trace tile per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
-  formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
+- **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
   with the channel unit, and — when the Details key is pressed — the
   provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
@@ -144,7 +144,8 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
-  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels. A device's offers are its
+  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels and is no S-parameter
+  stream ([VNA views](#vna-views)). A device's offers are its
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
@@ -178,6 +179,40 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   from preset 1. A tab's title is the display names of its devices; a tab may mix devices.
 - **Tabs** above the grid: select, close (not the last) and `+` (new tab with the start layout of the focused device).
   Tabs, sizes, views and tile settings persist per browser.
+
+## VNA views
+
+Views of an S-parameter stream (`lib/vna.ts`, `VnaPlot.svelte`, `VnaChart.svelte`). A stream is one when it is a
+`trace` stream whose channels are all named by the `tag_value`s of the choices of the schema's `vna.parameters`
+parameter (`s11,s21`, …); nothing else about the device is looked at.
+
+- The views, in preset order: `vna_logmag` Log mag (20·log10|S|, dB), `vna_smith` Smith, `vna_magphase` Mag + phase
+  (magnitude on the left axis, phase on the right), `vna_vswr` VSWR ((1 + |Γ|) / (1 − |Γ|), axis 1 to at most 10),
+  `vna_phase` Phase (degrees, wrapped to ±180°, or unwrapped with the Unwrap checkbox), `vna_polar` Polar (|S| and
+  angle), `vna_delay` Group delay (−dφ/dω from the unwrapped phase over ±2 points, in ns; the axis spans the points
+  within 30 dB of the channel's peak, so the noise outside a filter's pass band does not swamp it). So the 2×2 preset
+  of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR.
+- Each tile has a Channel select, kept in the tile's settings (`channel`, and `unwrap`): one channel, or All on log mag,
+  phase, VSWR and group delay. Without a setting a tile shows the first reflection (S11), and Mag + phase and Group
+  delay the first transmission (S21).
+- The cartesian views are uPlot plots with the trace view's axis sizes and colours; the dB axis rounds out to 10 dB,
+  the unwrapped phase to 90°, so the axes do not move from frame to frame.
+- Smith and polar are drawn on a canvas at the device pixel ratio, in the `--uplot-*` colours of the scheme: the Smith
+  grid has the resistance circles and reactance arcs 0.2, 0.5, 1, 2, 5 normalised to Z0 = 50 Ω, labelled on the real
+  axis and the rim; the polar grid has |S| circles every 0.2 and angle lines every 30°. A dot marks the sweep's first
+  point.
+- Under every view a readout line shows the point under the cursor: the frequency and the values on the cartesian
+  views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
+  marker readout of the measurement layer (doc/plan.md#p6) goes beside it.
+- The card's Bandwidth key holds `vna.if_bandwidth` with the analyzers' RBW.
+- Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
+  header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
+- Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
+  either way, the group delay of a linear phase, VSWR, Γ to Z and back, every point of constant R or X on its circle,
+  the nearest point, the axis ranges); `e2e/vna.spec.ts` on its own server (port 18400) with `sim:vna`: the 2×2 preset
+  and every view drawing (non-blank canvas), a channel and a view per tile with Unwrap, a window write reaching every
+  tile, the card chip and the tile chips of an uncalibrated and a calibrated device, the Smith readout, and the
+  screenshots `test-results/vna-1920x1080.png` and `vna-1366x768.png`.
 
 ## Tests
 

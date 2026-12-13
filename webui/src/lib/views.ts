@@ -6,6 +6,7 @@
 
 import type { Offer } from "./layout";
 import type { SchemaJson, SchemaStream } from "./panel";
+import { isSParameterStream } from "./vna";
 
 /** One view: its id (kept in layout files), its label and the test for a stream it can show. */
 export interface ViewDef {
@@ -27,10 +28,23 @@ function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
 }
 
-/** The views, in the order a preset fills its tiles with them. */
+/** A trace stream that is no S-parameter stream: the S-parameter views show those. */
+const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean => isTrace(schema, stream) && !isSParameterStream(schema, stream);
+
+/**
+ * The views, in the order a preset fills its tiles with them; for an S-parameter stream the 2×2 preset gives S11 log
+ * magnitude, S11 Smith, S21 magnitude and phase and S11 VSWR (doc/webui.md#vna-views).
+ */
 export const views: ViewDef[] = [
-  { id: "trace", label: "Trace", accepts: isTrace },
-  { id: "waterfall", label: "Waterfall", accepts: isTrace },
+  { id: "trace", label: "Trace", accepts: isSpectrum },
+  { id: "waterfall", label: "Waterfall", accepts: isSpectrum },
+  { id: "vna_logmag", label: "Log mag", accepts: isSParameterStream },
+  { id: "vna_smith", label: "Smith", accepts: isSParameterStream },
+  { id: "vna_magphase", label: "Mag + phase", accepts: isSParameterStream },
+  { id: "vna_vswr", label: "VSWR", accepts: isSParameterStream },
+  { id: "vna_phase", label: "Phase", accepts: isSParameterStream },
+  { id: "vna_polar", label: "Polar", accepts: isSParameterStream },
+  { id: "vna_delay", label: "Group delay", accepts: isSParameterStream },
 ];
 
 /**
