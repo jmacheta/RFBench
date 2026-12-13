@@ -707,7 +707,7 @@ Extensions:
 - Q9: EMI receiver and advanced measurements: research what R&S (ESR, ESW, ESL, FSH/FPH EMI options), Keysight (MXE,
   N9048), Rigol, Siglent and Tekbox offer (scan tables, CISPR detectors and bandwidths, limit lines of the standards,
   transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
-  ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. [ ]
+  ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. Research [x] doc/research/ (steps Q9a–Q9l, owner questions); scope [ ].
 - Q10: IQ mode for the SDRs (and the RSA when it can be attached): research what a real-time analyzer offers, then
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback. Last but one. [ ]
 - Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
