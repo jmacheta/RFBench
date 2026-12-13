@@ -983,6 +983,55 @@ TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   EXPECT_TRUE(provenance_value(frame, "battery") == nullptr);
 }
 
+// Q3: the zero-span session (start equal to stop) gives the frame's x in s from 0 to the sweep time the device holds
+// (device model §6); the unit test replays the hardware session of the same name.
+TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
+  auto session = open_session("ATinySaZeroSpanScanHasATimeAxis");
+  ASSERT_TRUE(session->ok());
+  // the session's own start state: the hardware test read these five values before its write, and the replay holds the
+  // read's queries (§5: the unit test replays the session byte-exactly)
+  auto const before =
+      session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}},
+                             session->progress());
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  auto const batch = session->device().write({{Id{"sweep.start"}, Value{100e6}},
+                                              {Id{"sweep.stop"}, Value{100e6}},
+                                              {Id{"sweep.points"}, Value{std::int64_t{50}}},
+                                              {Id{"rbw"}, Value{10e3}},
+                                              {Id{"sweep_time"}, Value{0.2}}},
+                                             session->progress());
+  ASSERT_TRUE(batch.has_value()) << batch.error().message;
+  // the device's answer to the sweep time write; the frame's x ends there (§2b)
+  auto const time_result = std::ranges::find_if(batch->results,
+                                                [](WriteResult const &result) { return result.id == "sweep_time"; });
+  ASSERT_NE(time_result, batch->results.end());
+  double const held_s = std::get<double>(time_result->value);
+  session->progress().pause_after_frames(1);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const frames = session->progress().frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &frame = *frames[0];
+  EXPECT_EQ(frame.x.unit, "s");
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, held_s);
+  EXPECT_EQ(grid->count, 50U);
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_TRUE(data != nullptr);
+  EXPECT_EQ(data->size(), 50U);
+  for (float const level : *data) {
+    EXPECT_TRUE(std::isfinite(level)) << level;
+  }
+  // the provenance carries the sweep's settings as always (§6.2)
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.center")), 100e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.span")), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep_time")), held_s);
+}
+
 TEST(TinySa, ATinySaLongScanReportsBusy) {
   auto session = open_session("ATinySaScanLongerThanTenSecondsReportsBusy");
   ASSERT_TRUE(session->ok());

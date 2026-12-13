@@ -130,6 +130,7 @@ struct Scan {
   std::uint64_t sequence = 1;  // the settings sequence when the scan was sent
   double start_hz = 0;         // the window the scan was told to sweep
   double stop_hz = 0;
+  double sweep_time_s = 0; // the sweep time the scan was told to take; the x axis of a zero-span frame (§2b)
   std::int64_t points = 0;
   SteadyTime scan_start{};
   SteadyTime announced_end{}; // the end the plugin announced, or the overdue threshold before the first announcement

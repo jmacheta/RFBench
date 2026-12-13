@@ -219,7 +219,8 @@ awaited; every wait checks `stop_requested()` at least every 50 ms.
    list), `unit` `Hz`; 1001 points. `s_parameters` stream: channels `s11`, `s21` (and `s12`, `s22` with `full`), complex linear, `x` in Hz. `provenance` carries every
    `shapes_data` value; `settings_sequence` the sequence at the start; `overload` the ADC overload flag; `uncalibrated` true in the network analyzer mode when `VNA:CAL:ACTIVE?` was `None`
    at the start, from the copy of step 1 (false in the analyzer mode: the GUI applies no user calibration there). A zero-span window has `x` in `s`, a power sweep in `dBm` (the frame's axis follows what the
-   GUI reports; Q11).
+   GUI reports; Q11). The device model §6 defines zero span as the level at the center against time (`Grid{0, sweep_time, count}` in `s`); what the GUI reports at span 0 is open (Q11), and delivering the
+   definition goes with Q4 (the native USB driver), not now — today the plugin maps a zero-span window onto `x` in `s` with the GUI's per-point frequencies and nothing more.
 6. **Idle, pause, close.** `idle`: write `X:ACQ:STOP` (checked), the pending sweep is dropped and the stimulus is off (only when a sweep is pending or the GUI runs). `pause`: return at once, the sweep stays pending and the GUI
    finishes it; the next call reads it. `close`: return at once; the destructor ends the session (§2b).
 
@@ -410,7 +411,7 @@ Not settled without a receiver, a second program or another condition. Each is m
 | Q7 | The GUI listens on every interface (source); `ss -ltn` of the private GUI shows `0.0.0.0:<port>` | `ALibreVnaIsDiscoveredAndOpens` | §1 |
 | Q9 | The `AVERAGE` detector's mean is of power or of voltage (the manual says "average"); the `NORMAL` detector is Rosenfell | analyzer against a CW tone from the LibreSDR | §4 |
 | Q10 | |S11| of port 1 → 3 dB → LibreSDR RX1A, uncalibrated: its level; the median |S21| of a thru | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` with the cabling | §5 |
-| Q11 | The x axis of a zero-span and a power sweep, and `FREQ?`/`TIME?`/`POW?` during them | a test with `sweep.span` 0 | §2d |
+| Q11 | The x axis of a zero-span and a power sweep, and `FREQ?`/`TIME?`/`POW?` during them; the device model §6 zero span (the level at the center against time) is what the analyzer mode should deliver — its implementation goes with Q4 | a test with `sweep.span` 0 | §2d |
 | Q15 | `DEV:STA:ADCOVER?` is latched or live, and when the GUI clears it | `ALibreVnaSweepsTheNetworkAnalyzerOnce` with an overload | §2d |
 | Q16 | What the GUI does when the LibreVNA is unplugged during a sweep: `DEV:CONN?` answers `Not connected`, `FIN?` stays `FALSE` | an unplug | §2d |
 | Q18 | Whether `VNA:ACQ:AVGLEV?` counts completed sweeps (guide's table) so the progress of §2d is monotone | `ALibreVnaSweepsTheNetworkAnalyzerOnce` with 4 averages | §2d |

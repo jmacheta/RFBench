@@ -67,6 +67,9 @@ struct Fake {
   // ---- read script ----
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
   double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
+  double tone_amplitude_mod = 0;  // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
+  double tone_mod_rate_hz = 0;    // the modulation rate in Hz; t runs on the fake's stream clock
+  int burst_reads = 0;            // the tone is on for the first n read_stream calls and off after; 0 keeps it on
   double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes (§3b)
   double noise_sigma = 0;         // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
   int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
@@ -107,6 +110,9 @@ struct Fake {
     frequency_writes.clear();
     tone_bin = 0;
     tone_amplitude = 1.0;
+    tone_amplitude_mod = 0;
+    tone_mod_rate_hz = 0;
+    burst_reads = 0;
     dc_amplitude = 0.0;
     noise_sigma = 0;
     rng.seed(20261212); // the noise generator restarts with the script, so a test's frames are reproducible
@@ -202,6 +208,17 @@ struct Fake {
     // The distribution is only constructed with a positive sigma (the debug assertions refuse 0); draws happen only
     // when noise_sigma is set, so a test without noise never touches the generator.
     std::normal_distribution<double> noise(0.0, noise_sigma > 0 ? noise_sigma : 1.0);
+    // The tone's amplitude over the block: the burst switch and the AM envelope, whose time runs on the fake's clock.
+    double const block_start_s = static_cast<double>(stream_time_ns) / 1e9;
+    double const rate = sample_rate > 0 ? sample_rate : 1.0;
+    bool const burst_on = burst_reads == 0 || count <= static_cast<int>(burst_reads);
+    auto amplitude_at = [&](std::size_t sample) {
+      double const envelope = tone_amplitude_mod > 0
+                                  ? 1.0 + tone_amplitude_mod * std::cos(two_pi * tone_mod_rate_hz *
+                                                                        (block_start_s + static_cast<double>(sample) / rate))
+                                  : 1.0;
+      return tone_amplitude * (burst_on ? envelope : 0.0);
+    };
     if (cs16_stream) {
       // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
       auto *out16 = static_cast<std::int16_t *>(buffer);
@@ -210,8 +227,9 @@ struct Fake {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-        out16[2 * sample] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::cos(phase) + dc + ni * full_scale));
-        out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(tone_amplitude * full_scale * std::sin(phase) + nq * full_scale));
+        double const amplitude = amplitude_at(sample);
+        out16[2 * sample] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::cos(phase) + dc + ni * full_scale));
+        out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::sin(phase) + nq * full_scale));
       }
     } else {
       auto *out = static_cast<std::complex<float> *>(buffer);
@@ -219,8 +237,9 @@ struct Fake {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-        out[sample] = std::complex<float>(static_cast<float>(tone_amplitude * std::cos(phase) + dc_amplitude + ni),
-                                          static_cast<float>(tone_amplitude * std::sin(phase) + nq));
+        double const amplitude = amplitude_at(sample);
+        out[sample] = std::complex<float>(static_cast<float>(amplitude * std::cos(phase) + dc_amplitude + ni),
+                                          static_cast<float>(amplitude * std::sin(phase) + nq));
       }
     }
     // The fake's stream clock: every block covers num_elems samples at the current sample rate.

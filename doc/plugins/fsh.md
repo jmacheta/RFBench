@@ -394,7 +394,7 @@ call continues without a second `INIT`.
 set; `overload` when the second has bit 2 (IF overload). In continuous mode the flags come from the status poll (step 1), false before the first.
 
 **Frame** (stream `spectrum`, channel `trace[1]`): `x` is `Grid{center − span/2, center + span/2, 631}` in `Hz` from the window at the start (zero span:
-`Grid{0, sweep_time, 631}` in `s`, M3); 631 `float` in the selected level unit, the channel's `unit` carrying its symbol (the FSH returns
+`Grid{0, sweep_time, 631}` in `s`, M3 — the device model §6 definition); 631 `float` in the selected level unit, the channel's `unit` carrying its symbol (the FSH returns
 the trace in the unit of `UNIT:POW`, K40 `TRAC:DATA?`; M12); `time_start` at the `INIT` write, `time` when bit 0 was seen; the sequence at the start; no
 `device_sweep_count`; `provenance` every `shapes_data` parameter as read back before the start — `unit.power`, the trigger source, the slope, the impedance and the reference source among them — and the five `device.position` values with
 the position the plugin's copy holds at the start (no value while no fix is valid, device model §6.2); `complete` true, `gap` false, `info` empty. In continuous mode

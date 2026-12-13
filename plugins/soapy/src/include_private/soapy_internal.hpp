@@ -51,6 +51,10 @@ constexpr double default_span_hz = 2e6;
 constexpr double default_rbw_hz = 10e3;
 constexpr double default_ref_level_dbfs = 0.0;
 constexpr double default_display_range_db = 100.0;
+// The zero-span sweep time the open starts at and the range of sweep_time (§4): one sweep of the power envelope.
+constexpr double default_sweep_time_s = 0.1;
+constexpr double min_sweep_time_s = 0.01;
+constexpr double max_sweep_time_s = 600.0;
 // The 100 MHz the plugin falls back to: the center the window starts at before the open places it around the LO it
 // reads, and the value an out-of-range frequency read is replaced with (§2c step 4).
 constexpr double default_frequency_hz = 100e6;
@@ -167,7 +171,7 @@ public:
 private:
   // The §3b derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
-  [[nodiscard]] bool derive_rate(Derivation &derived, double guard) const;
+  [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] bool derive_lo(Derivation &derived, double guard) const;
   static void derive_fft_size(Derivation &derived, double enbw, double rbw);
@@ -209,6 +213,7 @@ private:
   [[nodiscard]] device::WriteResult write_detector(device::Value const &value);
   [[nodiscard]] device::WriteResult write_trace_mode(device::Value const &value);
   [[nodiscard]] device::WriteResult write_average_count(device::Value const &value);
+  [[nodiscard]] device::WriteResult write_sweep_time(device::Value const &value);
   // The derivation of §3b and the result filling that follows the entries (read_write.cpp).
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
@@ -223,6 +228,14 @@ private:
   void average_frame(std::vector<float> &values);
   [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap);
   [[nodiscard]] device::Frame make_trace_frame(std::size_t count, bool gap);
+  // The block's FFT magnitude in dBFS (§3): window, radix-2, fft-shift — the front half of the trace frame, shared with
+  // the zero-span sweep's envelope.
+  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count);
+  // The blocks one zero-span sweep accumulates: the sweep time in blocks of the current rate and FFT size (§3).
+  [[nodiscard]] std::size_t zero_span_blocks() const;
+  // One fresh block's delivery of the zero-span run (§3): its level at the center feeds the sweep's envelope, and at the
+  // sweep's end the frame goes out and the accumulation restarts.
+  void accumulate_zero_span(device::Sink &sink, std::size_t count, bool gap);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
   // One stepped sweep's block read (§3): the stop is seen between the reads, the stale samples dropped. The sample count
   // on success; `dropped` says a stop ended the read; the error carries readStream's failure.
@@ -276,6 +289,7 @@ private:
   double center_hz = default_frequency_hz;
   double span_hz = default_span_hz;
   double rbw_target_hz = default_rbw_hz; // the requested RBW; the value reads back as the resolved one (§3b step 5)
+  double sweep_time_s = default_sweep_time_s; // the zero-span sweep's length (§4); it shapes the zero-span frame only
 
   // the display values, plugin-side (§4)
   double ref_level = default_ref_level_dbfs;
@@ -297,6 +311,10 @@ private:
   std::vector<double> max_hold;
   std::vector<double> min_hold;
   std::deque<std::vector<double>> power_ring; // the last average_count frames' power, for the average mode
+
+  // the zero-span sweep's accumulated block levels and the gap seen in them (§3); both restart with the settings sequence
+  std::vector<float> zero_span_levels;
+  bool zero_span_gap = false;
 
   // the stream and its buffers, reused across frames (§3)
   void *stream = nullptr;

@@ -518,6 +518,48 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAtOneHundredMHz) {
                *std::ranges::max_element(*magnitude));
 }
 
+// P5h2 basic tier: the zero-span frame's shape (device model §6): the x axis is time from 0 to the sweep time, the
+// points the written count; no assertion on what the RF input sees.
+TEST_F(SoapyHardware, ALimeSdrZeroSpanFrameHasATimeAxis) {
+  open();
+  auto const report = written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
+                               {Id{"sweep_time"}, Value{0.5}}, {Id{"sweep.points"}, Value{std::int64_t{101}}}});
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  EXPECT_EQ(frame.stream, "trace");
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBFS");
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_EQ(magnitude->size(), 101U);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "s");
+  EXPECT_EQ(grid->count, 101U);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, 0.5);
+  // the LO sits below the center — the window is zero-width there — so the measured level is above the DC spike (§3b)
+  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
+  ASSERT_TRUE(back.has_value());
+  double const lo_hz = real(*back, "rf.frequency");
+  EXPECT_LT(lo_hz, 100e6) << "the LO is not below the center";
+  std::println("[zero span] {} points, axis 0..{} s, LO {} Hz, max {:.1f} dBFS", static_cast<std::size_t>(grid->count), grid->stop,
+               lo_hz, *std::ranges::max_element(*magnitude));
+  // the settings go back to what the session found (bench rules: leave them as found)
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
+           {Id{"sweep_time"}, Value{0.1}}});
+}
+
 // P5h2 advanced tier: the "an FM station" assertion is about what the RF input sees, so the test runs only with the
 // setup lime_fm_antenna (an FM antenna on LNAW).
 TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
@@ -525,7 +567,7 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=lime_fm_antenna is not set (an FM antenna on LNAW)";
   }
   open();
-  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 96–104 MHz at RBW 10 kHz (§3b)
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 96–104 MHz at RBW 300 kHz (§3b)
   auto const schema = dev().schema();
   std::string fm_antenna;
   for (Parameter const &param : schema.parameters) {
@@ -578,6 +620,92 @@ TEST_F(SoapyHardware, ALimeSdrTraceFrameAcrossTheFmBand) {
   double const first_max = *std::ranges::max_element(magnitude->begin(), magnitude->begin() + static_cast<std::ptrdiff_t>(edge));
   double const last_max = *std::ranges::max_element(magnitude->end() - static_cast<std::ptrdiff_t>(edge), magnitude->end());
   std::println("[fm] median {:.1f} dBFS, first {} max {:.1f}, last {} max {:.1f}", median_dbfs, edge, first_max, edge, last_max);
+}
+
+// P5h2 advanced tier: at an FM station's frequency the zero-span level agrees with the same device's spectrum peak. The
+// 300 kHz RBW request (240 kHz resolved, §3b steps 4 and 5) holds the station's ±75 kHz deviation, so its envelope is
+// flat and the zero-span median reads its power; the median stood 0.7–1.7 dB below the peak (2026-12-13), so 4 dB covers
+// the bin quantization and the station's drift. Both runs report their resolved RBW, and a flat-density signal would
+// read 10·log10(rbw_spectrum / rbw_zero) dB higher in the spectrum, so that offset is applied.
+TEST_F(SoapyHardware, ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
+  if (!test_support::rf_setup("lime_fm_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=lime_fm_antenna is not set (an FM antenna on LNAW)";
+  }
+  open();
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md); the window 96–104 MHz at RBW 300 kHz (§3b)
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &param : schema.parameters) {
+    if (param.id == "antenna") {
+      for (Choice const &choice : param.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}},
+           {Id{"rbw"}, Value{300e3}}});
+  CountingSink spectrum_sink;
+  spectrum_sink.stop_after_trace();
+  spectrum_sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const spectrum_run = dev().acquire(spectrum_sink);
+  EXPECT_TRUE(spectrum_run.has_value()) << (spectrum_run.has_value() ? "" : spectrum_run.error().message);
+  ASSERT_TRUE(spectrum_sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &spectrum = *spectrum_sink.first_trace();
+  auto const *spectrum_levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
+  auto const *spectrum_grid = std::get_if<Grid>(&spectrum.x.points);
+  ASSERT_NE(spectrum_levels, nullptr);
+  ASSERT_NE(spectrum_grid, nullptr);
+  auto const peak = std::ranges::max_element(*spectrum_levels);
+  auto const peak_index = static_cast<std::size_t>(peak - spectrum_levels->begin());
+  double const peak_hz = spectrum_grid->start +
+                         ((spectrum_grid->stop - spectrum_grid->start) * static_cast<double>(peak_index) /
+                          static_cast<double>(spectrum_grid->count - 1));
+  double const peak_dbfs = *peak;
+  std::println("[fm zero] the spectrum peaks at {:.3f} MHz with {:.1f} dBFS", peak_hz / 1e6, peak_dbfs);
+  EXPECT_GT(peak_dbfs, -80.0) << "no FM station on the antenna (the bench has one on LNAW)";
+
+  // The zero span at the station's frequency: the same RBW, a 0.5 s sweep.
+  auto const zero_report = written({{Id{"sweep.center"}, Value{peak_hz}}, {Id{"sweep.span"}, Value{0.0}},
+                                    {Id{"sweep_time"}, Value{0.5}}});
+  for (WriteResult const &result : zero_report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink zero_sink;
+  zero_sink.stop_after_trace();
+  zero_sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const zero_run = dev().acquire(zero_sink);
+  EXPECT_TRUE(zero_run.has_value()) << (zero_run.has_value() ? "" : zero_run.error().message);
+  ASSERT_TRUE(zero_sink.first_trace().has_value()) << "no zero-span frame arrived";
+  Frame const &zero = *zero_sink.first_trace();
+  EXPECT_EQ(zero.x.unit, "s");
+  auto const *zero_levels = std::get_if<std::vector<float>>(&zero.channels[0].data);
+  ASSERT_NE(zero_levels, nullptr);
+  ASSERT_GT(zero_levels->size(), 10U);
+  std::vector<float> sorted(zero_levels->begin(), zero_levels->end());
+  std::ranges::sort(sorted);
+  double const median_dbfs = sorted[sorted.size() / 2];
+  auto const percentile = [&](double fraction) {
+    auto const position = static_cast<std::size_t>(fraction * static_cast<double>(sorted.size() - 1));
+    return sorted[position];
+  };
+  std::println("[fm zero] the zero-span median at the station is {:.1f} dBFS over {} points (p10 {:.1f} p90 {:.1f} max {:.1f})",
+               median_dbfs, sorted.size(), percentile(0.10), percentile(0.90), sorted.back());
+  double const rbw_spectrum = real(spectrum.provenance, "rbw");
+  double const rbw_zero = real(zero.provenance, "rbw");
+  double const offset_db = 10.0 * std::log10(rbw_spectrum / rbw_zero);
+  std::println("[fm zero] resolved RBW {:.3f} kHz spectrum vs {:.3f} kHz zero span, offset {:.1f} dB", rbw_spectrum / 1e3,
+               rbw_zero / 1e3, offset_db);
+  EXPECT_LE(std::abs((median_dbfs - peak_dbfs) + offset_db), 4.0)
+      << "the zero-span level and the spectrum peak disagree by more than the RBW offset ± 4 dB";
+
+  // the settings go back to what the session found (bench rules: leave them as found)
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
+           {Id{"sweep_time"}, Value{0.1}}});
 }
 
 TEST_F(SoapyHardware, ALimeSdrMaxHoldIsAtLeastClearWrite) {
@@ -1102,9 +1230,50 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameAtOneHundredMHz) {
                static_cast<std::size_t>(grid->count), grid->start, grid->stop, lo_hz, *std::ranges::max_element(*magnitude));
 }
 
+// P5h2 basic tier: the zero-span frame's shape (device model §6): the x axis is time from 0 to the sweep time, the
+// points the written count; no assertion on what the RF input sees.
+TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
+  auto const report = written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
+                               {Id{"sweep_time"}, Value{0.5}}, {Id{"sweep.points"}, Value{std::int64_t{101}}}});
+  for (WriteResult const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &frame = *sink.first_trace();
+  EXPECT_EQ(frame.stream, "trace");
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  EXPECT_EQ(frame.channels[0].unit, "dBFS");
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  ASSERT_EQ(magnitude->size(), 101U);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(frame.x.unit, "s");
+  EXPECT_EQ(grid->count, 101U);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, 0.5);
+  // the LO sits below the center — the window is zero-width there — so the measured level is above the DC spike (§3b)
+  auto const back = dev().read(std::vector<Id>{"rf.frequency"}, progress);
+  ASSERT_TRUE(back.has_value());
+  double const lo_hz = real(*back, "rf.frequency");
+  EXPECT_LT(lo_hz, 100e6) << "the LO is not below the center";
+  std::println("[zero span {}] {} points, axis 0..{} s, LO {} Hz, max {:.1f} dBFS", GetParam(),
+               static_cast<std::size_t>(grid->count), grid->stop, lo_hz, *std::ranges::max_element(*magnitude));
+  // the settings go back to what the session found (bench rules: leave them as found)
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
+           {Id{"sweep_time"}, Value{0.1}}});
+}
+
 TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
-  // RX1A goes to the LibreVNA and carries no antenna (doc/development/hardware_bench.md): the test checks the axis and
-  // that no DC spike sits in the window — the bin at the LO is outside it (§3b) — and expects no signal.
+  // The test checks the axis and that no DC spike sits in the window — the bin at the LO is outside it (§3b); what the
+  // antenna on RX1A (doc/development/hardware_bench.md) picks up is not asserted.
   written({{Id{"sweep.start"}, Value{99e6}}, {Id{"sweep.stop"}, Value{101e6}}});
   CountingSink sink;
   sink.stop_after_trace();
@@ -1176,8 +1345,8 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
   }
   // The window 400–500 MHz at RBW 100 kHz (§3b step 8): wider than one capture at the step rate (8 MS/s), so the sweep
-  // runs 45 LO steps stitched into one trace frame. RX1A goes to the LibreVNA (output off, no antenna), so no signal is
-  // expected: the axis and the seams are all the test checks.
+  // runs 45 LO steps stitched into one trace frame. What the antenna on RX1A (doc/development/hardware_bench.md) picks
+  // up is not asserted: the axis and the seams are all the test checks.
   auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}},
                                {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
   for (WriteResult const &result : report.results) {
@@ -1220,6 +1389,74 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   double const peak = *std::ranges::max_element(*magnitude);
   std::println("[wide sweep {}] {} steps, {} points, {:.2f} s, axis {}..{} Hz, median {:.1f} dBFS, max {:.1f} dBFS", GetParam(),
                n_steps, static_cast<std::size_t>(grid->count), sweep_s, grid->start, grid->stop, median_dbfs, peak);
+}
+
+// P5h2 advanced tier: the zero-span frame at an FM station's frequency on RX1A. The bench's antenna on RX1A carries
+// intermittent signals — across seven runs on 2026-12-13 the spectrum's peak stood 12-25 dB above the zero-span's
+// median and the same frequency read 30-40 dB apart across window widths — so the level agreement the lime FM test
+// asserts cannot be checked here; the file's RX1A precedent (the wide-sweep test asserts no level) stands. The test
+// checks the frame's shape at the station's frequency, prints the level comparison as diagnostics, and skips when the
+// band shows no clear station.
+TEST_P(PlutoHardware, APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis) {
+  if (!test_support::rf_setup("libresdr_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
+  }
+  // The FM band at RBW 10 kHz (§3b): where the antenna on RX1A shows a station, the zero span follows it.
+  written({{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  CountingSink spectrum_sink;
+  spectrum_sink.stop_after_trace();
+  spectrum_sink.deadline(std::chrono::steady_clock::now() + 60s);
+  auto const spectrum_run = dev().acquire(spectrum_sink);
+  EXPECT_TRUE(spectrum_run.has_value()) << (spectrum_run.has_value() ? "" : spectrum_run.error().message);
+  ASSERT_TRUE(spectrum_sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &spectrum = *spectrum_sink.first_trace();
+  auto const *spectrum_levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
+  auto const *spectrum_grid = std::get_if<Grid>(&spectrum.x.points);
+  ASSERT_NE(spectrum_levels, nullptr);
+  ASSERT_NE(spectrum_grid, nullptr);
+  auto const peak = std::ranges::max_element(*spectrum_levels);
+  auto const peak_index = static_cast<std::size_t>(peak - spectrum_levels->begin());
+  double const peak_hz = spectrum_grid->start +
+                         ((spectrum_grid->stop - spectrum_grid->start) * static_cast<double>(peak_index) /
+                          static_cast<double>(spectrum_grid->count - 1));
+  double const peak_dbfs = *peak;
+  std::println("[fm zero {}] the spectrum peaks at {:.3f} MHz with {:.1f} dBFS", GetParam(), peak_hz / 1e6, peak_dbfs);
+  if (peak_dbfs < -70.0) {
+    GTEST_SKIP() << "no clear station on the antenna on RX1A (the bench's antenna is not an FM antenna)";
+  }
+
+  // The zero span at the station's frequency: the same RBW, a 0.5 s sweep; the frame's shape is the check (§6).
+  auto const zero_report = written({{Id{"sweep.center"}, Value{peak_hz}}, {Id{"sweep.span"}, Value{0.0}},
+                                    {Id{"sweep_time"}, Value{0.5}}});
+  for (WriteResult const &result : zero_report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  CountingSink zero_sink;
+  zero_sink.stop_after_trace();
+  zero_sink.deadline(std::chrono::steady_clock::now() + 30s);
+  auto const zero_run = dev().acquire(zero_sink);
+  EXPECT_TRUE(zero_run.has_value()) << (zero_run.has_value() ? "" : zero_run.error().message);
+  ASSERT_TRUE(zero_sink.first_trace().has_value()) << "no zero-span frame arrived";
+  Frame const &zero = *zero_sink.first_trace();
+  EXPECT_EQ(zero.x.unit, "s");
+  auto const *grid = std::get_if<Grid>(&zero.x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, 0.5);
+  auto const *zero_levels = std::get_if<std::vector<float>>(&zero.channels[0].data);
+  ASSERT_NE(zero_levels, nullptr);
+  ASSERT_GT(zero_levels->size(), 10U);
+  EXPECT_TRUE(std::ranges::all_of(*zero_levels, [](float level) { return std::isfinite(level); })) << "a level is not finite";
+  std::vector<float> sorted(zero_levels->begin(), zero_levels->end());
+  std::ranges::sort(sorted);
+  double const offset_db = 10.0 * std::log10(real(spectrum.provenance, "rbw") / real(zero.provenance, "rbw"));
+  std::println("[fm zero {}] the zero-span median at the station is {:.1f} dBFS (max {:.1f}) over {} points, the spectrum "
+               "peak minus the RBW offset {:.1f} dB is {:.1f} dBFS — the agreement is not asserted on RX1A",
+               GetParam(), sorted[sorted.size() / 2], sorted.back(), sorted.size(), offset_db, peak_dbfs - offset_db);
+
+  // the settings go back to what the session found (bench rules: leave them as found)
+  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
+           {Id{"sweep_time"}, Value{0.1}}});
 }
 
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {

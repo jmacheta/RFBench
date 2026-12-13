@@ -226,6 +226,17 @@ std::size_t expected_stepped_points(double start, double span, std::size_t n_ste
   return total;
 }
 
+// The fake's tone_bin that lands the tone at the bin a zero-span crop picks (§3b step 7): the crop of a zero-width
+// window is the single bin centre nearest the center, and the fft-shift puts the fake's bin b at index (b + fft_size/2)
+// mod fft_size.
+std::int64_t zero_span_tone_bin(double lo_hz, double rate, std::int64_t fft_size, double center_hz) {
+  double const bin_hz = rate / static_cast<double>(fft_size);
+  double const post = std::clamp(static_cast<double>(std::lround((center_hz - (lo_hz - rate / 2)) / bin_hz)), 0.0,
+                                 static_cast<double>(fft_size - 1));
+  auto const index = static_cast<std::int64_t>(post);
+  return ((index - fft_size / 2) % fft_size + fft_size) % fft_size;
+}
+
 class Soapy : public testing::Test {
 protected:
   void SetUp() override {
@@ -636,6 +647,109 @@ TEST_F(Soapy, ASoapyTraceFrameAxisIsTheWindow) {
   EXPECT_EQ(grid->count, static_cast<std::uint32_t>(last - first + 1));
 }
 
+// ---- Q3: zero span — the envelope of the level at the center frequency over the sweep time (soapy.md §3b step 7) ----
+
+TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
+  open();
+  // the zero-width window at 100 MHz: the LO sits the guard below it (§3b step 3), the sweep 0.5 s long
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.5}},
+                 {Id{"sweep.points"}, Value{101}}});
+  auto const back = values();
+  double const lo_hz = real(back, "rf.frequency");
+  EXPECT_LT(lo_hz, 100e6) << "the LO — where the DC spike sits — is not below the zero-span window";
+  // the tone at the bin the crop picks, so the frame's levels are the tone's and not the floor's
+  fake::fake().tone_bin = zero_span_tone_bin(lo_hz, real(back, "rf.sample_rate"),
+                                             std::get<std::int64_t>(*find(back, "trace.fft_size")), 100e6);
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  EXPECT_EQ(trace->x.unit, "s");
+  auto const *grid = std::get_if<Grid>(&trace->x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, 0.5);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  EXPECT_EQ(trace->channels[0].unit, "dBFS");
+  EXPECT_EQ(grid->count, static_cast<std::uint32_t>(magnitude->size()));
+  EXPECT_EQ(grid->count, 101U); // the sweep holds more blocks than points, so the frame carries the points
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level); }));
+  EXPECT_NEAR(*std::ranges::max_element(*magnitude), 0.0, 1.0); // a unit-amplitude tone reads 0 dBFS at its bin
+  // the provenance carries the zero-span settings of the sweep (device model §6)
+  EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep.span"), 0.0);
+  EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep_time"), 0.5);
+}
+
+TEST_F(Soapy, ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope) {
+  // the tone amplitude-modulated at 50 % and 100 Hz: its envelope spans 20·log10(1.5) − 20·log10(0.5) = 9.54 dB
+  fake::fake().tone_amplitude_mod = 0.5;
+  fake::fake().tone_mod_rate_hz = 100.0;
+  open();
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.1}}});
+  auto const back = values();
+  fake::fake().tone_bin = zero_span_tone_bin(real(back, "rf.frequency"), real(back, "rf.sample_rate"),
+                                             std::get<std::int64_t>(*find(back, "trace.fft_size")), 100e6);
+  acquire_trace_until(1);
+  auto const frames = probe.frames(); // the frames outlive the pointer into them
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  // 0.1 s holds 225 blocks, below the 1001 points, so the frame carries every block level and traces the envelope
+  auto const [low, high] = std::ranges::minmax(*magnitude);
+  EXPECT_GT(magnitude->size(), 200U);
+  EXPECT_GT(high - low, 7.0F) << "the zero-span frame shows no envelope";
+  EXPECT_LT(high - low, 12.0F) << "the zero-span envelope spans more than the modulation";
+}
+
+TEST_F(Soapy, ASoapyZeroSpanBurstGivesItsOnTimeWithinOneDisplayPoint) {
+  // the tone on for the first 50 blocks of the sweep and off after: the frame's high levels mark the burst's on-time
+  fake::fake().burst_reads = 50;
+  open();
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.05}}});
+  auto const back = values();
+  fake::fake().tone_bin = zero_span_tone_bin(real(back, "rf.frequency"), real(back, "rf.sample_rate"),
+                                             std::get<std::int64_t>(*find(back, "trace.fft_size")), 100e6);
+  acquire_trace_until(1);
+  auto const frames = probe.frames(); // the frames outlive the pointer into them
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  double const rate = real(back, "rf.sample_rate");
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
+  auto const *grid = std::get_if<Grid>(&trace->x.points);
+  ASSERT_NE(grid, nullptr);
+  double const point_s = grid->stop / static_cast<double>(grid->count); // one display point's width
+  std::size_t on_blocks = 0;
+  while (on_blocks < magnitude->size() && (*magnitude)[on_blocks] > -60.0F) {
+    ++on_blocks; // the burst's levels read near 0 dBFS, the ones after it at the floor
+  }
+  double const measured_on_s = static_cast<double>(on_blocks) * point_s;
+  double const true_on_s = 50.0 * static_cast<double>(fft_size) / rate; // 50 blocks of the stream
+  EXPECT_EQ(on_blocks, 50U) << "the burst does not show in the frame's levels";
+  EXPECT_NEAR(measured_on_s, true_on_s, point_s) << "the burst's on-time is off by more than one display point";
+}
+
+TEST_F(Soapy, ASoapySweepTimeWriteIsClampedAndReadsBack) {
+  open();
+  auto const applied = written({{Id{"sweep_time"}, Value{0.25}}});
+  ASSERT_EQ(applied.results.size(), 1U);
+  EXPECT_EQ(applied.results[0].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(std::get<double>(applied.results[0].value), 0.25);
+  auto const clamped = written({{Id{"sweep_time"}, Value{1e9}}});
+  ASSERT_EQ(clamped.results.size(), 1U);
+  EXPECT_EQ(clamped.results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(clamped.results[0].value), 600.0); // the range's highest value (device model §4.2)
+  auto const low = written({{Id{"sweep_time"}, Value{-1.0}}});
+  ASSERT_EQ(low.results.size(), 1U);
+  EXPECT_EQ(low.results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(low.results[0].value), 0.01);
+  auto const back = values({Id{"sweep_time"}});
+  EXPECT_DOUBLE_EQ(real(back, "sweep_time"), 0.01);
+}
+
 TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
   // the fake adds a DC spike at the LO (the LO leakage), stronger than the tone inside the window: a frame that held the
   // spike would peak on it instead of on the tone
@@ -665,16 +779,16 @@ TEST_F(Soapy, ASoapyTheFakeDcSpikeStaysOutsideTheFrame) {
 TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
   open(); // the derived default: FFT 512 at 5.575 MS/s
   EXPECT_EQ(std::get<std::int64_t>(*find(values(), "trace.fft_size")), 512);
-  // RBW 30 kHz: the guard grows to 390 kHz, the rate to 5.975 MS/s, and the FFT size to the power of two closest to
-  // ENBW · rate / rbw = 199.2 (§3b step 5)
+  // RBW 30 kHz: the window alone needs 5.975 MS/s, where even the smallest FFT resolves only 23.3 kHz, so the rate rises
+  // to 256 · rbw / ENBW = 7.68 MS/s and the FFT size is 256 (§3b steps 4 and 5): the RBW is met exactly
   auto const report = written({{Id{"rbw"}, Value{30e3}}});
   ASSERT_EQ(report.results.size(), 1U);
-  EXPECT_EQ(report.results[0].outcome, Outcome::coerced) << "RBW 30 kHz resolves to 23339.8 Hz, not 30 kHz";
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   auto const back = values();
-  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 5.975e6);
+  EXPECT_DOUBLE_EQ(real(back, "rf.sample_rate"), 7.68e6);
   EXPECT_EQ(std::get<std::int64_t>(*find(back, "trace.fft_size")), 256);
   // the read-back RBW is the resolved number ENBW · rate / FFT size, never "auto"
-  EXPECT_DOUBLE_EQ(real(back, "rbw"), 5.975e6 / 256.0);
+  EXPECT_DOUBLE_EQ(real(back, "rbw"), 30e3);
 }
 
 // ---- P5s2: wide windows swept in LO steps and stitched into one frame (soapy.md §3b step 8) ----
@@ -1400,6 +1514,18 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   ASSERT_NE(channel, nullptr);
   EXPECT_DOUBLE_EQ(channel->ranges[0].min, 0);
   EXPECT_DOUBLE_EQ(channel->ranges[0].max, 0) << "the module exposes one channel";
+}
+
+// §3b step 4: a wide RBW raises the rate so the smallest FFT resolves it, but never the plutosdr's above the 8 MS/s its
+// link sustains; the RBW is coerced there instead.
+TEST_F(Soapy, ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate) {
+  fake::fake().set_pluto();
+  open();
+  auto const report = written({{Id{"sweep.span"}, Value{0.0}}, {Id{"rbw"}, Value{300e3}}});
+  auto const rbw = std::ranges::find_if(report.results, [](WriteResult const &result) { return result.id == "rbw"; });
+  ASSERT_NE(rbw, report.results.end());
+  EXPECT_EQ(rbw->outcome, Outcome::coerced);
+  EXPECT_LE(real(values(), "rf.sample_rate"), 8e6);
 }
 
 TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {

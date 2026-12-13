@@ -48,7 +48,9 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   derived.span = span;
   double const enbw = enbw_of(window);
   double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
-  if (!derive_rate(derived, guard)) {
+  // the smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate (§3b step 4)
+  double const rbw_rate = static_cast<double>(1U << static_cast<unsigned>(fft_size_min_exp)) * rbw / enbw;
+  if (!derive_rate(derived, guard, rbw_rate)) {
     return derived;
   }
   derive_bandwidth(derived);
@@ -62,9 +64,10 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 
 // The sample rate the window needs (§3b steps 2 and 4): the device's highest rate when the window is wider than one
 // capture — swept in LO steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44
-// MS/s capture (measured 2026-12-12); else the smallest achievable rate at or above f_min, so a rate inside a range gap
-// moves to the next range above it. False with the rejection when no range holds the window.
-bool SoapyDevice::derive_rate(Derivation &derived, double guard) const {
+// MS/s capture (measured 2026-12-12); else the smallest achievable rate at or above f_min, which holds the window and
+// lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range above it. False with the
+// rejection when no range holds the window.
+bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const { // NOLINT(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
   auto const rate_bounds = bounds_of(sample_rate_range);
   if (rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
     derived.stepped = true;
@@ -74,7 +77,9 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard) const {
     }
     return true;
   }
-  double const f_min = 2 * (derived.span + guard) / usable_band_fraction;
+  // the RBW never raises the plutosdr above the 8 MS/s its link sustains: a wider RBW is coerced there
+  double const rbw_floor = driver_key == "PlutoSDR" ? std::min(rbw_rate, plutosdr_step_rate_hz) : rbw_rate;
+  double const f_min = std::max(2 * (derived.span + guard) / usable_band_fraction, rbw_floor);
   if (!rate_bounds.has_value()) {
     derived.rate = f_min;
     return true;
@@ -205,6 +210,9 @@ CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double ed
 std::size_t SoapyDevice::frame_bin_count() const {
   if (sample_rate <= 0 || fft_size <= 0) {
     return 0;
+  }
+  if (span_hz == 0) {
+    return zero_span_blocks(); // the zero-span frame's points are the sweep's blocks, one bin level each (§3)
   }
   double const start = center_hz - (span_hz / 2);
   double const stop = center_hz + (span_hz / 2);

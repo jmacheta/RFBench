@@ -240,21 +240,24 @@ Frame SoapyDevice::make_iq_frame(std::size_t count, bool gap) {
   return frame;
 }
 
+std::vector<float> SoapyDevice::trace_magnitude(std::size_t count) {
+  // The FFT of the block: window, radix-2, fft-shift, magnitude in dBFS (§3). No allocation but the result's own.
+  std::copy_n(read_buffer.begin(), static_cast<long>(count), fft_buffer.begin());
+  apply_window(fft_buffer, window_coefficients);
+  radix2_fft(fft_buffer);
+  fft_shift(fft_buffer);
+  return magnitude_dbfs(fft_buffer, window_gain);
+}
+
 Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   Frame frame;
   frame.stream = "trace";
   frame.settings_sequence = settings_sequence;
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time;
-  // The FFT of the block: window, radix-2, fft-shift, magnitude in dBFS (§3). No allocation but the frame's own data.
-  std::copy_n(read_buffer.begin(), static_cast<long>(count), fft_buffer.begin());
-  apply_window(fft_buffer, window_coefficients);
-  radix2_fft(fft_buffer);
-  fft_shift(fft_buffer);
-  std::vector<float> magnitude = magnitude_dbfs(fft_buffer, window_gain);
+  std::vector<float> magnitude = trace_magnitude(count);
   // The FFT is cropped to the sweep window (§3b step 7): the frame's x axis is exactly start…stop, the window itself; a
-  // window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
-  // nearest start.
+  // window that holds no bin centre — one narrower than a bin — delivers the single bin centre nearest start.
   double const start = center_hz - (span_hz / 2);
   double const stop = center_hz + (span_hz / 2);
   std::size_t first = 0;
@@ -274,6 +277,44 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   frame.provenance = provenance_now();
   frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   return frame;
+}
+
+std::size_t SoapyDevice::zero_span_blocks() const {
+  if (sample_rate <= 0 || fft_size <= 0) {
+    return 1;
+  }
+  double const blocks = sweep_time_s * sample_rate / static_cast<double>(fft_size);
+  return std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(blocks)));
+}
+
+// One fresh block's delivery of the zero-span run (§3): the level of the block's bin at the center frequency — the crop
+// of §3b step 7's zero span — feeds the sweep's envelope, and at the sweep's end the frame goes out: the envelope
+// decimated to the points by the detector, the trace mode over it, `x` in s from 0 to the sweep time.
+void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) {
+  std::vector<float> magnitude = trace_magnitude(count);
+  CropIndices const crop = crop_indices(frequency, center_hz, center_hz);
+  zero_span_levels.push_back(magnitude[crop.first]);
+  zero_span_gap = zero_span_gap || gap;
+  if (zero_span_levels.size() < zero_span_blocks()) {
+    return; // the sweep is not over yet
+  }
+  Frame frame;
+  frame.stream = "trace";
+  frame.settings_sequence = settings_sequence;
+  frame.time = std::chrono::system_clock::now();
+  frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                                    std::chrono::duration<double>(sweep_time_s));
+  std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), zero_span_levels.size());
+  std::vector<float> detected = detect_points(zero_span_levels, detector, point_count);
+  apply_trace_mode(detected);
+  frame.x = Axis{.points = Grid{.start = 0, .stop = sweep_time_s, .count = static_cast<std::uint32_t>(detected.size())},
+                 .unit = "s"};
+  frame.gap = zero_span_gap;
+  frame.provenance = provenance_now();
+  frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
+  sink.frame(std::move(frame));
+  zero_span_levels.clear();
+  zero_span_gap = false;
 }
 
 // One stepped sweep's block read (§3): the stop is seen between the reads, and the stale samples — the blocks that still
@@ -477,6 +518,15 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   stale_before_ns = 0;
   bool const gap = gap_pending;
   gap_pending = false;
+  if (span_hz == 0) {
+    // The zero-span run: the block feeds the sweep's envelope at the center frequency instead of an iq or a trace frame
+    // (§3); a partial block cannot be transformed, so it only moves the stream time on.
+    if (std::cmp_equal(count, fft_size)) {
+      accumulate_zero_span(sink, count, gap);
+    }
+    iq_time_s += block_s;
+    return;
+  }
   sink.frame(make_iq_frame(count, gap));
   // One trace frame per 1/30 s of stream time at most; the iq frames stay complete (§3).
   if (std::cmp_equal(count, static_cast<std::size_t>(fft_size)) && iq_time_s - last_trace_s >= trace_min_interval_s) {
@@ -519,6 +569,8 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       last_trace_s = -trace_min_interval_s;
       have_stream_time = false; // the restarted run has a clock of its own
       provenance_valid = false;
+      zero_span_levels.clear(); // the zero-span sweep restarts with the run (§3)
+      zero_span_gap = false;
     }
     void *const read_target = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
     StreamRead const read = sdr->read_stream(stream, read_target, read_block, read_timeout_us);

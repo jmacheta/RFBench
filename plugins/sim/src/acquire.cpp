@@ -31,6 +31,11 @@ constexpr double sample_sigma_db = 5.6;
 constexpr double rms_offset_db = 0.0;
 constexpr double rms_sigma_db = 0.5;
 
+// The zero-span envelope of the simulated tone (sim.md): the tone's amplitude is modulated so a zero-span frame carries
+// a visible envelope; the depth is a fraction of the carrier and the rate in Hz.
+constexpr double zero_span_mod_depth = 0.5;
+constexpr double zero_span_mod_hz = 100.0;
+
 // One detector's offset and noise sigma in dB.
 struct DetectorShape {
   double offset_db;
@@ -129,8 +134,13 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   frame.stream = "spectrum";
   frame.settings_sequence = sweep.sequence;
   frame.device_sweep_count = sweeps_done;
+  bool const zero_span = sweep.stop_hz == sweep.start_hz;
   auto const count = static_cast<std::uint32_t>(sweep.points);
-  frame.x = Axis{.points = Grid{.start = sweep.start_hz, .stop = sweep.stop_hz, .count = count}, .unit = "Hz"};
+  if (zero_span) { // zero span: the axis is time from 0 to the sweep time (device model §6)
+    frame.x = Axis{.points = Grid{.start = 0, .stop = sweep.sweep_time_s, .count = count}, .unit = "s"};
+  } else {
+    frame.x = Axis{.points = Grid{.start = sweep.start_hz, .stop = sweep.stop_hz, .count = count}, .unit = "Hz"};
+  }
   frame.time_start = sweep.wall_start;
   frame.time = std::chrono::system_clock::now();
   frame.provenance = {
@@ -160,18 +170,25 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
     held_sequence = sweep.sequence; // hold and average restart with a new settings sequence
   }
   double const floor_dbm = noise_floor_dbm(sweep.rbw_hz);
+  double const center_hz = (sweep.start_hz + sweep.stop_hz) / 2;
+  double const detune_center = (center_hz - sweep.tone_hz) / (sweep.rbw_hz / 2);
   std::normal_distribution<double> unit_noise(0.0, 1.0);
   for (auto [index, detector_name] : enumerate(detectors)) {
     DetectorShape const shape = detector_shape(detector_name);
     std::vector<double> raw(point_count);
     for (auto point : iota(std::size_t{0}, point_count)) {
-      double const frequency_hz =
-          sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * static_cast<double>(point) /
-                            static_cast<double>(point_count - 1));
       double const noise_db = floor_dbm + shape.offset_db + (shape.sigma_db * unit_noise(rng));
-      double const detune = (frequency_hz - sweep.tone_hz) / (sweep.rbw_hz / 2);
+      double const detune = zero_span
+                                ? detune_center
+                                : (sweep.start_hz + ((sweep.stop_hz - sweep.start_hz) * static_cast<double>(point) /
+                                                     static_cast<double>(point_count - 1)) -
+                                   sweep.tone_hz) /
+                                      (sweep.rbw_hz / 2);
       double const tone_shape_db = sweep.tone_dbm - (3.01 * detune * detune);
-      double const power = std::pow(10.0, noise_db / 10.0) + std::pow(10.0, tone_shape_db / 10.0);
+      double const time_s = sweep.sweep_time_s * static_cast<double>(point) / static_cast<double>(point_count - 1);
+      double const modulation = 1.0 + (zero_span_mod_depth * std::cos(two_pi * zero_span_mod_hz * time_s));
+      double const level_db = zero_span ? tone_shape_db + (20.0 * std::log10(modulation)) : tone_shape_db;
+      double const power = std::pow(10.0, noise_db / 10.0) + std::pow(10.0, level_db / 10.0);
       raw[point] = 10.0 * std::log10(power);
     }
     std::vector<double> const trace =

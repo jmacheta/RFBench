@@ -210,6 +210,9 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   if (id == "trace[1].average_count") {
     return write_average_count(value);
   }
+  if (id == "sweep_time") {
+    return write_sweep_time(value);
+  }
   result.outcome = Outcome::rejected;
   result.message = "not writable";
   return result;
@@ -501,6 +504,24 @@ WriteResult SoapyDevice::write_average_count(Value const &value) {
   std::int64_t const clamped = std::clamp<std::int64_t>(*integer, 1, 1000);
   average_count = clamped;
   result.outcome = clamped == *integer ? Outcome::applied : Outcome::coerced;
+  result.value = Value{clamped};
+  return result;
+}
+
+// The write of the zero-span sweep time: clamped into its range (device model §4.2); it shapes the zero-span frame's
+// x axis and its block count (§3).
+WriteResult SoapyDevice::write_sweep_time(Value const &value) {
+  WriteResult result;
+  result.id = "sweep_time";
+  auto const number = real_of(value);
+  if (!number.has_value() || !std::isfinite(*number)) {
+    result.outcome = Outcome::rejected;
+    result.message = "not a number";
+    return result;
+  }
+  double const clamped = std::clamp(*number, min_sweep_time_s, max_sweep_time_s);
+  sweep_time_s = clamped;
+  result.outcome = values_equal(clamped, *number) ? Outcome::applied : Outcome::coerced;
   result.value = Value{clamped};
   return result;
 }

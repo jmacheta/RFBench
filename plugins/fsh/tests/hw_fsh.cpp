@@ -565,6 +565,7 @@ TEST_F(FshHardware, AFshSweepsInZeroSpanAndWithAnAverage) {
   auto const &grid = std::get<Grid>(frames[0]->x.points);
   std::println("[M3] zero-span axis {:.6f} to {:.6f} s, {} points", grid.start, grid.stop, grid.count);
   EXPECT_DOUBLE_EQ(grid.start, 0.0);
+  EXPECT_DOUBLE_EQ(grid.stop, 0.1); // the axis runs to the sweep time the session set (device model §6)
   EXPECT_EQ(std::get<std::vector<float>>(frames[0]->channels[0].data).size(), 631U);
 
   write_ok({{Id{"sweep.span"}, Value{2e6}},

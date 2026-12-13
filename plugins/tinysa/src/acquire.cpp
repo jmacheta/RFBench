@@ -141,6 +141,7 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   scan.sequence = settings_sequence;
   scan.start_hz = start_hz;
   scan.stop_hz = stop_hz;
+  scan.sweep_time_s = sweep_time_s;
   scan.points = points;
   scan.provenance = provenance_now();
   scan.scan_start = std::chrono::steady_clock::now();
@@ -180,7 +181,11 @@ Frame TinySaDevice::build_frame(Scan const &finished) {
   frame.time_start = finished.wall_start;
   frame.time = std::chrono::system_clock::now();
   const auto count = static_cast<std::uint32_t>(finished.levels.size());
-  frame.x = Axis{.points = Grid{.start = finished.start_hz, .stop = finished.stop_hz, .count = count}, .unit = "Hz"};
+  if (finished.start_hz == finished.stop_hz) { // zero span: the axis is time from 0 to the sweep time (§2b)
+    frame.x = Axis{.points = Grid{.start = 0, .stop = finished.sweep_time_s, .count = count}, .unit = "s"};
+  } else {
+    frame.x = Axis{.points = Grid{.start = finished.start_hz, .stop = finished.stop_hz, .count = count}, .unit = "Hz"};
+  }
   frame.channels.push_back(Channel{.id = Id{"trace[1]"}, .unit = "dBm", .data = finished.levels});
   frame.provenance = finished.provenance;
   frame.complete = finished.levels.size() == static_cast<std::size_t>(finished.points);

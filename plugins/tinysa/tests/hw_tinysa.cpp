@@ -208,6 +208,10 @@ protected:
   }
 
   void TearDown() override {
+    if (device != nullptr && !restore_settings.empty()) {
+      auto const report = device->write(restore_settings, progress); // also after a failed assertion or a skip
+      EXPECT_TRUE(report.has_value()) << "restore: " << (report.has_value() ? "" : report.error().message);
+    }
     device.reset();
     if (!port_path.has_value()) {
       return;
@@ -263,6 +267,7 @@ protected:
   BenchSink progress; // the Progress of open, read, write and run
   std::optional<std::string> port_path;
   std::unique_ptr<Device> device;
+  Values restore_settings; // what TearDown writes back before closing: the settings a test changed, as it found them
 };
 
 TEST_F(TinySaHardware, ATinySaIsDiscovered) {
@@ -492,6 +497,141 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
 
 // tinysa.md §5: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads
 // back 100 (§2). The unit test of the same name replays this session.
+// Q3: the zero-span window (start equal to stop) gives the level at the center frequency against time: the frame's x is
+// in s from 0 to the sweep time the device holds (device model §6). The unit test of the same name replays this session.
+TEST_F(TinySaHardware, ATinySaZeroSpanScanHasATimeAxis) {
+  open();
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}},
+                                   progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  double const start0 = std::get<double>(before->at(0).second);
+  double const stop0 = std::get<double>(before->at(1).second);
+  auto const points0 = std::get<std::int64_t>(before->at(2).second);
+  double const rbw0 = std::get<double>(before->at(3).second);
+  double const sweep_time0 = std::get<double>(before->at(4).second);
+  restore_settings = {{Id{"sweep.start"}, Value{start0}},
+                      {Id{"sweep.stop"}, Value{stop0}},
+                      {Id{"sweep.points"}, Value{points0}},
+                      {Id{"rbw"}, Value{rbw0}},
+                      {Id{"sweep_time"}, Value{sweep_time0}}};
+
+  auto const report = device->write({{Id{"sweep.start"}, Value{100e6}},
+                                     {Id{"sweep.stop"}, Value{100e6}},
+                                     {Id{"sweep.points"}, Value{std::int64_t{50}}},
+                                     {Id{"rbw"}, Value{10e3}},
+                                     {Id{"sweep_time"}, Value{0.2}}},
+                                    progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  for (auto const &result : report->results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  auto const time_result = std::ranges::find_if(report->results,
+                                                [](WriteResult const &result) { return result.id == "sweep_time"; });
+  ASSERT_NE(time_result, report->results.end());
+  double const held_s = std::get<double>(time_result->value); // the device's answer; the frame's x ends there
+
+  BenchSink sink;
+  sink.pause_after_frames(1);
+  auto const start = std::chrono::steady_clock::now();
+  auto const acquired = device->acquire(sink);
+  std::println("[M6] a zero-span scan of {} s took {:.3f} s", held_s,
+               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U) << "the scan delivered no frame";
+  auto const &frame = *frames[0];
+  EXPECT_EQ(frame.x.unit, "s");
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 0.0);
+  EXPECT_DOUBLE_EQ(grid->stop, held_s);
+  EXPECT_EQ(grid->count, 50U);
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, "trace[1]");
+  auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_TRUE(data != nullptr);
+  ASSERT_EQ(data->size(), 50U);
+  for (float const level : *data) {
+    EXPECT_TRUE(std::isfinite(level)) << level;
+  }
+  std::println("[M3] zero-span axis 0 to {:.3f} s, {} points", grid->stop, grid->count);
+}
+
+// Q3 advanced tier (tinysa_antenna): at an FM station's frequency the zero-span level agrees with the same device's
+// spectrum peak. The 300 kHz RBW holds the whole ±75 kHz deviation, so the station's envelope is flat and the zero-span
+// median reads its power; a 10 kHz RBW sees the carrier swing in and out and its median sits ~17 dB low. 4 dB covers
+// the spectrum's bin quantization and the station's level drift (median 0.5–2.5 dB off, measured 2026-12-13). The
+// bench's antenna is not an FM antenna, so the test skips when the band shows no clear station.
+TEST_F(TinySaHardware, ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
+  if (!test_support::rf_setup("tinysa_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
+  }
+  open();
+  // The settings the test writes, as the session found them (bench rules: leave them as found); the auto states hold no
+  // value until a write sets them (§3), so they are not read back here.
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
+                                    Id{"sweep_time"}},
+                                   progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"sweep.start"}, Value{std::get<double>(before->at(0).second)}},
+                      {Id{"sweep.stop"}, Value{std::get<double>(before->at(1).second)}},
+                      {Id{"sweep.points"}, Value{std::get<std::int64_t>(before->at(2).second)}},
+                      {Id{"rbw"}, Value{std::get<double>(before->at(3).second)}},
+                      {Id{"attenuation"}, Value{std::get<double>(before->at(4).second)}},
+                      {Id{"sweep_time"}, Value{std::get<double>(before->at(5).second)}}};
+  expect_write_ok({{Id{"sweep.start"}, Value{88e6}},
+                   {Id{"sweep.stop"}, Value{108e6}},
+                   {Id{"sweep.points"}, Value{std::int64_t{450}}},
+                   {Id{"rbw"}, Value{300e3}},
+                   {Id{"rbw.auto"}, Value{false}},
+                   {Id{"attenuation"}, Value{0.0}},
+                   {Id{"attenuation.auto"}, Value{false}},
+                   {Id{"sweep_time"}, Value{0.5}}},
+                  "the FM band at RBW 300 kHz");
+  BenchSink sink;
+  sink.pause_after_frames(1);
+  auto const spectrum_run = device->acquire(sink);
+  ASSERT_TRUE(spectrum_run.has_value()) << spectrum_run.error().message;
+  auto const spectrum_frames = sink.frames();
+  ASSERT_EQ(spectrum_frames.size(), 1U);
+  auto const &spectrum = *spectrum_frames[0];
+  auto const *spectrum_grid = std::get_if<Grid>(&spectrum.x.points);
+  auto const *spectrum_levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
+  ASSERT_TRUE(spectrum_grid != nullptr);
+  ASSERT_TRUE(spectrum_levels != nullptr);
+  auto const peak = std::ranges::max_element(*spectrum_levels);
+  auto const peak_index = static_cast<std::size_t>(peak - spectrum_levels->begin());
+  double const peak_hz = spectrum_grid->start +
+                         ((spectrum_grid->stop - spectrum_grid->start) * static_cast<double>(peak_index) /
+                          static_cast<double>(spectrum_grid->count - 1));
+  double const peak_dbm = *peak;
+  std::println("[fm] the spectrum peaks at {:.3f} MHz with {:.1f} dBm", peak_hz / 1e6, peak_dbm);
+  if (peak_dbm < -90.0) {
+    GTEST_SKIP() << "no clear station on the antenna (the bench's signals are intermittent)";
+  }
+
+  // The zero span at the station's frequency, the same RBW and attenuation.
+  expect_write_ok({{Id{"sweep.center"}, Value{peak_hz}}, {Id{"sweep.span"}, Value{0.0}}}, "the zero span at the station");
+  BenchSink zero_sink;
+  zero_sink.pause_after_frames(1);
+  auto const zero_run = device->acquire(zero_sink);
+  ASSERT_TRUE(zero_run.has_value()) << zero_run.error().message;
+  auto const zero_frames = zero_sink.frames();
+  ASSERT_EQ(zero_frames.size(), 1U);
+  auto const &zero = *zero_frames[0];
+  EXPECT_EQ(zero.x.unit, "s");
+  auto const *zero_levels = std::get_if<std::vector<float>>(&zero.channels[0].data);
+  ASSERT_TRUE(zero_levels != nullptr);
+  ASSERT_GT(zero_levels->size(), 10U);
+  std::vector<float> sorted(zero_levels->begin(), zero_levels->end());
+  std::ranges::sort(sorted);
+  double const median_dbm = sorted[sorted.size() / 2];
+  auto const zero_peak = std::ranges::max_element(*zero_levels);
+  std::println("[zero] the zero-span peak at the station is {:.1f} dBm (median {:.1f}) over {} points", *zero_peak, median_dbm,
+               sorted.size());
+  EXPECT_LE(std::abs(median_dbm - peak_dbm), 4.0) << "the zero-span median and the spectrum peak disagree by more than 4 dB";
+}
+
 TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   open();
   auto const before = device->read({Id{"ref_level"}, Id{"display.range"}}, progress);

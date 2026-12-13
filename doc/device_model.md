@@ -432,6 +432,15 @@ struct Frame {
   channel enabled) is a schema change.
 - `sequence` lets every consumer detect frames dropped on the way (a jump); `gap` reports data lost before the frame was made.
 
+**Zero span.** `spectrum.span` 0 is zero span: the level at the center frequency against time. The trace frame's `x` is
+`Grid{0, sweep_time, count}` in `s` — `count` the frame's points, `sweep_time` the `spectrum.sweep_time` value the sweep ran
+under — with one channel per trace in the level unit. The provenance carries the settings of the sweep as always (§6.2),
+`sweep.span` 0 and `sweep_time` among them. A plugin whose device has no native zero span offers it from IQ: the receiver
+measures the level at the center — its LO may sit outside the window, as the soapy derivation places it to keep the DC
+spike out (§3b of plugins/soapy.md) — the level is filtered to the RBW, and the power envelope over the sweep time is
+decimated to the points by the detector; the frame is the same. Clients show a zero-span frame of any device the same way,
+through the frame's `x` unit only.
+
 ### 6.1 Settings sequence
 
 The plugin keeps a counter, starting at 1 after `open`, that it increments whenever a `shapes_data` parameter changes: by a

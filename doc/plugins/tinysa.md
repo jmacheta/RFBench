@@ -89,7 +89,13 @@ would leave start above stop is `coerced`, not rejected: the written edge wins a
 device's own rule (bench, 2026-12-11: `sweep start 118000000` with stop 108000000 reads back `118000000 118000000 450`;
 `sweep stop 108000000` with start 118000000 reads back `108000000 108000000 450`) — so the span becomes 0, the smallest
 the device accepts; a zero-span window stands and `scanraw` answers it (bench, 2026-12-11: `scanraw 88000000 88000000 10`
-printed 10 groups in 0.2 s). A write that ends with start equal to stop applies as a zero-span window. The entries apply
+printed 10 groups in 0.2 s). A write that ends with start equal to stop applies as a zero-span window: the frame's `x` is
+then `Grid{0, sweep_time, count}` in `s` — the level at the center frequency against time over the sweep time the device
+holds (device model §6). The device's zero-span sweep time is the written value when a write carries `sweep_time` and its
+minimum when the window alone is written (bench, 2026-12-13: the `sweeptime` read-back after `sweep start/stop 104169265`
+printed `1.8ms`); the `scanraw` duration tracks neither (bench, 2026-12-13: 10/100/450 points at `sweeptime` 10 s took
+0.124/0.130/0.147 s, 450 points at 0.02 s took 0.233 s — the firmware stretches the sweep only in its own sweep loop,
+which `scanraw` bypasses), so the frame's `x` ends at the plugin's copy of the device's `sweeptime`. The entries apply
 in request order, collapsing at the entry that inverts the window, so a write that moves both edges ends on the edge
 written last (device model §4.2). A `sweep.span` entry with a negative span rejects every window entry — there is no
 edge to keep; a span above the model range is `coerced` to the largest one. The window entries of a coerced write are
@@ -193,7 +199,7 @@ MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage 
 | `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | P3 |
 | `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (the resolved value in auto and manual alike) / `rbw <kHz>`, `rbw auto`; `rbw.auto` holds no value until a write (§3) | P3 |
 | `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto`; `attenuation.auto` holds no value until a write (§3) | P3 |
-| `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>` | P3 |
+| `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>`; in zero span it shapes the frame's `x` (§2b) | P3 |
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off`; no value until a write (§3) | P3, P5t-r1 |
 | `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto`; no value until a write (§3) | P3 |
 | `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
@@ -222,7 +228,9 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   what it read at the start and reads the restored values back; `ATinySaCoercesAWindowWithStartAboveStop` writes
   `sweep.start` above `sweep.stop` and `sweep.stop` below `sweep.start`, both `coerced` onto the written edge with span 0
   (§2b), and restores the window. Both are new recordings: the display writes and the coerced window writes replay on them
-  in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaCoercesAPointCountOutsideItsRange`
+  in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaZeroSpanScanHasATimeAxis` (Q3) replays
+  the zero-span session of the same name: the frame's `x` is `Grid{0, 0.2, 50}` in `s` and the provenance carries the
+  sweep's settings (§2b). `ATinySaCoercesAPointCountOutsideItsRange`
   (P5u) writes `sweep.points` above the model's maximum: the result is `coerced` with the limit applied and no device
   command is sent; the window, attenuation, sweep-time and display-range coercions need device answers no recording holds
   (device model §4.2). `ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime` and
@@ -257,8 +265,9 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   6th stop check, mid-scan-2 (checks 1–3 are scan 1, check 4 sends scan 2); the busy-reporting test inserts them through the whole scan and pauses only once the frame has arrived, since
   pausing at the first would end the very scan whose busy extensions it checks.
 - Hardware tests (`rfbench_hw_tinysa`): the basic tier carries the label `hardware` and needs only the tinySA attached;
-  the advanced test `ATinySaSweepsTheFmBand` carries `hardware_rf` and runs only when `RFBENCH_RF_SETUP` names the setup
-  `tinysa_antenna` (an antenna on the RF port receives the FM band 88–108 MHz and the test expects stations there). The
+  the advanced tests `ATinySaSweepsTheFmBand` and `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak` carry
+  `hardware_rf` and run only when `RFBENCH_RF_SETUP` names the setup `tinysa_antenna` (an antenna on the RF port receives
+  the FM band 88–108 MHz; the zero-span test expects a station there and skips when the band shows none). The
   generator output is never switched on.
 - `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` (90–110 MHz, 450 points, sweep time 0.2 s): one bare `scanraw` is
   measured through the plugin's stream first, then 10 frames in a `DeviceRunner`; the mean frame interval is at most
@@ -276,6 +285,8 @@ names it (plan P5h2, [bench rules](../development/hardware_bench.md)).
 | `ATinySaOpens` | basic |
 | `ATinySaReadsBackAttenuationAndRbw` | basic |
 | `ATinySaSweepsTheFmBand` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |
+| `ATinySaZeroSpanScanHasATimeAxis` | basic |
+| `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |
 | `ATinySaScanLongerThanTenSecondsReportsBusy` | basic |
 | `ATinySaScansOnceWhenArmed` | basic |
 | `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` | basic |

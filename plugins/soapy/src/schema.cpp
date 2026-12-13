@@ -98,6 +98,12 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   {
+    auto param = make("sweep_time", "Sweep time", "the length of one zero-span sweep; the envelope over it is the frame.",
+                      Type::real, "s", true, "spectrum.sweep_time");
+    param.ranges = {Range{.min = min_sweep_time_s, .max = max_sweep_time_s, .step = 0}};
+    list.push_back(std::move(param));
+  }
+  {
     auto param = make("ref_level", "Reference level", "the top of the display's level axis.", Type::real, "dBFS", false, "spectrum.ref_level");
     list.push_back(std::move(param));
   }
@@ -229,6 +235,9 @@ Value SoapyDevice::value_of(Id const &id) const {
   }
   if (id == "trace[1].average_count") {
     return Value{average_count};
+  }
+  if (id == "sweep_time") {
+    return Value{sweep_time_s};
   }
   return value_of_reported(id);
 }

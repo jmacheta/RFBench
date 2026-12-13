@@ -135,7 +135,8 @@ The device measures one RX stream; the plugin delivers it as two streams from th
   `trace.fft_size` (a power of two) is taken, and the magnitude is `20·log10(|X[k]| / Σw)` where `Σw` is the window's
   coherent gain, so a unit-amplitude tone reads 0 dBFS; magnitudes are floored at −300 dB. The FFT output is fft-shifted so
   index *i* is frequency `center − f/2 + i·f/N`. The M bin centres that fall inside `[start, stop]` (§3b step 7) are
-  combined by the detector into the P points of the frame, `P = min(sweep.points, M)` (§3, the trace settings).
+  combined by the detector into the P points of the frame, `P = min(sweep.points, M)` (§3, the trace settings). In zero span
+  the frame is the sweep's envelope at the center instead: `x` = `Grid{0, sweep_time, P}` in `s` (§3b step 7).
 
 `acquire(sink)` repeats: read one block of `N` complex samples with `read_stream` (timeout 50 ms, so a stop is seen within
 ~50 ms); deliver the `iq` frame; when the stream time has moved on by at least 1/30 s since the last trace frame, window, FFT
@@ -238,7 +239,9 @@ the open places the default window around the LO it reads and writes nothing):
 3. **The LO sits outside the window**: `lo = start − guard` when that is inside the device's frequency range, else
    `lo = stop + guard`; when neither side is inside the range, the window entries are `rejected` with the reason and nothing
    is sent. The IQ images of in-window signals land on the other side of the LO, outside the window.
-4. **The sample rate and the bandwidth.** `f_min = 2 · (span + guard) / 0.8`; the rate is the smallest achievable rate at or
+4. **The sample rate and the bandwidth.** `f_min = max(2 · (span + guard) / 0.8, 256 · rbw / ENBW)`: the window fits the
+   usable band and the smallest FFT (step 5) still resolves the RBW; on the plutosdr the RBW term stops at the 8 MS/s its
+   link sustains (step 8), so a wider RBW is coerced there. The rate is the smallest achievable rate at or
    above `f_min` — the smallest of `max(range.min, f_min)` over the device's `getSampleRateRange` entries with
    `range.max ≥ f_min` (step 2 guarantees one exists), so a rate inside a range gap moves to the next range above it. The
    bandwidth follows the rate: the smallest achievable bandwidth at or above the rate — for a discrete `getBandwidthRange`
@@ -259,9 +262,14 @@ the open places the default window around the LO it reads and writes nothing):
    detector into the frame's `P = min(sweep.points, M)` points (§3, the trace settings), so the frame's `x` is
    `Grid{start, stop, P}` — the axis is exactly the window the write asked for. The bin centres do not in general sit
    exactly on that grid — the bin width does not divide the span — so a grid position carries its bin to within one bin. A
-   window that holds no bin centre — one narrower than a bin, including the zero span — delivers the single bin centre
-   nearest `start` as `Grid{start, stop, 1}`. The `iq` stream keeps the LO-centred samples unchanged and says its center
-   through `rf.frequency` in the provenance (§3).
+   window that holds no bin centre — one narrower than a bin — delivers the single bin centre nearest `start` as
+   `Grid{start, stop, 1}`. **Zero span (`spectrum.span` 0)** is the level at the center against time (device model §6):
+   the derivation keeps its LO `guard` below the center, every full block contributes the level of the crop's single bin
+   at the center, and after `sweep_time · rate / N` blocks (rounded, at least one) one trace frame goes out — the envelope
+   decimated to `P = min(sweep.points, blocks)` points by the detector, `x` = `Grid{0, sweep_time, P}` in `s`. The `iq`
+   stream delivers no frames in zero span, as in a stepped sweep (step 8); a partial block cannot be transformed and only
+   moves the stream time on. The `iq` stream keeps the LO-centred samples unchanged and says its center through
+   `rf.frequency` in the provenance (§3).
 8. **Wide windows are swept in steps (P5s2).** A window wider than one capture at the device's highest rate —
    `span > rate_max · 0.8 / 2 − guard` — is swept in LO steps and stitched into one trace frame (§3). The **step rate** is
    the device's highest sample rate; the `plutosdr` driver steps at `plutosdr_step_rate_hz` = 8 MS/s instead. The choice
@@ -307,6 +315,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `detector` | choice | `peak`, `neg_peak`, `sample`, `rms` (tag_values the same), default `peak` | rw | yes | `spectrum.detector` | plugin copy / plugin copy (§3) | P5s3 |
 | `trace[1].mode` | choice | `clear_write`, `max_hold`, `min_hold`, `average` (tag_values the same), default `clear_write` | rw | yes | `spectrum.trace_mode` | plugin copy / plugin copy; a write restarts the hold and average (§3) | P5s3 |
 | `trace[1].average_count` | integer | 1–1000, default 10 | rw | yes | `spectrum.average_count` | plugin copy / plugin copy (§3) | P5s3 |
+| `sweep_time` | real, s | 0.01–600, default 0.1, coerced to the nearest limit outside the range (device model §4.2); shapes the zero-span frame only (§3b step 7) | rw | yes | `spectrum.sweep_time` | plugin copy / plugin copy | Q3 |
 | `ref_level` | real, dBFS | no range; default 0 | rw | no | `spectrum.ref_level` | plugin copy / plugin copy | P5s1 |
 | `display.range` | real, dB | no range; default 100 | rw | no | `spectrum.display_range` | plugin copy / plugin copy | P5s1 |
 | `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b; the first step's LO when the window is stepped, §3b step 8) | P5i, P5s1, P5s2 |
@@ -475,6 +484,17 @@ P5s3 — the trace settings (§3), on the fake:
 - `ASoapyTheSteppedSweepWithMaxHoldKeepsTheTone` (the hold acts on the whole stitched frame: a tone of the first sweep is
   still held after a second, tone-less sweep).
 
+Q3 — zero span (§3b step 7), on the fake:
+
+- `ASoapyZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, P}` in `s`, the levels finite
+  dBFS, the LO below the center, the provenance carrying the sweep's settings).
+- `ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope` (a tone with a known AM modulation gives an envelope whose spread
+  matches the modulation depth).
+- `ASoapyZeroSpanBurstGivesItsOnTimeWithinOneDisplayPoint` (a burst of known length gives its on-time within one display
+  point).
+- `ASoapySweepTimeWriteIsClampedAndReadsBack` (a `sweep_time` write outside 0.01–600 s is `coerced` to the nearest limit
+  and reads back).
+
 ### Hardware tests
 
 The basic tier (label `hardware`) needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message
@@ -492,6 +512,8 @@ assertions still hold but the measured throughput says nothing about the device.
 | `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap` | basic | a window that derives 10 MS/s (span `0.4 · 10 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
 | `ALimeSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
 | `ALimeSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window (P5h2 rule 1); a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
+| `ALimeSdrZeroSpanFrameHasATimeAxis` | basic | the zero-span window at 100 MHz (span 0, `sweep_time` 0.5, 101 points): one `trace` frame whose `x` is `Grid{0, 0.5, 101}` in `s` and whose levels are finite dBFS, the LO below the center — no assertion on what the RF input sees (P5h2) |
+| `ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak` | `hardware_rf`, `lime_fm_antenna` | the spectrum 96–104 MHz at RBW 300 kHz (240 kHz resolved) with the antenna on `LNAW`: its peak is an FM station above −80 dBFS; the zero span at that frequency (a 0.5 s sweep) gives a median within the resolved-RBW offset ± 4 dB of the peak — the RBW holds the station's deviation, so its envelope is flat; the offset is 10·log10(rbw_spectrum/rbw_zero) from the frames' provenance (§3b step 5) |
 | `ALimeSdrSteppedFrameAxisIsTheWindow` | basic | the window 70–1000 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz and whose levels are finite dBFS — no assertion on what the RF input sees, so no antenna and no setup (P5h2); the seams and the FM band are `ALimeSdrTracesAWindowWiderThanOneCapture` |
 | `ALimeSdrTraceFrameAcrossTheFmBand` | `hardware_rf`, `lime_fm_antenna` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
 | `ALimeSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `lime_fm_antenna` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
@@ -671,7 +693,9 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap` | basic | a window that derives 2 MS/s (span `0.4 · 2 MHz − guard` at RBW 10 kHz), 10 s of `iq`: blocks arrive with no `gap` and consecutive `x`; prints the block count and the mean rate |
 | `APlutoSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
 | `APlutoSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window (P5h2 rule 1); a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
-| `APlutoSdrTraceFrameWithATwoMegahertzWindow` | basic | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; RX1A goes to the LibreVNA and carries no antenna, so no signal is expected — the axis and the missing spike are all the test checks (P5s1) |
+| `APlutoSdrZeroSpanFrameHasATimeAxis` | basic | the zero-span window at 100 MHz (span 0, `sweep_time` 0.5, 101 points): one `trace` frame whose `x` is `Grid{0, 0.5, 101}` in `s` and whose levels are finite dBFS, the LO below the center — no assertion on what the RF input sees (P5h2) |
+| `APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis` | `hardware_rf`, `libresdr_antenna` | the spectrum 88–108 MHz at RBW 10 kHz with the antenna on RX1A: where the band shows a clear station (above −70 dBFS, else the test skips — the antenna is not an FM antenna), the zero span at that frequency (a 0.5 s sweep) delivers a `trace` frame whose `x` is `Grid{0, 0.5, P}` in `s` with finite levels; the level agreement is not asserted — the bench's signals on RX1A are intermittent (the spectrum's peak stood 12–25 dB above the zero-span's median across runs, 2026-12-13) — and prints the comparison as diagnostics |
+| `APlutoSdrTraceFrameWithATwoMegahertzWindow` | basic | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; what the antenna on RX1A picks up is not asserted — the axis and the missing spike are all the test checks (P5s1) |
 | `APlutoSdrSteppedFrameAxisIsTheWindow` | basic | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose levels are finite dBFS — no assertion on what the RF input sees (P5h2); the seams are `APlutoSdrTracesAWindowWiderThanOneCapture` |
 | `APlutoSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `libresdr_antenna` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A has an antenna, so a station at a seam can move both sides; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
 | `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |

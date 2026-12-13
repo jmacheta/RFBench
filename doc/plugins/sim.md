@@ -92,6 +92,10 @@ Behavior:
   - noise floor = −174 + 10·log10(RBW · 1.065) + 10 dB (noise figure), also reported as `noise_floor`;
   - detector: `peak` +5 dB offset, σ 1 dB; `sample` −2.51 dB offset, σ 5.6 dB; `rms` 0 dB, σ 0.5 dB;
   - tone: Gaussian filter shape, level `tone.level` − 3.01·((f − tone.frequency) / (RBW / 2))² dB.
+- Zero span (a window ending with start equal to stop, device model §6): the frame's `x` is `Grid{0, sweep_time, points}`
+  in `s` — the level at the center against time — and the tone carries a fixed AM envelope (depth 0.5 at 100 Hz) so the
+  envelope is visible in the frame; the spectrum view is unchanged (no sidebands are modelled). At span 0 the RBW auto
+  gives the smallest ladder value and the sweep time auto its minimum (0.01 s).
 - `trace[1].mode` `max_hold` and `average` (power, 10 sweeps) are done inside the simulator, so frames are already held.
 - `tone.*` are not `shapes_data`: they change the simulated signal, not the measurement settings, so they do not increment
   the settings sequence. `generator.*` are the opposite: they carry the §5 tags, which fix the tagged generator parameters
@@ -172,7 +176,9 @@ channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts ba
 `AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:
 `ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
 stands); P5x: `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
-device model §4.2); P5vna: `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
+device model §4.2); Q3: `ASimZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, points}` in
+`s` and the provenance carries the sweep's settings), `ASimZeroSpanFrameShowsTheToneEnvelope` (the fixed AM envelope gives
+the tone's level an 8–12 dB spread over the sweep); P5vna: `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
 `SimVna.ASimVnaFrameIsComplexLinearVsHzAndUncalibrated`, `SimVnaCalibrated.ASimVnaWithCalibrationDeliversCalibratedFrames`,
 `SimVna.ASimVnaMeasuresABandPassFilterThatIsPassive` (the band limits above and |S11|² + |S21|² ≤ 1 at every point),
 `SimVna.ASimVnaWindowWriteChangesTheNextFrame`, `SimVna.ASimVnaCoercesNumbersOutsideTheirRanges`,

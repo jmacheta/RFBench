@@ -524,6 +524,40 @@ TEST_F(Sim, ASimFrameCarriesProvenanceAndSequence) {
   EXPECT_DOUBLE_EQ(real_value(value_of(third.provenance, "sweep.center").value()), 94e6);
 }
 
+// Q3: the zero-span window (start equal to stop) gives the level at the center frequency against time.
+TEST_F(Sim, ASimZeroSpanFrameCarriesATimeAxis) {
+  auto write = post_write(*runner, {{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
+                                    {Id{"sweep_time"}, Value{0.1}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the zero-span window"));
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const frame = *frames()[0].frame;
+  EXPECT_EQ(frame.x.unit, "s");
+  auto const grid = grid_of(frame);
+  EXPECT_DOUBLE_EQ(grid.start, 0.0);
+  EXPECT_DOUBLE_EQ(grid.stop, 0.1);
+  EXPECT_EQ(grid.count, 1001U);
+  EXPECT_EQ(real_channel(frame, 0).size(), 1001U);
+  // the provenance carries the zero-span settings of the sweep (device model §6)
+  EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep.span").value()), 0.0);
+  EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep_time").value()), 0.1);
+  EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep.center").value()), 100e6);
+}
+
+// Q3: the zero-span frame shows the envelope of the amplitude-modulated tone — its levels span the modulation's
+// 20·log10(1.5) − 20·log10(0.5) = 9.54 dB, which the detector's noise (σ 1 dB) cannot mask.
+TEST_F(Sim, ASimZeroSpanFrameShowsTheToneEnvelope) {
+  auto write = post_write(*runner, {{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
+                                    {Id{"sweep_time"}, Value{0.1}}});
+  ASSERT_TRUE(post_ok(write.finish(), "set the zero-span window"));
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const &levels = real_channel(*frames()[0].frame, 0);
+  auto const [low, high] = std::ranges::minmax(levels);
+  EXPECT_GT(high - low, 8.0) << "the zero-span frame shows no envelope";
+  EXPECT_LT(high - low, 12.0) << "the zero-span envelope spans more than the modulation";
+}
+
 TEST_F(Sim, ASimWriteAbortsAPendingSweep) {
   auto setup = post_write(*runner, {{Id{"sweep_time"}, Value{600.0}}});
   ASSERT_TRUE(post_ok(setup.finish(), "set the sweep time"));

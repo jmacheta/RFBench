@@ -225,6 +225,7 @@ Rules of the rows:
   The generator is a carrier at the center frequency (measured by `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel`, §5) and stays on across `DEVICE_Stop` and `DEVICE_Run` (SoapyRSA), so a write of a spectrum setting does not touch it.
 - **Read-only values.** A write to a read-only id (`mode`, `info.*`, `status.*`, `gnss.antenna_power`) is `rejected` "read-only".
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
+- **Zero span (not offered; how the IQ step would).** The spectrum API has no zero span: `minSpan` is 1 kHz (§2c) and the library carries no sweep time (the `sweep_time` row above is read-only, "not in the API"), so `spectrum.span` 0 has no value here and the spectrum frame stays `Hz`. The RSA would offer zero span the way device model §6 describes for a plugin without a native one — from its IQ block (`iq.*`, stream `rx`, the `IQSTREAM_*` row above): the receiver tunes to the center, the level is filtered to the RBW, and the power envelope over the sweep time is decimated to the points by the detector into a trace frame whose `x` is `Grid{0, sweep_time, points}` in `s`. That needs the IQ step (which excludes the spectrum, so the two would be modes) and a writable `sweep_time`; until then the row stays as it is. The RSA is not attached to the bench, so nothing here is measured.
 
 ## 5. Tests
 
