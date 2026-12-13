@@ -589,6 +589,8 @@ device kind, tabs for whole layouts, no library.
 - P5ws-r2: Run/Stop and Single in the device bar, "All devices" a button, devices.discover/list sorted by plugin,
   label, address; a tile names its device by address (layout version 2, "not open" tile with Open); multi-device e2e
   (three sims, 12 tests). [x] merge 362657d. Vitest 177, Playwright 56.
+- P5vna: VNA views (VSWR, magnitude/phase, Smith) on a simulated VNA; VNA devices start in 2×2, sim noise −110 dB (owner
+  2026-12-13). [x] merge 4ac9bc0.
 - P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ] Owner 2026-12-13: not now.
 
 ### P5ux — UI research and five variants (after P5z)
