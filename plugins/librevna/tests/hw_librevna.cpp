@@ -12,6 +12,7 @@
 #include <complex>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <print>
 #include <thread>
@@ -263,6 +264,42 @@ TEST_F(LibreVnaHardware, ALibreVnaSwitchesModes) {
     EXPECT_EQ(find_parameter(schema, "if_bandwidth") != nullptr, std::string_view{mode} == "network_analyzer");
     EXPECT_EQ(find_parameter(schema, "generator.frequency") != nullptr, std::string_view{mode} == "generator");
   }
+}
+
+// A mode write while the continuous sweep is polled: the abandoned poll's reply must not answer the next *ESR?. The test restores the mode it found.
+TEST_F(LibreVnaHardware, ALibreVnaSwitchesModesWhileASweepRuns) {
+  open();
+  auto const found = device->read({"mode"}, sink);
+  ASSERT_TRUE(found.has_value());
+  auto const found_mode = std::get<std::string>(found.value().front().second);
+  struct Restore { // also when an assertion ends the test
+    std::function<void()> restore;
+    ~Restore() { restore(); }
+    explicit Restore(std::function<void()> action) : restore{std::move(action)} {}
+    Restore(Restore const &) = delete;
+    Restore &operator=(Restore const &) = delete;
+    Restore(Restore &&) = delete;
+    Restore &operator=(Restore &&) = delete;
+  } const restore{[&] { std::ignore = device->write({{"mode", Value{found_mode}}}, sink); }};
+  standard_network_analyzer_write();
+  auto delay = 150ms;
+  for (auto const *mode : {"analyzer", "network_analyzer", "analyzer", "network_analyzer", "analyzer", "network_analyzer", "analyzer", "network_analyzer"}) {
+    TestSink running;
+    std::thread acquiring{[&] { std::ignore = device->acquire(running); }};
+    delay += 7ms; // the stop lands in a different part of the 20 ms poll cycle every round
+    std::this_thread::sleep_for(delay);
+    running.request(StopReason::pause); // a write is queued: acquire returns, possibly while a poll is unanswered
+    acquiring.join();
+    auto const report = device->write({{"mode", Value{std::string{mode}}}}, sink);
+    ASSERT_TRUE(report.has_value()) << mode << ": " << report.error().message;
+    if (std::string_view{mode} == "analyzer") {
+      write_ok({{"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3}}, "the analyzer window");
+    }
+    auto const frame = sweep_once();
+    ASSERT_TRUE(frame.has_value()) << mode;
+    EXPECT_EQ(frame->stream, std::string_view{mode} == "analyzer" ? "spectrum" : "s_parameters");
+  }
+  settle();
 }
 
 TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
