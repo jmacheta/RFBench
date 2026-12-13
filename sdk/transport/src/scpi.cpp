@@ -6,6 +6,7 @@
 #include <charconv>
 #include <optional>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 namespace rfbench::transport {
@@ -46,6 +47,9 @@ Result<std::string> Scpi::read_reply(std::chrono::milliseconds timeout) {
   auto const deadline = std::chrono::steady_clock::now() + timeout;
   while(true) {
     if(is_aborted()) {
+      if(dialect.abort_grace > std::chrono::milliseconds{0}) {
+        std::ignore = stream->read_until(dialect.terminator, dialect.abort_grace); // the reply of the abandoned call must not become the next one's
+      }
       return aborted();
     }
     auto const left =

@@ -33,7 +33,7 @@ Error unsupported(std::string message) { return Error{.code = Code::unsupported,
 
 LibreVnaDevice::LibreVnaDevice(std::unique_ptr<transport::Stream> stream, std::unique_ptr<transport::ChildProcess> gui, Host &host,
                                LibreVnaOptions options)
-    : scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "*ESR?", .errors = transport::ScpiErrors::event_status, .timeout = 5000ms}, [this] { return stop_requested(); }},
+    : scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "*ESR?", .errors = transport::ScpiErrors::event_status, .timeout = 5000ms, .abort_grace = 50ms}, [this] { return stop_requested(); }},
       gui{std::move(gui)}, host{host}, options{std::move(options)} {}
 
 LibreVnaDevice::~LibreVnaDevice() {

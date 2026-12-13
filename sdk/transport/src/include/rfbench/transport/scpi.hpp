@@ -21,6 +21,7 @@ struct ScpiDialect {
   std::string error_query = "SYST:ERR?"; // asks for the next error
   ScpiErrors errors = ScpiErrors::queue;
   std::chrono::milliseconds timeout{5000}; // for a reply
+  std::chrono::milliseconds abort_grace{0}; // an aborted call waits this long for the reply it asked for and drops it
 };
 
 // SCPI over a stream: commands, queries, the instrument's errors and completion by polling. Every wait reads in slices of 10 ms and ends

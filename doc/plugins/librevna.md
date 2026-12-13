@@ -44,11 +44,11 @@ nowhere else.
 
 ## 2. Command protocol
 
-- `transport::Scpi` with `ScpiDialect{"\n", "*ESR?", ScpiErrors::event_status, 5 s}`. The GUI has no error queue: it sets bit 5 (command error) of the event status register
+- `transport::Scpi` with `ScpiDialect{"\n", "*ESR?", ScpiErrors::event_status, 5 s, abort_grace 50 ms}`. The GUI has no error queue: it sets bit 5 (command error) of the event status register
   for an unknown command, a refused parameter or a failed query, and bit 4 (execution error) for a refused action; `*ESR?` returns the register and clears it (guide; source
   `scpi.cpp`). `Scpi::command` writes a command, then reads `*ESR?`; a non-zero value other than bit 0 is `Error{Code::device_error}`. A query that fails gets **no reply**
   (source `scpi.cpp`: the failing result is not printed); `Scpi::query` then reads `*ESR?` and returns `Code::device_error` instead of waiting out the timeout.
-  `Scpi::query` discards unread input before it writes.
+  `Scpi::query` discards unread input before it writes. A call that is aborted after its write waits up to `abort_grace` (50 ms) for the reply and drops it, so the reply of an abandoned `X:ACQ:FIN?` never answers the `*ESR?` of the next command (the GUI answers late while it sweeps).
 - `is_aborted` as in device model §4.1: in `open`, `read` and `write` an abort returns `Error{Code::cancelled}`; there only `close` occurs.
 - Names. The GUI matches a command word if it equals the full name or the capital letters of the manual's spelling, case-insensitively, and nothing in between (source
   `SCPI::match`); the plugin sends the short form (`SA:ACQ:RBW`, recorded). A parameter that is a number is read as a double and, for frequencies and counts, truncated to an
