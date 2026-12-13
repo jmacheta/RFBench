@@ -26,9 +26,9 @@
     type Tile,
     type Workspace,
   } from "./lib/layout";
-  import { displayName } from "./lib/name";
+  import { idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
-  import { deviceNames, type DeviceSession, type SessionPool } from "./lib/session.svelte";
+  import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf } from "./lib/views";
   import { loadWorkspace, saveWorkspace } from "./lib/workspace_store";
   import type { ProtocolClient } from "./lib/protocol";
@@ -46,7 +46,12 @@
   let focusId = $state<string | null>(null);
   let maximizedId = $state<string | null>(null);
   let notice = $state<string | null>(null);
-  let devices = $state<{ id: string; name: string }[]>([]);
+  // The open devices of this server run; a layout names a device by its address and the session id is looked up here.
+  let devices = $state<OpenDevice[]>([]);
+  let listed = $state(false);
+  // The address of the device the page was opened for, known once `devices.list` has it.
+  let routeKey = $state<string | null>(null);
+  let routeSession = $state<DeviceSession | null>(null);
   let importInput = $state<HTMLInputElement | null>(null);
 
   // The tab of the device the page was opened for is shown once, when the page comes up.
@@ -57,13 +62,50 @@
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
   const focused = $derived(tiles.find((candidate) => candidate.id === focusId) ?? tiles[0]);
   // The device that drives the bar and the sidebar: the focused tile's, or the page's own while the tab is made.
-  const focusDevice = $derived(focused?.device ?? deviceId);
+  const focusDevice = $derived(focused?.device ?? routeKey);
+  const focusSessionId = $derived(focusDevice === null ? null : idOf(devices, focusDevice));
+
+  // The device the bar and the sidebar show: the focused tile's. Focusing a tile whose device is not open keeps the
+  // previous device (the screen would otherwise jump under the pointer, losing the click on that tile's Open button)
+  // until that device closes.
+  let barDeviceId = $state<string | null>(null);
+  $effect(() => {
+    const id = focusSessionId;
+    if (id !== null) {
+      barDeviceId = id;
+    } else if (barDeviceId !== null && !devices.some((entry) => entry.id === barDeviceId)) {
+      barDeviceId = null;
+    }
+  });
+
+  // The address of that device: presets, Reset and new tabs are built for it.
+  const barAddress = $derived(devices.find((entry) => entry.id === barDeviceId)?.address ?? null);
 
   let focusSession = $state<DeviceSession | null>(null);
   $effect(() => {
-    const id = focusDevice;
-    const session = pool.acquire(id);
-    focusSession = session;
+    const id = barDeviceId;
+    if (id === null) {
+      focusSession = null;
+      return;
+    }
+    focusSession = pool.acquire(id);
+    return () => {
+      pool.release(id);
+    };
+  });
+
+  // The route's device, once it is found in the list: the page's first tab is made from its schema.
+  $effect(() => {
+    if (routeKey === null && listed) {
+      routeKey = devices.find((entry) => entry.id === deviceId)?.address ?? null;
+    }
+  });
+  $effect(() => {
+    if (routeKey === null) {
+      return;
+    }
+    const id = deviceId;
+    routeSession = pool.acquire(id);
     return () => {
       pool.release(id);
     };
@@ -107,31 +149,34 @@
 
   // The page's device gets a tab the first time its schema is known: the active one when a tab already shows it.
   $effect(() => {
-    const session = focusSession;
-    if (session === null || session.deviceId !== deviceId || session.schema === null) {
+    const session = routeSession;
+    const key = routeKey;
+    if (session === null || key === null || session.schema === null) {
       return;
     }
     const schema = session.schema;
     untrack(() => {
-      const at = tabShowing(workspace, deviceId);
+      const at = tabShowing(workspace, key);
       if (at < 0) {
-        commit(addTab(workspace, startTree(deviceId, schema)));
+        commit(addTab(workspace, startTree(key, schema)));
         entered = true;
       } else if (!entered) {
         entered = true;
-        const activeShows = tab !== undefined && tilesOf(tab.root).some((candidate) => candidate.device === deviceId);
+        const activeShows = tab !== undefined && tilesOf(tab.root).some((candidate) => candidate.device === key);
         if (!activeShows) {
           commit({ ...workspace, active: at });
         }
+        focusId = tilesOf(workspace.tabs[workspace.active].root).find((candidate) => candidate.device === key)?.id ?? null;
       }
     });
   });
 
-  /** Reads the open devices for the device selects of the tiles. */
+  /** Reads the open devices: the device selects of the tiles, the session ids of the layout's addresses. */
   async function listDevices(): Promise<void> {
     try {
-      const result = await client.request<{ devices: { device: string; address: string; label?: string; serial?: string }[] }>("devices.list");
-      devices = result.devices.map((entry) => ({ id: entry.device, name: displayName(entry.label, entry.serial, entry.address) }));
+      const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
+      devices = openDevicesOf(result.devices);
+      listed = true;
     } catch {
       // the selects keep the devices they have
     }
@@ -139,10 +184,30 @@
 
   onMount(() => {
     void listDevices();
+    // A device that closes turns its tiles into "not open" tiles.
+    return client.on("device.closed", () => void listDevices());
   });
 
   /** The tab titles: the tab's name or the display names of its devices. */
-  const titleOf = (index: number): string => tabTitle(workspace.tabs[index], (device) => deviceNames[device] ?? devices.find((entry) => entry.id === device)?.name ?? device);
+  const titleOf = (index: number): string => tabTitle(workspace.tabs[index], (address) => devices.find((entry) => entry.address === address)?.name ?? address);
+
+  /**
+   * Opens the device a tile names and puts the tile on the address the list gives it (one device may be reachable at two).
+   *
+   * @param tileId the tile
+   */
+  async function openTileDevice(tileId: string): Promise<void> {
+    const tile = tiles.find((candidate) => candidate.id === tileId);
+    if (tile === undefined) {
+      return;
+    }
+    const result = await client.request<{ device: string }>("device.open", { address: tile.device });
+    await listDevices();
+    const address = devices.find((entry) => entry.id === result.device)?.address;
+    if (address !== undefined && address !== tile.device) {
+      patchTile(tileId, { device: address });
+    }
+  }
 
   /** Changes a tile; a settings patch arrives as the whole new `settings`. */
   function patchTile(id: string, patch: Partial<Omit<Tile, "t" | "id">>): void {
@@ -162,7 +227,8 @@
     if (tab === undefined || tile === undefined) {
       return;
     }
-    const offers = pool.peek(tile.device)?.schema === null || pool.peek(tile.device) === undefined ? [] : offersOf(pool.peek(tile.device)!.schema as SchemaJson);
+    const tileSession = pool.peek(idOf(devices, tile.device) ?? "");
+    const offers = tileSession?.schema == null ? [] : offersOf(tileSession.schema);
     const at = offers.findIndex((offer) => offer.stream === tile.stream && offer.view === tile.view);
     const next = offers.length === 0 ? { stream: tile.stream, view: tile.view } : offers[(at + 1) % offers.length];
     const fresh = makeTile(tile.device, next.stream, next.view);
@@ -193,6 +259,8 @@
     const index = tiles.findIndex((candidate) => candidate.id === id);
     return {
       index: index + 1,
+      sessionId: index < 0 ? null : idOf(devices, tiles[index].device),
+      onOpen: () => openTileDevice(id),
       focused: focused?.id === id,
       maximized: maximizedId === id,
       canClose: tiles.length > 1,
@@ -214,10 +282,10 @@
 
   /** Replaces the tab's layout by a preset for the focused tile's device. */
   function usePreset(id: string): void {
-    if (tab === undefined || focusSchema === null) {
+    if (tab === undefined || focusSchema === null || barAddress === null) {
       return;
     }
-    setRoot(applyPreset(id, focusDevice, offersOf(focusSchema)));
+    setRoot(applyPreset(id, barAddress, offersOf(focusSchema)));
     focusId = null;
     maximizedId = null;
   }
@@ -232,8 +300,8 @@
 
   /** Returns the active tab to the default of the focused device's kind. */
   function reset(): void {
-    if (tab !== undefined && focusSchema !== null) {
-      setRoot(startTree(focusDevice, focusSchema));
+    if (tab !== undefined && focusSchema !== null && barAddress !== null) {
+      setRoot(startTree(barAddress, focusSchema));
       focusId = null;
       maximizedId = null;
     }
@@ -241,8 +309,8 @@
 
   /** Adds a tab with the start layout of the focused device. */
   function newTab(): void {
-    if (focusSchema !== null) {
-      commit(addTab(workspace, startTree(focusDevice, focusSchema)));
+    if (focusSchema !== null && barAddress !== null) {
+      commit(addTab(workspace, startTree(barAddress, focusSchema)));
       focusId = null;
       maximizedId = null;
     }
@@ -295,9 +363,19 @@
     }
   }
 
-  /** Alt+1 … 9 focuses a tile, Alt+M maximizes or restores the focused one. */
+  /** Alt+1 … 9 focuses a tile, Alt+M maximizes or restores the focused one, Alt+R runs or stops and Alt+S starts a single sweep. */
   function onKeydown(event: KeyboardEvent): void {
     if (!event.altKey) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if ((key === "r" || key === "s") && focusSession !== null && focusSession.hasControl) {
+      if (key === "r") {
+        void focusSession.setContinuous(focusSession.continuous !== true);
+      } else {
+        void focusSession.runSingle();
+      }
+      event.preventDefault();
       return;
     }
     if (/^[1-9]$/.test(event.key) && tiles[Number(event.key) - 1] !== undefined) {
@@ -318,10 +396,17 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#if !listed}
+  <p>Reading the open devices…</p>
+{:else if routeKey === null}
+  <div class="not-open">
+    <h2>Device {deviceId} is not open</h2>
+    <p role="status">The server has no open device with this id; the ids are valid for one server run only.</p>
+    <button onclick={() => (window.location.hash = "#/")}>All devices</button>
+  </div>
+{:else}
 <div class="device-screen">
-  {#if focusSession !== null}
-    <DeviceBar session={focusSession} />
-  {/if}
+  <DeviceBar session={focusSession} />
   <div class="work-area">
     {#if focusSession !== null}
       {#key focusSession.deviceId}
@@ -388,6 +473,7 @@
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .device-screen {

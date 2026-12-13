@@ -3,20 +3,36 @@
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The top bar, the settings line and the status strip of one device (doc/webui.md#screens).
-  let { session }: { session: DeviceSession } = $props();
+  let { session }: { session: DeviceSession | null } = $props();
 </script>
 
   <div class="device-topbar">
-    <h2 title={session.deviceId}><span class="dot" style:background={deviceColor(session.deviceId)}></span>{session.deviceName}</h2>
-    <a href="#/">All devices</a>
-    <span class="spacer"></span>
-    {#if session.hasControl}
-      <button onclick={() => session.releaseControl()}>Release control of {session.deviceName}</button>
-    {:else}
-      <button onclick={() => session.takeControl()}>Take control of {session.deviceName}</button>
+    {#if session !== null}
+      <h2 title={session.deviceId}><span class="dot" style:background={deviceColor(session.deviceId)}></span>{session.deviceName}</h2>
     {/if}
-    <button onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
+    <button class="all-devices" onclick={() => (window.location.hash = "#/")}>All devices</button>
+    <span class="spacer"></span>
+    {#if session !== null}
+      {#if session.runParameter !== null}
+        <!-- The title sits on a span: a disabled button shows none in every browser. -->
+        <span title={session.hasControl ? `${session.continuous === false ? "Run" : "Stop"} the sweep of ${session.deviceName} (Alt+R)` : `Take control of ${session.deviceName} to run or stop it`}>
+          <button class="run-stop" disabled={!session.hasControl} onclick={() => session.setContinuous(session.continuous !== true)}>{session.continuous === false ? "Run" : "Stop"}</button>
+        </span>
+      {/if}
+      {#if session.singleAction !== null}
+        <span title={session.hasControl ? `One sweep of ${session.deviceName} (Alt+S)` : `Take control of ${session.deviceName} to start a single sweep`}>
+          <button class="single" disabled={!session.hasControl} onclick={() => session.runSingle()}>Single</button>
+        </span>
+      {/if}
+      {#if session.hasControl}
+        <button onclick={() => session.releaseControl()}>Release control of {session.deviceName}</button>
+      {:else}
+        <button onclick={() => session.takeControl()}>Take control of {session.deviceName}</button>
+      {/if}
+      <button onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
+    {/if}
   </div>
+{#if session !== null}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
@@ -70,6 +86,7 @@
       {/if}
     </div>
   {/if}
+{/if}
 
 <style>
   .device-topbar {

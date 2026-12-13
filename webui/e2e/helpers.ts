@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do).
@@ -60,4 +61,103 @@ export async function showWaterfall(page: Page): Promise<void> {
  */
 export async function hideWaterfall(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Preset 1", exact: true }).click();
+}
+
+/** Calls a protocol method through a fresh WebSocket of the page and returns its result. */
+export async function rpc(page: Page, method: string, params: Record<string, unknown>): Promise<any> {
+  return page.evaluate(
+    ([name, args]) =>
+      new Promise<any>((resolve, reject) => {
+        const socket = new WebSocket(`ws://${location.host}/ws`);
+        socket.onerror = () => reject(new Error("socket"));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onmessage = (event) => {
+          const message = JSON.parse(String(event.data));
+          if (message.id === 1) {
+            socket.send(JSON.stringify({ id: 2, method: name, params: args }));
+          } else if (message.id === 2) {
+            socket.close();
+            resolve(message.result ?? message.error);
+          }
+        };
+      }),
+    [method, params] as [string, Record<string, unknown>],
+  );
+}
+
+/** The port of the specs' own servers: the shared server's port plus one. */
+export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 1;
+
+/** A server of the spec's own, started and stopped (killed by its PID) by the spec; its sim devices start closed. */
+export class OwnServer {
+  private process: ChildProcess | null = null;
+  readonly base = `http://127.0.0.1:${own_port}`;
+
+  /** Starts `rfb serve` on `own_port` and waits until it answers. */
+  async start(): Promise<void> {
+    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(own_port), "--webui", process.env.RFBENCH_WEBUI_DIR as string], { stdio: "ignore" });
+    for (let attempt = 0; attempt < 100; ++attempt) {
+      try {
+        if ((await fetch(this.base)).ok) {
+          return;
+        }
+      } catch {
+        // not listening yet
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error("the spec's own server did not start");
+  }
+
+  /** Stops the server and waits until its process has ended. */
+  async stop(): Promise<void> {
+    const running = this.process;
+    this.process = null;
+    if (running === null) {
+      return;
+    }
+    const ended = new Promise<void>((resolve) => running.once("exit", () => resolve()));
+    running.kill("SIGTERM");
+    await ended;
+  }
+
+  /**
+   * One request over a WebSocket of its own, without a page; the devices it opens stay open.
+   *
+   * @param method the protocol method
+   * @param params its params
+   *
+   * @return the result, or the error object
+   */
+  rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${own_port}/ws`);
+      socket.onerror = () => reject(new Error("socket"));
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(String(event.data));
+        if (message.id === 1) {
+          socket.send(JSON.stringify({ id: 2, method, params }));
+        } else if (message.id === 2) {
+          socket.close();
+          resolve(message.result ?? message.error);
+        }
+      };
+    });
+  }
+
+  /**
+   * Opens sim devices in the given order and returns their session ids.
+   *
+   * @param addresses the addresses
+   *
+   * @return the ids, in the same order
+   */
+  async open(...addresses: string[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const address of addresses) {
+      ids.push((await this.rpc("device.open", { address })).device as string);
+    }
+    return ids;
+  }
 }

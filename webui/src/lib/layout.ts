@@ -7,12 +7,15 @@
 import type { JsonValue } from "./panel";
 
 /** The version of the JSON form; `parseWorkspace` refuses a newer one. */
-export const layout_version = 1;
+export const layout_version = 2;
 
 /** The direction a split lays its children out in: `row` side by side, `col` stacked. */
 export type Direction = "row" | "col";
 
-/** One tile: the device, the stream, the view id of the view registry and that view's own settings. */
+/**
+ * One tile: the device, the stream, the view id of the view registry and that view's own settings. `device` is the
+ * device's address (its key in `devices.list`), which outlives a server run; the session id is only resolved at display.
+ */
 export interface Tile {
   t: "tile";
   id: string;
@@ -66,7 +69,7 @@ export function newTileId(): string {
 /**
  * Builds a tile.
  *
- * @param device the device id
+ * @param device the device address
  * @param stream the stream id; empty when the device offers none
  * @param view the view id
  * @param settings the view's settings
@@ -290,7 +293,7 @@ export const presets: Preset[] = [
  * start when the preset has more tiles than the device has offers. A device with no offer gets tiles with no stream.
  *
  * @param id the preset id
- * @param device the device id
+ * @param device the device address
  * @param offers what the device can show, the most useful first
  *
  * @return the tree; the single tile for an unknown id
@@ -330,7 +333,7 @@ export function freshIds(node: LayoutNode): LayoutNode {
  * otherwise taking the offers in order.
  *
  * @param node the tree
- * @param device the device id
+ * @param device the device address
  * @param offers what the device can show
  *
  * @return the new tree
@@ -388,7 +391,7 @@ export function addTab(ws: Workspace, root: LayoutNode): Workspace {
  * The first tab that shows a device.
  *
  * @param ws the workspace
- * @param device the device id
+ * @param device the device address
  *
  * @return the tab index, -1 when no tab shows it
  */
@@ -441,8 +444,14 @@ function readNode(raw: unknown): LayoutNode | null {
   return null;
 }
 
-/** The steps that bring an older stored form to the next version; version 1 is the first, so there is none yet. */
-const migrations: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {};
+/**
+ * The steps that bring an older stored form to the next version. Version 1 named a tile's device by the session id
+ * (`d1`), which is valid for one server run only: its tabs cannot be resolved and are dropped; the saved defaults are
+ * retargeted when used and stay.
+ */
+const migrations: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
+  1: (raw) => ({ ...raw, tabs: [], active: 0 }),
+};
 
 /**
  * Reads the JSON text of a workspace. A text that is not JSON, has no version or comes from a newer version is
