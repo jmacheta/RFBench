@@ -712,6 +712,12 @@ Extensions:
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback. Last but one. [ ]
 - Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
 
+Owner 2026-12-13 on the audit and the research: the proposed order stands (Q7: trigger on tinySA and RSA, SDR receive
+controls, LibreVNA SCPI extras first, then the rest of doc/audit/README.md Q7a–Q7l; Q9: Q9a–Q9d after Q5 and Q6, then
+Q9e onwards as doc/research/README.md). The bench has no other equipment (no LISN, pulse generator, antenna factor
+file): a function that needs it is built and marked unverified in its document. File formats for limits and reports:
+undecided, not now.
+
 ### Later steps (planned after M1)
 
 | Step | Scope |
