@@ -580,6 +580,9 @@ device kind, tabs for whole layouts, no library.
   export/import; the screen unchanged. [x] 521d961.
 - P5ws-2: the grid of proposal A on that model. [x] 3d7c914 (merge b007613). Vitest 168, Playwright 42; 60 redraws/s
   as before. Open: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
+- P5ws-r2: Run/Stop and Single in the device bar, "All devices" a button, devices.discover/list sorted by plugin,
+  label, address; a tile names its device by address (layout version 2, "not open" tile with Open); multi-device e2e
+  (three sims, 12 tests). [x] merge 362657d. Vitest 177, Playwright 56.
 - P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ]
 
 ### P5ux — UI research and five variants (after P5z)
@@ -588,7 +591,9 @@ The owner's request (2026-12-12): with two devices in one tab it is unclear whic
 researches SA and VNA user interfaces from screenshots and manuals (LibreVNA-GUI, NanoVNA-Saver, Keysight, R&S, Anritsu,
 Copper Mountain, Tektronix, SDR software) and builds five clickable variants on the tile workspace (SA with waterfall,
 VNA with four views, an SA and an SDR side by side) for the owner's choice. P5ws-r1 fixes Take control per device first.
-- [ ] Not started.
+- [x] Research in strata/v2/ux/research.md, variants in build/p5ux/. The owner chose variant 3 (2026-12-13): a rail with
+  one card per device (control, menus, calibration state); tiles are views only.
+- P5ux-1: build variant 3 in the web UI. [ ]
 
 ### P5w — Repository cleanup (after P5r)
 
