@@ -31,7 +31,7 @@ constexpr double max_if_bandwidth_hz = 50e3;
 constexpr double min_level_dbm = -40;
 constexpr double max_level_dbm = 0;
 // The receiver's noise in dB below the stimulus at an IF bandwidth of 1 kHz.
-constexpr double noise_below_stimulus_db = 70;
+constexpr double noise_below_stimulus_db = 110;
 // A center or span write whose window lands this close to the request applied it.
 constexpr double frequency_tolerance_hz = 1e-6;
 

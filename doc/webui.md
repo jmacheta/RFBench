@@ -176,7 +176,7 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
 - **Presets**: 1, 2 side by side, 2 stacked, 1+2, 2×2, built for the focused tile's device from its offers (repeated when
   a preset has more tiles than offers) and replacing the whole tab. "Save as default for this kind" keeps the active tab's
   tree under the kind; a new tab or Reset (the active tab) starts from the kind's saved tree pointed at the focused device, or
-  from preset 1. A tab's title is the display names of its devices; a tab may mix devices.
+  from preset 2×2 when the schema has an S-parameter stream ([VNA views](#vna-views)) and preset 1 otherwise. A tab's title is the display names of its devices; a tab may mix devices.
 - **Tabs** above the grid: select, close (not the last) and `+` (new tab with the start layout of the focused device).
   Tabs, sizes, views and tile settings persist per browser.
 
@@ -191,7 +191,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `vna_phase` Phase (degrees, wrapped to ±180°, or unwrapped with the Unwrap checkbox), `vna_polar` Polar (|S| and
   angle), `vna_delay` Group delay (−dφ/dω from the unwrapped phase over ±2 points, in ns; the axis spans the points
   within 30 dB of the channel's peak, so the noise outside a filter's pass band does not swamp it). So the 2×2 preset
-  of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR.
+  of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR, and a kind with an S-parameter stream and
+  no saved default starts from it (`startPreset` in `lib/views.ts`).
 - Each tile has a Channel select, kept in the tile's settings (`channel`, and `unwrap`): one channel, or All on log mag,
   phase, VSWR and group delay. Without a setting a tile shows the first reflection (S11), and Mag + phase and Group
   delay the first transmission (S21).
@@ -210,7 +211,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
 - Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges); `e2e/vna.spec.ts` on its own server (port 18400) with `sim:vna`: the 2×2 preset
-  and every view drawing (non-blank canvas), a channel and a view per tile with Unwrap, a window write reaching every
+  a fresh VNA opening in the 2×2 preset with every view drawing (non-blank canvas), a channel and a view per tile with Unwrap, a window write reaching every
   tile, the card chip and the tile chips of an uncalibrated and a calibrated device, the Smith readout, and the
   screenshots `test-results/vna-1920x1080.png` and `vna-1366x768.png`.
 

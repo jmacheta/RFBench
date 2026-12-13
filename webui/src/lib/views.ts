@@ -73,6 +73,18 @@ export function offersOf(schema: SchemaJson): Offer[] {
 }
 
 /**
+ * The preset a device kind with no saved default starts from: 2×2 when the schema has an S-parameter stream, so a
+ * network analyzer opens on S11 log mag, S11 Smith, S21 mag + phase and S11 VSWR; one tile otherwise.
+ *
+ * @param schema the device schema
+ *
+ * @return the preset id
+ */
+export function startPreset(schema: SchemaJson): string {
+  return (schema.streams ?? []).some((stream) => isSParameterStream(schema, stream)) ? "2x2" : "1";
+}
+
+/**
  * The kind of a device: its capability signature, the stream kinds and the tag namespaces of its schema
  * (`trace:correction+spectrum`). Devices with equal signatures share a saved default layout.
  *

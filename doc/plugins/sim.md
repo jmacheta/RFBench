@@ -136,7 +136,7 @@ Behavior:
   fractional bandwidth 12 %, resonator Q 300, between two 60 ps lines of 50 Ω. Its S-parameters come from one ABCD
   matrix, so it is passive and reciprocal (S12 = S21) and magnitude, phase, Smith chart, VSWR and group delay agree:
   in band S21 > −1.5 dB and S11 < −12 dB, at 1.5 and 3.5 GHz S21 < −60 dB and S11 > −0.5 dB.
-- Noise: complex Gaussian, its level 70 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
+- Noise: complex Gaussian, its level 110 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
   and rising with √(IF bandwidth / 1 kHz).
 
 ## Commands per frame and per write (P5e audit)

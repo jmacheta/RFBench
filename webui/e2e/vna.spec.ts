@@ -37,11 +37,10 @@ test.afterEach(async ({ page }) => {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-/** Opens a sim VNA through the protocol and the page on it with the 2×2 preset. */
+/** Opens a sim VNA through the protocol and the page on it; a VNA with no saved default starts in the 2×2 preset. */
 async function openVna(page: Page, address = "sim:vna?speed=5"): Promise<void> {
   const [id] = await server.open(address);
   await page.goto(`/#/device/${id}`);
-  await page.getByRole("button", { name: "Preset 2×2", exact: true }).click();
   await expect(page.locator("section.tile")).toHaveCount(4);
 }
 
@@ -59,7 +58,7 @@ async function inkOf(where: Locator): Promise<number> {
   );
 }
 
-test("the 2×2 preset shows S11 log mag, S11 Smith, S21 mag and phase and S11 VSWR, and every view draws", async ({ page }) => {
+test("a fresh VNA opens in the 2×2 preset of S11 log mag, S11 Smith, S21 mag and phase and S11 VSWR, and every view draws", async ({ page }) => {
   await openVna(page);
   const expected = [
     ["s_parameters|vna_logmag", "S11"],

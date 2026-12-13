@@ -28,7 +28,7 @@
   import { idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import { kindSignature, offersOf } from "./lib/views";
+  import { kindSignature, offersOf, startPreset } from "./lib/views";
   import { loadWorkspace, saveWorkspace } from "./lib/workspace_store";
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
@@ -132,7 +132,7 @@
   }
 
   /**
-   * The tree a new tab of a device starts with: the kind's saved default pointed at the device, or one tile.
+   * The tree a new tab of a device starts with: the kind's saved default pointed at the device, or its start preset.
    *
    * @param device the device id
    * @param schema its schema
@@ -142,7 +142,7 @@
   function startTree(device: string, schema: SchemaJson): LayoutNode {
     const offers = offersOf(schema);
     const saved = workspace.defaults[kindSignature(schema)];
-    return saved === undefined ? applyPreset("1", device, offers) : retarget(freshIds(saved), device, offers);
+    return saved === undefined ? applyPreset(startPreset(schema), device, offers) : retarget(freshIds(saved), device, offers);
   }
 
   // The page's device gets a tab the first time its schema is known: the active one when a tab already shows it.
