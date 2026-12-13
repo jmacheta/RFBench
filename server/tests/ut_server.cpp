@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -252,6 +254,47 @@ TEST_F(Server, DiscoverListsTheSimAnalyzer) {
     EXPECT_FALSE(device["in_use"].get<bool>());
   }
   EXPECT_TRUE(found);
+}
+
+TEST_F(Server, DiscoverOrderIsSortedAndStable) {
+  ClientId const client = hello();
+  std::vector<std::vector<std::string>> rounds;
+  for (int round = 0; round < 5; ++round) {
+    int const id = ++next_id_;
+    manager_->request(client, request(id, "devices.discover"));
+    auto const answer = wait_answer(*manager_, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("result")) << answer->dump();
+    std::vector<std::tuple<std::string, std::string, std::string>> keys;
+    std::vector<std::string> addresses;
+    for (auto const &device : (*answer)["result"]["devices"]) {
+      auto const address = device["address"].get<std::string>();
+      keys.emplace_back(address.substr(0, address.find(':')), device["label"].get<std::string>(), address);
+      addresses.push_back(address);
+    }
+    EXPECT_TRUE(std::is_sorted(keys.begin(), keys.end()));
+    rounds.push_back(std::move(addresses));
+  }
+  for (auto const &addresses : rounds) {
+    EXPECT_EQ(addresses, rounds.front());
+  }
+}
+
+TEST_F(Server, DevicesListIsSortedByAddressNotById) {
+  ClientId const client = hello();
+  // Opened in the reverse order of their addresses: the list follows the addresses, not the ids.
+  std::string const second = open_device(client, "sim:analyzer?seed=2");
+  std::string const first = open_device(client, "sim:analyzer?seed=1");
+  ASSERT_FALSE(first.empty());
+  ASSERT_FALSE(second.empty());
+  int const id = ++next_id_;
+  manager_->request(client, request(id, "devices.list"));
+  auto const listed = wait_answer(*manager_, client, id);
+  ASSERT_TRUE(listed.has_value());
+  auto const &devices = (*listed)["result"]["devices"];
+  ASSERT_EQ(devices.size(), 2u);
+  EXPECT_EQ(devices[0]["device"], first);
+  EXPECT_EQ(devices[1]["device"], second);
 }
 
 TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
