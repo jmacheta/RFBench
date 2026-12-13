@@ -10,7 +10,7 @@ It has two layers:
 
 ```
  web UI ──WebSocket──┐
-                     ├── server: device manager · control token · protocol
+                     ├── server: device manager · control token · protocol · layer 2 (measure)
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
@@ -27,9 +27,9 @@ It has two layers:
 | `sdk/transport` | byte streams: serial, TCP, SCPI, USB enumeration, child processes, session recording and replay | — | [plugin guide](plugin_guide.md#transport) |
 | `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | `sdk/transport` (USB enumeration) | [device model](device_model.md) |
 | `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
-| `server` | device manager, control token, protocol, `rfb` command line | `sdk/device`, civetweb | [protocol](protocol.md), [server internals](server.md) |
+| `server` | device manager, control token, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
 | `webui` | browser application | the protocol only | [web UI](webui.md) |
-| `measure` | layer 2: trace processing, markers, measurements; server or browser is decided in P6 | decided in P6 | [measurement](measurement.md) |
+| `measure` | layer 2: trace processing, markers, measurements; runs in the server (P6) | `sdk/device` | [measurement](measurement.md) |
 
 Components meet only at the interfaces in these documents. A plugin never includes server code; the web UI never sees a
 plugin. An agent working on one plugin reads the device model, the plugin guide and that plugin's document.

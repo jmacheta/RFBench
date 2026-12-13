@@ -100,7 +100,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp` — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
+(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -181,6 +181,11 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the bytes are shared by all clients. Steady-clock times (`busy` until) are converted to UTC when encoded; `time_point::max()` is encoded as `until: null`.
   The `device.run` response is queued before the manager mutex is released, and the `device.watch` response before the
   cached schema and values.
+- **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings, under the
+  manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the
+  client's processors. The `frame` event runs the processors of the watchers that receive the stream, on the runner
+  thread under the mutex, and pushes each such client its own encoded frame; the device's frame is encoded once, only
+  when a watcher without a processor (or a frame layer 2 does not use) needs it.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
   the unsent one; `all` is treated as `latest` until P8 (Delivery modes above). A new `device.values` is merged per id into the queued
   one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,

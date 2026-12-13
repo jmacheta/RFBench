@@ -64,7 +64,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - the card is built from the schema: the keys are the groups of the parameters' tags (Frequency, Bandwidth,
     Amplitude, Sweep, Transducers, and More for everything a tag does not name), as on an analyzer's menu; a key toggles
     its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
-    key; the markers and measurements of the layer-2 steps (doc/plan.md#p6) get their key there when the step comes.
+    key and, for a schema with a trace stream, the Measure key of layer 2 (Layer 2 below).
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
     which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
@@ -93,10 +93,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     pending beside their field.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
-- **Plots**: one trace tile per `trace` stream, one line per channel (complex channels as magnitude in dB until layer 2 offers
-  formats; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
-  with the channel unit, and — when the Details key is pressed — the
-  provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
+- **Plots**: one trace tile per `trace` stream, one line per channel (complex channels as magnitude in dB; `iq` streams
+  and 2-D frames are not plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the
+  provenance line of Layer 2 under the plot and — when the Details key is pressed — the full provenance of the shown
+  frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
@@ -125,6 +125,31 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   SDRs) has no key; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
   factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
   visible in the Details pane.
+
+## Layer 2
+
+Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
+Nothing is device-specific: it works on every trace stream.
+
+- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count and the
+  markers, held in the browser and sent whole with `measure.set` on every change. A new session (the device watched
+  again) starts with none.
+- **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
+  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers: Peak,
+  Next peak and N dB down (with its dB value, default 3) add a marker of that kind, the last two relative to the newest
+  marker; a frequency field adds an `x` marker; each marker row has a Δ select (the marker it is a delta to, or none) and
+  a Delete button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names and
+  drops the markers that referred to it. Layer 2 needs no control: a watcher sets its own.
+- **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name; complex
+  channels are drawn at their magnitude in dB. Under the plot a marker table lists each marker: name, x, level (a
+  complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left, right and bandwidth for N dB
+  down, `not found`, and the warnings.
+- **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
+  (`device_sweep_count`, otherwise `sequence`), the layer-2 state (`average 7/10`, `max hold 12 of 14 sweeps`, `on
+  device average`) and the calibration where present (the value of the parameter tagged `vna.calibration` in the
+  provenance, `uncalibrated` when the frame says so, and each transducer that is on). The Details key adds the full
+  provenance under it.
+- The waterfall and every other view of the stream draw the processed frames, the frames the session receives.
 
 ## Workspace
 
