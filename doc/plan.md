@@ -553,7 +553,9 @@ agents, never plugin code: generator levels range over the device's own limits, 
 - Remove bench limits from code: RSA `generator.level` clamp, FSH `SOUR:TG:POW -40`, the tinySA generator mode is
   offered; device_model.md loses "a safety limit stays a limit" and the safety class of open.
 - Soapy: open writes no frequency (the window is placed around the LO it reads), so open/close does not move it.
-- [ ] Not started.
+- [x] Done: 262e6b3 (SDR test fixes by the reviewer). Hardware tinySA 14/14, FSH 18/18, LimeSDR/LibreSDR pass but the
+  LimeSDR wide-window seam test is flaky on the bench (also before P5z); asan/tsan 324/324. Open: the FSH single
+  measurement leaves single sweep (owner to decide); a close during the first acquire's stream setup takes up to ~2 s.
 
 ### P5h2 — Hardware test tiers
 
@@ -611,7 +613,9 @@ Strata: they go to Claude in the report for a decision. Runs after P5s1 and then
 
 ### P5r — LibreVNA plugin
 
-- [ ] Not started.
+- [x] Done: 81005df (merge 6414f2b). Analyzer, network analyzer, generator and tracking generator through a private
+  headless LibreVNA-GUI; 67 unit tests, 8 recordings, hardware 10/10 + thru test skipped (no thru on the bench). Open waits
+  500 ms before its connect (a quick reconnect never starts the first sweep, Q19).
 
 The owner's request (2026-12-11), earlier than P9. The LibreVNA through LibreVNA-GUI's SCPI server (headless). Document
 first (doc/plugins/librevna.md from TEMPLATE.md, the review loop): VNA mode (S-parameters, sweep, IF bandwidth, stimulus
