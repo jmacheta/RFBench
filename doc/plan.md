@@ -697,7 +697,8 @@ Extensions:
   FSH matches the definition; the LibreVNA's analyzer mode stays as it is (Q11, its implementation with Q4); the RSA is
   documented (rsa.md §4), not attached.
 - Q4: LibreVNA without LibreVNA-GUI: the plugin talks to the device over USB itself (the device protocol of the
-  LibreVNA firmware sources); same schema, recordings re-made. Gives the raw data Q7 needs. [ ]
+  LibreVNA firmware sources); same schema, recordings re-made. Gives the raw data Q7 needs. [x] b11342e; GUI comparison in librevna.md §6
+  (S11/S21 within 0.03 dB; SA +9 dB from signal ID, Q7d); thru test passes on `librevna_thru`.
 - Q5: markers on the plot (P6b): click to place, drag, a marker table under the plot, Marker → (center, reference
   level, peak left/right, next peak), delta, noise marker (dBm/Hz), frequency counter, keyboard. [ ]
 - Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
