@@ -26,7 +26,7 @@ Build trees are `build/<preset>/`. A step of the plan is verified on all three p
 Each component builds its own tests from its own directory: `sdk/transport/tests/`, `sdk/device/tests/`,
 `plugins/<name>/tests/`, `server/tests/`, `webui/src/lib/` (Vitest) and `webui/e2e/` (Playwright). Test executables are named
 `rfbench_ut_<component>` and
-`rfbench_hw_<plugin>`; hardware tests carry the label `hardware` (or `hw_long`).
+`rfbench_hw_<plugin>`; hardware tests carry the label `hardware` (or `hw_long`); tests that need cabling carry `hardware_rf` and skip unless `RFBENCH_RF_SETUP` names it.
 
 ## Recorded sessions
 

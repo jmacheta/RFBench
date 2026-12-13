@@ -1,0 +1,102 @@
+{"rfbench_serial_recording":1}
+{"t":4.9e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.000142,"dir":"rx","data":"LibreVNA,LibreVNA-GUI,Not connected,1.6.5\n"}
+{"t":0.000189,"dir":"tx","data":"*CLS\n"}
+{"t":0.000218,"dir":"tx","data":"VNA:ACQ:SINGLE?\n"}
+{"t":0.000269,"dir":"rx","data":"FALSE\n"}
+{"t":0.000299,"dir":"tx","data":"SA:ACQ:SINGLE?\n"}
+{"t":0.00034,"dir":"rx","data":"FALSE\n"}
+{"t":0.00037,"dir":"tx","data":"DEV:CONN?\n"}
+{"t":0.000438,"dir":"rx","data":"Not connected\n"}
+{"t":0.000491,"dir":"tx","data":"DEV:LIST?\n"}
+{"t":0.023404,"dir":"rx","data":"209D30805532\n"}
+{"t":0.023507,"dir":"tx","data":"DEV:CONN 209D30805532\n"}
+{"t":0.023536,"dir":"tx","data":"DEV:CONN?\n"}
+{"t":0.053454,"dir":"rx","data":"209D30805532\n"}
+{"t":0.053554,"dir":"tx","data":"*ESR?\n"}
+{"t":0.053581,"dir":"rx","data":"0\n"}
+{"t":0.053619,"dir":"tx","data":"DEV:INF:FWREV?\n"}
+{"t":0.053643,"dir":"rx","data":"1.6.5\n"}
+{"t":0.053657,"dir":"tx","data":"DEV:INF:HWREV?\n"}
+{"t":0.053673,"dir":"rx","data":"1 Rev.B\n"}
+{"t":0.05369,"dir":"tx","data":"DEV:INF:LIM:MINF?\n"}
+{"t":0.053708,"dir":"rx","data":"0\n"}
+{"t":0.05373,"dir":"tx","data":"DEV:INF:LIM:MAXF?\n"}
+{"t":0.053823,"dir":"rx","data":"6e+09\n"}
+{"t":0.053842,"dir":"tx","data":"DEV:INF:LIM:MINPOW?\n"}
+{"t":0.053863,"dir":"rx","data":"-40\n"}
+{"t":0.053879,"dir":"tx","data":"DEV:INF:LIM:MAXPOW?\n"}
+{"t":0.053898,"dir":"rx","data":"0\n"}
+{"t":0.053913,"dir":"tx","data":"DEV:INF:LIM:MINRBW?\n"}
+{"t":0.053929,"dir":"rx","data":"13\n"}
+{"t":0.053943,"dir":"tx","data":"DEV:INF:LIM:MAXRBW?\n"}
+{"t":0.053962,"dir":"rx","data":"111500\n"}
+{"t":0.053976,"dir":"tx","data":"DEV:INF:LIM:MINIFBW?\n"}
+{"t":0.053993,"dir":"rx","data":"6\n"}
+{"t":0.054007,"dir":"tx","data":"DEV:INF:LIM:MAXIFBW?\n"}
+{"t":0.054025,"dir":"rx","data":"50000\n"}
+{"t":0.054039,"dir":"tx","data":"DEV:INF:LIM:MAXP?\n"}
+{"t":0.054057,"dir":"rx","data":"4501\n"}
+{"t":0.054073,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.054091,"dir":"rx","data":"VNA\n"}
+{"t":0.054107,"dir":"tx","data":"VNA:TRAC:LIST?\n"}
+{"t":0.054125,"dir":"rx","data":"S11,S12,S21,S22\n"}
+{"t":0.054141,"dir":"tx","data":"VNA:TRAC:PARAM? S11\n"}
+{"t":0.054163,"dir":"rx","data":"S11\n"}
+{"t":0.05418,"dir":"tx","data":"VNA:TRAC:PARAM? S12\n"}
+{"t":0.054197,"dir":"rx","data":"S12\n"}
+{"t":0.054213,"dir":"tx","data":"VNA:TRAC:PARAM? S21\n"}
+{"t":0.054232,"dir":"rx","data":"S21\n"}
+{"t":0.054247,"dir":"tx","data":"VNA:TRAC:PARAM? S22\n"}
+{"t":0.054267,"dir":"rx","data":"S22\n"}
+{"t":0.054284,"dir":"tx","data":"VNA:FREQ:START?\n"}
+{"t":0.054298,"dir":"rx","data":"1000000\n"}
+{"t":0.054312,"dir":"tx","data":"VNA:FREQ:STOP?\n"}
+{"t":0.054327,"dir":"rx","data":"6000000000\n"}
+{"t":0.054341,"dir":"tx","data":"VNA:ACQ:POINTS?\n"}
+{"t":0.054356,"dir":"rx","data":"501\n"}
+{"t":0.05437,"dir":"tx","data":"VNA:ACQ:IFBW?\n"}
+{"t":0.054387,"dir":"rx","data":"1000\n"}
+{"t":0.054401,"dir":"tx","data":"VNA:ACQ:AVG?\n"}
+{"t":0.054418,"dir":"rx","data":"1\n"}
+{"t":0.054432,"dir":"tx","data":"VNA:STIM:LVL?\n"}
+{"t":0.054446,"dir":"rx","data":"-40\n"}
+{"t":0.054465,"dir":"tx","data":"VNA:CAL:ACTIVE?\n"}
+{"t":0.054484,"dir":"rx","data":"None\n"}
+{"t":0.054575,"dir":"tx","data":"VNA:ACQ:RUN?\n"}
+{"t":0.054587,"dir":"rx","data":"TRUE\n"}
+{"t":0.054693,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.05471,"dir":"rx","data":"VNA\n"}
+{"t":0.054726,"dir":"tx","data":"VNA:ACQ:RUN?\n"}
+{"t":0.054742,"dir":"rx","data":"TRUE\n"}
+{"t":0.054757,"dir":"tx","data":"DEV:STA:UNLO?\n"}
+{"t":0.054771,"dir":"rx","data":"TRUE\n"}
+{"t":0.054786,"dir":"tx","data":"DEV:STA:UNLEV?\n"}
+{"t":0.054802,"dir":"rx","data":"FALSE\n"}
+{"t":0.054817,"dir":"tx","data":"DEV:STA:ADCOVER?\n"}
+{"t":0.054832,"dir":"rx","data":"FALSE\n"}
+{"t":0.054847,"dir":"tx","data":"VNA:FREQ:START?\n"}
+{"t":0.054862,"dir":"rx","data":"1000000\n"}
+{"t":0.054876,"dir":"tx","data":"VNA:FREQ:STOP?\n"}
+{"t":0.054891,"dir":"rx","data":"6000000000\n"}
+{"t":0.054905,"dir":"tx","data":"VNA:ACQ:POINTS?\n"}
+{"t":0.054921,"dir":"rx","data":"501\n"}
+{"t":0.054935,"dir":"tx","data":"VNA:ACQ:IFBW?\n"}
+{"t":0.054952,"dir":"rx","data":"1000\n"}
+{"t":0.054965,"dir":"tx","data":"VNA:ACQ:AVG?\n"}
+{"t":0.054979,"dir":"rx","data":"1\n"}
+{"t":0.054994,"dir":"tx","data":"VNA:STIM:LVL?\n"}
+{"t":0.055013,"dir":"rx","data":"-40\n"}
+{"t":0.055027,"dir":"tx","data":"VNA:CAL:ACTIVE?\n"}
+{"t":0.055045,"dir":"rx","data":"None\n"}
+{"t":0.055062,"dir":"tx","data":"VNA:TRAC:LIST?\n"}
+{"t":0.055079,"dir":"rx","data":"S11,S12,S21,S22\n"}
+{"t":0.055095,"dir":"tx","data":"VNA:TRAC:PARAM? S11\n"}
+{"t":0.055117,"dir":"rx","data":"S11\n"}
+{"t":0.055132,"dir":"tx","data":"VNA:TRAC:PARAM? S12\n"}
+{"t":0.055152,"dir":"rx","data":"S12\n"}
+{"t":0.055166,"dir":"tx","data":"VNA:TRAC:PARAM? S21\n"}
+{"t":0.055186,"dir":"rx","data":"S21\n"}
+{"t":0.055201,"dir":"tx","data":"VNA:TRAC:PARAM? S22\n"}
+{"t":0.05522,"dir":"rx","data":"S22\n"}
+{"t":0.055293,"dir":"tx","data":"DEV:DISC\n"}

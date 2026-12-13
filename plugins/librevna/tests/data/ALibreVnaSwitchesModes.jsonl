@@ -1,0 +1,247 @@
+{"rfbench_serial_recording":1}
+{"t":6.1e-05,"dir":"tx","data":"*IDN?\n"}
+{"t":0.00012,"dir":"rx","data":"LibreVNA,LibreVNA-GUI,Not connected,1.6.5\n"}
+{"t":0.000167,"dir":"tx","data":"*CLS\n"}
+{"t":0.000198,"dir":"tx","data":"VNA:ACQ:SINGLE?\n"}
+{"t":0.000233,"dir":"rx","data":"FALSE\n"}
+{"t":0.000267,"dir":"tx","data":"SA:ACQ:SINGLE?\n"}
+{"t":0.000298,"dir":"rx","data":"FALSE\n"}
+{"t":0.000333,"dir":"tx","data":"DEV:CONN?\n"}
+{"t":0.000355,"dir":"rx","data":"Not connected\n"}
+{"t":0.000385,"dir":"tx","data":"DEV:LIST?\n"}
+{"t":0.020546,"dir":"rx","data":"209D30805532\n"}
+{"t":0.020593,"dir":"tx","data":"DEV:CONN 209D30805532\n"}
+{"t":0.020623,"dir":"tx","data":"DEV:CONN?\n"}
+{"t":0.046107,"dir":"rx","data":"209D30805532\n"}
+{"t":0.046157,"dir":"tx","data":"*ESR?\n"}
+{"t":0.046179,"dir":"rx","data":"0\n"}
+{"t":0.046212,"dir":"tx","data":"DEV:INF:FWREV?\n"}
+{"t":0.046233,"dir":"rx","data":"missing\n"}
+{"t":0.046261,"dir":"tx","data":"DEV:INF:HWREV?\n"}
+{"t":0.046287,"dir":"rx","data":"missing\n"}
+{"t":0.046389,"dir":"tx","data":"DEV:INF:LIM:MINF?\n"}
+{"t":0.046425,"dir":"rx","data":"0\n"}
+{"t":0.046469,"dir":"tx","data":"DEV:INF:LIM:MAXF?\n"}
+{"t":0.046491,"dir":"rx","data":"1e+11\n"}
+{"t":0.046522,"dir":"tx","data":"DEV:INF:LIM:MINPOW?\n"}
+{"t":0.046542,"dir":"rx","data":"-100\n"}
+{"t":0.046572,"dir":"tx","data":"DEV:INF:LIM:MAXPOW?\n"}
+{"t":0.046593,"dir":"rx","data":"30\n"}
+{"t":0.04662,"dir":"tx","data":"DEV:INF:LIM:MINRBW?\n"}
+{"t":0.046651,"dir":"rx","data":"1\n"}
+{"t":0.046682,"dir":"tx","data":"DEV:INF:LIM:MAXRBW?\n"}
+{"t":0.046703,"dir":"rx","data":"1e+08\n"}
+{"t":0.046732,"dir":"tx","data":"DEV:INF:LIM:MINIFBW?\n"}
+{"t":0.046753,"dir":"rx","data":"1\n"}
+{"t":0.046781,"dir":"tx","data":"DEV:INF:LIM:MAXIFBW?\n"}
+{"t":0.046802,"dir":"rx","data":"1e+08\n"}
+{"t":0.04683,"dir":"tx","data":"DEV:INF:LIM:MAXP?\n"}
+{"t":0.046851,"dir":"rx","data":"65535\n"}
+{"t":0.046883,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.046904,"dir":"rx","data":"VNA\n"}
+{"t":0.046935,"dir":"tx","data":"VNA:TRAC:LIST?\n"}
+{"t":0.046956,"dir":"rx","data":"S11,S12,S21,S22\n"}
+{"t":0.046988,"dir":"tx","data":"VNA:TRAC:PARAM? S11\n"}
+{"t":0.047009,"dir":"rx","data":"S11\n"}
+{"t":0.047042,"dir":"tx","data":"VNA:TRAC:PARAM? S12\n"}
+{"t":0.047069,"dir":"rx","data":"S12\n"}
+{"t":0.047112,"dir":"tx","data":"VNA:TRAC:PARAM? S21\n"}
+{"t":0.047335,"dir":"rx","data":"S21\n"}
+{"t":0.04741,"dir":"tx","data":"VNA:TRAC:PARAM? S22\n"}
+{"t":0.047473,"dir":"rx","data":"S22\n"}
+{"t":0.047521,"dir":"tx","data":"VNA:FREQ:START?\n"}
+{"t":0.047571,"dir":"rx","data":"1000000\n"}
+{"t":0.047613,"dir":"tx","data":"VNA:FREQ:STOP?\n"}
+{"t":0.04765,"dir":"rx","data":"6000000000\n"}
+{"t":0.047683,"dir":"tx","data":"VNA:ACQ:POINTS?\n"}
+{"t":0.047732,"dir":"rx","data":"501\n"}
+{"t":0.047777,"dir":"tx","data":"VNA:ACQ:IFBW?\n"}
+{"t":0.047828,"dir":"rx","data":"1000\n"}
+{"t":0.047871,"dir":"tx","data":"VNA:ACQ:AVG?\n"}
+{"t":0.047905,"dir":"rx","data":"1\n"}
+{"t":0.047936,"dir":"tx","data":"VNA:STIM:LVL?\n"}
+{"t":0.047972,"dir":"rx","data":"-40\n"}
+{"t":0.048004,"dir":"tx","data":"VNA:CAL:ACTIVE?\n"}
+{"t":0.048043,"dir":"rx","data":"None\n"}
+{"t":0.048239,"dir":"tx","data":"VNA:ACQ:RUN?\n"}
+{"t":0.048266,"dir":"rx","data":"TRUE\n"}
+{"t":0.048662,"dir":"tx","data":"VNA:ACQ:STOP\n"}
+{"t":0.048691,"dir":"tx","data":"*ESR?\n"}
+{"t":0.048833,"dir":"rx","data":"0\n"}
+{"t":0.048862,"dir":"tx","data":"DEV:MODE SA\n"}
+{"t":0.048882,"dir":"tx","data":"*ESR?\n"}
+{"t":0.050721,"dir":"rx","data":"0\n"}
+{"t":0.050756,"dir":"tx","data":"SA:ACQ:STOP\n"}
+{"t":0.050785,"dir":"tx","data":"*ESR?\n"}
+{"t":0.050814,"dir":"rx","data":"0\n"}
+{"t":0.050834,"dir":"tx","data":"SA:TRAC:LIST?\n"}
+{"t":0.050863,"dir":"rx","data":"PORT1,PORT2\n"}
+{"t":0.050884,"dir":"tx","data":"SA:TRAC:PARAM? PORT1\n"}
+{"t":0.050919,"dir":"rx","data":"PORT1\n"}
+{"t":0.050939,"dir":"tx","data":"SA:TRAC:PARAM? PORT2\n"}
+{"t":0.050971,"dir":"rx","data":"PORT2\n"}
+{"t":0.05099,"dir":"tx","data":"SA:FREQ:START?\n"}
+{"t":0.051019,"dir":"rx","data":"950000000\n"}
+{"t":0.051038,"dir":"tx","data":"SA:FREQ:STOP?\n"}
+{"t":0.051064,"dir":"rx","data":"1050000000\n"}
+{"t":0.051088,"dir":"tx","data":"SA:ACQ:RBW?\n"}
+{"t":0.051134,"dir":"rx","data":"10000\n"}
+{"t":0.051154,"dir":"tx","data":"SA:ACQ:WIND?\n"}
+{"t":0.051188,"dir":"rx","data":"KAISER\n"}
+{"t":0.051206,"dir":"tx","data":"SA:ACQ:DET?\n"}
+{"t":0.051225,"dir":"rx","data":"+PEAK\n"}
+{"t":0.051243,"dir":"tx","data":"SA:ACQ:AVG?\n"}
+{"t":0.051258,"dir":"rx","data":"1\n"}
+{"t":0.051284,"dir":"tx","data":"SA:TRAC:TYPE? PORT1\n"}
+{"t":0.051309,"dir":"rx","data":"Overwrite\n"}
+{"t":0.051328,"dir":"tx","data":"SA:TRACK:EN?\n"}
+{"t":0.051347,"dir":"rx","data":"FALSE\n"}
+{"t":0.051365,"dir":"tx","data":"SA:TRACK:LVL?\n"}
+{"t":0.051382,"dir":"rx","data":"-20\n"}
+{"t":0.0514,"dir":"tx","data":"SA:TRACK:OFF?\n"}
+{"t":0.051419,"dir":"rx","data":"0\n"}
+{"t":0.051437,"dir":"tx","data":"SA:TRACK:PORT?\n"}
+{"t":0.051456,"dir":"rx","data":"1\n"}
+{"t":0.051733,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.051751,"dir":"rx","data":"SA\n"}
+{"t":0.051901,"dir":"tx","data":"DEV:MODE VNA\n"}
+{"t":0.051921,"dir":"tx","data":"*ESR?\n"}
+{"t":0.052937,"dir":"rx","data":"0\n"}
+{"t":0.05297,"dir":"tx","data":"VNA:ACQ:STOP\n"}
+{"t":0.052996,"dir":"tx","data":"*ESR?\n"}
+{"t":0.053028,"dir":"rx","data":"0\n"}
+{"t":0.053042,"dir":"tx","data":"VNA:TRAC:LIST?\n"}
+{"t":0.053061,"dir":"rx","data":"S11,S12,S21,S22\n"}
+{"t":0.053077,"dir":"tx","data":"VNA:TRAC:PARAM? S11\n"}
+{"t":0.0531,"dir":"rx","data":"S11\n"}
+{"t":0.053114,"dir":"tx","data":"VNA:TRAC:PARAM? S12\n"}
+{"t":0.053133,"dir":"rx","data":"S12\n"}
+{"t":0.053147,"dir":"tx","data":"VNA:TRAC:PARAM? S21\n"}
+{"t":0.053167,"dir":"rx","data":"S21\n"}
+{"t":0.05318,"dir":"tx","data":"VNA:TRAC:PARAM? S22\n"}
+{"t":0.0532,"dir":"rx","data":"S22\n"}
+{"t":0.053214,"dir":"tx","data":"VNA:FREQ:START?\n"}
+{"t":0.05323,"dir":"rx","data":"1000000\n"}
+{"t":0.053244,"dir":"tx","data":"VNA:FREQ:STOP?\n"}
+{"t":0.05326,"dir":"rx","data":"6000000000\n"}
+{"t":0.053274,"dir":"tx","data":"VNA:ACQ:POINTS?\n"}
+{"t":0.053293,"dir":"rx","data":"501\n"}
+{"t":0.053306,"dir":"tx","data":"VNA:ACQ:IFBW?\n"}
+{"t":0.053326,"dir":"rx","data":"1000\n"}
+{"t":0.053339,"dir":"tx","data":"VNA:ACQ:AVG?\n"}
+{"t":0.053354,"dir":"rx","data":"1\n"}
+{"t":0.053367,"dir":"tx","data":"VNA:STIM:LVL?\n"}
+{"t":0.053381,"dir":"rx","data":"-40\n"}
+{"t":0.053394,"dir":"tx","data":"VNA:CAL:ACTIVE?\n"}
+{"t":0.053414,"dir":"rx","data":"None\n"}
+{"t":0.053576,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.053589,"dir":"rx","data":"VNA\n"}
+{"t":0.053707,"dir":"tx","data":"DEV:MODE SA\n"}
+{"t":0.053721,"dir":"tx","data":"*ESR?\n"}
+{"t":0.054594,"dir":"rx","data":"0\n"}
+{"t":0.054627,"dir":"tx","data":"SA:ACQ:STOP\n"}
+{"t":0.054652,"dir":"tx","data":"*ESR?\n"}
+{"t":0.054672,"dir":"rx","data":"0\n"}
+{"t":0.054695,"dir":"tx","data":"SA:TRAC:LIST?\n"}
+{"t":0.054714,"dir":"rx","data":"PORT1,PORT2\n"}
+{"t":0.054729,"dir":"tx","data":"SA:TRAC:PARAM? PORT1\n"}
+{"t":0.054749,"dir":"rx","data":"PORT1\n"}
+{"t":0.054763,"dir":"tx","data":"SA:TRAC:PARAM? PORT2\n"}
+{"t":0.054785,"dir":"rx","data":"PORT2\n"}
+{"t":0.054799,"dir":"tx","data":"SA:FREQ:START?\n"}
+{"t":0.054814,"dir":"rx","data":"950000000\n"}
+{"t":0.054827,"dir":"tx","data":"SA:FREQ:STOP?\n"}
+{"t":0.054844,"dir":"rx","data":"1050000000\n"}
+{"t":0.054857,"dir":"tx","data":"SA:ACQ:RBW?\n"}
+{"t":0.054871,"dir":"rx","data":"10000\n"}
+{"t":0.054885,"dir":"tx","data":"SA:ACQ:WIND?\n"}
+{"t":0.054898,"dir":"rx","data":"KAISER\n"}
+{"t":0.054911,"dir":"tx","data":"SA:ACQ:DET?\n"}
+{"t":0.054928,"dir":"rx","data":"+PEAK\n"}
+{"t":0.054941,"dir":"tx","data":"SA:ACQ:AVG?\n"}
+{"t":0.054957,"dir":"rx","data":"1\n"}
+{"t":0.054972,"dir":"tx","data":"SA:TRAC:TYPE? PORT1\n"}
+{"t":0.054994,"dir":"rx","data":"Overwrite\n"}
+{"t":0.055007,"dir":"tx","data":"SA:TRACK:EN?\n"}
+{"t":0.055021,"dir":"rx","data":"FALSE\n"}
+{"t":0.055035,"dir":"tx","data":"SA:TRACK:LVL?\n"}
+{"t":0.055051,"dir":"rx","data":"-20\n"}
+{"t":0.055065,"dir":"tx","data":"SA:TRACK:OFF?\n"}
+{"t":0.055079,"dir":"rx","data":"0\n"}
+{"t":0.055092,"dir":"tx","data":"SA:TRACK:PORT?\n"}
+{"t":0.055106,"dir":"rx","data":"1\n"}
+{"t":0.055292,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.05531,"dir":"rx","data":"SA\n"}
+{"t":0.055401,"dir":"tx","data":"DEV:MODE GEN\n"}
+{"t":0.055415,"dir":"tx","data":"*ESR?\n"}
+{"t":0.056012,"dir":"rx","data":"0\n"}
+{"t":0.056044,"dir":"tx","data":"GEN:FREQ?\n"}
+{"t":0.056065,"dir":"rx","data":"1e+09\n"}
+{"t":0.056084,"dir":"tx","data":"GEN:LVL?\n"}
+{"t":0.056098,"dir":"rx","data":"-40\n"}
+{"t":0.056111,"dir":"tx","data":"GEN:PORT?\n"}
+{"t":0.056127,"dir":"rx","data":"0\n"}
+{"t":0.056222,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.056237,"dir":"rx","data":"GEN\n"}
+{"t":0.056338,"dir":"tx","data":"DEV:MODE SA\n"}
+{"t":0.056353,"dir":"tx","data":"*ESR?\n"}
+{"t":0.057092,"dir":"rx","data":"0\n"}
+{"t":0.057124,"dir":"tx","data":"SA:ACQ:STOP\n"}
+{"t":0.057149,"dir":"tx","data":"*ESR?\n"}
+{"t":0.057169,"dir":"rx","data":"0\n"}
+{"t":0.057187,"dir":"tx","data":"SA:TRAC:LIST?\n"}
+{"t":0.057205,"dir":"rx","data":"PORT1,PORT2\n"}
+{"t":0.05722,"dir":"tx","data":"SA:TRAC:PARAM? PORT1\n"}
+{"t":0.057241,"dir":"rx","data":"PORT1\n"}
+{"t":0.057256,"dir":"tx","data":"SA:TRAC:PARAM? PORT2\n"}
+{"t":0.057276,"dir":"rx","data":"PORT2\n"}
+{"t":0.057292,"dir":"tx","data":"SA:FREQ:START?\n"}
+{"t":0.057309,"dir":"rx","data":"950000000\n"}
+{"t":0.057323,"dir":"tx","data":"SA:FREQ:STOP?\n"}
+{"t":0.057343,"dir":"rx","data":"1050000000\n"}
+{"t":0.057356,"dir":"tx","data":"SA:ACQ:RBW?\n"}
+{"t":0.057373,"dir":"rx","data":"10000\n"}
+{"t":0.057386,"dir":"tx","data":"SA:ACQ:WIND?\n"}
+{"t":0.057401,"dir":"rx","data":"KAISER\n"}
+{"t":0.057414,"dir":"tx","data":"SA:ACQ:DET?\n"}
+{"t":0.057431,"dir":"rx","data":"+PEAK\n"}
+{"t":0.057444,"dir":"tx","data":"SA:ACQ:AVG?\n"}
+{"t":0.057463,"dir":"rx","data":"1\n"}
+{"t":0.057477,"dir":"tx","data":"SA:TRAC:TYPE? PORT1\n"}
+{"t":0.057497,"dir":"rx","data":"Overwrite\n"}
+{"t":0.05751,"dir":"tx","data":"SA:TRACK:EN?\n"}
+{"t":0.057526,"dir":"rx","data":"FALSE\n"}
+{"t":0.05754,"dir":"tx","data":"SA:TRACK:LVL?\n"}
+{"t":0.057557,"dir":"rx","data":"-20\n"}
+{"t":0.05757,"dir":"tx","data":"SA:TRACK:OFF?\n"}
+{"t":0.057586,"dir":"rx","data":"0\n"}
+{"t":0.0576,"dir":"tx","data":"SA:TRACK:PORT?\n"}
+{"t":0.057614,"dir":"rx","data":"1\n"}
+{"t":0.057793,"dir":"tx","data":"DEV:MODE?\n"}
+{"t":0.057812,"dir":"rx","data":"SA\n"}
+{"t":0.057904,"dir":"tx","data":"SA:TRACK:EN FALSE\n"}
+{"t":0.05792,"dir":"tx","data":"*ESR?\n"}
+{"t":0.057981,"dir":"rx","data":"0\n"}
+{"t":0.057996,"dir":"tx","data":"SA:FREQ:START?\n"}
+{"t":0.058022,"dir":"rx","data":"950000000\n"}
+{"t":0.058036,"dir":"tx","data":"SA:FREQ:STOP?\n"}
+{"t":0.058059,"dir":"rx","data":"1050000000\n"}
+{"t":0.058072,"dir":"tx","data":"SA:ACQ:RBW?\n"}
+{"t":0.058098,"dir":"rx","data":"10000\n"}
+{"t":0.058112,"dir":"tx","data":"SA:ACQ:WIND?\n"}
+{"t":0.058134,"dir":"rx","data":"KAISER\n"}
+{"t":0.058147,"dir":"tx","data":"SA:ACQ:DET?\n"}
+{"t":0.058172,"dir":"rx","data":"+PEAK\n"}
+{"t":0.058185,"dir":"tx","data":"SA:ACQ:AVG?\n"}
+{"t":0.058208,"dir":"rx","data":"1\n"}
+{"t":0.058222,"dir":"tx","data":"SA:TRAC:TYPE? PORT1\n"}
+{"t":0.058254,"dir":"rx","data":"Overwrite\n"}
+{"t":0.058267,"dir":"tx","data":"SA:TRACK:EN?\n"}
+{"t":0.058296,"dir":"rx","data":"FALSE\n"}
+{"t":0.05831,"dir":"tx","data":"SA:TRACK:LVL?\n"}
+{"t":0.058337,"dir":"rx","data":"-20\n"}
+{"t":0.058351,"dir":"tx","data":"SA:TRACK:OFF?\n"}
+{"t":0.058376,"dir":"rx","data":"0\n"}
+{"t":0.058389,"dir":"tx","data":"SA:TRACK:PORT?\n"}
+{"t":0.058411,"dir":"rx","data":"1\n"}
+{"t":0.058474,"dir":"tx","data":"DEV:DISC\n"}

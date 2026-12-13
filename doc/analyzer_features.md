@@ -33,8 +33,8 @@ Each group is one table. One row per function. Columns:
 - **FSH / Siglent / Rigol / FieldFox / tinySA / RSA** — the command (set form; the query form is the same with `?`), or
   `—` when the manual has no command for it. Commands are shown as the manuals print them; short forms (`FREQ:CENT`) are
   used where the manual gives them.
-- **Ours today** — which of our plugins (`fsh`, `tinysa`, `rsa`, `soapy`, `sim`) implement the function in its schema
-  today (P7a for `fsh`, P3/P3b/P5f for `tinysa`, P10a for `rsa`, P5i for `soapy`, P2 for `sim`).
+- **Ours today** — which of our plugins (`fsh`, `tinysa`, `rsa`, `librevna`, `soapy`, `sim`) implement the function in its schema
+  today (P7a for `fsh`, P3/P3b/P5f for `tinysa`, P10a for `rsa`, P5r for `librevna`, P5i for `soapy`, P2 for `sim`).
 - **Model** — whether the device model can express it now (existing tag and kind, or an untagged parameter of an existing
   type) or what is missing (a new tag, a unit-dependent value, a list parameter, a position value, a file/table).
 - **Layer** — 1 (device: a parameter, action or read-only value that shapes or reports the measurement) or 2 (computed
