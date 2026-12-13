@@ -518,7 +518,7 @@ nlohmann::json to_json(Error const &error) {
   return out;
 }
 
-std::string encode_frame(Frame const &frame, std::string_view device) {
+std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra) {
   nlohmann::json channels = nlohmann::json::array();
   for (auto const &channel : frame.channels) {
     channels.push_back(nlohmann::json{{"id", channel.id}, {"unit", channel.unit},
@@ -542,6 +542,9 @@ std::string encode_frame(Frame const &frame, std::string_view device) {
   header["gap"] = frame.gap;
   header["uncalibrated"] = frame.uncalibrated;
   header["overload"] = frame.overload;
+  if (extra.is_object()) {
+    header.update(extra);
+  }
   const auto text = header.dump();
 
   std::string message;

@@ -67,7 +67,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     Amplitude, Sweep, Transducers, Position — the five `device.position` values, read-only —, and More for everything
     a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
     its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
-    key; the markers and measurements of the layer-2 steps (doc/plan.md#p6) get their key there when the step comes.
+    key and, for a schema with a trace stream, the Measure key of layer 2 (Layer 2 below).
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
     which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
@@ -97,9 +97,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
-  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not plotted before P6): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis
-  with the channel unit, and — when the Details key is pressed — the
-  provenance of the shown frame (RBW, detector, trace mode, …) under the plot. Frames whose settings sequence is older than
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not
+  plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the provenance line of
+  Layer 2 under the plot and — when the Details key is pressed — the full provenance of the shown frame (RBW,
+  detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
@@ -128,6 +129,35 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   SDRs) has no key; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
   factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
   visible in the Details pane.
+
+## Layer 2
+
+Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
+Nothing is device-specific: it works on every trace stream.
+
+- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count and the
+  markers, held in the browser and sent whole with `measure.set` on every change. A new session (the device watched
+  again) starts with none.
+- **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
+  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers:
+  Peak, Next peak, Delta (a next peak that is a delta to its marker) and N dB down (with its dB value, default 3) add a
+  marker, the last three relative to the active marker; Excursion sets the peak excursion of next peak (dB, default 6);
+  a frequency field adds an `x` marker. The active marker is the one whose name was clicked, or the newest one: adding a
+  marker makes it active. Each marker row has the marker's name (click: active), its rule (`, fixed` when it does not
+  track), a track checkbox for peak and next peak, a Δ select (the marker it is a delta to, or none) and a Delete
+  button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
+  markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own.
+- **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
+  marker as a bar between its two crossings; complex channels are drawn at their magnitude in dB. Under the plot
+  (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists each marker: name, x, level (a
+  complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left, right and bandwidth for N dB
+  down, `not found`, and the warnings.
+- **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
+  (`device_sweep_count`, otherwise `sequence`), the layer-2 state (`average 7/10`, `max hold 12 of 14 sweeps`, `on
+  device average`) and the calibration where present (the value of the parameter tagged `vna.calibration` in the
+  provenance, `uncalibrated` when the frame says so, and each transducer that is on). The Details key adds the full
+  provenance under it.
+- The waterfall and every other view of the stream draw the processed frames, the frames the session receives.
 
 ## Workspace
 
@@ -236,7 +266,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
-  `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
+  `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, a delete with its
+  dependents, the layer-2 label, the provenance line with calibration and transducer, the marker table with complex,
+  delta, N dB down and not found, and the settings sent whole per stream), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag and the Position key
@@ -279,7 +311,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail's cards: a key opens its group's fields
   and another key opens its own too, the same key and Escape close them, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every group closed, and a group with more fields than fit
-  scrolls in the rail instead of on the page; `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
+  scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
+  hold is at or above every plain frame of its window, the card's Peak finds the tone at 100 MHz and −40 dBm, Next peak a
+  noise peak, a delta, N dB down its bandwidth, a window change restarts the hold, the 2×2 preset shows the markers in
+  both trace tiles, and the screenshots `test-results/measure-average.png` and `-max-hold.png` are made;
+  `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.
 - `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not

@@ -36,6 +36,8 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
+| `measure.set` | `{"device", "stream", "trace_mode", "average_count", "markers": [...]}` ([Layer 2](#layer-2)) | `{}` |
+| `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream |
 
 A device id is a short string assigned by the server (`d1`, `d2`, ...). A client id is assigned at `hello` and appears in
 `device.control` events.
@@ -95,7 +97,8 @@ Header fields: `device`, `stream`, `sequence`, `settings_sequence`, `time_start`
 `device_sweep_count` (or null), `x` (`{"start", "stop", "count", "unit"}` or `{"points": [...], "unit"}`, where `count` is
 the length of `points`), `y` (same form, or
 null), `channels` (`[{"id", "unit", "complex"}]`), `provenance` ({id: value}), `info` ({id: value}), `complete`, `gap`,
-`uncalibrated`, `overload`. Each channel holds `x.count` values (`x.count × y.count` when `y` is given).
+`uncalibrated`, `overload`. Each channel holds `x.count` values (`x.count × y.count` when `y` is given). A frame processed
+for one client by layer 2 also carries `measure` ([Layer 2](#layer-2)).
 
 ## Delivery
 
@@ -109,3 +112,47 @@ null), `channels` (`[{"id", "unit", "complex"}]`), `provenance` ({id: value}), `
 - Text messages of one device arrive in the order they happened; a frame may arrive after text messages that happened
   later (its `settings_sequence` tells); a `device.values` caused by a write arrives before the write's
   response.
+
+## Layer 2
+
+The server computes markers and trace processing per client ([measurement](measurement.md)). Any client that may watch
+a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
+when the client unwatches the device or disconnects.
+
+`measure.set` replaces the client's settings of one stream:
+
+| Field | Value |
+| --- | --- |
+| `stream` | a stream of kind `trace` in the schema |
+| `trace_mode` | `clear_write` (default), `average`, `max_hold`, `min_hold` |
+| `average_count` | 2–10000, default 10; used by `average` |
+| `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak` ([measurement](measurement.md#markers)) |
+| `markers` | array, default empty; each `{"id", "kind", "channel", "x", "of", "db", "reference", "track"}` |
+
+A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `next_peak` or `ndb`; `channel` (a
+channel of the stream, default its first); `x` (number, needed by `x`); `of` (the id of an earlier marker, needed by
+`next_peak` and `ndb`); `db` (number > 0, needed by `ndb`); `reference` (optional, the id of an earlier marker: a delta
+marker); `track` (boolean, default true, used by `peak` and `next_peak`): false searches once and then keeps the marker
+at the x found while the marker stays unchanged in later `measure.set`s. A settings object that breaks a rule is refused
+with `bad_request` and the previous settings stay; a change of `trace_mode` or `average_count` restarts the average or
+hold. `trace_mode` `clear_write` without markers ends the processing: the client receives the device's frames again.
+
+The header field `measure` of a processed frame:
+
+```json
+{"trace_mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14, "device_trace_mode": "average",
+ "markers": [{"id": "m1", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -40.1, "unit": "dBm",
+              "warnings": []},
+             {"id": "m2", "channel": "trace[1]", "found": true, "x": 97500000.0, "y": -112.3, "unit": "dBm",
+              "dx": -2500000.0, "dy": -72.2, "warnings": []},
+             {"id": "m3", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -43.1, "unit": "dBm",
+              "left": 99985000.0, "right": 100015000.0, "bandwidth": 30000.0, "warnings": []}]}
+```
+
+- `count`: frames in the result since the restart; `sweeps`: sweeps since the restart by the sweep counter; `count` <
+  `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
+- `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not
+  `clear_write` and the layer-2 trace mode is not `clear_write` either.
+- A readout that is not found has `found` false and no `x`, `y`, `dx`, `dy`, `left`, `right`, `bandwidth`. On a complex
+  channel `y` is `{"re", "im"}`, and an `ndb` readout there has no `y`. `dx`, `dy` come with `reference`; `left`, `right`, `bandwidth` with `ndb`, whose `x` is
+  the middle of the two and `y` the level `db` below `of`.

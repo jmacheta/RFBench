@@ -100,7 +100,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp` — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
+(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -181,6 +181,11 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the bytes are shared by all clients. Steady-clock times (`busy` until) are converted to UTC when encoded; `time_point::max()` is encoded as `until: null`.
   The `device.run` response is queued before the manager mutex is released, and the `device.watch` response before the
   cached schema and values.
+- **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings, under the
+  manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the
+  client's processors. The `frame` event runs the processors of the watchers that receive the stream, on the runner
+  thread under the mutex, and pushes each such client its own encoded frame; the device's frame is encoded once, only
+  when a watcher without a processor (or a frame layer 2 does not use) needs it.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
   the unsent one; `all` is treated as `latest` until P8 (Delivery modes above). A new `device.values` is merged per id into the queued
   one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,
@@ -223,6 +228,10 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   discover real devices on the bench, so tests assert only on `sim:` entries.
 - P4b: the server in-process on port 0 (civetweb picks a free port, read back with `mg_get_server_ports`), clients with
   civetweb's client API (`mg_connect_websocket_client`).
+- P6: `measure.set` gives the client processed frames with its readouts (the sim's tone found at 100 MHz, −40 dBm) and
+  `measure.reset` restarts them; settings that break a rule are `bad_request`; three clients keep their own settings, a
+  client without settings gets the device's frames, and an unwatch drops a client's settings. `measure/tests/` tests the
+  library on synthetic frames.
 - P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
   a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
   for 11 s (label `slow`), and `traced` on a scripted stream.

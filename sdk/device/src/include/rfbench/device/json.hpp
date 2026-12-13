@@ -118,10 +118,11 @@ std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
  *
  * @param frame the frame
  * @param device the device id that goes into the header
+ * @param extra an object whose fields are added to the header (layer 2's `measure`), or null for none
  *
  * @return the message bytes
  */
-std::string encode_frame(Frame const &frame, std::string_view device);
+std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::json const &extra = nullptr);
 
 /**
  * Decodes a binary frame message back into its device id and frame.

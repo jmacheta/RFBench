@@ -4,6 +4,8 @@
   import "uplot/dist/uPlot.min.css";
   import { frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import { measureOfFrame, plotLevel, plotX } from "./lib/measure";
+  import TraceReadout from "./TraceReadout.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -38,6 +40,8 @@
   // The uPlot instance and the key it was built with (units and level axis): either one changes rebuilds it.
   let plot: uPlot | null = null;
   let plotKey = "";
+  // The layer-2 markers of the drawn frame on the plot's axes; the draw hook paints them (doc/webui.md#layer-2).
+  let markerPoints: { id: string; x: number; y: number; left?: number; right?: number }[] = [];
   let observer: ResizeObserver | null = null;
   // The "Autoscale" checkbox of doc/webui.md#screens, kept in the tile's settings, off by default: the level axis stays fixed.
   const autoscale = $derived(settings.autoscale === true);
@@ -98,6 +102,14 @@
     }
     // The axes are built with the plot: a new unit (MHz to GHz, another channel unit), another level axis or another
     // colour scheme rebuilds it, so the plot follows the scheme.
+    markerPoints = (measureOfFrame(current)?.markers ?? []).flatMap((readout) => {
+      const y = plotLevel(readout.y);
+      if (!readout.found || readout.x === undefined || y === null) {
+        return [];
+      }
+      const ends = readout.left !== undefined && readout.right !== undefined ? { left: plotX(readout.left, data.xUnit), right: plotX(readout.right, data.xUnit) } : {};
+      return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, ...ends }];
+    });
     const key = [
       data.xUnit,
       ...data.series.map((series) => `${series.id}:${series.unit}`),
@@ -163,6 +175,7 @@
       padding: [8, plot_padding_right, 0, 0],
       // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
       legend: { show: false },
+      hooks: { draw: [drawMarkers] },
       series: [
         {},
         ...data.series.map((series, index) => ({
@@ -176,6 +189,48 @@
         { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color } },
       ],
     };
+  }
+
+  /**
+   * Paints the layer-2 markers: a small triangle above each marker's point and its name; an N dB down marker is a bar
+   * between its two crossings, named at its right end.
+   *
+   * @param u the plot
+   */
+  function drawMarkers(u: uPlot): void {
+    const ctx = u.ctx;
+    const ratio = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.fillStyle = plotColor("--text", "#1b1f24");
+    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.textAlign = "center";
+    for (const marker of markerPoints) {
+      const cx = u.valToPos(marker.x, "x", true);
+      const cy = u.valToPos(marker.y, "y", true);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+        continue;
+      }
+      const size = 5 * ratio;
+      if (marker.left !== undefined && marker.right !== undefined) {
+        const left = u.valToPos(marker.left, "x", true);
+        const right = u.valToPos(marker.right, "x", true);
+        ctx.fillRect(left, cy - ratio, Math.max(right - left, ratio), 2 * ratio);
+        ctx.fillRect(left - ratio, cy - size, 2 * ratio, 2 * size);
+        ctx.fillRect(right - ratio, cy - size, 2 * ratio, 2 * size);
+        ctx.textAlign = "left";
+        ctx.fillText(marker.id, right + 2 * size, cy + 4 * ratio);
+        ctx.textAlign = "center";
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 2 * ratio);
+      ctx.lineTo(cx - size, cy - 2 * ratio - 1.6 * size);
+      ctx.lineTo(cx + size, cy - 2 * ratio - 1.6 * size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
+    }
+    ctx.restore();
   }
 
   /**
@@ -199,6 +254,7 @@
     </label>
   </figcaption>
   <div bind:this={container} class="plot-canvas" data-stream={stream.id} data-stale={stale ? "true" : "false"}></div>
+  <TraceReadout {frame} {schema} deviceName={session.deviceName} />
   <!-- The provenance line lives behind the Details key, closed by default (doc/plan.md#p5l). -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

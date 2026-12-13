@@ -168,6 +168,7 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
       if (entry.watchers.erase(client) > 0) {
         entry.runner->unwatch(); // the runner's watch count follows the watcher set, one per client
       }
+      drop_measures(entry, client);
       answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
     }
   }
@@ -223,30 +224,28 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
   entry.stats.acquire_begin = clock.now();
 }
 
-// One frame is encoded once and its bytes are shared by every client that receives the stream.
+// One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
+// settings on it gets its own processed frame instead (doc/server.md#threads).
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame) {
   std::scoped_lock const lock{mutex};
   if (entry.watchers.empty()) {
     return;
   }
   count_frame(entry.stats, clock.now());
-  bool wanted = false;
+  EncodedFrame shared;
   for (ClientId const &watcher : entry.watchers) {
     auto const client = clients.find(watcher);
-    if (client != clients.end() && client->second->queue->wants(entry.id, frame->stream)) {
-      wanted = true;
-      break;
+    if (client == clients.end() || !client->second->queue->wants(entry.id, frame->stream)) {
+      continue;
     }
-  }
-  if (!wanted) {
-    return;
-  }
-  auto const bytes = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id));
-  for (ClientId const &watcher : entry.watchers) {
-    auto const client = clients.find(watcher);
-    if (client != clients.end()) {
-      client->second->queue->push_frame(entry.id, frame->stream, bytes);
+    EncodedFrame bytes = measured_frame(entry, watcher, frame);
+    if (bytes == nullptr) {
+      if (shared == nullptr) {
+        shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id));
+      }
+      bytes = shared;
     }
+    client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
   }
 }
 

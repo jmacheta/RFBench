@@ -22,6 +22,7 @@ add_library(rfbench_server STATIC
   src/open_close.cpp
   src/watch.cpp
   src/write_action.cpp
+  src/measure_requests.cpp
   src/request_log.cpp
   src/http_server.cpp
   src/logging.cpp
@@ -32,7 +33,7 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_compile_features(rfbench_server PUBLIC cxx_std_26)
-target_link_libraries(rfbench_server PUBLIC rfbench_device PRIVATE civetweb-c-library spdlog::spdlog)
+target_link_libraries(rfbench_server PUBLIC rfbench_device PRIVATE rfbench_measure civetweb-c-library spdlog::spdlog)
 target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 
 add_executable(rfb src/main.cpp)
