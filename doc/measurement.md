@@ -31,9 +31,10 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## State: per client and stream
 
 Each client keeps its own layer-2 settings and state per (device, trace stream): the trace mode, the average count, the
-markers and the running average or hold. Two browser tabs on one device are two users at two screens: one tab's reset or
-average count never changes what the other sees, and nothing a watcher does touches the controller's view. The state is
-dropped when the client unwatches the device or disconnects; the client sends its settings again after a new watch.
+peak excursion, the markers, the places of markers that do not track and the running average or hold. Two browser tabs
+on one device are two users at two screens: one tab's reset or average count never changes what the other sees, and
+nothing a watcher does touches the controller's view. The state is dropped when the client unwatches the device or
+disconnects; the client sends its settings again after a new watch.
 
 ## Trace processing
 
@@ -82,11 +83,18 @@ Markers are listed in order, and a marker refers only to markers before it.
 
 | Kind | Placed at |
 | --- | --- |
-| `x` | the point nearest to `x` (the frame's x unit); not found when `x` lies outside the x range |
+| `x` | the point nearest to `x` (the frame's x unit); not found, with the warning `out of window`, when `x` lies outside the x range |
 | `peak` | the highest point; on a plateau (equal neighbouring points) the middle of the first highest run |
-| `next_peak` | the next peak below the marker `of`: the local maxima (runs of equal points whose neighbours, or the trace edge, are lower) ordered by level, then x; the one after the run that holds `of`, or, when `of` is not a peak, the highest one below its level; not found when none is left |
+| `next_peak` | the next peak below the marker `of`: the local maxima (runs of equal points whose neighbours, or the trace edge, are lower) ordered by level, then x; the first that stands out by the peak excursion after the run that holds `of`, or, when `of` is not a peak, below its level; not found when none is left |
 | `ndb` | the two points where the level falls `db` (> 0) below the marker `of`, searched outward from it, each interpolated linearly between the last point above and the first at or below; not found when either side never falls that far |
 
+- **Peak excursion.** A local maximum stands out by the excursion E (dB, ≥ 0, default 6) when, on each side, the level
+  falls to E below it or lower before it rises above the maximum's level or the trace ends; a side without points (the
+  maximum at the trace edge) does not count. This is the analyzers' peak excursion (the drop to the lowest point between
+  the peak and the next higher one); `peak` ignores it, and E = 0 counts every local maximum.
+- **Track.** A `peak` or `next_peak` marker tracks by default: its search runs on every frame. One that does not track
+  is searched on the first frame where it is found and from then on is an `x` marker at the x it found; the search runs
+  again when `measure.set` changes the marker, and after a new watch.
 - **Interpolation.** `peak` and `next_peak` are refined by the parabola through the dB values of the point and its two
   neighbours; a point at the trace edge or on a plateau keeps its own x and level. `x` reads the point's value.
 - **Delta.** A marker with `reference` also reports `dx` = x − x_ref and `dy` = level − level_ref in dB (for a unit

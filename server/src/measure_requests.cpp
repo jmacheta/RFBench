@@ -17,6 +17,7 @@ namespace rfbench::server {
 namespace {
 
 constexpr std::uint32_t default_average_count = 10;
+constexpr double default_excursion = 6;
 
 // The protocol names of the trace modes and marker kinds.
 constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> trace_modes{{
@@ -101,6 +102,27 @@ bool read_number(nlohmann::json const &object, char const *key, double &out) {
 }
 
 /**
+ * Reads an optional boolean field.
+ *
+ * @param object the JSON object
+ * @param key the field
+ * @param out where the value goes; untouched when the field is absent
+ *
+ * @return false when the field is there but not a boolean
+ */
+bool read_bool(nlohmann::json const &object, char const *key, bool &out) {
+  auto const found = object.find(key);
+  if (found == object.end()) {
+    return true;
+  }
+  if (!found->is_boolean()) {
+    return false;
+  }
+  out = found->get<bool>();
+  return true;
+}
+
+/**
  * One marker of measure.set.
  *
  * @param json the marker object
@@ -114,7 +136,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
   if (!json.is_object() || !read_string(json, "id", marker.id) || !read_string(json, "kind", kind) ||
       !read_string(json, "channel", marker.channel) || !read_string(json, "of", marker.of) ||
       !read_string(json, "reference", marker.reference) || !read_number(json, "x", marker.x) ||
-      !read_number(json, "db", marker.db)) {
+      !read_number(json, "db", marker.db) || !read_bool(json, "track", marker.track)) {
     why = "a marker is not an object of the fields of doc/protocol.md#layer-2";
     return std::nullopt;
   }
@@ -140,7 +162,8 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
  * @return the settings, or nullopt with why set
  */
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
-  measure::Settings settings{.trace_mode = measure::TraceMode::clear_write, .average_count = default_average_count, .markers = {}};
+  measure::Settings settings{.trace_mode = measure::TraceMode::clear_write, .average_count = default_average_count,
+                             .markers = {}, .excursion = default_excursion};
   std::string mode = "clear_write";
   std::optional<measure::TraceMode> trace_mode;
   if (read_string(params, "trace_mode", mode)) {
@@ -157,6 +180,10 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     settings.average_count = count->get<std::uint32_t>();
+  }
+  if (!read_number(params, "excursion", settings.excursion)) {
+    why = "excursion is not a number of at least 0";
+    return std::nullopt;
   }
   auto const markers = params.find("markers");
   if (markers == params.end()) {

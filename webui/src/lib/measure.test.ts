@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMarker, calibrationText, deleteMarker, markerRows, measureLabel, nextMarkerId, plotLevel, plotX, provenanceLine, setReference, type MeasureHeader } from "./measure";
+import { activeMarker, addMarker, calibrationText, deleteMarker, markerRows, measureLabel, nextMarkerId, plotLevel, plotX, provenanceLine, setReference, setTrack, type MeasureHeader } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -65,6 +65,29 @@ describe("marker list", () => {
       { id: "M1", kind: "peak" },
       { id: "M4", kind: "x", x: 5, reference: undefined },
     ]);
+  });
+});
+
+describe("active marker and tracking", () => {
+  const markers = [
+    { id: "M1", kind: "peak" as const },
+    { id: "M2", kind: "x" as const, x: 95e6 },
+  ];
+  it("is the picked marker while it exists, otherwise the newest", () => {
+    expect(activeMarker([], "")).toBe("");
+    expect(activeMarker(markers, "")).toBe("M2");
+    expect(activeMarker(markers, "M1")).toBe("M1");
+    expect(activeMarker(markers, "M7")).toBe("M2");
+  });
+  it("places next peak and N dB down relative to the active marker", () => {
+    expect(addMarker(markers, "next_peak", undefined, "M1")[2]).toEqual({ id: "M3", kind: "next_peak", of: "M1" });
+    expect(addMarker(markers, "ndb", 6, "M1")[2]).toEqual({ id: "M3", kind: "ndb", of: "M1", db: 6 });
+    expect(addMarker(markers, "next_peak", undefined, "M9")).toBe(markers);
+  });
+  it("switches tracking off and on again", () => {
+    const fixed = setTrack(markers, "M1", false);
+    expect(fixed[0]).toEqual({ id: "M1", kind: "peak", track: false });
+    expect(setTrack(fixed, "M1", true)[0]).toEqual({ id: "M1", kind: "peak", track: undefined });
   });
 });
 
@@ -142,9 +165,15 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: addMarker([], "peak") });
     await state.reset("spectrum");
     const sent = requests.filter((request) => request.method.startsWith("measure."));
-    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, markers: [] });
-    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, markers: [{ id: "M1", kind: "peak" }] });
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, excursion: 6, markers: [] });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, excursion: 6, markers: [{ id: "M1", kind: "peak" }] });
     expect(sent[2]).toEqual({ method: "measure.reset", params: { device: "d1", stream: "spectrum" } });
+    await state.update("spectrum", { markers: addMarker(state.of("spectrum").markers, "x", 95e6) });
+    expect(state.active("spectrum")).toBe("M2");
+    state.pick("spectrum", "M1");
+    expect(state.active("spectrum")).toBe("M1");
+    await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
+    expect(state.active("spectrum")).toBe("M2");
   });
   it("shows a refusal", async () => {
     const client = {

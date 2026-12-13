@@ -29,6 +29,16 @@ struct MarkerSpec {
   std::string of;                         // next_peak, ndb: an earlier marker
   double db = 3;                          // ndb: how far below `of`, dB
   std::string reference;                  // "" or an earlier marker: the readout adds dx and dy to it
+  bool track = true;                      // peak, next_peak: search every frame, or once and then stay at that x
+
+  /**
+   * Whether two markers are the same rule.
+   *
+   * @param other the other marker
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(MarkerSpec const &other) const = default;
 };
 
 // What one client asked for on one stream.
@@ -36,6 +46,7 @@ struct Settings {
   TraceMode trace_mode = TraceMode::clear_write;
   std::uint32_t average_count = 10;
   std::vector<MarkerSpec> markers;
+  double excursion = 6;                   // next_peak: dB a peak rises above the lowest points beside it
 };
 
 // One marker's result on one frame.
@@ -88,11 +99,12 @@ struct Result {
  * @param frame the (processed) frame
  * @param markers the marker rules, already checked
  * @param rbw the RBW of the frame's provenance, Hz, when it has one
+ * @param excursion the peak excursion of next_peak, dB
  *
  * @return one readout per marker, in order
  */
 [[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                                    std::optional<double> rbw);
+                                                    std::optional<double> rbw, double excursion);
 
 // The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
 class Processor {
@@ -103,7 +115,8 @@ public:
   explicit Processor(Settings settings);
 
   /**
-   * Replaces the settings; a change of the trace mode or the average count restarts the average or hold.
+   * Replaces the settings; a change of the trace mode or the average count restarts the average or hold. A marker
+   * that does not track keeps its place when the new settings hold it unchanged.
    *
    * @param settings checked settings
    */
@@ -140,6 +153,7 @@ private:
   void advance(device::Frame const &frame);
 
   Settings current;
+  std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
   std::uint64_t count = 0;                 // 0: restarted, no frame yet
   std::uint64_t sweeps = 0;
   std::uint64_t last_sequence = 0;

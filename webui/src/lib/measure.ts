@@ -18,12 +18,14 @@ export interface MarkerSetting {
   of?: string;
   db?: number;
   reference?: string;
+  track?: boolean;
 }
 
 /** The settings of one stream. */
 export interface StreamSettings {
   trace_mode: TraceMode;
   average_count: number;
+  excursion: number;
   markers: MarkerSetting[];
 }
 
@@ -63,10 +65,22 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
 /**
  * The settings of a stream nobody changed yet.
  *
- * @return clear/write, average count 10, no markers
+ * @return clear/write, average count 10, excursion 6 dB, no markers
  */
 export function defaultSettings(): StreamSettings {
-  return { trace_mode: "clear_write", average_count: 10, markers: [] };
+  return { trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [] };
+}
+
+/**
+ * The active marker: the one the user picked while it exists, otherwise the newest.
+ *
+ * @param markers the markers
+ * @param picked the id the user picked, or ""
+ *
+ * @return its id, or "" when there is no marker
+ */
+export function activeMarker(markers: MarkerSetting[], picked: string): string {
+  return markers.some((marker) => marker.id === picked) ? picked : (markers.at(-1)?.id ?? "");
 }
 
 /**
@@ -88,27 +102,41 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
 }
 
 /**
- * Adds a marker; next peak and N dB down are relative to the newest marker, and need one.
+ * Adds a marker; next peak and N dB down are relative to a marker (the newest by default), and need one.
  *
  * @param markers the markers
  * @param kind the kind
  * @param value the x of an `x` marker, or the dB of an `ndb` marker
+ * @param of the marker next peak and N dB down are relative to
  *
  * @return the new list, or the same list when the kind needs a marker and there is none
  */
-export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number): MarkerSetting[] {
+export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {
   const id = nextMarkerId(markers);
-  const newest = markers.at(-1);
+  const known = markers.some((marker) => marker.id === of);
   switch (kind) {
     case "peak":
       return [...markers, { id, kind }];
     case "x":
       return [...markers, { id, kind, x: value ?? 0 }];
     case "next_peak":
-      return newest === undefined ? markers : [...markers, { id, kind, of: newest.id }];
+      return known ? [...markers, { id, kind, of }] : markers;
     case "ndb":
-      return newest === undefined ? markers : [...markers, { id, kind, of: newest.id, db: value ?? 3 }];
+      return known ? [...markers, { id, kind, of, db: value ?? 3 }] : markers;
   }
+}
+
+/**
+ * Switches the tracking of a peak or next peak marker; switched off, its search runs once more and it stays there.
+ *
+ * @param markers the markers
+ * @param id the marker
+ * @param track true to search on every frame
+ *
+ * @return the new list
+ */
+export function setTrack(markers: MarkerSetting[], id: string, track: boolean): MarkerSetting[] {
+  return markers.map((marker) => (marker.id === id ? { ...marker, track: track ? undefined : false } : marker));
 }
 
 /**

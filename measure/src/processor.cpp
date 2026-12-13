@@ -1,5 +1,5 @@
 // Trace processing of doc/measurement.md#trace-processing: the settings check, the restart rules, the sweep counter, the
-// power average and the max/min hold.
+// power average, the max/min hold and the places of markers that do not track.
 
 #include <algorithm>
 #include <cmath>
@@ -241,6 +241,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
   if (settings.average_count < min_average_count || settings.average_count > max_average_count) {
     return "average_count is not within 2-10000";
   }
+  if (!std::isfinite(settings.excursion) || settings.excursion < 0) {
+    return "excursion is not a number of at least 0";
+  }
   std::set<std::string> ids;
   for (auto const index : iota(std::size_t{0}, settings.markers.size())) {
     MarkerSpec const &marker = settings.markers[index];
@@ -258,12 +261,19 @@ bool active(Settings const &settings) {
   return settings.trace_mode != TraceMode::clear_write || !settings.markers.empty();
 }
 
-Processor::Processor(Settings settings) : current(std::move(settings)) {}
+Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}
 
 void Processor::configure(Settings settings) {
   bool const restart =
       settings.trace_mode != current.trace_mode || settings.average_count != current.average_count;
+  std::vector<std::optional<double>> kept(settings.markers.size());
+  for (auto [index, marker] : enumerate(settings.markers)) {
+    if (auto const old = std::ranges::find(current.markers, marker); old != current.markers.end()) {
+      kept[static_cast<std::size_t>(index)] = pinned[static_cast<std::size_t>(old - current.markers.begin())];
+    }
+  }
   current = std::move(settings);
+  pinned = std::move(kept);
   if (restart) {
     reset();
   }
@@ -317,7 +327,22 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       result.device_trace_mode = std::move(device_mode);
     }
   }
-  result.markers = evaluate_markers(*result.frame, current.markers, rbw_of(*frame, schema));
+  // A marker that does not track is an x marker at its pin once its search found it.
+  std::vector<MarkerSpec> rules = current.markers;
+  for (auto [index, rule] : enumerate(rules)) {
+    if (auto const &pin = pinned[static_cast<std::size_t>(index)]; pin.has_value()) {
+      rule.kind = MarkerKind::x;
+      rule.x = pin.value();
+    }
+  }
+  result.markers = evaluate_markers(*result.frame, rules, rbw_of(*frame, schema), current.excursion);
+  for (auto [index, rule] : enumerate(rules)) {
+    auto const position = static_cast<std::size_t>(index);
+    bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::next_peak;
+    if (!rule.track && searched && result.markers[position].found) {
+      pinned[position] = result.markers[position].x;
+    }
+  }
   return result;
 }
 

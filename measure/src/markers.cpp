@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstddef>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <variant>
 #include <vector>
@@ -18,6 +19,8 @@ namespace {
 
 // The point spacing warning of doc/measurement.md#rules-that-are-fixed.
 constexpr std::string_view spacing_warning = "point spacing above RBW / 2";
+// The warning of an x marker outside the frame's x range.
+constexpr std::string_view window_warning = "out of window";
 // The vertex of the parabola through three points lies at middle − (left − right) · offset / 4.
 constexpr double vertex_factor = 0.25;
 
@@ -123,6 +126,33 @@ std::vector<Peak> peaks_of(Trace const &trace) {
 }
 
 /**
+ * Whether a peak stands out by the excursion: on each side the level falls at least `excursion` dB below it before it
+ * rises above it again or the trace ends (doc/measurement.md#markers); a side without points does not count.
+ *
+ * @param trace the trace
+ * @param peak the peak
+ * @param excursion the peak excursion, dB
+ *
+ * @return true when the peak counts for next_peak
+ */
+bool stands_out(Trace const &trace, Peak const &peak, double excursion) {
+  double const floor = peak.level - excursion;
+  auto const falls = [&trace, &peak, floor](auto indices) {
+    for (std::size_t const index : indices) {
+      if (trace.level[index] <= floor) {
+        return true;
+      }
+      if (trace.level[index] > peak.level) {
+        return false;
+      }
+    }
+    return std::ranges::empty(indices);
+  };
+  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) &&
+         falls(iota(peak.last + 1, trace.level.size()));
+}
+
+/**
  * The spacing of the points around an index.
  *
  * @param trace the trace
@@ -213,11 +243,12 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
  * @param spec the marker
  * @param trace its channel
  * @param relative the marker it is relative to (next_peak, ndb), or nullptr
+ * @param excursion the peak excursion of next_peak, dB
  * @param readout the readout to fill
  *
  * @return where it is
  */
-Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, Readout &readout) {
+Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, double excursion, Readout &readout) {
   std::size_t const count = trace.level.size();
   if (count == 0) {
     return {};
@@ -226,6 +257,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
   case MarkerKind::x: {
     auto const [low, high] = std::ranges::minmax(trace.x);
     if (spec.x < low || spec.x > high) {
+      readout.warnings.emplace_back(window_warning);
       return {};
     }
     auto const nearest = std::ranges::min_element(trace.x, {}, [&spec](double point) { return std::abs(point - spec.x); });
@@ -250,13 +282,15 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     }
     auto const peaks = peaks_of(trace);
     auto const holder = std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative->index && relative->index <= peak.last; });
-    auto next = peaks.end();
+    // The peaks below: after the run that holds `of`, or those below its level.
+    auto below = holder;
     if (holder != peaks.end()) {
-      next = std::next(holder);
+      below = std::next(holder);
     } else {
       double const level = trace.level[relative->index];
-      next = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
+      below = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
     }
+    auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace, peak, excursion); });
     if (next == peaks.end()) {
       return {};
     }
@@ -298,7 +332,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
 } // namespace
 
 std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                      std::optional<double> rbw) {
+                                      std::optional<double> rbw, double excursion) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
   std::vector<std::optional<Trace>> traces(frame.channels.size()); // prepared on first use
@@ -331,7 +365,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
     Trace const &trace = *slot;
     readout.channel = channel->id;
     readout.unit = channel->unit;
-    Placed const where = place(spec, trace, placed_of(spec.of), readout);
+    Placed const where = place(spec, trace, placed_of(spec.of), excursion, readout);
     if (where.found && spec.kind != MarkerKind::x && rbw.has_value() && spacing_at(trace, where.index) > *rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);
     }

@@ -966,10 +966,11 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   watch(client, device);
   nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}},
                                                         {{"id", "m2"}, {"kind", "next_peak"}, {"of", "m1"}, {"reference", "m1"}},
-                                                        {{"id", "m3"}, {"kind", "ndb"}, {"of", "m1"}, {"db", 3.0}}});
+                                                        {{"id", "m3"}, {"kind", "ndb"}, {"of", "m1"}, {"db", 3.0}},
+                                                        {{"id", "m4"}, {"kind", "peak"}, {"track", false}}});
   manager->request(client, request(50, "measure.set",
                                    {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"},
-                                    {"average_count", 4}, {"markers", markers}}));
+                                    {"average_count", 4}, {"excursion", 0.0}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["result"], nlohmann::json::object());
@@ -987,10 +988,13 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_EQ(peak["unit"], "dBm");
   auto const &next = measure["markers"][1];
   EXPECT_TRUE(next["found"].get<bool>());
-  EXPECT_LT(next["dy"].get<double>(), -40.0); // a noise peak, far below the tone
+  EXPECT_LT(next["dy"].get<double>(), -40.0); // a noise peak, far below the tone: excursion 0 takes any peak
   auto const &ndb = measure["markers"][2];
   EXPECT_TRUE(ndb["found"].get<bool>());
   EXPECT_GT(ndb["bandwidth"].get<double>(), 0.0);
+  auto const &fixed = measure["markers"][3];
+  EXPECT_TRUE(fixed["found"].get<bool>());
+  EXPECT_NEAR(fixed["x"].get<double>(), 100e6, 20e3); // placed once on the tone, then an x marker there
 
   // Reset restarts the average; clear_write without markers ends the processing.
   manager->request(client, request(51, "measure.reset", {{"device", device}, {"stream", "spectrum"}}));
@@ -1014,6 +1018,8 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
       {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 1}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "ndb"}, {"of", "m0"}}})}},
+      {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
+      {{"device", device}, {"stream", "spectrum"}, {"excursion", -1.0}},
   };
   int id = 60;
   for (auto const &params : refused) {

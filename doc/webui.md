@@ -135,11 +135,14 @@ Nothing is device-specific: it works on every trace stream.
   markers, held in the browser and sent whole with `measure.set` on every change. A new session (the device watched
   again) starts with none.
 - **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
-  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers: Peak,
-  Next peak and N dB down (with its dB value, default 3) add a marker of that kind, the last two relative to the newest
-  marker; a frequency field adds an `x` marker; each marker row has a Δ select (the marker it is a delta to, or none) and
-  a Delete button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names,
-  drops the markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own.
+  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); markers:
+  Peak, Next peak, Delta (a next peak that is a delta to its marker) and N dB down (with its dB value, default 3) add a
+  marker, the last three relative to the active marker; Excursion sets the peak excursion of next peak (dB, default 6);
+  a frequency field adds an `x` marker. The active marker is the one whose name was clicked, or the newest one: adding a
+  marker makes it active. Each marker row has the marker's name (click: active), its rule (`, fixed` when it does not
+  track), a track checkbox for peak and next peak, a Δ select (the marker it is a delta to, or none) and a Delete
+  button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
+  markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
   marker as a bar between its two crossings; complex channels are drawn at their magnitude in dB. Under the plot
   (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists each marker: name, x, level (a

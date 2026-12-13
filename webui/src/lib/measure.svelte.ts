@@ -1,16 +1,18 @@
 /**
  * The layer-2 settings of one device session (doc/webui.md#layer-2): per trace stream, held in the browser and sent whole
- * with `measure.set` on every change. One state per session, so a session the pool starts again starts with none.
+ * with `measure.set` on every change, and the marker the user picked. One state per session, so a session the pool
+ * starts again starts with none.
  */
 
 import { errorMessage } from "./format";
-import { defaultSettings, type StreamSettings } from "./measure";
+import { activeMarker, defaultSettings, type StreamSettings } from "./measure";
 import type { DeviceSession } from "./session.svelte";
 
 /** The layer-2 settings of one device session. */
 export class MeasureState {
   readonly session: DeviceSession;
   streams = $state<Record<string, StreamSettings>>({});
+  picked = $state<Record<string, string>>({});
   error = $state<string | null>(null);
 
   /**
@@ -29,6 +31,27 @@ export class MeasureState {
    */
   of(stream: string): StreamSettings {
     return this.streams[stream] ?? defaultSettings();
+  }
+
+  /**
+   * The active marker of a stream: the one picked while it exists, otherwise the newest.
+   *
+   * @param stream the stream id
+   *
+   * @return its id, or "" when the stream has no marker
+   */
+  active(stream: string): string {
+    return activeMarker(this.of(stream).markers, this.picked[stream] ?? "");
+  }
+
+  /**
+   * Picks the active marker of a stream.
+   *
+   * @param stream the stream id
+   * @param id the marker, or "" for the newest
+   */
+  pick(stream: string, id: string): void {
+    this.picked[stream] = id;
   }
 
   /**

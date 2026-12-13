@@ -126,14 +126,16 @@ when the client unwatches the device or disconnects.
 | `stream` | a stream of kind `trace` in the schema |
 | `trace_mode` | `clear_write` (default), `average`, `max_hold`, `min_hold` |
 | `average_count` | 2–10000, default 10; used by `average` |
-| `markers` | array, default empty; each `{"id", "kind", "channel", "x", "of", "db", "reference"}` |
+| `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak` ([measurement](measurement.md#markers)) |
+| `markers` | array, default empty; each `{"id", "kind", "channel", "x", "of", "db", "reference", "track"}` |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `next_peak` or `ndb`; `channel` (a
 channel of the stream, default its first); `x` (number, needed by `x`); `of` (the id of an earlier marker, needed by
 `next_peak` and `ndb`); `db` (number > 0, needed by `ndb`); `reference` (optional, the id of an earlier marker: a delta
-marker). A settings object that breaks a rule is refused with `bad_request` and the previous settings stay; a change of
-`trace_mode` or `average_count` restarts the average or hold. `trace_mode` `clear_write` without markers ends the
-processing: the client receives the device's frames again.
+marker); `track` (boolean, default true, used by `peak` and `next_peak`): false searches once and then keeps the marker
+at the x found while the marker stays unchanged in later `measure.set`s. A settings object that breaks a rule is refused
+with `bad_request` and the previous settings stay; a change of `trace_mode` or `average_count` restarts the average or
+hold. `trace_mode` `clear_write` without markers ends the processing: the client receives the device's frames again.
 
 The header field `measure` of a processed frame:
 

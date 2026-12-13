@@ -3,8 +3,9 @@ import { card, OwnServer } from "./helpers";
 
 // Layer 2 on the sim analyzer (doc/measurement.md, doc/webui.md#layer-2): the power average narrows the noise, max hold
 // stays at or above every frame it held, the markers find the sim's tone (100 MHz, −40 dBm, doc/plugins/sim.md), next
-// peak, delta and N dB down, a window change restarts a hold, and two tiles show the markers. The spec runs its own
-// server; every test fails on a console error, a page error or an error banner.
+// peak with its excursion, delta and N dB down, a marker that does not track stays put, the active marker drives next
+// peak, a window change restarts a hold, and two tiles show the markers. The spec runs its own server; every test fails
+// on a console error, a page error or an error banner.
 
 const server = new OwnServer(18550);
 const address = "sim:analyzer";
@@ -144,6 +145,22 @@ async function openMeasure(page: Page): Promise<string> {
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker readouts" }).first().locator(`tr[data-marker="${id}"]`);
 
+const markerList = (page: Page) => page.getByRole("list", { name: "Markers" });
+
+/** The sweep number of the provenance line. */
+const sweepOf = async (page: Page): Promise<number> => Number(/sweep (\d+)/.exec((await line(page).textContent()) ?? "")?.[1] ?? 0);
+
+/**
+ * Sets the peak excursion field of the Measure key.
+ *
+ * @param page the page
+ * @param db the excursion in dB
+ */
+async function setExcursion(page: Page, db: string): Promise<void> {
+  await page.getByLabel("Peak excursion").fill(db);
+  await page.getByLabel("Peak excursion").press("Tab");
+}
+
 /** The number of a table cell: `100.002 MHz` → 100.002. */
 const numberIn = async (page: Page, id: string, cell: string): Promise<number> => Number.parseFloat((await row(page, id).locator(cell).textContent()) ?? "");
 
@@ -236,7 +253,10 @@ test("the card sets the trace mode and the markers find the tone, the next peak,
   expect(Math.abs((await numberIn(page, "M1", ".x")) - 100)).toBeLessThan(0.02);
   expect(Math.abs((await numberIn(page, "M1", ".y")) + 40)).toBeLessThan(1);
 
+  // The averaged noise rises nowhere 6 dB above its dips: next peak finds nothing at the default excursion, a noise peak at 0.
   await page.getByRole("button", { name: "Next peak", exact: true }).click();
+  await expect(row(page, "M2").locator(".x")).toHaveText("not found");
+  await setExcursion(page, "0");
   await expect(row(page, "M2").locator(".x")).toContainText("MHz");
   expect(await numberIn(page, "M2", ".y")).toBeLessThan(-80); // a noise peak; the floor sits at −119 dBm
 
@@ -254,6 +274,55 @@ test("the card sets the trace mode and the markers find the tone, the next peak,
 
   await page.getByRole("button", { name: "Delete M1" }).click();
   await expect(page.getByRole("table", { name: "Marker readouts" })).toHaveCount(0);
+});
+
+test("a marker that does not track stays at its frequency and is out of window in a window without it", async ({ page }) => {
+  const device = await openMeasure(page);
+  await page.getByRole("button", { name: "Peak", exact: true }).click();
+  await expect(row(page, "M1").locator(".x")).toContainText("MHz");
+  await page.getByLabel("Track M1").uncheck();
+  await expect(markerList(page)).toContainText("peak, fixed");
+  const sweep = await sweepOf(page);
+  await expect.poll(() => sweepOf(page)).toBeGreaterThan(sweep + 2); // the search ran on a frame after the change
+
+  await controlWrite(device, [["tone.frequency", 102e6]]);
+  await page.getByRole("button", { name: "Peak", exact: true }).click();
+  await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98);
+  await expect.poll(() => numberIn(page, "M1", ".y")).toBeLessThan(-80); // the noise where the tone was
+  expect(Math.abs((await numberIn(page, "M1", ".x")) - 100)).toBeLessThan(0.02);
+
+  await controlWrite(device, [["sweep.start", 101e6]]);
+  await expect(row(page, "M1").locator(".x")).toHaveText("not found");
+  await expect(row(page, "M1").locator(".warnings")).toHaveText("out of window");
+  await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98);
+});
+
+test("the active marker drives next peak, N dB down and delta", async ({ page }) => {
+  await openMeasure(page);
+  await page.getByLabel("Layer-2 trace mode").selectOption("average");
+  await setExcursion(page, "0");
+  await page.getByRole("button", { name: "Peak", exact: true }).click();
+  await page.getByLabel("Marker frequency").fill("95 MHz");
+  await page.getByRole("button", { name: "Add at" }).click();
+  await expect(page.getByLabel("Activate M2")).toHaveAttribute("aria-pressed", "true"); // the newest
+
+  await page.getByLabel("Activate M1").click();
+  await expect(page.getByLabel("Activate M1")).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Next peak", exact: true }).click();
+  await expect(markerList(page)).toContainText("next peak of M1");
+  await expect(row(page, "M3").locator(".x")).toContainText("MHz");
+  expect(await numberIn(page, "M3", ".y")).toBeLessThan(-80);
+  await expect(page.getByLabel("Activate M3")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByLabel("Activate M1").click();
+  await page.getByRole("button", { name: "N dB down", exact: true }).click();
+  await expect(markerList(page)).toContainText("3 dB down of M1");
+  await expect(row(page, "M4").locator(".extra")).toContainText("BW");
+
+  await page.getByLabel("Activate M1").click();
+  await page.getByRole("button", { name: "Delta", exact: true }).click();
+  await expect(page.getByLabel("Delta of M5")).toHaveValue("M1");
+  await expect(row(page, "M5").locator(".delta")).toContainText(/Δ .* -\d+\.\d\d dB/);
 });
 
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
@@ -278,10 +347,13 @@ test("screenshots of averaging, max hold and three markers", async ({ page }) =>
   const device = await openMeasure(page);
   await page.getByRole("button", { name: "Preset 2 stacked" }).click();
   await page.getByLabel("Layer-2 trace mode").selectOption("average");
-  // N dB down and next peak go from the newest marker: M2 is 3 dB down of M1 and sits at M1's point, M3 the next peak.
+  // M2 is 3 dB down of M1; M1 made active again, M3 is its next peak at excursion 0, fixed where it was found.
+  await setExcursion(page, "0");
   await page.getByRole("button", { name: "Peak", exact: true }).click();
   await page.getByRole("button", { name: "N dB down", exact: true }).click();
+  await page.getByLabel("Activate M1").click();
   await page.getByRole("button", { name: "Next peak", exact: true }).click();
+  await page.getByLabel("Track M3").uncheck();
   await page.getByLabel("Delta of M3").selectOption("M1");
   await expect(row(page, "M2").locator(".extra")).toContainText("BW");
   await expect(row(page, "M3").locator(".delta")).toContainText("Δ");

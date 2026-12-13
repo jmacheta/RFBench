@@ -66,18 +66,18 @@ std::vector<float> const &values_of(rfbench::measure::Result const &result) {
 }
 
 Settings mode(TraceMode trace_mode, std::uint32_t average_count = 10) {
-  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}};
+  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}, .excursion = 6};
 }
 
-// The readouts of markers on a frame, without processing.
+// The readouts of markers on a frame, without processing; the excursion is 0 unless a test sets it.
 std::vector<Readout> markers(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
-                             std::optional<double> rbw = std::nullopt) {
-  return rfbench::measure::evaluate_markers(*input, specs, rbw);
+                             std::optional<double> rbw = std::nullopt, double excursion = 0) {
+  return rfbench::measure::evaluate_markers(*input, specs, rbw, excursion);
 }
 
 MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
   return MarkerSpec{.id = std::move(id), .channel = "", .kind = kind, .x = 0, .of = std::move(relative), .db = below,
-                    .reference = std::move(reference)};
+                    .reference = std::move(reference), .track = true};
 }
 
 TEST(Measure, AnAverageOfMinus10AndMinus20DbmIsMinus12Point6Dbm) {
@@ -241,7 +241,7 @@ TEST(Measure, TheDeviceTraceModeIsNamedWhenBothTheDeviceAndLayer2Process) {
   ASSERT_TRUE(on_clear.has_value());
   EXPECT_EQ(on_clear->device_trace_mode, "");
   Processor markers_only{Settings{.trace_mode = TraceMode::clear_write, .average_count = 10,
-                                  .markers = {marker("m1", MarkerKind::peak)}}};
+                                  .markers = {marker("m1", MarkerKind::peak)}, .excursion = 6}};
   auto const plain = markers_only.process(frame({-10}, "dBm", 1, 0, 0, {{"trace[1].mode", std::string{"avg"}}}), tags, 1);
   ASSERT_TRUE(plain.has_value());
   EXPECT_EQ(plain->device_trace_mode, "");
@@ -284,6 +284,64 @@ TEST(Measure, NextPeakStepsDownThePeaksAndIsNotFoundBelowTheLast) {
   EXPECT_NEAR(readouts[2].x, 5.0, 1e-9);
   EXPECT_FALSE(readouts[3].found); // the edge points (−50 beside a higher one) are no peaks
   EXPECT_FALSE(readouts[4].found);
+}
+
+TEST(Measure, NextPeakSkipsPeaksThatDoNotRiseByTheExcursion) {
+  // The secondary peak at x 3 rises 6.5 dB above the dip at x 2 (−36.5) before the tone and falls to −60 on its right: it
+  // counts at 6 dB and not at 7 dB; the bump at x 6 rises at most 4 dB above its sides.
+  auto const input = frame({-60, -10, -36.5F, -30, -60, -58, -56, -60});
+  std::vector<MarkerSpec> const specs{marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")};
+  auto const at_six = markers(input, specs, std::nullopt, 6);
+  ASSERT_TRUE(at_six[1].found);
+  EXPECT_NEAR(at_six[1].x, 3.0, 0.5);
+  EXPECT_FALSE(markers(input, specs, std::nullopt, 7)[1].found);
+  auto const at_one = markers(input, specs, std::nullopt, 1);
+  EXPECT_TRUE(at_one[1].found);
+  // Peak itself is not subject to the excursion.
+  EXPECT_TRUE(markers(frame({-50, -49.5F, -50}), {marker("m1", MarkerKind::peak)}, std::nullopt, 6)[0].found);
+}
+
+TEST(Measure, NextPeakIsNotFoundOnNoiseThatStaysWithinTheExcursion) {
+  // One tone on noise of ±1 dB: next peak after the tone finds a noise peak without excursion and nothing at 6 dB.
+  std::vector<float> values(401);
+  for (auto [index, value] : std::views::enumerate(values)) {
+    value = static_cast<float>(-100.0 + std::sin(static_cast<double>(index) * 1.7) + std::cos(static_cast<double>(index) * 0.9));
+  }
+  values[200] = -40;
+  auto const input = frame(values);
+  std::vector<MarkerSpec> const specs{marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")};
+  EXPECT_TRUE(markers(input, specs, std::nullopt, 0)[1].found);
+  auto const readouts = markers(input, specs, std::nullopt, 6);
+  EXPECT_NEAR(readouts[0].x, 200.0, 0.5);
+  EXPECT_FALSE(readouts[1].found);
+}
+
+TEST(Measure, AMarkerThatDoesNotTrackStaysWhereItsSearchFoundThePeak) {
+  auto const tags = schema();
+  Settings settings = mode(TraceMode::clear_write);
+  settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak)};
+  settings.markers[1].track = false;
+  Processor processor{settings};
+  auto const first = processor.process(frame({-50, -10, -50, -50, -50}, "dBm", 1), tags, 1);
+  ASSERT_TRUE(first.has_value());
+  EXPECT_DOUBLE_EQ(first->markers[1].x, 1.0);
+  // The peak moves: the tracking marker follows, the other one stays and reads the level at its x.
+  auto const moved = processor.process(frame({-50, -45, -50, -10, -50}, "dBm", 2), tags, 1);
+  EXPECT_DOUBLE_EQ(moved->markers[0].x, 3.0);
+  EXPECT_DOUBLE_EQ(moved->markers[1].x, 1.0);
+  EXPECT_DOUBLE_EQ(moved->markers[1].y.value(), -45.0);
+  // Unchanged settings keep the place; a window without its x reports it out of window.
+  processor.configure(settings);
+  EXPECT_DOUBLE_EQ(processor.process(frame({-50, -45, -50, -10, -50}, "dBm", 3), tags, 1)->markers[1].x, 1.0);
+  auto const narrowed = processor.process(frame({-50, -10, -50}, "dBm", 4, 2, 4), tags, 1);
+  EXPECT_FALSE(narrowed->markers[1].found);
+  EXPECT_EQ(narrowed->markers[1].warnings, std::vector<std::string>{"out of window"});
+  // The marker changed (track on and off again): its search runs again.
+  settings.markers[1].track = true;
+  processor.configure(settings);
+  settings.markers[1].track = false;
+  processor.configure(settings);
+  EXPECT_DOUBLE_EQ(processor.process(frame({-50, -45, -50, -10, -50}, "dBm", 5), tags, 1)->markers[1].x, 3.0);
 }
 
 TEST(Measure, NDbDownInterpolatesBothSidesLinearly) {
@@ -370,6 +428,9 @@ TEST(Measure, SettingsThatBreakARuleAreRefused) {
   channel.markers = {marker("m1", MarkerKind::peak)};
   channel.markers[0].channel = "trace[9]";
   EXPECT_TRUE(rfbench::measure::check(channel, channels).has_value());
+  Settings excursion = mode(TraceMode::clear_write);
+  excursion.excursion = -1;
+  EXPECT_TRUE(rfbench::measure::check(excursion, channels).has_value());
 }
 
 TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {

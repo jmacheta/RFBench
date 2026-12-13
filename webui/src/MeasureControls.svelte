@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatQuantity, parseQuantity } from "./lib/format";
-  import { addMarker, deleteMarker, setReference, trace_modes, type MarkerKind, type MarkerSetting, type TraceMode } from "./lib/measure";
+  import { addMarker, deleteMarker, setReference, setTrack, trace_modes, type MarkerKind, type MarkerSetting, type TraceMode } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -13,23 +13,25 @@
   let chosen = $state("");
   const stream = $derived(streams.some((candidate) => candidate.id === chosen) ? chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
+  const active = $derived(measure.active(stream));
   let db = $state("3");
   let at = $state("");
   let atError = $state("");
 
   /**
-   * A marker's rule as text: `peak`, `next peak of M1`, `3 dB down of M1`, `at 100 MHz`.
+   * A marker's rule as text: `peak`, `next peak of M1`, `3 dB down of M1`, `at 100 MHz`; `, fixed` when it does not track.
    *
    * @param marker the marker
    *
    * @return the text
    */
   function ruleText(marker: MarkerSetting): string {
+    const fixed = marker.track === false ? ", fixed" : "";
     switch (marker.kind) {
       case "peak":
-        return "peak";
+        return `peak${fixed}`;
       case "next_peak":
-        return `next peak of ${marker.of}`;
+        return `next peak of ${marker.of}${fixed}`;
       case "ndb":
         return `${marker.db} dB down of ${marker.of}`;
       case "x":
@@ -38,13 +40,33 @@
   }
 
   /**
-   * Adds a marker of a kind.
+   * Adds a marker of a kind, relative to the active marker; the new marker becomes the active one.
    *
    * @param kind the kind
    * @param value the x or the dB
    */
   function add(kind: MarkerKind, value?: number): void {
-    void measure.update(stream, { markers: addMarker(settings.markers, kind, value) });
+    const markers = addMarker(settings.markers, kind, value, active);
+    measure.pick(stream, "");
+    void measure.update(stream, { markers });
+  }
+
+  /** Adds a delta marker: the next peak of the active marker, as a delta to it. */
+  function addDelta(): void {
+    const of = active;
+    const markers = addMarker(settings.markers, "next_peak", undefined, of).map((marker, index) => (index === settings.markers.length ? { ...marker, reference: of } : marker));
+    measure.pick(stream, "");
+    void measure.update(stream, { markers });
+  }
+
+  /**
+   * Sets the peak excursion of next peak.
+   *
+   * @param text the field's text
+   */
+  function setExcursion(text: string): void {
+    const parsed = Number.parseFloat(text);
+    void measure.update(stream, { excursion: Number.isFinite(parsed) && parsed >= 0 ? parsed : 6 });
   }
 
   /** Adds an N dB down marker with the dB field's value. */
@@ -100,9 +122,16 @@
   </div>
   <div class="row">
     <button onclick={() => add("peak")}>Peak</button>
-    <button onclick={() => add("next_peak")} disabled={settings.markers.length === 0}>Next peak</button>
-    <button onclick={addNdb} disabled={settings.markers.length === 0}>N dB down</button>
+    <button onclick={() => add("next_peak")} disabled={active === ""}>Next peak</button>
+    <button onclick={addDelta} disabled={active === ""}>Delta</button>
+    <button onclick={addNdb} disabled={active === ""}>N dB down</button>
     <input class="db" aria-label="N dB" bind:value={db} />
+    <span>dB</span>
+  </div>
+  <div class="row">
+    <label>Excursion
+      <input class="db" aria-label="Peak excursion" value={settings.excursion} onchange={(event) => setExcursion(event.currentTarget.value)} />
+    </label>
     <span>dB</span>
   </div>
   <div class="row">
@@ -115,20 +144,32 @@
   {#if settings.markers.length > 0}
     <ul class="markers" aria-label="Markers">
       {#each settings.markers as marker, index (marker.id)}
-        <li>
-          <b>{marker.id}</b>
+        <li class:active={marker.id === active}>
+          <button class="name" aria-label="Activate {marker.id}" aria-pressed={marker.id === active} onclick={() => measure.pick(stream, marker.id)}>{marker.id}</button>
           <span class="rule">{ruleText(marker)}</span>
-          <select
-            aria-label="Delta of {marker.id}"
-            value={marker.reference ?? ""}
-            onchange={(event) => measure.update(stream, { markers: setReference(settings.markers, marker.id, event.currentTarget.value) })}
-          >
-            <option value="">no Δ</option>
-            {#each settings.markers.slice(0, index) as earlier (earlier.id)}
-              <option value={earlier.id}>Δ {earlier.id}</option>
-            {/each}
-          </select>
-          <button aria-label="Delete {marker.id}" onclick={() => measure.update(stream, { markers: deleteMarker(settings.markers, marker.id) })}>×</button>
+          <span class="tools">
+            {#if marker.kind === "peak" || marker.kind === "next_peak"}
+              <label class="track">
+                <input
+                  type="checkbox"
+                  aria-label="Track {marker.id}"
+                  checked={marker.track !== false}
+                  onchange={(event) => measure.update(stream, { markers: setTrack(settings.markers, marker.id, event.currentTarget.checked) })}
+                />track
+              </label>
+            {/if}
+            <select
+              aria-label="Delta of {marker.id}"
+              value={marker.reference ?? ""}
+              onchange={(event) => measure.update(stream, { markers: setReference(settings.markers, marker.id, event.currentTarget.value) })}
+            >
+              <option value="">no Δ</option>
+              {#each settings.markers.slice(0, index) as earlier (earlier.id)}
+                <option value={earlier.id}>Δ {earlier.id}</option>
+              {/each}
+            </select>
+            <button aria-label="Delete {marker.id}" onclick={() => measure.update(stream, { markers: deleteMarker(settings.markers, marker.id) })}>×</button>
+          </span>
         </li>
       {/each}
     </ul>
@@ -173,11 +214,31 @@
   }
   .markers li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
   }
   .rule {
     flex: 1;
+    white-space: nowrap;
     color: var(--text-dim);
+  }
+  .name {
+    font-weight: bold;
+    min-width: 2.5em;
+  }
+  .active .name {
+    outline: 2px solid var(--accent);
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+  }
+  .track {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
   }
 </style>
