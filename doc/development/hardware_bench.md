@@ -9,13 +9,15 @@ The instruments are connected to the development machine. Hardware tests may use
 | tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b` | USB serial | USB `1781:0a44`, product `tinySA4`, tty found in sysfs | an **antenna** is on its RF port |
 | R&S FSH20 (options K40, K42, K43, K15, K16) | LAN (VPN) | `192.168.11.117`, SCPI on TCP port 5555 | port 2 → attenuator → port 1; over USB it is a network device (RNDIS) at `172.16.10.10`, so LAN covers both |
 | Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | tracking generator → 30 dB attenuator → RF input |
+| LibreCAL | USB serial (`1209:4122`, product `LibreCAL`) | | attached; its ports free until a calibration needs them |
 | LibreVNA | USB, through LibreVNA-GUI's SCPI server (`~/.local/bin/LibreVNA-GUI`) | | port 1 → 3 dB attenuator → port 2 (owner, 2026-12-13); on the USB bus (`1209:4121`) as of 2026-12-12 |
 | LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; an FM antenna on `LNAW` (owner, 2026-12-11). Nothing transmits; the plugin never sets up TX |
 | LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached (2026-12-11); an antenna on RX1A (owner, 2026-12-13); TX1/TX2 end in attenuators with nothing behind them (owner, 2026-12-11: LO leakage there is harmless). It transmits only under rule 2 |
 
 Serial ports change names between boots. Identify a port only by its USB identity in
-`/sys/class/tty/ttyACM*/device/../{idVendor,idProduct,product}`. Ports that must **never be opened**: the LibreCAL
-(product `LibreCAL`), the PlutoSDR console (product `PlutoSDR (ADALM-PLUTO)`), and an ST-Link when one is plugged in.
+`/sys/class/tty/ttyACM*/device/../{idVendor,idProduct,product}`. The LibreCAL (product `LibreCAL`) is a
+bench device like the others: its port is open to the calibration code, and only a test never overwrites the
+coefficients stored in it. Ports that must **never be opened**: the PlutoSDR console (product `PlutoSDR (ADALM-PLUTO)`), and an ST-Link when one is plugged in.
 
 ## Rules for every hardware test
 
