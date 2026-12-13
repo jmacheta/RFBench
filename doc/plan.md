@@ -669,7 +669,8 @@ two clients (same buffer address); ASan/TSan.
 
 ### P6 — Layer 2 basics (`measure`)
 
-- [ ] Not started.
+- [x] merge f7a0c6f: `measure/` library, per-client state, Measure key on the rail card; peak track (default on), next-peak
+  excursion 6 dB, active marker, Delta. Open (owner 2026-12-13: not now): keeping the measure settings across reloads.
 
 Decided (owner, 2026-12-13): layer 2 runs in the server (C++). How measurements are presented follows from P5ux-1's rail
 and tiles.
