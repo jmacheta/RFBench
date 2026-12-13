@@ -52,7 +52,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     the state chips — the correction or calibration state (`vna.calibration`, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
-    `Low · 8` — and the label alone, `No fix`, while no fix is valid) — and Run/Stop and Single; then the
+    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the
     schema's groups as keys that open their fields inside the card, several at once, the card scrolling when they need
     more room than the rail has; then, behind the Details key, the device's values as a plain list;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
