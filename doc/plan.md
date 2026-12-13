@@ -691,7 +691,7 @@ Fixes:
 - Q2: a tile whose view its stream no longer offers (a saved layout, a mode change) picks a view that does. [x] 98dd7ef.
 
 Extensions:
-- Q3: zero span on every analyzer (span 0: level vs time, `x` in s, sweep time sets the window). [x] device model §6
+- Q3: zero span on every analyzer (span 0: level vs time, `x` in s, sweep time sets the window). [x] 7e8ea14; device model §6
   defines it; the tinySA natively (scanraw start = stop, the frame's `x` in `s` to the device's sweep time), the SDRs from
   IQ in the plugin (soapy.md §3b step 7: the envelope over the sweep time, no iq frames), sim with a modulated tone; the
   FSH matches the definition; the LibreVNA's analyzer mode stays as it is (Q11, its implementation with Q4); the RSA is
