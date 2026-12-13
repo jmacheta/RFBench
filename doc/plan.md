@@ -555,7 +555,7 @@ agents, never plugin code: generator levels range over the device's own limits, 
 - Soapy: open writes no frequency (the window is placed around the LO it reads), so open/close does not move it.
 - [x] Done: 262e6b3 (SDR test fixes by the reviewer). Hardware tinySA 14/14, FSH 18/18, LimeSDR/LibreSDR pass but the
   LimeSDR wide-window seam test is flaky on the bench (also before P5z); asan/tsan 324/324. Open: the FSH single
-  measurement leaves single sweep (owner to decide); a close during the first acquire's stream setup takes up to ~2 s.
+  measurement stays in single sweep, keeping its data (owner, 2026-12-13); a close during the first acquire's stream setup takes up to ~2 s.
 
 ### P5h2 — Hardware test tiers
 
@@ -583,7 +583,7 @@ device kind, tabs for whole layouts, no library.
 - P5ws-r2: Run/Stop and Single in the device bar, "All devices" a button, devices.discover/list sorted by plugin,
   label, address; a tile names its device by address (layout version 2, "not open" tile with Open); multi-device e2e
   (three sims, 12 tests). [x] merge 362657d. Vitest 177, Playwright 56.
-- P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ]
+- P5ws-3 (only if the owner asks): drag panels to rearrange, tab groups. [ ] Owner 2026-12-13: not now.
 
 ### P5ux — UI research and five variants (after P5z)
 
@@ -663,8 +663,8 @@ two clients (same buffer address); ASan/TSan.
 
 - [ ] Not started.
 
-Decision gate before it starts: where layer 2 runs (server C++ or browser) and how measurements are presented. The owner
-decides on a written proposal.
+Decided (owner, 2026-12-13): layer 2 runs in the server (C++). How measurements are presented follows from P5ux-1's rail
+and tiles.
 Scope: markers (peak, next peak, delta, N dB down), trace averaging in power, max/min hold with the sweep counter, provenance
 shown with every trace.
 
