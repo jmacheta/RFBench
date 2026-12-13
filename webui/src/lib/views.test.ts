@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson } from "./panel";
-import { kindSignature, offersOf, viewsFor, views } from "./views";
+import { kindSignature, offersOf, startPreset, viewsFor, views } from "./views";
 
 const analyzer: SchemaJson = {
   parameters: [
@@ -24,9 +24,34 @@ describe("view registry accepts", () => {
     expect(viewsFor(analyzer, stream).map((view) => view.id)).toEqual(["trace", "waterfall"]);
   });
   it("takes a stream with no kind as a trace and refuses an iq stream and an empty channel list", () => {
-    expect(viewsFor(sdr, sdr.streams![0])).toHaveLength(views.length);
+    expect(viewsFor(sdr, sdr.streams![0]).map((view) => view.id)).toEqual(["trace", "waterfall"]);
     expect(viewsFor(sdr, sdr.streams![1])).toEqual([]);
     expect(viewsFor(sdr, { id: "empty", kind: "trace", channels: [] })).toEqual([]);
+  });
+});
+
+describe("S-parameter views", () => {
+  const vna: SchemaJson = {
+    parameters: [{ id: "select", tag: "vna.parameters", type: "choice", choices: [{ id: "forward", label: "", tag_value: "s11,s21" }] } as never],
+    streams: [{ id: "s_parameters", kind: "trace", channels: ["s11", "s21"] }],
+  };
+  it("offers the VNA views, not the trace and the waterfall, for a stream the vna.parameters tag names", () => {
+    expect(viewsFor(vna, vna.streams![0]).map((view) => view.id)).toEqual([
+      "vna_logmag",
+      "vna_smith",
+      "vna_magphase",
+      "vna_vswr",
+      "vna_phase",
+      "vna_polar",
+      "vna_delay",
+    ]);
+    expect(viewsFor(analyzer, analyzer.streams![0]).some((view) => view.id.startsWith("vna_"))).toBe(false);
+    expect(views.length).toBe(9);
+  });
+  it("starts a kind with an S-parameter stream from the 2×2 preset and every other kind from one tile", () => {
+    expect(startPreset(vna)).toBe("2x2");
+    expect(startPreset(analyzer)).toBe("1");
+    expect(startPreset(sdr)).toBe("1");
   });
 });
 

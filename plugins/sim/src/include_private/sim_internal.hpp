@@ -1,8 +1,10 @@
 #ifndef RFBENCH_PLUGIN_SIM_INTERNAL_HPP
 #define RFBENCH_PLUGIN_SIM_INTERNAL_HPP
 
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -166,6 +168,15 @@ bool value_equals(device::Value const &first, device::Value const &second);
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
 [[nodiscard]] IdInfo inspect(std::string_view id, Mode mode);
 [[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop);
+
+/**
+ * The S-parameters of the simulated network analyzer's device under test, a band-pass filter at 2.45 GHz (sim.md).
+ *
+ * @param frequency_hz the stimulus frequency
+ *
+ * @return S11, S21, S12, S22, complex linear, referred to 50 Ω
+ */
+[[nodiscard]] std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz);
 
 // One simulated device. Every method runs on the runner's one thread; no locks inside (§4.1).
 class SimDevice final : public device::Device {

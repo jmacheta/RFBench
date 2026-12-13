@@ -1,6 +1,7 @@
 # The sim plugin: simulated devices that stand in for hardware (doc/plugins/sim.md). The device is a static library so the
 # module and the tests share it; no source file is compiled into two targets. The sources are split by concern
-# (doc/architecture.md#project-layout): schema, read/write, acquire/frames, and the device and driver seam.
+# (doc/architecture.md#project-layout): schema, read/write, acquire/frames, the device and driver seam, and the
+# network analyzer with its device under test.
 project(sim LANGUAGES CXX)
 
 add_library(rfbench_sim STATIC
@@ -9,6 +10,8 @@ add_library(rfbench_sim STATIC
   src/values.cpp
   src/read_write.cpp
   src/acquire.cpp
+  src/vna_device.cpp
+  src/vna_model.cpp
 )
 target_include_directories(
   rfbench_sim

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -183,9 +184,11 @@ private:
 // The device under test with its runner, recorder and turning clock. One fixture: every test is Sim.<name>.
 class Sim : public ::testing::Test {
 protected:
-  explicit Sim(SimOptions options = {})
+  using Factory = std::unique_ptr<Device> (*)(Clock const &, SimOptions const &);
+
+  explicit Sim(SimOptions options = {}, Factory make = &make_sim_analyzer)
     : runner(std::make_unique<DeviceRunner>(
-          nullptr, make_sim_analyzer(clock, options), std::make_unique<HostProxy>(recorder), recorder, clock)) {
+          nullptr, make(clock, options), std::make_unique<HostProxy>(recorder), recorder, clock)) {
     // An ASSERT here would return a value from the constructor; the first wait in the test body catches a missing schema.
     EXPECT_TRUE(recorder.wait_for([&] { return recorder.count("schema") >= 1; })); // the runner read the schema on start
   }
@@ -597,15 +600,20 @@ TEST_F(Sim, ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag) {
   EXPECT_EQ(driver.name(), "sim");
   DiscoveryContext context;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1U);
+  ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].address, "sim:analyzer");
   EXPECT_EQ(found[0].label, "Simulated analyzer");
   EXPECT_EQ(found[0].serial, "sim-1");
   EXPECT_FALSE(found[0].in_use);
+  EXPECT_EQ(found[1].address, "sim:vna");
+  EXPECT_EQ(found[1].label, "Simulated network analyzer");
+  EXPECT_EQ(found[1].serial, "sim-vna-1");
+  EXPECT_FALSE(found[1].in_use);
   context.open = {std::string{"sim:analyzer?speed=5"}}; // the address is open with options: still the same device
   auto const again = driver.discover(context);
-  ASSERT_EQ(again.size(), 1U);
+  ASSERT_EQ(again.size(), 2U);
   EXPECT_TRUE(again[0].in_use);
+  EXPECT_FALSE(again[1].in_use);
 }
 
 TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
@@ -626,6 +634,8 @@ TEST_F(Sim, ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes) {
   reject("sim:analyzer?seed=x");
   reject("sim:analyzer?disconnect_after=x");
   reject("sim:analyzer?sped=1000"); // a typo in an option name is refused, not ignored
+  EXPECT_TRUE(driver.open("sim:vna?calibrated=1&speed=10", host, progress).has_value());
+  reject("sim:vna?calibrated=2");
 }
 
 TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
@@ -1225,7 +1235,7 @@ TEST_F(Sim, TheSimModuleLoads) {
   auto library = PluginLibrary::load(RFBENCH_UT_MODULE_SIM);
   ASSERT_TRUE(library.has_value()) << library.error().message;
   auto const found = (*library)->driver().discover(DiscoveryContext{});
-  ASSERT_EQ(found.size(), 1U);
+  ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].address, "sim:analyzer");
 }
 
@@ -1242,4 +1252,171 @@ TEST_F(Sim, ASimCloseDuringASweepReturnsWithin200Ms) {
   ASSERT_TRUE(closed_entry.has_value());
   EXPECT_EQ(closed_entry->text, "requested");
 }
+
+// The simulated network analyzer of sim.md: the LibreVNA's schema and s_parameters stream, measuring a band-pass filter.
+class SimVna : public Sim {
+protected:
+  explicit SimVna(SimOptions options = {}) : Sim(options, &make_sim_vna) {}
+
+  // The first frame after the settings sequence reached `sequence`.
+  std::optional<Frame> frame_of(std::uint64_t sequence) {
+    for (std::size_t want = 1; want < 20; ++want) {
+      if (!collect_frames(want)) {
+        return std::nullopt;
+      }
+      auto const frame = frames().back().frame;
+      if (frame->settings_sequence >= sequence) {
+        return *frame;
+      }
+    }
+    return std::nullopt;
+  }
+};
+
+class SimVnaCalibrated : public SimVna {
+protected:
+  SimVnaCalibrated() : SimVna(SimOptions{.calibrated = true}) {}
+};
+
+std::vector<std::complex<float>> const &complex_channel(Frame const &frame, std::size_t index) {
+  auto const *values = std::get_if<std::vector<std::complex<float>>>(&frame.channels.at(index).data);
+  if (values == nullptr) {
+    ADD_FAILURE() << "channel is not complex data";
+    static std::vector<std::complex<float>> const empty;
+    return empty;
+  }
+  return *values;
+}
+
+double db_of(std::complex<float> value) { return 20.0 * std::log10(std::abs(value)); }
+
+TEST_F(SimVna, ASimVnaHasTheLibreVnaSchemaAndTags) {
+  auto const schema = recorder.last("schema");
+  ASSERT_TRUE(schema.has_value());
+  ASSERT_TRUE(schema->schema.has_value());
+  auto tag_of = [&](std::string_view id) -> std::string {
+    for (auto const &parameter : schema->schema->parameters) {
+      if (parameter.id == id) {
+        return parameter.tag;
+      }
+    }
+    return "absent";
+  };
+  EXPECT_EQ(tag_of("sweep.start"), "spectrum.start");
+  EXPECT_EQ(tag_of("sweep.points"), "spectrum.points");
+  EXPECT_EQ(tag_of("if_bandwidth"), "vna.if_bandwidth");
+  EXPECT_EQ(tag_of("generator.level"), "generator.level");
+  EXPECT_EQ(tag_of("s_parameters.select"), "vna.parameters");
+  EXPECT_EQ(tag_of("calibration.active"), "vna.calibration");
+  EXPECT_EQ(tag_of("continuous"), "spectrum.continuous");
+  ASSERT_EQ(schema->schema->streams.size(), 1U);
+  EXPECT_EQ(schema->schema->streams[0].id, "s_parameters");
+  EXPECT_EQ(schema->schema->streams[0].channels, (std::vector<Id>{"s11", "s21"}));
+  EXPECT_EQ(string_value(value_of(schema->values, "calibration.active").value()), "None");
+}
+
+TEST_F(SimVna, ASimVnaFrameIsComplexLinearVsHzAndUncalibrated) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const frame = *frames()[0].frame;
+  EXPECT_EQ(frame.stream, "s_parameters");
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_EQ(grid_of(frame).count, 501U);
+  EXPECT_DOUBLE_EQ(grid_of(frame).start, 1.5e9);
+  ASSERT_EQ(frame.channels.size(), 2U);
+  EXPECT_EQ(frame.channels[0].id, "s11");
+  EXPECT_EQ(frame.channels[1].id, "s21");
+  EXPECT_EQ(frame.channels[0].unit, "");
+  EXPECT_EQ(complex_channel(frame, 0).size(), 501U);
+  EXPECT_TRUE(frame.uncalibrated);
+  EXPECT_EQ(string_value(value_of(frame.provenance, "calibration.active").value()), "None");
+  EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "if_bandwidth").value()), 1e3);
+}
+
+TEST_F(SimVnaCalibrated, ASimVnaWithCalibrationDeliversCalibratedFrames) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  EXPECT_FALSE(frames()[0].frame->uncalibrated);
+  auto const schema = recorder.last("schema");
+  ASSERT_TRUE(schema.has_value());
+  EXPECT_EQ(string_value(value_of(schema->values, "calibration.active").value()), "SOLT");
+}
+
+TEST_F(SimVna, ASimVnaMeasuresABandPassFilterThatIsPassive) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto const frame = *frames()[0].frame;
+  auto const &s11 = complex_channel(frame, 0);
+  auto const &s21 = complex_channel(frame, 1);
+  std::size_t const center = 237; // 1.5 GHz + 237 * 4 MHz = 2.448 GHz, inside the pass band
+  EXPECT_GT(db_of(s21[center]), -1.5);
+  EXPECT_LT(db_of(s11[center]), -12.0);
+  EXPECT_LT(db_of(s21[0]), -60.0); // 1.5 GHz: far below the band
+  EXPECT_LT(db_of(s21[500]), -60.0);
+  EXPECT_GT(db_of(s11[0]), -0.5); // out of band the filter reflects
+  for (auto point : std::views::iota(std::size_t{0}, s11.size())) {
+    double const power = std::norm(s11[point]) + std::norm(s21[point]);
+    EXPECT_LT(power, 1.0 + 1e-3) << "point " << point; // a passive network: |S11|² + |S21|² ≤ 1 within the noise
+  }
+}
+
+TEST_F(SimVna, ASimVnaWindowWriteChangesTheNextFrame) {
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  auto write = post_write(*runner, {{Id{"sweep.center"}, Value{2.45e9}}, {Id{"sweep.span"}, Value{400e6}}, {Id{"sweep.points"}, Value{std::int64_t{201}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "write the window"));
+  EXPECT_EQ((*result)->settings_sequence, 2U);
+  EXPECT_DOUBLE_EQ(real_value(value_of((*result)->changed, "sweep.start").value()), 2.25e9);
+  auto const frame = frame_of(2);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_DOUBLE_EQ(grid_of(frame.value()).start, 2.25e9);
+  EXPECT_DOUBLE_EQ(grid_of(frame.value()).stop, 2.65e9);
+  EXPECT_EQ(grid_of(frame.value()).count, 201U);
+}
+
+TEST_F(SimVna, ASimVnaCoercesNumbersOutsideTheirRanges) {
+  auto write = post_write(*runner, {{Id{"if_bandwidth"}, Value{1e6}}, {Id{"generator.level"}, Value{10.0}}, {Id{"sweep.points"}, Value{std::int64_t{1}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "write out of range"));
+  ASSERT_EQ((*result)->results.size(), 3U);
+  for (auto const &entry : (*result)->results) {
+    EXPECT_EQ(entry.outcome, Outcome::coerced) << entry.id;
+  }
+  EXPECT_DOUBLE_EQ(real_value((*result)->results[0].value), 50e3);
+  EXPECT_DOUBLE_EQ(real_value((*result)->results[1].value), 0.0);
+  EXPECT_EQ(std::get<std::int64_t>((*result)->results[2].value), 2);
+  auto read_only = post_write(*runner, {{Id{"calibration.active"}, Value{std::string{"SOLT"}}}});
+  auto const refused = read_only.finish();
+  ASSERT_TRUE(post_ok(refused, "write the calibration"));
+  EXPECT_EQ((*refused)->results[0].outcome, Outcome::rejected);
+}
+
+TEST_F(SimVna, ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema) {
+  runner->watch();
+  auto write = post_write(*runner, {{Id{"s_parameters.select"}, Value{std::string{"full"}}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "select full"));
+  EXPECT_TRUE((*result)->schema_changed);
+  auto const frame = frame_of(2);
+  ASSERT_TRUE(frame.has_value());
+  ASSERT_EQ(frame->channels.size(), 4U);
+  EXPECT_EQ(frame->channels[2].id, "s12");
+  EXPECT_EQ(frame->channels[3].id, "s22");
+  auto const &s21 = complex_channel(*frame, 1);
+  auto const &s12 = complex_channel(*frame, 2);
+  EXPECT_NEAR(db_of(s21[250]), db_of(s12[250]), 0.1); // a reciprocal network
+}
+
+TEST_F(SimVna, ASimVnaStoppedSweepsOnlyWhenArmed) {
+  auto write = post_write(*runner, {{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(post_ok(write.finish(), "stop"));
+  runner->watch();
+  clock.advance(5s);
+  EXPECT_FALSE(recorder.wait_for([&] { return recorder.count("frame") >= 1; }, 300ms));
+  auto single = post_run(*runner, Id{"single_sweep"}, {});
+  ASSERT_TRUE(post_ok(single.finish(), "single sweep"));
+  EXPECT_TRUE(advance_until([&] { return recorder.count("frame") >= 1; }, 5000ms));
+}
+
 } // namespace

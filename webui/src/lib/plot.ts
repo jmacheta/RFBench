@@ -37,7 +37,7 @@ const frequency_scales: { factor: number; unit: string }[] = [
  *
  * @return the x values; an empty array when the axis holds none
  */
-function axisValues(axis: Axis): number[] {
+export function axisValues(axis: Axis): number[] {
   if (axis.points !== undefined) {
     return axis.points;
   }
@@ -62,7 +62,7 @@ function axisValues(axis: Axis): number[] {
  *
  * @return the scaled values and the scaled unit
  */
-function scaleFrequency(values: number[], unit: string): { values: number[]; unit: string } {
+export function scaleFrequency(values: number[], unit: string): { values: number[]; unit: string } {
   if (unit !== "Hz") {
     return { values, unit };
   }

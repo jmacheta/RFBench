@@ -25,6 +25,7 @@ const group_order: { id: string; label: string; tags: string[] }[] = [
     label: "Bandwidth",
     tags: [
       "spectrum.rbw",
+      "vna.if_bandwidth",
       "spectrum.vbw",
       "spectrum.enbw_ratio",
       "spectrum.detector",
