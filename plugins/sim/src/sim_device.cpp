@@ -3,6 +3,7 @@
 
 #include "sim_internal.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <memory>
 #include <optional>
@@ -45,14 +46,14 @@ SimDevice::SimDevice(device::Clock const &clock, SimOptions const &options)
 std::string_view SimDriver::name() const { return "sim"; }
 
 std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
-  bool in_use = false;
-  for (auto const &address : context.open) {
-    if (auto const parsed = parse_address(address);
-        parsed.has_value() && parsed->plugin == "sim" && parsed->locator == "analyzer") {
-      in_use = true;
-    }
-  }
-  return {Found{.address = "sim:analyzer", .label = "Simulated analyzer", .serial = "sim-1", .in_use = in_use}};
+  auto in_use = [&](std::string_view locator) {
+    return std::ranges::any_of(context.open, [&](auto const &address) {
+      auto const parsed = parse_address(address);
+      return parsed.has_value() && parsed->plugin == "sim" && parsed->locator == locator;
+    });
+  };
+  return {Found{.address = "sim:analyzer", .label = "Simulated analyzer", .serial = "sim-1", .in_use = in_use("analyzer")},
+          Found{.address = "sim:vna", .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")}};
 }
 
 Result<std::unique_ptr<Device>>
@@ -61,12 +62,12 @@ SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_u
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
-  if (parsed->locator != "analyzer") {
+  if (parsed->locator != "analyzer" && parsed->locator != "vna") {
     return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown device " + parsed->locator, .id = ""});
   }
   SimOptions options{};
   for (auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
-    if (key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open") {
+    if (key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open" && key != "calibrated") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
     }
     (void)value;
@@ -104,7 +105,14 @@ SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_u
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: fail_open must be 0 or 1", .id = ""});
     }
   }
-  return make_sim_analyzer(clock, options);
+  if (auto const value = find("calibrated"); value.has_value()) {
+    if (*value == "1") {
+      options.calibrated = true;
+    } else if (*value != "0") {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: calibrated must be 0 or 1", .id = ""});
+    }
+  }
+  return parsed->locator == "vna" ? make_sim_vna(clock, options) : make_sim_analyzer(clock, options);
 }
 
 std::unique_ptr<Device> make_sim_analyzer(Clock const &clock, SimOptions const &options) {

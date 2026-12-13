@@ -5,8 +5,8 @@ instruments in everything the server and the UI must handle: long sweeps, busy p
 
 ## Discovery and address
 
-`discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`, `in_use` when it is in
-`DiscoveryContext::open`). Address options:
+`discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`) and `sim:vna` (label `Simulated
+network analyzer`, serial `sim-vna-1`), each `in_use` when its locator is in `DiscoveryContext::open`. Address options:
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -14,11 +14,12 @@ instruments in everything the server and the UI must handle: long sweeps, busy p
 | `seed` | seed of the random source | 1 |
 | `disconnect_after` | after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
 | `fail_open` | 1: the first `read` returns `Error{Code::io_error}` | 0 |
+| `calibrated` | `sim:vna` only, 1: `calibration.active` is `SOLT` instead of `None` | 0 |
 
 Unit tests construct the device with `std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock,
 SimOptions const &options)` from `plugins/sim/src/include/rfbench/plugins/sim/sim_device.hpp`, where
 `struct SimOptions { std::uint64_t seed = 1; double speed = 1; std::uint64_t disconnect_after = 0; bool fail_open =
-false; };` holds the options above. `Driver::open` fills it from the address and calls it with the driver's member
+false; bool calibrated = false; };` holds the options above; `make_sim_vna` with the same arguments creates `sim:vna`. `Driver::open` fills it from the address and calls it with the driver's member
 `device::SteadyClock clock` (the driver outlives its devices).
 
 ## Device `sim:analyzer`
@@ -105,6 +106,39 @@ Behavior:
 - `self_test` takes 5 s / `speed`, reports progress every tenth of that, and returns `result` (type `text`) `pass` (declared in `Action::results`);
   `single_sweep` arms one sweep.
 
+## Device `sim:vna`
+
+The network analyzer mode of the LibreVNA (librevna.md §4) with the same ids, tags and stream, for the S-parameter views
+of the web UI. Its device label is `Simulated network analyzer`; it has no mode parameter.
+
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag |
+| --- | --- | --- | --- | --- | --- |
+| `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` | real, Hz | 0–6 GHz | rw | yes | `spectrum.start` … `spectrum.span` |
+| `sweep.points` | integer | 2–4501 | rw | yes | `spectrum.points` |
+| `if_bandwidth` | real, Hz, log scale | 10 Hz–50 kHz | rw | yes | `vna.if_bandwidth` |
+| `generator.level` | real, dBm | −40–0, the stimulus level | rw | yes | `generator.level` |
+| `s_parameters.select` | choice | `forward` (`tag_value` `s11,s21`), `full` (`s11,s21,s12,s22`) | rw | yes | `vna.parameters` |
+| `calibration.active` | text | `None`, or `SOLT` with `calibrated=1` | r | yes | `vna.calibration` |
+| `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` |
+| stream `s_parameters` | trace, channels `s11`, `s21` (and `s12`, `s22` with `full`), complex linear, unit `""`, vs Hz | | | | |
+
+Behavior:
+
+- Defaults after open: 1.5–3.5 GHz, 501 points, IF bandwidth 1 kHz, stimulus −40 dBm, `forward`, continuous.
+- A number outside its range is `coerced` to the nearest limit; a window edge written past the other edge moves that
+  edge onto it; a negative span is `rejected`; `calibration.active` and unknown ids are `rejected`. A write that changes
+  a `shapes_data` value raises the settings sequence and drops the running sweep; a change of `s_parameters.select` sets
+  `schema_changed` (the stream's channels follow it).
+- A sweep lasts `max(points / if_bandwidth / speed, 10 ms)` on the clock. The device answers reads and writes during a
+  sweep, as the LibreVNA-GUI does, so it never reports busy. `continuous` false: only an armed sweep runs.
+- The frame carries every `shapes_data` value as provenance and `uncalibrated` true while `calibration.active` is `None`.
+- The device under test (`vna_model.cpp`) is a 5-pole Chebyshev band-pass filter, 0.1 dB ripple, centre 2.45 GHz,
+  fractional bandwidth 12 %, resonator Q 300, between two 60 ps lines of 50 Ω. Its S-parameters come from one ABCD
+  matrix, so it is passive and reciprocal (S12 = S21) and magnitude, phase, Smith chart, VSWR and group delay agree:
+  in band S21 > −1.5 dB and S11 < −12 dB, at 1.5 and 3.5 GHz S21 < −60 dB and S11 > −0.5 dB.
+- Noise: complex Gaussian, its level 70 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
+  and rising with √(IF bandwidth / 1 kHz).
+
 ## Commands per frame and per write (P5e audit)
 
 The simulated devices have no device stream to talk to: there are no commands to audit. A frame is a timed wait on the
@@ -138,4 +172,8 @@ channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts ba
 `AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:
 `ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
 stands); P5x: `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
-device model §4.2).
+device model §4.2); P5vna: `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
+`SimVna.ASimVnaFrameIsComplexLinearVsHzAndUncalibrated`, `SimVnaCalibrated.ASimVnaWithCalibrationDeliversCalibratedFrames`,
+`SimVna.ASimVnaMeasuresABandPassFilterThatIsPassive` (the band limits above and |S11|² + |S21|² ≤ 1 at every point),
+`SimVna.ASimVnaWindowWriteChangesTheNextFrame`, `SimVna.ASimVnaCoercesNumbersOutsideTheirRanges`,
+`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`.
