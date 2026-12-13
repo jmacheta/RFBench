@@ -518,6 +518,7 @@ the unit tests unchanged and green.
   tinysa 414, fsh 550, rsa 496, soapy 446.
 - [x] P5v2: fef78e2 (tinysa 0 warnings; hardware 11/11).
 - [x] P5v3: ee5f2c7 (fsh 0 warnings; hardware 17/17, asan/tsan 319/319).
+- [x] P5v4: 5f9a422 (rsa 0 warnings, was 475; unit 37/37, asan/tsan 37/37; not run on hardware, the RSA is not attached).
 
 ### P5x — Coupled values read back after a write
 
