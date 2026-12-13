@@ -568,7 +568,9 @@ tests (label `hardware`): discovery, open, read, write and read back, frames arr
 (label `hardware_rf`, run only when `RFBENCH_RF_SETUP` names the cabling): measurements over a known RF path (S21 on a
 thru, a generator into an analyzer). In production no test needs two devices at once; today's cross-device tests may
 stay until their replacements exist.
-- [ ] Not started.
+- [x] 6cf834b: 76 basic, 12 advanced (RFBENCH_RF_SETUP names, sdk/test_support). Basic tier passes on every attached
+  device; `ctest -L '^hardware$'` runs the basic tier only. Open: the bench has no LibreVNA thru (port 2 carries the
+  antenna), so `librevna_thru` is not a bench setup today.
 
 ### P5ws — Workspace: panels and tabs in the web UI
 
