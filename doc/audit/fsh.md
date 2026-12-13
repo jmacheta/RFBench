@@ -1,0 +1,62 @@
+# Audit Q7: Rohde & Schwarz FSH20 (FSH4/8/13/20 family)
+
+Sources: **AF** = [doc/analyzer_features.md](../analyzer_features.md) (survey of the FSH against Siglent, Rigol, FieldFox; reused: only the function names and
+section numbers are repeated here); **K40** = `FSH-K40_limpulsion.txt` (R&S FSH remote control manual, firmware 2.81+) and **OM** = `FSH_OperatingManual.txt`, both
+in `~/Dokumenty/strata/v2/manuals/txt/`; **FS** = [doc/plugins/fsh.md](../plugins/fsh.md) (§4 schema, §1 `*OPT?` answer `K40,K42,K43,K15,K16` on the bench unit);
+**SCH** = `plugins/fsh/src/schema.cpp`. AF §1-§10 cover the spectrum analyzer functions one by one with the manual commands; this file only classifies them against
+today's schema and adds the groups AF lists only in §11 or not at all. Bench rule: no `MMEM:*`, no preset or self test (FS §2 "Never send").
+
+Schema today (SCH, after P5p1-P5p4): `mode` (read-only choice analyzer/network_analyzer/other), `sweep.start/stop/center/span/points` (631 fixed),
+`rbw(.auto)`, `vbw(.auto)`, `detector` (auto peak, peak, neg peak, sample, rms), `trace[1].mode` (clear/write, max hold, min hold, average),
+`trace[1].average_count`, `unit.power`, `ref_level`, `ref_level.offset`, `display.range`, `attenuation(.auto)`, `preamp`, `sweep_time(.auto)`, `continuous`,
+`single_sweep`, `trigger.source/slope`, `input_impedance`, `reference_source`, `correction.transducer[1|2].state/select/unit`, `gps.receiver`, `gps.correction`,
+`position.*`, `options`, `power_source`, `battery_percent`, stream `spectrum`. FS §4 also lists the P7b rows (`generator.*`, network analyzer stream, markers,
+native measurements) with step "P7b": none of them is in SCH (checked: `generator`, `s_parameters`, `marker` do not occur in `schema.cpp`).
+
+## Spectrum analyzer: gaps in AF §1-§10 relative to SCH
+
+| Function | Offers (source) | Plugin has | Gap | Step |
+| --- | --- | --- | --- | --- |
+| Frequency, span, zero span, RBW, VBW, detector, trace modes, count, sweep time, points | AF §1, §3, §4, §5 | yes | none | - |
+| Span full / previous / auto, center step, frequency offset | `FREQ:SPAN:FULL`, `FREQ:SPAN:AUTO`, `FREQ:CENT:STEP`, `FREQ:OFFS` (AF §1, K40) | none | frequency offset shapes data (external converter): useful; the others are UI helpers | Q7k |
+| Swept / FFT / list mode, frequency scan | `FREQ:MODE`, `SWE:MODE LIST\|ESPectrum` (AF §1) | open writes `SWE`; not exposed | scan lists (spurious, SEM) | Q7l |
+| Reference level offset, reference position | `DISP:TRAC:Y:RLEV:OFFS` (have), `Y:RPOS` (AF §2) | offset yes; position none | reference position | Q7k |
+| Y scale log/linear, autoscale | `DISP:TRAC:Y:SPAC`, `Y:SCAL:ADJ` (AF §2) | none | linear scale (display) and autoscale (UI) | Q7k |
+| Level unit | `UNIT:POW` (AF Units) | `unit.power` | done (P5p1) | - |
+| Transducers, GPS, impedance, reference source, trigger source/slope | AF §2, §4, GPS | yes (P5p2-P5p4) | `trigger.level` (`TRIG:LEV:VID`) not offered; the source `VID` works only in zero span (FS §4) | Q7k |
+| Sweep gate, external mixing | `SWE:EGATe...` (AF §4) | none | gated sweep; the FSH20 unit has no mixer option (unverified) | later |
+| Trace memory, view mode, trace math | `DISP:WIND:TRAC:MEM`, `DISP:TRAC:MODE VIEW`, `CALC:MATH` (AF §5) | none | server memory traces are planned | Q6 |
+| Detector auto, averaging domain | `DET:AUTO` (AF §5) | `auto_peak` choice covers APEak only | none | - |
+| Marker functions (peak, delta, N dB down, noise, counter, channel power at marker) | `CALC:MARK:*`, `CALC:DELT:*` (AF §6) | none | the device's marker results (counter, noise, N dB) are device results; layer 2 markers cover the rest | Q5, Q7k |
+| Native measurements (channel power, ACLR, OBW, SEM, harmonics, spurious, TX power, AM depth) | AF §7: `CALC:MARK:FUNC:POW:*`, `POW:ACH:*`, `...:HARM`, `...:OBAN` (K40); OM §3.1 | none | the FSH can compute them on the full-resolution trace: check against layer 2 (advanced test) | Q9 |
+| Limit lines | `CALC:LIM<k>:*` (AF §8, OM §3.2.8) | none | limit lines and pass/fail | Q9 |
+| Display lines | `CALC<n>:DLIN` (AF §9) | none | UI | Q5 |
+| Channel tables | OM §3.3 | none | stored tables: owner decides | Q7k |
+| Time/date, language, preset, state save/recall, self test | AF §10 | none by the bench rules | preset and MMEM forbidden | - |
+| Screenshots, events, datasets, firmware update | OM §1.6-§1.10 | none | web UI replaces the screen; datasets via MMEM forbidden | Q11 / - |
+
+## Network analyzer and tracking generator (K42)
+
+| Function | Offers (source) | Plugin has | Gap | Step |
+| --- | --- | --- | --- | --- |
+| Tracking generator on/off, level, attenuation, frequency | `SOUR:TG[:STAT]`, `SOUR:TG:POW`, `:FREQ`, `:ATT` (AF §10, K40) | none (FS row P7b) | TG output in spectrum mode | P7b |
+| Mode switch spectrum/network analyzer | `INST NAN`, `INST SAN`; `mode` writable only to analyzer (FS §4) | read-only | switch mode and use a second schema | P7b |
+| Transmission and reflection, scalar and vector, formats, calibration (OSL, THRU), trace mathematics, markers, limit lines | OM §6 (6.1 calibration, 6.2 scalar, 6.3 vector, 6.4 evaluation), AF §11 | none; the P7b row names `if_bandwidth`, `s_parameters` | VNA stream and FSH calibration | P7b, Q8 (after P7b) |
+| Cable and antenna measurement, distance to fault | `CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*` (AF §11); OM §7 | none | a mode; cable model list | Q7l |
+
+## Other modes (options on the bench unit: K40, K42, K43, K15, K16 per FS §1)
+
+| Function | Offers (source) | Plugin has | Gap | Step |
+| --- | --- | --- | --- | --- |
+| Receiver mode (K43): single frequency, frequency scan, EMI detectors, measurement time, transducers, limit lines | OM §8; AF §11 | none | an EMI-style receiver; research is Q9 | Q9 |
+| Interference analyzer (K15/K16): spectrogram, C/N, C/I, maps, geographic data | OM §5; AF §11 | none | spectrogram is layer 2 (P5m); the C/N, C/I tools and maps are device functions | Q7l |
+| Power meter with a power sensor, directional sensor | OM §4; `CALC:PMET:*`, `PMET:*` (AF §11) | none | needs a sensor; bench has none (unverified) | later |
+| Digital modulation analyzers (GSM, WCDMA, TD-SCDMA, LTE, ...) | OM §9 | none | options not on the bench unit | - |
+| Channel scanner, tune-and-listen (not FSH) | AF §11 | n/a | other vendors | - |
+
+## Summary
+
+Complete: the spectrum analyzer's measurement settings (frequency, bandwidths, level, trigger source, units, transducers, GPS). Partial: modes (analyzer
+only), trigger. Missing: marker and measurement results from the device, limit lines, TG and the whole network analyzer (P7b, plan), cable/antenna, receiver
+and interference modes. Surprise: AF's survey is current (its "Ours today" column predates P5p1-P5p4, per its own status line), but FS §4 mixes rows that exist
+with rows marked P7b: `generator.output/level` are documented as a P7b row and are absent from SCH, as it should be.

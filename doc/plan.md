@@ -700,7 +700,7 @@ Extensions:
 - Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
   data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ]
 - Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
-  the gaps become steps. FSH has analyzer_features.md; tinySA, LibreVNA, LimeSDR, LibreSDR, RSA get theirs. [ ]
+  the gaps become steps. [x] doc/audit/ (README: ranked gaps, steps Q7a–Q7l, to be scheduled with the owner).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]
