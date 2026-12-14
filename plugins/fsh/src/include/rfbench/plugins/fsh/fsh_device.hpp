@@ -23,7 +23,7 @@ struct FshLocator {
   std::uint16_t port = 5555;
 };
 
-// The 22 values of the settings query, in the order of fsh.md §2.
+// The 27 values of the settings query, in the order of fsh.md §2.
 struct FshSettings {
   double center_hz = 0;
   double span_hz = 0;
@@ -47,6 +47,11 @@ struct FshSettings {
   double impedance_ohm = 0;
   std::string reference; // INT or EXT
   std::string unit;      // the level unit, the manual's spelling (fsh.md §4)
+  double freq_offset_hz = 0;    // field 23, the frequency offset the window replies carry (fsh.md §3)
+  double ref_position_pct = 0;  // field 24, the display reference position in %, whole numbers (fsh.md §3)
+  std::string y_scale;          // field 25, LOG or LIN (fsh.md §3)
+  double trigger_level_pct = 0; // field 26, the video trigger level in % of the reference level (fsh.md §3)
+  double center_step_hz = 0;    // field 27, the center step in Hz (fsh.md §3)
 };
 
 // What the questionable-status replies of a sweep say (fsh.md §2d).
@@ -121,7 +126,7 @@ struct FshOptions {
 /**
  * Takes the reply of the settings query apart.
  *
- * @param reply the 22 values separated by `;`
+ * @param reply the 27 values separated by `;`
  *
  * @return the settings, or Code::device_error naming the reply
  */

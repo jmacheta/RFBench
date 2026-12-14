@@ -25,9 +25,9 @@ export Q11.
 | Frequency, span, points | C | C | C | C | C | C |
 | Amplitude (level, attenuation, preamp, units) | C (ext gain, lna2, agc in Q7a) | - | P (no absolute level) | P (AGC, RSSI) | P (no unit selection) | C |
 | Bandwidth (RBW, VBW, filters) | C | C (VNA IFBW, SA RBW) | P (derived only) | P (derived only) | P (no VBW) | C |
-| Sweep, trigger | P (trigger in Q7a, zero span only: the span `scanraw` ignores it) | P (no log or power sweep, dwell) | C | C | P (trigger params in Q7h, unverified) | P (no trigger level) |
+| Sweep, trigger | P (trigger in Q7a, zero span only: the span `scanraw` ignores it) | P (no log or power sweep, dwell) | C | C | P (trigger params in Q7h, unverified) | C (trigger level in Q7k) |
 | Traces, detectors | C (calc modes in Q7a; no detector choice) | P (trace 2) | C | C | P (traces 2-3) | C |
-| Markers and native measurements | M (`measure`, `marker`) | M (GUI-level: Q5/Q9) | - | - | M | M (Q9) |
+| Markers and native measurements | M (`measure`, `marker`) | M (GUI-level: Q5/Q9) | - | - | M | P (counter, noise, N dB in Q7k; native measurements Q9) |
 | Modes | P (high input not offered: the bench firmware rejects it) | C (3 modes) | P (RX only) | P (RX only) | P (analyzer only) | P (analyzer only) |
 | Generator, tracking generator | P (modulation, sweep) | C | M (TX forbidden) | M (TX forbidden) | C (CW only) | M (P7b) |
 | I/O and reference | M (cal output) | M (reference in/out) | M (clock source) | M (XO, ext clock) | P (source at open only) | C |
@@ -41,7 +41,7 @@ Ranking = value for a user who wants to drop the front panel, then cost.
 
 1. FSH network analyzer mode and tracking generator (P7b): the largest missing instrument function on the best bench device; also the base of the FSH calibration (Q8). FS §4 rows, AF §10.
 2. LibreVNA log and power sweeps, dwell time, reference in/out, tracking-generator normalisation, signal ID, PORT2 trace (librevna.md; all are SCPI commands the GUI already offers, so cheap).
-3. Trigger on tinySA, RSA (and the FSH trigger level): needed for zero span and burst signals (tinysa.md, rsa.md, fsh.md). [x] the tinySA and the RSA triggers delivered by Q7a and Q7h (2026-12-14; the RSA unverified, not attached); the FSH trigger level stays (Q7k).
+3. Trigger on tinySA, RSA (and the FSH trigger level): needed for zero span and burst signals (tinysa.md, rsa.md, fsh.md). [x] the tinySA and the RSA triggers delivered by Q7a and Q7h (2026-12-14; the RSA unverified, not attached); the FSH trigger level delivered by Q7k (a percentage of the reference level, fsh.md §3 M19).
 4. Device marker/measurement results: tinySA `measure` family (harmonics, OIP3, phase noise, SNR, OBW, AM/FM, THD, channel power, noise figure), FSH channel power, ACLR, OBW, harmonics, SEM - each checked against our layer-2 value as the plan demands (Q9 with Q7c and Q7k).
 5. SDR receive quality controls: DC offset and IQ correction, explicit calibration, AGC mode, XO correction, clock source, user bandwidth and sample rate (limesdr.md, libresdr.md): without them the DC spike and image spur stay.
 6. RSA traces 2-3, VBW, vertical unit (rsa.md): cheap, API calls already named in the seam. [the trigger half was delivered by Q7h, unverified — the RSA is not attached.]
@@ -53,7 +53,7 @@ Ranking = value for a user who wants to drop the front panel, then cost.
 12. SDR transmit (generator, tracking generator): today forbidden by the receive-only rule; an owner decision (limesdr.md, libresdr.md).
 13. tinySA trace calc modes and presets (`calc`, `save`/`recall`): the effect on `scanraw` output is unverified; layer 2 covers max/min/average. [x] the calc modes delivered by Q7a (`trace[1].mode`) and the effect measured: none on `scanraw` (tinysa.md §2); presets: not now (owner).
 14. FSH other modes: interference analyzer (K15/K16), cable and antenna and DTF (fsh.md); receiver mode is in Q9.
-15. FSH minor settings: span full/step/offset, reference position, Y scale log/lin, channel tables (fsh.md).
+15. FSH minor settings: span full/step/offset, reference position, Y scale log/lin, channel tables (fsh.md). [x] delivered by Q7k (2026-12-14): offset, center step, reference position, Y scale and the trigger level; span full is an event with no state, the autoscale and span-previous stay UI helpers, channel tables not now (owner).
 
 ## Proposed steps
 
@@ -69,7 +69,7 @@ Ids continue the plan's Q numbering. Each step names the device and scope; the p
 - Q7h: RSA analyzer settings: trigger, VBW, traces 2-3 with detectors, vertical unit, read-only generator frequency. [~] the trigger half delivered 2026-12-14 (rsa.md §4 rows, marked unverified — the RSA is not attached): the `TRIG_*` API mapped onto the shared `spectrum.trigger` ids (mode, source, slope, level, position); `TRIG_SetTriggerTime` and `TRIG_ForceTrigger` are not offered (no shared id). VBW, traces 2-3, the vertical unit and the read-only generator frequency stay.
 - Q7i: RSA system: reference source, external reference, GNSS enable, position and time, power status, acquisition flags, event status, alignment action behind confirmation.
 - Q7j: RSA DPX spectrum and spectrogram stream (with Q10 for IQ block and stream).
-- Q7k: FSH minor settings: span full/auto/step, frequency offset, reference position, Y scale, trigger level, channel tables; device marker results (counter, noise, N dB).
+- Q7k: FSH minor settings: span full/auto/step, frequency offset, reference position, Y scale, trigger level, channel tables; device marker results (counter, noise, N dB). [x] 2026-12-14, delivered (fsh.md §2–§5, device model §5 "Device marker results", measurement.md): `freq.offset` (shapes the data, shifts the measurement window), `sweep.center_step`, `display.ref_position`, `display.scale` and `trigger.level` (the shared id; a percentage of the reference level, 0–100 — the bench unit takes it in every span and acts under the zero-span `VID` source, fsh.md §3 M19) are settings query fields 23–27; `FREQ:SPAN:FULL` is an event with no state and the autoscale/span-previous are UI helpers, out by the owner's decision; channel tables: not now (owner). The device marker results are three actions (`frequency_counter`, `noise_marker`, `ndb_down`), each running one synchronised sweep at marker 1 and restoring the marker and the function; the layer-2 noise comparison is the advanced test — written, not run on the bench yet, the hardware having gone away on the 2026-12-14 evening — whose 2026-12-14 bench probe measured −1.60 ± 1.49 dB sample and +0.51 ± 0.55 dB RMS (measurement.md: the 2.51 dB correction stands). The counter-vs-signal comparison is not runnable on this bench: the tracking generator is undefined in `SAN` (−113, fsh.md §3 M28), so the counter test checks protocol and no-value answers only.
 - Q7l: FSH modes: cable and antenna (DTF), interference analyzer tools, scan lists (list mode, SEM); network analyzer stays P7b.
 
 Cross references: Q3 zero span, Q5 markers, Q6 memory traces and math, Q8 calibration, Q9 measurements and EMI, Q10 IQ, Q11 export.

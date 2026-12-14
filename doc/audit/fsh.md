@@ -6,7 +6,7 @@ in `~/Dokumenty/strata/v2/manuals/txt/`; **FS** = [doc/plugins/fsh.md](../plugin
 **SCH** = `plugins/fsh/src/schema.cpp`. AF §1-§10 cover the spectrum analyzer functions one by one with the manual commands; this file only classifies them against
 today's schema and adds the groups AF lists only in §11 or not at all. Bench rule: no `MMEM:*`, no preset or self test (FS §2 "Never send").
 
-Schema today (SCH, after P5p1-P5p4): `mode` (read-only choice analyzer/network_analyzer/other), `sweep.start/stop/center/span/points` (631 fixed),
+Schema today (SCH, after P5p1-P5p4; the rows marked Q7k state what Q7k delivers, [fsh.md](../plugins/fsh.md) §4): `mode` (read-only choice analyzer/network_analyzer/other), `sweep.start/stop/center/span/points` (631 fixed),
 `rbw(.auto)`, `vbw(.auto)`, `detector` (auto peak, peak, neg peak, sample, rms), `trace[1].mode` (clear/write, max hold, min hold, average),
 `trace[1].average_count`, `unit.power`, `ref_level`, `ref_level.offset`, `display.range`, `attenuation(.auto)`, `preamp`, `sweep_time(.auto)`, `continuous`,
 `single_sweep`, `trigger.source/slope`, `input_impedance`, `reference_source`, `correction.transducer[1|2].state/select/unit`, `gps.receiver`, `gps.correction`,
@@ -18,20 +18,20 @@ native measurements) with step "P7b": none of them is in SCH (checked: `generato
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
 | Frequency, span, zero span, RBW, VBW, detector, trace modes, count, sweep time, points | AF §1, §3, §4, §5 | yes | none | - |
-| Span full / previous / auto, center step, frequency offset | `FREQ:SPAN:FULL`, `FREQ:SPAN:AUTO`, `FREQ:CENT:STEP`, `FREQ:OFFS` (AF §1, K40) | none | frequency offset shapes data (external converter): useful; the others are UI helpers | Q7k |
+| Span full / previous / auto, center step, frequency offset | `FREQ:SPAN:FULL`, `FREQ:SPAN:AUTO`, `FREQ:CENT:STEP`, `FREQ:OFFS` (AF §1, K40) | `freq.offset`, `sweep.center_step` (Q7k) | closed by Q7k (bench 2026-12-14, FS §3 M20, M23): the offset is `shapes_data` and shifts the measurement window; the step is device state and offered. `FREQ:SPAN:FULL` is an event — no query, no state (`-113` on the bench); span auto/previous and the autoscale are UI helpers, out by the owner's decision | Q7k [x] |
 | Swept / FFT / list mode, frequency scan | `FREQ:MODE`, `SWE:MODE LIST\|ESPectrum` (AF §1) | open writes `SWE`; not exposed | scan lists (spurious, SEM) | Q7l |
-| Reference level offset, reference position | `DISP:TRAC:Y:RLEV:OFFS` (have), `Y:RPOS` (AF §2) | offset yes; position none | reference position | Q7k |
-| Y scale log/linear, autoscale | `DISP:TRAC:Y:SPAC`, `Y:SCAL:ADJ` (AF §2) | none | linear scale (display) and autoscale (UI) | Q7k |
+| Reference level offset, reference position | `DISP:TRAC:Y:RLEV:OFFS` (have), `Y:RPOS` (AF §2) | offset and `display.ref_position` (Q7k) | closed by Q7k (bench 2026-12-14, FS §3 M21): the device takes 0 although the manual says 1–10, rounds to whole numbers and refuses 11; display only — the trace data does not change with it | Q7k [x] |
+| Y scale log/linear, autoscale | `DISP:TRAC:Y:SPAC`, `Y:SCAL:ADJ` (AF §2) | `display.scale` (Q7k) | closed by Q7k (bench 2026-12-14, FS §3 M22) for the scale: `TRAC:DATA?` keeps the level unit under `LIN`, so it is display only; the autoscale stays a UI helper, out by the owner's decision | Q7k [x] |
 | Level unit | `UNIT:POW` (AF Units) | `unit.power` | done (P5p1) | - |
-| Transducers, GPS, impedance, reference source, trigger source/slope | AF §2, §4, GPS | yes (P5p2-P5p4) | `trigger.level` (`TRIG:LEV:VID`) not offered; the source `VID` works only in zero span (FS §4) | Q7k |
+| Transducers, GPS, impedance, reference source, trigger source/slope | AF §2, §4, GPS | yes (P5p2-P5p4) + `trigger.level` (Q7k) | closed by Q7k (bench 2026-12-14, FS §3 M19): `TRIG:LEV:VID` is the shared `trigger.level` id, a percentage of the reference level (0–100), accepted in every span and acting under the zero-span `VID` source; the source `VID` itself still works only in zero span (FS §4) | Q7k [x] |
 | Sweep gate, external mixing | `SWE:EGATe...` (AF §4) | none | gated sweep; the FSH20 unit has no mixer option (unverified) | later |
 | Trace memory, view mode, trace math | `DISP:WIND:TRAC:MEM`, `DISP:TRAC:MODE VIEW`, `CALC:MATH` (AF §5) | none | server memory traces are planned | Q6 |
 | Detector auto, averaging domain | `DET:AUTO` (AF §5) | `auto_peak` choice covers APEak only | none | - |
-| Marker functions (peak, delta, N dB down, noise, counter, channel power at marker) | `CALC:MARK:*`, `CALC:DELT:*` (AF §6) | none | the device's marker results (counter, noise, N dB) are device results; layer 2 markers cover the rest | Q5, Q7k |
+| Marker functions (peak, delta, N dB down, noise, counter, channel power at marker) | `CALC:MARK:*`, `CALC:DELT:*` (AF §6) | actions `frequency_counter`, `noise_marker`, `ndb_down` (Q7k) | closed for the three device results by Q7k (bench 2026-12-14, FS §3 M24–M27; device model §5 Device marker results): each action runs one sweep synchronised to its end at marker 1 and restores the marker and the function; the layer-2 noise comparison is the advanced test (measurement.md); peak search, delta markers and channel power at the marker stay layer 2 / P7b | Q5, Q7k [x] |
 | Native measurements (channel power, ACLR, OBW, SEM, harmonics, spurious, TX power, AM depth) | AF §7: `CALC:MARK:FUNC:POW:*`, `POW:ACH:*`, `...:HARM`, `...:OBAN` (K40); OM §3.1 | none | the FSH can compute them on the full-resolution trace: check against layer 2 (advanced test) | Q9 |
 | Limit lines | `CALC:LIM<k>:*` (AF §8, OM §3.2.8) | none | limit lines and pass/fail | Q9 |
 | Display lines | `CALC<n>:DLIN` (AF §9) | none | UI | Q5 |
-| Channel tables | OM §3.3 | none | stored tables: owner decides | Q7k |
+| Channel tables | OM §3.3 | none | stored tables: not now (owner, Q7k task, 2026-12-14) | - |
 | Time/date, language, preset, state save/recall, self test | AF §10 | none by the bench rules | preset and MMEM forbidden | - |
 | Screenshots, events, datasets, firmware update | OM §1.6-§1.10 | none | web UI replaces the screen; datasets via MMEM forbidden | Q11 / - |
 
@@ -56,7 +56,11 @@ native measurements) with step "P7b": none of them is in SCH (checked: `generato
 
 ## Summary
 
-Complete: the spectrum analyzer's measurement settings (frequency, bandwidths, level, trigger source, units, transducers, GPS). Partial: modes (analyzer
-only), trigger. Missing: marker and measurement results from the device, limit lines, TG and the whole network analyzer (P7b, plan), cable/antenna, receiver
-and interference modes. Surprise: AF's survey is current (its "Ours today" column predates P5p1-P5p4, per its own status line), but FS §4 mixes rows that exist
-with rows marked P7b: `generator.output/level` are documented as a P7b row and are absent from SCH, as it should be.
+Complete: the spectrum analyzer's measurement settings (frequency, bandwidths, level, trigger — source, slope and the Q7k
+level, units, transducers, GPS) and, with Q7k, the minor settings (frequency offset, center step, reference position, Y scale) and the
+device's own marker results (counter, noise, N dB down as actions). Partial: modes (analyzer only). Missing: the remaining
+marker functions (peak search, delta markers, channel power at the marker — P7b), the native measurements (Q9), limit lines, TG
+and the whole network analyzer (P7b, plan; the TG is undefined in `SAN`, FS §3 M28), cable/antenna, receiver and interference
+modes. Surprise: AF's survey is current (its "Ours today" column predates P5p1-P5p4, per its own status line), but FS §4 mixes
+rows that exist with rows marked P7b: `generator.output/level` are documented as a P7b row and are absent from SCH, as it
+should be.

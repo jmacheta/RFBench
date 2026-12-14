@@ -1602,4 +1602,211 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   }
 }
 
+// fsh.md §5 (Q7k): the five minor settings write and read back (M19–M23); the sequence rises for the two shapes_data
+// ones alone; an out-of-range write is rejected with the queue message and keeps its value; the found values go back
+// in the body and in the fixture's restore_lines, also on failure.
+TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
+  open(1h);
+  std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"},
+                               Id{"display.scale"}, Id{"trigger.level"}};
+  auto const found = device->read(wanted, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  double const offset0 = std::get<double>(*find(*found, "freq.offset"));
+  double const step0 = std::get<double>(*find(*found, "sweep.center_step"));
+  double const position0 = std::get<double>(*find(*found, "display.ref_position"));
+  std::string const scale0 = std::get<std::string>(*find(*found, "display.scale"));
+  double const level0 = std::get<double>(*find(*found, "trigger.level"));
+  std::println("[M19–M23] the five as found: offset {} step {} position {} scale {} level {}",
+               show(*find(*found, "freq.offset")), show(*find(*found, "sweep.center_step")),
+               show(*find(*found, "display.ref_position")), scale0, show(*find(*found, "trigger.level")));
+  restore_lines = {"FREQ:OFFS " + scpi_number(offset0),
+                   "FREQ:CENT:STEP " + scpi_number(step0),
+                   "DISP:TRAC:Y:RPOS " + scpi_number(position0),
+                   "DISP:TRAC:Y:SPAC " + std::string{scale0 == "linear" ? "LIN" : "LOG"},
+                   "TRIG:LEV:VID " + scpi_number(level0)};
+
+  write_ok(standard_write(), "standard");
+
+  // Each setting alone, to a value that differs from the found one (§2c: every write ends with the settings query).
+  auto const offset_report = write({{Id{"freq.offset"}, Value{1000.0}}}, "freq.offset 1000");
+  ASSERT_EQ(offset_report.results.size(), 1U);
+  EXPECT_EQ(offset_report.results[0].outcome, Outcome::applied) << offset_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(offset_report.results[0].value), 1000.0);
+  EXPECT_NE(find(offset_report.changed, "freq.offset"), nullptr);
+  // M20: the window replies carry the offset while it is set — the plugin's window values follow the read-back center.
+  auto const window = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}}, progress);
+  ASSERT_TRUE(window.has_value()) << window.error().message;
+  std::println("[M20] the window while the offset is set: start {} stop {} center {}", show(*find(*window, "sweep.start")),
+               show(*find(*window, "sweep.stop")), show(*find(*window, "sweep.center")));
+  std::uint64_t const offset_sequence = offset_report.settings_sequence;
+
+  auto const step_report = write({{Id{"sweep.center_step"}, Value{250000.0}}}, "sweep.center_step 250000");
+  ASSERT_EQ(step_report.results.size(), 1U);
+  EXPECT_EQ(step_report.results[0].outcome, Outcome::applied) << step_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(step_report.results[0].value), 250000.0);
+  EXPECT_NE(find(step_report.changed, "sweep.center_step"), nullptr);
+  EXPECT_EQ(step_report.settings_sequence, offset_sequence) << "the center step shapes no data";
+
+  auto const position_report = write({{Id{"display.ref_position"}, Value{5.0}}}, "display.ref_position 5");
+  ASSERT_EQ(position_report.results.size(), 1U);
+  EXPECT_EQ(position_report.results[0].outcome, Outcome::applied) << position_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(position_report.results[0].value), 5.0); // the device rounds to whole numbers (M21)
+  EXPECT_NE(find(position_report.changed, "display.ref_position"), nullptr);
+  EXPECT_EQ(position_report.settings_sequence, offset_sequence);
+
+  auto const scale_report = write({{Id{"display.scale"}, Value{std::string{"linear"}}}}, "display.scale linear");
+  ASSERT_EQ(scale_report.results.size(), 1U);
+  EXPECT_EQ(scale_report.results[0].outcome, Outcome::applied) << scale_report.results[0].message;
+  EXPECT_EQ(show(scale_report.results[0].value), "linear");
+  EXPECT_NE(find(scale_report.changed, "display.scale"), nullptr);
+  EXPECT_EQ(scale_report.settings_sequence, offset_sequence);
+
+  auto const level_report = write({{Id{"trigger.level"}, Value{30.0}}}, "trigger.level 30");
+  ASSERT_EQ(level_report.results.size(), 1U);
+  EXPECT_EQ(level_report.results[0].outcome, Outcome::applied) << level_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(level_report.results[0].value), 30.0);
+  EXPECT_NE(find(level_report.changed, "trigger.level"), nullptr);
+  EXPECT_EQ(level_report.settings_sequence, offset_sequence + 1) << "the trigger level is shapes_data";
+
+  // One combined write in the reverse of the §2c order applies all five.
+  auto const combined = write({{Id{"trigger.level"}, Value{40.0}},
+                               {Id{"display.ref_position"}, Value{6.0}},
+                               {Id{"display.scale"}, Value{std::string{"log"}}},
+                               {Id{"sweep.center_step"}, Value{500000.0}},
+                               {Id{"freq.offset"}, Value{2000.0}}},
+                              "the five in the reverse of the §2c order");
+  ASSERT_EQ(combined.results.size(), 5U);
+  for (auto const &result : combined.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(combined.settings_sequence, level_report.settings_sequence + 1);
+  EXPECT_DOUBLE_EQ(std::get<double>(combined.results[0].value), 40.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(combined.results[1].value), 6.0);
+  EXPECT_EQ(show(combined.results[2].value), "log");
+  EXPECT_DOUBLE_EQ(std::get<double>(combined.results[3].value), 500000.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(combined.results[4].value), 2000.0);
+  for (char const *id : {"trigger.level", "display.ref_position", "display.scale", "sweep.center_step", "freq.offset"}) {
+    EXPECT_NE(find(combined.changed, id), nullptr) << "changed holds " << id;
+  }
+
+  // The out-of-range writes are rejected with the queue messages and keep their values (§2c).
+  auto const too_far = write({{Id{"freq.offset"}, Value{200e9}}}, "freq.offset 200 GHz");
+  ASSERT_EQ(too_far.results.size(), 1U);
+  EXPECT_EQ(too_far.results[0].outcome, Outcome::rejected);
+  std::println("[M20] freq.offset 200 GHz: {}", too_far.results[0].message);
+  auto const level_high = write({{Id{"trigger.level"}, Value{150.0}}}, "trigger.level 150");
+  ASSERT_EQ(level_high.results.size(), 1U);
+  EXPECT_EQ(level_high.results[0].outcome, Outcome::rejected);
+  std::println("[M19] trigger.level 150: {}", level_high.results[0].message);
+  auto const step_low = write({{Id{"sweep.center_step"}, Value{0.5}}}, "sweep.center_step 0.5");
+  ASSERT_EQ(step_low.results.size(), 1U);
+  EXPECT_EQ(step_low.results[0].outcome, Outcome::rejected);
+  std::println("[M23] sweep.center_step 0.5: {}", step_low.results[0].message);
+  auto const position_high = write({{Id{"display.ref_position"}, Value{11.0}}}, "display.ref_position 11");
+  ASSERT_EQ(position_high.results.size(), 1U);
+  EXPECT_EQ(position_high.results[0].outcome, Outcome::rejected);
+  std::println("[M21] display.ref_position 11: {}", position_high.results[0].message);
+  auto const kept = device->read(wanted, progress);
+  ASSERT_TRUE(kept.has_value()) << kept.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*kept, "freq.offset")), 2000.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*kept, "sweep.center_step")), 500000.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*kept, "display.ref_position")), 6.0);
+  EXPECT_EQ(show(*find(*kept, "display.scale")), "log");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*kept, "trigger.level")), 40.0);
+
+  // The found values go back and read back.
+  auto const back = write({{Id{"freq.offset"}, Value{offset0}},
+                           {Id{"sweep.center_step"}, Value{step0}},
+                           {Id{"display.ref_position"}, Value{position0}},
+                           {Id{"display.scale"}, Value{scale0}},
+                           {Id{"trigger.level"}, Value{level0}}},
+                          "the five found back");
+  ASSERT_EQ(back.results.size(), 5U);
+  for (auto const &result : back.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const read_back = device->read(wanted, progress);
+  ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "freq.offset")), offset0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "sweep.center_step")), step0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "display.ref_position")), position0);
+  EXPECT_EQ(show(*find(*read_back, "display.scale")), scale0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "trigger.level")), level0);
+}
+
+// fsh.md §5 (Q7k): the three device marker results read through their actions (M24–M27): each runs one synchronised
+// sweep under marker 1 and puts the device back as it was — the raw connection reads the save line back as it was
+// found before it. Over the floor the results carry no value; logged. Under zero span the action is refused with
+// invalid_argument naming the frequency window, and the span goes back in the body (the recording holds the writes).
+TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
+  open(1h);
+  write_ok(standard_write(), "standard");
+  double const frequency = 433.92e6;
+
+  auto raw = transport::TcpSocket::connect(*host_name, 5555, 3s);
+  ASSERT_TRUE(raw.has_value()) << raw.error().message;
+  auto const ask_raw = [&](char const *query) -> std::string {
+    EXPECT_TRUE(raw->write(std::string{query} + "\n").has_value());
+    auto reply = raw->read_until("\n", 5s);
+    EXPECT_TRUE(reply.has_value()) << query << ": " << (reply.has_value() ? "" : reply.error().message);
+    return reply.value_or(std::string{});
+  };
+  char const *const save_query =
+      "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
+  auto const save0 = ask_raw(save_query);
+  std::println("[M24] the save line as found: {}", save0);
+  std::vector<std::string> parts;
+  for (std::size_t start = 0;;) {
+    auto const end = save0.find(';', start);
+    parts.push_back(save0.substr(start, end == std::string::npos ? end : end - start));
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  ASSERT_EQ(parts.size(), 5U) << save0;
+  auto const on_off = [](std::string const &flag) { return flag == "1" ? "ON" : "OFF"; };
+  restore_lines = {std::string{"CALC:MARK1 "} + on_off(parts[0]),
+                   std::string{"CALC:MARK1:COUN "} + on_off(parts[1]),
+                   std::string{"CALC:MARK1:FUNC:NOIS "} + on_off(parts[2]),
+                   std::string{"CALC:MARK1:FUNC:NDBD:STAT "} + on_off(parts[3]),
+                   "CALC:MARK1:FUNC:NDBD " + parts[4],
+                   "INIT:CONT ON"};
+
+  auto const counter = device->run("frequency_counter", {{Id{"frequency"}, Value{frequency}}}, progress);
+  ASSERT_TRUE(counter.has_value()) << counter.error().message;
+  ASSERT_NE(find(*counter, "frequency"), nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*counter, "frequency")) ||
+              std::holds_alternative<double>(*find(*counter, "frequency")));
+  std::println("[M25] the counter's answer: {}", show(*find(*counter, "frequency")));
+  EXPECT_EQ(ask_raw(save_query), save0) << "the save line is as found after the counter (M24)";
+
+  auto const noise = device->run("noise_marker", {{Id{"frequency"}, Value{frequency}}}, progress);
+  ASSERT_TRUE(noise.has_value()) << noise.error().message;
+  ASSERT_NE(find(*noise, "noise"), nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*noise, "noise")) ||
+              std::holds_alternative<double>(*find(*noise, "noise")));
+  std::println("[M26] the noise marker's answer (the level unit per Hz): {}", show(*find(*noise, "noise")));
+  EXPECT_EQ(ask_raw(save_query), save0) << "the save line is as found after the noise marker (M24)";
+
+  auto const ndb = device->run("ndb_down", {{Id{"frequency"}, Value{frequency}}, {Id{"db"}, Value{6.0}}}, progress);
+  ASSERT_TRUE(ndb.has_value()) << ndb.error().message;
+  for (char const *id : {"left_frequency", "right_frequency", "bandwidth"}) {
+    ASSERT_NE(find(*ndb, id), nullptr) << id;
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*ndb, id)) ||
+                std::holds_alternative<double>(*find(*ndb, id)));
+    std::println("[M27] {} {}", id, show(*find(*ndb, id)));
+  }
+  EXPECT_EQ(ask_raw(save_query), save0) << "the save line is as found after N dB down (M24)";
+
+  // The marker actions need a frequency window: under zero span the run is refused and sends nothing (§2c).
+  write_ok({{Id{"sweep.span"}, Value{0.0}}}, "span 0");
+  auto const refused = device->run("noise_marker", {{Id{"frequency"}, Value{frequency}}}, progress);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, Code::invalid_argument);
+  EXPECT_NE(refused.error().message.find("the marker actions need a frequency window"), std::string::npos)
+      << refused.error().message;
+  write_ok({{Id{"sweep.span"}, Value{2e6}}}, "the span back");
+}
+
 } // namespace

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -426,7 +427,7 @@ Values standard_write() {
 constexpr char const *settings_query_text =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
-    "Y?;:UNIT:POW?\n";
+    "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?\n";
 
 // The GPS state line of §2b step 7: one query line the open, every read and every poll sends.
 constexpr char const *gps_state_query_text = "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?\n";
@@ -600,33 +601,53 @@ std::vector<std::string> ids_of(std::vector<FshTransducerFile> const &files, std
 TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   std::string const example =
       "1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50."
-      "000000;INT;100.000000;DBM";
+      "000000;INT;100.000000;DBM;0.000000;10.000000;LOG;50.000000;1000000.000000";
   auto const good = parse_fsh_settings(example);
   ASSERT_TRUE(good.has_value());
   EXPECT_DOUBLE_EQ(good->center_hz, 1e9);
   EXPECT_EQ(good->detector, "RMS");
   EXPECT_TRUE(good->sweep_time_auto);
-  EXPECT_DOUBLE_EQ(good->display_range_db, 100); // field 21
-  EXPECT_EQ(good->unit, "DBM");                  // field 22
-  auto const cut = example.substr(0, example.rfind(';')); // 21 fields: the unit joined away
-  std::string wrong_number = example;
-  wrong_number.replace(0, 1, "x");
-  std::string wrong_detector = example;
-  wrong_detector.replace(wrong_detector.find("RMS"), 3, "XYZ");
-  std::string wrong_range = example;
-  wrong_range.replace(wrong_range.rfind(';', example.rfind(';') - 1) + 1, 3, "x");
-  std::string wrong_unit = example;
-  wrong_unit.replace(wrong_unit.rfind(';') + 1, 3, "XYZ");
-  std::string wrong_trigger = example;
-  wrong_trigger.replace(wrong_trigger.find("IMM"), 3, "XYZ"); // field 17 is no trigger source of §4
-  std::string video_trigger = example;
-  video_trigger.replace(video_trigger.find("IMM"), 3, "VID"); // the video source parses in the query's field 17 too
-  for (auto const &reply : {cut, wrong_number, wrong_detector, wrong_range, wrong_unit, wrong_trigger}) {
+  EXPECT_DOUBLE_EQ(good->display_range_db, 100);   // field 21
+  EXPECT_EQ(good->unit, "DBM");                    // field 22
+  EXPECT_DOUBLE_EQ(good->freq_offset_hz, 0);       // field 23
+  EXPECT_DOUBLE_EQ(good->ref_position_pct, 10);    // field 24
+  EXPECT_EQ(good->y_scale, "LOG");                 // field 25
+  EXPECT_DOUBLE_EQ(good->trigger_level_pct, 50);   // field 26
+  EXPECT_DOUBLE_EQ(good->center_step_hz, 1e6);     // field 27
+  // The reply with one field of the §2 example replaced; the fields are numbered 1–27.
+  auto const with_field = [](std::string const &reply, std::size_t field, std::string const &text) {
+    std::string out;
+    std::size_t start = 0;
+    for (std::size_t current = 1;; ++current) {
+      auto const end = reply.find(';', start);
+      out += current == field ? text : reply.substr(start, end == std::string::npos ? end : end - start);
+      if (end == std::string::npos) {
+        break;
+      }
+      out += ';';
+      start = end + 1;
+    }
+    return out;
+  };
+  std::vector<std::string> const bad_replies{
+      example.substr(0, example.rfind(';')), // 26 fields: the center step joined away
+      with_field(example, 1, "x"),           // no number in field 1
+      with_field(example, 7, "XYZ"),         // no detector in field 7
+      with_field(example, 17, "XYZ"),        // no trigger source in field 17
+      with_field(example, 21, "x"),          // no number in field 21
+      with_field(example, 22, "XYZ"),        // no unit in field 22
+      with_field(example, 23, "x"),          // no number in field 23
+      with_field(example, 24, "x"),          // no number in field 24
+      with_field(example, 25, "XYZ"),        // no Y scale in field 25
+      with_field(example, 26, "x"),          // no number in field 26
+      with_field(example, 27, "x"),          // no number in field 27
+  };
+  for (auto const &reply : bad_replies) {
     auto const parsed = parse_fsh_settings(reply);
     ASSERT_FALSE(parsed.has_value()) << reply;
     EXPECT_EQ(parsed.error().code, Code::device_error);
   }
-  auto const parsed_video = parse_fsh_settings(video_trigger);
+  auto const parsed_video = parse_fsh_settings(with_field(example, 17, "VID")); // the video source parses in the query's field 17 too
   ASSERT_TRUE(parsed_video.has_value());
   EXPECT_EQ(parsed_video->trigger_source, "VID");
   std::string short_trace;
@@ -2107,6 +2128,338 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   EXPECT_EQ(std::get<std::string>(*find(restored, "trigger.source")), "free_run");
 }
 
+// ---- Q7k: the five minor settings and the three device marker results ----
+// The six tests below replay the recordings of the two Q7k hardware tests (AFshWritesAndReadsBackTheMinorSettings
+// and AFshReadsTheDeviceMarkerResults). The hardware went away on the 2026-12-14 evening before those sessions were
+// recorded, so the tests stay DISABLED_ until the recordings exist; fsh.md §5 marks them not run on the bench yet.
+
+// The save line of §2c: the five marker values one round trip, and the four result queries.
+constexpr char const *marker_save_query_text =
+    "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?\n";
+
+// fsh.md §5 (Q7k): the hardware test's calls in its order on the minor settings recording: each of the five alone —
+// the sequence rising for the two shapes_data ones alone — the combined write in the reverse of the §2c order with
+// its commands in the §2c order, the out-of-range writes rejected with the queue messages keeping their values, and
+// the found values back.
+TEST(Fsh, DISABLED_AnFshWritesAndReadsBackTheMinorSettings) {
+  Session session{"AFshWritesAndReadsBackTheMinorSettings"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"},
+                               Id{"display.scale"}, Id{"trigger.level"}};
+  auto const found = session.read(wanted);
+  double const offset0 = std::get<double>(*find(found, "freq.offset"));
+  double const step0 = std::get<double>(*find(found, "sweep.center_step"));
+  double const position0 = std::get<double>(*find(found, "display.ref_position"));
+  std::string const scale0 = std::get<std::string>(*find(found, "display.scale"));
+  double const level0 = std::get<double>(*find(found, "trigger.level"));
+
+  auto const standard = session.write(standard_write());
+  EXPECT_EQ(standard.results.size(), 12U);
+  std::uint64_t const sequence0 = standard.settings_sequence;
+
+  // Each setting alone: applied with the read-back, changed carrying it; only the two shapes_data writes raise the
+  // sequence (§2c).
+  auto const offset_mark = session.log().size();
+  auto const offset_report = session.write({{Id{"freq.offset"}, Value{1000.0}}});
+  ASSERT_EQ(offset_report.results.size(), 1U);
+  EXPECT_EQ(offset_report.results[0].outcome, Outcome::applied) << offset_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(offset_report.results[0].value), 1000.0);
+  EXPECT_NE(find(offset_report.changed, "freq.offset"), nullptr);
+  EXPECT_EQ(offset_report.settings_sequence, sequence0 + 1);
+  EXPECT_EQ(session.log().writes_from(offset_mark), (std::vector<std::string>{"FREQ:OFFS 1000.000\n", settings_query_text}));
+  // M20: the window replies carry the offset while it is set — the read's window values follow the read-back center.
+  auto const window = session.read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}});
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(window, "sweep.center")), 433.92e6 + 1000.0);
+
+  auto const step_mark = session.log().size();
+  auto const step_report = session.write({{Id{"sweep.center_step"}, Value{250000.0}}});
+  ASSERT_EQ(step_report.results.size(), 1U);
+  EXPECT_EQ(step_report.results[0].outcome, Outcome::applied) << step_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(step_report.results[0].value), 250000.0);
+  EXPECT_NE(find(step_report.changed, "sweep.center_step"), nullptr);
+  EXPECT_EQ(step_report.settings_sequence, sequence0 + 1) << "the center step shapes no data";
+  EXPECT_EQ(session.log().writes_from(step_mark), (std::vector<std::string>{"FREQ:CENT:STEP 250000.000\n", settings_query_text}));
+
+  auto const position_mark = session.log().size();
+  auto const position_report = session.write({{Id{"display.ref_position"}, Value{5.0}}});
+  ASSERT_EQ(position_report.results.size(), 1U);
+  EXPECT_EQ(position_report.results[0].outcome, Outcome::applied) << position_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(position_report.results[0].value), 5.0);
+  EXPECT_NE(find(position_report.changed, "display.ref_position"), nullptr);
+  EXPECT_EQ(position_report.settings_sequence, sequence0 + 1);
+  EXPECT_EQ(session.log().writes_from(position_mark), (std::vector<std::string>{"DISP:TRAC:Y:RPOS 5\n", settings_query_text}));
+
+  auto const scale_mark = session.log().size();
+  auto const scale_report = session.write({{Id{"display.scale"}, Value{std::string{"linear"}}}});
+  ASSERT_EQ(scale_report.results.size(), 1U);
+  EXPECT_EQ(scale_report.results[0].outcome, Outcome::applied) << scale_report.results[0].message;
+  EXPECT_EQ(std::get<std::string>(scale_report.results[0].value), "linear");
+  EXPECT_NE(find(scale_report.changed, "display.scale"), nullptr);
+  EXPECT_EQ(scale_report.settings_sequence, sequence0 + 1);
+  EXPECT_EQ(session.log().writes_from(scale_mark), (std::vector<std::string>{"DISP:TRAC:Y:SPAC LIN\n", settings_query_text}));
+
+  auto const level_mark = session.log().size();
+  auto const level_report = session.write({{Id{"trigger.level"}, Value{30.0}}});
+  ASSERT_EQ(level_report.results.size(), 1U);
+  EXPECT_EQ(level_report.results[0].outcome, Outcome::applied) << level_report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(level_report.results[0].value), 30.0);
+  EXPECT_NE(find(level_report.changed, "trigger.level"), nullptr);
+  EXPECT_EQ(level_report.settings_sequence, sequence0 + 2) << "the trigger level is shapes_data";
+  EXPECT_EQ(session.log().writes_from(level_mark), (std::vector<std::string>{"TRIG:LEV:VID 30\n", settings_query_text}));
+
+  // One combined write in the reverse of the §2c order: the commands still go in the §2c order (§2c).
+  auto const combined_mark = session.log().size();
+  auto const combined = session.write({{Id{"trigger.level"}, Value{40.0}},
+                                       {Id{"display.ref_position"}, Value{6.0}},
+                                       {Id{"display.scale"}, Value{std::string{"log"}}},
+                                       {Id{"sweep.center_step"}, Value{500000.0}},
+                                       {Id{"freq.offset"}, Value{2000.0}}});
+  ASSERT_EQ(combined.results.size(), 5U);
+  for (auto const &result : combined.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  EXPECT_EQ(combined.settings_sequence, level_report.settings_sequence + 1);
+  EXPECT_EQ(session.log().writes_from(combined_mark),
+            (std::vector<std::string>{"FREQ:OFFS 2000.000\n", "FREQ:CENT:STEP 500000.000\n", "DISP:TRAC:Y:SPAC LOG\n",
+                                      "DISP:TRAC:Y:RPOS 6\n", "TRIG:LEV:VID 40\n", settings_query_text}));
+
+  // The out-of-range writes are rejected with the recorded queue messages and keep their values (§2c, M19–M23).
+  for (auto const &[id, value, command] : {std::tuple{Id{"freq.offset"}, Value{200e9}, "FREQ:OFFS 200000000000.000\n"},
+                                           {Id{"trigger.level"}, Value{150.0}, "TRIG:LEV:VID 150\n"},
+                                           {Id{"sweep.center_step"}, Value{0.5}, "FREQ:CENT:STEP 0.500\n"},
+                                           {Id{"display.ref_position"}, Value{11.0}, "DISP:TRAC:Y:RPOS 11\n"}}) {
+    auto const mark = session.log().size();
+    auto const report = session.write({{id, value}});
+    ASSERT_EQ(report.results.size(), 1U) << id;
+    EXPECT_EQ(report.results[0].outcome, Outcome::rejected) << id << ": " << report.results[0].message;
+    EXPECT_NE(report.results[0].message.find("Data out of range"), std::string::npos) << id << ": " << report.results[0].message;
+    EXPECT_EQ(session.log().writes_from(mark), (std::vector<std::string>{command, settings_query_text})) << id;
+  }
+  auto const kept = session.read(wanted);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(kept, "freq.offset")), 2000.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(kept, "sweep.center_step")), 500000.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(kept, "display.ref_position")), 6.0);
+  EXPECT_EQ(std::get<std::string>(*find(kept, "display.scale")), "log");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(kept, "trigger.level")), 40.0);
+
+  // The found values go back and read back.
+  auto const back = session.write({{Id{"freq.offset"}, Value{offset0}},
+                                   {Id{"sweep.center_step"}, Value{step0}},
+                                   {Id{"display.ref_position"}, Value{position0}},
+                                   {Id{"display.scale"}, Value{scale0}},
+                                   {Id{"trigger.level"}, Value{level0}}});
+  ASSERT_EQ(back.results.size(), 5U);
+  for (auto const &result : back.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  auto const read_back = session.read(wanted);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "freq.offset")), offset0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "sweep.center_step")), step0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "display.ref_position")), position0);
+  EXPECT_EQ(std::get<std::string>(*find(read_back, "display.scale")), scale0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "trigger.level")), level0);
+}
+
+// fsh.md §5 (Q7k): the runs that send nothing are refused before anything goes: an unknown action, a missing or no
+// finite `frequency`, a missing `db`, and the zero-span refusal naming the frequency window (the recording's span 0
+// write holds the state).
+TEST(Fsh, DISABLED_AnFshMarkerActionRefusesWhatItCannotRun) {
+  Session session{"AFshReadsTheDeviceMarkerResults"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const mark = session.log().size();
+  auto const unknown = session.device().run("peak_search", {}, session.sink());
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().code, Code::invalid_argument);
+  EXPECT_EQ(unknown.error().id, "peak_search");
+  auto const missing = session.device().run("noise_marker", {}, session.sink());
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error().code, Code::invalid_argument);
+  EXPECT_NE(missing.error().message.find("frequency"), std::string::npos) << missing.error().message;
+  auto const not_finite =
+      session.device().run("frequency_counter", {{Id{"frequency"}, Value{std::numeric_limits<double>::quiet_NaN()}}},
+                           session.sink());
+  ASSERT_FALSE(not_finite.has_value());
+  EXPECT_EQ(not_finite.error().code, Code::invalid_argument);
+  EXPECT_NE(not_finite.error().message.find("frequency"), std::string::npos) << not_finite.error().message;
+  auto const missing_db =
+      session.device().run("ndb_down", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
+  ASSERT_FALSE(missing_db.has_value());
+  EXPECT_EQ(missing_db.error().code, Code::invalid_argument);
+  EXPECT_NE(missing_db.error().message.find("db"), std::string::npos) << missing_db.error().message;
+  EXPECT_EQ(session.log().writes_from(mark), std::vector<std::string>{}) << "the refused runs sent nothing";
+  // The recording's session runs to its span-0 write; the refusal there sends nothing either (§2c).
+  session.write(standard_write());
+  auto const counter = session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
+  ASSERT_TRUE(counter.has_value()) << counter.error().message;
+  auto const noise = session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
+  ASSERT_TRUE(noise.has_value()) << noise.error().message;
+  auto const ndb =
+      session.device().run("ndb_down", {{Id{"frequency"}, Value{433.92e6}}, {Id{"db"}, Value{6.0}}}, session.sink());
+  ASSERT_TRUE(ndb.has_value()) << ndb.error().message;
+  session.write({{Id{"sweep.span"}, Value{0.0}}});
+  auto const refused_mark = session.log().size();
+  auto const refused = session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, session.sink());
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, Code::invalid_argument);
+  EXPECT_NE(refused.error().message.find("the marker actions need a frequency window"), std::string::npos)
+      << refused.error().message;
+  EXPECT_EQ(session.log().writes_from(refused_mark), std::vector<std::string>{}) << "the refusal sent nothing";
+  session.write({{Id{"sweep.span"}, Value{2e6}}});
+}
+
+// fsh.md §5 (Q7k): the hardware test's calls in its order on the counter recording: the save line, marker on and
+// placed, the function on, the sweep synchronised to its end, the count query and the restore — and no count query
+// while the counter is off (§3).
+TEST(Fsh, DISABLED_AnFshRunsTheFrequencyCounterAction) {
+  Session session{"AFshReadsTheDeviceMarkerResults"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto const mark = session.log().size();
+  auto counter_sink = session.fresh_sink();
+  auto const counter = session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, counter_sink);
+  ASSERT_TRUE(counter.has_value()) << counter.error().message;
+  ASSERT_NE(find(*counter, "frequency"), nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*counter, "frequency")) ||
+              std::holds_alternative<double>(*find(*counter, "frequency")));
+  auto const writes = session.log().writes_from(mark);
+  ASSERT_GE(writes.size(), 12U);
+  EXPECT_EQ(writes[0], marker_save_query_text);
+  EXPECT_EQ(writes[1], "CALC:MARK1 ON\n");
+  EXPECT_EQ(writes[2], "CALC:MARK1:X 433920000.000\n");
+  EXPECT_EQ(writes[3], "CALC:MARK1:COUN ON\n");
+  EXPECT_EQ(writes[4], "INIT:CONT OFF\n") << "the continuous copy was true";
+  EXPECT_EQ(writes[5], "*CLS;:INIT;*OPC\n");
+  auto const count_at = static_cast<std::size_t>(std::ranges::find(writes, std::string{"CALC:MARK1:COUN:FREQ?\n"}) -
+                                                 writes.begin());
+  EXPECT_GT(count_at, 6U) << "the polls run before the count query";
+  for (std::size_t const index : std::views::iota(std::size_t{6}, count_at)) {
+    EXPECT_EQ(writes[index], "*ESR?\n") << "only the polls between the INIT and the count query";
+  }
+  // The restore: the marker state, the three function states and the distance as found — the N dB distance before
+  // its state, as the switch-on goes (§2c) — then the sweep state.
+  EXPECT_EQ(writes.back(), "INIT:CONT ON\n");
+  EXPECT_EQ(writes[writes.size() - 2], "CALC:MARK1:FUNC:NDBD:STAT OFF\n");
+  std::vector<std::string> const restore{"CALC:MARK1 OFF\n", "CALC:MARK1:COUN OFF\n", "CALC:MARK1:FUNC:NOIS OFF\n",
+                                         "CALC:MARK1:FUNC:NDBD 3\n", "CALC:MARK1:FUNC:NDBD:STAT OFF\n"};
+  for (std::size_t const offset : std::views::iota(std::size_t{0}, restore.size())) {
+    EXPECT_EQ(writes[writes.size() - 6 + offset], restore[offset]) << "the restore writes";
+  }
+  // The count query goes only after the counter is on (§3); the recording's answers pin how many go.
+  EXPECT_GE(session.log().count_writes("CALC:MARK1:COUN:FREQ?\n", "", mark), 1);
+}
+
+// fsh.md §5 (Q7k): the noise marker action's sequence — the function on, one result query after the sweep, the
+// density in the level unit per Hz — and the restore as the counter's.
+TEST(Fsh, DISABLED_AnFshRunsTheNoiseMarkerAction) {
+  Session session{"AFshReadsTheDeviceMarkerResults"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto counter_sink = session.fresh_sink();
+  auto const counter = session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, counter_sink);
+  ASSERT_TRUE(counter.has_value()) << counter.error().message;
+  auto const mark = session.log().size();
+  auto noise_sink = session.fresh_sink();
+  auto const noise = session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, noise_sink);
+  ASSERT_TRUE(noise.has_value()) << noise.error().message;
+  ASSERT_NE(find(*noise, "noise"), nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*noise, "noise")) ||
+              std::holds_alternative<double>(*find(*noise, "noise")));
+  auto const writes = session.log().writes_from(mark);
+  ASSERT_GE(writes.size(), 11U);
+  EXPECT_EQ(writes[0], marker_save_query_text);
+  EXPECT_EQ(writes[1], "CALC:MARK1 ON\n");
+  EXPECT_EQ(writes[2], "CALC:MARK1:X 433920000.000\n");
+  EXPECT_EQ(writes[3], "CALC:MARK1:FUNC:NOIS ON\n");
+  EXPECT_EQ(writes[4], "INIT:CONT OFF\n");
+  EXPECT_EQ(writes[5], "*CLS;:INIT;*OPC\n");
+  EXPECT_EQ(writes.back(), "INIT:CONT ON\n");
+  EXPECT_EQ(session.log().count_writes("CALC:MARK1:FUNC:NOIS:RES?\n", "", mark), 1) << "one result query";
+  auto const schema = session.device().schema();
+  auto const result_unit = std::ranges::find_if(schema.actions,
+                                                [](auto const &action) { return action.id == "noise_marker"; });
+  ASSERT_NE(result_unit, schema.actions.end());
+  ASSERT_EQ(result_unit->results.size(), 1U);
+  EXPECT_EQ(result_unit->results[0].unit, "") << "the density's unit is the level unit per Hz";
+}
+
+// fsh.md §5 (Q7k): the N dB down action — the distance and the switch on before the sweep, the two crossings from
+// FREQ? and the bandwidth from RES?, each sentinel landing as no value — and the found distance back.
+TEST(Fsh, DISABLED_AnFshRunsTheNdbDownAction) {
+  Session session{"AFshReadsTheDeviceMarkerResults"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto counter_sink = session.fresh_sink();
+  auto const counter = session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, counter_sink);
+  ASSERT_TRUE(counter.has_value()) << counter.error().message;
+  auto noise_sink = session.fresh_sink();
+  auto const noise = session.device().run("noise_marker", {{Id{"frequency"}, Value{433.92e6}}}, noise_sink);
+  ASSERT_TRUE(noise.has_value()) << noise.error().message;
+  auto const mark = session.log().size();
+  auto ndb_sink = session.fresh_sink();
+  auto const ndb = session.device().run("ndb_down", {{Id{"frequency"}, Value{433.92e6}}, {Id{"db"}, Value{6.0}}},
+                                        ndb_sink);
+  ASSERT_TRUE(ndb.has_value()) << ndb.error().message;
+  for (char const *id : {"left_frequency", "right_frequency", "bandwidth"}) {
+    ASSERT_NE(find(*ndb, id), nullptr) << id;
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(*ndb, id)) ||
+                std::holds_alternative<double>(*find(*ndb, id)))
+        << id;
+  }
+  auto const writes = session.log().writes_from(mark);
+  ASSERT_GE(writes.size(), 12U);
+  EXPECT_EQ(writes[0], marker_save_query_text);
+  EXPECT_EQ(writes[1], "CALC:MARK1 ON\n");
+  EXPECT_EQ(writes[2], "CALC:MARK1:X 433920000.000\n");
+  EXPECT_EQ(writes[3], "CALC:MARK1:FUNC:NDBD 6\n") << "the distance write alone leaves the state at 0 (§3)";
+  EXPECT_EQ(writes[4], "CALC:MARK1:FUNC:NDBD:STAT ON\n");
+  EXPECT_EQ(writes[5], "INIT:CONT OFF\n");
+  EXPECT_EQ(writes[6], "*CLS;:INIT;*OPC\n");
+  auto const freq_at = static_cast<std::size_t>(
+      std::ranges::find(writes, std::string{"CALC:MARK1:FUNC:NDBD:FREQ?\n"}) - writes.begin());
+  auto const res_at = static_cast<std::size_t>(
+      std::ranges::find(writes, std::string{"CALC:MARK1:FUNC:NDBD:RES?\n"}) - writes.begin());
+  EXPECT_GT(freq_at, 7U) << "the polls run before the result queries";
+  EXPECT_EQ(res_at, freq_at + 1) << "the bandwidth query follows the crossings";
+  EXPECT_EQ(writes.back(), "INIT:CONT ON\n");
+  EXPECT_EQ(writes[writes.size() - 2], "CALC:MARK1:FUNC:NDBD:STAT OFF\n");
+  EXPECT_EQ(writes[writes.size() - 3], "CALC:MARK1:FUNC:NDBD 3\n") << "the found distance goes back before the state";
+}
+
+// fsh.md §5 (Q7k): the cancel at the first stop check after the action's first *ESR? write ends the call with
+// cancelled; after it the spy holds the ABOR and the restore writes alone — no result query — and the device object
+// destroys with nothing pending.
+TEST(Fsh, DISABLED_AnFshMarkerActionCancelledDuringItsSweepAbortsAndRestores) {
+  Session session{"AFshReadsTheDeviceMarkerResults"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto sink = session.fresh_sink();
+  sink.stop_after("*ESR?\n", 1, StopReason::cancel, "*CLS;:INIT;*OPC\n");
+  auto const mark = session.log().size();
+  auto const begin = std::chrono::steady_clock::now();
+  auto const cancelled =
+      session.device().run("frequency_counter", {{Id{"frequency"}, Value{433.92e6}}}, sink);
+  auto const took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  ASSERT_FALSE(cancelled.has_value());
+  EXPECT_EQ(cancelled.error().code, Code::cancelled);
+  EXPECT_LT(took, 5.0) << "the call ends with the cancel, not with the sweep's limit";
+  auto const writes = session.log().writes_from(mark);
+  ASSERT_FALSE(writes.empty());
+  auto const abort_at = static_cast<std::size_t>(std::ranges::find(writes, std::string{"ABOR\n"}) - writes.begin());
+  ASSERT_LT(abort_at, writes.size()) << "the ABOR ends the sweep";
+  EXPECT_EQ(writes.size() - abort_at, 7U) << "after the ABOR the restore writes alone, no result query";
+  EXPECT_EQ(writes[abort_at], "ABOR\n");
+  EXPECT_EQ(writes[abort_at + 1], "CALC:MARK1 OFF\n");
+  EXPECT_EQ(writes[abort_at + 2], "CALC:MARK1:COUN OFF\n");
+  EXPECT_EQ(writes[abort_at + 3], "CALC:MARK1:FUNC:NOIS OFF\n");
+  EXPECT_EQ(writes[abort_at + 4], "CALC:MARK1:FUNC:NDBD 3\n");
+  EXPECT_EQ(writes[abort_at + 5], "CALC:MARK1:FUNC:NDBD:STAT OFF\n");
+  EXPECT_EQ(writes[abort_at + 6], "INIT:CONT ON\n") << "the restore ends with the sweep state";
+  EXPECT_EQ(session.log().count_writes("ABOR\n", "", mark), 1);
+  auto device = session.take();
+  device.reset(); // the destructor writes nothing: no pending measurement, no REAL,32, no sweep state of its own
+  EXPECT_EQ(session.log().count_writes("ABOR\n", "", mark), 1);
+}
+
 // fsh.md §5 (P5p4): the frame's provenance carries the four settings as the session found them — every shapes_data
 // frame does, and these four are shapes_data (§4).
 TEST(Fsh, AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference) {
@@ -2294,9 +2647,10 @@ struct TenSeconds {
     EXPECT_TRUE(session.device().acquire(*sink).has_value());
     return sink;
   }
-  // The pause of a phase: acquire returns after the count-th poll of the measurement and leaves it pending; count is
-  // the last poll the recording kept before the hardware test's next call (23 in phases 2 and 3), or any earlier
-  // one (phase 4).
+  // The pause of a phase: acquire returns after the count-th poll of the measurement and leaves it pending; count
+  // is the last poll the recording kept before the hardware test's next call (32 in phase 2, 33 in phase 3), or any
+  // earlier one (phase 4: the continuous-off write sends nothing, so the resumed call goes on polling where the
+  // pause left it).
   void pause(int count) {
     arm();
     auto sink = session.fresh_sink();
@@ -2313,14 +2667,14 @@ struct TenSeconds {
   }
   // Phase 2: a read during the sweep, then its frame.
   void phase2() {
-    pause(23);
+    pause(32);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 43U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2), the seven GPS ids (P5p3) and the four P5p4 settings
+    EXPECT_EQ(values.size(), 48U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2), the seven GPS ids (P5p3), the four P5p4 settings and the five Q7k minor settings
     EXPECT_EQ(frame().size(), 1U);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.
   std::pair<WriteReport, std::vector<Frame>> phase3() {
-    pause(23);
+    pause(33);
     auto const before = session.log().size();
     auto report = session.write({{Id{"rbw"}, Value{10e3}}});
     aborts = session.log().writes_from(before);
@@ -2372,7 +2726,7 @@ TEST(Fsh, AnFshWriteOfContinuousAndReadDuringASweepKeepIt) {
   run.start();
   run.phase1();
   // phase 2: the read during the sweep neither aborts it nor starts another
-  run.pause(23);
+  run.pause(32);
   auto const inits_before = session.log().count_writes("*CLS;:INIT;*OPC\n", "");
   auto const first = session.log().size();
   auto const values = session.read();
@@ -2603,16 +2957,20 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
                                        "CORR:TRAN1:STAT?", "CORR:TRAN2:STAT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?", "CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
                                        "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?;:CORR:TRAN2:STAT?;:CORR:TRAN2:UNIT?",
+                                       "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?",
+                                       "CALC:MARK1:COUN:FREQ?", "CALC:MARK1:FUNC:NOIS:RES?", "CALC:MARK1:FUNC:NDBD:FREQ?",
+                                       "CALC:MARK1:FUNC:NDBD:RES?",
                                        std::string{status_poll_text, std::string_view{status_poll_text}.size() - 1},
                                        std::string{settings_query_text, std::string_view{settings_query_text}.size() - 1},
                                        std::string{gps_state_query_text, std::string_view{gps_state_query_text}.size() - 1},
                                        std::string{gps_position_query_text, std::string_view{gps_position_query_text}.size() - 1}};
-  std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
+  std::vector<std::string> const with_argument{"FREQ:SPAN ", "FREQ:CENT ", "FREQ:OFFS ", "FREQ:CENT:STEP ", "BAND ", "BAND:VID ", "BAND:AUTO ", "BAND:VID:AUTO ",
                                                "INP:ATT:AUTO ", "SWE:TIME:AUTO ", "INP:GAIN:STAT ", "DISP:TRAC:MODE ", "DET ",
-                                               "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "INP:ATT ", "SWE:TIME ",
-                                               "SWE:COUN ", "UNIT:POW ", "MMEM:CDIR ", "CORR:TRAN1:SEL ", "CORR:TRAN2:SEL ",
-                                               "CORR:TRAN1 ", "CORR:TRAN2 ", "SYST:POS:GPS ", "TRIG:SOUR ", "TRIG:SLOP ",
-                                               "INP:IMP ", "ROSC:SOUR "};
+                                               "DISP:TRAC:Y ", "DISP:TRAC:Y:RLEV ", "DISP:TRAC:Y:RLEV:OFFS ", "DISP:TRAC:Y:RPOS ", "DISP:TRAC:Y:SPAC ",
+                                               "INP:ATT ", "SWE:TIME ", "SWE:COUN ", "UNIT:POW ", "MMEM:CDIR ", "CORR:TRAN1:SEL ", "CORR:TRAN2:SEL ",
+                                               "CORR:TRAN1 ", "CORR:TRAN2 ", "SYST:POS:GPS ", "TRIG:SOUR ", "TRIG:LEV:VID ", "TRIG:SLOP ",
+                                               "INP:IMP ", "ROSC:SOUR ", "CALC:MARK1 ", "CALC:MARK1:X ", "CALC:MARK1:COUN ",
+                                               "CALC:MARK1:FUNC:NOIS ", "CALC:MARK1:FUNC:NDBD ", "CALC:MARK1:FUNC:NDBD:STAT "};
   std::size_t files = 0;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_FSH_DATA}) {
     if (entry.path().extension() != ".jsonl") {

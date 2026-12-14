@@ -213,11 +213,23 @@ resolution bandwidth, the detector and the level display mode) names the feature
 gives the formula or the detector correction**. The formula below is ours, from the [Noise density](#rules-that-are-fixed)
 rule: N = P − 10·log10(RBW · ENBW ratio) + C. The correction C = 2.51 dB for a sample detector with no averaging or a
 log-domain average is the log-averaging correction — the mean of the logarithm of an exponentially distributed power sits
-2.51 dB below the logarithm of its mean — not a number the manuals state; the exact correction the device applies is an
-open question the advanced-tier test (P7b) settles against the FSH's own result. The FSH averages the marker pixel and
-four pixels each side for its noise readout; a `noise` marker here reads the single point at its x, a difference the
-comparison must allow for. It is fixed at the x the user placed it at (like an `x` marker); it never searches. Its
-readout carries:
+2.51 dB below the logarithm of its mean — not a number the manuals state; the exact correction the device applies is
+measured against the FSH's own noise marker by the Q7k advanced-tier test (setup `fsh_input_10db`, quiet band, sample
+and RMS detectors, [fsh.md](plugins/fsh.md) §5 — written, not run on the bench yet, the hardware having gone away on
+the 2026-12-14 evening): it compares the layer-2 density with the FSH's
+`CALC:MARK1:FUNCtion:NOISe:RESult?` over pairs taken at the same frequency and settings and reports the mean and the
+spread of the difference, and this section and `measure/` follow the measurement when it disagrees with the 2.51 dB.
+The bench probe of 2026-12-14 took 16 same-sweep pairs — 8 per detector — the FSH result and the marker pixel of the
+very trace it read, 10 kHz RBW, marker at 433.92 MHz over the 10 dB attenuator's floor — and measured the layer-2
+minus FSH difference at −1.60 ± 1.49 dB with the sample detector (C = 2.51) and +0.51 ± 0.55 dB with the RMS detector
+(C = 0), mean ± standard error: no disagreement the spreads rule out, and the RMS side's +0.5 dB is what an ENBW
+ratio near 1.12 gives against the ratio 1 this section uses (the provenance carries no ENBW ratio, and the warning
+names it). The FSH's own sample and RMS means agreed within 0.05 dB over the 16 same-sweep readings — the device
+corrects both detectors to the same density, as the log-averaging correction asks. The FSH averages the marker pixel
+and four pixels each side for its noise readout; a `noise` marker here reads the single point at its x, and the
+single-pixel spread (measured σ ≈ 4.2 dB with the sample detector, 1.6 dB with the RMS) is what makes the difference
+spreads large — [fsh.md](plugins/fsh.md) §5 fixes the test's tolerances from the measured spreads. It is fixed at the
+x the user placed it at (like an `x` marker); it never searches. Its readout carries:
 
 - `y`: the level P at that point, in the channel's unit (as an `x` marker reads it);
 - `noise`: the density N, in the channel's unit per Hz (the browser shows it as `<unit>/Hz`, e.g. `dBm/Hz`), read from
@@ -248,14 +260,19 @@ noise marker on a channel whose provenance the schema does not tag carries the w
 
 ## Frequency counter
 
-Q5 does not offer a frequency counter. No device exposes one to layer 2 today: the FSH's counter
-(`CALCulate:MARKer<m>:COUNt:FREQuency?`, K40; the FSH Operating Manual gives it a 0.1 Hz resolution, and accurate
-readings only for a sine at least 20 dB above the floor) is a device result — layer 1, [analyzer_features](analyzer_features.md) §6 — and the `fsh` plugin
-does not expose it (its markers and native measurements are P7b, [plan](plan.md)). The server's alternative, the
-interpolated peak, is the marker's own x readout, which Q5 already shows (refined by the parabola, [Markers](#markers));
-a separate field named "counter" would only repeat that readout, and the precision a counter implies is the device's
-0.1 Hz, not the trace's, so offering the trace's estimate as a counter would be fake precision. The counter comes with
-P7b, when the FSH reports its own; an advanced-tier test then checks the device's counter against the trace's estimate.
+Q5 does not offer a frequency counter of its own: the server's interpolated peak is the marker's own x readout
+(refined by the parabola, [Markers](#markers)), and a separate field named "counter" would only repeat that readout —
+the precision a counter implies is the device's 0.1 Hz, not the trace's, so offering the trace's estimate as a counter
+would be fake precision. The counter is a device result, and the R&S FSH offers its own through the
+`frequency_counter` action (device model §5 Device marker results, [fsh.md](plugins/fsh.md) §4): the action places
+marker 1 at the asked frequency, switches `CALC:MARK1:COUNt` on, runs one sweep synchronised to its end — the manuals'
+condition for a valid result — reads `CALC:MARK1:COUNt:FREQuency?` (a 0.1 Hz resolution, and completely accurate
+readings only for a sine at least 20 dB above the floor, Operating Manual §3.2.6.8) and puts the marker and the
+function back as it found them. The advanced-tier check of the device counter against the layer-2 interpolated peak
+needs a signal at the FSH input; the bench's `fsh_input_10db` setup carries none in spectrum mode — the FSH's tracking
+generator is a network-analyzer subsystem whose commands are undefined in `SAN` ([fsh.md](plugins/fsh.md) §3, bench
+2026-12-14) — so on this bench the action is checked for its protocol and its no-value answers, not for its accuracy
+([fsh.md](plugins/fsh.md) §5).
 
 ## Results
 

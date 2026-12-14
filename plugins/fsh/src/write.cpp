@@ -5,9 +5,7 @@
 #include "fsh_internal.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstdio>
 #include <initializer_list>
 #include <optional>
 #include <set>
@@ -26,25 +24,6 @@ constexpr double min_span_hz = 10; // the smallest span the FSH accepts (§2c, b
 // Numbers are equal when |a - b| <= 1e-6 + 1e-9 |a| (§2c).
 constexpr double value_tolerance_abs = 1e-6;
 constexpr double value_tolerance_rel = 1e-9;
-
-// A number the way the FSH's SCPI takes it; the patterns are the fixed literals of the §2c commands.
-std::string format(char const *pattern, double value) {
-  std::array<char, 64> buffer{};
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,cert-err33-c): std::format has no %g and the command bytes must stay as the manual spells them; the buffer is far larger than one number
-  std::snprintf(buffer.data(), buffer.size(), pattern, value);
-  return buffer.data();
-}
-
-// A Value as a number, whether it holds a real or an integer.
-std::optional<double> real_of(Value const &value) {
-  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
-    return *number;
-  }
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
-}
 
 // Whether the requested and the read-back value are the same (§2c): numbers within their tolerance, others equal.
 bool same_value(Value const &requested, Value const &read_back) {
@@ -110,7 +89,8 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
 std::string FshDevice::check_entry(Id const &id, Value const &value, bool write_selects, bool state_write) const {
   static std::set<std::string_view> const reals{"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "rbw", "vbw",
                                                 "ref_level", "ref_level.offset", "display.range", "attenuation", "sweep_time",
-                                                "input_impedance"};
+                                                "input_impedance", "freq.offset", "sweep.center_step", "display.ref_position",
+                                                "trigger.level"};
   static std::set<std::string_view> const flags{"rbw.auto", "vbw.auto", "attenuation.auto", "preamp", "sweep_time.auto", "continuous", "gps.receiver"};
   if (id == "options" || id == "power_source" || id == "battery_percent" || id == "gps.correction" ||
       id.starts_with("position.")) {
@@ -187,6 +167,9 @@ std::string FshDevice::check_choice_entry(Id const &id, Value const &value, bool
   }
   if (id == "reference_source") {
     return check_choice(id, text, reference_sources, "not one of the reference sources");
+  }
+  if (id == "display.scale") {
+    return check_choice(id, text, display_scales, "not one of the Y scales");
   }
   if (id == "unit.power") {
     if (state_write) {
@@ -286,6 +269,33 @@ WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state
   return plan;
 }
 
+// The transducer commands of §2c position (2): SELect before the state whatever the request order, and both before
+// unit.power — a field-strength factor moved the axis when it is switched on (§3).
+void FshDevice::add_transducer_commands(Values const &changes, WriteState const &state,
+                                        std::vector<WriteCommand> &commands) {
+  auto const has = [&](char const *id) { return state.valid.contains(id); };
+  auto const entry = [&](char const *id) -> Value const & { return changes[state.valid.at(id)].second; };
+  auto const on_off = [&](char const *id) { return std::get<bool>(entry(id)) ? "ON" : "OFF"; };
+  auto const add = [&](std::string text, std::initializer_list<char const *> ids, int transducer = -1,
+                       bool is_select = false) {
+    add_command(commands, state, std::move(text), ids, transducer, is_select);
+  };
+  if (has("correction.transducer[1].select")) {
+    add("CORR:TRAN1:SEL '" + std::get<std::string>(entry("correction.transducer[1].select")) + "'",
+        {"correction.transducer[1].select"}, 0, true);
+  }
+  if (has("correction.transducer[1].state")) {
+    add(std::string{"CORR:TRAN1 "} + on_off("correction.transducer[1].state"), {"correction.transducer[1].state"}, 0);
+  }
+  if (has("correction.transducer[2].select")) {
+    add("CORR:TRAN2:SEL '" + std::get<std::string>(entry("correction.transducer[2].select")) + "'",
+        {"correction.transducer[2].select"}, 1, true);
+  }
+  if (has("correction.transducer[2].state")) {
+    add(std::string{"CORR:TRAN2 "} + on_off("correction.transducer[2].state"), {"correction.transducer[2].state"}, 1);
+  }
+}
+
 // The commands of a write in the order of §2c; each belongs to the entries that asked for it.
 std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state,
                                                     WindowPlan const &window) {
@@ -308,24 +318,17 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
     auto const &name = std::get<std::string>(entry(id));
     add(std::string{prefix} + " " + std::string{find_scpi(table, name).value_or(name)}, {id});
   };
-  // The transducers of §2c position (2): SELect before the state whatever the request order, and both before
-  // unit.power — a field-strength factor moved the axis when it is switched on (§3).
-  if (has("correction.transducer[1].select")) {
-    add("CORR:TRAN1:SEL '" + std::get<std::string>(entry("correction.transducer[1].select")) + "'",
-        {"correction.transducer[1].select"}, 0, true);
-  }
-  if (has("correction.transducer[1].state")) {
-    add(std::string{"CORR:TRAN1 "} + on_off("correction.transducer[1].state"), {"correction.transducer[1].state"}, 0);
-  }
-  if (has("correction.transducer[2].select")) {
-    add("CORR:TRAN2:SEL '" + std::get<std::string>(entry("correction.transducer[2].select")) + "'",
-        {"correction.transducer[2].select"}, 1, true);
-  }
-  if (has("correction.transducer[2].state")) {
-    add(std::string{"CORR:TRAN2 "} + on_off("correction.transducer[2].state"), {"correction.transducer[2].state"}, 1);
-  }
+  add_transducer_commands(changes, state, commands);
   if (has("unit.power")) {
     add("UNIT:POW " + std::get<std::string>(entry("unit.power")), {"unit.power"});
+  }
+  // The offset and the step of §2c position (4); no coupling between them, the commands follow the list, and the
+  // offset goes before the window: with an offset set, FREQ:CENT lands the measurement center at what is written (§2c).
+  if (has("freq.offset")) {
+    add("FREQ:OFFS " + format("%.3f", number("freq.offset")), {"freq.offset"});
+  }
+  if (has("sweep.center_step")) {
+    add("FREQ:CENT:STEP " + format("%.3f", number("sweep.center_step")), {"sweep.center_step"});
   }
   if (!window.rejected && !window.entries.empty()) {
     // The window parameters are the frequency-domain setters (the manual lists FREQ:SPAN under SWEep), and the
@@ -364,6 +367,11 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   if (has("display.range")) {
     add("DISP:TRAC:Y " + format("%g", number("display.range")), {"display.range"});
   }
+  // The two display settings of §2c position (10); neither shapes data (§2c).
+  add_choice("display.scale", "DISP:TRAC:Y:SPAC", display_scales);
+  if (has("display.ref_position")) {
+    add("DISP:TRAC:Y:RPOS " + format("%g", number("display.ref_position")), {"display.ref_position"});
+  }
   if (has("attenuation.auto") && !flag("attenuation.auto")) {
     add("INP:ATT:AUTO OFF", {"attenuation.auto"});
   }
@@ -379,11 +387,14 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
   if (has("sweep_time")) {
     add("SWE:TIME " + format("%g", number("sweep_time")), {"sweep_time"});
   }
-  // The four of §2c position (13); no coupling between them, the commands follow the list.
+  // The five of §2c position (14); no coupling between them, the commands follow the list.
   if (has("input_impedance")) {
     add("INP:IMP " + format("%g", number("input_impedance")), {"input_impedance"});
   }
   add_choice("trigger.source", "TRIG:SOUR", trigger_sources);
+  if (has("trigger.level")) {
+    add("TRIG:LEV:VID " + format("%g", number("trigger.level")), {"trigger.level"});
+  }
   add_choice("trigger.slope", "TRIG:SLOP", trigger_slopes);
   add_choice("reference_source", "ROSC:SOUR", reference_sources);
   if (has("gps.receiver")) {

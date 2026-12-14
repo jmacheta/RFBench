@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -43,6 +44,14 @@ constexpr std::int64_t trace_points = 631;
 // The longest wait without a stop check (§4.1); an awaited reply older than this is abandoned (§2d).
 constexpr auto slice = std::chrono::milliseconds(50);
 constexpr auto reply_limit = std::chrono::milliseconds(5000);
+// The sweep polls of §2c and §2d: *ESR? every 20 ms and a progress report every 200 ms, the estimate T adds 0.3 s to
+// every sweep, and the progress never reaches 1 before the frame or the result; the error bits are *ESR? query,
+// device, execution and command error.
+constexpr auto poll_interval = std::chrono::milliseconds(20);
+constexpr auto progress_interval = std::chrono::milliseconds(200);
+constexpr unsigned error_bits = 0x3CU;
+constexpr double sweep_overhead_s = 0.3;
+constexpr double max_progress_fraction = 0.99;
 // The top of the tuning range of each model (fsh.md §1).
 constexpr double fsh4_max_frequency_hz = 3.6e9;
 constexpr double fsh8_max_frequency_hz = 8e9;
@@ -61,18 +70,21 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trigger_s
     {{"IMM", "free_run"}, {"EXT", "external"}, {"INT", "internal"}, {"VID", "video"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> trigger_slopes{{{"POS", "rising"}, {"NEG", "falling"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> reference_sources{{{"INT", "internal"}, {"EXT", "external"}}};
+// The Y scale as the manual spells it, with the id the schema shows (fsh.md §4).
+constexpr std::array<std::pair<std::string_view, std::string_view>, 2> display_scales{{{"LOG", "log"}, {"LIN", "linear"}}};
 // The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). Which of them the
 // schema offers follows the axis unit (unit_names, fsh.md §3).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
 // The ids of the parameters, in schema order (fsh.md §4).
-constexpr std::array<std::string_view, 43> readable{
+constexpr std::array<std::string_view, 48> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
-    "rbw",           "rbw.auto",            "vbw",              "vbw.auto",         "detector",      "trace[1].mode",
-    "trace[1].average_count", "unit.power", "ref_level",        "ref_level.offset", "display.range", "attenuation",
-    "attenuation.auto", "preamp",           "sweep_time",       "sweep_time.auto",  "continuous",
-    "trigger.source", "trigger.slope",      "input_impedance",  "reference_source",
+    "freq.offset",   "sweep.center_step",   "rbw",              "rbw.auto",         "vbw",           "vbw.auto",
+    "detector",      "trace[1].mode",       "trace[1].average_count", "unit.power", "ref_level",     "ref_level.offset",
+    "display.range", "display.scale",       "display.ref_position", "attenuation",  "attenuation.auto",
+    "preamp",        "sweep_time",          "sweep_time.auto",  "continuous",
+    "trigger.source", "trigger.level",      "trigger.slope",    "input_impedance",  "reference_source",
     "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
     "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
     "options",       "power_source",        "battery_percent",
@@ -131,6 +143,25 @@ inline std::optional<double> parse_number(std::string_view text) {
     return std::nullopt;
   }
   return value;
+}
+
+// A number the way the FSH's SCPI takes it; the patterns are the fixed literals of the §2c commands.
+inline std::string format(char const *pattern, double value) {
+  std::array<char, 64> buffer{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,cert-err33-c): std::format has no %g and the command bytes must stay as the manual spells them; the buffer is far larger than one number
+  std::snprintf(buffer.data(), buffer.size(), pattern, value);
+  return buffer.data();
+}
+
+// A Value as a number, whether it holds a real or an integer.
+inline std::optional<double> real_of(device::Value const &value) {
+  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
+    return *number;
+  }
+  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+    return static_cast<double>(*integer);
+  }
+  return std::nullopt;
 }
 
 // The id a name of one of the tables above maps to, nullopt when the table holds no such name.
@@ -236,6 +267,16 @@ struct TransducerState {
   std::string select;
   bool state = false;
   std::optional<std::string> unit;
+};
+
+// The five marker values the save line reads before a marker result action changes anything, and puts back after it
+// (fsh.md §2c).
+struct MarkerState {
+  bool marker = false;
+  bool counter = false;
+  bool noise = false;
+  bool ndb = false;
+  double ndb_distance_db = 0;
 };
 
 // The query whose reply the acquire loop awaits (§2d).
@@ -352,6 +393,14 @@ private:
   void abandon_reply();
   [[nodiscard]] static device::Result<void> stopped(device::Progress &progress);
 
+  // The marker result actions of §2c (read.cpp): the run of frequency_counter, noise_marker and ndb_down.
+  device::Result<device::Values> run_marker_action(device::Id const &action, device::Values const &arguments,
+                                                   device::Progress &progress);
+  [[nodiscard]] static device::Result<MarkerState> parse_marker_save(std::string_view reply);
+  void restore_marker_state(MarkerState const &found, bool continuous_before);
+  device::Result<void> wait_marker_sweep(device::Progress &progress);
+  device::Result<device::Values> read_marker_results(device::Id const &action, device::Progress &progress);
+
   // The reads and the mode switch (read.cpp).
   device::Result<void> read_settings();
   device::Result<void> read_power();
@@ -373,6 +422,7 @@ private:
   [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_gps(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_window(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_minor(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
@@ -387,6 +437,8 @@ private:
   [[nodiscard]] std::string check_choice_entry(device::Id const &id, device::Value const &value, bool state_write) const;
   void validate_entries(device::Values const &changes, WriteState &state, bool state_write) const;
   [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state) const;
+  static void add_transducer_commands(device::Values const &changes, WriteState const &state,
+                                      std::vector<WriteCommand> &commands);
   [[nodiscard]] static std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state,
                                                                 WindowPlan const &window);
   [[nodiscard]] bool shapes_id(std::string_view id) const;

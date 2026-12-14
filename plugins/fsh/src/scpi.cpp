@@ -26,7 +26,7 @@ namespace {
 
 // The fields of the settings query's reply, in the order of fsh.md §2; the reply holds exactly settings_field_count
 // of them, the numbers span the positions center_field to display_range_field.
-constexpr std::size_t settings_field_count = 22;
+constexpr std::size_t settings_field_count = 27;
 constexpr std::size_t center_field = 0;
 constexpr std::size_t span_field = 1;
 constexpr std::size_t rbw_field = 2;
@@ -49,6 +49,11 @@ constexpr std::size_t impedance_field = 18;
 constexpr std::size_t reference_field = 19;
 constexpr std::size_t display_range_field = 20;
 constexpr std::size_t unit_field = 21;
+constexpr std::size_t freq_offset_field = 22;
+constexpr std::size_t ref_position_field = 23;
+constexpr std::size_t y_scale_field = 24;
+constexpr std::size_t trigger_level_field = 25;
+constexpr std::size_t center_step_field = 26;
 
 // The fields of the continuous status poll's reply: the two status numbers, the reference level and the display range
 // in the selected unit, the unit itself, the three GPS state values, and the trigger source, slope, impedance and
@@ -249,13 +254,14 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   };
   auto const parts = split(reply, ';');
   if (parts.size() != settings_field_count) {
-    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 22");
+    return bad("the settings reply has " + std::to_string(parts.size()) + " fields, not 27");
   }
-  std::array<double, display_range_field + 1> numbers{};
+  std::array<double, center_step_field + 1> numbers{};
   for (std::size_t const field : {center_field, span_field, rbw_field, rbw_auto_field, vbw_field, vbw_auto_field,
                                   sweep_count_field, ref_level_field, ref_level_offset_field, attenuation_field,
                                   attenuation_auto_field, preamp_field, sweep_time_field, sweep_time_auto_field,
-                                  impedance_field, display_range_field}) {
+                                  impedance_field, display_range_field, freq_offset_field, ref_position_field,
+                                  trigger_level_field, center_step_field}) {
     auto const value = parse_number(parts[field]);
     if (!value.has_value()) {
       return bad("field " + std::to_string(field + 1) + " of the settings reply is no number");
@@ -277,6 +283,9 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   }
   if (!find_name(units, parts[unit_field]).has_value()) {
     return bad("field 22 of the settings reply is no unit of the manual's list");
+  }
+  if (!find_name(display_scales, parts[y_scale_field]).has_value()) {
+    return bad("field 25 of the settings reply is no Y scale");
   }
   FshSettings parsed;
   parsed.center_hz = numbers[center_field];
@@ -301,6 +310,11 @@ Result<FshSettings> parse_fsh_settings(std::string_view reply) {
   parsed.impedance_ohm = numbers[impedance_field];
   parsed.reference = std::string{parts[reference_field]};
   parsed.unit = std::string{parts[unit_field]};
+  parsed.freq_offset_hz = numbers[freq_offset_field];
+  parsed.ref_position_pct = numbers[ref_position_field];
+  parsed.y_scale = std::string{parts[y_scale_field]};
+  parsed.trigger_level_pct = numbers[trigger_level_field];
+  parsed.center_step_hz = numbers[center_step_field];
   return parsed;
 }
 

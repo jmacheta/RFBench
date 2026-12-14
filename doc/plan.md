@@ -782,6 +782,26 @@ Extensions:
   2026-12-14: the alignment (1.85 s, clears `alignment_needed`) and the source round trip pass (external without a
   reference: 3009, stays internal); the spectrum path reports no overrange even with the trace saturated; GNSS and
   position are unverified (no antenna).
+- Q7k: FSH minor settings and the FSH's own marker results. [x] (2026-12-14; in the working tree).
+  Delivers, per the owner's decisions (fsh.md §2–§5, device model §5 "Device marker results", measurement.md): the
+  settings `freq.offset` (`shapes_data` — it shifts the measurement window, the read-back center already carries it),
+  `sweep.center_step`, `display.ref_position` (the bench unit takes 0 although the manual says 1–10 and rounds to whole
+  numbers), `display.scale` (log/linear; `TRAC:DATA?` keeps the level unit under `LIN`, so display only) and
+  `trigger.level` (the shared id; `TRIG:LEV:VID`, a percentage of the reference level 0–100, **not** the level unit the
+  id is defined with — device model §5 amended with the bench evidence, fsh.md §3 M19: the write is accepted in every
+  span and kept, only the `VID` source itself needs zero span) as fields 23–27 of the settings query; `FREQ:SPAN:FULL`
+  is an event with no query and no state (`-113`) and the autoscale/span-previous stay UI helpers, out by the owner's
+  decision; channel tables: not now (owner). The device's counter, noise marker and N dB down are three actions
+  (`frequency_counter`, `noise_marker`, `ndb_down`), each running one synchronised single sweep at marker 1 with full
+  state save and restore (a valid result needs the sweep; the counter query while the counter is off gets no reply).
+  Bench evidence 2026-12-14 (fsh.md §3 M19–M28): the noise marker averages 9 pixels; the layer-2 comparison — the
+  2026-12-14 bench probe, which the advanced test (`server/tests/hw_measure.cpp`) reproduces — measured −1.60 ± 1.49 dB
+  with the sample detector and +0.51 ± 0.55 dB with the RMS detector: the 2.51 dB correction stands, no `measure/`
+  change; the counter-vs-signal comparison is **not runnable on this bench** — the tracking generator is undefined in
+  `SAN` (−113, queries unanswered, M28) — so the counter test checks protocol and no-value answers only. The Q7k
+  hardware tests (two basic, one advanced) and the six unit tests replaying their recordings are written but **not run
+  on the bench yet** — the hardware went away on the 2026-12-14 evening, before those sessions were recorded
+  (fsh.md §5).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]

@@ -1,7 +1,8 @@
-// The server's layer-2 hardware test (doc/server.md#tests, doc/development/hardware_bench.md#setup-names): the
+// The server's layer-2 hardware tests (doc/server.md#tests, doc/development/hardware_bench.md#setup-names): the
 // LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its stored memory reads ≈ 0 dB / 0° over the
-// sweep, through the manager's measure.store and the memory_math setting. It skips unless RFBENCH_HARDWARE=1 and
-// RFBENCH_RF_SETUP names librevna_thru; the fixture switches the outputs off at its end, also when it fails.
+// sweep, through the manager's measure.store and the memory_math setting; and the FSH's own noise marker agrees with
+// the layer-2 noise marker over the quiet band fsh_input_10db (Q7k, doc/plugins/fsh.md §5). They skip unless
+// RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on failure.
 
 #include <gtest/gtest.h>
 
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -266,6 +268,211 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   // The two sweeps differ by the receiver noise at the test's IF bandwidth (doc/server.md#tests).
   EXPECT_NEAR(magnitudes.at(magnitudes.size() / 2), 0.0, 1.0) << "the median |S21| of the thru divided by its memory";
   EXPECT_NEAR(phases.at(phases.size() / 2), 0.0, 15.0) << "the median phase of the thru divided by its memory";
+}
+
+// The Q7k advanced tier (doc/plugins/fsh.md §5, doc/measurement.md): the FSH's own noise marker against the
+// layer-2 noise marker over the quiet band fsh_input_10db, 16 pairs per detector. It skips unless
+// RFBENCH_HARDWARE=1, RFBENCH_FSH_HOST names the unit and RFBENCH_RF_SETUP names the setup; the fixture closes the
+// device at its end, also on failure.
+class HwMeasureFsh : public ::testing::Test {
+protected:
+  void SetUp() override {
+    if (!hardware_requested()) {
+      GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
+    }
+    char const *host = std::getenv("RFBENCH_FSH_HOST"); // NOLINT(concurrency-mt-unsafe): the bench test is single-threaded, so getenv never races
+    if (host == nullptr || std::string_view{host}.empty()) {
+      GTEST_SKIP() << "RFBENCH_FSH_HOST is not set";
+    }
+    if (!rf_setup("fsh_input_10db")) {
+      GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set: port 2 through the 10 dB attenuator to port 1 is not cabled";
+    }
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS},
+                                              std::vector<std::string>{"fsh:" + std::string{host}});
+    client = manager->connect();
+    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
+    manager->request(client, request(2, "device.open", {{"address", "fsh:" + std::string{host}}}));
+    auto const opened = wait_answer(*manager, client, 2);
+    ASSERT_TRUE(opened.has_value());
+    ASSERT_TRUE(opened->contains("result")) << opened->dump();
+    device = (*opened)["result"].value("device", std::string{});
+    ASSERT_FALSE(device.empty()) << opened->dump();
+    manager->request(client, request(3, "device.take_control", {{"device", device}}));
+    ASSERT_TRUE(wait_answer(*manager, client, 3).has_value());
+  }
+
+  void TearDown() override {
+    if (!device.empty()) {
+      manager->request(client, request(90, "device.close", {{"device", device}}));
+      wait_answer(*manager, client, 90); // the plugin's close ends the sweep state; the actions restored the markers
+    }
+    manager.reset();
+  }
+
+  [[nodiscard]] static nlohmann::json request(int id, std::string const &method,
+                                              nlohmann::json params = nlohmann::json::object()) {
+    return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
+  }
+
+  // A write of [[id, value]] pairs; every entry must be applied.
+  void write_ok(nlohmann::json changes, std::string const &what) {
+    int const id = next_request++;
+    manager->request(client, request(id, "device.write", {{"device", device}, {"changes", std::move(changes)}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value()) << what;
+    ASSERT_TRUE(answer->contains("result")) << what << ": " << (answer.has_value() ? answer->dump() : std::string{});
+    for (auto const &result : (*answer)["result"]["results"]) {
+      EXPECT_NE(result.value("outcome", std::string{}), "rejected")
+          << what << ": " << result.value("id", std::string{}) << ": " << result.value("message", std::string{});
+    }
+  }
+
+  // The result of the operation.done event of one operation; nullopt on an error or no result value.
+  std::optional<nlohmann::json> wait_operation(std::string const &operation) {
+    auto const end = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < end) {
+      auto message = next_message(*manager, client, std::chrono::milliseconds(200));
+      if (!message.has_value() || message->frame != nullptr) {
+        continue;
+      }
+      if (message->text.value("event", std::string{}) != "operation.done") {
+        continue;
+      }
+      auto const &params = message->text["params"];
+      if (params.value("operation", std::string{}) != operation) {
+        continue;
+      }
+      if (params.contains("error")) {
+        ADD_FAILURE() << "the operation failed: " << params["error"].dump();
+        return std::nullopt;
+      }
+      auto const found = params.find("result");
+      if (found != params.end()) {
+        return std::optional<nlohmann::json>{*found};
+      }
+      return std::optional<nlohmann::json>{};
+    }
+    ADD_FAILURE() << "no operation.done for " << operation;
+    return std::nullopt;
+  }
+
+  // Drops the messages queued so far, so that the next frame waited for is a new one.
+  void drain() {
+    auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while (std::chrono::steady_clock::now() < end) {
+      auto message = next_message(*manager, client, std::chrono::milliseconds(100));
+      if (!message.has_value()) {
+        break;
+      }
+    }
+  }
+
+  // One pair: the `noise_marker` action's result against the newest processed frame's layer-2 density at 433.92 MHz.
+  std::optional<double> take_pair() {
+    drain();
+    int const id = next_request++;
+    manager->request(client, request(id, "device.run",
+                                     {{"device", device}, {"action", "noise_marker"},
+                                      {"arguments", {{"frequency", 433.92e6}}}}));
+    auto const started = wait_answer(*manager, client, id);
+    if (!started.has_value() || !started->contains("result")) {
+      ADD_FAILURE() << "device.run was not answered";
+      return std::nullopt;
+    }
+    auto const result = wait_operation((*started)["result"].value("operation", std::string{}));
+    if (!result.has_value()) {
+      return std::nullopt;
+    }
+    std::optional<double> fsh;
+    if (result->contains("noise") && (*result)["noise"].is_number()) {
+      fsh = (*result)["noise"].get<double>();
+    }
+    std::optional<double> layer;
+    auto const frame_end = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < frame_end && !layer.has_value()) {
+      auto message = next_message(*manager, client, std::chrono::milliseconds(200));
+      if (!message.has_value() || message->frame == nullptr) {
+        continue;
+      }
+      auto const head = frame_header(*message->frame);
+      auto const &markers = head.value("measure", nlohmann::json::object()).value("markers", nlohmann::json::array());
+      for (auto const &marker : markers) {
+        if (marker.value("id", std::string{}) == "nm" && marker.value("found", false) && marker.contains("noise") &&
+            marker["noise"].is_number()) {
+          layer = marker["noise"].get<double>();
+        }
+      }
+    }
+    if (!fsh.has_value() || !layer.has_value()) {
+      ADD_FAILURE() << "a pair carries no value: the action " << (fsh.has_value() ? "answered" : "found none")
+                    << ", the frame " << (layer.has_value() ? "answered" : "carries no density");
+      return std::nullopt;
+    }
+    return *layer - *fsh;
+  }
+
+  std::unique_ptr<DeviceManager> manager;
+  ClientId client;
+  std::string device;
+  int next_request = 10;
+};
+
+TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
+  // The standard write of the plugin's tests plus the unit the comparison needs (P5h2 rule 1: the test writes the
+  // unit its assertions need).
+  write_ok(nlohmann::json::array({nlohmann::json::array({"sweep.center", 433.92e6}),
+                                  nlohmann::json::array({"sweep.span", 2e6}),
+                                  nlohmann::json::array({"rbw.auto", false}),
+                                  nlohmann::json::array({"rbw", 30e3}),
+                                  nlohmann::json::array({"vbw.auto", true}),
+                                  nlohmann::json::array({"trace[1].mode", "clear_write"}),
+                                  nlohmann::json::array({"trace[1].average_count", 1}),
+                                  nlohmann::json::array({"unit.power", "DBM"}),
+                                  nlohmann::json::array({"ref_level", -30.0}),
+                                  nlohmann::json::array({"attenuation.auto", false}),
+                                  nlohmann::json::array({"attenuation", 10.0}),
+                                  nlohmann::json::array({"preamp", false}),
+                                  nlohmann::json::array({"sweep_time.auto", true})}),
+           "the standard write");
+  int const watch_id = next_request++;
+  manager->request(client, request(watch_id, "device.watch", {{"device", device}}));
+  ASSERT_TRUE(wait_answer(*manager, client, watch_id).has_value());
+  int const markers_id = next_request++;
+  manager->request(client, request(markers_id, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"trace_mode", "clear_write"},
+                                    {"markers",
+                                     nlohmann::json::array(
+                                         {nlohmann::json({{"id", "nm"}, {"kind", "noise"}, {"channel", "trace[1]"},
+                                                          {"x", 433.92e6}})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, markers_id).has_value());
+
+  // 16 pairs per detector; the tolerances are the ones fsh.md §5 fixes from the 2026-12-14 probe's spreads.
+  for (auto const &[detector, tolerance] : {std::pair<std::string, double>{"sample", 3.0}, {"rms", 1.5}}) {
+    write_ok(nlohmann::json::array({nlohmann::json::array({"detector", detector})}), "the detector " + detector);
+    std::vector<double> diffs;
+    for (int pair = 0; pair < 16; ++pair) {
+      auto const diff = take_pair();
+      ASSERT_TRUE(diff.has_value()) << "the pair " << pair << " of the detector " << detector << " carries no value";
+      diffs.push_back(*diff);
+    }
+    double sum = 0;
+    for (double const diff : diffs) {
+      sum += diff;
+    }
+    double const mean = sum / static_cast<double>(diffs.size());
+    double squares = 0;
+    for (double const diff : diffs) {
+      squares += (diff - mean) * (diff - mean);
+    }
+    double const standard_error = std::sqrt(squares / (static_cast<double>(diffs.size()) *
+                                                       static_cast<double>(diffs.size() - 1)));
+    std::println("[M] the detector {}: the layer-2 minus FSH difference {:+.2f} ± {:.2f} dB (mean ± SE, n = {})",
+                 detector, mean, standard_error, diffs.size());
+    EXPECT_LE(std::abs(mean), tolerance) << "the mean difference of the detector " << detector << " exceeds the tolerance";
+  }
 }
 
 } // namespace

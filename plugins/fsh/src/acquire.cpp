@@ -21,12 +21,7 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto poll_interval = std::chrono::milliseconds(20);      // between two *ESR? while a sweep runs (v1)
-constexpr auto progress_interval = std::chrono::milliseconds(200); // between two progress reports (§2d)
-constexpr unsigned error_bits = 0x3CU;                             // *ESR? query, device, execution and command error
-constexpr double sweep_overhead_s = 0.3;                           // added to every sweep of the estimate T (§2d)
-constexpr double sweep_margin_s = 0.1;      // the first frame of a watch waits one sweep time plus this (§2d)
-constexpr double max_progress_fraction = 0.99; // the progress of a sweep never reaches 1 before its frame (§2d)
+constexpr double sweep_margin_s = 0.1; // the first frame of a watch waits one sweep time plus this (§2d)
 constexpr std::string_view continuous_poll =
     "STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?"; // the status poll of §2d step 1, one round trip
 // The reply of `TRAC:DATA? TRACE1` in FORM REAL,32: the `#4` header with its four digits, the levels, the newline.

@@ -351,7 +351,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.preamp` | `preamp` | Preamp | — | yes |
 | `spectrum.continuous` | `continuous` | Continuous | — | no |
 | `spectrum.single_sweep` | `single_sweep` (action) | Single sweep | — | — |
-| `spectrum.trigger` | `trigger.mode`, `trigger.source`, `trigger.level`, `trigger.slope`, `trigger.position` | Trigger mode, Trigger source, Trigger level, Trigger slope, Trigger position | — (the level unit for `trigger.level`, % for `trigger.position`) | yes |
+| `spectrum.trigger` | `trigger.mode`, `trigger.source`, `trigger.level`, `trigger.slope`, `trigger.position` | Trigger mode, Trigger source, Trigger level, Trigger slope, Trigger position | — (the level unit, or %, for `trigger.level` where the device states its video trigger level as a percentage; % for `trigger.position`) | yes |
 | `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
 | `device.position` | `position.latitude`, `position.longitude`, `position.altitude`, `position.fix`, `position.satellites` | Latitude, Longitude, Altitude, Fix, Satellites | °, °, m, —, — | no |
 | `device.mode` | `mode` | Mode | — | yes |
@@ -410,8 +410,10 @@ carries no parameter for it.
   `video` (a level trigger on the detected signal — the video or the IF power), `external` (a trigger
   input). An option without an equivalent carries the `tag_value` `vendor:<name>` (the FSH's `internal`,
   the RSA's `time`).
-- `trigger.level` — the threshold of the `video` trigger, in the device's level unit like `spectrum.ref_level`
-  (dBm where the device has no unit choice).
+- `trigger.level` — the threshold of the `video` trigger, in the unit the device's trigger takes: the device's level
+  unit like `spectrum.ref_level` (dBm where the device has no unit choice) where the threshold is an absolute level
+  (tinySA, RSA), and a percentage of the reference level, 0–100, where the device states it as one (the R&S FSH's
+  `TRIG:LEV:VID`, K40: the video trigger runs in zero span; fsh.md §3).
 - `trigger.slope` — the edge of the trigger signal a sweep starts on: `rising`, `falling`; without an
   equivalent, `vendor:<name>` (the RSA's `either`).
 - `trigger.position` — where in the acquired record the trigger point sits, in %; only a device that has
@@ -423,6 +425,26 @@ All trigger parameters are `shapes_data`: they decide whether and when `acquire`
 waiting for a trigger delivers no frames and reports the wait as §4.5 says — `busy_until(time_point::max(),
 "waiting for trigger")` while it waits deaf; a device that stays responsive during the wait follows §4.5's
 poll-and-return rule, or — as the FSH documents in fsh.md §2d — keeps its call alive with progress reports.
+
+**Device marker results (Q7k).** A device that computes a marker result of its own — a frequency counter, a noise
+marker, N dB down — offers it as an **action**, not as a layer-2 marker and not as a polled value: the action places
+the marker, switches the function on, runs one sweep synchronised to its end (the manuals' condition for a valid
+result), reads the result and puts the marker and the function back as it found them; open and close change nothing,
+and the device's markers are switched on by a user write or by that action only. The action is `long_running` and
+`cancellable`; a result the device reports no value for carries `std::monostate`. The ids, the arguments and the
+results are fixed once here and carry no tag — no layer-2 consumer keys on them yet, and a tag comes with the step
+that offers them in the UI (the consistency rule above):
+
+| Action | Arguments | Results |
+| --- | --- | --- |
+| `frequency_counter` | `frequency` (real, Hz): the marker position | `frequency` (real, Hz): the counted frequency |
+| `noise_marker` | `frequency` (real, Hz) | `noise` (real, unit `""`): the noise power density in the device's level unit per Hz |
+| `ndb_down` | `frequency` (real, Hz); `db` (real, dB): the distance below the marker, negative for an N dB up measurement | `left_frequency`, `right_frequency`, `bandwidth` (real, Hz) |
+
+The R&S FSH carries the three (fsh.md §4); a device without one of the functions carries no action for it. All three
+take arguments, and the web UI sends none (webui.md — a button runs the action with empty arguments, it does not edit
+them), so until a UI step adds argument editing these actions are not runnable from the web UI; the API and the tests
+run them.
 
 **Receiver controls of the SDRs (Q7f).** The two SDR drivers of the soapy plugin carry these functions on both units
 where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are

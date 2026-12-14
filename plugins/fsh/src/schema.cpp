@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,6 +26,7 @@ constexpr std::array<double, 14> vbw_steps_hz{1, 3, 10, 30, 100, 300, 1e3, 3e3, 
 
 // The limits of the schema's ranges (fsh.md §4).
 constexpr double min_center_hz = 9e3;                 // the lowest sweep.center the FSH accepts
+constexpr double max_frequency_offset_hz = 100e9;    // the freq.offset range: the widest converter the FSH knows
 constexpr double max_level_offset_db = 200;          // the ref_level.offset range
 constexpr double max_display_range_db = 150;         // the display.range range
 constexpr double max_attenuation_db = 40;            // the highest input attenuation (fsh.md §4)
@@ -88,6 +90,18 @@ Parameter choice_parameter(Id id, std::string label, std::string description, st
   Parameter parameter = real_parameter(std::move(id), std::move(label), std::move(description), "", std::move(tag), true);
   parameter.type = Type::choice;
   parameter.choices = std::move(choices);
+  return parameter;
+}
+
+// One real argument of a marker result action (fsh.md §4): the plugin checks the number at run time (§2c).
+Parameter action_parameter(Id id, std::string label, std::string description, std::string unit, Access access) {
+  Parameter parameter;
+  parameter.id = std::move(id);
+  parameter.label = std::move(label);
+  parameter.description = std::move(description);
+  parameter.type = Type::real;
+  parameter.unit = std::move(unit);
+  parameter.access = access;
   return parameter;
 }
 
@@ -203,8 +217,34 @@ Value FshDevice::value_of_state(Id const &id) const {
   return battery_percent.has_value() ? Value{*battery_percent} : Value{};
 }
 
+// The value of one of the five minor settings of Q7k: the frequency offset and step, the Y scale and the reference
+// position, and the trigger level (§4.2).
+Value FshDevice::value_of_minor(Id const &id) const {
+  if (id == "freq.offset") {
+    return Value{settings.freq_offset_hz};
+  }
+  if (id == "sweep.center_step") {
+    return Value{settings.center_step_hz};
+  }
+  if (id == "display.scale") {
+    return Value{std::string{find_name(display_scales, settings.y_scale).value_or("")}};
+  }
+  if (id == "display.ref_position") {
+    return Value{settings.ref_position_pct};
+  }
+  if (id == "trigger.level") {
+    return Value{settings.trigger_level_pct};
+  }
+  return Value{};
+}
+
 // The value of one id as the settings and the plugin's own state hold it now (§4.2).
 Value FshDevice::value_of(Id const &id) const {
+  // The ids the two helpers below take (fsh.md §4.2); a set keeps the dispatch chain under its complexity limit,
+  // and the helpers check their own ids again.
+  static std::set<std::string_view> const minor_ids{"freq.offset", "sweep.center_step", "display.scale",
+                                                    "display.ref_position", "trigger.level"};
+  static std::set<std::string_view> const state_ids{"options", "power_source", "battery_percent"};
   if (id.starts_with("correction.transducer")) {
     return value_of_transducer(id);
   }
@@ -219,6 +259,9 @@ Value FshDevice::value_of(Id const &id) const {
   }
   if (id == "sweep.points") {
     return Value{trace_points};
+  }
+  if (minor_ids.contains(id)) {
+    return value_of_minor(id);
   }
   if (id == "rbw") {
     return Value{settings.rbw_hz};
@@ -283,7 +326,7 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "reference_source") {
     return Value{std::string{find_name(reference_sources, settings.reference).value_or("")}};
   }
-  if (id == "options" || id == "power_source" || id == "battery_percent") {
+  if (state_ids.contains(id)) {
     return value_of_state(id);
   }
   return Value{};
@@ -358,6 +401,19 @@ Schema FshDevice::build_schema() const {
   points.tag = "spectrum.points";
   out.push_back(std::move(points));
 
+  auto freq_offset = real_parameter("freq.offset", "Frequency offset",
+                                    "the frequency offset an external converter shifts the measurement window by; the "
+                                    "window values and the frames' x axis follow the read-back center.",
+                                    "Hz", "", true);
+  freq_offset.ranges = {Range{.min = -max_frequency_offset_hz, .max = max_frequency_offset_hz, .step = 0}};
+  out.push_back(std::move(freq_offset));
+  auto center_step = real_parameter("sweep.center_step", "Center step",
+                                    "the step the front panel's tuning moves the center by; tuning state, it shapes no "
+                                    "data.",
+                                    "Hz", "", false);
+  center_step.ranges = {Range{.min = 1, .max = max_frequency_hz, .step = 0}};
+  out.push_back(std::move(center_step));
+
   auto rbw = real_parameter("rbw", "RBW", "the resolution bandwidth; the FSH rounds other values.", "Hz", "spectrum.rbw",
                             true);
   for (double const step : rbw_steps_hz) {
@@ -413,6 +469,18 @@ Schema FshDevice::build_schema() const {
                                       "spectrum.display_range", false);
   display_range.ranges = {Range{.min = 1, .max = max_display_range_db, .step = 0}};
   out.push_back(std::move(display_range));
+  auto y_scale = choice_parameter("display.scale", "Y scale",
+                                  "the level axis scale; display only — the trace data keeps the level unit.", "",
+                                  {Choice{.id = "log", .label = "Log", .tag_value = ""},
+                                   Choice{.id = "linear", .label = "Linear", .tag_value = ""}});
+  y_scale.shapes_data = false; // the choice helper marks it shaping; the scale shapes no data (§4)
+  out.push_back(std::move(y_scale));
+  auto ref_position = real_parameter("display.ref_position", "Reference position",
+                                     "the reference position of the trace on the display; display only, the device "
+                                     "rounds it to whole numbers.",
+                                     "%", "", false);
+  ref_position.ranges = {Range{.min = 0, .max = 10, .step = 0}};
+  out.push_back(std::move(ref_position));
   auto attenuation = real_parameter("attenuation", "Attenuation", "the input attenuation.", "dB", "spectrum.attenuation", true);
   attenuation.ranges = {Range{.min = 0, .max = max_attenuation_db, .step = attenuation_step_db}};
   out.push_back(std::move(attenuation));
@@ -433,6 +501,12 @@ Schema FshDevice::build_schema() const {
                                       Choice{.id = "external", .label = "External", .tag_value = "external"},
                                       Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"},
                                       Choice{.id = "video", .label = "Video", .tag_value = "video"}}));
+  auto trigger_level = real_parameter("trigger.level", "Trigger level",
+                                      "the video trigger threshold as a percentage of the reference level; it acts "
+                                      "under the video source in zero span.",
+                                      "%", "spectrum.trigger", true);
+  trigger_level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+  out.push_back(std::move(trigger_level));
   out.push_back(choice_parameter("trigger.slope", "Trigger slope", "the edge of the trigger signal a sweep starts on.",
                                  "spectrum.trigger", {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"},
                                                       Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}}));
@@ -529,6 +603,50 @@ Schema FshDevice::build_schema() const {
   single.description = "arms one measurement; its frame comes from acquire.";
   single.tag = "spectrum.single_sweep";
   schema.actions.push_back(std::move(single));
+
+  // The three marker result actions of device model §5: one synchronised sweep under marker 1, the device back as
+  // found after it (fsh.md §2c); no tag — no layer-2 consumer keys on them yet.
+  Action counter;
+  counter.id = "frequency_counter";
+  counter.label = "Frequency counter";
+  counter.description = "the FSH's frequency counter at the marker position.";
+  counter.arguments = {action_parameter("frequency", "Frequency", "the position the counter counts at.", "Hz",
+                                        Access::read_write)};
+  counter.results = {action_parameter("frequency", "Frequency", "the counted frequency; no value when the FSH counts nothing.",
+                                      "Hz", Access::read)};
+  counter.long_running = true;
+  counter.cancellable = true;
+  schema.actions.push_back(std::move(counter));
+
+  Action noise;
+  noise.id = "noise_marker";
+  noise.label = "Noise marker";
+  noise.description = "the FSH's noise marker at a frequency: the noise power density per Hz.";
+  noise.arguments = {action_parameter("frequency", "Frequency", "the position the noise marker reads at.", "Hz",
+                                      Access::read_write)};
+  noise.results = {action_parameter("noise", "Noise", "the noise power density in the level unit per Hz; no value when the FSH finds none.",
+                                    "", Access::read)};
+  noise.long_running = true;
+  noise.cancellable = true;
+  schema.actions.push_back(std::move(noise));
+
+  Action ndb;
+  ndb.id = "ndb_down";
+  ndb.label = "N dB down";
+  ndb.description = "the FSH's N dB down measurement around the marker: the two crossings and their spacing.";
+  ndb.arguments = {action_parameter("frequency", "Frequency", "the position the measurement centres on.", "Hz",
+                                    Access::read_write),
+                   action_parameter("db", "Distance", "the distance below the marker; negative for an N dB up measurement.",
+                                    "dB", Access::read_write)};
+  ndb.results = {action_parameter("left_frequency", "Left frequency", "the lower crossing; no value when the FSH finds none.",
+                                  "Hz", Access::read),
+                 action_parameter("right_frequency", "Right frequency", "the upper crossing; no value when the FSH finds none.",
+                                  "Hz", Access::read),
+                 action_parameter("bandwidth", "Bandwidth", "the spacing of the two crossings; no value when the FSH finds none.",
+                                  "Hz", Access::read)};
+  ndb.long_running = true;
+  ndb.cancellable = true;
+  schema.actions.push_back(std::move(ndb));
 
   device::Stream spectrum;
   spectrum.id = "spectrum";
