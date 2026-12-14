@@ -801,7 +801,7 @@ Extensions:
   `SAN` (−113, queries unanswered, M28) — so the counter test checks protocol and no-value answers only. The Q7k
   hardware tests (two basic, one advanced) pass on the 2026-12-14 evening bench, and the six unit tests replay their
   recordings. daaef41: a pause no longer aborts a query in flight — its late reply had become the marker save reply.
-- Q7m: traces — several layer-2 traces per stream, a Traces tab, overlay or one plot per trace. [ ]
+- Q7m: traces — several layer-2 traces per stream, a Traces tab, overlay or one plot per trace. [x] 1691cc3 (2026-12-14)
   The owner's request (2026-12-14): each trace has a detector and a trace mode on the reference instruments; a separate
   tab should manage traces; with more traces, each on its own plot and all on one plot. Delivers (design in
   measurement.md#traces, protocol.md#layer-2, webui.md#layer-2, device_model.md §5 Device traces): per (client,
