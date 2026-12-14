@@ -782,7 +782,7 @@ Extensions:
   2026-12-14: the alignment (1.85 s, clears `alignment_needed`) and the source round trip pass (external without a
   reference: 3009, stays internal); the spectrum path reports no overrange even with the trace saturated; GNSS and
   position are unverified (no antenna).
-- Q7k: FSH minor settings and the FSH's own marker results. [x] (2026-12-14; in the working tree).
+- Q7k: FSH minor settings and the FSH's own marker results. [x] 05ad7b6 (2026-12-14; hardware tests not run, see below).
   Delivers, per the owner's decisions (fsh.md §2–§5, device model §5 "Device marker results", measurement.md): the
   settings `freq.offset` (`shapes_data` — it shifts the measurement window, the read-back center already carries it),
   `sweep.center_step`, `display.ref_position` (the bench unit takes 0 although the manual says 1–10 and rounds to whole
