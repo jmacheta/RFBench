@@ -823,29 +823,27 @@ TEST_F(RsaHardware, ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached) {
                        "normal trigger")
                   .has_value());
   RunnerRecorder recorder;
-  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
-  struct ResetRunner {
-    std::unique_ptr<DeviceRunner> &runner;
-    ~ResetRunner() { runner.reset(); }
-  } const reset_runner{runner}; // the runner ends before the recorder it reports to, also after a failed assertion
-  RunnerOff const off{*runner, recorder};
+  // A local runner ends before the recorder it reports to, also after a failed assertion.
+  auto const local_runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  DeviceRunner &trigger_runner = *local_runner;
+  RunnerOff const off{trigger_runner, recorder};
   auto const frames_now = [&] {
     std::scoped_lock const lock{recorder.mutex};
     return recorder.frame_count;
   };
-  runner->watch();
+  trigger_runner.watch();
   std::this_thread::sleep_for(1s);
   auto const before = frames_now();
   std::this_thread::sleep_for(3s);
   auto const held = frames_now() - before;
-  ASSERT_TRUE(runner_write(*runner, recorder, {{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
+  ASSERT_TRUE(runner_write(trigger_runner, recorder, {{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
   std::this_thread::sleep_for(1s);
-  auto const on = frames_now();
+  auto const with_generator = frames_now();
   std::this_thread::sleep_for(3s);
-  auto const fired = frames_now() - on;
+  auto const fired = frames_now() - with_generator;
   std::println("[trigger] level {:.0f} dBm: {} frames in 3 s with the generator off, {} with it on", trigger_dbm, held, fired);
   EXPECT_LE(held, 10U) << "the trigger did not hold the sweep (noise spikes give a few frames)";
   EXPECT_GE(fired, 100U) << "the trigger did not fire with the generator on";
-  EXPECT_TRUE(runner_write(*runner, recorder, {{Id{"trigger.mode"}, Value{"auto"}}}).has_value());
+  EXPECT_TRUE(runner_write(trigger_runner, recorder, {{Id{"trigger.mode"}, Value{"auto"}}}).has_value());
 }
 } // namespace
