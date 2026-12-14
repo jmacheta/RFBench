@@ -3,6 +3,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -78,6 +79,56 @@ constexpr std::array<Named, 3> trigger_transitions = {{{.id = "rising", .label =
                                                        {.id = "either", .label = "Either", .value = v::TriggerTransitionEither,
                                                         .tag_value = "vendor:either"}}};
 
+// The vertical units of the schema's unit.power (rsa.md §4): id, label and tag_value are the unit symbol.
+constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = v::SpectrumVerticalUnit_dBm, .tag_value = "dBm"},
+                                         {.id = "W", .label = "W", .value = v::SpectrumVerticalUnit_Watt, .tag_value = "W"},
+                                         {.id = "V", .label = "V", .value = v::SpectrumVerticalUnit_Volt, .tag_value = "V"},
+                                         {.id = "A", .label = "A", .value = v::SpectrumVerticalUnit_Amp, .tag_value = "A"},
+                                         {.id = "dBmV", .label = "dBmV", .value = v::SpectrumVerticalUnit_dBmV, .tag_value = "dBmV"}}};
+
+// The load the levels of the linear units refer to, in ohm (rsa.md §4).
+constexpr double load_ohm = 50.0;
+// dBmV = dBm + 10 log10(load) + 30 dB.
+inline double dbmv_offset_db() { return (10.0 * std::log10(load_ohm)) + 30.0; }
+
+// True for the units that are not dB values (W, V, A).
+inline bool unit_is_linear(v::SpectrumVerticalUnits unit) {
+  return unit == v::SpectrumVerticalUnit_Watt || unit == v::SpectrumVerticalUnit_Volt || unit == v::SpectrumVerticalUnit_Amp;
+}
+
+// A level in dBm, the unit the API holds the reference level in, as the selected vertical unit shows it (50 ohm).
+inline double from_dbm(double dbm, v::SpectrumVerticalUnits unit) {
+  double const watt = std::pow(10.0, (dbm - 30.0) / 10.0);
+  switch (unit) {
+  case v::SpectrumVerticalUnit_Watt:
+    return watt;
+  case v::SpectrumVerticalUnit_Volt:
+    return std::sqrt(watt * load_ohm);
+  case v::SpectrumVerticalUnit_Amp:
+    return std::sqrt(watt / load_ohm);
+  case v::SpectrumVerticalUnit_dBmV:
+    return dbm + dbmv_offset_db();
+  default:
+    return dbm;
+  }
+}
+
+// The inverse of from_dbm; a linear value must be above 0.
+inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
+  switch (unit) {
+  case v::SpectrumVerticalUnit_Watt:
+    return (10.0 * std::log10(level)) + 30.0;
+  case v::SpectrumVerticalUnit_Volt:
+    return (10.0 * std::log10(level * level / load_ohm)) + 30.0;
+  case v::SpectrumVerticalUnit_Amp:
+    return (10.0 * std::log10(level * level * load_ohm)) + 30.0;
+  case v::SpectrumVerticalUnit_dBmV:
+    return level - dbmv_offset_db();
+  default:
+    return level;
+  }
+}
+
 // The table entry of an id, nullptr when the table holds no such id.
 template <std::size_t Count> Named const *find_named(std::array<Named, Count> const &table, std::string_view id) {
   for (Named const &named : table) {
@@ -149,6 +200,14 @@ inline GroupFlags groups_of(std::string_view id) {
       {"attenuation", attenuation_group},
       {"preamp", preamp_group},
       {"detector", detector_group},
+      {"trace[2].enabled", detector_group},
+      {"trace[2].detector", detector_group},
+      {"trace[3].enabled", detector_group},
+      {"trace[3].detector", detector_group},
+      {"vbw", settings_group},
+      {"vbw.enabled", settings_group},
+      {"unit.power", settings_group},
+      {"generator.frequency", center_group},
       {"trigger.mode", trigger_group},
       {"trigger.source", trigger_group},
       {"trigger.slope", trigger_group},
@@ -193,7 +252,9 @@ struct ReadBack {
   bool auto_attenuation = false;
   double attenuation_db = 0; // positive; the library's value is negative
   bool preamp = false;
-  v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
+  std::array<bool, 3> trace_enabled = {true, false, false};
+  std::array<v::SpectrumDetectors, 3> trace_detector = {v::SpectrumDetector_PosPeak, v::SpectrumDetector_PosPeak,
+                                                        v::SpectrumDetector_PosPeak};
   v::TriggerMode trigger_mode = v::freeRun;
   v::TriggerSource trigger_source = v::TriggerSourceExternal;
   v::TriggerTransition trigger_transition = v::TriggerTransitionLH;
@@ -216,6 +277,8 @@ struct Pending {
   double estimate_s = 0;
   device::Grid grid;
   device::Values provenance;
+  std::vector<v::SpectrumTraces> traces; // the enabled traces, trace 1 first, and the unit of their channels
+  std::string unit;
 };
 
 // What a ready wait ended with (acquire.cpp).
@@ -230,6 +293,7 @@ enum class WriteCallKind : std::uint8_t {
   attenuation,
   preamp,
   detector,
+  trace_type,
   trigger_mode,
   trigger_source,
   trigger_transition,
@@ -267,6 +331,12 @@ struct WriteState {
   double rbw_hz = 0;
   std::int64_t points = 0;
   v::SpectrumWindows window = v::SpectrumWindow_Kaiser;
+  bool vbw_enabled = false;
+  double vbw_hz = 0;
+  v::SpectrumVerticalUnits unit = v::SpectrumVerticalUnit_dBm;
+  std::array<bool, 3> trace_enabled{};
+  std::array<v::SpectrumDetectors, 3> trace_detector{};
+  std::array<std::optional<std::size_t>, 3> trace_call; // the call index of traces 2 and 3 (§2e step 3)
   bool auto_attenuation = false;
   bool generator_on = false;
   std::optional<double> level_dbm;
@@ -359,6 +429,8 @@ private:
                                                  WriteState &state) const;
   [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
+  [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                     WriteState &state);
   [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
@@ -375,6 +447,7 @@ private:
   device::Result<void> start_measurement();
   device::Result<void> arm_acquisition();
   device::Result<device::Frame> take_trace(Pending acquisition);
+  [[nodiscard]] std::vector<v::SpectrumTraces> enabled_traces() const;
   device::Result<void> finish_pending(device::Progress &progress);
   device::Result<void> poll_status(device::Sink &sink);
 

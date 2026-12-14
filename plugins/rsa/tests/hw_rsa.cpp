@@ -846,4 +846,106 @@ TEST_F(RsaHardware, ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached) {
   EXPECT_GE(fired, 100U) << "the trigger did not fire with the generator on";
   EXPECT_TRUE(runner_write(trigger_runner, recorder, {{Id{"trigger.mode"}, Value{"auto"}}}).has_value());
 }
+// Writes a set of values when the scope ends, also when the test fails: the test's own start state comes back.
+class RestoreOnExit {
+public:
+  RestoreOnExit(Device &device, Values values) : device(device), values(std::move(values)) {}
+  ~RestoreOnExit() {
+    BenchSink quiet;
+    std::ignore = device.write(values, quiet);
+  }
+  RestoreOnExit(RestoreOnExit const &) = delete;
+  RestoreOnExit &operator=(RestoreOnExit const &) = delete;
+  RestoreOnExit(RestoreOnExit &&) = delete;
+  RestoreOnExit &operator=(RestoreOnExit &&) = delete;
+
+private:
+  Device &device;
+  Values values;
+};
+
+// The maximum of a frame's channel.
+double channel_max(Frame const &frame, std::size_t channel) {
+  auto const &data = std::get<std::vector<float>>(frame.channels.at(channel).data);
+  return static_cast<double>(std::ranges::max(data));
+}
+
+// Q7h on the bench (rsa.md §4): the device's own V and dBmV traces of the generator tone match the plugin's conversion
+// of its dBm trace (50 ohm), the reference level reads back in the unit, trace 2 joins the frame and the VBW reads back.
+// Needs rsa_loopback_<dB>db.
+TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  open();
+  RestoreOnExit const restore{*device,
+                              {{Id{"generator.output"}, Value{false}},
+                               {Id{"unit.power"}, Value{"dBm"}},
+                               {Id{"trace[2].enabled"}, Value{false}},
+                               {Id{"vbw.enabled"}, Value{false}}}};
+  ASSERT_TRUE(write_ok({{Id{"unit.power"}, Value{"dBm"}},
+                        {Id{"trace[2].enabled"}, Value{false}},
+                        {Id{"vbw.enabled"}, Value{false}},
+                        {Id{"sweep.center"}, Value{1e9}},
+                        {Id{"sweep.span"}, Value{10e6}},
+                        {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                        {Id{"rbw"}, Value{100e3}},
+                        {Id{"ref_level"}, Value{-30.0}},
+                        {Id{"generator.level"}, Value{-20.0}},
+                        {Id{"generator.output"}, Value{true}}},
+                       "start state")
+                  .has_value());
+  auto report = write_ok({{Id{"detector"}, Value{"peak"}}}, "dBm");
+  ASSERT_TRUE(report.has_value());
+  auto frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  double const tone_dbm = channel_max(*frame, 0);
+
+  report = write_ok({{Id{"unit.power"}, Value{"V"}}}, "V");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->channels.at(0).unit, "V");
+  double const tone_v = channel_max(*frame, 0);
+  double const expected_v = std::sqrt(std::pow(10.0, (tone_dbm - 30.0) / 10.0) * 50.0);
+  auto const reference = device->write({{Id{"ref_level"}, Value{std::sqrt(std::pow(10.0, (-30.0 - 30.0) / 10.0) * 50.0)}}}, sink);
+  ASSERT_TRUE(reference.has_value());
+  auto const *const reference_v = std::get_if<double>(&reference->results.at(0).value);
+  std::println("[unit V] tone {:.2f} dBm -> {:.4g} V expected, the device shows {:.4g} V ({:+.2f} dB); ref_level reads {:.4g} V ({})",
+               tone_dbm, expected_v, tone_v, 20.0 * std::log10(tone_v / expected_v), reference_v != nullptr ? *reference_v : 0.0,
+               static_cast<int>(reference->results.at(0).outcome));
+  EXPECT_NEAR(20.0 * std::log10(tone_v / expected_v), 0.0, 1.0);
+  ASSERT_NE(reference_v, nullptr);
+  EXPECT_NEAR(*reference_v, 7.071e-3, 7.071e-5);
+
+  report = write_ok({{Id{"unit.power"}, Value{"dBmV"}}}, "dBmV");
+  ASSERT_TRUE(report.has_value());
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  double const tone_dbmv = channel_max(*frame, 0);
+  std::println("[unit dBmV] the device shows {:.2f} dBmV, dBm + 46.99 is {:.2f}", tone_dbmv, tone_dbm + 46.99);
+  EXPECT_NEAR(tone_dbmv, tone_dbm + 46.99, 1.0);
+
+  report = write_ok({{Id{"unit.power"}, Value{"dBm"}},
+                     {Id{"trace[2].enabled"}, Value{true}},
+                     {Id{"trace[2].detector"}, Value{"rms"}},
+                     {Id{"vbw.enabled"}, Value{true}},
+                     {Id{"vbw"}, Value{1e3}}},
+                    "trace 2 and VBW");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  for (auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
+  }
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  ASSERT_EQ(frame->channels.size(), 2U);
+  EXPECT_EQ(frame->channels.at(1).id, "trace[2]");
+  double const peak = channel_max(*frame, 0);
+  double const rms = channel_max(*frame, 1);
+  std::println("[trace 2] peak {:.2f} dBm, rms {:.2f} dBm (tone at dBm {:.2f})", peak, rms, tone_dbm);
+  EXPECT_NEAR(peak, tone_dbm, 2.0);
+  EXPECT_NEAR(rms, peak, 3.0); // a CW tone: the rms and peak detectors agree within the RBW shape
+}
 } // namespace

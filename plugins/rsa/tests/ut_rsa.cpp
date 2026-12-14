@@ -1,6 +1,7 @@
 // The rsa plugin on the scripted fake of the vendor library (doc/plugins/rsa.md §2b): statuses and values are scripted and every call is
 // logged with its arguments. No test needs the analyzer.
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -156,6 +157,11 @@ bool values_equal_for_test(Value const &first, Value const &second) {
 double real(Values const &values, std::string_view id) {
   auto const *value = find(values, id);
   return value != nullptr && std::holds_alternative<double>(*value) ? std::get<double>(*value) : std::nan("");
+}
+
+Parameter const *parameter_of(Schema const &schema, std::string_view id) {
+  auto const found = std::ranges::find_if(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; });
+  return found == schema.parameters.end() ? nullptr : &*found;
 }
 
 WriteResult const &result_for(WriteReport const &report, std::string_view id) {
@@ -400,7 +406,7 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
       "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
       "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings",
       "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
-      "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
+      "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
       "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerPositionPercent", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
       "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
   EXPECT_EQ(names(fake().calls()), expected);
@@ -616,6 +622,187 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   auto const coerced = written({{Id{"rbw"}, Value{4e3}}});
   EXPECT_EQ(result_for(coerced, "rbw").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(coerced, "rbw").value), 3e3);
+}
+
+// Q7h (rsa.md §4): vbw and vbw.enabled go into the one SPECTRUM_SetSettings; the read-back is Spectrum_Settings.vbw
+// (the fake's actualVBW reads 0, as the bench's does); a vbw outside minVBW..maxVBW is coerced.
+TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
+  open();
+  EXPECT_EQ(std::get<bool>(*find(values({"vbw.enabled"}), "vbw.enabled")), false);
+  fake().clear_calls();
+  auto const report = written({{Id{"vbw"}, Value{30e3}}, {Id{"vbw.enabled"}, Value{true}}, {Id{"rbw"}, Value{100e3}}});
+  EXPECT_EQ(result_for(report, "vbw").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(report, "vbw.enabled").outcome, Outcome::applied);
+  EXPECT_EQ(fake().count_of("SPECTRUM_SetSettings"), 1) << "one call for every sweep entry";
+  auto const calls = fake().calls();
+  EXPECT_NE(calls.at(static_cast<std::size_t>(position(calls, "SPECTRUM_SetSettings"))).find("vbw=30000 vbw_on=1"), std::string::npos);
+  auto const back = values({"vbw", "vbw.enabled"});
+  EXPECT_DOUBLE_EQ(real(back, "vbw"), 30e3) << "Spectrum_Settings.vbw, not actualVBW (0)";
+  EXPECT_EQ(std::get<bool>(*find(back, "vbw.enabled")), true);
+  auto const high = written({{Id{"vbw"}, Value{1e9}}});
+  EXPECT_EQ(result_for(high, "vbw").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(high, "vbw").value), 10e6);
+  auto const low = written({{Id{"vbw"}, Value{0.5}}});
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(low, "vbw").value), 1.0);
+  fake().clear_calls();
+  auto const bad = written({{Id{"vbw"}, Value{std::nan("")}}, {Id{"vbw.enabled"}, Value{std::string{"on"}}}});
+  EXPECT_EQ(result_for(bad, "vbw").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(bad, "vbw.enabled").outcome, Outcome::rejected);
+  EXPECT_FALSE(contains(fake().calls(), "SPECTRUM_SetSettings"));
+  auto const off = written({{Id{"vbw.enabled"}, Value{false}}});
+  EXPECT_EQ(result_for(off, "vbw.enabled").outcome, Outcome::applied);
+  auto const &schema = dev().schema();
+  auto const *const vbw = parameter_of(schema, "vbw");
+  ASSERT_NE(vbw, nullptr);
+  EXPECT_EQ(vbw->tag, "spectrum.vbw");
+  EXPECT_TRUE(vbw->shapes_data);
+  EXPECT_DOUBLE_EQ(vbw->ranges.at(0).max, 10e6);
+}
+
+// Q7h: trace[2] and trace[3] are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's
+// channels follow, and a frame carries exactly the enabled traces, each read by its own SPECTRUM_GetTrace.
+TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
+  open();
+  auto const channels = [&] { return dev().schema().streams.at(0).channels; };
+  EXPECT_EQ(channels(), (std::vector<Id>{"trace[1]"}));
+  auto const initial = values({"trace[2].enabled", "trace[2].detector", "trace[3].detector"});
+  EXPECT_EQ(std::get<bool>(*find(initial, "trace[2].enabled")), false);
+  EXPECT_EQ(std::get<std::string>(*find(initial, "trace[2].detector")), "neg_peak");
+  EXPECT_EQ(std::get<std::string>(*find(initial, "trace[3].detector")), "rms");
+
+  fake().clear_calls();
+  auto const detector_only = written({{Id{"trace[2].detector"}, Value{std::string{"sample"}}}});
+  EXPECT_FALSE(detector_only.schema_changed) << "no trace was enabled or disabled";
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetTraceType(1,0,3)"));
+
+  fake().clear_calls();
+  auto const enable = written({{Id{"trace[3].enabled"}, Value{true}}, {Id{"trace[3].detector"}, Value{std::string{"peak"}}},
+                               {Id{"trace[2].enabled"}, Value{true}}});
+  EXPECT_TRUE(enable.schema_changed);
+  EXPECT_EQ(result_for(enable, "trace[3].enabled").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(enable, "trace[3].detector").outcome, Outcome::applied);
+  EXPECT_EQ(fake().count_of("SPECTRUM_SetTraceType"), 2) << "one call per trace";
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetTraceType(2,1,0)"));
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetTraceType(1,1,3)"));
+  EXPECT_EQ(channels(), (std::vector<Id>{"trace[1]", "trace[2]", "trace[3]"}));
+
+  fake().clear_calls();
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_GetTrace(0,801)"));
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_GetTrace(1,801)"));
+  EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_GetTrace(2,801)"));
+  EXPECT_EQ(fake().count_of("SPECTRUM_GetTraceInfo"), 1);
+  Frame const frame = probe.frames().at(0);
+  ASSERT_EQ(frame.channels.size(), 3U);
+  for (auto const [index, expected] : enumerate(std::array<float, 3>{-100.0F, -90.0F, -80.0F})) {
+    EXPECT_EQ(frame.channels[static_cast<std::size_t>(index)].id, "trace[" + std::to_string(index + 1) + "]");
+    EXPECT_FLOAT_EQ(std::get<std::vector<float>>(frame.channels[static_cast<std::size_t>(index)].data)[0], expected);
+  }
+  EXPECT_EQ(std::get<bool>(*find(frame.provenance, "trace[2].enabled")), true);
+
+  auto const disable = written({{Id{"trace[2].enabled"}, Value{false}}});
+  EXPECT_TRUE(disable.schema_changed);
+  EXPECT_EQ(channels(), (std::vector<Id>{"trace[1]", "trace[3]"}));
+  fake().clear_calls();
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_FALSE(contains(fake().calls(), "SPECTRUM_GetTrace(1,")) << "a disabled trace is never read";
+  Frame const second = probe.frames().at(1);
+  ASSERT_EQ(second.channels.size(), 2U);
+  EXPECT_EQ(second.channels[1].id, "trace[3]");
+  EXPECT_FLOAT_EQ(std::get<std::vector<float>>(second.channels[1].data)[0], -80.0F);
+  EXPECT_FALSE(written({{Id{"trace[2].enabled"}, Value{false}}}).schema_changed) << "no change";
+  auto const bad = written({{Id{"trace[2].enabled"}, Value{std::string{"yes"}}}, {Id{"trace[3].detector"}, Value{std::string{"x"}}}});
+  EXPECT_EQ(result_for(bad, "trace[2].enabled").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(bad, "trace[3].detector").outcome, Outcome::rejected);
+}
+
+// Q7h (device model §5 Units): unit.power sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the
+// reference level converts between dBm (the API) and the unit at 50 ohm; the frame channel carries the unit symbol.
+TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsTheFrame) {
+  open();
+  struct Row {
+    char const *id;
+    int vendor;
+    double zero_dbm_level; // the reference level 0 dBm in the unit
+    double ref_in_unit;    // written in the unit
+    double ref_dbm;        // what the library gets
+  };
+  double const dbmv = (10.0 * std::log10(50.0)) + 30.0;
+  std::vector<Row> const rows = {
+      {"W", 1, 1e-3, 1e-6, -30.0},
+      {"V", 2, std::sqrt(1e-3 * 50.0), 0.1, (10.0 * std::log10(0.01 / 50.0)) + 30.0},
+      {"A", 3, std::sqrt(1e-3 / 50.0), 1e-3, (10.0 * std::log10(1e-6 * 50.0)) + 30.0},
+      {"dBmV", 4, dbmv, 20.0, 20.0 - dbmv},
+      {"dBm", 0, 0.0, -20.0, -20.0},
+  };
+  EXPECT_EQ(real(values({"ref_level"}), "ref_level"), 0.0);
+  for (Row const &row : rows) {
+    fake().reference = 0;
+    fake().clear_calls();
+    auto const report = written({{Id{"unit.power"}, Value{std::string{row.id}}}});
+    EXPECT_TRUE(report.schema_changed) << row.id;
+    EXPECT_EQ(result_for(report, "unit.power").outcome, Outcome::applied) << row.id;
+    auto const calls = fake().calls();
+    EXPECT_NE(calls.at(static_cast<std::size_t>(position(calls, "SPECTRUM_SetSettings"))).find("unit=" + std::to_string(row.vendor)), std::string::npos) << row.id;
+    EXPECT_FALSE(contains(calls, "CONFIG_SetReferenceLevel")) << "the unit write leaves the level";
+    EXPECT_NEAR(real(values({"ref_level"}), "ref_level"), row.zero_dbm_level, 1e-9) << row.id;
+    auto const &schema = dev().schema();
+    auto const *const level = parameter_of(schema, "ref_level");
+    EXPECT_EQ(level->unit, row.id);
+    if (std::string_view{row.id} == "W") {
+      EXPECT_NEAR(level->ranges.at(0).max, 1.0, 1e-12); // +30 dBm
+      EXPECT_NEAR(level->ranges.at(0).min, 1e-16, 1e-24); // -130 dBm
+    }
+    EXPECT_EQ(std::get<std::string>(*find(values({"unit.power"}), "unit.power")), row.id);
+    EXPECT_FALSE(written({{Id{"unit.power"}, Value{std::string{row.id}}}}).schema_changed) << "the same unit again";
+
+    auto const level_write = written({{Id{"ref_level"}, Value{row.ref_in_unit}}});
+    EXPECT_EQ(result_for(level_write, "ref_level").outcome, Outcome::applied) << row.id;
+    EXPECT_NEAR(fake().reference, row.ref_dbm, 1e-9) << row.id;
+    EXPECT_NEAR(real(values({"ref_level"}), "ref_level"), row.ref_in_unit, std::abs(row.ref_in_unit) * 1e-9) << row.id;
+    ASSERT_TRUE(acquire_until(probe.frames().size() + 1).has_value());
+    EXPECT_EQ(probe.frames().back().channels.at(0).unit, row.id);
+    EXPECT_EQ(std::get<std::string>(*find(probe.frames().back().provenance, "unit.power")), row.id);
+  }
+  // a linear unit has no level at or below 0; the unit and the level may come in one write, in request order
+  written({{Id{"unit.power"}, Value{std::string{"W"}}}});
+  fake().clear_calls();
+  auto const bad = written({{Id{"ref_level"}, Value{0.0}}, {Id{"ref_level"}, Value{-1e-3}}});
+  EXPECT_EQ(bad.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(bad.results[1].outcome, Outcome::rejected);
+  EXPECT_FALSE(contains(fake().calls(), "CONFIG_SetReferenceLevel"));
+  auto const clamped = written({{Id{"ref_level"}, Value{1e-30}}});
+  EXPECT_EQ(result_for(clamped, "ref_level").outcome, Outcome::coerced) << "below -130 dBm";
+  EXPECT_NEAR(fake().reference, -130.0, 1e-9);
+  auto const both = written({{Id{"unit.power"}, Value{std::string{"dBm"}}}, {Id{"ref_level"}, Value{-40.0}}});
+  EXPECT_EQ(result_for(both, "ref_level").outcome, Outcome::applied);
+  EXPECT_NEAR(fake().reference, -40.0, 1e-9);
+  EXPECT_FALSE(written({{Id{"ref_level"}, Value{-1.0}}}).schema_changed) << "a negative dBm level is fine";
+  auto const unknown = written({{Id{"unit.power"}, Value{std::string{"dBuV"}}}});
+  EXPECT_EQ(result_for(unknown, "unit.power").outcome, Outcome::rejected);
+  EXPECT_FALSE(unknown.schema_changed);
+  EXPECT_NEAR(real(values({"display.range"}), "display.range"), 100.0, 0) << "dB values stay dB";
+}
+
+// Q7h: generator.frequency is the read-only center frequency, present with the generator only.
+TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) {
+  open();
+  EXPECT_DOUBLE_EQ(real(values({"generator.frequency"}), "generator.frequency"), 1.5e9);
+  written({{Id{"sweep.center"}, Value{2.25e9}}});
+  EXPECT_DOUBLE_EQ(real(values({"generator.frequency"}), "generator.frequency"), 2.25e9);
+  auto const &schema = dev().schema();
+  auto const *const frequency = parameter_of(schema, "generator.frequency");
+  ASSERT_NE(frequency, nullptr);
+  EXPECT_EQ(frequency->access, Access::read);
+  EXPECT_EQ(frequency->tag, "generator.frequency");
+  EXPECT_EQ(frequency->unit, "Hz");
+  EXPECT_TRUE(frequency->shapes_data);
+  EXPECT_EQ(result_for(written({{Id{"generator.frequency"}, Value{1e9}}}), "generator.frequency").outcome, Outcome::rejected);
+  device.reset();
+  EXPECT_TRUE(wait_until_released(5s));
+  fake().generator_installed = false;
+  open();
+  EXPECT_EQ(parameter_of(dev().schema(), "generator.frequency"), nullptr);
 }
 
 // Q7h (rsa.md §4, unverified on hardware): the five trigger entries send one TRIG_Set each with its vendor enum or
@@ -897,7 +1084,7 @@ TEST_F(Rsa, ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings) 
   ASSERT_EQ(calls.size(), 4U);
   EXPECT_EQ(calls[0], "DEVICE_Stop");
   EXPECT_EQ(calls[1], "CONFIG_SetReferenceLevel(-20)");
-  EXPECT_EQ(calls[2], "SPECTRUM_SetSettings(span=1000000 rbw=1000 points=1001 window=0 unit=0)") << "one call, at the first sweep entry";
+  EXPECT_EQ(calls[2], "SPECTRUM_SetSettings(span=1000000 rbw=1000 points=1001 window=0 vbw=0 vbw_on=0 unit=0)") << "one call, at the first sweep entry";
   EXPECT_EQ(calls[3], "CONFIG_SetRFPreampEnable(1)");
   EXPECT_FALSE(fake().running);
 

@@ -46,7 +46,7 @@ public:
   bool gnss_installed = true;
   double min_center = 9e3;
   double max_center = 7.5e9;
-  v::Spectrum_Limits limits{7.5e9, 1e3, 10e6, 10.0, 0, 0, 64001, 801};
+  v::Spectrum_Limits limits{7.5e9, 1e3, 10e6, 10.0, 10e6, 1.0, 64001, 801};
   v::Spectrum_TraceInfo trace_info{0, 0};
   std::vector<float> levels;            // the trace; empty: a ramp of traceLength points
   std::optional<int> trace_points;      // what SPECTRUM_GetTrace reports as written, when not the requested count
@@ -99,7 +99,12 @@ public:
     generator_installed = gnss_installed = true;
     min_center = 9e3;
     max_center = 7.5e9;
-    limits = {7.5e9, 1e3, 10e6, 10.0, 0, 0, 64001, 801};
+    limits = {7.5e9, 1e3, 10e6, 10.0, 10e6, 1.0, 64001, 801};
+    trace_enabled[0] = true;
+    trace_enabled[1] = trace_enabled[2] = false;
+    trace_detector[0] = v::SpectrumDetector_PosPeak;
+    trace_detector[1] = v::SpectrumDetector_NegPeak;
+    trace_detector[2] = v::SpectrumDetector_AverageVRMS;
     trace_info = {0, 0};
     levels.clear();
     trace_points.reset();
@@ -432,6 +437,7 @@ struct Calls {
     if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetSettings", "span=" + Fake::num(set.span) + " rbw=" + Fake::num(set.rbw) +
                                                                " points=" + std::to_string(set.traceLength) +
                                                                " window=" + std::to_string(static_cast<int>(set.window)) +
+                                                               " vbw=" + Fake::num(set.vbw) + " vbw_on=" + std::to_string(set.enableVBW) +
                                                                " unit=" + std::to_string(static_cast<int>(set.verticalUnit)));
         s) {
       return s;
@@ -447,6 +453,7 @@ struct Calls {
     out->actualStartFreq = fake().center - out->span / 2;
     out->actualStopFreq = fake().center + out->span / 2;
     out->actualRBW = fake().coerced_rbw(out->rbw);
+    out->actualVBW = 0; // the bench reads 0 even with the VBW on (rsa.md §3)
     out->actualFreqStepSize = out->span / (out->traceLength - 1);
     return v::noError;
   }
@@ -495,15 +502,17 @@ struct Calls {
     }
     return v::noError;
   }
-  static v::ReturnStatus SPECTRUM_GetTrace(v::SpectrumTraces, int max_points, float *data, int *out_points) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetTrace", std::to_string(max_points)); s) {
+  // Trace 2 and 3 read 10 and 20 above trace 1; a disabled trace returns status 0 and zeros (bench 2026-12-14).
+  static v::ReturnStatus SPECTRUM_GetTrace(v::SpectrumTraces trace, int max_points, float *data, int *out_points) {
+    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetTrace", std::to_string(static_cast<int>(trace)) + "," + std::to_string(max_points)); s) {
       return s;
     }
     fake().pending = false;
     int const points = fake().trace_points.value_or(max_points);
     for (auto const point : iota(0, std::min(points, max_points))) {
       auto const index = static_cast<std::size_t>(point);
-      data[point] = index < fake().levels.size() ? fake().levels[index] : -100.0F + 0.01F * static_cast<float>(point);
+      float const level = index < fake().levels.size() ? fake().levels[index] : -100.0F + 0.01F * static_cast<float>(point);
+      data[point] = fake().trace_enabled[trace] ? level + (10.0F * static_cast<float>(trace)) : 0.0F;
     }
     *out_points = points;
     return v::noError;

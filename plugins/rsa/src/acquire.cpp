@@ -133,8 +133,22 @@ Result<void> RsaDevice::arm_acquisition() {
                           .stop = read_back.settings.actualStopFreq,
                           .count = static_cast<std::uint32_t>(read_back.settings.traceLength)};
   acquisition.provenance = provenance_now();
+  acquisition.traces = enabled_traces();
+  acquisition.unit = name_of(units, read_back.settings.verticalUnit);
   pending = std::move(acquisition);
   return {};
+}
+
+// The traces of the stream (§2f): trace 1 and each enabled trace after it, in order.
+std::vector<v::SpectrumTraces> RsaDevice::enabled_traces() const {
+  std::vector<v::SpectrumTraces> out{v::SpectrumTrace1};
+  if (read_back.trace_enabled[1]) {
+    out.push_back(v::SpectrumTrace2);
+  }
+  if (read_back.trace_enabled[2]) {
+    out.push_back(v::SpectrumTrace3);
+  }
+  return out;
 }
 
 // Reads the trace of the ready acquisition into a frame (§2f step 5).
@@ -142,15 +156,19 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   last_duration = clock.now() - acquisition.start;
   last_duration_sequence = acquisition.settings_sequence;
   auto const points = static_cast<int>(acquisition.grid.count);
-  std::vector<float> data(acquisition.grid.count);
-  int out = 0;
-  if (auto const checked = check("SPECTRUM_GetTrace", api.SPECTRUM_GetTrace(v::SpectrumTrace1, points, data.data(), &out)); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if (out != points) {
-    return std::unexpected{Error{.code = Code::device_error,
-                                 .message = "RSA SPECTRUM_GetTrace returned " + std::to_string(out) + " points, not " + std::to_string(points),
-                                 .id = {}}};
+  std::vector<Channel> channels;
+  for (v::SpectrumTraces const trace : acquisition.traces) { // a disabled trace is never read: it returns zeros (§3)
+    std::vector<float> data(acquisition.grid.count);
+    int out = 0;
+    if (auto const checked = check("SPECTRUM_GetTrace", api.SPECTRUM_GetTrace(trace, points, data.data(), &out)); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    if (out != points) {
+      return std::unexpected{Error{.code = Code::device_error,
+                                   .message = "RSA SPECTRUM_GetTrace returned " + std::to_string(out) + " points, not " + std::to_string(points),
+                                   .id = {}}};
+    }
+    channels.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = acquisition.unit, .data = std::move(data)});
   }
   v::Spectrum_TraceInfo trace_info{};
   if (auto const checked = check("SPECTRUM_GetTraceInfo", api.SPECTRUM_GetTraceInfo(&trace_info)); !checked.has_value()) {
@@ -167,7 +185,7 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   frame.time_start = acquisition.time_start;
   frame.time = std::chrono::system_clock::now();
   frame.x = Axis{.points = acquisition.grid, .unit = "Hz"};
-  frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(data)});
+  frame.channels = std::move(channels);
   frame.provenance = acquisition.provenance;
   frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
   frame.complete = true;

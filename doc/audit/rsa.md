@@ -9,7 +9,7 @@ The RSA507A has no panel at all; "panel" = Tektronix SignalVu-PC (unverified lis
 Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/center/span/points`, `rbw`, `window`, `ref_level`, `display.range` (plugin copy),
 `attenuation(.auto)`, `preamp`, `detector`, `generator.output/level` (when the tracking generator is installed), `continuous`, `single_sweep`, `info.*`,
 `status.over_temperature/warmed_up/alignment_needed`, `gnss.antenna_power` (read-only), stream `spectrum` (`trace[1]`); since Q7h (2026-12-14) also `trigger.mode/source/slope/level/position`
-(tag `spectrum.trigger`, **unverified** — the RSA is not attached). Exported by HDR but not in the seam at the audit (44 members; 54 since Q7h): see below.
+(tag `spectrum.trigger`, **unverified** — the RSA is not attached), `vbw`, `vbw.enabled`, `unit.power`, `trace[2/3].enabled/.detector` and `generator.frequency`. Exported by HDR but not in the seam at the audit (44 members; 54 since Q7h): see below.
 
 ## Frequency, bandwidth, amplitude
 
@@ -17,9 +17,9 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 | --- | --- | --- | --- | --- |
 | Center/start/stop/span, points (801-64001) | `CONFIG_SetCenterFreq`, `SPECTRUM_SetSettings` span, `traceLength` (HDR) | yes | none | - |
 | RBW and window | `rbw`, `window` kaiser, mil_6db, blackman_harris, rectangle, flat_top, hann (HDR `SpectrumWindows`) | yes | none | - |
-| VBW | `enableVBW`, `vbw` in `Spectrum_Settings` (HDR) | none (RS row "later") | video bandwidth | Q7h |
+| VBW | `enableVBW`, `vbw` in `Spectrum_Settings` (HDR) | `vbw`, `vbw.enabled` (tag `spectrum.vbw`) | closed: Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 | Reference level, attenuation, preamp | `CONFIG_*` (HDR) | yes | none | - |
-| Vertical unit | `Spectrum_Settings.verticalUnit`: dBm, Watt, Volt, Amp, dBmV (HDR `SpectrumVerticalUnits`) | fixed dBm at open (AF Units) | selectable unit; the unit-follows-axis rule exists (FSH `unit.power`) | Q7h |
+| Vertical unit | `Spectrum_Settings.verticalUnit`: dBm, Watt, Volt, Amp, dBmV (HDR `SpectrumVerticalUnits`) | `unit.power` (tag `spectrum.level_unit`); `ref_level` and the frame channels follow it, the plugin converts the dBm API level at 50 Ω | closed: Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 | External reference gain/level offset | none in HDR | n/a | - | - |
 | Zero span | not in the spectrum call (span 0 not accepted: `minSpan`); IQ block gives it | none | level vs time | Q3 (from IQ) |
 | Sweep time | none (HDR) | n/a | not offered by the API | - |
@@ -29,7 +29,7 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
 | Trigger mode, source (external, IF power level, time), transition, IF power level, position, time | `TRIG_SetTriggerMode`, `...Source`, `...Transition`, `...IFPowerTriggerLevel`, `...PositionPercent`, `...TriggerTime`, `TRIG_ForceTrigger` (HDR) | `trigger.mode`, `trigger.source`, `trigger.slope`, `trigger.level`, `trigger.position` (Q7h, tag `spectrum.trigger`; **unverified** — the RSA is not attached) | closed for the shared ids; `TRIG_SetTriggerTime` and `TRIG_ForceTrigger` are not offered (the device model's trigger set names no shared id); whether a trigger gates the swept `SPECTRUM_AcquireTrace` stays unverified (PR) | Q7h (done 2026-12-14, unverified) |
-| Three traces with detectors (pos peak, neg peak, sample, average V RMS) | `SPECTRUM_SetTraceType` Trace1-3 (HDR) | `trace[1]` only (RS "later": `trace[2/3].enabled`, `.detector`) | trace 2, 3: three detectors at once | Q7h |
+| Three traces with detectors (pos peak, neg peak, sample, average V RMS) | `SPECTRUM_SetTraceType` Trace1-3 (HDR) | `trace[1]`, `trace[2/3].enabled` and `.detector` (a schema change when the enabled set changes) | closed: Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 | Trace hold/average in the device | none: `SpectrumTraces` is only Trace1-3, each with a detector (HDR) | n/a | max hold, min hold, average run in layer 2 (Q6/server), not in the device | - |
 | Run/stop | `DEVICE_Run/Stop`, `SPECTRUM_Enable` | yes | none | - |
 | Trace info, acquisition status | `SPECTRUM_GetTraceInfo` `acqDataStatus`: ADC overrange, ref osc unlock, low supply, data lost (RS §2b) | read internally | the flags are not shown to the user | Q7i |
@@ -63,12 +63,11 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Tracking generator on/off, level | `TRKGEN_SetEnable`, `TRKGEN_SetOutputLevel` (HDR) | yes | the API has no generator frequency: it follows the center frequency (RS §4 `generator.frequency` row "later" read-only) | Q7h (expose read-only) |
+| Tracking generator on/off, level | `TRKGEN_SetEnable`, `TRKGEN_SetOutputLevel` (HDR) | yes | the API has no generator frequency: it follows the center frequency (RS §4) | closed: read-only `generator.frequency` = the center, Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 
 ## Summary
 
-Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (unverified). Partial: reference/GNSS (antenna power only), status. Missing: VBW,
-traces 2-3, vertical unit, DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation, GNSS position, reference source
+Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (unverified). Partial: reference/GNSS (antenna power only), status. Missing: DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation, GNSS position, reference source
 selection, power/battery, alignment action. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 lists `reference.source`
-(`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` is already a seam member, called at open; (3) the doc lists
-`trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows and the schema agrees (`trigger.*` was delivered by Q7h, unverified; `trace[2/3]`, `vbw` and `iq.*` stay later rows).
+(`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` is already a seam member, called at open; (3) the doc listed
+`trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows; Q7h delivered `trigger.*` (unverified), `trace[2/3]` and `vbw`, and `iq.*` stays a later row.

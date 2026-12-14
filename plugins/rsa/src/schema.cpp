@@ -36,11 +36,20 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
   if (id == "rbw") {
     return Value{settings.actualRBW};
   }
+  if (id == "vbw") {
+    return Value{settings.vbw}; // not actualVBW: it reads 0 with the VBW on (rsa.md §3)
+  }
+  if (id == "vbw.enabled") {
+    return Value{settings.enableVBW};
+  }
+  if (id == "unit.power") {
+    return Value{name_of(units, settings.verticalUnit)};
+  }
   if (id == "window") {
     return Value{name_of(windows, settings.window)};
   }
   if (id == "ref_level") {
-    return Value{read_back.reference_dbm};
+    return Value{from_dbm(read_back.reference_dbm, settings.verticalUnit)};
   }
   if (id == "display.range") {
     return Value{display_range_db};
@@ -55,7 +64,16 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{read_back.preamp};
   }
   if (id == "detector") {
-    return Value{name_of(detectors, read_back.detector)};
+    return Value{name_of(detectors, read_back.trace_detector[0])};
+  }
+  for (std::size_t const slot : {1U, 2U}) {
+    std::string const prefix = "trace[" + std::to_string(slot + 1) + "].";
+    if (id == prefix + "enabled") {
+      return Value{read_back.trace_enabled[slot]};
+    }
+    if (id == prefix + "detector") {
+      return Value{name_of(detectors, read_back.trace_detector[slot])};
+    }
   }
   if (id == "trigger.mode") {
     return Value{name_of(trigger_modes, read_back.trigger_mode)};
@@ -81,6 +99,9 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
       return Value{generator_level_copy.value()};
     }
     return Value{};
+  }
+  if (id == "generator.frequency") {
+    return Value{read_back.center_hz}; // the generator follows the center; the API has no generator frequency (§4)
   }
   if (id == "continuous") {
     return Value{continuous};
@@ -192,9 +213,22 @@ Schema RsaDevice::build_schema() const {
     window.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = ""});
   }
   list.push_back(std::move(window));
+  auto vbw = make("vbw", "VBW", "the video bandwidth; it applies while vbw.enabled is on (the library has no automatic VBW).", Type::real,
+                  Access::read_write, "Hz", true, "spectrum.vbw");
+  vbw.ranges = {Range{.min = limits.minVBW, .max = limits.maxVBW, .step = 0}};
+  vbw.log_scale = true;
+  list.push_back(std::move(vbw));
+  list.push_back(make("vbw.enabled", "VBW enabled", "applies the video bandwidth to the trace.", Type::boolean, Access::read_write, "", true, ""));
+  auto unit = make("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.", Type::choice,
+                   Access::read_write, "", true, "spectrum.level_unit");
+  for (Named const &named : units) {
+    unit.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
+  }
+  list.push_back(std::move(unit));
+  auto const level_unit = read_back.settings.verticalUnit;
   auto reference = make("ref_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
-                        Access::read_write, "dBm", true, "spectrum.ref_level");
-  reference.ranges = {Range{.min = min_ref_level_dbm, .max = max_ref_level_dbm, .step = 0}};
+                        Access::read_write, name_of(units, level_unit), true, "spectrum.ref_level");
+  reference.ranges = {Range{.min = from_dbm(min_ref_level_dbm, level_unit), .max = from_dbm(max_ref_level_dbm, level_unit), .step = 0}};
   list.push_back(std::move(reference));
   auto display_range = make("display.range", "Display range", "the level span from the reference level down.", Type::real,
                             Access::read_write, "dB", false, "spectrum.display_range");
@@ -215,6 +249,17 @@ Schema RsaDevice::build_schema() const {
     detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
   }
   list.push_back(std::move(detector));
+  for (int const trace : {2, 3}) {
+    std::string const prefix = "trace[" + std::to_string(trace) + "].";
+    list.push_back(make(prefix + "enabled", "Trace " + std::to_string(trace), "adds this trace to the spectrum stream.", Type::boolean,
+                        Access::read_write, "", true, ""));
+    auto trace_detector = make(prefix + "detector", "Trace " + std::to_string(trace) + " detector",
+                               "what trace " + std::to_string(trace) + " holds per point.", Type::choice, Access::read_write, "", true, "");
+    for (Named const &named : detectors) {
+      trace_detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
+    }
+    list.push_back(std::move(trace_detector));
+  }
   // The trigger of Q7h (rsa.md §4), the shared ids of device model §5 Trigger; unverified on the bench.
   auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
                            Access::read_write, "", true, "spectrum.trigger");
@@ -245,6 +290,8 @@ Schema RsaDevice::build_schema() const {
                         true, "generator.output"));
     list.push_back(make("generator.level", "Level", "the output level; the library clamps levels below -43 dBm.",
                         Type::real, Access::read_write, "dBm", true, "generator.level"));
+    list.push_back(make("generator.frequency", "Frequency", "the generator carrier; it follows the center frequency.", Type::real, Access::read,
+                        "Hz", true, "generator.frequency"));
   }
   list.push_back(make("continuous", "Continuous", "false: the analyzer acquires only after a single sweep is armed.", Type::boolean,
                       Access::read_write, "", false, "spectrum.continuous"));
@@ -279,6 +326,12 @@ Schema RsaDevice::build_schema() const {
   spectrum.label = "Spectrum";
   spectrum.kind = StreamKind::trace;
   spectrum.channels = {"trace[1]"};
+  if (read_back.trace_enabled[1]) {
+    spectrum.channels.emplace_back("trace[2]");
+  }
+  if (read_back.trace_enabled[2]) {
+    spectrum.channels.emplace_back("trace[3]");
+  }
   schema.streams.push_back(std::move(spectrum));
   return schema;
 }

@@ -66,13 +66,18 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
     }
   }
   if ((groups & detector_group) != 0) {
-    bool enabled = false;
-    v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
-    if (auto const checked = check("SPECTRUM_GetTraceType", api.SPECTRUM_GetTraceType(v::SpectrumTrace1, &enabled, &detector), "detector");
-        !checked.has_value()) {
-      return std::unexpected{checked.error()};
+    for (auto const trace : iota(0, 3)) {
+      bool enabled = false;
+      v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
+      Id const id = trace == 0 ? Id{"detector"} : "trace[" + std::to_string(trace + 1) + "].detector";
+      if (auto const checked = check("SPECTRUM_GetTraceType", api.SPECTRUM_GetTraceType(static_cast<v::SpectrumTraces>(trace), &enabled, &detector), id);
+          !checked.has_value()) {
+        return std::unexpected{checked.error()};
+      }
+      auto const slot = static_cast<std::size_t>(trace);
+      read_back.trace_enabled[slot] = trace == 0 || enabled; // trace 1 is always in the stream
+      read_back.trace_detector[slot] = detector;
     }
-    read_back.detector = detector;
   }
   return {};
 }

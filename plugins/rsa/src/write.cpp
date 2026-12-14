@@ -35,7 +35,8 @@ constexpr double frequency_tolerance = 1e-9;
 constexpr double real_tolerance = 1e-6;
 constexpr double absolute_tolerance = 1e-9;
 
-bool same_as_requested(Id const &id, Value const &requested, Value const &actual) {
+// linear_level: the reference level is in W, V or A, where the absolute tolerance would swallow every value.
+bool same_as_requested(Id const &id, Value const &requested, Value const &actual, bool linear_level) {
   auto const requested_real = real_of(requested);
   auto const actual_real = real_of(actual);
   if (!requested_real.has_value() || !actual_real.has_value()) {
@@ -44,7 +45,8 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
   bool const frequency = id.starts_with("sweep.") || id == "rbw";
   double const relative = frequency ? frequency_tolerance : real_tolerance;
   return std::abs(requested_real.value() - actual_real.value()) <=
-             (relative * std::max(std::abs(requested_real.value()), std::abs(actual_real.value()))) + absolute_tolerance;
+             (relative * std::max(std::abs(requested_real.value()), std::abs(actual_real.value()))) +
+                 (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
 // The ids whose entries move the sweep window (§2e step 1).
@@ -98,7 +100,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       state.rejected[index] = "unknown parameter";
       continue;
     }
-    if (id == "mode" || id.starts_with("info.") || id.starts_with("status.") || id == "gnss.antenna_power") {
+    if (id == "mode" || id.starts_with("info.") || id.starts_with("status.") || id == "gnss.antenna_power" ||
+        id == "generator.frequency") {
       state.rejected[index] = "read-only";
       continue;
     }
@@ -109,11 +112,13 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       if (!problem.empty()) {
         state.sweep_problem = problem;
       }
-    } else if (id == "sweep.points" || id == "rbw" || id == "window") {
+    } else if (id == "sweep.points" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power") {
       problem = check_settings_entry(id, value, index, state);
     } else if (id == "ref_level" || id == "display.range" || id == "attenuation.auto" || id == "attenuation" || id == "preamp" ||
                id == "detector" || id == "continuous") {
       problem = check_control_entry(id, value, index, state);
+    } else if (id.starts_with("trace[")) {
+      problem = check_trace_entry(id, value, index, state);
     } else if (id.starts_with("trigger.")) {
       problem = check_trigger_entry(id, value, index, state);
     } else if (id == "generator.level" || id == "generator.output") {
@@ -197,12 +202,35 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
     return "";
   }
-  if (id == "rbw") {
+  if (id == "rbw" || id == "vbw") {
     auto const number = real_of(value);
     if (!number.has_value() || !std::isfinite(number.value())) {
       return "a number is expected";
     }
-    state.rbw_hz = std::clamp(number.value(), limits.minRBW, limits.maxRBW); // device model §4.2
+    if (id == "rbw") {
+      state.rbw_hz = std::clamp(number.value(), limits.minRBW, limits.maxRBW); // device model §4.2
+    } else {
+      state.vbw_hz = std::clamp(number.value(), limits.minVBW, limits.maxVBW);
+    }
+    add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
+    return "";
+  }
+  if (id == "vbw.enabled") {
+    auto const *const flag = std::get_if<bool>(&value);
+    if (flag == nullptr) {
+      return "a boolean is expected";
+    }
+    state.vbw_enabled = *flag;
+    add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
+    return "";
+  }
+  if (id == "unit.power") {
+    auto const *const unit = std::get_if<std::string>(&value);
+    Named const *named = unit != nullptr ? find_named(units, *unit) : nullptr;
+    if (named == nullptr) {
+      return "not one of the unit choices";
+    }
+    state.unit = static_cast<v::SpectrumVerticalUnits>(named->value);
     add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
     return "";
   }
@@ -223,9 +251,13 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
       return "a number is expected";
     }
     if (id == "ref_level") {
-      state.calls.push_back(
-          WriteCall{.kind = WriteCallKind::reference, .number = std::clamp(number.value(), min_ref_level_dbm, max_ref_level_dbm),
-                    .flag = false, .entries = {index}}); // device model §4.2
+      // The value is in the unit the working state holds; the API takes dBm (rsa.md §4).
+      if (unit_is_linear(state.unit) && !(number.value() > 0)) {
+        return "the reference level must be above 0 in " + name_of(units, state.unit);
+      }
+      state.calls.push_back(WriteCall{.kind = WriteCallKind::reference,
+                                      .number = std::clamp(to_dbm(number.value(), state.unit), min_ref_level_dbm, max_ref_level_dbm),
+                                      .flag = false, .entries = {index}}); // device model §4.2
       return "";
     }
     if (id == "display.range") {
@@ -266,6 +298,32 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
     return "";
   }
   state.calls.push_back(WriteCall{.kind = WriteCallKind::no_call, .flag = *flag, .entries = {index}}); // continuous
+  return "";
+}
+
+// The trace rules of rsa.md §4: the enabled flag and the detector of trace 2 or 3 share one SPECTRUM_SetTraceType.
+std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
+  std::size_t const slot = id.starts_with("trace[2]") ? 1 : 2;
+  if (id.ends_with(".enabled")) {
+    auto const *const flag = std::get_if<bool>(&value);
+    if (flag == nullptr) {
+      return "a boolean is expected";
+    }
+    state.trace_enabled[slot] = *flag;
+  } else {
+    auto const *const text = std::get_if<std::string>(&value);
+    Named const *named = text != nullptr ? find_named(detectors, *text) : nullptr;
+    if (named == nullptr) {
+      return "not one of the detector choices";
+    }
+    state.trace_detector[slot] = static_cast<v::SpectrumDetectors>(named->value);
+  }
+  std::size_t call_index = state.trace_call[slot].value_or(state.calls.size());
+  if (call_index == state.calls.size()) {
+    state.calls.push_back(WriteCall{.kind = WriteCallKind::trace_type, .number = static_cast<double>(slot), .flag = false, .entries = {}});
+    state.trace_call[slot] = call_index;
+  }
+  state.calls[call_index].entries.push_back(index);
   return "";
 }
 
@@ -393,7 +451,9 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       settings.rbw = state.rbw_hz;
       settings.traceLength = static_cast<int>(state.points);
       settings.window = state.window;
-      settings.verticalUnit = v::SpectrumVerticalUnit_dBm;
+      settings.enableVBW = state.vbw_enabled;
+      settings.vbw = state.vbw_hz;
+      settings.verticalUnit = state.unit;
       status = api.SPECTRUM_SetSettings(settings);
       break;
     }
@@ -417,6 +477,12 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       function = "SPECTRUM_SetTraceType";
       status = api.SPECTRUM_SetTraceType(v::SpectrumTrace1, true, static_cast<v::SpectrumDetectors>(static_cast<int>(call.number)));
       break;
+    case WriteCallKind::trace_type: {
+      function = "SPECTRUM_SetTraceType";
+      auto const slot = static_cast<std::size_t>(call.number);
+      status = api.SPECTRUM_SetTraceType(static_cast<v::SpectrumTraces>(slot), state.trace_enabled[slot], state.trace_detector[slot]);
+      break;
+    }
     case WriteCallKind::trigger_mode:
       function = "TRIG_SetTriggerMode";
       status = api.TRIG_SetTriggerMode(static_cast<v::TriggerMode>(static_cast<int>(call.number)));
@@ -532,7 +598,7 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
     if (rejection.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = rejection.value();
-    } else if (coerced_window || !same_as_requested(id, requested, result.value)) {
+    } else if (coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(read_back.settings.verticalUnit))) {
       // The entries of a coerced window write report the window the library holds, whatever the read-back equality of
       // §2e step 5 would say.
       result.outcome = Outcome::coerced;
@@ -561,6 +627,8 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
 
 Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Values const before = snapshot();
+  auto const traces_before = enabled_traces();
+  auto const unit_before = read_back.settings.verticalUnit;
   std::optional<double> const level_before = generator_level_copy;
   // Step 1: validate in order against the working values.
   WriteState state;
@@ -573,6 +641,11 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   state.rbw_hz = settings.actualRBW;
   state.points = settings.traceLength;
   state.window = settings.window;
+  state.vbw_enabled = settings.enableVBW;
+  state.vbw_hz = settings.vbw;
+  state.unit = settings.verticalUnit;
+  state.trace_enabled = read_back.trace_enabled;
+  state.trace_detector = read_back.trace_detector;
   state.auto_attenuation = read_back.auto_attenuation;
   state.generator_on = read_back.generator_on;
   state.level_dbm = generator_level_copy;
@@ -608,7 +681,15 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
       return std::unexpected{refreshed.error()};
     }
   }
-  return build_report(changes, state, before);
+  // A change of the enabled traces or of the unit is a schema change (device model §5 Units): the stream's channels
+  // and the unit strings follow; the parameters keep their order.
+  bool const schema_changed = enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before;
+  if (schema_changed) {
+    built_schema = build_schema();
+  }
+  WriteReport report = build_report(changes, state, before);
+  report.schema_changed = schema_changed;
+  return report;
 }
 
 } // namespace rfbench::plugins::rsa
