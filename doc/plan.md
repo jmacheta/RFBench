@@ -714,7 +714,7 @@ Extensions:
   detector, and that a settings object saved before Q5 still loads; the web UI's Vitest and Playwright tests follow
   webui.md#tests.
 - Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
-  data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ] Decided (part A): the
+  data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [x] c009d42 Decided (part A): the
   slots are MEM1–MEM4 per client and trace stream — the FSH keeps one memory trace per live trace (two traces, two
   memories, Operating Manual §3.2.5.4), Siglent, Rigol and FieldFox carry four, and four covers the survey; the names
   are MEM because the marker names M1, M2, … belong to the markers — and they belong to the client like the other
