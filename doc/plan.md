@@ -738,8 +738,8 @@ Extensions:
   bandwidth).
 - Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
   the gaps become steps. [x] doc/audit/ (README: ranked gaps, steps Q7a–Q7l, to be scheduled with the owner).
-- Q7a (+ the trigger half of Q7h): tinySA analyzer controls and the shared trigger. [x] 2026-12-14 (the reviewer adds the
-  commits). Delivers, per the owner's decision of 2026-12-13 (one trigger set on every device): the tag `spectrum.trigger`
+- Q7a (+ the trigger half of Q7h): tinySA analyzer controls and the shared trigger. [x] 49be482 (2026-12-14).
+  Delivers, per the owner's decision of 2026-12-13 (one trigger set on every device): the tag `spectrum.trigger`
   and the ids `trigger.mode` (auto/normal/single), `trigger.source` (free_run/video/external), `trigger.level` (the level
   unit), `trigger.slope` (rising/falling) and `trigger.position` (%) defined once in device_model.md §5 Trigger; the tinySA
   gains `trigger.mode`/`trigger.level`, `ext_gain`, `lna2`, `agc`, `avoid` (the audit's "spur avoid"), `ultra` and
