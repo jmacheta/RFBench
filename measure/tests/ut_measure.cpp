@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -1126,6 +1127,24 @@ TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
   ASSERT_TRUE(readouts[0].noise.has_value());
   EXPECT_NEAR(readouts[0].noise.value(), -130.0, 1e-2); // −100 − 10·log10(1000) + 0, the rms detector's correction
   EXPECT_EQ(readouts[0].warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
+}
+
+TEST(Measure, AReferenceThatNamesNoEarlierMarkerIsRefused) {
+  // doc/protocol.md#layer-2: `reference` is the id of an earlier marker.
+  std::vector<device::Id> const channels{"trace[1]"};
+  Settings reference = mode(TraceMode::clear_write);
+  reference.markers = {marker("m1", MarkerKind::peak, "", 3, "m9")};
+  EXPECT_EQ(rfbench::measure::check(reference, channels).value_or(""), "marker m1: reference names no earlier marker");
+}
+
+TEST(Measure, AnXMarkerWithANonFiniteXIsRefused) {
+  // doc/protocol.md#layer-2: `x` is a number, needed by the x and noise markers.
+  std::vector<device::Id> const channels{"trace[1]"};
+  Settings infinite = mode(TraceMode::clear_write);
+  MarkerSpec x_marker = marker("m1", MarkerKind::x);
+  x_marker.x = std::numeric_limits<double>::infinity();
+  infinite.markers = {x_marker};
+  EXPECT_EQ(rfbench::measure::check(infinite, channels).value_or(""), "marker m1: x is not a finite number");
 }
 
 } // namespace

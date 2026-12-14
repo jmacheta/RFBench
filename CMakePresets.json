@@ -59,6 +59,20 @@
                 "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=thread",
                 "RFBENCH_WEBUI": "OFF"
             }
+        },
+        {
+            "name": "native-linux-coverage",
+            "displayName": "[Coverage] Linux native (gcov)",
+            "description": "Unit tests instrumented for gcov; the report is made with gcovr (doc/development/building_and_testing.md)",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic -g -O0",
+                "CMAKE_EXE_LINKER_FLAGS": "--coverage",
+                "CMAKE_C_FLAGS": "--coverage -fprofile-update=atomic -g -O0",
+                "CMAKE_SHARED_LINKER_FLAGS": "--coverage",
+                "CMAKE_MODULE_LINKER_FLAGS": "--coverage",
+                "RFBENCH_WEBUI": "OFF"
+            }
         }
     ],
     "buildPresets": [
@@ -85,6 +99,12 @@
             "displayName": "all [Debug]",
             "configurePreset": "native-linux-tsan",
             "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-coverage-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-coverage",
+            "configuration": "Debug"
         }
     ],
     "testPresets": [
@@ -105,6 +125,19 @@
             "name": "native-linux-asan",
             "displayName": "Run Tests [Debug, ASan+UBSan]",
             "configurePreset": "native-linux-asan",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": true
+            }
+        },
+        {
+            "name": "native-linux-coverage",
+            "displayName": "Run Tests [Debug, gcov]",
+            "configurePreset": "native-linux-coverage",
             "configuration": "Debug",
             "output": {
                 "outputOnFailure": true

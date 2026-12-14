@@ -992,11 +992,12 @@ device::Frame load_test_frame(device::Id const &stream, device::Id const &channe
  * A frame message as the protocol's base64 object, for the measure.load params.
  *
  * @param frame the frame
+ * @param extra the header fields beyond the frame's own, nullptr for none
  *
  * @return {"base64": ...} of its encoding
  */
-nlohmann::json frame_file(device::Frame const &frame) {
-  std::string const bytes = device::encode_frame(frame, "d1");
+nlohmann::json frame_file(device::Frame const &frame, nlohmann::json const &extra = nullptr) {
+  std::string const bytes = device::encode_frame(frame, "d1", extra);
   device::Bytes raw(bytes.size());
   for (std::size_t index = 0; index < bytes.size(); ++index) {
     raw[index] = static_cast<std::byte>(bytes[index]);
@@ -1465,6 +1466,179 @@ TEST_F(Server, MeasureStoreRefusesTheTraceBeforeTheNoFrameYet) {
   ASSERT_TRUE(ranged.has_value());
   EXPECT_EQ((*ranged)["error"]["code"], "bad_request");
   EXPECT_EQ((*ranged)["error"]["message"], "trace is not within 1-6");
+}
+
+TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
+  // doc/protocol.md#text-messages: a message that lacks id or method gets bad_request with id null.
+  ClientId const client = hello();
+  manager->request(client, nlohmann::json::array({request(3, "devices.list")}));
+  auto const answer = next_message(*manager, client);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->text.contains("error")) << answer->text.dump();
+  EXPECT_EQ(answer->text["error"]["code"], "bad_request");
+  EXPECT_EQ(answer->text["error"]["message"], "the message is not a JSON object");
+  EXPECT_TRUE(answer->text["id"].is_null());
+}
+
+TEST_F(Server, ARunByAWatcherOrOnAnUnknownDeviceIsRefused) {
+  // doc/protocol.md#methods: device.run needs control; a device that does not exist answers no_such_device.
+  ClientId const controller = hello();
+  ClientId const watcher = hello();
+  std::string const device = open_device(controller, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(controller, device);
+  manager->request(watcher, request(3, "device.run", {{"device", device}, {"action", "any"}}));
+  auto const refused = wait_answer(*manager, watcher, 3);
+  ASSERT_TRUE(refused.has_value());
+  ASSERT_TRUE(refused->contains("error")) << refused->dump();
+  EXPECT_EQ((*refused)["error"]["code"], "not_controller");
+  manager->request(controller, request(4, "device.run", {{"device", "d99"}, {"action", "any"}}));
+  auto const missing = wait_answer(*manager, controller, 4);
+  ASSERT_TRUE(missing.has_value());
+  ASSERT_TRUE(missing->contains("error")) << missing->dump();
+  EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
+}
+
+TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
+  // doc/protocol.md#methods: a device that does not exist answers no_such_device.
+  ClientId const client = hello();
+  manager->request(client, request(3, "device.write", {{"device", "d99"}, {"changes", nlohmann::json::array()}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "no_such_device");
+}
+
+TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
+  // doc/protocol.md#memory-slots: with no frame yet a store is refused with `no frame yet`.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(3, "measure.store", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "no frame yet");
+}
+
+TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
+  // doc/protocol.md#memory-slots: the file's trace_mode is one of the five non-blank mode names.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  manager->request(client, request(3, "measure.load",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"slot", "MEM1"},
+                                    {"file", frame_file(load_test_frame("spectrum", "trace[1]", "dBm"),
+                                                        nlohmann::json{{"measure", nlohmann::json{{"trace", 1}}}})}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "the file's trace_mode is not a trace mode");
+}
+
+TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
+  // doc/protocol.md#memory-slots: a file without the measure header loads as clear_write, trace 1.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  manager->request(client, request(3, "measure.load",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"slot", "MEM1"},
+                                    {"file", frame_file(load_test_frame("spectrum", "trace[1]", "dBm"))}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  // The slot's file carries the defaults in its header: measure.save answers with it.
+  manager->request(client, request(4, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const saved = wait_answer(*manager, client, 4);
+  ASSERT_TRUE(saved.has_value());
+  auto const value = device::value_from_json((*saved)["result"]["file"]);
+  ASSERT_TRUE(value.has_value());
+  auto const &raw = std::get<device::Bytes>(value.value());
+  std::string bytes(raw.size(), '\0');
+  for (std::size_t index = 0; index < raw.size(); ++index) {
+    bytes[index] = static_cast<char>(raw[index]);
+  }
+  EXPECT_EQ(frame_header(bytes)["measure"]["trace_mode"], "clear_write");
+  EXPECT_EQ(frame_header(bytes)["measure"]["trace"], 1);
+}
+
+TEST_F(Server, MeasureSlotsAreMem1ToMem4) {
+  // doc/protocol.md#memory-slots: slot is MEM1, MEM2, MEM3 or MEM4; any other slot is refused with its reason.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  std::vector<nlohmann::json> const slots{nlohmann::json("MEM5"), nlohmann::json("mem1"), nlohmann::json(7)};
+  int id = 2;
+  for (auto const &slot : slots) {
+    manager->request(client, request(++id, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", slot}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << answer->dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << slot.dump();
+    EXPECT_EQ((*answer)["error"]["message"], "slot is not MEM1, MEM2, MEM3 or MEM4") << slot.dump();
+  }
+}
+
+TEST_F(Server, MeasureLoadRefusesAFileThatIsNoFrameMessage) {
+  // doc/protocol.md#memory-slots: a message that is not a frame is refused with the reason.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  // The base64 of the bytes "hello", which carry no frame header.
+  manager->request(client, request(3, "measure.load",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"slot", "MEM1"},
+                                    {"file", nlohmann::json{{"base64", "aGVsbG8="}}}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "a frame message holds fewer bytes than its header length names");
+}
+
+TEST_F(Server, MeasureSetRefusesAnUnknownMarkerKind) {
+  // doc/protocol.md#layer-2: `kind` is x, peak, min, next_peak, peak_left, peak_right, ndb or noise.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(3, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "bogus"}}})}}));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"],
+            "marker m1: kind is not x, peak, min, next_peak, peak_left, peak_right, ndb or noise");
+}
+
+TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
+  // doc/protocol.md#layer-2: markers is an array; excursion is a number of at least 0 dB.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(3, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"markers", "m1"}}));
+  auto const markers = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(markers.has_value());
+  ASSERT_TRUE(markers->contains("error")) << markers->dump();
+  EXPECT_EQ((*markers)["error"]["message"], "markers is not an array");
+  manager->request(client, request(4, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"excursion", "big"}}));
+  auto const excursion = wait_answer(*manager, client, 4);
+  ASSERT_TRUE(excursion.has_value());
+  ASSERT_TRUE(excursion->contains("error")) << excursion->dump();
+  EXPECT_EQ((*excursion)["error"]["message"], "excursion is not a number of at least 0");
 }
 
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
