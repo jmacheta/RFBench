@@ -2004,14 +2004,14 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   Session session{"AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference"};
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
-                               Id{"reference_source"}};
+                               Id{"clock.source"}};
   auto const found = session.read(wanted);
   EXPECT_EQ(std::get<std::string>(*find(found, "trigger.source")), "free_run");
   EXPECT_EQ(std::get<std::string>(*find(found, "trigger.slope")), "rising");
   EXPECT_DOUBLE_EQ(std::get<double>(*find(found, "input_impedance")), 50.0);
-  EXPECT_EQ(std::get<std::string>(*find(found, "reference_source")), "internal");
+  EXPECT_EQ(std::get<std::string>(*find(found, "clock.source")), "internal");
   auto const first = session.log().size();
-  auto const report = session.write({{Id{"reference_source"}, Value{std::string{"external"}}},
+  auto const report = session.write({{Id{"clock.source"}, Value{std::string{"external"}}},
                                      {Id{"trigger.slope"}, Value{std::string{"falling"}}},
                                      {Id{"trigger.source"}, Value{std::string{"external"}}},
                                      {Id{"input_impedance"}, Value{75.0}}});
@@ -2022,7 +2022,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   EXPECT_EQ(session.log().writes_from(first),
             (std::vector<std::string>{"INP:IMP 75\n", "TRIG:SOUR EXT\n", "TRIG:SLOP NEG\n", "ROSC:SOUR EXT\n",
                                       settings_query_text}));
-  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "reference_source"}) {
+  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "clock.source"}) {
     EXPECT_NE(find(report.changed, id), nullptr) << "changed holds " << id;
   }
   EXPECT_EQ(report.settings_sequence, 2U); // the four shape data: the sequence rises with the write (§6.1), from its 1 at the open
@@ -2030,7 +2030,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   auto const back = session.write({{Id{"trigger.source"}, Value{std::string{"free_run"}}},
                                    {Id{"trigger.slope"}, Value{std::string{"rising"}}},
                                    {Id{"input_impedance"}, Value{50.0}},
-                                   {Id{"reference_source"}, Value{std::string{"internal"}}}});
+                                   {Id{"clock.source"}, Value{std::string{"internal"}}}});
   ASSERT_EQ(back.results.size(), 4U);
   for (auto const &result : back.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
@@ -2043,7 +2043,7 @@ TEST(Fsh, AnFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   EXPECT_EQ(std::get<std::string>(*find(read_back, "trigger.source")), "free_run");
   EXPECT_EQ(std::get<std::string>(*find(read_back, "trigger.slope")), "rising");
   EXPECT_DOUBLE_EQ(std::get<double>(*find(read_back, "input_impedance")), 50.0);
-  EXPECT_EQ(std::get<std::string>(*find(read_back, "reference_source")), "internal");
+  EXPECT_EQ(std::get<std::string>(*find(read_back, "clock.source")), "internal");
 }
 
 // fsh.md §5 (P5p4): the continuous watch under an external trigger that never comes (M16): its only writes are the
@@ -2053,7 +2053,7 @@ TEST(Fsh, AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame) {
   Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
-                               Id{"reference_source"}};
+                               Id{"clock.source"}};
   session.read(wanted);
   auto const external = session.write({{Id{"trigger.source"}, Value{std::string{"external"}}}});
   ASSERT_EQ(external.results.size(), 1U);
@@ -2088,7 +2088,7 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
   Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
-                               Id{"reference_source"}};
+                               Id{"clock.source"}};
   session.read(wanted);
   session.write({{Id{"trigger.source"}, Value{std::string{"external"}}}});
   // The recording's watch comes first: the session follows the hardware test's calls so that the replay stays in step.
@@ -2475,7 +2475,7 @@ TEST(Fsh, AnFshFrameProvenanceCarriesTheTriggerAndImpedanceAndReference) {
   EXPECT_EQ(std::get<std::string>(*find(provenance, "trigger.source")), "free_run");
   EXPECT_EQ(std::get<std::string>(*find(provenance, "trigger.slope")), "rising");
   EXPECT_DOUBLE_EQ(std::get<double>(*find(provenance, "input_impedance")), 50.0);
-  EXPECT_EQ(std::get<std::string>(*find(provenance, "reference_source")), "internal");
+  EXPECT_EQ(std::get<std::string>(*find(provenance, "clock.source")), "internal");
 }
 
 // fsh.md §5 (P5p4): the 75 Ω setting corrects the levels (M17, §3): the two frames' medians differ by more than 1 dB

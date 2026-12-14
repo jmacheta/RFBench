@@ -339,7 +339,7 @@ the rule allows) and its unit/hardware tests.
    off); no state change. Model change: none (or the single tag if the owner wants it). Bench: `SYST:POS:GPS?`,
    `SYST:POS:GPS:CONN?`, `SYST:POS:LAT?`, `SYST:POS:VAL?`.
 4. **P5p-4 — FSH trigger, impedance, reference source.** The P7b rows fsh.md §4 already lists: `trigger.source`,
-   `trigger.slope`, `input_impedance`, `reference_source` from fields 17–20 of the settings query. Model change: none.
+   `trigger.slope`, `input_impedance`, `clock.source` from fields 17–20 of the settings query. Model change: none.
 5. **P5p-5 — units and corrections of the other analyzers.** Siglent `:UNIT:POWer` + `:CORRection:CSET<n>` table,
    Rigol `:UNIT:POWer` + `:CORRection:CSET<n>`, FieldFox `:SENSe:AMPLitude:UNIT` + antenna corrections + `:POWer:EXTGain`,
    tinySA `ext_gain`. Model change: the Units rule covers all of them; the CSET points fit a `table` parameter.

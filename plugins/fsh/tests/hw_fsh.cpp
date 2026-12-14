@@ -1403,13 +1403,13 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
 TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
-                               Id{"reference_source"}};
+                               Id{"clock.source"}};
   auto const found = device->read(wanted, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   std::string const source0 = std::get<std::string>(*find(*found, "trigger.source"));
   std::string const slope0 = std::get<std::string>(*find(*found, "trigger.slope"));
   double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
-  std::string const reference0 = std::get<std::string>(*find(*found, "reference_source"));
+  std::string const reference0 = std::get<std::string>(*find(*found, "clock.source"));
   std::println("[M18] the four as found: source {} slope {} impedance {} reference {}", source0, slope0,
                show(*find(*found, "input_impedance")), reference0);
   // TearDown writes these back, also when one of the test's asserts fails before the restore ends.
@@ -1420,7 +1420,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   auto const other_slope = slope0 == "rising" ? std::string{"falling"} : std::string{"rising"};
   auto const other_impedance = impedance0 == 50 ? 75.0 : 50.0;
   auto const other_reference = reference0 == "internal" ? std::string{"external"} : std::string{"internal"};
-  auto const report = write({{Id{"reference_source"}, Value{other_reference}},
+  auto const report = write({{Id{"clock.source"}, Value{other_reference}},
                              {Id{"trigger.slope"}, Value{other_slope}},
                              {Id{"trigger.source"}, Value{other_source}},
                              {Id{"input_impedance"}, Value{other_impedance}}},
@@ -1433,13 +1433,13 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   EXPECT_EQ(show(report.results[1].value), other_slope);
   EXPECT_EQ(show(report.results[2].value), other_source);
   EXPECT_DOUBLE_EQ(std::get<double>(report.results[3].value), other_impedance);
-  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "reference_source"}) {
+  for (char const *id : {"trigger.source", "trigger.slope", "input_impedance", "clock.source"}) {
     EXPECT_NE(find(report.changed, id), nullptr) << "changed holds " << id;
   }
   std::println("[M] sequence after the combined write: {}", report.settings_sequence);
 
   auto const back = write({{Id{"trigger.source"}, Value{source0}}, {Id{"trigger.slope"}, Value{slope0}},
-                           {Id{"input_impedance"}, Value{impedance0}}, {Id{"reference_source"}, Value{reference0}}},
+                           {Id{"input_impedance"}, Value{impedance0}}, {Id{"clock.source"}, Value{reference0}}},
                           "the four found back");
   ASSERT_EQ(back.results.size(), 4U);
   for (auto const &result : back.results) {
@@ -1450,7 +1450,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   EXPECT_EQ(show(*find(*read_back, "trigger.source")), source0);
   EXPECT_EQ(show(*find(*read_back, "trigger.slope")), slope0);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "input_impedance")), impedance0);
-  EXPECT_EQ(show(*find(*read_back, "reference_source")), reference0);
+  EXPECT_EQ(show(*find(*read_back, "clock.source")), reference0);
 }
 
 // fsh.md §5 (P5p4): the 75 Ω setting corrects the levels (M17): the two frames' medians differ by more than 1 dB and
@@ -1494,13 +1494,13 @@ TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
 TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
-                               Id{"reference_source"}};
+                               Id{"clock.source"}};
   auto const found = device->read(wanted, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   std::string const source0 = std::get<std::string>(*find(*found, "trigger.source"));
   std::string const slope0 = std::get<std::string>(*find(*found, "trigger.slope"));
   double const impedance0 = std::get<double>(*find(*found, "input_impedance"));
-  std::string const reference0 = std::get<std::string>(*find(*found, "reference_source"));
+  std::string const reference0 = std::get<std::string>(*find(*found, "clock.source"));
   restore_lines = {"TRIG:SOUR " + scpi_name(source0), "TRIG:SLOP " + scpi_name(slope0),
                    "INP:IMP " + scpi_number(impedance0), "ROSC:SOUR " + scpi_name(reference0)};
   auto const report = write({{Id{"trigger.source"}, Value{std::string{"external"}}}}, "trigger source external");

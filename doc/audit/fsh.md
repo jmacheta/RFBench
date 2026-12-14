@@ -9,7 +9,7 @@ today's schema and adds the groups AF lists only in §11 or not at all. Bench ru
 Schema today (SCH, after P5p1-P5p4; the rows marked Q7k state what Q7k delivers, [fsh.md](../plugins/fsh.md) §4): `mode` (read-only choice analyzer/network_analyzer/other), `sweep.start/stop/center/span/points` (631 fixed),
 `rbw(.auto)`, `vbw(.auto)`, `detector` (auto peak, peak, neg peak, sample, rms), `trace[1].mode` (clear/write, max hold, min hold, average),
 `trace[1].average_count`, `unit.power`, `ref_level`, `ref_level.offset`, `display.range`, `attenuation(.auto)`, `preamp`, `sweep_time(.auto)`, `continuous`,
-`single_sweep`, `trigger.source/slope`, `input_impedance`, `reference_source`, `correction.transducer[1|2].state/select/unit`, `gps.receiver`, `gps.correction`,
+`single_sweep`, `trigger.source/slope`, `input_impedance`, `clock.source`, `correction.transducer[1|2].state/select/unit`, `gps.receiver`, `gps.correction`,
 `position.*`, `options`, `power_source`, `battery_percent`, stream `spectrum`. FS §4 also lists the P7b rows (`generator.*`, network analyzer stream, markers,
 native measurements) with step "P7b": none of them is in SCH (checked: `generator`, `s_parameters`, `marker` do not occur in `schema.cpp`).
 

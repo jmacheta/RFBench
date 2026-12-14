@@ -323,7 +323,7 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "input_impedance") {
     return Value{settings.impedance_ohm};
   }
-  if (id == "reference_source") {
+  if (id == "clock.source") {
     return Value{std::string{find_name(reference_sources, settings.reference).value_or("")}};
   }
   if (state_ids.contains(id)) {
@@ -515,7 +515,7 @@ Schema FshDevice::build_schema() const {
                                   "Ω", "", true);
   impedance.allowed = {impedance_direct_ohm, impedance_matching_ohm};
   out.push_back(std::move(impedance));
-  out.push_back(choice_parameter("reference_source", "Reference source",
+  out.push_back(choice_parameter("clock.source", "Reference source",
                                  "the frequency reference: the internal oscillator or an external 10 MHz signal.", "",
                                  {Choice{.id = "internal", .label = "Internal", .tag_value = ""},
                                   Choice{.id = "external", .label = "External", .tag_value = ""}}));

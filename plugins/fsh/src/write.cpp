@@ -165,7 +165,7 @@ std::string FshDevice::check_choice_entry(Id const &id, Value const &value, bool
   if (id == "trigger.slope") {
     return check_choice(id, text, trigger_slopes, "not one of the trigger slopes");
   }
-  if (id == "reference_source") {
+  if (id == "clock.source") {
     return check_choice(id, text, reference_sources, "not one of the reference sources");
   }
   if (id == "display.scale") {
@@ -396,7 +396,7 @@ std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteS
     add("TRIG:LEV:VID " + format("%g", number("trigger.level")), {"trigger.level"});
   }
   add_choice("trigger.slope", "TRIG:SLOP", trigger_slopes);
-  add_choice("reference_source", "ROSC:SOUR", reference_sources);
+  add_choice("clock.source", "ROSC:SOUR", reference_sources);
   if (has("gps.receiver")) {
     add(std::string{"SYST:POS:GPS "} + on_off("gps.receiver"), {"gps.receiver"});
   }

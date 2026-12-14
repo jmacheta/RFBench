@@ -84,7 +84,7 @@ constexpr std::array<std::string_view, 48> readable{
     "detector",      "trace[1].mode",       "trace[1].average_count", "unit.power", "ref_level",     "ref_level.offset",
     "display.range", "display.scale",       "display.ref_position", "attenuation",  "attenuation.auto",
     "preamp",        "sweep_time",          "sweep_time.auto",  "continuous",
-    "trigger.source", "trigger.level",      "trigger.slope",    "input_impedance",  "reference_source",
+    "trigger.source", "trigger.level",      "trigger.slope",    "input_impedance",  "clock.source",
     "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
     "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
     "options",       "power_source",        "battery_percent",
