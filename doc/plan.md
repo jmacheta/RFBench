@@ -810,7 +810,8 @@ Extensions:
   transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
   ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. Research [x] doc/research/ (steps Q9a–Q9l, owner questions); scope [ ].
 - Q10: IQ mode for the SDRs (and the RSA when it can be attached): research what a real-time analyzer offers, then
-  views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback. Last but one. [ ]
+  views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback, and the RSA's DPX spectrum
+  and spectrogram (Q7j, owner 2026-12-14: one design for the spectrogram and persistence views). Last but one. [ ]
 - Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
 
 Owner 2026-12-13 on the audit and the research: the proposed order stands (Q7: trigger on tinySA and RSA, SDR receive
