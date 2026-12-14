@@ -328,7 +328,14 @@ public:
         scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "SYST:ERR?",
                                                        .errors = transport::ScpiErrors::queue,
                                                        .timeout = std::chrono::milliseconds(5000)},
-             [this] { return current != nullptr && current->stop_requested() != device::StopReason::none; }} {}
+             // A pause or idle waits for the reply in flight: an aborted query's late reply would become the next one's (§2d).
+             [this] {
+               if (current == nullptr) {
+                 return false;
+               }
+               auto const stop = current->stop_requested();
+               return stop == device::StopReason::close || stop == device::StopReason::cancel;
+             }} {}
 
   ~FshDevice() override {
     if (pending.has_value()) {

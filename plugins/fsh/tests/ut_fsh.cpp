@@ -2130,8 +2130,7 @@ TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
 
 // ---- Q7k: the five minor settings and the three device marker results ----
 // The six tests below replay the recordings of the two Q7k hardware tests (AFshWritesAndReadsBackTheMinorSettings
-// and AFshReadsTheDeviceMarkerResults). The hardware went away on the 2026-12-14 evening before those sessions were
-// recorded, so the tests stay DISABLED_ until the recordings exist; fsh.md §5 marks them not run on the bench yet.
+// and AFshReadsTheDeviceMarkerResults).
 
 // The save line of §2c: the five marker values one round trip, and the four result queries.
 constexpr char const *marker_save_query_text =
@@ -2141,7 +2140,7 @@ constexpr char const *marker_save_query_text =
 // the sequence rising for the two shapes_data ones alone — the combined write in the reverse of the §2c order with
 // its commands in the §2c order, the out-of-range writes rejected with the queue messages keeping their values, and
 // the found values back.
-TEST(Fsh, DISABLED_AnFshWritesAndReadsBackTheMinorSettings) {
+TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
   Session session{"AFshWritesAndReadsBackTheMinorSettings"};
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"},
@@ -2263,7 +2262,7 @@ TEST(Fsh, DISABLED_AnFshWritesAndReadsBackTheMinorSettings) {
 // fsh.md §5 (Q7k): the runs that send nothing are refused before anything goes: an unknown action, a missing or no
 // finite `frequency`, a missing `db`, and the zero-span refusal naming the frequency window (the recording's span 0
 // write holds the state).
-TEST(Fsh, DISABLED_AnFshMarkerActionRefusesWhatItCannotRun) {
+TEST(Fsh, AnFshMarkerActionRefusesWhatItCannotRun) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
   auto const mark = session.log().size();
@@ -2310,7 +2309,7 @@ TEST(Fsh, DISABLED_AnFshMarkerActionRefusesWhatItCannotRun) {
 // fsh.md §5 (Q7k): the hardware test's calls in its order on the counter recording: the save line, marker on and
 // placed, the function on, the sweep synchronised to its end, the count query and the restore — and no count query
 // while the counter is off (§3).
-TEST(Fsh, DISABLED_AnFshRunsTheFrequencyCounterAction) {
+TEST(Fsh, AnFshRunsTheFrequencyCounterAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2350,7 +2349,7 @@ TEST(Fsh, DISABLED_AnFshRunsTheFrequencyCounterAction) {
 
 // fsh.md §5 (Q7k): the noise marker action's sequence — the function on, one result query after the sweep, the
 // density in the level unit per Hz — and the restore as the counter's.
-TEST(Fsh, DISABLED_AnFshRunsTheNoiseMarkerAction) {
+TEST(Fsh, AnFshRunsTheNoiseMarkerAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2384,7 +2383,7 @@ TEST(Fsh, DISABLED_AnFshRunsTheNoiseMarkerAction) {
 
 // fsh.md §5 (Q7k): the N dB down action — the distance and the switch on before the sweep, the two crossings from
 // FREQ? and the bandwidth from RES?, each sentinel landing as no value — and the found distance back.
-TEST(Fsh, DISABLED_AnFshRunsTheNdbDownAction) {
+TEST(Fsh, AnFshRunsTheNdbDownAction) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2428,7 +2427,7 @@ TEST(Fsh, DISABLED_AnFshRunsTheNdbDownAction) {
 // fsh.md §5 (Q7k): the cancel at the first stop check after the action's first *ESR? write ends the call with
 // cancelled; after it the spy holds the ABOR and the restore writes alone — no result query — and the device object
 // destroys with nothing pending.
-TEST(Fsh, DISABLED_AnFshMarkerActionCancelledDuringItsSweepAbortsAndRestores) {
+TEST(Fsh, AnFshMarkerActionCancelledDuringItsSweepAbortsAndRestores) {
   Session session{"AFshReadsTheDeviceMarkerResults"};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -2770,6 +2769,25 @@ TEST(Fsh, AnFshWithContinuousOffMeasuresOnlyWhenArmed) {
   auto const unknown = session.device().run("nothing", {}, session.sink());
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
+}
+
+// fsh.md §2d: a pause that comes while a query waits for its reply lets the reply be read, so a late reply never
+// becomes the next query's (bench 2026-12-14: the marker save query read the INST? reply "SAN").
+TEST(Fsh, AnFshPauseDuringAQueryReadsItsReply) {
+  Session session{"AFshSweepsOnce.quiet"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write(standard_write());
+  auto paused = session.fresh_sink();
+  paused.stop_after("INST?\n", 1, StopReason::pause);
+  auto const mark = session.log().size();
+  ASSERT_TRUE(session.device().acquire(paused).has_value());
+  auto const entries = session.log().entries();
+  auto const asked = std::ranges::find_if(entries.begin() + static_cast<std::ptrdiff_t>(mark), entries.end(),
+                                          [](Entry const &entry) { return entry.write && entry.data == "INST?\n"; });
+  ASSERT_NE(asked, entries.end());
+  ASSERT_NE(std::next(asked), entries.end()) << "the INST? reply is read before the call returns";
+  EXPECT_FALSE(std::next(asked)->write);
+  EXPECT_EQ(std::next(asked)->data, "SAN\n");
 }
 
 TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
