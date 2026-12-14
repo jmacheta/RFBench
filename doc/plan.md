@@ -714,7 +714,28 @@ Extensions:
   detector, and that a settings object saved before Q5 still loads; the web UI's Vitest and Playwright tests follow
   webui.md#tests.
 - Q6: memory traces and trace math (P6c), in the server: slots per device stream, shown beside the live trace,
-  data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ]
+  data − memory in dB, data / memory (complex) for a VNA, saved to and loaded from a file. [ ] Decided (part A): the
+  slots are MEM1–MEM4 per client and trace stream — the FSH keeps one memory trace per live trace (two traces, two
+  memories, Operating Manual §3.2.5.4), Siglent, Rigol and FieldFox carry four, and four covers the survey; the names
+  are MEM because the marker names M1, M2, … belong to the markers — and they belong to the client like the other
+  layer-2 state, dropped when it unwatches or disconnects, the file being the persistence across sessions; the file is
+  the protocol's binary frame encoding of the stored frame whose `measure` header carries only the slot's trace mode
+  (no counts, markers or `memory_math`), lossless and with the provenance; the
+  math replaces the displayed live trace — data − memory in dB on real channels (the difference on the dB scale), data /
+  memory complex on VNA channels — and is refused with a stated reason when the memory's x axis does not match the
+  frame's, with no interpolation (the FSH manuals state none: the memory trace is a bitmap); markers may sit on a memory
+  (`trace`), the readout and the marker table saying which trace. Q6 delivers: the memory slots and the trace math in
+  `measure/`, the server's `measure.store`, `measure.clear`, `measure.save` and `measure.load` with the `memory_math`
+  setting, the memory drawn beside the live trace in the trace and VNA views, the `measure/` unit tests (store and
+  clear, the math's numbers by hand, the x-mismatch, channel-mismatch and empty-slot refusals, markers on a memory, and
+  the cost
+  test at 10001 points with the math on), the server's tests of the fan-out recording the frame layer 2 processed for
+  the client (before the trace math) in the
+  client's memory and of the four methods (the save → load round trip byte-exact, the malformed and mismatched file
+  refusals), the web UI's Vitest and Playwright tests of webui.md#tests (`memory.spec.ts`), and the LibreVNA thru
+  division as an advanced-tier hardware test: the S21 of the thru divided by its stored memory reads ≈ 0 dB / 0° over
+  the sweep within a stated tolerance (the medians of the two sweeps differ by the receiver noise at the test's IF
+  bandwidth).
 - Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
   the gaps become steps. [x] doc/audit/ (README: ranked gaps, steps Q7a–Q7l, to be scheduled with the owner).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the

@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { markerRows, measureOfFrame, provenanceLine } from "./lib/measure";
+  import { markerRows, measureOfFrame, provenanceLine, type MemoryNote } from "./lib/measure";
   import type { SchemaJson } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
 
   // Under a trace plot (doc/webui.md#layer-2): the compact provenance line of the shown frame and the table of its marker
-  // readouts.
-  let { frame, schema, deviceName }: { frame: DecodedFrame | null; schema: SchemaJson; deviceName: string } = $props();
+  // readouts; the shown memories are named in the line with their times.
+  let { frame, schema, deviceName, memories = [] }: { frame: DecodedFrame | null; schema: SchemaJson; deviceName: string; memories?: MemoryNote[] } = $props();
 
-  const line = $derived(frame === null ? "" : provenanceLine(frame, schema, deviceName));
+  const line = $derived(frame === null ? "" : provenanceLine(frame, schema, deviceName, memories));
   const rows = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? ""));
 </script>
 
@@ -20,6 +20,7 @@
       {#each rows as row (row.id)}
         <tr data-marker={row.id}>
           <th>{row.id}</th>
+          <td class="trace">{row.trace}</td>
           <td class="x">{row.x}</td>
           <td class="y">{row.y}</td>
           <td class="delta">{row.delta}</td>

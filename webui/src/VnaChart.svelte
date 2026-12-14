@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, markerRows, measureOfFrame, placeMarker, writableParameter } from "./lib/measure";
+  import { mayWrite, markerRows, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { formatQuantity } from "./lib/format";
@@ -81,12 +81,35 @@
   });
 
   $effect(() => {
+    // The shown memory drawn beside the live trace (doc/webui.md#vna-views): a second dashed trace when its x axis equals
+    // the frame's; none under an applied math, which replaces the trace.
+    const header = measureOfFrame(frame);
+    const applied = header?.memory_math != null && header.memory_math.reason === "";
+    let memory: { values: Float32Array | null; slot: string } | null = null;
+    if (!applied && frame !== null) {
+      for (const slot of measure.shownSlots(streamId)) {
+        const file = measure.fileOf(streamId, slot);
+        if (file === undefined || !sameAxis(file.header.x, frame.header.x)) {
+          continue;
+        }
+        const found = file.channels.find((candidate) => candidate.id === channel && candidate.complex);
+        memory = { values: found?.values ?? null, slot };
+        break;
+      }
+    }
     // The chart draws the markers of its channel (doc/webui.md#vna-views); the table lists all of the stream's.
-    markerDots = (measureOfFrame(frame)?.markers ?? []).flatMap((readout) => {
+    markerDots = (header?.markers ?? []).flatMap((readout) => {
       const y = readout.y;
-      return readout.channel === channel && y !== undefined && typeof y === "object" ? [{ re: y.re, im: y.im }] : [];
+      if (readout.channel !== channel || y === undefined || typeof y !== "object") {
+        return [];
+      }
+      // A marker on a memory is drawn on that memory's trace when the memory is drawn (doc/webui.md#vna-views).
+      if (readout.trace !== undefined && readout.trace !== memory?.slot) {
+        return [];
+      }
+      return [{ re: y.re, im: y.im }];
     });
-    draw(values, size, scheme, smith, cursor);
+    draw(values, size, scheme, smith, cursor, memory);
   });
 
   /** The centre and the radius of the unit circle in CSS pixels. */
@@ -108,8 +131,9 @@
    * @param _scheme the colour scheme, so a change redraws
    * @param isSmith whether the grid is the Smith chart's or the polar one
    * @param marked the point under the cursor, −1 for none
+   * @param memory the shown memory's trace and slot, null when none is drawn
    */
-  function draw(trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number): void {
+  function draw(trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null): void {
     const el = canvas;
     if (el === null || area.width === 0 || area.height === 0) {
       return;
@@ -220,6 +244,29 @@
     ctx.beginPath();
     ctx.arc(cx + trace[0] * radius, cy - trace[1] * radius, 3, 0, 2 * Math.PI);
     ctx.fill(); // the first point of the sweep, so the direction of the trace is visible
+    // The shown memory as a second dashed trace, in its own colour with its name (doc/webui.md#vna-views).
+    if (memory !== null && memory.values !== null && memory.values.length >= 2) {
+      const memory_color = cssColor("--uplot-trace-2", "#0057b8");
+      ctx.strokeStyle = memory_color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      for (let index = 0; index < memory.values.length / 2; ++index) {
+        const x = cx + memory.values[2 * index] * radius;
+        const y = cy - memory.values[2 * index + 1] * radius;
+        if (index === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = memory_color;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(memory.slot, cx + memory.values[0] * radius + 4, cy - memory.values[1] * radius - 4);
+    }
     if (marked >= 0 && marked < trace.length / 2) {
       ctx.strokeStyle = axis;
       circle(cx + trace[2 * marked] * radius, cy - trace[2 * marked + 1] * radius, 5);
@@ -428,6 +475,7 @@
         {#each markerTable as row (row.id)}
           <tr data-marker={row.id}>
             <th>{row.id}</th>
+            <td class="trace">{row.trace}</td>
             <td class="x">{row.x}</td>
             <td class="y">{row.y}</td>
             <td class="delta">{row.delta}</td>

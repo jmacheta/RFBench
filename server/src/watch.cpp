@@ -232,13 +232,15 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     return;
   }
   count_frame(entry.stats, clock.now());
+  entry.last_frames[frame->stream] = frame; // the device's last raw frame, for the measure.load check
   EncodedFrame shared;
   for (ClientId const &watcher : entry.watchers) {
     auto const client = clients.find(watcher);
     if (client == clients.end() || !client->second->queue->wants(entry.id, frame->stream)) {
       continue;
     }
-    EncodedFrame bytes = measured_frame(entry, watcher, frame);
+    auto &memory = entry.memories[std::pair{watcher, frame->stream}];
+    EncodedFrame bytes = measured_frame(entry, watcher, frame, memory);
     if (bytes == nullptr) {
       if (shared == nullptr) {
         shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id));

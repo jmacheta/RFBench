@@ -30,6 +30,7 @@ namespace {
 using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
 using rfbench::server::SendQueue;
+namespace device = rfbench::device;
 
 // Every wait of a test ends here; the manager answers far inside it.
 constexpr auto limit = std::chrono::seconds(5);
@@ -959,6 +960,50 @@ std::optional<nlohmann::json> wait_frame(DeviceManager &manager, ClientId const 
   return std::nullopt;
 }
 
+/**
+ * A frame for the measure.load tests: one channel on a 2-point grid.
+ *
+ * @param stream the frame's stream
+ * @param channel the channel's id
+ * @param unit the channel's unit
+ * @param two_dimensional when true, the frame carries a y axis of 2 rows
+ *
+ * @return the frame
+ */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): stream and channel are different protocol fields; a wrapper type adds noise
+device::Frame load_test_frame(device::Id const &stream, device::Id const &channel, std::string const &unit,
+                              bool two_dimensional = false) {
+  device::Frame frame;
+  frame.stream = stream;
+  frame.sequence = 1;
+  frame.settings_sequence = 1;
+  frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
+  if (two_dimensional) {
+    frame.y = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = "s"};
+    frame.channels.push_back(
+        device::Channel{.id = channel, .unit = unit, .data = std::vector<float>{-10.0F, -20.0F, -30.0F, -40.0F}});
+  } else {
+    frame.channels.push_back(device::Channel{.id = channel, .unit = unit, .data = std::vector<float>{-10.0F, -20.0F}});
+  }
+  return frame;
+}
+
+/**
+ * A frame message as the protocol's base64 object, for the measure.load params.
+ *
+ * @param frame the frame
+ *
+ * @return {"base64": ...} of its encoding
+ */
+nlohmann::json frame_file(device::Frame const &frame) {
+  std::string const bytes = device::encode_frame(frame, "d1");
+  device::Bytes raw(bytes.size());
+  for (std::size_t index = 0; index < bytes.size(); ++index) {
+    raw[index] = static_cast<std::byte>(bytes[index]);
+  }
+  return device::to_json(device::Value{std::move(raw)});
+}
+
 TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -1020,6 +1065,7 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "ndb"}, {"of", "m0"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"excursion", -1.0}},
+      {{"device", device}, {"stream", "spectrum"}, {"memory_math", ""}}, // none is absent or null, not an empty string
   };
   int id = 60;
   for (auto const &params : refused) {
@@ -1070,6 +1116,95 @@ TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   ASSERT_TRUE(wait_answer(*manager, second, 73).has_value());
   watch(second, device);
   EXPECT_TRUE(wait_frame(*manager, second, [](nlohmann::json const &head) { return !head.contains("measure"); }).has_value());
+}
+
+TEST_F(Server, MeasureStoreClearSaveLoadRoundTrip) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // The fan-out records the first frame; the store copies it into MEM1 and answers with the slot's file.
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  manager->request(client, request(80, "measure.store", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const stored = wait_answer(*manager, client, 80);
+  ASSERT_TRUE(stored.has_value());
+  ASSERT_TRUE(stored->contains("result")) << stored->dump();
+  auto const first = (*stored)["result"].value("file", nlohmann::json{});
+  ASSERT_TRUE(first.contains("base64")) << first.dump();
+  // The save answers with the same file; the load of it into MEM2 stores the frame and answers with it, byte-exact.
+  manager->request(client, request(81, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const saved = wait_answer(*manager, client, 81);
+  ASSERT_TRUE(saved.has_value());
+  EXPECT_EQ((*saved)["result"]["file"], first);
+  manager->request(client, request(82, "measure.load",
+                                   {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM2"}, {"file", first}}));
+  auto const loaded = wait_answer(*manager, client, 82);
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_TRUE(loaded->contains("result")) << loaded->dump();
+  EXPECT_EQ((*loaded)["result"]["file"], first);
+  // Saving MEM2 again gives the same bytes.
+  manager->request(client, request(83, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM2"}}));
+  auto const again = wait_answer(*manager, client, 83);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ((*again)["result"]["file"], first);
+  // The clear empties the slot; the save of it is refused with the reason.
+  manager->request(client, request(84, "measure.clear", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 84).has_value());
+  manager->request(client, request(85, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const emptied = wait_answer(*manager, client, 85);
+  ASSERT_TRUE(emptied.has_value());
+  EXPECT_EQ((*emptied)["error"]["code"], "bad_request");
+  EXPECT_EQ((*emptied)["error"]["message"], "memory MEM1 holds no trace");
+}
+
+TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  // A file that is not base64, not a frame, from another stream, with another channel unit or 2-D: refused.
+  std::vector<nlohmann::json> const refused = {
+      nlohmann::json{{"base64", "not base64!"}},
+      frame_file(load_test_frame("rx", "trace[1]", "dBm")),
+      frame_file(load_test_frame("spectrum", "trace[1]", "dBµV")),
+      frame_file(load_test_frame("spectrum", "trace[1]", "dBm", true)),
+  };
+  int id = 86;
+  for (auto const &file : refused) {
+    manager->request(client,
+                     request(++id, "measure.load",
+                             {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"file", file}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file.dump();
+  }
+}
+
+TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  manager->request(client, request(90, "measure.store", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 90).has_value());
+  nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace", "MEM1"}}});
+  manager->request(client, request(91, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"memory_math", "MEM1"},
+                                    {"markers", markers}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 91).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("memory_math");
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  EXPECT_EQ(measure["memory_math"]["slot"], "MEM1");
+  EXPECT_EQ(measure["memory_math"]["reason"], "");
+  // The result channel carries the difference's unit, and the marker on MEM1 reads the memory's trace.
+  EXPECT_EQ((*header)["channels"][0]["unit"], "dB");
+  EXPECT_EQ(measure["markers"][0]["trace"], "MEM1");
+  EXPECT_TRUE(measure["markers"][0]["found"].get<bool>());
 }
 
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {

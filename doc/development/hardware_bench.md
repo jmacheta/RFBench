@@ -74,7 +74,7 @@ and cables it means:
 | `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand` |
 | `fsh_input_10db` | FSH port 2 through a 10 dB attenuator into port 1, tracking generator off | `AFshSweepsOnceSeesTheNoiseFloor` |
 | `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack` (the last two switch the generator on) |
-| `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo` |
+| `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
 | `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
 

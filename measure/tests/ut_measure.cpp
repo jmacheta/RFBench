@@ -23,6 +23,7 @@ namespace {
 using rfbench::device::Frame;
 using rfbench::measure::MarkerKind;
 using rfbench::measure::MarkerSpec;
+using rfbench::measure::Memory;
 using rfbench::measure::Processor;
 using rfbench::measure::Readout;
 using rfbench::measure::Settings;
@@ -66,7 +67,8 @@ std::vector<float> const &values_of(rfbench::measure::Result const &result) {
 }
 
 Settings mode(TraceMode trace_mode, std::uint32_t average_count = 10) {
-  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}, .excursion = 6};
+  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}, .excursion = 6,
+                  .memory_math = {}};
 }
 
 // The readouts of markers on a frame, without processing; the excursion is 0 unless a test sets it.
@@ -86,8 +88,8 @@ std::vector<Readout> markers_with(std::shared_ptr<Frame const> const &input, std
 }
 
 MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
-  return MarkerSpec{.id = std::move(id), .channel = "", .kind = kind, .x = 0, .of = std::move(relative), .db = below,
-                    .reference = std::move(reference), .track = true};
+  return MarkerSpec{.id = std::move(id), .channel = "", .trace = "", .kind = kind, .x = 0, .of = std::move(relative),
+                    .db = below, .reference = std::move(reference), .track = true};
 }
 
 TEST(Measure, AnAverageOfMinus10AndMinus20DbmIsMinus12Point6Dbm) {
@@ -251,7 +253,7 @@ TEST(Measure, TheDeviceTraceModeIsNamedWhenBothTheDeviceAndLayer2Process) {
   ASSERT_TRUE(on_clear.has_value());
   EXPECT_EQ(on_clear->device_trace_mode, "");
   Processor markers_only{Settings{.trace_mode = TraceMode::clear_write, .average_count = 10,
-                                  .markers = {marker("m1", MarkerKind::peak)}, .excursion = 6}};
+                                  .markers = {marker("m1", MarkerKind::peak)}, .excursion = 6, .memory_math = {}}};
   auto const plain = markers_only.process(frame({-10}, "dBm", 1, 0, 0, {{"trace[1].mode", std::string{"avg"}}}), tags, 1);
   ASSERT_TRUE(plain.has_value());
   EXPECT_EQ(plain->device_trace_mode, "");
@@ -628,6 +630,8 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   Settings settings = mode(TraceMode::average);
   settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"),
                       marker("m3", MarkerKind::ndb, "m1")};
+  settings.memory_math = "MEM1";
+  Memory memory;
   Processor processor{settings};
   std::vector<float> values(10001);
   for (auto [index, value] : std::views::enumerate(values)) {
@@ -636,12 +640,177 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   constexpr int frames = 50;
   auto const begin = std::chrono::steady_clock::now();
   for (int sequence = 1; sequence <= frames; ++sequence) {
-    ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1).has_value());
+    ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1, &memory)
+                    .has_value());
+    if (sequence == 1) {
+      memory.slots[0] = processor.last_processed(); // the store: the first frame into MEM1
+    }
   }
   double const per_frame_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
-  std::cout << "10001 points, average and 3 markers: " << per_frame_ms << " ms per frame\n";
+  std::cout << "10001 points, average, 3 markers and the math: " << per_frame_ms << " ms per frame\n";
   EXPECT_LT(per_frame_ms, 10.0); // 100 frames/s; the frame building above is counted too
+}
+
+// A frame of one complex channel on a grid from 0 to count − 1.
+std::shared_ptr<Frame const> complex_frame(std::vector<std::complex<float>> values, std::uint64_t sequence = 1) {
+  auto out = std::make_shared<Frame>();
+  out->stream = "spectrum";
+  out->sequence = sequence;
+  out->settings_sequence = 1;
+  auto const count = static_cast<std::uint32_t>(values.size());
+  out->x = device::Axis{.points = device::Grid{.start = 0, .stop = static_cast<double>(count - 1), .count = count},
+                        .unit = "Hz"};
+  out->channels.push_back(device::Channel{.id = "s21", .unit = "", .data = std::move(values)});
+  return out;
+}
+
+TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
+  // −10 dBm against −20 dBm is +10 dB; 2 W against 1 W is +3.01 dB; 2 V against 1 V is +6.02 dB; a plain unit keeps
+  // its own unit and the plain difference.
+  Memory memory;
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  auto const dbm = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(dbm.has_value());
+  EXPECT_EQ(dbm->frame->channels.front().unit, "dB");
+  EXPECT_EQ(dbm->memory_math, "MEM1");
+  EXPECT_EQ(dbm->memory_math_reason, "");
+  auto const &dbm_values = std::get<std::vector<float>>(dbm->frame->channels.front().data);
+  EXPECT_NEAR(dbm_values[0], 10.0, 1e-5);
+  EXPECT_NEAR(dbm_values[1], -10.0, 1e-5);
+  memory.slots[0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "W"), .mode = TraceMode::clear_write};
+  auto const watt = processor.process(frame({2.0F, 0.5F}, "W"), schema(), 1, &memory);
+  ASSERT_TRUE(watt.has_value());
+  auto const &watt_values = std::get<std::vector<float>>(watt->frame->channels.front().data);
+  EXPECT_NEAR(watt_values[0], 3.0103, 1e-3);
+  EXPECT_NEAR(watt_values[1], -3.0103, 1e-3);
+  memory.slots[0] = Memory::Slot{.frame = frame({1.0F, 1.0F}, "V"), .mode = TraceMode::clear_write};
+  auto const volt = processor.process(frame({2.0F, 0.5F}, "V"), schema(), 1, &memory);
+  ASSERT_TRUE(volt.has_value());
+  auto const &volt_values = std::get<std::vector<float>>(volt->frame->channels.front().data);
+  EXPECT_NEAR(volt_values[0], 6.0206, 1e-3);
+  EXPECT_NEAR(volt_values[1], -6.0206, 1e-3);
+  memory.slots[0] = Memory::Slot{.frame = frame({2.0F, 2.0F}, "counts"), .mode = TraceMode::clear_write};
+  auto const plain = processor.process(frame({5.0F, 1.0F}, "counts"), schema(), 1, &memory);
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_EQ(plain->frame->channels.front().unit, "counts");
+  auto const &plain_values = std::get<std::vector<float>>(plain->frame->channels.front().data);
+  EXPECT_NEAR(plain_values[0], 3.0, 1e-5);
+  EXPECT_NEAR(plain_values[1], -1.0, 1e-5);
+}
+
+TEST(Measure, DataOverMemoryOnAComplexChannel) {
+  // (1 + 1j) / (1 + 0j) is 1 + 1j; (2 + 0j) / (1 + 1j) is 1 − 1j; the result channel carries no unit.
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = complex_frame({{1, 0}, {1, 1}}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->frame->channels.front().unit, "");
+  auto const &values = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  EXPECT_NEAR(values[0].real(), 1.0, 1e-6);
+  EXPECT_NEAR(values[0].imag(), 1.0, 1e-6);
+  EXPECT_NEAR(values[1].real(), 1.0, 1e-6);
+  EXPECT_NEAR(values[1].imag(), -1.0, 1e-6);
+}
+
+TEST(Measure, TheMemoryMathIsRefusedWhenTheXAxisDoesNotMatch) {
+  // The memory holds three points, the frame two: the math is refused and the frame is delivered unchanged.
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->memory_math, "MEM1");
+  EXPECT_EQ(result->memory_math_reason, "the memory's x axis does not match the frame's");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels.front().data);
+  EXPECT_NEAR(values[0], -10.0F, 1e-6);
+  EXPECT_NEAR(values[1], -30.0F, 1e-6);
+}
+
+TEST(Measure, TheMemoryMathIsRefusedWhenTheChannelsDoNotMatch) {
+  // A unit change (dBm to dBµV) leaves the x axis alone; the channels differ and the math is refused.
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}, "dBµV"), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}, "dBm"), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->memory_math_reason, "the memory's channels do not match the frame's");
+}
+
+TEST(Measure, TheMemoryMathIsRefusedWhenTheSlotHoldsNoTrace) {
+  Memory const memory;
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM2";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->memory_math, "MEM2");
+  EXPECT_EQ(result->memory_math_reason, "memory MEM2 holds no trace");
+}
+
+TEST(Measure, AMarkerOnAMemoryReadsTheMemorysTrace) {
+  // The peak marker sits on MEM1, whose trace peaks at its first point (−10 dBm at the edge, so no parabola moves it).
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-10.0F, -30.0F, -50.0F}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  MarkerSpec on_memory = marker("m1", MarkerKind::peak);
+  on_memory.trace = "MEM1";
+  settings.markers = {on_memory};
+  Processor processor{settings};
+  auto const result = processor.process(frame({-30.0F, -50.0F, -10.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_TRUE(result->markers[0].found);
+  EXPECT_EQ(result->markers[0].trace, "MEM1");
+  EXPECT_NEAR(result->markers[0].x, 0.0, 1e-9);
+  EXPECT_TRUE(result->markers[0].y.has_value());
+  EXPECT_NEAR(result->markers[0].y.value(), -10.0, 1e-5);
+  EXPECT_EQ(result->markers[0].unit, "dBm");
+}
+
+TEST(Measure, AMarkerOnAnEmptyMemoryIsNotFound) {
+  Memory const memory;
+  Settings settings = mode(TraceMode::clear_write);
+  MarkerSpec on_memory = marker("m1", MarkerKind::peak);
+  on_memory.trace = "MEM1";
+  settings.markers = {on_memory};
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_FALSE(result->markers[0].found);
+  EXPECT_EQ(result->markers[0].trace, "MEM1");
+  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"memory MEM1 holds no trace"});
+}
+
+TEST(Measure, TheMemoryFieldsAreCheckedAndTheOldSettingsStillLoad) {
+  std::vector<device::Id> const channels{"trace[1]"};
+  Settings const old = mode(TraceMode::clear_write); // no memory_math, no marker trace: a settings object saved before Q6
+  EXPECT_FALSE(rfbench::measure::check(old, channels).has_value());
+  Settings bad_math = mode(TraceMode::clear_write);
+  bad_math.memory_math = "M1";
+  EXPECT_TRUE(rfbench::measure::check(bad_math, channels).has_value());
+  Settings bad_trace = mode(TraceMode::clear_write);
+  MarkerSpec on_memory = marker("m1", MarkerKind::peak);
+  on_memory.trace = "M1";
+  bad_trace.markers = {on_memory};
+  EXPECT_TRUE(rfbench::measure::check(bad_trace, channels).has_value());
+  Settings good = mode(TraceMode::clear_write);
+  good.memory_math = "MEM1";
+  MarkerSpec on_second = marker("m2", MarkerKind::peak);
+  on_second.trace = "MEM2";
+  good.markers = {on_second};
+  EXPECT_FALSE(rfbench::measure::check(good, channels).has_value());
 }
 
 } // namespace

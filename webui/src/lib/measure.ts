@@ -5,7 +5,7 @@
 
 import { formatQuantity, formatValue } from "./format";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
-import type { DecodedFrame } from "./protocol";
+import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold";
 export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
@@ -20,6 +20,7 @@ export interface MarkerSetting {
   db?: number;
   reference?: string;
   track?: boolean;
+  trace?: string; // the memory slot the marker sits on; the live trace when unset
 }
 
 /** The settings of one stream. */
@@ -28,6 +29,7 @@ export interface StreamSettings {
   average_count: number;
   excursion: number;
   markers: MarkerSetting[];
+  memory_math?: string; // the memory slot the live trace is divided by; none when unset
 }
 
 /** One marker readout of the `measure` header. */
@@ -45,6 +47,7 @@ export interface Readout {
   bandwidth?: number;
   noise?: number;
   warnings: string[];
+  trace?: string; // the memory slot the marker is on; the live trace when unset
 }
 
 /** The `measure` field of a processed frame's header. */
@@ -55,7 +58,11 @@ export interface MeasureHeader {
   sweeps: number;
   device_trace_mode?: string;
   markers: Readout[];
+  memory_math?: { slot: string; reason: string } | null;
 }
+
+/** The memory slots, in their order (doc/measurement.md#memory-traces). */
+export const memory_slots = ["MEM1", "MEM2", "MEM3", "MEM4"] as const;
 
 export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "clear_write", label: "Clear/write" },
@@ -181,6 +188,19 @@ export function setReference(markers: MarkerSetting[], id: string, reference: st
 }
 
 /**
+ * Sets the trace a marker sits on: the live trace or a memory slot MEM1–MEM4 (doc/webui.md#layer-2).
+ *
+ * @param markers the markers
+ * @param id the marker
+ * @param trace a slot name, or "" for the live trace
+ *
+ * @return the new list
+ */
+export function setMarkerTrace(markers: MarkerSetting[], id: string, trace: string): MarkerSetting[] {
+  return markers.map((marker) => (marker.id === id ? { ...marker, trace: trace === "" ? undefined : trace } : marker));
+}
+
+/**
  * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
  * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
  * new `x` marker is added when the stream has none (doc/webui.md#layer-2). A VNA tile passes its shown channel, so the
@@ -218,6 +238,74 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
  */
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
   return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
+}
+
+/**
+ * Whether two x axes are the same: the unit and the points form (a grid's start, stop and count, or the points vector) —
+ * the same check the trace math's axis rule makes (doc/measurement.md#trace-math).
+ *
+ * @param a the shown frame's x axis
+ * @param b the memory's x axis
+ *
+ * @return whether the memory can be drawn on or divided into the frame
+ */
+export function sameAxis(a: Axis | undefined, b: Axis | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  // The unit and the points form: a grid axis never equals a points axis, as on the server (measure/processor.cpp).
+  if (a.unit !== b.unit || (a.points !== undefined) !== (b.points !== undefined)) {
+    return false;
+  }
+  if (a.points !== undefined) {
+    const left = a.points;
+    const right = b.points ?? [];
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  }
+  return a.start === b.start && a.stop === b.stop && a.count === b.count;
+}
+
+/**
+ * The bytes of a memory file's base64.
+ *
+ * @param base64 the file's bytes as base64
+ *
+ * @return the bytes
+ */
+export function decodeBytes(base64: string): Uint8Array {
+  const text = atob(base64);
+  const bytes = new Uint8Array(text.length);
+  for (let index = 0; index < text.length; ++index) {
+    bytes[index] = text.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/**
+ * A memory file as the answer of a store or a load carries it: the base64 of the binary frame message.
+ *
+ * @param base64 the file's bytes
+ *
+ * @return the frame inside
+ */
+export function decodeFile(base64: string): DecodedFrame {
+  return decodeFrame(decodeBytes(base64).buffer as ArrayBuffer);
+}
+
+/**
+ * A file read for `measure.load`: the base64 of its bytes.
+ *
+ * @param file the file
+ *
+ * @return the bytes as base64
+ */
+export async function encodeFile(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = "";
+  for (const byte of bytes) {
+    text += String.fromCharCode(byte);
+  }
+  return btoa(text);
 }
 
 /**
@@ -328,20 +416,44 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   return texts;
 }
 
+/** One memory the provenance line names: the slot and its stored frame (doc/webui.md#layer-2). */
+export interface MemoryNote {
+  slot: string;
+  frame: DecodedFrame;
+}
+
 /**
- * The compact provenance line under every trace (doc/webui.md#layer-2): device, time, sweep, layer-2 state, calibration.
+ * A frame's time as `12:03:44`, or "" when its header carries no valid time.
+ *
+ * @param frame the frame
+ *
+ * @return the clock text
+ */
+function clockOf(frame: DecodedFrame): string {
+  const time = new Date(frame.header.time);
+  return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+/**
+ * The compact provenance line under every trace (doc/webui.md#layer-2): device, time, sweep, layer-2 state, each shown
+ * memory with its time, calibration.
  *
  * @param frame the shown frame
  * @param schema the device schema
  * @param deviceName the device's display name
+ * @param memories the shown memories, in slot order
  *
  * @return the line
  */
-export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, deviceName: string): string {
-  const time = new Date(frame.header.time);
-  const clock = Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, deviceName: string, memories: MemoryNote[] = []): string {
   const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
-  return [deviceName, clock, `sweep ${sweep}`, measureLabel(measureOfFrame(frame)), ...calibrationText(frame, schema)].filter((part) => part !== "").join(" · ");
+  const shown = memories.map((memory) => {
+    const clock = clockOf(memory.frame);
+    return clock === "" ? memory.slot : `${memory.slot} · ${clock}`;
+  });
+  return [deviceName, clockOf(frame), `sweep ${sweep}`, measureLabel(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
+    .filter((part) => part !== "")
+    .join(" · ");
 }
 
 /** The factors of the x axis prefixes the plot scales a Hz axis to (lib/plot.ts). */
@@ -391,6 +503,7 @@ export function plotLevel(y: Readout["y"]): number | null {
 /** One row of the marker table. */
 export interface MarkerRow {
   id: string;
+  trace: string;
   x: string;
   y: string;
   delta: string;
@@ -429,7 +542,7 @@ function levelText(y: Readout["y"], unit: string): string {
 export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
   return readouts.map((readout) => {
     if (!readout.found) {
-      return { id: readout.id, x: "not found", y: "", delta: "", extra: "", warnings: readout.warnings.join("; ") };
+      return { id: readout.id, trace: readout.trace ?? "live", x: "not found", y: "", delta: "", extra: "", warnings: readout.warnings.join("; ") };
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined ? `Δ ${formatQuantity(readout.dx, xUnit, 6)}, ${readout.dy >= 0 ? "+" : ""}${readout.dy.toFixed(2)} dB` : "";
@@ -441,6 +554,7 @@ export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
           : "";
     return {
       id: readout.id,
+      trace: readout.trace ?? "live",
       x: formatQuantity(readout.x ?? 0, xUnit, 6),
       y: levelText(readout.y, readout.unit),
       delta,

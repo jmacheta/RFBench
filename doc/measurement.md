@@ -32,10 +32,10 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## State: per client and stream
 
 Each client keeps its own layer-2 settings and state per (device, trace stream): the trace mode, the average count, the
-peak excursion, the markers, the places of markers that do not track and the running average or hold. Two browser tabs
-on one device are two users at two screens: one tab's reset or average count never changes what the other sees, and
-nothing a watcher does touches the controller's view. The state is dropped when the client unwatches the device or
-disconnects; the client sends its settings again after a new watch.
+peak excursion, the markers, the places of markers that do not track, the running average or hold and the memory slots
+([Memory traces](#memory-traces)). Two browser tabs on one device are two users at two screens: one tab's reset or
+average count never changes what the other sees, and nothing a watcher does touches the controller's view. The state is
+dropped when the client unwatches the device or disconnects; the client sends its settings again after a new watch.
 
 ## Trace processing
 
@@ -47,7 +47,8 @@ device model's `spectrum.trace_mode` `tag_value`s.
   below) and leaves the state as it is.
 - **Restart.** The average or hold restarts — count and sweep counter back to zero — on `measure.reset`, on a change of
   the trace mode or the average count, and when a used frame differs from the previous one in what the result depends
-  on: the x axis (grid or points, unit), the channels (ids, units, complex or not) or the provenance (window, RBW,
+  on: the x axis (its unit, its form — grid or points — its count, and for a grid its start and stop, for points its
+  values), the channels (ids, units, complex or not) or the provenance (window, RBW,
   detector, level unit and every other `shapes_data` value). A window, RBW or unit change thus restarts it.
 - **Average.** Per point and channel, the level becomes linear power p by the channel unit, the running mean is
   `avg += (p − avg) / min(k, N)` for the k-th frame since the restart, and the result converts back to the unit. Up to N
@@ -76,6 +77,92 @@ device model's `spectrum.trace_mode` `tag_value`s.
   option's `tag_value`), the result names it, and the web UI labels the trace ("max hold on device max hold"). A device
   that holds or averages itself (the soapy plugin's `trace[1].mode`, the sim's) and layer 2 are independent: the device
   panel sets one, the Measure key the other.
+
+## Memory traces
+
+A memory is a slot that holds a copy of one processed trace: the frame layer 2 processed for the client — after
+averaging or hold, before the trace math — with its provenance, time and the layer-2 trace mode it was processed under.
+The slots are **MEM1–MEM4**, four per client and trace stream. The count follows the front panels of the
+[survey](analyzer_features.md): the R&S FSH keeps one memory trace per live trace (two traces, two memories, both white
+— Operating Manual §3.2.5.4), and the survey's largest trace count is four (Siglent, Rigol and FieldFox), so four slots
+cover every instrument in the survey; MEM1 serves the FSH's one-memory use as the memory of the live trace — no slot is
+special in the design. The names are MEM1–MEM4, not M1–M4: the marker
+names `M1`, `M2`, … belong to the markers ([Markers](#markers)), and one namespace per kind keeps the marker table and
+the provenance line unambiguous. The slots belong to the client, like the rest of the layer-2 state: two tabs are two
+users at two screens, so one tab's store, clear or math never changes what the other sees. The slots are the client's
+state per (device, stream) and survive a `measure.set` that ends the processing (clear/write without markers and no
+math); they are dropped when the client unwatches the device or disconnects, and a new watch starts with none — the
+client sends its settings again after it. Persistence across sessions is the file below, not the slot: the file survives
+a reload and a server restart, the slot does not — after a reload the user loads the file again.
+
+- **Store.** `measure.store` replaces the slot's previous content with the last frame layer 2 processed for the client
+  on that stream — the processed trace after averaging or hold, before the trace math, or the device's frame when layer
+  2 processed none, recorded under `clear_write` — and answers with the slot's file; with no frame yet it is refused
+  with `no frame yet`. Storing into
+  the slot the math names is allowed: the memory holds the trace before the math, so the math keeps comparing against
+  it.
+- **Clear.** `measure.clear` empties the slot.
+- **Shown.** Which slots are drawn beside the live trace is the browser's choice per session (the Measure key's Show
+  checkboxes); a stored slot's file travels with the answer of its store or load, so a view draws what the session
+  shows without asking the server again.
+- **Save and load.** A slot is saved to a file and loaded back. The file is one binary frame message — the protocol's
+  frame encoding ([protocol.md#binary-frames](protocol.md#binary-frames)) of the stored frame, with the `measure`
+  header exactly the slot's trace mode and nothing else (`{"trace_mode": "max_hold"}`; a file without it loads as
+  clear/write), so the file is a pure function of the stored frame and mode and the save → load round trip is
+  byte-exact. It is lossless for the slot — the trace as delivered (float32, the x axis, the channels, the provenance
+  and the times in the header) and the layer-2 trace mode — so a memory survives a reload and a server restart through
+  the file; CSV and Touchstone export stay Q11. `measure.save` answers with the slot's file (base64); `measure.load`
+  parses the file — the mode from the header JSON, the frame with the frame decoder — stores them into the slot, and
+  answers with the stored frame's file. A file that is not a frame message, whose `stream` is not the stream named in
+  the request, whose channels do not match the stream's — the ids in the schema stream's order, and the units and
+  complex-or-not of the device's last frame on that stream when it has one — or one whose frame is 2-D (carries a `y`
+  axis), is refused with the reason; the device id in the file is ignored — a file names a stream, not a session.
+  `measure.save` on a slot that holds no trace is refused with `memory MEM1 holds no trace` (the slot's name in place of
+  MEM1).
+
+## Trace math
+
+The trace math replaces the displayed live trace with the difference or the ratio to a memory, as the R&S trace
+mathematics do (`CALCulate:MATH` "relating traces to trace 1", K40 §7.2.5; the front panel subtracts the memory trace
+from the live trace and vice versa, Operating Manual §3.2.5.5). The setting `memory_math` names the slot (MEM1–MEM4)
+or is none; the operation follows the channel:
+
+- **A real channel** (a dB, `W` or `V` unit): the result is the difference of the two levels on the dB scale —
+  `to_db(data) − to_db(memory)` — in `dB`: for a dB unit the plain difference of the values, for `W` 10·log10 of the
+  power ratio, for `V` 20·log10 of the voltage ratio. This is the normalisation of a real trace (data − memory).
+- **A complex channel** (an S-parameter): the result is `data / memory`, complex, in no unit (`""`, as an S-parameter
+  channel): the uncalibrated thru normalisation, what the VNA's memory division gives. A memory point of zero gives an
+  infinite or NaN value, carried as it is in the frame's float32 data.
+- **A plain unit**: the plain difference of the values, in the channel's unit (the marker Delta rule of
+  [Markers](#markers)).
+
+The result frame keeps the live frame's x axis and provenance — the math is a display transform, not a new
+measurement; the memory's own provenance and time travel with the memory trace. The result frame's channels carry the
+unit `dB` (a real channel with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own unit (a plain
+one), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
+trace, the memory's channel for one on a memory — so the marker table and the plot's axis show the difference. Markers
+evaluate on the result like on any processed trace.
+
+**The x axis and the channels must match.** The math needs the memory's x axis to equal the frame's — the same unit,
+the same form (grid or points), the same count, and for a grid the same start and stop, for points the same values —
+and its channels to equal the frame's: the ids in order, the units and complex-or-not, the [restart
+rule](#trace-processing)'s axis and channel checks. The comparisons are exact (the same doubles), as both frames come
+from the same device settings. When either does not match, the math is not applied to that frame and the header's
+`memory_math` carries the reason — `the memory's x axis does not match the frame's` or `the memory's channels do not
+match the frame's`; there is no interpolation guess. The FSH manuals state no interpolation for the trace math: the
+memory trace is a bitmap and modifications to measurement settings like span or reference level are not reflected in it
+(Operating Manual §3.2.5.4), so a mismatched memory is a refusal, not a resample. A slot that holds no trace carries the
+reason `memory MEM1 holds no trace` (the slot's name in place of MEM1).
+
+### Markers on a memory
+
+A marker may sit on a memory trace: its `trace` field names the slot (`""` — the default — is the live trace). The
+server evaluates it on the memory's channels, with the memory's provenance and the layer-2 trace mode the memory was
+delivered under — the [noise rules](#noise-marker) (held trace, the average correction) apply under that mode — and the
+readout says which trace it is on. A marker on a slot that holds no trace is not found, with the warning
+`memory MEM1 holds no trace` (the slot's name in place of MEM1). `of` and `reference` name markers on the same trace
+only: a marker whose `of` lies on another trace is not found, as one on another channel is (the last rule of
+[Markers](#markers)).
 
 ## Markers
 
@@ -172,16 +259,18 @@ P7b, when the FSH reports its own; an advanced-tier test then checks the device'
 
 ## Results
 
-A client with a trace mode other than `clear_write` or at least one marker on a stream receives, for every used frame,
-its own frame in place of the device's: the processed channels and a `measure` field in the header with the trace mode,
-the counts, the device trace mode and the marker readouts (protocol below). The readouts travel with the trace they were
-computed on, so a `latest` delivery that drops a frame drops its readouts with it. Every other client receives the
-device's frame as encoded once for all.
+A client with a trace mode other than `clear_write`, at least one marker or a trace math on a stream receives, for every
+used frame, its own frame in place of the device's: the processed channels and a `measure` field in the header with the
+trace mode, the counts, the device trace mode, the trace math and the marker readouts (protocol below). The readouts
+travel with the trace they were computed on, so a `latest` delivery that drops a frame drops its readouts with it. Every
+other client receives the device's frame as encoded once for all. A stored memory is not a frame the client receives:
+its file travels with the answer of its store or load.
 
 ## Cost
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-per channel for the processing, one per marker, and one frame encoding. At 10001 points, average and three markers
-take 0.8 ms per frame in a debug build (unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate`, which allows 10 ms). A client without settings costs nothing
-beyond the shared encoding.
+per channel for the processing, one pass per channel for the trace math when it is on, one per marker, and one frame
+encoding. At 10001 points, average, three markers and the trace math stay within the 10 ms per frame the unit test
+`AProcessorKeepsUpWithALargeTraceAtFrameRate` allows. A client without settings costs nothing beyond the shared
+encoding.

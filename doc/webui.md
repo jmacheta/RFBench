@@ -136,9 +136,11 @@ Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the we
 Nothing is device-specific: it works on every trace stream.
 
 - **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count, the
-  peak excursion and the
-  markers, held in the browser and sent whole with `measure.set` on every change. A new session (the device watched
-  again) starts with none.
+  peak excursion, the
+  markers and the trace math (`memory_math`: none or a memory slot MEM1–MEM4), held in the browser and sent whole with
+  `measure.set` on every change. Which memory slots are drawn beside the live trace is browser-side per session (the
+  Measure key's Show checkboxes); the slots' files arrive with the answer of their store or load. A new session (the
+  device watched again) starts with none.
 - **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
   stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); a **Marker →**
   menu that acts on the active marker — **Center** and **Reference level** write its x and y to the device (ordinary
@@ -161,6 +163,14 @@ Nothing is device-specific: it works on every trace stream.
   button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
   markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own, except the
   Marker → Center and Reference level writes, which need it.
+- **Memory** (the Measure key's Memory row, `src/MeasureControls.svelte`): one row per slot MEM1–MEM4 — the name, a Store
+  button (`measure.store`), a Clear button (`measure.clear`), a Show checkbox (drawn beside the live trace), Save
+  (downloads the slot's file, `measure.save`) and Load (uploads a file, `measure.load`) — and a Math select (none, MEM1,
+  MEM2, MEM3, MEM4: `memory_math`). A refusal (a store with no frame yet, a load whose file does not fit the stream) shows as
+  the Measure key's error; a math that did not apply to the shown frame shows its reason under the Math select. The
+  slot's file arrives with the answer of its store or load and is kept per session and stream — a page reload keeps no
+  files, the user loads them again; a marker row gains a
+  trace select (the live trace or a stored slot) so a marker can sit on a memory.
 - **Placing and dragging** (`src/TraceView.svelte`, `src/VnaPlot.svelte`, `src/VnaChart.svelte`): a click on the plot
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
@@ -178,14 +188,22 @@ Nothing is device-specific: it works on every trace stream.
   need an active marker — the Marker → writes, `c`, `↑`/`↓`, a move, a delete — are disabled when the stream has none.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
   marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
-  their magnitude in dB. Under the plot (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists
-  each marker: name, x, level (a complex value as magnitude in dB and phase in degrees), Δx and Δy for a delta, left,
+  their magnitude in dB. A shown memory is drawn beside the live trace as a dashed line in its own colour with its name
+  (MEM1–MEM4) when its x axis equals the shown frame's — the same check as the trace math's axis rule — and is not drawn
+  otherwise; the plot container carries `data-memory` listing the shown slots; under an applied math
+  (`memory_math` with an empty reason) no memory is drawn and the plot's level axis
+  scales to the result (a difference around 0 dB, not a level) instead of the device's fixed axis. A marker on a memory
+  is drawn on that memory's line when the memory is drawn; the marker table lists every marker either way, with the
+  trace it is on. Under the plot
+  (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists
+  each marker: name, the trace it is on (the live trace or the slot MEM1–MEM4 it sits on), x, level (a complex value as
+  magnitude in dB and phase in degrees), Δx and Δy for a delta, left,
   right and bandwidth for N dB down, the noise density for a noise marker, `not found`, and the warnings.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state (`average 7/10`, `max hold 12 of 14 sweeps`, `on
-  device average`) and the calibration where present (the value of the parameter tagged `vna.calibration` in the
-  provenance, `uncalibrated` when the frame says so, and each transducer that is on). The Details key adds the full
-  provenance under it.
+  device average`), each shown memory with its time (`MEM1 · 12:03:44`) and the calibration where present (the value of
+  the parameter tagged `vna.calibration` in the provenance, `uncalibrated` when the frame says so, and each transducer
+  that is on). The Details key adds the full provenance under it.
 - The waterfall and every other view of the stream draw the processed frames, the frames the session receives.
 
 ## Workspace
@@ -269,7 +287,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
   in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
   the marker table (`src/TraceReadout.svelte`) lists them beside the cursor readout — a marker on S11 reads its complex
-  value as magnitude in dB and phase in degrees.
+  value as magnitude in dB and phase in degrees. A marker on a memory is drawn on that memory's line when the memory is
+  drawn; the marker table lists every marker either way, with the trace it is on. A shown memory is drawn beside the
+  live trace in every view — a dashed line on the cartesian views at the tile's channel's format, a second trace on the
+  Smith and polar views, in its own colour with its name — when its x axis equals the shown frame's, and is not drawn
+  otherwise or under an applied math; the cartesian views draw the result (data / memory) like any complex channel.
 - The card's Bandwidth key holds `vna.if_bandwidth` with the analyzers' RBW.
 - Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
@@ -302,7 +324,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   left, peak right and noise added relative to the active marker, the Marker → Center and Reference level writes only
   with the tag and control, the click and drag placement of a fixed `x` marker, the keyboard moves, the layer-2 label,
   the provenance line with calibration and transducer, the marker table with complex, delta, N dB down, the noise
-  density and not found, and the settings sent whole per stream), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
+  density and not found, the memory settings — the shown slots toggled per session, the file of a stored slot kept per
+  session and stream, the marker's trace select, the marker table's trace column and the provenance line's memory part
+  — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
+  window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
+  marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag and the Position key
@@ -353,6 +379,14 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   a drag moves it (fixed, out of window in a narrower window), the Marker → Center write moves the sim's centre, the
   keyboard moves the marker one point and `p` places it at the peak, the noise marker (detector `sample`) reads about
   −164 dBm/Hz, and a marker on the sim VNA's S11 reads its complex value;
+  `memory.spec.ts`, on its own server (port 18750, `sim:analyzer` and `sim:vna`) — a stored memory is drawn beside the
+  live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), data − memory reads ≈ 0 dB on an unchanged
+  signal (a marker on the result), a VNA S21 data / memory reads ≈ 0 dB / 0° (a marker on S21), a memory saved and
+  loaded back still reads ≈ 0 dB / 0°, a load of a file that is not a frame shows the refusal, and a math whose memory
+  does not match the frame shows its reason under the Math select;
+  `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
+  tab: the ring follows the focused tile and control stays on its card; `zero_span.spec.ts`, on its own server (port
+  18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
   `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.

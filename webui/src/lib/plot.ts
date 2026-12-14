@@ -8,11 +8,12 @@ import { formatQuantity, formatValue } from "./format";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 
-/** One plotted channel: its id, the unit of its y axis and its values. */
+/** One plotted channel: its id, the unit of its y axis and its values; a memory line is dashed. */
 export interface PlotSeries {
   id: string;
   unit: string;
   values: Float64Array;
+  dashed?: boolean;
 }
 
 /** The plot data of one frame: the x values with their unit, and one series per channel. */
@@ -87,7 +88,7 @@ export function scaleFrequency(values: number[], unit: string): { values: number
  *
  * @return the values as float64, one per point
  */
-function channelValues(channel: DecodedChannel): Float64Array {
+export function channelValues(channel: DecodedChannel): Float64Array {
   if (!channel.complex) {
     return Float64Array.from(channel.values);
   }

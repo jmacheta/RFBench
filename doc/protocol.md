@@ -36,8 +36,12 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "trace_mode", "average_count", "markers": [...]}` ([Layer 2](#layer-2)) | `{}` |
+| `measure.set` | `{"device", "stream", "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{}` |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream |
+| `measure.store` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
+| `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
+| `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; the slot's frame as one binary frame message, with its trace mode in `measure` |
+| `measure.load` | `{"device", "stream", "slot", "file": "<base64>"}` | `{"file": "<base64>"}`; parses the file, checks it fits the stream, stores it into the slot and answers with the stored frame's file; refused with the reason when the file is malformed or does not fit |
 
 A device id is a short string assigned by the server (`d1`, `d2`, ...). A client id is assigned at `hello` and appears in
 `device.control` events.
@@ -117,7 +121,8 @@ for one client by layer 2 also carries `measure` ([Layer 2](#layer-2)).
 
 The server computes markers and trace processing per client ([measurement](measurement.md)). Any client that may watch
 a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
-when the client unwatches the device or disconnects.
+when the client unwatches the device or disconnects. A frame layer 2 does not use is sent as the device's frame,
+without a `measure` header.
 
 `measure.set` replaces the client's settings of one stream:
 
@@ -127,29 +132,64 @@ when the client unwatches the device or disconnects.
 | `trace_mode` | `clear_write` (default), `average`, `max_hold`, `min_hold` |
 | `average_count` | 2–10000, default 10; used by `average` |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
-| `markers` | array, default empty; each `{"id", "kind", "channel", "x", "of", "db", "reference", "track"}` |
+| `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "x", "of", "db", "reference", "track"}` |
+| `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
-`peak_right`, `ndb` or `noise`; `channel` (a channel of the stream, default its first); `x` (number, needed by `x` and
-`noise`); `of` (the id of an earlier marker, needed by `next_peak`, `peak_left`, `peak_right` and `ndb`); `db` (number
-> 0, needed by `ndb`); `reference` (optional, the id of an earlier marker: a delta marker); `track` (boolean, default
+`peak_right`, `ndb` or `noise`; `channel` (a channel of the stream, default its first); `trace` (optional, the trace the
+marker sits on: absent or `""` is the live processed trace, `MEM1`–`MEM4` a memory slot — any other value is refused
+with `bad_request` — [measurement](measurement.md#markers-on-a-memory));
+`x` (number, needed by `x` and
+`noise`); `of` (the id of an earlier marker on the same trace, needed by `next_peak`, `peak_left`, `peak_right` and
+`ndb`); `db` (number
+> 0, needed by `ndb`); `reference` (optional, the id of an earlier marker on the same trace: a delta marker); a marker
+whose `of` or `reference` lies on another trace is not found
+([measurement](measurement.md#markers-on-a-memory)); `track` (boolean, default
 true, used by `peak`, `min`, `next_peak`, `peak_left` and `peak_right`): false searches once and then keeps the marker at
 the x found while the marker stays unchanged in later `measure.set`s. A settings object that breaks a rule is refused
 with `bad_request` and the previous settings stay; a change of `trace_mode` or `average_count` restarts the average or
-hold. `trace_mode` `clear_write` without markers ends the processing: the client receives the device's frames again. The
-kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`, `next_peak`, `ndb`) still loads.
+hold. `trace_mode` `clear_write` without markers and without `memory_math` ends the processing: the client receives the
+device's frames again. The kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`,
+`next_peak`, `ndb`) still loads, and one saved before Q6 (no `trace`, no `memory_math`) still loads.
+
+### Memory slots
+
+`measure.store`, `measure.clear`, `measure.save` and `measure.load` act on the memory slots MEM1–MEM4 of one client and
+stream ([measurement](measurement.md#memory-traces)); they need no control. `slot` is `MEM1`, `MEM2`, `MEM3` or `MEM4`.
+The slots are the client's state per (device, stream) and survive a `measure.set` that ends the processing; they are
+dropped when the client unwatches the device or disconnects.
+
+The file of a slot is one binary frame message — the encoding of [Binary frames](#binary-frames) of the stored frame,
+with the `measure` header exactly the slot's trace mode and nothing else (`{"trace_mode": ...}`; a file without it loads
+as clear/write): a `uint32` little-endian header length, the JSON header, 0–3 zero pad bytes and the channels' float32
+data. It travels base64-encoded in the JSON of the method's result or params (`file`); the `file` of every answer below
+is exactly this file of the slot, its header carrying the device id the server encoded it with — a save → load → save
+round trip within one session is byte-exact. Every refusal about the file or the slot is `bad_request` with the reason
+as the message; a device that does not exist answers `no_such_device` as elsewhere. `measure.save` answers with the
+slot's file, and is refused with `memory MEM1 holds no trace` (the slot's name in place of MEM1) when the slot holds no
+trace. `measure.load` parses the file — the mode from the header JSON, the frame with the frame decoder — and refuses a
+message that is not a frame (a `file` that is not valid base64 included), one whose `stream` is not the stream named in
+the request, one whose channels do not match the stream's — the ids in the schema stream's order, and the units and
+complex-or-not of the device's last frame on that stream when it has one — or one whose frame is 2-D (carries a `y`
+axis), each with the reason; it does not check the x axis (the memory's axis is its own; a mismatch with the current
+frames surfaces as the math's refusal). It stores the frame and the mode into the slot and answers with the stored
+frame's file; the loader reads `trace_mode` from the header and ignores every other field of `measure` (as it ignores
+the device id), refusing a `trace_mode` that is not one of the four mode names. `measure.store` replaces the slot's
+content with the last frame layer 2 processed for the client on that stream and answers with the slot's file, so the
+browser draws the memory without asking again; with no frame yet it is refused with `no frame yet`.
 
 The header field `measure` of a processed frame:
 
 ```json
 {"trace_mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14, "device_trace_mode": "average",
+ "memory_math": {"slot": "MEM1", "reason": ""},
  "markers": [{"id": "m1", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -40.1, "unit": "dBm",
               "warnings": []},
              {"id": "m2", "channel": "trace[1]", "found": true, "x": 97500000.0, "y": -112.3, "unit": "dBm",
               "dx": -2500000.0, "dy": -72.2, "warnings": []},
              {"id": "m3", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -43.1, "unit": "dBm",
               "left": 99985000.0, "right": 100015000.0, "bandwidth": 30000.0, "warnings": []},
-             {"id": "m4", "channel": "trace[1]", "found": true, "x": 95000000.0, "y": -119.0, "unit": "dBm",
+             {"id": "m4", "channel": "trace[1]", "trace": "MEM1", "found": true, "x": 95000000.0, "y": -119.0, "unit": "dBm",
               "noise": -164.0, "warnings": []}]}
 ```
 
@@ -157,8 +197,14 @@ The header field `measure` of a processed frame:
   `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not
   `clear_write` and the layer-2 trace mode is not `clear_write` either.
+- `memory_math`: present only when the setting names a slot; `slot` is its name, `reason` is empty when the math
+  applied to this frame, and otherwise names why it did not: `the memory's x axis does not match the frame's`,
+  `the memory's channels do not match the frame's`, or `memory MEM1 holds no trace` (the slot's name in place of MEM1)
+  — [measurement](measurement.md#trace-math).
 - A readout that is not found has `found` false and no `x`, `y`, `dx`, `dy`, `left`, `right`, `bandwidth`, `noise`. On a
-  complex channel `y` is `{"re", "im"}`, and an `ndb` readout there has no `y`. `dx`, `dy` come with `reference`;
+  complex channel `y` is `{"re", "im"}`, and an `ndb` readout there has no `y`. `trace` is present only when the marker
+  sits on a memory slot (the example's m4 sits on MEM1, a clear/write memory, so its density is computed; a marker on a
+  held memory carries no density and the warning `held trace`). `dx`, `dy` come with `reference`;
   `left`, `right`, `bandwidth` with `ndb`, whose `x` is the middle of the two and `y` the level `db` below `of`; `noise`
   with a `noise` marker, the noise power density N in the channel's unit per Hz (the browser shows `<unit>/Hz`), absent
   when the readout carries no density — any case [measurement.md#noise-marker](measurement.md#noise-marker) lists (no

@@ -1,6 +1,7 @@
 #ifndef RFBENCH_MEASURE_MEASURE_HPP
 #define RFBENCH_MEASURE_MEASURE_HPP
 
+#include <array>
 #include <complex>
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,7 @@ enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_
 struct MarkerSpec {
   std::string id;
   device::Id channel;                     // "" = the stream's first channel
+  std::string trace;                      // "" = the live processed trace, or a memory slot MEM1–MEM4
   MarkerKind kind = MarkerKind::peak;
   double x = 0;                           // kind x: the position in the frame's x unit
   std::string of;                         // next_peak, ndb: an earlier marker
@@ -47,12 +49,14 @@ struct Settings {
   std::uint32_t average_count = 10;
   std::vector<MarkerSpec> markers;
   double excursion = 6;                   // next_peak: dB a peak rises above the lowest points beside it
+  std::string memory_math;                // "" = none, or a memory slot MEM1–MEM4: the trace math
 };
 
 // One marker's result on one frame.
 struct Readout {
   std::string id;
   device::Id channel;
+  std::string trace;                       // "" = the live processed trace, or the memory slot the marker sits on
   std::string unit;                            // the channel's unit
   bool found = false;
   double x = 0;
@@ -75,12 +79,39 @@ struct Provenance {
   std::string average_domain;                  // the spectrum.average_domain tag_value, "" when absent
 };
 
+// The memory of one client and trace stream (doc/measurement.md#memory-traces): the slots MEM1–MEM4 and the last
+// frame layer 2 processed for the client. The server holds one per (client, stream) and drops it with the client's
+// processors on unwatch or disconnect.
+struct Memory {
+  static constexpr std::size_t slot_count = 4;
+
+  // One slot: the stored frame and the layer-2 trace mode it was processed under; a null frame is an empty slot.
+  struct Slot {
+    std::shared_ptr<device::Frame const> frame;
+    TraceMode mode = TraceMode::clear_write;
+  };
+
+  std::array<Slot, slot_count> slots;
+  Slot last; // the last frame layer 2 processed for the client; a null frame: none yet
+
+  /**
+   * The slot index of a name.
+   *
+   * @param name "MEM1".."MEM4"
+   *
+   * @return the index 0..3, or nullopt for any other name
+   */
+  [[nodiscard]] static std::optional<std::size_t> slot_of(std::string const &name);
+};
+
 // The result of one used frame.
 struct Result {
   std::shared_ptr<device::Frame const> frame; // the processed frame; the input itself under clear_write
   std::uint64_t count = 1;                    // frames in the result since the restart
   std::uint64_t sweeps = 1;                   // sweeps since the restart by the sweep counter
   std::string device_trace_mode;              // the device's trace mode when both it and layer 2 process, else ""
+  std::string memory_math;                    // the slot the setting names, "" when none
+  std::string memory_math_reason;             // why the math did not apply to this frame, "" when it did or is off
   std::vector<Readout> markers;
 };
 
@@ -149,11 +180,20 @@ public:
    * @param frame the device's frame
    * @param schema the device's schema, for the tags of the provenance
    * @param settings_sequence the device's current settings sequence; older frames are not used
+   * @param memory the client's memory of the stream, for the trace math and the markers on a memory; nullptr: none
    *
    * @return the result, or nullopt when the frame is not used (incomplete, 2-D or older than the settings)
    */
   [[nodiscard]] std::optional<Result> process(std::shared_ptr<device::Frame const> const &frame,
-                                              device::Schema const &schema, std::uint64_t settings_sequence);
+                                              device::Schema const &schema, std::uint64_t settings_sequence,
+                                              Memory const *memory = nullptr);
+
+  /**
+   * The last frame layer 2 processed for the client, before the trace math, and the mode it was processed under.
+   *
+   * @return the slot holding them; a null frame: no frame processed yet
+   */
+  [[nodiscard]] Memory::Slot const &last_processed() const { return processed; }
 
 private:
   /**
@@ -173,6 +213,7 @@ private:
   std::string held_channels;
   std::string held_provenance;
   std::vector<std::vector<double>> held;   // per channel: the power average or the hold; empty for complex channels
+  Memory::Slot processed;                  // the last frame processed for the client, before the math, and its mode
 };
 
 } // namespace rfbench::measure

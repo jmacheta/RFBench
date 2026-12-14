@@ -71,4 +71,12 @@ if (RFBENCH_TESTS)
   target_compile_definitions(rfbench_ut_http PRIVATE RFBENCH_UT_HTTP_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>")
   add_dependencies(rfbench_ut_http rfbench_plugin_sim)
   gtest_discover_tests(rfbench_ut_http)
+
+  # The layer-2 hardware test of doc/server.md#tests: the LibreVNA's thru division through the manager, over the librevna
+  # module; the advanced tier (label hardware_rf) skips unless RFBENCH_RF_SETUP names librevna_thru.
+  add_executable(rfbench_hw_measure tests/hw_measure.cpp)
+  target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_test_support GTest::gtest_main)
+  target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_HW_MEASURE_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
+  add_dependencies(rfbench_hw_measure rfbench_plugin_librevna)
+  gtest_discover_tests(rfbench_hw_measure PROPERTIES LABELS hardware_rf TIMEOUT 180)
 endif ()

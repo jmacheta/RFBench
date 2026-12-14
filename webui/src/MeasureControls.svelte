@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatQuantity, parseQuantity } from "./lib/format";
-  import { addMarker, deleteMarker, mayWrite, measureOfFrame, setReference, setTrack, trace_modes, windowCentre, writableParameter, type MarkerKind, type MarkerSetting, type MeasureHeader, type TraceMode } from "./lib/measure";
+  import { addMarker, deleteMarker, mayWrite, measureOfFrame, memory_slots, setMarkerTrace, setReference, setTrack, trace_modes, windowCentre, writableParameter, type MarkerKind, type MarkerSetting, type MeasureHeader, type TraceMode } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -201,6 +201,49 @@
     </label>
     <span>dB</span>
   </div>
+  <div class="row" role="group" aria-label="Memory">
+    {#each memory_slots as slot (slot)}
+      <span class="slot">
+        <span class="slot-name">{slot}</span>
+        <button aria-label="Store {slot}" onclick={() => measure.store(stream, slot)}>Store</button>
+        <button aria-label="Clear {slot}" onclick={() => measure.clear(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Clear</button>
+        <label class="show">
+          <input type="checkbox" aria-label="Show {slot}" checked={measure.shownSlots(stream).includes(slot)} onchange={() => measure.toggleShow(stream, slot)} />show
+        </label>
+        <button aria-label="Save {slot}" onclick={() => measure.save(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Save</button>
+        <label class="load">
+          Load
+          <input
+            type="file"
+            aria-label="Load {slot}"
+            onchange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file !== undefined) {
+                void measure.load(stream, slot, file);
+              }
+            }}
+          />
+        </label>
+      </span>
+    {/each}
+    <label>
+      Math
+      <select
+        aria-label="Trace math"
+        value={settings.memory_math ?? ""}
+        onchange={(event) => measure.update(stream, { memory_math: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
+      >
+        <option value="">none</option>
+        {#each memory_slots as slot (slot)}
+          <option value={slot}>{slot}</option>
+        {/each}
+      </select>
+    </label>
+  </div>
+  {#if header?.memory_math != null && header.memory_math.reason !== ""}
+    <p class="message">{header.memory_math.reason}</p>
+  {/if}
   <div class="row">
     <input class="at" aria-label="Marker frequency" placeholder="frequency" bind:value={at} onkeydown={(event) => event.key === "Enter" && addAt()} />
     <button onclick={addAt}>Add at</button>
@@ -233,6 +276,16 @@
               <option value="">no Δ</option>
               {#each settings.markers.slice(0, index) as earlier (earlier.id)}
                 <option value={earlier.id}>Δ {earlier.id}</option>
+              {/each}
+            </select>
+            <select
+              aria-label="Trace of {marker.id}"
+              value={marker.trace ?? ""}
+              onchange={(event) => measure.update(stream, { markers: setMarkerTrace(settings.markers, marker.id, event.currentTarget.value) })}
+            >
+              <option value="">live</option>
+              {#each memory_slots as slot (slot)}
+                <option value={slot}>{slot}</option>
               {/each}
             </select>
             <button aria-label="Delete {marker.id}" onclick={() => measure.update(stream, { markers: deleteMarker(settings.markers, marker.id) })}>×</button>
@@ -314,5 +367,28 @@
     display: flex;
     align-items: center;
     gap: 0.15rem;
+  }
+  .slot {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    white-space: nowrap;
+  }
+  .slot-name {
+    font-weight: bold;
+  }
+  .show {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+  }
+  .load {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+  }
+  .load input {
+    max-width: 8em;
+    font-size: 0.8em;
   }
 </style>

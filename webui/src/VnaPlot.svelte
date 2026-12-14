@@ -4,7 +4,7 @@
   import "uplot/dist/uPlot.min.css";
   import { axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { frameX, mayWrite, markerRows, measureOfFrame, placeMarker, plotX, writableParameter, type MeasureHeader } from "./lib/measure";
+  import { frameX, mayWrite, markerRows, measureOfFrame, placeMarker, plotX, sameAxis, writableParameter, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
@@ -33,12 +33,13 @@
   } = $props();
 
   type Format = "logmag" | "phase" | "magphase" | "vswr" | "delay";
-  /** One drawn line: its label, the uPlot scale it is drawn on, its unit and its values. */
+  /** One drawn line: its label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
   interface Line {
     label: string;
     scale: "y" | "y2";
     unit: string;
     values: Float64Array;
+    dashed?: boolean;
   }
 
   const format = $derived(view.replace(/^vna_/, "") as Format);
@@ -57,6 +58,8 @@
   // The ranges the scales take on the next redraw; the range functions of the plot read them.
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
   let lines: Line[] = [];
+  let memoryLines: Line[] = [];
+  let memoryNames: { slot: string; x: number; y: number }[] = [];
   let xValues = new Float64Array(0);
   let xUnit = "";
   let readout = $state("");
@@ -218,13 +221,44 @@
     xUnit = scaled.unit;
     // A tile draws the markers of its channel (doc/webui.md#vna-views); the table below lists all of the stream's.
     const tile = shown[0] ?? "";
-    markerPoints = (measureOfFrame(current)?.markers ?? []).flatMap((readout) =>
-      readout.found && readout.x !== undefined && readout.channel === tile ? [{ id: readout.id, x: plotX(readout.x, xUnit) }] : [],
-    );
+    // The shown memories drawn beside the live trace (doc/webui.md#vna-views): a dashed line at the tile's channel's
+    // format, when the memory's x axis equals the frame's; none under an applied math, which replaces the trace.
+    const header = measureOfFrame(current);
+    const applied = header?.memory_math != null && header.memory_math.reason === "";
+    const drawn: { slot: string; frame: DecodedFrame }[] = [];
+    if (!applied) {
+      for (const slot of measure.shownSlots(streamId)) {
+        const file = measure.fileOf(streamId, slot);
+        if (file !== undefined && sameAxis(file.header.x, current.header.x)) {
+          drawn.push({ slot, frame: file });
+        }
+      }
+    }
+    el.dataset.memory = drawn.map((memory) => memory.slot).join(",");
+    markerPoints = (header?.markers ?? []).flatMap((readout) => {
+      if (!readout.found || readout.x === undefined || readout.channel !== tile) {
+        return [];
+      }
+      // A marker on a memory is drawn on that memory's line when the memory is drawn (doc/webui.md#vna-views).
+      if (readout.trace !== undefined && !drawn.some((memory) => memory.slot === readout.trace)) {
+        return [];
+      }
+      return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
+    });
     lines = buildLines(current, hz, format, shown, unwrap);
+    memoryLines = drawn.flatMap((memory) => buildLines(memory.frame, hz, format, [tile], unwrap).map((line) => ({ ...line, label: `${memory.slot} ${line.label}`, dashed: true })));
+    memoryNames = drawn.flatMap((memory) => {
+      const line = memoryLines.find((candidate) => candidate.label.startsWith(`${memory.slot} `));
+      if (line === undefined) {
+        return [];
+      }
+      const last = line.values.length - 1;
+      return [{ slot: memory.slot, x: xValues[last] ?? 0, y: line.values[last] ?? 0 }];
+    });
+    const drawnLines = [...lines, ...memoryLines];
     ranges = rangesOf(lines, format, unwrap);
-    const key = [format, xUnit, ...lines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
-    const data: uPlot.AlignedData = [xValues, ...lines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
+    const key = [format, xUnit, ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
+    const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       plotKey = key;
@@ -347,13 +381,14 @@
       scales.y2 = { range: rangeOf("y2") };
       axes.push({ scale: "y2", side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor } });
     }
+    const drawn = [...lines, ...memoryLines];
     return {
       width,
       height,
       scales,
       padding: [8, format === "magphase" ? 0 : plot_padding_right, 0, 0],
       legend: { show: false },
-      series: [{}, ...lines.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1 }))],
+      series: [{}, ...drawn.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
@@ -377,6 +412,14 @@
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
+    // The name of each drawn memory at its line's last point (doc/webui.md#vna-views).
+    for (const name of memoryNames) {
+      const cx = u.valToPos(name.x, "x", true);
+      const cy = u.valToPos(name.y, "y", true);
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        ctx.fillText(name.slot, cx, cy - 4 * ratio);
+      }
+    }
     for (const marker of markerPoints) {
       const cx = u.valToPos(marker.x, "x", true);
       if (!Number.isFinite(cx)) {
@@ -453,6 +496,7 @@
         {#each markerTable as row (row.id)}
           <tr data-marker={row.id}>
             <th>{row.id}</th>
+            <td class="trace">{row.trace}</td>
             <td class="x">{row.x}</td>
             <td class="y">{row.y}</td>
             <td class="delta">{row.delta}</td>

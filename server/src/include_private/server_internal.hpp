@@ -239,6 +239,10 @@ public:
     bool dead = false; // the device closed itself; no request joins it any more
     // Layer 2: the processor of each client and trace stream that has settings (doc/measurement.md).
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
+    // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of (doc/measurement.md).
+    std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
+    // The device's last frame per stream, the raw one, for the measure.load check's channel units.
+    std::map<device::Id, std::shared_ptr<device::Frame const>> last_frames;
 
     // A device answers requests only once its first schema event filled the cache, and none after it closed itself
     // (doc/server.md).
@@ -406,13 +410,14 @@ public:
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
 
-  // Layer 2: measure.set and measure.reset, and the processed frames (measure_requests.cpp).
+  // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
                   std::string const &method, std::string const &device_id, nlohmann::json const &params,
                   RequestLog const &log);
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
   [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
-                                                   std::shared_ptr<device::Frame const> const &frame);
+                                                   std::shared_ptr<device::Frame const> const &frame,
+                                                   measure::Memory &memory);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,

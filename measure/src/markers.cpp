@@ -527,8 +527,8 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
     return nullptr;
   };
   for (MarkerSpec const &spec : markers) {
-    Readout readout{.id = spec.id, .channel = spec.channel, .unit = {}, .found = false, .x = 0, .y = {}, .value = {},
-                    .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {}, .warnings = {}};
+    Readout readout{.id = spec.id, .channel = spec.channel, .trace = spec.trace, .unit = {}, .found = false, .x = 0,
+                    .y = {}, .value = {}, .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {}, .warnings = {}};
     auto const channel = spec.channel.empty()
                              ? frame.channels.begin()
                              : std::ranges::find(frame.channels, spec.channel, &device::Channel::id);

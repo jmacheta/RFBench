@@ -5,8 +5,23 @@
  */
 
 import { errorMessage } from "./format";
-import { activeMarker, defaultSettings, type StreamSettings } from "./measure";
+import { activeMarker, decodeBytes, decodeFile, defaultSettings, encodeFile, type StreamSettings } from "./measure";
+import type { DecodedFrame } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
+
+/** The memory files of one stream, per slot; a slot without a file holds none. */
+type SlotFiles = Record<string, DecodedFrame | undefined>;
+
+// ponytail: a download is an anchor click; the browser keeps no copy of the file
+function download(base64: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([decodeBytes(base64).buffer as ArrayBuffer]));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  // The URL lives until the next task: Firefox and Safari read the blob after the click returns.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 /** The layer-2 settings of one device session. */
 export class MeasureState {
@@ -14,6 +29,8 @@ export class MeasureState {
   streams = $state<Record<string, StreamSettings>>({});
   picked = $state<Record<string, string>>({});
   error = $state<string | null>(null);
+  files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
+  shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
 
   /**
    * @param session the device session
@@ -79,14 +96,119 @@ export class MeasureState {
     return this.send("measure.reset", { stream });
   }
 
-  /** Sends one layer-2 request; a refusal is shown on the card. */
-  private async send(method: string, params: Record<string, unknown>): Promise<void> {
+  /**
+   * The file of a memory slot, or undefined when it holds none.
+   *
+   * @param stream the stream id
+   * @param slot the slot, MEM1–MEM4
+   *
+   * @return its file
+   */
+  fileOf(stream: string, slot: string): DecodedFrame | undefined {
+    return this.files[stream]?.[slot];
+  }
+
+  /**
+   * The slots a stream draws beside its live trace.
+   *
+   * @param stream the stream id
+   *
+   * @return the shown slots, in slot order
+   */
+  shownSlots(stream: string): string[] {
+    return this.shown[stream] ?? [];
+  }
+
+  /**
+   * Toggles a slot's Show checkbox: drawn beside the live trace while checked.
+   *
+   * @param stream the stream id
+   * @param slot the slot
+   */
+  toggleShow(stream: string, slot: string): void {
+    const shown = this.shown[stream] ?? [];
+    this.shown[stream] = shown.includes(slot) ? shown.filter((other) => other !== slot) : [...shown, slot];
+  }
+
+  /**
+   * Stores the last processed frame of a stream into a slot; the answer's file is kept per session and stream.
+   *
+   * @param stream the stream id
+   * @param slot the slot
+   *
+   * @return the request's promise
+   */
+  async store(stream: string, slot: string): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.store", { stream, slot });
+    if (answer?.file !== undefined) {
+      this.keep(stream, slot, decodeFile(answer.file.base64));
+    }
+  }
+
+  /**
+   * Clears a slot: the server drops it, and so does this state.
+   *
+   * @param stream the stream id
+   * @param slot the slot
+   *
+   * @return the request's promise
+   */
+  async clear(stream: string, slot: string): Promise<void> {
+    if ((await this.ask("measure.clear", { stream, slot })) !== null) {
+      this.keep(stream, slot, undefined);
+    }
+  }
+
+  /**
+   * Saves a slot's file: the answer's bytes download as the slot's name.
+   *
+   * @param stream the stream id
+   * @param slot the slot
+   *
+   * @return the request's promise
+   */
+  async save(stream: string, slot: string): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.save", { stream, slot });
+    if (answer?.file !== undefined) {
+      download(answer.file.base64, `${slot}.rfb`);
+    }
+  }
+
+  /**
+   * Loads a file into a slot; a file that does not fit the stream is refused on the card.
+   *
+   * @param stream the stream id
+   * @param slot the slot
+   * @param file the file the Load input gave
+   *
+   * @return the request's promise
+   */
+  async load(stream: string, slot: string, file: File): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.load", { stream, slot, file: { base64: await encodeFile(file) } });
+    if (answer?.file !== undefined) {
+      this.keep(stream, slot, decodeFile(answer.file.base64));
+    }
+  }
+
+  /** Keeps a slot's file in this state. */
+  private keep(stream: string, slot: string, frame: DecodedFrame | undefined): void {
+    this.files[stream] = { ...this.files[stream], [slot]: frame };
+  }
+
+  /** Sends one layer-2 request and answers with its result; a refusal is shown on the card and answers null. */
+  private async ask<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
     this.error = null;
     try {
-      await this.session.client.request(method, { device: this.session.deviceId, ...params });
+      return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? null;
     } catch (reason) {
       this.error = errorMessage(reason);
+      return null;
     }
+  }
+
+  /** Sends one layer-2 request; a refusal is shown on the card. */
+  private async send(method: string, params: Record<string, unknown>): Promise<void> {
+    await this.ask(method, params);
   }
 }
 

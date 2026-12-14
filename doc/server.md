@@ -185,7 +185,13 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the
   client's processors. The `frame` event runs the processors of the watchers that receive the stream, on the runner
   thread under the mutex, and pushes each such client its own encoded frame; the device's frame is encoded once, only
-  when a watcher without a processor (or a frame layer 2 does not use) needs it.
+  when a watcher without a processor (or a frame layer 2 does not use) needs it. Each `DeviceEntry` also holds a
+  `measure::Memory` per (client, stream) — the client's memory slots MEM1–MEM4, each with the frame it holds, its
+  layer-2 trace mode and its provenance, and the last frame layer 2 processed for it on that stream — created by the
+  frame fan-out when it first delivers a frame of that stream to the client, or by the first `measure.load` for that
+  (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
+  unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
+  the raw one, which the `measure.load` check reads the channel units and complex flags from.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
   the unsent one; `all` is treated as `latest` until P8 (Delivery modes above). A new `device.values` is merged per id into the queued
   one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,
@@ -232,6 +238,15 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   `measure.reset` restarts them; settings that break a rule are `bad_request`; three clients keep their own settings, a
   client without settings gets the device's frames, and an unwatch drops a client's settings. `measure/tests/` tests the
   library on synthetic frames.
+- Q6: `measure.store`, `measure.clear`, `measure.save` and `measure.load` over the manager with the sim module: the
+  fan-out records the frame layer 2 processed for the client on that stream (before the trace math) in the client's
+  memory, the store answers with the slot's file, the save →
+  load round trip is byte-exact, and a malformed or mismatched file is refused with `bad_request`; the trace math
+  replaces the processed frame's channels and the `measure` header carries `memory_math`. The hardware test
+  `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (label `hardware_rf`, setup `librevna_thru`,
+  `server/tests/hw_measure.cpp` over a `DeviceManager` with the librevna module) divides the LibreVNA's S21 of the thru
+  by its stored memory and expects the medians within 1 dB / 15° of 0 dB / 0° — the two sweeps differ by the receiver
+  noise at the test's IF bandwidth.
 - P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
   a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
   for 11 s (label `slow`), and `traced` on a scripted stream.

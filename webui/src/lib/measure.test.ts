@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, calibrationText, deleteMarker, mayWrite, markerRows, measureLabel, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, setReference, setTrack, windowCentre, writableParameter, type MeasureHeader } from "./measure";
+import { activeMarker, addMarker, calibrationText, deleteMarker, mayWrite, markerRows, measureLabel, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, sameAxis, setMarkerTrace, setReference, setTrack, windowCentre, writableParameter, type MeasureHeader } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -29,6 +29,42 @@ function frame(extra: Record<string, unknown> = {}): DecodedFrame {
     },
     channels: [],
   } as DecodedFrame;
+}
+
+/** A frame message the way the server encodes one: the header JSON, pad to 4 bytes, then two float32 samples. */
+function frameFile(extra: Record<string, unknown> = {}): string {
+  const header = {
+    device: "d1",
+    stream: "spectrum",
+    sequence: 7,
+    settings_sequence: 1,
+    time_start: "2026-12-13T10:00:00.000000Z",
+    time: "2026-12-13T10:00:01.000000Z",
+    device_sweep_count: null,
+    x: { start: 0, stop: 1, count: 2, unit: "Hz" },
+    y: null,
+    channels: [{ id: "t", unit: "dBm", complex: false }],
+    provenance: {},
+    info: {},
+    complete: true,
+    gap: false,
+    uncalibrated: false,
+    overload: false,
+    ...extra,
+  };
+  const json = new TextEncoder().encode(JSON.stringify(header));
+  const pad = (4 - (json.length % 4)) % 4;
+  const bytes = new Uint8Array(4 + json.length + pad + 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, json.length, true); // the padding is not counted in the header length (doc/protocol.md)
+  bytes.set(json, 4);
+  view.setFloat32(4 + json.length + pad, -40, true);
+  view.setFloat32(4 + json.length + pad + 4, -41, true);
+  let text = "";
+  for (const byte of bytes) {
+    text += String.fromCharCode(byte);
+  }
+  return btoa(text);
 }
 
 function header(patch: Partial<MeasureHeader>): MeasureHeader {
@@ -238,5 +274,87 @@ describe("MeasureState", () => {
     const state = measureOf(new SessionPool(client, "me").acquire("d1"));
     await state.update("spectrum", { average_count: 1 });
     expect(state.error).toContain("average_count");
+  });
+  it("toggles the shown slots per session and stream", () => {
+    const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
+    const pool = new SessionPool(client, "me");
+    const state = measureOf(pool.acquire("d1"));
+    expect(state.shownSlots("spectrum")).toEqual([]);
+    state.toggleShow("spectrum", "MEM1");
+    state.toggleShow("spectrum", "MEM3");
+    expect(state.shownSlots("spectrum")).toEqual(["MEM1", "MEM3"]);
+    state.toggleShow("spectrum", "MEM1");
+    expect(state.shownSlots("spectrum")).toEqual(["MEM3"]);
+    expect(state.shownSlots("zero")).toEqual([]);
+    expect(measureOf(pool.acquire("d2")).shownSlots("spectrum")).toEqual([]);
+  });
+  it("keeps the file of a stored slot per session and stream, and drops it on clear and refusal", async () => {
+    const file = frameFile();
+    const client = {
+      on: () => () => undefined,
+      request: (method: string) => (method === "measure.store" || method === "measure.load" ? Promise.resolve({ file: { base64: file } }) : Promise.resolve({ devices: [] })),
+    } as unknown as ProtocolClient;
+    const pool = new SessionPool(client, "me");
+    const state = measureOf(pool.acquire("d1"));
+    await state.store("spectrum", "MEM1");
+    expect(state.fileOf("spectrum", "MEM1")?.header.time).toBe("2026-12-13T10:00:01.000000Z");
+    expect(state.fileOf("spectrum", "MEM2")).toBeUndefined();
+    expect(state.fileOf("zero", "MEM1")).toBeUndefined();
+    expect(measureOf(pool.acquire("d2")).fileOf("spectrum", "MEM1")).toBeUndefined();
+    await state.clear("spectrum", "MEM1");
+    expect(state.fileOf("spectrum", "MEM1")).toBeUndefined();
+    const failing = { on: () => () => undefined, request: () => Promise.reject(new Error("no frame yet")) } as unknown as ProtocolClient;
+    const other = measureOf(new SessionPool(failing, "me").acquire("d1"));
+    await other.store("spectrum", "MEM1");
+    expect(other.error).toContain("no frame yet");
+    expect(other.fileOf("spectrum", "MEM1")).toBeUndefined();
+  });
+  it("sends the memory math with the whole settings of a stream", async () => {
+    const requests: { method: string; params: Record<string, unknown> }[] = [];
+    const client = {
+      on: () => () => undefined,
+      request(method: string, params: Record<string, unknown>) {
+        requests.push({ method, params });
+        return Promise.resolve({ devices: [] });
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    await state.update("spectrum", { memory_math: "MEM1" });
+    await state.update("spectrum", { memory_math: undefined });
+    const sent = requests.filter((request) => request.method.startsWith("measure."));
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [], memory_math: "MEM1" });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [] });
+  });
+});
+
+describe("memory traces", () => {
+  it("sets the trace a marker sits on: the live trace or a memory slot", () => {
+    const markers = [{ id: "M1", kind: "peak" as const }];
+    expect(setMarkerTrace(markers, "M1", "MEM1")[0]).toEqual({ id: "M1", kind: "peak", trace: "MEM1" });
+    expect(setMarkerTrace(markers, "M1", "")[0]).toEqual({ id: "M1", kind: "peak", trace: undefined });
+  });
+  it("matches x axes the way the trace math does: the unit and the points form", () => {
+    expect(sameAxis({ start: 0, stop: 1, count: 2, unit: "Hz" }, { start: 0, stop: 1, count: 2, unit: "Hz" })).toBe(true);
+    expect(sameAxis({ start: 0, stop: 1, count: 2, unit: "Hz" }, { start: 0, stop: 2, count: 2, unit: "Hz" })).toBe(false);
+    expect(sameAxis({ start: 0, stop: 1, count: 2, unit: "Hz" }, { start: 0, stop: 1, count: 2, unit: "s" })).toBe(false);
+    expect(sameAxis({ points: [1, 2], unit: "Hz" }, { points: [1, 2], unit: "Hz" })).toBe(true);
+    expect(sameAxis({ points: [1, 2], unit: "Hz" }, { points: [1, 3], unit: "Hz" })).toBe(false);
+    expect(sameAxis({ points: [], unit: "Hz" }, { start: 0, stop: 1, count: 0, unit: "Hz" })).toBe(false); // a grid never equals a points axis
+  });
+  it("lists the trace a marker is on: the live trace or the slot", () => {
+    const rows = markerRows(
+      [
+        { id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40, warnings: [] },
+        { id: "M2", channel: "t", found: true, unit: "dBm", x: 100e6, y: 0.2, trace: "MEM1", warnings: [] },
+      ],
+      "Hz",
+    );
+    expect(rows[0].trace).toBe("live");
+    expect(rows[1].trace).toBe("MEM1");
+  });
+  it("names each shown memory with its time in the provenance line", () => {
+    const line = provenanceLine(frame(), {} as SchemaJson, "Sim", [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);
+    expect(line).toMatch(/· MEM1 · \d\d:\d\d:\d\d/); // the clock is the local time of the stored frame's UTC
+    expect(provenanceLine(frame(), {} as SchemaJson, "Sim")).not.toContain("MEM1");
   });
 });

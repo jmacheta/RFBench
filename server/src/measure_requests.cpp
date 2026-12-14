@@ -2,6 +2,7 @@
 // measure::Processor per client and stream, and the frame fan-out sends a client with settings its own processed frame.
 
 #include <array>
+#include <complex>
 #include <memory>
 #include <optional>
 #include <string>
@@ -138,9 +139,10 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
   measure::MarkerSpec marker;
   std::string kind;
   if (!json.is_object() || !read_string(json, "id", marker.id) || !read_string(json, "kind", kind) ||
-      !read_string(json, "channel", marker.channel) || !read_string(json, "of", marker.of) ||
-      !read_string(json, "reference", marker.reference) || !read_number(json, "x", marker.x) ||
-      !read_number(json, "db", marker.db) || !read_bool(json, "track", marker.track)) {
+      !read_string(json, "channel", marker.channel) || !read_string(json, "trace", marker.trace) ||
+      !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
+      !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) ||
+      !read_bool(json, "track", marker.track)) {
     why = "a marker is not an object of the fields of doc/protocol.md#layer-2";
     return std::nullopt;
   }
@@ -167,7 +169,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
  */
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
   measure::Settings settings{.trace_mode = measure::TraceMode::clear_write, .average_count = default_average_count,
-                             .markers = {}, .excursion = default_excursion};
+                             .markers = {}, .excursion = default_excursion, .memory_math = {}};
   std::string mode = "clear_write";
   std::optional<measure::TraceMode> trace_mode;
   if (read_string(params, "trace_mode", mode)) {
@@ -188,6 +190,14 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
   if (!read_number(params, "excursion", settings.excursion)) {
     why = "excursion is not a number of at least 0";
     return std::nullopt;
+  }
+  if (auto const math = params.find("memory_math"); math != params.end() && !math->is_null()) {
+    // None is absent or null (doc/protocol.md#layer-2); an empty string is another value and is refused.
+    if (!math->is_string() || math->get<std::string>().empty()) {
+      why = "memory_math is not MEM1, MEM2, MEM3, MEM4 or none";
+      return std::nullopt;
+    }
+    settings.memory_math = math->get<std::string>();
   }
   auto const markers = params.find("markers");
   if (markers == params.end()) {
@@ -217,6 +227,9 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
 nlohmann::json readout_json(measure::Readout const &readout) {
   nlohmann::json out{{"id", readout.id}, {"channel", readout.channel}, {"found", readout.found},
                      {"unit", readout.unit}, {"warnings", readout.warnings}};
+  if (!readout.trace.empty()) {
+    out["trace"] = readout.trace;
+  }
   if (!readout.found) {
     return out;
   }
@@ -260,6 +273,9 @@ nlohmann::json measure_header(measure::Settings const &settings, measure::Result
   if (!result.device_trace_mode.empty()) {
     body["device_trace_mode"] = result.device_trace_mode;
   }
+  if (!result.memory_math.empty()) {
+    body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
+  }
   return nlohmann::json{{"measure", std::move(body)}};
 }
 
@@ -280,8 +296,198 @@ device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json 
   return found == schema.streams.end() || found->kind != device::StreamKind::trace ? nullptr : &*found;
 }
 
+/**
+ * The bytes of a memory file from the request's params.
+ *
+ * @param params the request's params
+ * @param why the reason when the file is missing or not the protocol's base64
+ *
+ * @return the bytes, or nullopt with why set
+ */
+std::optional<device::Bytes> file_bytes(nlohmann::json const &params, std::string &why) {
+  auto const file = params.find("file");
+  if (file == params.end()) {
+    why = "file is missing";
+    return std::nullopt;
+  }
+  auto const decoded = device::value_from_json(*file, device::Type::bytes);
+  if (!decoded.has_value()) {
+    why = decoded.error().message;
+    return std::nullopt;
+  }
+  return std::get<device::Bytes>(decoded.value());
+}
+
+/**
+ * The slot a memory method names.
+ *
+ * @param params the request's params
+ * @param slot_name the slot's name, for the refusal messages
+ * @param why the reason when it is refused
+ *
+ * @return the slot index 0..3, or nullopt with why set
+ */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): slot_name and why are different outputs; a wrapper type adds noise
+std::optional<std::size_t> read_slot(nlohmann::json const &params, std::string &slot_name, std::string &why) {
+  auto const slot = params.find("slot");
+  if (slot == params.end() || !slot->is_string()) {
+    why = "slot is not MEM1, MEM2, MEM3 or MEM4";
+    return std::nullopt;
+  }
+  slot_name = slot->get<std::string>();
+  auto const index = measure::Memory::slot_of(slot_name);
+  if (!index.has_value()) {
+    why = "slot is not MEM1, MEM2, MEM3 or MEM4";
+    return std::nullopt;
+  }
+  return index;
+}
+
+/**
+ * The frame message bytes as the protocol's Bytes value, and back.
+ *
+ * @param text the bytes
+ *
+ * @return the value
+ */
+device::Bytes to_bytes(std::string const &text) {
+  device::Bytes out(text.size());
+  for (auto [index, character] : enumerate(text)) {
+    out[static_cast<std::size_t>(index)] = static_cast<std::byte>(character);
+  }
+  return out;
+}
+
+/**
+ * The protocol's Bytes value as frame message bytes.
+ *
+ * @param bytes the value
+ *
+ * @return the bytes
+ */
+std::string to_string(device::Bytes const &bytes) {
+  std::string out(bytes.size(), '\0');
+  for (auto [index, byte] : enumerate(bytes)) {
+    out[static_cast<std::size_t>(index)] = static_cast<char>(byte);
+  }
+  return out;
+}
+
+/**
+ * The file of a memory slot: the frame encoding of its frame with the slot's trace mode in the measure header.
+ *
+ * @param slot the slot
+ * @param device the device id the header carries
+ *
+ * @return the file bytes, or nullopt when the slot is empty
+ */
+std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::string const &device) {
+  if (slot.frame == nullptr) {
+    return std::nullopt;
+  }
+  return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", {{"trace_mode", mode_name(slot.mode)}}}});
+}
+
+/**
+ * The answer's file of a slot, or the reason when the slot is empty.
+ *
+ * @param file the slot's file, or nullopt
+ * @param slot_name the slot's name, for the reason
+ * @param why the reason when the slot is empty
+ *
+ * @return {"file": {"base64": ...}}, or an empty object with why set
+ */
+nlohmann::json file_answer(std::optional<std::string> const &file, std::string const &slot_name, std::string &why) {
+  if (!file.has_value()) {
+    why = "memory " + slot_name + " holds no trace";
+    return nlohmann::json::object();
+  }
+  return nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file.value())})}};
+}
+
+/**
+ * The trace mode a memory file's header carries.
+ *
+ * @param bytes the file
+ * @param why the reason when the header holds no mode or one that is not a name
+ *
+ * @return the mode, clear_write when the header carries none
+ */
+std::optional<measure::TraceMode> file_mode(std::string const &bytes, std::string &why) {
+  if (bytes.size() < 4) {
+    why = "the file is not a frame message";
+    return std::nullopt;
+  }
+  std::uint32_t length = 0;
+  for (auto const byte : iota(0U, 4U)) {
+    length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[byte])) << (byte * 8U);
+  }
+  auto const header = nlohmann::json::parse(bytes.substr(4, length), nullptr, false);
+  if (!header.is_object()) {
+    why = "the file is not a frame message";
+    return std::nullopt;
+  }
+  auto const measure = header.find("measure");
+  if (measure == header.end() || !measure->is_object()) {
+    return measure::TraceMode::clear_write;
+  }
+  auto const mode = measure->find("trace_mode");
+  if (mode == measure->end() || !mode->is_string()) {
+    why = "the file's trace_mode is not a trace mode";
+    return std::nullopt;
+  }
+  auto const found = lookup(trace_modes, mode->get<std::string>());
+  if (!found.has_value()) {
+    why = "the file's trace_mode is not a trace mode";
+    return std::nullopt;
+  }
+  return found;
+}
+
+/**
+ * The reason a memory file does not fit the stream, or nullopt when it does.
+ *
+ * @param file the frame the file holds
+ * @param stream the stream the request names
+ * @param last the device's last frame on that stream, or nullptr when it has none
+ *
+ * @return the reason, or nullopt
+ */
+std::optional<std::string> check_memory_file(device::Frame const &file, device::Stream const &stream,
+                                             device::Frame const *last) {
+  if (file.stream != stream.id) {
+    return "the file's stream is not " + stream.id;
+  }
+  if (file.y.has_value()) {
+    return "the file's frame is 2-D";
+  }
+  if (file.channels.size() != stream.channels.size()) {
+    return "the file's channels do not match the stream's";
+  }
+  for (auto [index, channel] : enumerate(file.channels)) {
+    if (channel.id != stream.channels[static_cast<std::size_t>(index)]) {
+      return "the file's channels do not match the stream's";
+    }
+  }
+  if (last != nullptr) {
+    if (last->channels.size() != file.channels.size()) {
+      return "the file's channels do not match the stream's";
+    }
+    for (auto [index, channel] : enumerate(file.channels)) {
+      auto const &raw = last->channels[static_cast<std::size_t>(index)];
+      bool const complex_file = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+      bool const complex_raw = std::holds_alternative<std::vector<std::complex<float>>>(raw.data);
+      if (channel.unit != raw.unit || complex_file != complex_raw) {
+        return "the file's channels do not match the stream's";
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): cohesive measure handler; extracting it risks changing the answer order
 void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                      // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): method and device are different protocol fields; a wrapper type adds noise
                                      std::string const &method, std::string const &device_id,
@@ -298,9 +504,49 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
       DeviceEntry &entry = *found->second;
       auto const key = std::pair{client, stream->id};
       std::string why;
+      nlohmann::json result = nlohmann::json::object();
       if (method == "measure.reset") {
         if (auto const held = entry.measures.find(key); held != entry.measures.end()) {
           held->second.reset();
+        }
+      } else if (method == "measure.store" || method == "measure.clear" || method == "measure.save" ||
+                 method == "measure.load") {
+        std::string slot_name;
+        auto const slot = read_slot(params, slot_name, why);
+        if (slot.has_value()) {
+          auto &memory = entry.memories[key];
+          if (method == "measure.store") {
+            if (memory.last.frame == nullptr) {
+              why = "no frame yet";
+            } else {
+              memory.slots[slot.value()] = memory.last;
+              result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+            }
+          } else if (method == "measure.clear") {
+            memory.slots[slot.value()] = measure::Memory::Slot{};
+          } else if (method == "measure.save") {
+            result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+          } else { // measure.load
+            auto const bytes = file_bytes(params, why);
+            if (bytes.has_value()) {
+              auto const text = to_string(bytes.value());
+              auto decoded = device::decode_frame(text);
+              auto const last = entry.last_frames.find(stream->id);
+              device::Frame const *last_frame =
+                  last == entry.last_frames.end() ? nullptr : last->second.get();
+              if (!decoded.has_value()) {
+                why = decoded.error().message;
+              } else if (auto const fit = check_memory_file(decoded.value().second, *stream, last_frame);
+                         fit.has_value()) {
+                why = fit.value();
+              } else if (auto const mode = file_mode(text, why); mode.has_value()) {
+                memory.slots[slot.value()] = measure::Memory::Slot{
+                    .frame = std::make_shared<device::Frame>(std::move(decoded.value().second)),
+                    .mode = mode.value()};
+                result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+              }
+            }
+          }
         }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         if (auto refused = measure::check(settings.value(), stream->channels); refused.has_value()) {
@@ -313,7 +559,7 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
           entry.measures.emplace(key, measure::Processor{std::move(settings.value())});
         }
       }
-      answered = why.empty() ? queue_answer(queue_of(who), client, id, nlohmann::json::object(), log)
+      answered = why.empty() ? queue_answer(queue_of(who), client, id, std::move(result), log)
                              : refuse(who, id, "bad_request", why, log);
     }
   }
@@ -322,20 +568,27 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
 
 void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &client) {
   std::erase_if(entry.measures, [&client](auto const &held) { return held.first.first == client; });
+  std::erase_if(entry.memories, [&client](auto const &held) { return held.first.first == client; });
 }
 
-// The client's own processed frame, or null when it has no processor on the stream or the frame is not used.
+// The client's own processed frame, or null when it has no processor on the stream or the frame is not used; the
+// client's memory records the last frame layer 2 processed for it, before the trace math.
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client,
-                                                 std::shared_ptr<device::Frame const> const &frame) {
+                                                 std::shared_ptr<device::Frame const> const &frame,
+                                                 measure::Memory &memory) {
   auto const held = entry.measures.find(std::pair{client, frame->stream});
   if (held == entry.measures.end()) {
+    memory.last = measure::Memory::Slot{.frame = frame, .mode = measure::TraceMode::clear_write};
     return nullptr;
   }
-  auto const result = held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence);
+  auto const result =
+      held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence, &memory);
   if (!result.has_value()) {
+    memory.last = measure::Memory::Slot{.frame = frame, .mode = measure::TraceMode::clear_write};
     return nullptr;
   }
+  memory.last = held->second.last_processed();
   return std::make_shared<std::string const>(
       device::encode_frame(*result->frame, entry.id, measure_header(held->second.settings(), result.value())));
 }

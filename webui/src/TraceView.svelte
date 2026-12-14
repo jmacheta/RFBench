@@ -2,9 +2,9 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { frameX, mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, writableParameter } from "./lib/measure";
+  import { frameX, mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, sameAxis, writableParameter, type MemoryNote } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { formatQuantity } from "./lib/format";
@@ -55,9 +55,11 @@
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  // The fixed y range from the device's display values, or the fallback axis; null when Autoscale is on.
+  // The fixed y range from the device's display values, or the fallback axis; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
-  const level = $derived(autoscale ? null : (deviceLevel ?? fallbackAxis));
+  // The shown memories named in the provenance line, and the names the plot paints on their lines.
+  let memoryNotes = $state<MemoryNote[]>([]);
+  let memoryNames: { slot: string; x: number; y: number }[] = [];
 
   // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2): a click places the active
   // marker, a drag moves it, the keyboard moves it; the plot's x unit for the click's value.
@@ -217,8 +219,23 @@
       return;
     }
     plotXUnit = data.xUnit;
+    // The shown memories drawn beside the live trace (doc/webui.md#layer-2): a dashed line per memory whose x axis equals
+    // the frame's; none under an applied math, whose result the plot scales to instead.
+    const header = measureOfFrame(current);
+    const applied = header?.memory_math != null && header.memory_math.reason === "";
+    const drawn: { slot: string; frame: DecodedFrame }[] = [];
+    if (!applied) {
+      for (const slot of measure.shownSlots(streamId)) {
+        const file = measure.fileOf(streamId, slot);
+        if (file !== undefined && sameAxis(file.header.x, current.header.x)) {
+          drawn.push({ slot, frame: file });
+        }
+      }
+    }
+    memoryNotes = drawn.map(({ slot, frame: file }) => ({ slot, frame: file }));
     // A device without the level tags keeps a stable axis: its first frame's range, taken once per x window
-    // (doc/webui.md#screens, P5s1); Autoscale releases the axis, a window change re-takes it.
+    // (doc/webui.md#screens, P5s1); Autoscale releases the axis, a window change re-takes it. The memory lines are not
+    // part of the frame's range, so they are appended after this.
     if (deviceLevel === null) {
       const windowKey = `${data.xUnit}:${data.x[0]}:${data.x[data.x.length - 1]}`;
       if (windowKey !== fallbackKey) {
@@ -226,26 +243,42 @@
         fallbackAxis = stableLevelAxis(data);
       }
     }
+    for (const memory of drawn) {
+      const channel = memory.frame.channels[0];
+      if (channel !== undefined) {
+        data.series.push({ id: memory.slot, unit: channel.unit, values: channelValues(channel), dashed: true });
+      }
+    }
     // The axes are built with the plot: a new unit (MHz to GHz, another channel unit), another level axis or another
     // colour scheme rebuilds it, so the plot follows the scheme.
-    markerPoints = (measureOfFrame(current)?.markers ?? []).flatMap((readout) => {
+    markerPoints = (header?.markers ?? []).flatMap((readout) => {
       const y = plotLevel(readout.y);
       if (!readout.found || readout.x === undefined || y === null) {
+        return [];
+      }
+      // A marker on a memory is drawn on that memory's line when the memory is drawn (doc/webui.md#layer-2).
+      if (readout.trace !== undefined && !drawn.some((memory) => memory.slot === readout.trace)) {
         return [];
       }
       const ends = readout.left !== undefined && readout.right !== undefined ? { left: plotX(readout.left, data.xUnit), right: plotX(readout.right, data.xUnit) } : {};
       return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, unit: readout.unit, ...ends }];
     });
+    memoryNames = drawn.map((memory) => {
+      const series = data.series.find((candidate) => candidate.id === memory.slot);
+      const last = (series?.values.length ?? 1) - 1;
+      return { slot: memory.slot, x: data.x[last] ?? 0, y: series?.values[last] ?? 0 };
+    });
+    const axis = autoscale || applied ? null : (deviceLevel ?? fallbackAxis);
     const key = [
       data.xUnit,
       ...data.series.map((series) => `${series.id}:${series.unit}`),
-      level === null ? "auto" : `${level.min},${level.max}`,
+      axis === null ? "auto" : `${axis.min},${axis.max}`,
       scheme,
     ].join("|");
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       plotKey = key;
-      plot = new uPlot(plotOptions(data, el.clientWidth, el.clientHeight, level), uPlotData(data), el);
+      plot = new uPlot(plotOptions(data, el.clientWidth, el.clientHeight, axis), uPlotData(data), el);
     } else {
       plot.setData(uPlotData(data));
     }
@@ -254,6 +287,7 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
+    el.dataset.memory = drawn.map((memory) => memory.slot).join(",");
     el.dataset.yUnit = data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests of doc/webui.md#tests
     perfDone(counter, begin);
   });
@@ -308,6 +342,7 @@
           label: series.id,
           stroke: trace_colors[index % trace_colors.length],
           width: 1,
+          ...(series.dashed === true ? { dash: [4, 4] } : {}),
         })),
       ],
       axes: [
@@ -330,6 +365,14 @@
     ctx.fillStyle = plotColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
+    // The name of each drawn memory at its line's last point (doc/webui.md#layer-2).
+    for (const name of memoryNames) {
+      const cx = u.valToPos(name.x, "x", true);
+      const cy = u.valToPos(name.y, "y", true);
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        ctx.fillText(name.slot, cx, cy - 4 * ratio);
+      }
+    }
     for (const marker of markerPoints) {
       const cx = u.valToPos(marker.x, "x", true);
       const cy = u.valToPos(marker.y, "y", true);
@@ -400,7 +443,7 @@
     onpointerleave={() => (dragId = "")}
     onkeydown={onKeyDown}
   ></div>
-  <TraceReadout {frame} {schema} deviceName={session.deviceName} />
+  <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
   <!-- The provenance line lives behind the Details key, closed by default (doc/plan.md#p5l). -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
