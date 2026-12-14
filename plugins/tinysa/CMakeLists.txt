@@ -39,7 +39,7 @@ if (RFBENCH_TESTS)
   # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
   # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
-    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
+    TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
     PROPERTIES LABELS hardware TIMEOUT 120)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_tinysa
@@ -55,6 +55,6 @@ if (RFBENCH_TESTS)
     PROPERTIES LABELS hardware TIMEOUT 60)
   # the advanced tier (plan P5h2): the FM band measurements need the setup tinysa_antenna and skips without it
   gtest_discover_tests(rfbench_hw_tinysa
-    TEST_FILTER "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
+    TEST_FILTER "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
     PROPERTIES LABELS hardware_rf TIMEOUT 120)
 endif ()

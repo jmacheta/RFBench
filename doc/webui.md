@@ -64,7 +64,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot;
   - the card is built from the schema: the keys are the groups of the parameters' tags (Frequency, Bandwidth,
-    Amplitude, Sweep, Transducers, Position — the five `device.position` values, read-only —, and More for everything
+    Amplitude, Sweep, Trigger — the `spectrum.trigger` parameters (device model §5), shown through their tags only, no
+    device code —, Transducers, Position — the five `device.position` values, read-only —, and More for everything
     a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
     its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
     key and, for a schema with a trace stream, the Measure key of layer 2 (Layer 2 below).
@@ -92,8 +93,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     shows the plugin's message.
   - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
-  - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; writes made meanwhile are shown as
-    pending beside their field.
+  - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; while it waits for an external event
+    (`device.busy` with `until` null, the device model §4.5 trigger wait) it shows the event's note — `waiting for
+    trigger`; writes made meanwhile are shown as pending beside their field.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
@@ -318,7 +320,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   the fix value with the satellite count, the label alone while no fix is valid, nothing for a schema without the
   tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
-  control, the Run/Stop parameter and Single action from the tags), `devices.test.ts` the address-to-id lookup and the
+  control, the Run/Stop parameter and Single action from the tags, the busy text: the countdown while `until` has an
+  end, the event's note — `waiting for trigger` — while `until` is null and the note is not empty, and plain `busy`
+  when a null `until` carries no note), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
   `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, the new kinds min, peak
   left, peak right and noise added relative to the active marker, the Marker → Center and Reference level writes only
@@ -331,7 +335,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
-  tag-to-softkey-group mapping (including the Transducers key of the `correction.transducer` tag and the Position key
+  tag-to-softkey-group mapping (including the Trigger key of the `spectrum.trigger` tag, the Transducers key of the
+  `correction.transducer` tag and the Position key
   of the `device.position` tag, and a schema without them leaving the keys out), `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and

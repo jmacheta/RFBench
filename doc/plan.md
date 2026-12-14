@@ -738,6 +738,20 @@ Extensions:
   bandwidth).
 - Q7: completeness audit: per device a table of what its API or hardware offers, what the plugin has, what is missing;
   the gaps become steps. [x] doc/audit/ (README: ranked gaps, steps Q7a–Q7l, to be scheduled with the owner).
+- Q7a (+ the trigger half of Q7h): tinySA analyzer controls and the shared trigger. [x] 2026-12-14 (the reviewer adds the
+  commits). Delivers, per the owner's decision of 2026-12-13 (one trigger set on every device): the tag `spectrum.trigger`
+  and the ids `trigger.mode` (auto/normal/single), `trigger.source` (free_run/video/external), `trigger.level` (the level
+  unit), `trigger.slope` (rising/falling) and `trigger.position` (%) defined once in device_model.md §5 Trigger; the tinySA
+  gains `trigger.mode`/`trigger.level`, `ext_gain`, `lna2`, `agc`, `avoid` (the audit's "spur avoid"), `ultra` and
+  `trace[1].mode` (the device's `calc`; the id device model §5 fixes for `spectrum.trace_mode`) (Q7a rows of tinysa.md §4). Bench evidence (tinysa.md §2, 2026-12-14): the trigger gates the zero-span
+  `scanraw` only — under `normal`/`single` the zero-span scan waits for its trigger and `acquire` reports
+  `busy_until(max, "waiting for trigger")` (device model §4.5), while a span `scanraw` ignores the trigger; `calc` does not
+  change the `scanraw` output; `trigger external` and the high input are **not offered** — the bench firmware rejects both.
+  Q7h's trigger half: the RSA's `TRIG_*` API mapped onto the shared ids (`trigger.mode/source/slope/level/position`,
+  rsa.md §4), unit-tested on the fake and marked **unverified** (the RSA is not attached); `TRIG_SetTriggerTime` and
+  `TRIG_ForceTrigger` are not offered (no shared id). The FSH follows with the tag on its existing `trigger.source`/
+  `trigger.slope` — its ids did not change, so its tests and recordings do not. The web UI shows the trigger through the
+  tags only and a waiting device shows its note (`waiting for trigger`, webui.md). Presets: not now (owner).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]

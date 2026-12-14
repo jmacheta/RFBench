@@ -22,39 +22,40 @@ constexpr double busy_report_s = 2.0;                // an estimate above this a
 constexpr double busy_growth = 1.5;                  // a scan past its announced end grows the wait by 50 % (§2b)
 constexpr double estimate_factor = 1.2;              // the estimate is the scan's duration plus 20 % (§2b)
 constexpr double estimate_margin_s = 0.5;            // the estimate adds this to the device's sweeptime (§2b)
-constexpr float level_divisor = 32.0F;               // a scanraw level is the uint16 divided by this (§2b)
-constexpr float level_offset_dbm = 174.0F;           // and this subtracted to get dBm (§2b)
 
 // A duration in seconds as the steady clock's duration.
 std::chrono::steady_clock::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
 }
 
-// The levels of a scanraw reply (§2b): the groups between the first `{` and the last `}`, three bytes each — the
-// `x` byte skipped and a uint16 little endian whose value / 32 − 174 is the level in dBm.
+} // namespace
+
+constexpr float level_divisor = 32.0F;   // a scanraw level is the uint16 divided by this (§2b)
+constexpr float level_offset_dbm = 174.0F; // and this subtracted to get dBm (§2b)
+
+// The levels of a scanraw reply (§2b): the data block located by its length — the `{` exactly `points`·3 + 1 bytes
+// before the last `}` — and its `points` groups of three bytes: the `x` byte skipped and a uint16 little endian whose
+// value / 32 − 174 is the level in dBm. Whatever precedes the block (the aborted-scan flush) is ignored (§2b).
 Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
-  const auto open = output.find('{');
+  const auto block = (static_cast<std::size_t>(points) * 3) + 1;
   const auto close = output.rfind('}');
-  if (open == std::string_view::npos || close == std::string_view::npos || close < open) {
+  if (close == std::string_view::npos || close < block) {
     return std::unexpected(device_error("the scanraw output has no { ... } block"));
   }
-  const auto body = output.substr(open + 1, close - open - 1);
-  if (body.size() != static_cast<std::size_t>(points) * 3) {
-    return std::unexpected(device_error("the scanraw output holds " + std::to_string(body.size() / 3) +
-                                        " groups of three bytes, not " + std::to_string(points)));
+  const auto open = close - block;
+  if (output[open] != '{') {
+    return std::unexpected(device_error("the scanraw output has no { ... } block"));
   }
   std::vector<float> levels;
   levels.reserve(static_cast<std::size_t>(points));
-  for (auto const group : iota(std::size_t{0}, body.size() / 3)) {
-    const auto offset = group * 3;
-    const auto value = static_cast<unsigned>(static_cast<unsigned char>(body[offset + 1])) |
-                       (static_cast<unsigned>(static_cast<unsigned char>(body[offset + 2])) << 8U);
+  for (auto const group : iota(std::size_t{0}, static_cast<std::size_t>(points))) {
+    const auto offset = open + 1 + (group * 3);
+    const auto value = static_cast<unsigned>(static_cast<unsigned char>(output[offset + 1])) |
+                       (static_cast<unsigned>(static_cast<unsigned char>(output[offset + 2])) << 8U);
     levels.push_back((static_cast<float>(value) / level_divisor) - level_offset_dbm);
   }
   return levels;
 }
-
-} // namespace
 
 void TinySaDevice::set_busy(Progress &progress, SteadyTime until) {
   busy_announced = true;
@@ -79,13 +80,21 @@ Result<bool> TinySaDevice::read_scan(Progress &progress) {
       return false; // the scan stays pending with its remembered end (§2b)
     }
     auto const now = std::chrono::steady_clock::now();
-    if (now >= scan.scan_start + scan_wait) {
+    if (!scan.waiting_trigger && now >= scan.scan_start + scan_wait) {
       return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the scan output did not arrive within 10 min", .id = ""});
     }
-    if (now >= scan.announced_end) { // past the announced end: announce busy_growth times the wait, again each time (§2b)
-      scan.wait_s *= busy_growth;
-      scan.announced_end = now + seconds_duration(scan.wait_s);
-      set_busy(progress, scan.announced_end);
+    if (now >= scan.announced_end) { // past the announced end: a trigger scan waits, the others grow the wait by 50 % each time (§2b)
+      if (scan.zero_span_trigger) {
+        if (!scan.waiting_trigger) {
+          scan.waiting_trigger = true;
+          busy_announced = true;
+          progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for trigger");
+        }
+      } else {
+        scan.wait_s *= busy_growth;
+        scan.announced_end = now + seconds_duration(scan.wait_s);
+        set_busy(progress, scan.announced_end);
+      }
     }
     auto const got = stream->read_until(prompt, slice);
     if (got.has_value()) {
@@ -112,6 +121,14 @@ Result<bool> TinySaDevice::read_scan(Progress &progress) {
 
 Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   if (!scan.active) {
+    return std::nullopt;
+  }
+  if (scan.waiting_trigger) {
+    // A read, write or run during a trigger wait discards the pending scan: the command ends the device's wait and the
+    // flushed `{}` may ride the next reply, which the firmware answers seconds later (tinysa.md §2b).
+    scan.active = false;
+    clear_busy(progress);
+    slow_reply = true;
     return std::nullopt;
   }
   set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan (§2b)
@@ -143,6 +160,8 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   scan.stop_hz = stop_hz;
   scan.sweep_time_s = sweep_time_s;
   scan.points = points;
+  scan.zero_span_trigger = start_hz == stop_hz && trigger_mode.has_value() &&
+                           (*trigger_mode == "normal" || *trigger_mode == "single"); // the device waits for the trigger (§2b)
   scan.provenance = provenance_now();
   scan.scan_start = std::chrono::steady_clock::now();
   scan.wall_start = std::chrono::system_clock::now();
@@ -237,7 +256,7 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   if (!trace.has_value()) {
     return std::unexpected(trace.error());
   }
-  if (auto const parsed = parse_trace(value_line(*trace)); parsed.has_value()) {
+  if (auto const parsed = parse_trace(first_line(*trace)); parsed.has_value()) { // trace 1's line, the first (§2)
     double const new_range = (*parsed)[1] * display_divisions;
     if ((*parsed)[0] != ref_level_dbm || new_range != scale_db_per_div * display_divisions) {
       ref_level_dbm = (*parsed)[0];

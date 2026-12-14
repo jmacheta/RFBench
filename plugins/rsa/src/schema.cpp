@@ -13,7 +13,7 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-Value RsaDevice::value_of(Id const &id) const {
+Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
   v::Spectrum_Settings const &settings = read_back.settings;
   if (id == "mode") {
     return Value{std::string{"analyzer"}};
@@ -56,6 +56,21 @@ Value RsaDevice::value_of(Id const &id) const {
   }
   if (id == "detector") {
     return Value{name_of(detectors, read_back.detector)};
+  }
+  if (id == "trigger.mode") {
+    return Value{name_of(trigger_modes, read_back.trigger_mode)};
+  }
+  if (id == "trigger.source") {
+    return Value{name_of(trigger_sources, read_back.trigger_source)};
+  }
+  if (id == "trigger.slope") {
+    return Value{name_of(trigger_transitions, read_back.trigger_transition)};
+  }
+  if (id == "trigger.level") {
+    return Value{read_back.trigger_level_dbm};
+  }
+  if (id == "trigger.position") {
+    return Value{read_back.trigger_position_percent};
   }
   if (id == "generator.output") {
     return Value{read_back.generator_on};
@@ -200,6 +215,31 @@ Schema RsaDevice::build_schema() const {
     detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
   }
   list.push_back(std::move(detector));
+  // The trigger of Q7h (rsa.md §4), the shared ids of device model §5 Trigger; unverified on the bench.
+  auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
+                           Access::read_write, "", true, "spectrum.trigger");
+  auto trigger_source = make("trigger.source", "Trigger source", "what the trigger waits for: the external input, the IF power level or a scheduled time.",
+                             Type::choice, Access::read_write, "", true, "spectrum.trigger");
+  auto trigger_slope = make("trigger.slope", "Trigger slope", "the edge the external trigger trips on.", Type::choice, Access::read_write,
+                            "", true, "spectrum.trigger");
+  auto add_choices = [](Parameter &parameter, auto const &table) {
+    for (Named const &named : table) {
+      parameter.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
+    }
+  };
+  add_choices(trigger_mode, trigger_modes);
+  add_choices(trigger_source, trigger_sources);
+  add_choices(trigger_slope, trigger_transitions);
+  list.push_back(std::move(trigger_mode));
+  list.push_back(std::move(trigger_source));
+  list.push_back(std::move(trigger_slope));
+  auto trigger_level = make("trigger.level", "Trigger level", "the IF power the video trigger trips at; the library reports no range.",
+                            Type::real, Access::read_write, "dBm", true, "spectrum.trigger");
+  list.push_back(std::move(trigger_level));
+  auto trigger_position = make("trigger.position", "Trigger position", "where in the acquired record the trigger point sits, in percent.",
+                               Type::real, Access::read_write, "%", true, "spectrum.trigger");
+  trigger_position.ranges = {Range{.min = 0, .max = 100, .step = 0}}; // the plugin's range (rsa.md §4)
+  list.push_back(std::move(trigger_position));
   if (generator_installed) {
     list.push_back(make("generator.output", "Output", "the tracking generator output.", Type::boolean, Access::read_write, "",
                         true, "generator.output"));

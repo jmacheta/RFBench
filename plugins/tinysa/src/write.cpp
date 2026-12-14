@@ -18,6 +18,11 @@ using namespace rfbench::device;
 
 namespace {
 
+// The word-taking settings' allowed values (tinysa.md §4): the firmware's ladders; the device silently takes more (§2).
+constexpr std::array<std::string_view, 9> gain_steps = {"auto", "0", "1", "2", "3", "4", "5", "6", "7"};
+constexpr std::array<std::string_view, 3> on_off_auto = {"off", "on", "auto"};
+constexpr std::array<std::string_view, 3> trigger_modes = {"auto", "normal", "single"};
+
 // Value equality: the variant has no operator== because Table has none, so the alternatives are compared here.
 bool value_equals(Value const &left, Value const &right) {
   if (left.index() != right.index()) {
@@ -77,6 +82,16 @@ Result<void> TinySaDevice::read_back_entries(WriteState &state, bool window_appl
   }
   if (state.read_back_trace) {
     if (auto const error = refresh_trace(progress); !error.has_value()) {
+      return std::unexpected(error.error());
+    }
+  }
+  if (state.read_back_ext_gain) {
+    if (auto const error = refresh_ext_gain(progress); !error.has_value()) {
+      return std::unexpected(error.error());
+    }
+  }
+  if (state.read_back_calc) {
+    if (auto const error = refresh_calc(progress); !error.has_value()) {
       return std::unexpected(error.error());
     }
   }
@@ -291,6 +306,83 @@ Result<WriteResult> TinySaDevice::write_spur_removal(Value const &value, std::si
   return WriteResult{.id = "spur_removal", .outcome = Outcome::applied, .value = value_of("spur_removal"), .message = ""};
 }
 
+Result<WriteResult> TinySaDevice::write_ext_gain(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "ext_gain", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  double const clamped = std::clamp(*wanted, min_ext_gain_db, max_ext_gain_db); // device model §4.2: coerced to the nearest limit
+  auto const sent = send_command("ext_gain " + format_plain(clamped), index, state);
+  if (!sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "ext_gain", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  ext_gain_db = clamped;
+  state.read_back_ext_gain = true;
+  state.round_check.emplace_back(index, clamped); // the device reads the written value back unchanged (§2), checked all the same
+  return WriteResult{.id = "ext_gain",
+                     .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = Value{},
+                     .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_trace_mode(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<std::string>(&value);
+  if (wanted == nullptr || std::ranges::find(calc_modes, *wanted) == calc_modes.end()) {
+    return WriteResult{.id = "trace[1].mode", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not one of the trace modes"};
+  }
+  auto const sent = send_command("calc 1 " + *wanted, index, state);
+  if (!sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "trace[1].mode", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  calc_mode = *wanted;
+  state.read_back_calc = true; // the device prints the mode in caps (§2); the read-back is the value
+  return WriteResult{.id = "trace[1].mode", .outcome = Outcome::applied, .value = Value{}, .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_trigger_level(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "trigger.level", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+  }
+  auto const sent = send_command("trigger " + format_plain(*wanted), index, state);
+  if (!sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "trigger.level", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  trigger_level_dbm = wanted; // the device reports no trigger state; the copy answers (§2)
+  return WriteResult{.id = "trigger.level", .outcome = Outcome::applied, .value = value_of("trigger.level"), .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_word_choice(Id const &id, std::string_view command,
+                                                    std::span<std::string_view const> allowed, Value const &value,
+                                                    std::optional<std::string> &copy, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<std::string>(&value);
+  if (wanted == nullptr || std::ranges::find(allowed, *wanted) == allowed.end()) {
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not an allowed value"};
+  }
+  auto const sent = send_command(std::string{command} + *wanted, index, state);
+  if (!sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
+  }
+  copy = *wanted; // the device prints no state; the copy answers (§3)
+  return WriteResult{.id = id, .outcome = Outcome::applied, .value = value_of(id), .message = ""};
+}
+
 Result<WriteResult> TinySaDevice::write_continuous(Value const &value) {
   auto const *const wanted = std::get_if<bool>(&value);
   if (wanted == nullptr) {
@@ -421,6 +513,30 @@ Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, 
   if (id == "spur_removal") {
     return write_spur_removal(value, index, state);
   }
+  if (id == "ext_gain") {
+    return write_ext_gain(value, index, state);
+  }
+  if (id == "lna2") {
+    return write_word_choice(id, "lna2 ", gain_steps, value, lna2, index, state);
+  }
+  if (id == "agc") {
+    return write_word_choice(id, "agc ", gain_steps, value, agc, index, state);
+  }
+  if (id == "avoid") {
+    return write_word_choice(id, "avoid ", on_off_auto, value, avoid, index, state);
+  }
+  if (id == "ultra") {
+    return write_word_choice(id, "ultra ", on_off_auto, value, ultra, index, state);
+  }
+  if (id == "trace[1].mode") {
+    return write_trace_mode(value, index, state);
+  }
+  if (id == "trigger.mode") {
+    return write_word_choice(id, "trigger ", trigger_modes, value, trigger_mode, index, state);
+  }
+  if (id == "trigger.level") {
+    return write_trigger_level(value, index, state);
+  }
   if (id == "continuous") {
     return write_continuous(value);
   }
@@ -502,6 +618,14 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
                          "display.range",
                          "preamp",
                          "spur_removal",
+                         "ext_gain",
+                         "lna2",
+                         "agc",
+                         "avoid",
+                         "ultra",
+                         "trace[1].mode",
+                         "trigger.mode",
+                         "trigger.level",
                          "continuous",
                          "mode",
                          "generator.frequency",

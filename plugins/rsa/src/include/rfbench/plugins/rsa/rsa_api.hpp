@@ -70,6 +70,19 @@ enum SpectrumVerticalUnits : int {
   SpectrumVerticalUnit_dBmV = 4
 };
 
+// The trigger enums of Q7h, the header's names and values (RSA_API.h 1.0.0014, the trigger chapter).
+enum TriggerMode : int { freeRun = 0, triggered = 1 };
+enum TriggerSource : int {
+  TriggerSourceExternal = 0,
+  TriggerSourceIFPowerLevel = 1,
+  TriggerSourceTime = 2
+};
+enum TriggerTransition : int {
+  TriggerTransitionLH = 1,
+  TriggerTransitionHL = 2,
+  TriggerTransitionEither = 3
+};
+
 /** The spectrum settings and, from SPECTRUM_GetSettings, the values the library actually uses. */
 struct Spectrum_Settings {
   double span;
@@ -149,6 +162,16 @@ ReturnStatus SPECTRUM_AcquireTrace();
 ReturnStatus SPECTRUM_WaitForTraceReady(int, bool *);
 ReturnStatus SPECTRUM_GetTrace(SpectrumTraces, int, float *, int *);
 ReturnStatus SPECTRUM_GetTraceInfo(Spectrum_TraceInfo *);
+ReturnStatus TRIG_SetTriggerMode(TriggerMode);
+ReturnStatus TRIG_GetTriggerMode(TriggerMode *);
+ReturnStatus TRIG_SetTriggerSource(TriggerSource);
+ReturnStatus TRIG_GetTriggerSource(TriggerSource *);
+ReturnStatus TRIG_SetTriggerTransition(TriggerTransition);
+ReturnStatus TRIG_GetTriggerTransition(TriggerTransition *);
+ReturnStatus TRIG_SetIFPowerTriggerLevel(double);
+ReturnStatus TRIG_GetIFPowerTriggerLevel(double *);
+ReturnStatus TRIG_SetTriggerPositionPercent(double);
+ReturnStatus TRIG_GetTriggerPositionPercent(double *);
 ReturnStatus TRKGEN_GetHwInstalled(bool *);
 ReturnStatus TRKGEN_SetEnable(bool);
 ReturnStatus TRKGEN_GetEnable(bool *);
@@ -198,6 +221,16 @@ ReturnStatus GNSS_GetAntennaPower(bool *);
   X(SPECTRUM_WaitForTraceReady)                                                                                                                      \
   X(SPECTRUM_GetTrace)                                                                                                                               \
   X(SPECTRUM_GetTraceInfo)                                                                                                                           \
+  X(TRIG_SetTriggerMode)                                                                                                                             \
+  X(TRIG_GetTriggerMode)                                                                                                                             \
+  X(TRIG_SetTriggerSource)                                                                                                                           \
+  X(TRIG_GetTriggerSource)                                                                                                                           \
+  X(TRIG_SetTriggerTransition)                                                                                                                       \
+  X(TRIG_GetTriggerTransition)                                                                                                                       \
+  X(TRIG_SetIFPowerTriggerLevel)                                                                                                                     \
+  X(TRIG_GetIFPowerTriggerLevel)                                                                                                                     \
+  X(TRIG_SetTriggerPositionPercent)                                                                                                                 \
+  X(TRIG_GetTriggerPositionPercent)                                                                                                                 \
   X(TRKGEN_GetHwInstalled)                                                                                                                           \
   X(TRKGEN_SetEnable)                                                                                                                                \
   X(TRKGEN_GetEnable)                                                                                                                                \

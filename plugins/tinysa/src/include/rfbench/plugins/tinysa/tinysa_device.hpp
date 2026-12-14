@@ -2,6 +2,7 @@
 #define RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -23,6 +24,18 @@ namespace rfbench::plugins::tinysa {
  * @return the reference level in dBm and the scale in dB per division, nullopt when the text is not that shape
  */
 [[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
+
+/**
+ * Takes the `scanraw` reply apart (tinysa.md §2b): the data block located by its length — the `{` exactly `points`·3 + 1
+ * bytes before the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is
+ * ignored.
+ *
+ * @param output the reply the device printed for one `scanraw`
+ * @param points the points the scan asked for
+ *
+ * @return one level per point, or the device error when no `{ … }` block of that length is there
+ */
+[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points);
 
 /**
  * Opens a tinySA over a stream the caller chose: the real device through Driver::open, a test through transport::replay.

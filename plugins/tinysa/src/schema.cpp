@@ -15,10 +15,12 @@ namespace {
 
 // The Gaussian ENBW ratio the device filter is assumed to have; its shape is not documented (§3).
 constexpr double enbw_ratio = 1.065;
+// The top of the firmware's gain ladder the lna2 and agc choices follow (§2); it silently takes more.
+constexpr int max_gain_step = 7;
 
 } // namespace
 
-Value TinySaDevice::value_of(Id const &id) const {
+Value TinySaDevice::value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
   if (id == "mode") {
     return mode.has_value() ? Value{*mode} : Value{}; // no value until the plugin knows it: the device prints no mode (§2b)
   }
@@ -63,6 +65,30 @@ Value TinySaDevice::value_of(Id const &id) const {
   }
   if (id == "spur_removal") {
     return spur_removal.has_value() ? Value{*spur_removal} : Value{}; // no value until a write (§3)
+  }
+  if (id == "ext_gain") {
+    return ext_gain_db.has_value() ? Value{*ext_gain_db} : Value{}; // no value until the first read of the id or a write (§2c)
+  }
+  if (id == "lna2") {
+    return lna2.has_value() ? Value{*lna2} : Value{}; // no value until a write: the device does not report its state (§3)
+  }
+  if (id == "agc") {
+    return agc.has_value() ? Value{*agc} : Value{}; // no value until a write (§3)
+  }
+  if (id == "avoid") {
+    return avoid.has_value() ? Value{*avoid} : Value{}; // no value until a write (§3)
+  }
+  if (id == "ultra") {
+    return ultra.has_value() ? Value{*ultra} : Value{}; // no value until a write (§3)
+  }
+  if (id == "trace[1].mode") {
+    return calc_mode.has_value() ? Value{*calc_mode} : Value{}; // no value until the first read of the id or a write (§2c)
+  }
+  if (id == "trigger.mode") {
+    return trigger_mode.has_value() ? Value{*trigger_mode} : Value{}; // no value until a write: the device does not report it (§2)
+  }
+  if (id == "trigger.level") {
+    return trigger_level_dbm.has_value() ? Value{*trigger_level_dbm} : Value{}; // no value until a write (§2)
   }
   if (id == "enbw_ratio") {
     return Value{enbw_ratio};
@@ -228,6 +254,27 @@ Schema TinySaDevice::build_schema() const {
   display_range.ranges = {Range{.min = min_display_range_db, .max = max_display_range_db, .step = 0}};
   schema.parameters.push_back(std::move(display_range));
 
+  Parameter trace_mode; // the device's `calc 1`: its display and sweep engine mode; the scanraw output is unaffected (§2)
+  trace_mode.id = "trace[1].mode";
+  trace_mode.label = "Trace mode";
+  trace_mode.description = "the device's display and sweep engine mode; the scanraw output is unaffected.";
+  trace_mode.type = Type::choice;
+  trace_mode.shapes_data = true;
+  trace_mode.tag = "spectrum.trace_mode";
+  trace_mode.choices = {
+      Choice{.id = "off", .label = "Off", .tag_value = "clear_write"},
+      Choice{.id = "minh", .label = "Min hold", .tag_value = "min_hold"},
+      Choice{.id = "maxh", .label = "Max hold", .tag_value = "max_hold"},
+      Choice{.id = "maxd", .label = "Max deviation", .tag_value = "vendor:maxd"},
+      Choice{.id = "aver4", .label = "Average 4", .tag_value = "average"},
+      Choice{.id = "aver16", .label = "Average 16", .tag_value = "average"},
+      Choice{.id = "aver", .label = "Average", .tag_value = "average"},
+      Choice{.id = "quasi", .label = "Quasi peak", .tag_value = "vendor:quasi"},
+      Choice{.id = "log", .label = "Log", .tag_value = "vendor:log"},
+      Choice{.id = "lin", .label = "Lin", .tag_value = "vendor:lin"},
+  };
+  schema.parameters.push_back(std::move(trace_mode));
+
   auto enbw = real(
       "enbw_ratio", "ENBW ratio", "equivalent noise bandwidth divided by RBW; the Gaussian 1.065 is assumed.", "", "spectrum.enbw_ratio", false);
   enbw.access = Access::read;
@@ -253,6 +300,59 @@ Schema TinySaDevice::build_schema() const {
   continuous.type = Type::boolean;
   continuous.tag = "spectrum.continuous";
   schema.parameters.push_back(std::move(continuous));
+
+  auto ext_gain = real("ext_gain", "External gain",
+                       "the gain an external preamplifier or attenuator adds; the device applies it to the measured levels.",
+                       "dB", "", true);
+  ext_gain.ranges = {Range{.min = min_ext_gain_db, .max = max_ext_gain_db, .step = 0}};
+  schema.parameters.push_back(std::move(ext_gain));
+
+  auto choice_parameter = [](Id id, std::string label, std::string description, std::vector<Choice> choices) {
+    Parameter parameter;
+    parameter.id = std::move(id);
+    parameter.label = std::move(label);
+    parameter.description = std::move(description);
+    parameter.type = Type::choice;
+    parameter.shapes_data = true;
+    parameter.choices = std::move(choices);
+    return parameter;
+  };
+  auto gain_ladder = [] { // the firmware's ladder for lna2 and agc; it silently takes more (§2), the plugin offers the ladder
+    std::vector<Choice> choices{Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
+    for (int step = 0; step <= max_gain_step; ++step) {
+      choices.push_back(Choice{.id = std::to_string(step), .label = std::to_string(step), .tag_value = ""});
+    }
+    return choices;
+  };
+  auto on_off_auto = [] {
+    return std::vector<Choice>{Choice{.id = "off", .label = "Off", .tag_value = ""},
+                               Choice{.id = "on", .label = "On", .tag_value = ""},
+                               Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
+  };
+  schema.parameters.push_back(choice_parameter(
+      "lna2", "LNA2", "the second low-noise amplifier; the device does not report its state.", gain_ladder()));
+  schema.parameters.push_back(choice_parameter(
+      "agc", "AGC", "the automatic gain control step; the device does not report its state.", gain_ladder()));
+  schema.parameters.push_back(choice_parameter("avoid", "Spur avoidance",
+                                               "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
+                                               on_off_auto()));
+  schema.parameters.push_back(
+      choice_parameter("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.",
+                       on_off_auto()));
+
+  auto trigger_mode = choice_parameter(
+      "trigger.mode", "Trigger mode",
+      "how the sweep runs against the trigger: auto sweeps freely, normal holds every sweep until the trigger condition, "
+      "single waits for one; the zero-span scan waits, the span scan ignores it.",
+      {Choice{.id = "auto", .label = "Auto", .tag_value = "auto"},
+       Choice{.id = "normal", .label = "Normal", .tag_value = "normal"},
+       Choice{.id = "single", .label = "Single", .tag_value = "single"}});
+  trigger_mode.tag = "spectrum.trigger"; // the shared trigger tag (device model §5, tinysa.md §4)
+  schema.parameters.push_back(std::move(trigger_mode));
+
+  auto trigger_level = real("trigger.level", "Trigger level", "the threshold the zero-span trigger waits for.", "dBm",
+                            "spectrum.trigger", true);
+  schema.parameters.push_back(std::move(trigger_level)); // no range: the device takes any number (§2)
 
   Action single;
   single.id = "single_sweep";

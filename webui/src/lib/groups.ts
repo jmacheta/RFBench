@@ -45,6 +45,11 @@ const group_order: { id: string; label: string; tags: string[] }[] = [
     tags: ["spectrum.sweep_time", "spectrum.continuous", "spectrum.single_sweep"],
   },
   {
+    id: "trigger",
+    label: "Trigger",
+    tags: ["spectrum.trigger"],
+  },
+  {
     id: "transducers",
     label: "Transducers",
     tags: ["correction.transducer"],

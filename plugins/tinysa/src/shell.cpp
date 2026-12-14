@@ -20,6 +20,7 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto command_timeout = std::chrono::milliseconds(2000); // the prompt wait after a command (§2)
+constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait (§2b)
 constexpr auto sync_deaf_after = std::chrono::milliseconds(2000); // open: no prompt this long means a scan runs (§2b)
 constexpr auto drain_gap = std::chrono::milliseconds(300);        // the drain ends when this long passes without input (§3)
 constexpr auto drain_cap = std::chrono::seconds(3);               // the drain never runs longer than this (§3)
@@ -181,7 +182,11 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   if (!written.has_value()) {
     return std::unexpected(to_device_error(written.error()));
   }
-  auto const raw = read_prompt(progress, command_timeout);
+  // The first reply after a discarded trigger wait may take the firmware's seconds to come: it ends the wait and its
+  // reply carries the flushed `{}` (tinysa.md §2b).
+  auto const timeout = slow_reply ? first_reply_timeout : command_timeout;
+  slow_reply = false;
+  auto const raw = read_prompt(progress, timeout);
   if (!raw.has_value()) {
     return std::unexpected(raw.error());
   }
@@ -192,6 +197,11 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   const auto echo_end = body.find('\n'); // the device echoes the command line first (§2)
   body = echo_end == std::string_view::npos ? std::string_view{} : body.substr(echo_end + 1);
   body = trim(body);
+  // A scan the previous session left waiting flushes its empty `{}` block onto the first reply it rides, ahead of that
+  // reply's value; the flush is stale and never part of a value, so it is stripped here (tinysa.md §2b).
+  if (body.starts_with("{}")) {
+    body = trim(body.substr(2));
+  }
   if (body == "?") {
     return std::unexpected(device_error("the device does not know the command '" + std::string{command} + "'"));
   }

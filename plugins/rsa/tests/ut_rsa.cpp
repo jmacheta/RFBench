@@ -400,8 +400,9 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
       "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
       "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings",
       "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
-      "SPECTRUM_GetTraceType", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus",
-      "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
+      "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
+      "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerPositionPercent", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
+      "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
   EXPECT_EQ(names(fake().calls()), expected);
   auto const calls = fake().calls();
   EXPECT_EQ(calls[2], "DEVICE_Connect(1)");
@@ -615,6 +616,99 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   auto const coerced = written({{Id{"rbw"}, Value{4e3}}});
   EXPECT_EQ(result_for(coerced, "rbw").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(coerced, "rbw").value), 3e3);
+}
+
+// Q7h (rsa.md §4, unverified on hardware): the five trigger entries send one TRIG_Set each with its vendor enum or
+// number, the read-back equals the request; the position is coerced to the plugin's 0-100 before the call.
+TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
+  open();
+  struct Row {
+    Id id;
+    Value value;
+    std::string call;
+  };
+  std::vector<Row> const rows = {
+      {"trigger.mode", Value{std::string{"normal"}}, "TRIG_SetTriggerMode(1)"},
+      {"trigger.source", Value{std::string{"video"}}, "TRIG_SetTriggerSource(1)"},
+      {"trigger.slope", Value{std::string{"falling"}}, "TRIG_SetTriggerTransition(2)"},
+      {"trigger.level", Value{-35.0}, "TRIG_SetIFPowerTriggerLevel(-35)"},
+      {"trigger.position", Value{25.0}, "TRIG_SetTriggerPositionPercent(25)"},
+  };
+  for (Row const &row : rows) {
+    fake().clear_calls();
+    auto const report = written({{row.id, row.value}});
+    auto const &result = result_for(report, row.id);
+    EXPECT_EQ(result.outcome, Outcome::applied) << row.id << ": " << result.message;
+    EXPECT_TRUE(values_equal_for_test(result.value, row.value)) << row.id;
+    EXPECT_TRUE(contains(fake().calls(), row.call)) << row.id << " did not log " << row.call;
+    auto const read_back = values({row.id}); // the five trigger Gets join read(ids)
+    ASSERT_EQ(read_back.size(), 1U);
+    EXPECT_TRUE(values_equal_for_test(read_back[0].second, row.value)) << row.id;
+  }
+
+  // The choice ids map back from the vendor values, including the two that are no shared tag_value.
+  fake().clear_calls();
+  auto const back = written({{Id{"trigger.mode"}, Value{std::string{"auto"}}},
+                             {Id{"trigger.source"}, Value{std::string{"external"}}},
+                             {Id{"trigger.slope"}, Value{std::string{"rising"}}}});
+  EXPECT_EQ(result_for(back, "trigger.mode").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(back, "trigger.source").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(back, "trigger.slope").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerMode(0)"));
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerSource(0)"));
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerTransition(1)"));
+
+  auto const tag_of = [&](std::string_view id, std::string_view choice) -> std::string {
+    for (Parameter const &parameter : dev().schema().parameters) {
+      if (parameter.id == id) {
+        for (Choice const &candidate : parameter.choices) {
+          if (candidate.id == choice) {
+            return candidate.tag_value;
+          }
+        }
+      }
+    }
+    return "<no such choice>";
+  };
+  EXPECT_EQ(tag_of("trigger.mode", "auto"), "auto");
+  EXPECT_EQ(tag_of("trigger.mode", "normal"), "normal");
+  EXPECT_EQ(tag_of("trigger.source", "video"), "video");
+  EXPECT_EQ(tag_of("trigger.source", "time"), "vendor:time");
+  EXPECT_EQ(tag_of("trigger.slope", "rising"), "rising");
+  EXPECT_EQ(tag_of("trigger.slope", "either"), "vendor:either");
+
+  // A position outside 0-100 is coerced to the nearest limit before the call, and the call carries the limit.
+  fake().clear_calls();
+  auto const above = written({{Id{"trigger.position"}, Value{150.0}}});
+  EXPECT_EQ(result_for(above, "trigger.position").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(above, "trigger.position").value), 100.0);
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerPositionPercent(100)"));
+  fake().clear_calls();
+  auto const below = written({{Id{"trigger.position"}, Value{-5.0}}});
+  EXPECT_EQ(result_for(below, "trigger.position").outcome, Outcome::coerced);
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerPositionPercent(0)"));
+
+  // An unknown choice, a value of the wrong type and a non-finite level are rejected without a call and a read-back.
+  fake().clear_calls();
+  auto const rejected = written({{Id{"trigger.mode"}, Value{std::string{"single"}}},
+                                 {Id{"trigger.slope"}, Value{true}},
+                                 {Id{"trigger.level"}, Value{std::nan("")}}});
+  EXPECT_EQ(result_for(rejected, "trigger.mode").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(rejected, "trigger.slope").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(rejected, "trigger.level").outcome, Outcome::rejected);
+  EXPECT_TRUE(fake().calls().empty());
+
+  // The write stops a pending acquisition like any other vendor-call entry (§2e step 2), and its read-back carries
+  // the five trigger Gets.
+  fake().ready_after = 1000;
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  fake().clear_calls();
+  fake().ready_after = 0;
+  auto const stopped = written({{Id{"trigger.mode"}, Value{std::string{"normal"}}}});
+  EXPECT_EQ(result_for(stopped, "trigger.mode").outcome, Outcome::applied);
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"DEVICE_Stop", "TRIG_SetTriggerMode(1)"}));
+  EXPECT_TRUE(contains(fake().calls(), "TRIG_GetTriggerPositionPercent")) << "the five Gets join the write's read-back";
 }
 
 TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {

@@ -3,13 +3,13 @@
 Sources: **HDR** = `RSA_API.h` of the installed library (`/usr/local/include/RSA_API.h`, API 1.0.0014; the function list below is the complete exported
 list of that header, grepped 2026-12-13); **PR** = Tektronix API programming reference (RSA306/306B/500A/600A: https://download.tek.com/manual/RSA300-500-600-Series-Spectrum-Analyzers-API-Programming-Reference-077103104.pdf;
 its chapters on DPX, IQ block, IQ stream, trigger and tracking generator; not read in full: behaviours are "unverified" where only HDR names them);
-**RS** = [doc/plugins/rsa.md](../plugins/rsa.md) (§2b the 44-member `Api` seam, §4 schema) and `SoapyRSA/doc/rsa507a.md`; **SCH** = `plugins/rsa/src/schema.cpp`.
+**RS** = [doc/plugins/rsa.md](../plugins/rsa.md) (§2b the `Api` seam, §4 schema) and `SoapyRSA/doc/rsa507a.md`; **SCH** = `plugins/rsa/src/schema.cpp`.
 The RSA507A has no panel at all; "panel" = Tektronix SignalVu-PC (unverified list of its measurements: not in this repo).
 
 Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/center/span/points`, `rbw`, `window`, `ref_level`, `display.range` (plugin copy),
 `attenuation(.auto)`, `preamp`, `detector`, `generator.output/level` (when the tracking generator is installed), `continuous`, `single_sweep`, `info.*`,
-`status.over_temperature/warmed_up/alignment_needed`, `gnss.antenna_power` (read-only), stream `spectrum` (`trace[1]`). Exported by HDR but not in the seam
-(44 members): see below.
+`status.over_temperature/warmed_up/alignment_needed`, `gnss.antenna_power` (read-only), stream `spectrum` (`trace[1]`); since Q7h (2026-12-14) also `trigger.mode/source/slope/level/position`
+(tag `spectrum.trigger`, **unverified** — the RSA is not attached). Exported by HDR but not in the seam at the audit (44 members; 54 since Q7h): see below.
 
 ## Frequency, bandwidth, amplitude
 
@@ -28,7 +28,7 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Trigger mode, source (external, IF power level, time), transition, IF power level, position, time | `TRIG_SetTriggerMode`, `...Source`, `...Transition`, `...IFPowerTriggerLevel`, `...PositionPercent`, `...TriggerTime`, `TRIG_ForceTrigger` (HDR) | none (RS "later") | trigger for the IQ/DPX acquisitions mainly; whether it gates the swept `SPECTRUM_AcquireTrace` is unverified (PR) | Q7h |
+| Trigger mode, source (external, IF power level, time), transition, IF power level, position, time | `TRIG_SetTriggerMode`, `...Source`, `...Transition`, `...IFPowerTriggerLevel`, `...PositionPercent`, `...TriggerTime`, `TRIG_ForceTrigger` (HDR) | `trigger.mode`, `trigger.source`, `trigger.slope`, `trigger.level`, `trigger.position` (Q7h, tag `spectrum.trigger`; **unverified** — the RSA is not attached) | closed for the shared ids; `TRIG_SetTriggerTime` and `TRIG_ForceTrigger` are not offered (the device model's trigger set names no shared id); whether a trigger gates the swept `SPECTRUM_AcquireTrace` stays unverified (PR) | Q7h (done 2026-12-14, unverified) |
 | Three traces with detectors (pos peak, neg peak, sample, average V RMS) | `SPECTRUM_SetTraceType` Trace1-3 (HDR) | `trace[1]` only (RS "later": `trace[2/3].enabled`, `.detector`) | trace 2, 3: three detectors at once | Q7h |
 | Trace hold/average in the device | none: `SpectrumTraces` is only Trace1-3, each with a detector (HDR) | n/a | max hold, min hold, average run in layer 2 (Q6/server), not in the device | - |
 | Run/stop | `DEVICE_Run/Stop`, `SPECTRUM_Enable` | yes | none | - |
@@ -67,8 +67,8 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 
 ## Summary
 
-Complete: the swept spectrum with its settings and the tracking generator. Partial: reference/GNSS (antenna power only), status. Missing: trigger, VBW,
+Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (unverified). Partial: reference/GNSS (antenna power only), status. Missing: VBW,
 traces 2-3, vertical unit, DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation, GNSS position, reference source
-selection, power/battery, alignment action. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 44; (2) RS §4 lists `reference.source`
+selection, power/battery, alignment action. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 lists `reference.source`
 (`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` is already a seam member, called at open; (3) the doc lists
-`trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows and the schema agrees.
+`trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows and the schema agrees (`trigger.*` was delivered by Q7h, unverified; `trace[2/3]`, `vbw` and `iq.*` stay later rows).

@@ -632,6 +632,88 @@ TEST_F(TinySaHardware, ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
   EXPECT_LE(std::abs(median_dbm - peak_dbm), 4.0) << "the zero-span median and the spectrum peak disagree by more than 4 dB";
 }
 
+// Q7a advanced tier (tinysa.md §5): a video trigger just below an FM station's level fires the zero-span scan. The band
+// counts as a station only when two trigger.auto scans peak within 200 kHz (one FM channel), both peaks reach −90 dBm
+// and lie within 6 dB — a noise peak moves between scans, a station does not. The trigger sits 5 dB below the peak, so the condition
+// holds when the scan starts and the first frame arrives at once. Skips when the antenna shows no clear station.
+TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
+  if (!test_support::rf_setup("tinysa_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
+  }
+  open();
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
+                                    Id{"sweep_time"}},
+                                   progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"sweep.start"}, before->at(0).second},
+                      {Id{"sweep.stop"}, before->at(1).second},
+                      {Id{"sweep.points"}, before->at(2).second},
+                      {Id{"rbw"}, before->at(3).second},
+                      {Id{"attenuation"}, before->at(4).second},
+                      {Id{"sweep_time"}, before->at(5).second},
+                      {Id{"trigger.mode"}, Value{"auto"}}};
+  expect_write_ok({{Id{"sweep.start"}, Value{88e6}},
+                   {Id{"sweep.stop"}, Value{108e6}},
+                   {Id{"sweep.points"}, Value{std::int64_t{450}}},
+                   {Id{"rbw"}, Value{300e3}},
+                   {Id{"rbw.auto"}, Value{false}},
+                   {Id{"attenuation"}, Value{0.0}},
+                   {Id{"attenuation.auto"}, Value{false}},
+                   {Id{"sweep_time"}, Value{0.5}}},
+                  "the FM band at RBW 300 kHz");
+  // One frame of the band, and its peak bin, level and frequency (a void lambda: ASSERT needs one; the three results
+  // go into one struct, so no two outputs can be swapped at a call).
+  struct Peak {
+    std::size_t index = 0;
+    double dbm = 0;
+    double freq_hz = 0;
+  };
+  Peak first;
+  Peak second;
+  auto const scan_peak = [&](Peak &peak) {
+    BenchSink sink;
+    sink.pause_after_frames(1);
+    auto const run = device->acquire(sink);
+    ASSERT_TRUE(run.has_value()) << run.error().message;
+    auto const frames = sink.frames();
+    ASSERT_EQ(frames.size(), 1U);
+    auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
+    auto const *levels = std::get_if<std::vector<float>>(&frames[0]->channels[0].data);
+    ASSERT_TRUE(grid != nullptr && levels != nullptr && !levels->empty());
+    auto const top = std::ranges::max_element(*levels);
+    peak.index = static_cast<std::size_t>(top - levels->begin());
+    peak.dbm = static_cast<double>(*top);
+    peak.freq_hz = grid->start + ((grid->stop - grid->start) * static_cast<double>(peak.index) / static_cast<double>(grid->count - 1));
+  };
+  scan_peak(first);
+  scan_peak(second);
+  std::println("[trig] the two band scans peak at bin {} ({:.1f} dBm, {:.3f} MHz) and bin {} ({:.1f} dBm, {:.3f} MHz)", first.index,
+               first.dbm, first.freq_hz / 1e6, second.index, second.dbm, second.freq_hz / 1e6);
+  // An FM station's peak wanders within its ±100 kHz channel from scan to scan.
+  if (std::abs(first.freq_hz - second.freq_hz) > 200e3 || first.dbm < -90.0 || second.dbm < -90.0 || std::abs(first.dbm - second.dbm) > 6.0) {
+    GTEST_SKIP() << "no clear station on the antenna (the two scans do not peak within 200 kHz above −90 dBm)";
+  }
+  double const peak_hz = first.freq_hz;
+  double const peak_dbm = std::max(first.dbm, second.dbm);
+  // The zero span at the peak, the trigger 5 dB below it, mode normal: the condition holds when the scan starts (§2b).
+  expect_write_ok({{Id{"sweep.center"}, Value{peak_hz}},
+                   {Id{"sweep.span"}, Value{0.0}},
+                   {Id{"trigger.level"}, Value{peak_dbm - 5.0}},
+                   {Id{"trigger.mode"}, Value{"normal"}}},
+                  "the zero span below the station");
+  BenchSink sink;
+  sink.pause_after_frames(1);
+  auto const start = std::chrono::steady_clock::now();
+  auto const run = device->acquire(sink);
+  double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  std::println("[trig] the triggered zero-span frame arrived after {:.3f} s", elapsed);
+  ASSERT_TRUE(run.has_value()) << run.error().message;
+  ASSERT_EQ(sink.frames().size(), 1U) << "the triggered zero-span scan delivered no frame";
+  EXPECT_LE(elapsed, 10.0) << "the trigger did not fire within 10 s";
+  // The test body ends with trigger.mode auto, so no later zero-span test waits (§2b).
+  expect_write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "trigger back to auto");
+}
+
 TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   open();
   auto const before = device->read({Id{"ref_level"}, Id{"display.range"}}, progress);
@@ -657,6 +739,48 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   ASSERT_TRUE(back.has_value()) << back.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(0).second), ref0);
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), range0);
+}
+
+// Q7a (tinysa.md §4, §5): every new setting written and read back, the unit tests replaying it one setting at a time.
+// The session records; the fixture's restore_settings writes the found values (and the safe defaults the device reports
+// none of) back in its teardown, also after a failed assertion or a skip — a leftover ext_gain 100 would shift every
+// later scan by −100 dB (§2).
+TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheQ7aSettings) {
+  open();
+  auto const before = device->read({Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"}, Id{"trace[1].mode"},
+                                    Id{"trigger.level"}},
+                                   progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"ext_gain"}, before->at(0).second},      // the device reports these two: back as found
+                      {Id{"trace[1].mode"}, before->at(5).second},
+                      {Id{"lna2"}, Value{"auto"}}, {Id{"agc"}, Value{"auto"}}, {Id{"avoid"}, Value{"auto"}},
+                      {Id{"ultra"}, Value{"off"}}, {Id{"trigger.mode"}, Value{"auto"}}}; // the device reports none: safe defaults
+  // One setting: write it, read it back, check the result and the value the read answers.
+  auto const check = [&](Id const &id, Value const &value, Outcome wanted, Value const &back_wanted) {
+    auto const report = device->write({{id, value}}, progress);
+    ASSERT_TRUE(report.has_value()) << id << ": " << report.error().message;
+    ASSERT_EQ(report->results.size(), 1U) << id;
+    EXPECT_EQ(report->results[0].outcome, wanted) << id << ": " << report->results[0].message;
+    EXPECT_TRUE(value_equals(report->results[0].value, back_wanted)) << id << ": wrote " << report->results[0].message;
+    auto const back = device->read({id}, progress);
+    ASSERT_TRUE(back.has_value()) << id << ": " << back.error().message;
+    EXPECT_TRUE(value_equals(back->at(0).second, back_wanted)) << id << " reads back differently";
+  };
+  check(Id{"ext_gain"}, Value{5.0}, Outcome::applied, Value{5.0});
+  check(Id{"ext_gain"}, Value{150.0}, Outcome::coerced, Value{100.0}); // the device takes any number; the plugin clamps (§4)
+  check(Id{"lna2"}, Value{"3"}, Outcome::applied, Value{"3"});
+  check(Id{"lna2"}, Value{"auto"}, Outcome::applied, Value{"auto"});
+  check(Id{"agc"}, Value{"2"}, Outcome::applied, Value{"2"});
+  check(Id{"agc"}, Value{"auto"}, Outcome::applied, Value{"auto"});
+  check(Id{"avoid"}, Value{"on"}, Outcome::applied, Value{"on"});
+  check(Id{"avoid"}, Value{"auto"}, Outcome::applied, Value{"auto"});
+  check(Id{"ultra"}, Value{"on"}, Outcome::applied, Value{"on"});
+  check(Id{"ultra"}, Value{"off"}, Outcome::applied, Value{"off"});
+  check(Id{"trace[1].mode"}, Value{"maxh"}, Outcome::applied, Value{"maxh"});
+  check(Id{"trace[1].mode"}, Value{"off"}, Outcome::applied, Value{"off"});
+  check(Id{"trigger.level"}, Value{-30.0}, Outcome::applied, Value{-30.0});
+  check(Id{"trigger.mode"}, Value{"normal"}, Outcome::applied, Value{"normal"});
+  check(Id{"trigger.mode"}, Value{"auto"}, Outcome::applied, Value{"auto"});
 }
 
 // tinysa.md §5: a window entry that would leave start above stop is coerced onto the written edge with span 0 (§2b).
@@ -856,7 +980,14 @@ public:
     }
     condition.notify_all();
   }
-  void busy([[maybe_unused]] std::optional<SteadyTime> until, [[maybe_unused]] std::string note) override { bump("busy"); }
+  void busy(std::optional<SteadyTime> until, std::string note) override {
+    {
+      std::scoped_lock const lock{mutex};
+      ++busy_events;
+      busy_log.emplace_back(until, std::move(note));
+    }
+    condition.notify_all();
+  }
   void unresponsive([[maybe_unused]] std::optional<SteadyTime> since) override { unresponsive_reported.store(true); }
   void progress([[maybe_unused]] OperationId operation, [[maybe_unused]] double fraction,
                 [[maybe_unused]] std::string note) override {}
@@ -915,6 +1046,18 @@ public:
     return false;
   }
 
+  // The number of "waiting for trigger" busy events with no end (time_point::max), so a test can see the wait announce
+  // (§5). No lock: a wait_for predicate runs under the recorder's mutex and must not re-lock it (the runner's §8).
+  [[nodiscard]] std::size_t trigger_wait_count_locked() {
+    std::size_t count = 0;
+    for (auto const &[until, note] : busy_log) {
+      if (note == "waiting for trigger" && until.has_value() && *until == SteadyTime::max()) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
   std::mutex mutex;
   std::condition_variable condition;
   std::atomic<bool> unresponsive_reported{false};
@@ -922,6 +1065,7 @@ public:
   std::size_t received_frames = 0;
   std::size_t busy_events = 0;
   std::size_t close_events = 0;
+  std::vector<std::pair<std::optional<SteadyTime>, std::string>> busy_log;
   std::vector<Values> value_events;
   std::vector<SteadyTime> frame_times;
   std::shared_ptr<Frame const> last_frame;
@@ -1005,6 +1149,65 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   EXPECT_EQ(recorder.frame_count(), frames_after_off) << "frames come after continuous off";
   runner->close();
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.close_events >= 1; }, 5000ms)) << "close did not end the runner";
+}
+
+// Q7a (tinysa.md §2b, §5): a zero-span scan under trigger.mode normal waits for its trigger, the wait is reported as
+// busy_until(max, "waiting for trigger"), a write during the wait discards the scan, and a close during the wait returns
+// at once. The unit tests replay this session; the fixture's restore_settings writes trigger.mode auto back (§2b).
+TEST_F(TinySaHardware, ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait) {
+  open();
+  auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
+                                    Id{"sweep_time"}},
+                                   progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"sweep.start"}, before->at(0).second},
+                      {Id{"sweep.stop"}, before->at(1).second},
+                      {Id{"sweep.points"}, before->at(2).second},
+                      {Id{"rbw"}, before->at(3).second},
+                      {Id{"attenuation"}, before->at(4).second},
+                      {Id{"sweep_time"}, before->at(5).second},
+                      {Id{"trigger.mode"}, Value{"auto"}}}; // the device reports no trigger state: the restore writes auto
+  // The zero span at 100 MHz, a trigger level above every level the antenna can bring, and mode normal (§2b).
+  expect_write_ok({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.1}},
+                   {Id{"trigger.level"}, Value{60.0}}, {Id{"trigger.mode"}, Value{"normal"}}},
+                  "the zero span waiting for its trigger");
+  RunnerRecorder recorder;
+  SteadyClock const clock;
+  auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  device = nullptr; // the runner owns the device now; the reopen at the end hands it back for the restore
+  // (1) The watch: the busy "waiting for trigger" with no end, and no frame. The predicate runs under the recorder's
+  // mutex, so it reads the busy log without re-locking it. From here on the steps are EXPECT, not ASSERT: a failure
+  // must still reach the reopen of (5), so the teardown restores trigger.mode auto (the device reports no trigger state).
+  runner->watch();
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.trigger_wait_count_locked() > 0; }, 15000ms))
+      << "the wait never announced";
+  EXPECT_EQ(recorder.frame_count(), 0U) << "a waiting scan delivered a frame";
+  // (2) While the device still waits, the write of trigger.mode auto through the runner: the runner pauses the acquire,
+  // the write discards the waiting scan, `trigger auto` reaches the device, and the write applies without a frame.
+  std::atomic<int> auto_state{0};
+  runner->write({{Id{"trigger.mode"}, Value{"auto"}}},
+                [&](Result<WriteReport> report) { auto_state.store(report.has_value() ? 1 : 2); });
+  EXPECT_TRUE(recorder.wait_for([&] { return auto_state.load() != 0; }, 30000ms)) << "the write never finished";
+  EXPECT_EQ(auto_state.load(), 1) << "the write during the wait failed";
+  EXPECT_EQ(recorder.frame_count(), 0U) << "the discarded scan delivered a frame";
+  // (3) trigger.mode normal again: the next scan waits and the busy announces again.
+  std::atomic<int> normal_state{0};
+  runner->write({{Id{"trigger.mode"}, Value{"normal"}}},
+                [&](Result<WriteReport> report) { normal_state.store(report.has_value() ? 1 : 2); });
+  EXPECT_TRUE(recorder.wait_for([&] { return normal_state.load() != 0; }, 30000ms)) << "the write never finished";
+  EXPECT_EQ(normal_state.load(), 1);
+  EXPECT_TRUE(recorder.wait_for([&] { return recorder.trigger_wait_count_locked() >= 2; }, 15000ms))
+      << "the wait did not announce again";
+  // (4) The close during that wait returns at once.
+  auto const close_start = std::chrono::steady_clock::now();
+  runner->close();
+  double const close_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - close_start).count();
+  std::println("[trig] the close during the wait took {:.3f} s", close_s);
+  EXPECT_LE(close_s, 0.2) << "the close during the wait did not return within 200 ms";
+  // (5) The reopen; the fixture's teardown writes restore_settings (trigger.mode auto) to this device.
+  auto reopened = open_device(false);
+  ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
+  device = std::move(*reopened);
 }
 
 } // namespace

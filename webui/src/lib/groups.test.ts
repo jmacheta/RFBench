@@ -82,6 +82,20 @@ describe("softkeyGroups", () => {
     expect(without_tag.map((group) => group.id)).toEqual([more_group_id]);
   });
 
+  it("puts the spectrum.trigger parameters into the Trigger key after Sweep and leaves the key out without the tag", () => {
+    const groups = softkeyGroups({
+      parameters: [
+        { id: "sweep_time", tag: "spectrum.sweep_time" },
+        { id: "trigger.mode", tag: "spectrum.trigger" },
+        { id: "trigger.level", tag: "spectrum.trigger" },
+      ],
+    });
+    expect(groups.map((group) => group.id)).toEqual(["sweep", "trigger"]);
+    expect(groups[1].parameterIds).toEqual(["trigger.mode", "trigger.level"]);
+    const without_tag = softkeyGroups({ parameters: [{ id: "ref_level", tag: "spectrum.ref_level" }] });
+    expect(without_tag.map((group) => group.id)).toEqual(["amplitude"]);
+  });
+
   it("puts a tagged action into the group of its tag and an untagged one into More", () => {
     const groups = softkeyGroups(analyzerSchema());
     expect(groups[3].actionIds).toEqual(["single_sweep"]);

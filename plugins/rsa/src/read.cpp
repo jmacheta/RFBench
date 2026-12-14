@@ -14,11 +14,14 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// Calls the Gets of the groups in the order of the read-back list (§2e): the settings first, then the generator, then
-// the status readings.
+// Calls the Gets of the groups in the order of the read-back list (§2e): the settings first, then the trigger, then
+// the generator, then the status readings.
 Result<void> RsaDevice::refresh(GroupFlags groups) {
   if (auto const settings = refresh_settings(groups); !settings.has_value()) {
     return std::unexpected{settings.error()};
+  }
+  if (auto const trigger = refresh_trigger(groups); !trigger.has_value()) {
+    return std::unexpected{trigger.error()};
   }
   if (auto const outputs = refresh_outputs(groups); !outputs.has_value()) {
     return std::unexpected{outputs.error()};
@@ -70,6 +73,34 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
       return std::unexpected{checked.error()};
     }
     read_back.detector = detector;
+  }
+  return {};
+}
+
+// The trigger Gets of Q7h (rsa.md §2e), between the settings and the generator Gets of the read-back list.
+Result<void> RsaDevice::refresh_trigger(GroupFlags groups) {
+  if ((groups & trigger_group) == 0) {
+    return {};
+  }
+  if (auto const checked = check("TRIG_GetTriggerMode", api.TRIG_GetTriggerMode(&read_back.trigger_mode), "trigger.mode"); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked = check("TRIG_GetTriggerSource", api.TRIG_GetTriggerSource(&read_back.trigger_source), "trigger.source"); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked =
+          check("TRIG_GetTriggerTransition", api.TRIG_GetTriggerTransition(&read_back.trigger_transition), "trigger.slope");
+      !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked = check("TRIG_GetIFPowerTriggerLevel", api.TRIG_GetIFPowerTriggerLevel(&read_back.trigger_level_dbm), "trigger.level");
+      !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked =
+          check("TRIG_GetTriggerPositionPercent", api.TRIG_GetTriggerPositionPercent(&read_back.trigger_position_percent), "trigger.position");
+      !checked.has_value()) {
+    return std::unexpected{checked.error()};
   }
   return {};
 }

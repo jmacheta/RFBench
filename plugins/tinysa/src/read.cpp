@@ -3,9 +3,12 @@
 
 #include "tinysa_internal.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rfbench::plugins::tinysa {
@@ -50,9 +53,34 @@ Result<void> TinySaDevice::refresh_trace(Progress &progress) {
   if (!body.has_value()) {
     return std::unexpected(body.error());
   }
-  if (auto const trace = parse_trace(value_line(*body)); trace.has_value()) {
+  // The reply carries one line per configured trace (§2); the values are trace 1's, the first line.
+  if (auto const trace = parse_trace(first_line(*body)); trace.has_value()) {
     ref_level_dbm = (*trace)[0];
     scale_db_per_div = (*trace)[1];
+  }
+  return Result<void>{}; // text the plugin cannot parse keeps the last copy (§2)
+}
+
+Result<void> TinySaDevice::refresh_ext_gain(Progress &progress) {
+  auto const body = ask("ext_gain", progress);
+  if (!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  if (auto const value_db = parse_with_unit(value_line(*body)); value_db.has_value()) {
+    ext_gain_db = value_db; // the device prints the usage line and the value; the value line is the last (§2)
+  }
+  return Result<void>{};
+}
+
+Result<void> TinySaDevice::refresh_calc(Progress &progress) {
+  auto const body = ask("calc 1", progress);
+  if (!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  std::string mode{value_line(*body)}; // the device prints the current mode in caps (§2)
+  std::ranges::transform(mode, mode.begin(), [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
+  if (std::ranges::find(calc_modes, std::string_view{mode}) != calc_modes.end()) {
+    calc_mode = mode;
   }
   return Result<void>{}; // text the plugin cannot parse keeps the last copy (§2)
 }
@@ -77,6 +105,14 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
         return std::unexpected(error.error());
       }
       trace_refreshed = true;
+    }
+  } else if (id == "ext_gain") {
+    if (auto const error = refresh_ext_gain(progress); !error.has_value()) {
+      return std::unexpected(error.error());
+    }
+  } else if (id == "trace[1].mode") {
+    if (auto const error = refresh_calc(progress); !error.has_value()) {
+      return std::unexpected(error.error());
     }
   } else if (id == "battery") {
     auto const body = ask("vbat", progress);
@@ -111,6 +147,8 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
   double const rbw_before = rbw_hz;
   double const attenuation_before = attenuation_db;
   double const sweep_time_before = sweep_time_s;
+  std::optional<double> const ext_gain_before = ext_gain_db;
+  std::optional<std::string> const calc_before = calc_mode;
   bool trace_refreshed = false; // the two display ids share one `trace` read (§2b)
   Values out;
   for (Id const &id : wanted) {
@@ -123,7 +161,11 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
     }
     out.emplace_back(id, value_of(id));
   }
-  if (rbw_hz != rbw_before || attenuation_db != attenuation_before || sweep_time_s != sweep_time_before) {
+  // ext_gain and the trace mode hold no value until this read fills them; filling an unknown value is not a change the
+  // device made, so only a value that was already held and moved counts (§6.1).
+  if (rbw_hz != rbw_before || attenuation_db != attenuation_before || sweep_time_s != sweep_time_before ||
+      (ext_gain_before.has_value() && ext_gain_db != ext_gain_before) ||
+      (calc_before.has_value() && calc_mode != calc_before)) {
     ++settings_sequence; // a shaping change seen on the device (§6.1); frames under the old value are stale by §6.1
   }
   return out;

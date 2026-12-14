@@ -140,10 +140,10 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   if (!trace.has_value()) {
     return std::unexpected(trace.error());
   }
-  auto const display = parse_trace(value_line(*trace));
+  auto const display = parse_trace(first_line(*trace)); // trace 1's line, the first (§2)
   if (!display.has_value()) {
     return std::unexpected(device_error("the trace reply is not '<n>: dBm <reflevel> <scale>': '" +
-                                        std::string{value_line(*trace)} + "'"));
+                                        first_line(*trace) + "'"));
   }
   device->ref_level_dbm = (*display)[0];
   device->scale_db_per_div = (*display)[1];

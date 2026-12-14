@@ -39,9 +39,10 @@ using namespace std::chrono_literals;
 class TestProgress final : public Sink {
 public:
   void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
-  void busy_until(SteadyTime expected_end, [[maybe_unused]] std::string_view note) override {
+  void busy_until(SteadyTime expected_end, std::string_view note) override {
     std::scoped_lock const lock{mutex};
     busy_end_times.push_back(expected_end);
+    busy_note_log.emplace_back(note);
   }
   void not_busy() override {
     std::scoped_lock const lock{mutex};
@@ -57,7 +58,11 @@ public:
         return StopReason::pause;
       }
     }
-    if (pause_after_check_count >= 0 && ++stop_checks >= pause_after_check_count) {
+    const int checks = ++stop_checks;
+    if (close_after_check_count >= 0 && checks >= close_after_check_count) {
+      return StopReason::close;
+    }
+    if (pause_after_check_count >= 0 && checks >= pause_after_check_count) {
       return StopReason::pause;
     }
     return StopReason::none;
@@ -76,9 +81,14 @@ public:
     stop_checks.store(0);
     pause_after_check_count = count;
   }
+  void close_after_checks(int count) {
+    stop_checks.store(0);
+    close_after_check_count = count;
+  }
   void pause_after_frames(std::size_t count) { pause_after_frame_count = count; }
   void stop_pausing() {
     pause_after_check_count = -1;
+    close_after_check_count = -1;
     pause_after_frame_count = 0;
   }
   void request_close() { close_requested.store(true); }
@@ -91,6 +101,10 @@ public:
     std::scoped_lock const lock{mutex};
     return busy_end_times;
   }
+  [[nodiscard]] std::vector<std::string> busy_notes() const {
+    std::scoped_lock const lock{mutex};
+    return busy_note_log;
+  }
   [[nodiscard]] std::size_t not_busy_count() const {
     std::scoped_lock const lock{mutex};
     return not_busy_calls;
@@ -101,9 +115,11 @@ private:
   std::atomic<bool> close_requested{false};
   mutable std::atomic<int> stop_checks{0};
   std::atomic<int> pause_after_check_count{-1};
+  std::atomic<int> close_after_check_count{-1};
   std::atomic<std::size_t> pause_after_frame_count{0};
   std::vector<std::shared_ptr<Frame>> received_frames;
   std::vector<SteadyTime> busy_end_times;
+  std::vector<std::string> busy_note_log;
   std::size_t not_busy_calls = 0;
   std::vector<Values> changed_values;
 };
@@ -545,22 +561,28 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
 }
 
 // P5y (tinysa.md §3): the device prints no RBW or attenuation auto state, no LNA and no spur-removal state; the open
-// reads what the device reports and answers no value for the rest until a write sets them (device model §4.2).
+// reads what the device reports and answers no value for the rest until a write sets them (device model §4.2). Q7a
+// extends it: the trigger and the Ultra settings hold no value too, while ext_gain and the trace mode — which the open
+// reads neither (§2c) — hold what this read queried (§2).
 TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
   auto const values = session->device().read({}, session->progress());
   ASSERT_TRUE(values.has_value()) << values.error().message;
   auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
-  // The values the device reports hold what the open read (§2b).
-  for (auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery"}) {
+  // The values the device reports hold what the open read (§2b); ext_gain joins them, queried by this read (§2c).
+  for (auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery",
+                         "ext_gain"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value for " << id;
     EXPECT_TRUE(std::holds_alternative<double>(*find(id))) << id << " should hold a number";
   }
   ASSERT_TRUE(find("status") != nullptr);
   EXPECT_TRUE(std::holds_alternative<std::string>(*find("status")));
+  ASSERT_TRUE(find("trace[1].mode") != nullptr);
+  EXPECT_TRUE(std::holds_alternative<std::string>(*find("trace[1].mode"))) << "the trace mode this read queried (§2)";
   // The states the device does not report hold no value until a write (§3).
-  for (auto const *id : {"rbw.auto", "attenuation.auto", "preamp", "spur_removal"}) {
+  for (auto const *id : {"rbw.auto",     "attenuation.auto", "preamp",         "spur_removal", "lna2", "agc",
+                         "avoid",        "ultra",            "trigger.mode",   "trigger.level"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value entry for " << id;
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(id))) << id << " should hold no value";
   }
@@ -784,6 +806,34 @@ TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
   EXPECT_FALSE(parse_trace("1: dBm -20").has_value()); // no scale
   EXPECT_FALSE(parse_trace("dBm -20 10").has_value()); // no trace number
   EXPECT_FALSE(parse_trace("1: dBm x 10").has_value()); // not a number
+}
+
+// Q7a (tinysa.md §2b): the scanraw parse takes the data block by its length — the `{` exactly points·3 + 1 bytes before
+// the last `}` — and ignores whatever precedes it, the `{}` the firmware flushes for an aborted scan (§5: pure function).
+TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
+  // Five points, each the uint16 2688: 2688 / 32 − 174 = −90 dBm. The x byte is skipped.
+  std::string block = "{";
+  for (int i = 0; i < 5; ++i) {
+    block += '\x00';
+    block += static_cast<char>(2688U & 0xFFU);
+    block += static_cast<char>((2688U >> 8U) & 0xFFU);
+  }
+  block += '}';
+  // The aborted scan's `{}` flush and the echo ride before the real block.
+  auto const levels = parse_scanraw("{}\r\nscanraw 100000000 100000000 5\r\n" + block + "\r\nch> ", 5);
+  ASSERT_TRUE(levels.has_value()) << (levels.has_value() ? "" : levels.error().message);
+  ASSERT_EQ(levels->size(), 5U);
+  for (float const level : *levels) {
+    EXPECT_FLOAT_EQ(level, -90.0F);
+  }
+  // A clean block with nothing before it parses the same.
+  auto const clean = parse_scanraw(block, 5);
+  ASSERT_TRUE(clean.has_value());
+  EXPECT_EQ(clean->size(), 5U);
+  // No block of that length is a device error.
+  EXPECT_FALSE(parse_scanraw("no block here", 5).has_value());
+  EXPECT_FALSE(parse_scanraw("{}", 5).has_value());           // the flush alone
+  EXPECT_FALSE(parse_scanraw(block + "extra}", 5).has_value()); // the last `}` is past the block's length
 }
 
 // §2b: a window entry that would leave start above stop is coerced onto the written edge with span 0; the hardware
@@ -1251,6 +1301,349 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
   auto device = open_tinysa(std::make_unique<DrainStream>(), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
+}
+
+// Q7a (tinysa.md §2b): the `{}` an aborted scan flushes rides the first reply after the discard — ahead of a value or
+// on its own line; ask() strips it, so every value parses as if the flush had never come.
+TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
+  auto stream = std::make_unique<ScriptedStream>();
+  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?` (§2b)
+                     {"version", "version\r\n{}tinySA4_v1.4-347\r\n"},
+                     {"info", "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n"},
+                     {"sweep", "sweep\r\n{}88000000 108000000 450\r\n"},
+                     {"rbw", "rbw\r\n100kHz\r\n"},
+                     {"attenuate", "attenuate\r\n30\r\n"},
+                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
+                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+                     {"vbat", "vbat\r\n4275 mV\r\n"},
+                     {"status", "status\r\nready\r\n"}};
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::move(stream), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  // The label parses from the version and info replies that carried the flush.
+  EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
+  // And the window from the sweep reply whose value rode behind the flush.
+  auto const values = (*device)->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 88e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 108e6);
+}
+
+// Q7a (tinysa.md §4): the new settings reject client-side — a value of the wrong type, a choice the plugin does not
+// offer or a non-finite number is rejected with its message and sends nothing to the device.
+TEST(TinySa, ATinySaRejectsTheQ7aWritesWithoutSendingAnything) {
+  auto stream = std::make_unique<ScriptedStream>();
+  stream->answers = {{"", "?\r\n"},
+                     {"version", "version\r\ntinySA4_v1.4-347\r\n"},
+                     {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
+                     {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
+                     {"rbw", "rbw\r\n100kHz\r\n"},
+                     {"attenuate", "attenuate\r\n30\r\n"},
+                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
+                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+                     {"vbat", "vbat\r\n4275 mV\r\n"},
+                     {"status", "status\r\nready\r\n"}};
+  ScriptedStream const *const spy = stream.get();
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::move(stream), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  auto const open_writes = spy->writes.size();
+  struct Case {
+    Id id;
+    Value value;
+    char const *message;
+  };
+  std::vector<Case> const cases = {{Id{"ext_gain"}, Value{std::string{"x"}}, "not a number"},
+                                   {Id{"ext_gain"}, Value{std::nan("")}, "not a number"},
+                                   {Id{"lna2"}, Value{std::string{"8"}}, "not an allowed value"},
+                                   {Id{"agc"}, Value{true}, "not an allowed value"},
+                                   {Id{"avoid"}, Value{std::string{"maybe"}}, "not an allowed value"},
+                                   {Id{"ultra"}, Value{std::string{"start"}}, "not an allowed value"},
+                                   {Id{"trace[1].mode"}, Value{std::string{"bogus"}}, "not one of the trace modes"},
+                                   {Id{"trigger.mode"}, Value{std::string{"bogus"}}, "not an allowed value"},
+                                   {Id{"trigger.level"}, Value{std::nan("")}, "not a number"}};
+  for (auto const &item : cases) {
+    auto report = (*device)->write({{item.id, item.value}}, progress);
+    ASSERT_TRUE(report.has_value()) << report.error().message;
+    auto const *result = result_for(*report, item.id);
+    EXPECT_EQ(result->outcome, Outcome::rejected) << item.id;
+    EXPECT_EQ(result->message, item.message) << item.id;
+  }
+  EXPECT_EQ(spy->writes.size(), open_writes) << "a rejected entry sends nothing";
+}
+
+// Q7a (tinysa.md §4, device model §5): the two trigger parameters carry the shared spectrum.trigger tag and the trace
+// mode the shared spectrum.trace_mode tag; the other new settings carry no tag.
+TEST(TinySa, ATinySaTheQ7aParametersCarryTheirTags) {
+  auto session = open_session("ATinySaOpens");
+  ASSERT_TRUE(session->ok());
+  auto const tag_of = [&](std::string_view id) -> std::string {
+    for (auto const &parameter : session->device().schema().parameters) {
+      if (parameter.id == id) {
+        return parameter.tag;
+      }
+    }
+    return "<no such parameter>";
+  };
+  EXPECT_EQ(tag_of("trigger.mode"), "spectrum.trigger");
+  EXPECT_EQ(tag_of("trigger.level"), "spectrum.trigger");
+  EXPECT_EQ(tag_of("trace[1].mode"), "spectrum.trace_mode");
+  EXPECT_EQ(tag_of("ext_gain"), "");
+  EXPECT_EQ(tag_of("lna2"), "");
+  EXPECT_EQ(tag_of("agc"), "");
+  EXPECT_EQ(tag_of("avoid"), "");
+  EXPECT_EQ(tag_of("ultra"), "");
+}
+
+// The Q7a settings the hardware test writes, in order (tinysa.md §5); every setting twice but trigger.level.
+struct Q7aWrite {
+  Id id;
+  Value value;
+};
+constexpr std::array<Q7aWrite, 15> q7a_writes = {{
+    {.id = Id{"ext_gain"}, .value = Value{5.0}},
+    {.id = Id{"ext_gain"}, .value = Value{150.0}},
+    {.id = Id{"lna2"}, .value = Value{"3"}},
+    {.id = Id{"lna2"}, .value = Value{"auto"}},
+    {.id = Id{"agc"}, .value = Value{"2"}},
+    {.id = Id{"agc"}, .value = Value{"auto"}},
+    {.id = Id{"avoid"}, .value = Value{"on"}},
+    {.id = Id{"avoid"}, .value = Value{"auto"}},
+    {.id = Id{"ultra"}, .value = Value{"on"}},
+    {.id = Id{"ultra"}, .value = Value{"off"}},
+    {.id = Id{"trace[1].mode"}, .value = Value{"maxh"}},
+    {.id = Id{"trace[1].mode"}, .value = Value{"off"}},
+    {.id = Id{"trigger.level"}, .value = Value{-30.0}},
+    {.id = Id{"trigger.mode"}, .value = Value{"normal"}},
+    {.id = Id{"trigger.mode"}, .value = Value{"auto"}},
+}};
+
+// One Q7a step's outcome: the write's report and the values its read-back answered.
+struct Q7aStep {
+  Id id;
+  Result<WriteReport> report;
+  Result<Values> back;
+};
+
+// Replays the ATinySaWritesAndReadsBackTheQ7aSettings session up to and including the last write of `setting`: the
+// read-before the hardware test does, then each write and read-back in order. The steps before `setting` are replayed
+// to keep the recording's events aligned; the caller asserts the step(s) of `setting`.
+std::vector<Q7aStep> replay_q7a_up_to(Session &session, Id const &setting) {
+  std::size_t through = 0;
+  for (std::size_t i = 0; i < q7a_writes.size(); ++i) {
+    if (q7a_writes[i].id == setting) {
+      through = i;
+    }
+  }
+  std::vector<Q7aStep> steps;
+  auto const before = session.device().read({Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"},
+                                             Id{"trace[1].mode"}, Id{"trigger.level"}},
+                                            session.progress());
+  (void)before; // the read-before only aligns the replay with the recording
+  for (std::size_t i = 0; i <= through; ++i) {
+    auto const &[id, value] = q7a_writes[i];
+    auto report = session.device().write({{id, value}}, session.progress());
+    auto back = session.device().read({id}, session.progress());
+    steps.push_back(Q7aStep{.id = id, .report = std::move(report), .back = std::move(back)});
+  }
+  return steps;
+}
+
+// The replayed steps of one setting.
+std::vector<Q7aStep const *> q7a_steps_for(std::vector<Q7aStep> const &steps, Id const &id) {
+  std::vector<Q7aStep const *> out;
+  for (auto const &step : steps) {
+    if (step.id == id) {
+      out.push_back(&step);
+    }
+  }
+  return out;
+}
+
+// Q7a (tinysa.md §4, §5): each new setting written and read back on the bench recording; the hardware session of the
+// same name records it and these tests replay it one setting at a time.
+TEST(TinySa, ATinySaWritesAndReadsBackExtGain) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"ext_gain"});
+  auto const steps = q7a_steps_for(all, Id{"ext_gain"});
+  ASSERT_EQ(steps.size(), 2U);
+  ASSERT_TRUE(steps[0]->report.has_value()) << steps[0]->report.error().message;
+  EXPECT_EQ(steps[0]->report->results[0].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(std::get<double>(steps[0]->report->results[0].value), 5.0);
+  ASSERT_TRUE(steps[0]->back.has_value());
+  EXPECT_DOUBLE_EQ(std::get<double>(steps[0]->back->at(0).second), 5.0);
+  ASSERT_TRUE(steps[1]->report.has_value()) << steps[1]->report.error().message;
+  EXPECT_EQ(steps[1]->report->results[0].outcome, Outcome::coerced) << "150 clamps to 100 (§4)";
+  EXPECT_DOUBLE_EQ(std::get<double>(steps[1]->report->results[0].value), 100.0);
+  ASSERT_TRUE(steps[1]->back.has_value());
+  EXPECT_DOUBLE_EQ(std::get<double>(steps[1]->back->at(0).second), 100.0);
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackLna2) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"lna2"});
+  auto const steps = q7a_steps_for(all, Id{"lna2"});
+  ASSERT_EQ(steps.size(), 2U);
+  for (auto const *step : steps) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device prints none; the copy answers (§3)
+    ASSERT_TRUE(step->back.has_value());
+    EXPECT_EQ(std::get<std::string>(step->report->results[0].value), std::get<std::string>(step->back->at(0).second));
+  }
+  EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "3");
+  EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "auto");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackAgc) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"agc"});
+  auto const steps = q7a_steps_for(all, Id{"agc"});
+  ASSERT_EQ(steps.size(), 2U);
+  for (auto const *step : steps) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
+  }
+  EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "2");
+  EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "auto");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackAvoid) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"avoid"});
+  auto const steps = q7a_steps_for(all, Id{"avoid"});
+  ASSERT_EQ(steps.size(), 2U);
+  for (auto const *step : steps) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
+  }
+  EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "on");
+  EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "auto");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackUltra) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"ultra"});
+  auto const steps = q7a_steps_for(all, Id{"ultra"});
+  ASSERT_EQ(steps.size(), 2U);
+  for (auto const *step : steps) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
+  }
+  EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "on");
+  EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "off");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackCalcMode) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const all = replay_q7a_up_to(*session, Id{"trace[1].mode"});
+  auto const steps = q7a_steps_for(all, Id{"trace[1].mode"});
+  ASSERT_EQ(steps.size(), 2U);
+  for (auto const *step : steps) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device reads the mode back (§2)
+  }
+  EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "maxh");
+  EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "off");
+}
+
+TEST(TinySa, ATinySaWritesAndReadsBackTriggerModeAndLevel) {
+  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  ASSERT_TRUE(session->ok());
+  auto const steps = replay_q7a_up_to(*session, Id{"trigger.mode"});
+  auto const level = q7a_steps_for(steps, Id{"trigger.level"});
+  auto const mode = q7a_steps_for(steps, Id{"trigger.mode"});
+  ASSERT_EQ(level.size(), 1U);
+  ASSERT_EQ(mode.size(), 2U);
+  ASSERT_TRUE(level[0]->report.has_value()) << level[0]->report.error().message;
+  EXPECT_EQ(level[0]->report->results[0].outcome, Outcome::applied); // the device reports none; the copy answers (§2)
+  EXPECT_DOUBLE_EQ(std::get<double>(level[0]->back->at(0).second), -30.0);
+  for (auto const *step : mode) {
+    ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
+  }
+  EXPECT_EQ(std::get<std::string>(mode[0]->back->at(0).second), "normal");
+  EXPECT_EQ(std::get<std::string>(mode[1]->back->at(0).second), "auto");
+}
+
+// The prefix of ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait the unit replays share: the open, the window
+// read-before, the zero-span + trigger write, and the runner's two start reads. The acquire then sends the zero-span
+// `scanraw`, and the recording holds no reply for it — the device waits for its trigger — so the replay's reads time
+// out and the scan runs past the 2 s threshold, where the plugin announces the wait (§2b).
+std::unique_ptr<Session> open_zero_span_waiting() {
+  auto session = open_session("ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait");
+  if (!session->ok()) {
+    return session;
+  }
+  auto const before = session->device()
+                          .read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
+                                 Id{"sweep_time"}},
+                                session->progress());
+  auto const wrote = session->device()
+                         .write({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
+                                 {Id{"sweep_time"}, Value{0.1}}, {Id{"trigger.level"}, Value{60.0}},
+                                 {Id{"trigger.mode"}, Value{"normal"}}},
+                                session->progress());
+  auto const first = session->device().read({}, session->progress()); // the runner's read at its start
+  auto const second = session->device().read({}, session->progress()); // and again when the watch begins
+  // The prefix must replay cleanly or the tests below would misalign; report it so a failure names the step.
+  EXPECT_TRUE(before.has_value()) << (before.has_value() ? "" : before.error().message);
+  EXPECT_TRUE(wrote.has_value()) << (wrote.has_value() ? "" : wrote.error().message);
+  EXPECT_TRUE(first.has_value()) << (first.has_value() ? "" : first.error().message);
+  EXPECT_TRUE(second.has_value()) << (second.has_value() ? "" : second.error().message);
+  return session;
+}
+
+// Q7a (tinysa.md §2b, §5): a zero-span scan under trigger.mode normal waits for its trigger and reports
+// busy_until(max, "waiting for trigger"); no frame comes while it waits.
+TEST(TinySa, ATinySaZeroSpanTriggerWaitReportsWaitingForTrigger) {
+  auto session = open_zero_span_waiting();
+  ASSERT_TRUE(session->ok());
+  session->progress().pause_after_checks(50); // past the 2 s threshold the wait is announced; pause after it
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  ASSERT_EQ(session->progress().frames().size(), 0U) << "a waiting scan delivered a frame";
+  auto const notes = session->progress().busy_notes();
+  auto const ends = session->progress().busy_ends();
+  ASSERT_FALSE(notes.empty()) << "the wait was never announced";
+  EXPECT_EQ(notes.back(), "waiting for trigger");
+  EXPECT_EQ(ends.back(), SteadyTime::max()) << "the wait has no end";
+}
+
+// Q7a: a write during the wait discards the pending scan — no pending frame — and the write's command is answered.
+TEST(TinySa, ATinySaWriteDuringAZeroSpanTriggerWaitDiscardsThePendingScan) {
+  auto session = open_zero_span_waiting();
+  ASSERT_TRUE(session->ok());
+  session->progress().pause_after_checks(50);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  ASSERT_EQ(session->progress().frames().size(), 0U) << "the waiting scan delivered a frame";
+  session->progress().stop_pausing();
+  auto const report = session->device().write({{Id{"trigger.mode"}, Value{"auto"}}}, session->progress());
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  ASSERT_EQ(report->results.size(), 1U);
+  EXPECT_EQ(report->results[0].outcome, Outcome::applied) << "the discarded scan blocked the write";
+  EXPECT_EQ(std::get<std::string>(report->results[0].value), "auto");
+}
+
+// Q7a: a close during the wait ends acquire at once with Code::cancelled; the device keeps waiting (§2b).
+TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
+  auto session = open_zero_span_waiting();
+  ASSERT_TRUE(session->ok());
+  session->progress().close_after_checks(50); // the close lands during the wait, after the 2 s announcement
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_FALSE(acquired.has_value()) << "the close during the wait did not end acquire";
+  EXPECT_EQ(acquired.error().code, Code::cancelled);
+  auto const notes = session->progress().busy_notes();
+  ASSERT_FALSE(notes.empty()) << "the wait was never announced before the close";
+  EXPECT_EQ(notes.back(), "waiting for trigger");
 }
 
 } // namespace

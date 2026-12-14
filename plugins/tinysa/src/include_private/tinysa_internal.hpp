@@ -38,6 +38,12 @@ constexpr double min_sweep_time_s = 0.003;                   // the sweeptime co
 constexpr double max_sweep_time_s = 60.0;                    // the sweeptime command's highest value (§2)
 constexpr double min_display_range_db = 5.0;                 // the display.range parameter's lowest value (§4)
 constexpr double max_display_range_db = 200.0;               // the display.range parameter's highest value (§4)
+constexpr double min_ext_gain_db = -100.0;                   // the ext_gain parameter's lowest value (§4)
+constexpr double max_ext_gain_db = 100.0;                    // the ext_gain parameter's highest value (§4)
+
+// The `calc 1` modes the firmware offers (tinysa.md §4): the plugin sends and accepts these, and reads them back.
+inline constexpr std::array<std::string_view, 10> calc_modes = {"off", "minh", "maxh", "maxd",
+                                                                "aver4", "aver16", "aver", "quasi", "log", "lin"};
 
 // The plugin's view of the models of §2a; the identity fixes the ranges and the RBW ladder.
 enum class Model { ultra_zs407, ultra_other, basic };
@@ -132,6 +138,8 @@ struct Scan {
   double stop_hz = 0;
   double sweep_time_s = 0; // the sweep time the scan was told to take; the x axis of a zero-span frame (§2b)
   std::int64_t points = 0;
+  bool zero_span_trigger = false; // a zero-span scan under trigger.mode normal or single: the device waits for its trigger (§2b)
+  bool waiting_trigger = false;   // the wait is announced: busy_until(max, "waiting for trigger"), no 10 min limit (§2b)
   SteadyTime scan_start{};
   SteadyTime announced_end{}; // the end the plugin announced, or the overdue threshold before the first announcement
   double wait_s = 0;          // max(estimate, 2 s), grown by 50 % each time the scan runs past it (§2b)
@@ -173,6 +181,8 @@ struct WriteState {
   bool read_back_attenuation = false;
   bool read_back_sweep_time = false;
   bool read_back_trace = false;
+  bool read_back_ext_gain = false; // an ext_gain write reads the value back: the device reports it (§2)
+  bool read_back_calc = false;     // a trace[1].mode write reads the mode back: the device reports it (§2)
   bool schema_changed = false; // a mode write changed the schema (device model §5)
 };
 
@@ -218,6 +228,8 @@ private:
   device::Result<void> refresh_attenuation(device::Progress &);
   device::Result<void> refresh_sweep_time(device::Progress &);
   device::Result<void> refresh_trace(device::Progress &);
+  device::Result<void> refresh_ext_gain(device::Progress &);
+  device::Result<void> refresh_calc(device::Progress &);
   device::Result<void> refresh_for_read(device::Id const &id, device::Progress &progress, bool &trace_refreshed);
 
   // The write of one non-window entry, dispatched by its id; an error ends the whole write (§4.2).
@@ -233,6 +245,13 @@ private:
   device::Result<device::WriteResult> write_display_range(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_preamp(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_spur_removal(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_ext_gain(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_trace_mode(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_trigger_level(device::Value const &value, std::size_t index, WriteState &state);
+  // A word-taking setting the device accepts silently and reports none of (§2): the plugin's copy answers (§3).
+  device::Result<device::WriteResult> write_word_choice(device::Id const &id, std::string_view command,
+                                                        std::span<std::string_view const> allowed, device::Value const &value,
+                                                        std::optional<std::string> &copy, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_continuous(device::Value const &value);
   device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_generator_frequency(device::Value const &value, std::size_t index, WriteState &state);
@@ -279,6 +298,14 @@ private:
   double scale_db_per_div = 0; // the vertical scale, read from `trace`; the display range is it times display_divisions
   std::optional<bool> lna;                 // no value until a write: the device does not report its state (§3)
   std::optional<std::string> spur_removal; // no value until a write: the device does not report its state (§3)
+  std::optional<double> ext_gain_db;      // no value until the first read of the id or a write: the open reads neither (§2c)
+  std::optional<std::string> lna2;         // no value until a write: the device does not report its state (§3)
+  std::optional<std::string> agc;          // no value until a write (§3)
+  std::optional<std::string> avoid;        // no value until a write (§3)
+  std::optional<std::string> ultra;        // no value until a write (§3)
+  std::optional<std::string> calc_mode;    // no value until the first read of the id or a write (§2c)
+  std::optional<std::string> trigger_mode; // no value until a write: the device does not report its state (§2)
+  std::optional<double> trigger_level_dbm; // no value until a write (§2)
   std::optional<std::string> mode;         // no value until the plugin knows it: the device prints no mode (§2b)
   std::optional<double> generator_frequency_hz; // the generator's values the plugin writes; the device reports none (§4)
   std::optional<double> generator_level_dbm;
@@ -289,6 +316,7 @@ private:
   std::string status;
   std::uint64_t settings_sequence = 1;
   bool busy_announced = false;
+  bool slow_reply = false; // the first reply after a discarded trigger wait gets 10 s: the firmware answers it seconds later (§2b)
 
   Scan scan;
   std::optional<device::Frame> pending_frame; // a finished scan whose frame the next acquire delivers (§2b)

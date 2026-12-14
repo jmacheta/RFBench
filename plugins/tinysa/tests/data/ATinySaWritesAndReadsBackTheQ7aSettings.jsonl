@@ -1,0 +1,89 @@
+{"rfbench_serial_recording":1}
+{"t":0.339728,"dir":"tx","data":"\r"}
+{"t":0.340133,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.679756,"dir":"tx","data":"version\r"}
+{"t":0.682551,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.682706,"dir":"tx","data":"info\r"}
+{"t":0.685653,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.686093,"dir":"tx","data":"sweep\r"}
+{"t":0.7183,"dir":"rx","data":"sweep\r\n98000000 98100000 450\r\nch> "}
+{"t":0.718482,"dir":"tx","data":"rbw\r"}
+{"t":0.721561,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.72172,"dir":"tx","data":"attenuate\r"}
+{"t":0.725497,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":0.725612,"dir":"tx","data":"sweeptime\r"}
+{"t":0.729234,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 668ms\r\nch> "}
+{"t":0.729351,"dir":"tx","data":"trace\r"}
+{"t":0.734504,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\n2: dBm -20.000000000 10.000000000 \r\n4: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.734635,"dir":"tx","data":"vbat\r"}
+{"t":0.737177,"dir":"rx","data":"vbat\r\n4252 mV\r\nch> "}
+{"t":0.737253,"dir":"tx","data":"status\r"}
+{"t":0.738513,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.738656,"dir":"tx","data":"ext_gain\r"}
+{"t":0.7401,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
+{"t":0.740199,"dir":"tx","data":"calc 1\r"}
+{"t":0.741176,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":0.741365,"dir":"tx","data":"ext_gain 5\r"}
+{"t":0.742047,"dir":"rx","data":"ext_gain 5\r\nch> "}
+{"t":0.742114,"dir":"tx","data":"ext_gain\r"}
+{"t":0.743066,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n5.0\r\nch> "}
+{"t":0.743172,"dir":"tx","data":"ext_gain\r"}
+{"t":0.744081,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n5.0\r\nch> "}
+{"t":0.744215,"dir":"tx","data":"ext_gain 100\r"}
+{"t":0.745055,"dir":"rx","data":"ext_gain 100\r\nch> "}
+{"t":0.745119,"dir":"tx","data":"ext_gain\r"}
+{"t":0.746079,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n100.0\r\nch> "}
+{"t":0.746183,"dir":"tx","data":"ext_gain\r"}
+{"t":0.747093,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n100.0\r\nch> "}
+{"t":0.74722,"dir":"tx","data":"lna2 3\r"}
+{"t":0.748037,"dir":"rx","data":"lna2 3\r\nch> "}
+{"t":0.748194,"dir":"tx","data":"lna2 auto\r"}
+{"t":0.751969,"dir":"rx","data":"lna2 auto\r\nch> "}
+{"t":0.752125,"dir":"tx","data":"agc 2\r"}
+{"t":0.755091,"dir":"rx","data":"agc 2\r\nch> "}
+{"t":0.755249,"dir":"tx","data":"agc auto\r"}
+{"t":0.756041,"dir":"rx","data":"agc auto\r\nch> "}
+{"t":0.756198,"dir":"tx","data":"avoid on\r"}
+{"t":0.757057,"dir":"rx","data":"avoid on\r\nch> "}
+{"t":0.757215,"dir":"tx","data":"avoid auto\r"}
+{"t":0.888268,"dir":"rx","data":"avoid auto\r\nch> "}
+{"t":0.888646,"dir":"tx","data":"ultra on\r"}
+{"t":1.014546,"dir":"rx","data":"ultra on\r\nch> "}
+{"t":1.014922,"dir":"tx","data":"ultra off\r"}
+{"t":1.033585,"dir":"rx","data":"ultra off\r\nch> "}
+{"t":1.033999,"dir":"tx","data":"calc 1 maxh\r"}
+{"t":1.037549,"dir":"rx","data":"calc 1 maxh\r\nch> "}
+{"t":1.037749,"dir":"tx","data":"calc 1\r"}
+{"t":1.179668,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nMAXH\r\nch> "}
+{"t":1.179983,"dir":"tx","data":"calc 1\r"}
+{"t":1.199682,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nMAXH\r\nch> "}
+{"t":1.20001,"dir":"tx","data":"calc 1 off\r"}
+{"t":1.202578,"dir":"rx","data":"calc 1 off\r\nch> "}
+{"t":1.202816,"dir":"tx","data":"calc 1\r"}
+{"t":1.343659,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":1.343936,"dir":"tx","data":"calc 1\r"}
+{"t":1.363499,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":1.363734,"dir":"tx","data":"trigger -30\r"}
+{"t":1.365211,"dir":"rx","data":"trigger -30\r\nch> "}
+{"t":1.365456,"dir":"tx","data":"trigger normal\r"}
+{"t":1.366369,"dir":"rx","data":"trigger normal\r\nch> "}
+{"t":1.366676,"dir":"tx","data":"trigger auto\r"}
+{"t":1.368552,"dir":"rx","data":"trigger auto\r\nch> "}
+{"t":1.368921,"dir":"tx","data":"ext_gain 0\r"}
+{"t":1.370518,"dir":"rx","data":"ext_gain 0\r\nch> "}
+{"t":1.370673,"dir":"tx","data":"calc 1 off\r"}
+{"t":1.497338,"dir":"rx","data":"calc 1 off\r\nch> "}
+{"t":1.497763,"dir":"tx","data":"lna2 auto\r"}
+{"t":1.499541,"dir":"rx","data":"lna2 auto\r\nch> "}
+{"t":1.499758,"dir":"tx","data":"agc auto\r"}
+{"t":1.501519,"dir":"rx","data":"agc auto\r\nch> "}
+{"t":1.501728,"dir":"tx","data":"avoid auto\r"}
+{"t":1.623583,"dir":"rx","data":"avoid auto\r\nch> "}
+{"t":1.623788,"dir":"tx","data":"ultra off\r"}
+{"t":1.75057,"dir":"rx","data":"ultra off\r\nch> "}
+{"t":1.750783,"dir":"tx","data":"trigger auto\r"}
+{"t":1.752583,"dir":"rx","data":"trigger auto\r\nch> "}
+{"t":1.752789,"dir":"tx","data":"ext_gain\r"}
+{"t":1.754567,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
+{"t":1.754751,"dir":"tx","data":"calc 1\r"}
+{"t":1.769581,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}

@@ -83,6 +83,24 @@ describe("SessionPool", () => {
     emit("device.control", { device: "d1", controller: "you" });
     expect(session.hasControl).toBe(false);
   });
+  it("shows the busy countdown, the event's note while until is null, and plain busy without a note", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    expect(session.busyText).toBe("");
+    // an end in sight: the countdown to it
+    emit("device.busy", { device: "d1", busy: true, until: "2026-12-14T12:00:40Z", note: "sweep" });
+    expect(session.busyText).toMatch(/^busy until \d{2}:\d{2}:\d{2} \(40 s\)$/);
+    // no end: the device waits for an external event and the note says which (doc/webui.md#screens)
+    emit("device.busy", { device: "d1", busy: true, until: null, note: "waiting for trigger" });
+    expect(session.busyText).toBe("waiting for trigger");
+    emit("device.busy", { device: "d1", busy: true, until: null });
+    expect(session.busyText).toBe("busy");
+    emit("device.busy", { device: "d1", busy: false, until: null });
+    expect(session.busyText).toBe("");
+    vi.useRealTimers();
+  });
   it("keeps the control of each device in its own session, shared by every holder of that session", () => {
     const { client, requests, emit } = fakeClient();
     const pool = new SessionPool(client, "me");

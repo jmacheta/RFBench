@@ -428,13 +428,14 @@ Schema FshDevice::build_schema() const {
 
   out.push_back(choice_parameter("trigger.source", "Trigger source",
                                  "the trigger that starts a sweep; external and video wait for their signal trigger.",
-                                 "", {Choice{.id = "free_run", .label = "Free run", .tag_value = ""},
-                                      Choice{.id = "external", .label = "External", .tag_value = ""},
-                                      Choice{.id = "internal", .label = "Internal", .tag_value = ""},
-                                      Choice{.id = "video", .label = "Video", .tag_value = ""}}));
+                                 "spectrum.trigger",
+                                 {Choice{.id = "free_run", .label = "Free run", .tag_value = "free_run"},
+                                      Choice{.id = "external", .label = "External", .tag_value = "external"},
+                                      Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"},
+                                      Choice{.id = "video", .label = "Video", .tag_value = "video"}}));
   out.push_back(choice_parameter("trigger.slope", "Trigger slope", "the edge of the trigger signal a sweep starts on.",
-                                 "", {Choice{.id = "rising", .label = "Rising", .tag_value = ""},
-                                      Choice{.id = "falling", .label = "Falling", .tag_value = ""}}));
+                                 "spectrum.trigger", {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"},
+                                                      Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}}));
   auto impedance = real_parameter("input_impedance", "Impedance",
                                   "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",
                                   "Ω", "", true);

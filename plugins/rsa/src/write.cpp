@@ -114,6 +114,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
     } else if (id == "ref_level" || id == "display.range" || id == "attenuation.auto" || id == "attenuation" || id == "preamp" ||
                id == "detector" || id == "continuous") {
       problem = check_control_entry(id, value, index, state);
+    } else if (id.starts_with("trigger.")) {
+      problem = check_trigger_entry(id, value, index, state);
     } else if (id == "generator.level" || id == "generator.output") {
       problem = check_generator_entry(id, value, index, state);
     }
@@ -267,6 +269,45 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
   return "";
 }
 
+// The trigger rules of rsa.md §4 (Q7h): the choices send their vendor enum, the level goes as the device takes it (the
+// library reports no range) and the position is coerced to the plugin's 0-100 before the call.
+std::string RsaDevice::check_trigger_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
+  if (id == "trigger.level" || id == "trigger.position") {
+    auto const number = real_of(value);
+    if (!number.has_value() || !std::isfinite(number.value())) {
+      return "a number is expected";
+    }
+    auto const position = id == "trigger.position";
+    // The position's range 0-100 is the plugin's (rsa.md §4): coerced to the nearest limit before the call; the level
+    // carries no range and goes as the device takes it.
+    double const sent = position ? std::clamp(number.value(), 0.0, 100.0) : number.value();
+    state.calls.push_back(WriteCall{.kind = position ? WriteCallKind::trigger_position : WriteCallKind::trigger_level,
+                                    .number = sent, .flag = false, .entries = {index}});
+    return "";
+  }
+  auto const *const text = std::get_if<std::string>(&value);
+  if (text == nullptr) {
+    return "not one of the trigger choices";
+  }
+  Named const *named = nullptr;
+  WriteCallKind kind = WriteCallKind::no_call; // set with the table entry below
+  if (id == "trigger.mode") {
+    named = find_named(trigger_modes, *text);
+    kind = WriteCallKind::trigger_mode;
+  } else if (id == "trigger.source") {
+    named = find_named(trigger_sources, *text);
+    kind = WriteCallKind::trigger_source;
+  } else {
+    named = find_named(trigger_transitions, *text);
+    kind = WriteCallKind::trigger_transition;
+  }
+  if (named == nullptr) {
+    return "not one of the trigger choices";
+  }
+  state.calls.push_back(WriteCall{.kind = kind, .number = static_cast<double>(named->value), .flag = false, .entries = {index}});
+  return "";
+}
+
 // The generator rules of rsa.md §4: the level is sent as the device takes it, a switch on needs a level, and a level
 // written while the output is off is only kept.
 std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
@@ -375,6 +416,26 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
     case WriteCallKind::detector:
       function = "SPECTRUM_SetTraceType";
       status = api.SPECTRUM_SetTraceType(v::SpectrumTrace1, true, static_cast<v::SpectrumDetectors>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::trigger_mode:
+      function = "TRIG_SetTriggerMode";
+      status = api.TRIG_SetTriggerMode(static_cast<v::TriggerMode>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::trigger_source:
+      function = "TRIG_SetTriggerSource";
+      status = api.TRIG_SetTriggerSource(static_cast<v::TriggerSource>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::trigger_transition:
+      function = "TRIG_SetTriggerTransition";
+      status = api.TRIG_SetTriggerTransition(static_cast<v::TriggerTransition>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::trigger_level:
+      function = "TRIG_SetIFPowerTriggerLevel";
+      status = api.TRIG_SetIFPowerTriggerLevel(call.number);
+      break;
+    case WriteCallKind::trigger_position:
+      function = "TRIG_SetTriggerPositionPercent";
+      status = api.TRIG_SetTriggerPositionPercent(call.number);
       break;
     case WriteCallKind::generator_on:
       function = "TRKGEN_SetEnable";

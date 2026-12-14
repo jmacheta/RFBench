@@ -4,7 +4,8 @@ Sources: **WIKI** = tinySA wiki, USB interface page, the shell command list (htt
 **TS** = [doc/plugins/tinysa.md](../plugins/tinysa.md) (§2b `help` of the bench unit, §4 schema); **SCH** = `plugins/tinysa/src/schema.cpp`;
 **AF** = [doc/analyzer_features.md](../analyzer_features.md). The plugin schema (SCH) holds: `mode`, `sweep.*`, `rbw(.auto)`, `attenuation(.auto)`,
 `sweep_time`, `preamp`, `spur_removal`, `ref_level`, `display.range`, `enbw_ratio`, `battery`, `status`, `continuous`, `single_sweep`,
-`generator.frequency/level/output`, stream `spectrum`. Everything else below is absent. A front panel is touch-only and drives the same shell
+`generator.frequency/level/output`, stream `spectrum`. Everything else below was absent at the audit; the rows marked "Q7a (done
+2026-12-14)" were delivered since (trigger, `ext_gain`, `lna2`, `agc`, `avoid`, `ultra`, `trace[1].mode`). A front panel is touch-only and drives the same shell
 commands (WIKI), so every menu item has a command. Level of the check: command names from WIKI, behaviour "unverified" unless TS says measured.
 
 ## Frequency and span
@@ -23,11 +24,11 @@ commands (WIKI), so every menu item has a command. Level of the check: command n
 | --- | --- | --- | --- | --- |
 | Reference level, scale | `trace reflevel`, `trace scale` (TS §2) | `ref_level`, `display.range` | none | - |
 | Attenuation + auto | `attenuate 0..31\|auto` (WIKI) | `attenuation(.auto)` | none | - |
-| LNA / preamp | `lna on\|off` (TS §3); Ultra also `lna2`, `agc` (help list) | `preamp` | `lna2`, `agc` not offered; their usage unverified | Q7a |
-| External gain / level offset | `ext_gain -100..100` (WIKI) | none (TS row "later") | gain of an external preamp or attenuator | Q7a |
+| LNA / preamp | `lna on\|off` (TS §3); Ultra also `lna2`, `agc` (help list) | `preamp` (P3), `lna2`, `agc` (Q7a; the device reports none of their states, TS §2) | closed; their effect on the levels measured (`lna2 0` ≈ +32 dB, `agc 7` ≈ +23 dB) | Q7a (done 2026-12-14) |
+| External gain / level offset | `ext_gain -100..100` (WIKI) | `ext_gain` (Q7a; readable, and the device applies it to the measured levels) | closed | Q7a (done 2026-12-14) |
 | Level unit | none (dBm only; AF §2) | n/a | none | - |
-| Ultra spur/high-band modes | `spur on\|off`, `avoid`, `ultra on\|off`, `direct`, `lna2` (TS help list) | `spur_removal` only | `ultra`, `avoid`, `direct`: purpose and usage unverified | Q7a |
-| Input selection | `mode low\|high input` (WIKI); the Basic has a high input (TS §2a: the plugin does not offer it) | low input only (TS §2b) | high input mode (range per model unverified) | Q7a |
+| Ultra spur/high-band modes | `spur on\|off`, `avoid`, `ultra on\|off`, `direct`, `lna2` (TS help list) | `spur_removal`, `avoid`, `ultra` (Q7a), `lna2`, `agc` (Q7a); `direct` stays | `avoid`/`ultra` offered with the firmware's ladder; their purpose is unverified (not on the wiki's command list); `ultra start` is rejected by the firmware | Q7a (done 2026-12-14, `direct` later) |
+| Input selection | `mode low\|high input` (WIKI); the Basic has a high input (TS §2a: the plugin does not offer it) | low input only (TS §2b) | **not offered**: the bench Ultra rejects `mode high input` with its usage and `mode input` is the low input (bench 2026-12-14, TS §2); the Basic's high input is unverified and no Basic is on the bench | closed for the Ultra (evidence), Basic unverified |
 
 ## Bandwidth, sweep, trigger
 
@@ -37,14 +38,14 @@ commands (WIKI), so every menu item has a command. Level of the check: command n
 | VBW | none | n/a | none | - |
 | Sweep time | `sweeptime` (WIKI) | `sweep_time` | no auto flag (device has none) | - |
 | Repeat per frequency | `repeat 1..1000` (WIKI) | none | averaging in the device per point: layer 2 does averaging | - |
-| Trigger | `trigger auto\|normal\|single\|{level}`, Ultra `external` (WIKI) | none (TS row "later") | trigger mode and level; effect on `scanraw` unverified | Q7a |
+| Trigger | `trigger auto\|normal\|single\|{level}`, Ultra `external` (WIKI) | `trigger.mode`, `trigger.level` (Q7a, tag `spectrum.trigger`) | closed, with evidence (bench 2026-12-14, TS §2): the zero-span `scanraw` waits for its trigger and `acquire` reports "waiting for trigger"; a span `scanraw` ignores the trigger; `trigger external` is rejected by this firmware (usage) — not offered | Q7a (done 2026-12-14) |
 | Run / pause / single | `pause`, `resume`, `wait`, `waitscan` (WIKI) | `continuous`, `single_sweep` by plugin copy | none (wait is never-send, TS) | - |
 
 ## Traces, detectors, memory
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Trace mode | `calc 1 off\|minh\|maxh\|maxd\|aver4\|aver16\|aver\|quasi` (Ultra `log\|lin`) (WIKI) | none; the plan names it "effect on `scanraw` output unverified" (TS §4) | device-side max/min/avg/quasi-peak; layer 2 gives max/min/avg already | Q7a (check) |
+| Trace mode | `calc 1 off\|minh\|maxh\|maxd\|aver4\|aver16\|aver\|quasi` (Ultra `log\|lin`) (WIKI) | `trace[1].mode` (Q7a, tag `spectrum.trace_mode`, the device's `calc 1`) | closed; the check the plan owed: `calc` does not change the `scanraw` output (maxh does not accumulate across scans, bench 2026-12-14) — it is the device's display/sweep engine mode; layer 2 gives max/min/avg | Q7a (done 2026-12-14) |
 | Trace stores / subtract | `trace 1..4 ...`, `data 0..2` temp/stored/measurement (WIKI) | none (`trace` only for reflevel/scale, TS §2) | 4 stored traces | Q6 (server memory traces) |
 | Detector | none selectable (quasi in `calc`) | n/a | none | - |
 | Multiple traces | `trace 1..4` (WIKI) | `trace[1]` | trace 2-4 are display/stored only | Q6 |
@@ -75,7 +76,7 @@ commands (WIKI), so every menu item has a command. Level of the check: command n
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
 | Version / info / battery | `version`, `info`, `vbat` (WIKI) | device label, `battery`, `status` (run state) | none | - |
-| Presets | `save 0..4`, `recall 0..4\|defaults`, `load 0..4` (WIKI) | none | device stores; `recall defaults` resets: owner decides | Q7a |
+| Presets | `save 0..4`, `recall 0..4\|defaults`, `load 0..4` (WIKI) | none | not now (owner, Q7a task 2026-12-14: "Presets: not now") | - (owner) |
 | Screen, touch | `capture`, `refresh`, `touch`, `ui` (WIKI) | none | web UI replaces the screen; no need | - |
 | Self test, touch cal, reset, DFU, fwupdate, SD, usbdisk | `selftest`, `touchcal`, `reset [dfu]`, `fwupdate`, `sd_list/sd_read/sd_delete`, `usbdisk` (WIKI, TS help list) | none; mostly never-send (TS) | file access to the SD card (screen shots, traces) unverified | - (policy) |
 | Display lines, colors, text | `line`, `color`, `text`, `remark` (TS help list) | none | display-only; layer 2 | Q5 |
@@ -84,6 +85,7 @@ commands (WIKI), so every menu item has a command. Level of the check: command n
 
 ## Summary
 
-Complete: frequency, RBW, attenuation, sweep time, reference level, scale, generator CW. Partial: modes (analyzer low input, generator low output). Missing:
-trigger, `ext_gain`, device trace modes, high input and high output, the whole `measure` family, modulation, level/frequency sweep generator, presets,
-`lna2/agc/ultra/avoid`. Doc surprise: none (TS §4 lists these as "later" and SCH agrees).
+Complete after Q7a (2026-12-14): frequency, RBW, attenuation, sweep time, reference level, scale, generator CW, `ext_gain`, `lna2`, `agc`, `avoid`, `ultra`, the
+trigger (zero span), the device trace modes (`calc`). Partial: modes (analyzer low input, generator low output). Missing: high input (the bench firmware rejects it),
+high output, the whole `measure` family, modulation, level/frequency sweep generator, presets (owner: not now), `direct`. Doc surprise: none (TS §4 lists these as
+"later" and SCH agrees); the wiki's `trigger external` (Ultra) is rejected by the bench firmware.

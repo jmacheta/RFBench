@@ -67,6 +67,11 @@ public:
   bool trace_enabled[3] = {true, false, false};
   v::SpectrumDetectors trace_detector[3] = {v::SpectrumDetector_PosPeak, v::SpectrumDetector_NegPeak, v::SpectrumDetector_AverageVRMS};
   v::Spectrum_Settings settings{};
+  v::TriggerMode trigger_mode = v::freeRun;
+  v::TriggerSource trigger_source = v::TriggerSourceExternal;
+  v::TriggerTransition trigger_transition = v::TriggerTransitionLH;
+  double trigger_level = 0;
+  double trigger_position = 50;
   bool generator_on = false;
   double generator_level = -30;
   bool over_temperature = false;
@@ -106,6 +111,11 @@ public:
     connected = running = spectrum_enabled = false;
     generator_on = false;
     generator_level = -30;
+    trigger_mode = v::freeRun;
+    trigger_source = v::TriggerSourceExternal;
+    trigger_transition = v::TriggerTransitionLH;
+    trigger_level = 0;
+    trigger_position = 50;
     over_temperature = false;
     warmed_up = true;
     alignment_needed = true;
@@ -503,6 +513,76 @@ struct Calls {
       return s;
     }
     *out = fake().trace_info;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_SetTriggerMode(v::TriggerMode mode) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerMode", std::to_string(static_cast<int>(mode))); s) {
+      return s;
+    }
+    fake().trigger_mode = mode;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_GetTriggerMode(v::TriggerMode *out) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerMode"); s) {
+      return s;
+    }
+    *out = fake().trigger_mode;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_SetTriggerSource(v::TriggerSource source) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerSource", std::to_string(static_cast<int>(source))); s) {
+      return s;
+    }
+    fake().trigger_source = source;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_GetTriggerSource(v::TriggerSource *out) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerSource"); s) {
+      return s;
+    }
+    *out = fake().trigger_source;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_SetTriggerTransition(v::TriggerTransition transition) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerTransition", std::to_string(static_cast<int>(transition))); s) {
+      return s;
+    }
+    fake().trigger_transition = transition;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_GetTriggerTransition(v::TriggerTransition *out) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerTransition"); s) {
+      return s;
+    }
+    *out = fake().trigger_transition;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_SetIFPowerTriggerLevel(double x) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_SetIFPowerTriggerLevel", Fake::num(x)); s) {
+      return s;
+    }
+    fake().trigger_level = x;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_GetIFPowerTriggerLevel(double *out) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_GetIFPowerTriggerLevel"); s) {
+      return s;
+    }
+    *out = fake().trigger_level;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_SetTriggerPositionPercent(double x) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerPositionPercent", Fake::num(x)); s) {
+      return s;
+    }
+    fake().trigger_position = x;
+    return v::noError;
+  }
+  static v::ReturnStatus TRIG_GetTriggerPositionPercent(double *out) {
+    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerPositionPercent"); s) {
+      return s;
+    }
+    *out = fake().trigger_position;
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_GetHwInstalled(bool *out) {

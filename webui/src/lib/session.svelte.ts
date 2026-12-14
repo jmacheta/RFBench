@@ -24,6 +24,7 @@ interface BusyEvent {
   device: string;
   busy: boolean;
   until: string | null;
+  note?: string;
 }
 
 /** The params of the `device.control` event (doc/protocol.md). */
@@ -94,7 +95,7 @@ export class DeviceSession {
   listed = $state<ListEntry | null>(null);
   // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#screens).
   lastWriteSequence = $state(0);
-  busy = $state<{ until: string | null } | null>(null);
+  busy = $state<{ until: string | null; note: string } | null>(null);
   now = $state(Date.now());
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
@@ -126,7 +127,8 @@ export class DeviceSession {
       return "";
     }
     if (this.busy.until === null) {
-      return "busy";
+      // No end in sight: the device waits for an external event and the note says which (doc/webui.md#screens).
+      return this.busy.note !== "" ? this.busy.note : "busy";
     }
     const end = Date.parse(this.busy.until);
     const left = Math.max(0, Math.ceil((end - this.now) / 1000));
@@ -233,7 +235,7 @@ export class DeviceSession {
       client.on("device.busy", (params) => {
         const event = params as BusyEvent;
         if (event.device === deviceId) {
-          this.setBusy(event.busy ? { until: event.until ?? null } : null);
+          this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
         }
       }),
       client.on("device.control", (params) => {
@@ -301,7 +303,7 @@ export class DeviceSession {
   }
 
   /** Sets the busy state; the countdown ticks every second while an end is in sight. */
-  private setBusy(busy: { until: string | null } | null): void {
+  private setBusy(busy: { until: string | null; note: string } | null): void {
     this.busy = busy;
     if (this.ticker !== null) {
       clearInterval(this.ticker);

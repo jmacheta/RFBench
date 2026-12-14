@@ -308,6 +308,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.preamp` | boolean | preamplifier or LNA |
 | `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |
 | `spectrum.single_sweep` | action | arm one sweep; its frame comes from `acquire` |
+| `spectrum.trigger` | choice, real | the sweep trigger: mode, source, level, slope and position (Trigger below) |
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
 | `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
 | `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `other` |
@@ -350,6 +351,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.preamp` | `preamp` | Preamp | — | yes |
 | `spectrum.continuous` | `continuous` | Continuous | — | no |
 | `spectrum.single_sweep` | `single_sweep` (action) | Single sweep | — | — |
+| `spectrum.trigger` | `trigger.mode`, `trigger.source`, `trigger.level`, `trigger.slope`, `trigger.position` | Trigger mode, Trigger source, Trigger level, Trigger slope, Trigger position | — (the level unit for `trigger.level`, % for `trigger.position`) | yes |
 | `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
 | `device.position` | `position.latitude`, `position.longitude`, `position.altitude`, `position.fix`, `position.satellites` | Latitude, Longitude, Altitude, Fix, Satellites | °, °, m, —, — | no |
 | `device.mode` | `mode` | Mode | — | yes |
@@ -394,6 +396,33 @@ says so, whatever its quality answer names it. While no fix is valid the coordin
 satellite count carry no value (`std::monostate`) and `position.fix` carries the state that says so; the
 `tag_value`s of `position.fix` are `none` (no valid position) and `vendor:<id>` for the device's own fix
 states until two devices share a scale.
+
+**Trigger.** A device that can hold its sweep against a trigger condition carries the `spectrum.trigger`
+parameters it has; the set, the ids, the labels, the units and the `tag_value`s are fixed once here and each
+device maps its own names onto them (the consistency rule above). A device without one of the functions
+carries no parameter for it.
+
+- `trigger.mode` — how the device runs its sweeps against the trigger: `auto` sweeps freely, `normal` holds
+  every sweep until its trigger condition, `single` waits for one trigger condition and then stops until it
+  is armed again. The `tag_value`s are the ids; a device that names the modes differently maps onto them
+  (the RSA's `freeRun` is `auto`, its `triggered` is `normal`).
+- `trigger.source` — what the trigger waits for: `free_run` (no trigger, the sweeps start on their own),
+  `video` (a level trigger on the detected signal — the video or the IF power), `external` (a trigger
+  input). An option without an equivalent carries the `tag_value` `vendor:<name>` (the FSH's `internal`,
+  the RSA's `time`).
+- `trigger.level` — the threshold of the `video` trigger, in the device's level unit like `spectrum.ref_level`
+  (dBm where the device has no unit choice).
+- `trigger.slope` — the edge of the trigger signal a sweep starts on: `rising`, `falling`; without an
+  equivalent, `vendor:<name>` (the RSA's `either`).
+- `trigger.position` — where in the acquired record the trigger point sits, in %; only a device that has
+  one carries it. A device whose trigger offers a delay instead of a position carries `trigger.delay`
+  (real, s, label Trigger delay); no supported device offers one, so no plugin fills a row for it and the
+  spelling table gains its entry only when one does.
+
+All trigger parameters are `shapes_data`: they decide whether and when `acquire` delivers frames. A device
+waiting for a trigger delivers no frames and reports the wait as §4.5 says — `busy_until(time_point::max(),
+"waiting for trigger")` while it waits deaf; a device that stays responsive during the wait follows §4.5's
+poll-and-return rule, or — as the FSH documents in fsh.md §2d — keeps its call alive with progress reports.
 
 ## 6. Frames
 

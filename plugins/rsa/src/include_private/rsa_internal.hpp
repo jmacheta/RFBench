@@ -42,11 +42,13 @@ constexpr double max_attenuation_db = 51.0;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
 
-// A name of one of the tables below: the id the schema shows, its label and the vendor's value.
+// A name of one of the tables below: the id the schema shows, its label, the vendor's value and the choice's tag_value
+// ("" when the tables below do not carry one; the trigger tables do, device model §5).
 struct Named {
   char const *id;
   char const *label;
   int value;
+  char const *tag_value = "";
 };
 
 // The FFT windows and the detectors of the schema, in schema order (rsa.md §4).
@@ -60,6 +62,21 @@ constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive p
                                              {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
                                              {.id = "rms", .label = "RMS (average of voltage)", .value = v::SpectrumDetector_AverageVRMS},
                                              {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
+// The trigger choices of Q7h (rsa.md §4): the shared ids of device model §5 Trigger, the vendor's enum and the
+// choice's tag_value — the ids that are not a shared tag_value carry `vendor:`.
+constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
+                                                 {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
+constexpr std::array<Named, 3> trigger_sources = {{{.id = "external", .label = "External", .value = v::TriggerSourceExternal,
+                                                    .tag_value = "external"},
+                                                   {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel,
+                                                    .tag_value = "video"},
+                                                   {.id = "time", .label = "Time", .value = v::TriggerSourceTime, .tag_value = "vendor:time"}}};
+constexpr std::array<Named, 3> trigger_transitions = {{{.id = "rising", .label = "Rising", .value = v::TriggerTransitionLH,
+                                                        .tag_value = "rising"},
+                                                       {.id = "falling", .label = "Falling", .value = v::TriggerTransitionHL,
+                                                        .tag_value = "falling"},
+                                                       {.id = "either", .label = "Either", .value = v::TriggerTransitionEither,
+                                                        .tag_value = "vendor:either"}}};
 
 // The table entry of an id, nullptr when the table holds no such id.
 template <std::size_t Count> Named const *find_named(std::array<Named, Count> const &table, std::string_view id) {
@@ -109,10 +126,11 @@ constexpr GroupFlags over_temperature_group = 1U << 8;
 constexpr GroupFlags warmup_group = 1U << 9;
 constexpr GroupFlags alignment_group = 1U << 10;
 constexpr GroupFlags gnss_group = 1U << 11;
+constexpr GroupFlags trigger_group = 1U << 12;
 // The groups a write reads back (the entries a write can affect), the three status Gets of a poll and everything an
 // open and a full read read.
 constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group |
-                                    preamp_group | detector_group | generator_group;
+                                    preamp_group | detector_group | trigger_group | generator_group;
 constexpr GroupFlags status_groups = over_temperature_group | warmup_group | alignment_group;
 constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group;
 
@@ -131,6 +149,11 @@ inline GroupFlags groups_of(std::string_view id) {
       {"attenuation", attenuation_group},
       {"preamp", preamp_group},
       {"detector", detector_group},
+      {"trigger.mode", trigger_group},
+      {"trigger.source", trigger_group},
+      {"trigger.slope", trigger_group},
+      {"trigger.level", trigger_group},
+      {"trigger.position", trigger_group},
       {"generator.output", generator_group},
       {"generator.level", generator_group},
       {"status.over_temperature", over_temperature_group},
@@ -171,6 +194,11 @@ struct ReadBack {
   double attenuation_db = 0; // positive; the library's value is negative
   bool preamp = false;
   v::SpectrumDetectors detector = v::SpectrumDetector_PosPeak;
+  v::TriggerMode trigger_mode = v::freeRun;
+  v::TriggerSource trigger_source = v::TriggerSourceExternal;
+  v::TriggerTransition trigger_transition = v::TriggerTransitionLH;
+  double trigger_level_dbm = 0;
+  double trigger_position_percent = 50;
   bool generator_on = false;
   double generator_dbm = 0; // valid while generator_on
   bool over_temperature = false;
@@ -202,6 +230,11 @@ enum class WriteCallKind : std::uint8_t {
   attenuation,
   preamp,
   detector,
+  trigger_mode,
+  trigger_source,
+  trigger_transition,
+  trigger_level,
+  trigger_position,
   generator_on,
   generator_off,
   generator_level,
@@ -309,6 +342,7 @@ private:
    */
   device::Result<void> refresh(GroupFlags groups);
   device::Result<void> refresh_settings(GroupFlags groups);
+  device::Result<void> refresh_trigger(GroupFlags groups);
   device::Result<void> refresh_outputs(GroupFlags groups);
   device::Result<void> refresh_status(GroupFlags groups);
 
@@ -324,6 +358,8 @@ private:
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                  WriteState &state) const;
   [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                       WriteState &state);
+  [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                          WriteState &state);

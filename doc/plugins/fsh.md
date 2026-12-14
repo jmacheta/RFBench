@@ -527,8 +527,10 @@ frame. The GPS state line costs one round trip per poll, per open and per read, 
 ## 4. Schema
 
 P7a implements the rows marked P7a. Commands are as sent (§2); "field n" is a field of the settings query. Ranges are for display; the plugin enforces none. The schema
-is the same in every mode: a mode change, also from the front panel, is a `changed` value of `mode` (device model §7 does not apply). No groups. The four P5p4
-parameters carry no tag: no layer-2 consumer needs them and no other plugin offers the functions, so device model §5 defines nothing for them yet; a tag comes with
+is the same in every mode: a mode change, also from the front panel, is a `changed` value of `mode` (device model §7 does not apply). No groups. `trigger.source` and
+`trigger.slope` carry the tag `spectrum.trigger` since Q7a (the tinySA and the RSA gained the same function; device model §5 Trigger fixes the ids, labels and
+`tag_value`s once, and the FSH's ids were the starting point, so they did not change — its choices map onto the shared `tag_value`s, `internal` with `vendor:internal`).
+`input_impedance` and `reference_source` still carry no tag: no other plugin offers them, so device model §5 defines nothing for them yet; a tag comes with
 the step that gives two devices the same function, and then device model §5 fixes the id, label and unit once (the consistency rule of plan P5p).
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
@@ -550,8 +552,8 @@ the step that gives two devices the same function, and then device model §5 fix
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | field 14 / `INP:GAIN:STAT` | P7a |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | min 0.02 s in auto, manual below 0.02 s refused (M3), max 1000 (v1) | rw | yes | `spectrum.sweep_time` | fields 15, 16 / `SWE:TIME`, `SWE:TIME:AUTO` | P7a |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; false: `INIT:CONT OFF` while sweeping, measures only when armed; true: `acquire` reads the continuously running sweep (§2d) | P7a |
-| `trigger.source`, label Trigger source | choice | `free_run` (`IMM`), `external` (`EXT`), `internal` (`INT`), `video` (`VID`) — the choice labels Free run, External, Internal, Video; the bench accepts the first three in the frequency domain and `VID` in zero span, elsewhere the instrument refuses `VID` with `-221` and the entry is rejected with that message (§3) | rw | yes | | field 17 / `TRIG:SOUR`; the single measurement runs under it (§2d), the continuous watch waits for a signal trigger (§2d) | P5p4 |
-| `trigger.slope`, label Trigger slope | choice | `rising` (`POS`), `falling` (`NEG`) — the labels Rising, Falling | rw | yes | | field 18 / `TRIG:SLOP` | P5p4 |
+| `trigger.source`, label Trigger source | choice | `free_run` (`IMM`), `external` (`EXT`), `internal` (`INT`), `video` (`VID`) — the choice labels Free run, External, Internal, Video; the bench accepts the first three in the frequency domain and `VID` in zero span, elsewhere the instrument refuses `VID` with `-221` and the entry is rejected with that message (§3); the `tag_value`s are the shared ones of device model §5 Trigger — `free_run`, `external`, `video` — and `vendor:internal` for `INT` | rw | yes | `spectrum.trigger` | field 17 / `TRIG:SOUR`; the single measurement runs under it (§2d), the continuous watch waits for a signal trigger (§2d) | P5p4, Q7a (tag) |
+| `trigger.slope`, label Trigger slope | choice | `rising` (`POS`), `falling` (`NEG`) — the labels Rising, Falling; the `tag_value`s `rising`, `falling` (device model §5 Trigger) | rw | yes | `spectrum.trigger` | field 18 / `TRIG:SLOP` | P5p4, Q7a (tag) |
 | `input_impedance`, label Impedance | real, Ω | `allowed` 50, 75 — the number the settings query answers and K40 takes, so the old P7b row's real with the two allowed values (the survey's model column calls it a choice; the tag is empty either way) | rw | yes | | field 19 / `INP:IMP`; 75 Ω assumes the RAZ matching pad and corrects the levels (§3) | P5p4 |
 | `reference_source`, label Reference source | choice | `internal` (`INT`), `external` (`EXT`) — the labels Internal, External | rw | yes | | field 20 / `ROSC:SOUR`; the FSH reports no lock state (§3) | P5p4 |
 | `correction.transducer[1].state`, `correction.transducer[2].state` | boolean | false while no factor is selected | rw | yes | `correction.transducer` | `CORR:TRAN<c> ON/OFF`, `STAT?` read-back; a write while no factor is selected is rejected and sends nothing (§2c) | P5p2 |
