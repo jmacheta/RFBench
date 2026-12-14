@@ -774,6 +774,14 @@ Extensions:
   and the read-only `generator.frequency` (the center) (rsa.md §4). Bench 2026-12-14 (`rsa_loopback_30db`): the
   device's V and dBmV traces match the plugin's conversion within 0.1 dB; `actualVBW` reads 0, so `vbw` is read from
   `Spectrum_Settings.vbw`.
+- Q7i: RSA system controls. [x] 31c45a6 (2026-12-14).
+  `clock.source` (internal/external/gnss/user), `clock.reference_rate`, `gps.receiver`, `gnss.system`, `gnss.antenna_power`
+  (now rw), `position.*` from the receiver's GGA sentences, the GNSS frequency and time corrections with their status,
+  `status.reference_time_source`, the power and battery status (absent on the bench unit: `POWER_GetStatus` 3502), the
+  acquisition flags and device events after each frame, and the `align` action behind its prompt (rsa.md §4). Bench
+  2026-12-14: the alignment (1.85 s, clears `alignment_needed`) and the source round trip pass (external without a
+  reference: 3009, stays internal); the spectrum path reports no overrange even with the trace saturated; GNSS and
+  position are unverified (no antenna).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]
