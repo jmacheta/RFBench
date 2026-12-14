@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { convertText, type JsonValue, type ParameterModel } from "./lib/panel";
+  import { convertText, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel } from "./lib/panel";
   import { errorMessage, formatQuantity, formatReadonly, field_digits, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -166,46 +166,14 @@
     sendWrite(id, next);
   }
 
-  // The slider of a log_scale parameter spans min..max on a log scale: its input holds the position 0..1.
-  const logSlider = $derived(parameter.slider !== null && parameter.slider.log && parameter.slider.min > 0);
-
-  /**
-   * Maps a log slider position to the value it stands for.
-   *
-   * @param pos the position 0..1
-   *
-   * @return the value, min * (max / min) ^ pos
-   */
-  function fromPos(pos: number): number {
-    const slider = parameter.slider;
-    if (slider === null || !logSlider) {
-      return pos;
-    }
-    return slider.min * Math.pow(slider.max / slider.min, pos);
-  }
-
-  /**
-   * Maps a value to its log slider position, clamped into 0..1.
-   *
-   * @param value the parameter value
-   *
-   * @return the position the slider shows
-   */
-  function toPos(value: number): number {
-    const slider = parameter.slider;
-    if (slider === null || !logSlider) {
-      return value;
-    }
-    const pos = Math.log(value / slider.min) / Math.log(slider.max / slider.min);
-    return Math.min(1, Math.max(0, pos));
-  }
-
-  /** The number the slider input holds: the value's position, or the value itself on a linear slider. */
+  /** The number the slider input holds: the position of the current value (sliderPosition). */
   function sliderText(): string {
     const slider = parameter.slider;
+    if (slider === null) {
+      return "0";
+    }
     const current = mirror(parameter.id);
-    const number = typeof current === "number" ? current : slider === null ? 0 : slider.min;
-    return String(toPos(number));
+    return String(sliderPosition(slider, typeof current === "number" ? current : slider.min));
   }
 
   // The id names the field of one device's card: two cards of two devices draw the same parameter ids, and a label
@@ -271,15 +239,17 @@
       onblur={() => commitText(parameter.id, parameter)}
     />
     {#if parameter.slider !== null}
+      {@const slider = parameter.slider}
+      {@const domain = sliderInput(slider)}
       <input
         type="range"
         aria-label={`${parameter.label} slider`}
-        min={logSlider ? 0 : parameter.slider.min}
-        max={logSlider ? 1 : parameter.slider.max}
-        step={logSlider ? 0.001 : parameter.slider.step ?? "any"}
+        min={domain.min}
+        max={domain.max}
+        step={domain.step}
         value={sliderText()}
         disabled={!mainWritable}
-        onchange={(event) => onControl(parameter.id, fromPos(Number(event.currentTarget.value)))}
+        onchange={(event) => onControl(parameter.id, sliderValue(slider, Number(event.currentTarget.value)))}
       />
     {/if}
     {#if parameter.options.length > 0}

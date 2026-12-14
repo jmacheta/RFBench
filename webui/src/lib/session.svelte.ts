@@ -100,7 +100,7 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The open softkey groups of the device's card, several at once, and the Details pane, both closed by default
+  // The open softkey group of the device's card (one at a time, an empty or one-entry list), and the Details pane, both closed by default
   // (doc/webui.md#workspace).
   openGroups = $state<string[]>([]);
   detailsOpen = $state(false);
@@ -185,9 +185,9 @@ export class DeviceSession {
     this.lastWriteSequence = sequence;
   };
 
-  /** Opens or closes a softkey group: the pressed key toggles it; the other groups stay open. */
+  /** Opens or closes a softkey group: the pressed key toggles it and closes the group that was open. */
   toggleGroup = (id: string): void => {
-    this.openGroups = this.openGroups.includes(id) ? this.openGroups.filter((held) => held !== id) : [...this.openGroups, id];
+    this.openGroups = this.openGroups.includes(id) ? [] : [id];
   };
 
   /** Closes every open group, as Escape does on an analyzer's menu. */

@@ -33,6 +33,8 @@ bool in_range(double value, double low, double high) {
 // §2e step 5: frequencies agree within 1e-9 relative, other reals within 1e-6 relative, absolute 1e-9.
 constexpr double frequency_tolerance = 1e-9;
 constexpr double real_tolerance = 1e-6;
+// The library rounds an RBW or VBW by a few ppm (bench 2026-12-14: 3 kHz reads 2999.98 Hz); that is the value asked for.
+constexpr double bandwidth_tolerance = 1e-4;
 constexpr double absolute_tolerance = 1e-9;
 
 // linear_level: the reference level is in W, V or A, where the absolute tolerance would swallow every value.
@@ -42,8 +44,9 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
   if (!requested_real.has_value() || !actual_real.has_value()) {
     return values_equal(requested, actual);
   }
-  bool const frequency = id.starts_with("sweep.") || id == "rbw";
-  double const relative = frequency ? frequency_tolerance : real_tolerance;
+  bool const frequency = id.starts_with("sweep.");
+  bool const bandwidth = id == "rbw" || id == "vbw";
+  double const relative = bandwidth ? bandwidth_tolerance : frequency ? frequency_tolerance : real_tolerance;
   return std::abs(requested_real.value() - actual_real.value()) <=
              (relative * std::max(std::abs(requested_real.value()), std::abs(actual_real.value()))) +
                  (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
@@ -200,8 +203,9 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     if (integer == nullptr) {
       return "a whole number is expected";
     }
-    // device model §4.2: coerced to the nearest limit; the library's status 1101 still decides oddness (rsa.md §4).
-    state.points = std::clamp<std::int64_t>(*integer, limits.minTraceLength, limits.maxTraceLength);
+    // device model §4.2: coerced to the nearest limit, and an even count up to the next odd one (the library takes odd
+    // counts only, RSA_API.h; both limits are odd) (rsa.md §4).
+    state.points = std::clamp<std::int64_t>(*integer, limits.minTraceLength, limits.maxTraceLength) | 1;
     add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
     return "";
   }

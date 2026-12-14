@@ -64,7 +64,7 @@ constexpr std::array<Named, 6> windows = {{{.id = "kaiser", .label = "Kaiser", .
                                            {.id = "hann", .label = "Hann", .value = v::SpectrumWindow_Hann}}};
 constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive peak", .value = v::SpectrumDetector_PosPeak},
                                              {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
-                                             {.id = "rms", .label = "RMS (average of voltage)", .value = v::SpectrumDetector_AverageVRMS},
+                                             {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS},
                                              {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
 // The trigger choices of Q7h (rsa.md §4): the shared ids of device model §5 Trigger, the vendor's enum and the
 // choice's tag_value — the ids that are not a shared tag_value carry `vendor:`.

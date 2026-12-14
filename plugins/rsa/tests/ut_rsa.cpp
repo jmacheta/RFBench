@@ -634,6 +634,19 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   auto const coerced = written({{Id{"rbw"}, Value{4e3}}});
   EXPECT_EQ(result_for(coerced, "rbw").outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(coerced, "rbw").value), 3e3);
+
+  // the library's few-ppm rounding of an RBW is the value asked for (bench 2026-12-14: 3 kHz reads 2999.98 Hz)
+  fake().coerce(3e3, 2999.98062);
+  EXPECT_EQ(result_for(written({{Id{"rbw"}, Value{3e3}}}), "rbw").outcome, Outcome::applied);
+
+  // an even point count goes up to the next odd one (RSA_API.h: odd only), and the schema steps by 2
+  fake().clear_calls();
+  auto const even = written({{Id{"sweep.points"}, Value{std::int64_t{1000}}}});
+  EXPECT_EQ(result_for(even, "sweep.points").outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::int64_t>(result_for(even, "sweep.points").value), 1001);
+  EXPECT_NE(fake().calls().at(static_cast<std::size_t>(position(fake().calls(), "SPECTRUM_SetSettings"))).find("points=1001"), std::string::npos);
+  EXPECT_DOUBLE_EQ(parameter_of(dev().schema(), "sweep.points")->ranges.at(0).step, 2.0);
+  EXPECT_EQ(parameter_of(dev().schema(), "detector")->choices.at(2).label, "RMS");
 }
 
 // Q7h (rsa.md §4): vbw and vbw.enabled go into the one SPECTRUM_SetSettings; the read-back is Spectrum_Settings.vbw

@@ -389,7 +389,7 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(span));
   auto points = make("sweep.points", "Points", "points per trace; the library accepts odd counts only.", Type::integer, Access::read_write,
                      "", true, "spectrum.points");
-  points.ranges = {Range{.min = static_cast<double>(limits.minTraceLength), .max = static_cast<double>(limits.maxTraceLength), .step = 0}};
+  points.ranges = {Range{.min = static_cast<double>(limits.minTraceLength), .max = static_cast<double>(limits.maxTraceLength), .step = 2}}; // odd counts only
   list.push_back(std::move(points));
   auto rbw = make("rbw", "RBW", "the resolution bandwidth of the window set below; the library rounds it.", Type::real, Access::read_write,
                   "Hz", true, "spectrum.rbw");
@@ -431,8 +431,8 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(attenuation));
   list.push_back(make("preamp", "Preamp", "the RF preamplifier; it lowers the noise floor by about 20 dB (not below a reference level of -50 dBm).",
                       Type::boolean, Access::read_write, "", true, "spectrum.preamp"));
-  auto detector = make("detector", "Detector", "what trace 1 holds per point.", Type::choice, Access::read_write, "", true,
-                       "spectrum.detector");
+  auto detector = make("detector", "Detector", "what trace 1 holds per point; RMS is the library's AverageVRMS (the RMS of the voltage).",
+                       Type::choice, Access::read_write, "", true, "spectrum.detector");
   for (Named const &named : detectors) {
     detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
   }

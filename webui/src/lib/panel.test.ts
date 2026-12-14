@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { buildPanel, convertText, type ParameterModel, type PanelModel, type SchemaJson, type TextResult } from "./panel";
+import {
+  buildPanel,
+  convertText,
+  decadeStops,
+  sliderInput,
+  sliderPosition,
+  sliderValue,
+  type ParameterModel,
+  type PanelModel,
+  type SchemaJson,
+  type SliderModel,
+  type TextResult,
+} from "./panel";
 
 // The sim's analyzer schema, built by hand from schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with every
 // field the server's codec writes (doc/protocol.md#json-encoding-of-model-types) and one action with a prompt, which
@@ -584,15 +596,16 @@ describe("buildPanel", () => {
     expect(findParameter(buildPanel(simAnalyzer), id)?.kind).toBe(kind);
   });
 
-  it("offers the choices of a choice parameter and the allowed values of a number parameter as select options", () => {
+  it("offers the choices of a choice parameter as select options and the allowed values of a number parameter as slider stops", () => {
     const model = buildPanel(simAnalyzer);
     expect(findParameter(model, "mode")?.options).toEqual([
       { value: "analyzer", label: "analyzer" },
       { value: "generator", label: "generator" },
       { value: "iq", label: "iq" },
     ]);
-    expect(findParameter(model, "rbw")?.options?.map((option) => option.label)).toEqual(
-      ["10 Hz", "30 Hz", "100 Hz", "300 Hz", "1 kHz", "3 kHz", "10 kHz", "30 kHz", "100 kHz", "300 kHz", "1 MHz", "3 MHz"],
+    expect(findParameter(model, "rbw")?.options).toEqual([]);
+    expect(findParameter(model, "rbw")?.slider?.stops).toEqual(
+      [10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6],
     );
   });
 
@@ -626,13 +639,47 @@ describe("buildPanel", () => {
 
   it("adds a slider when ranges has exactly one entry, logarithmic when log_scale", () => {
     const model = buildPanel(simAnalyzer);
-    expect(findParameter(model, "sweep.start")?.slider).toEqual({ min: 0, max: 6e9, step: null, log: false });
-    expect(findParameter(model, "sweep.points")?.slider).toEqual({ min: 11, max: 10001, step: null, log: false });
-    // No ranges and two ranges give no slider; one range with a step keeps it.
-    expect(findParameter(model, "rbw")?.slider).toBeNull();
+    expect(findParameter(model, "sweep.start")?.slider).toEqual({
+      min: 0, max: 6e9, step: null, log: false, stops: null, integer: false,
+    });
+    expect(findParameter(model, "sweep.points")?.slider).toEqual({
+      min: 11, max: 10001, step: null, log: false, stops: null, integer: true,
+    });
     const other = buildPanel(otherKinds);
-    expect(findParameter(other, "log_param")?.slider).toEqual({ min: 1, max: 100, step: 1, log: true });
+    expect(findParameter(other, "log_param")?.slider).toEqual({
+      min: 1, max: 100, step: 1, log: true, stops: null, integer: false,
+    });
+    // Two ranges give no slider.
     expect(findParameter(other, "two_ranges")?.slider).toBeNull();
+  });
+
+  it("steps a continuous log range through 1-3-10 with its ends", () => {
+    expect(decadeStops({ min: 10, max: 10e6 })).toEqual([10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6, 10e6]);
+    expect(decadeStops({ min: 15, max: 2500 })).toEqual([15, 30, 100, 300, 1e3, 2500]);
+    expect(decadeStops({ min: 0, max: 100 })).toEqual([]);
+    const model = buildPanel({
+      ...otherKinds,
+      parameters: [{ id: "rbw", type: "real", access: "read_write", unit: "Hz", log_scale: true, ranges: [{ min: 10, max: 10e6, step: 0 }] }],
+    } as SchemaJson);
+    expect(findParameter(model, "rbw")?.slider?.stops?.length).toBe(13);
+  });
+
+  it("maps slider positions to values: stops by index, log, and whole numbers for an integer", () => {
+    const stops: SliderModel = { min: 10, max: 1e6, step: null, log: false, stops: [10, 100, 1e3, 1e6], integer: false };
+    expect(sliderInput(stops)).toEqual({ min: 0, max: 3, step: 1 });
+    expect(sliderValue(stops, 2)).toBe(1e3);
+    expect(sliderValue(stops, 7)).toBe(1e6);
+    expect(sliderPosition(stops, 2999.98)).toBe(2); // the nearest stop on a log scale: 3 kHz is nearer 1 kHz than 1 MHz
+    expect(sliderPosition(stops, 400e3)).toBe(3);
+    const points: SliderModel = { min: 11, max: 10001, step: null, log: false, stops: null, integer: true };
+    expect(sliderInput(points).step).toBe(1);
+    expect(sliderValue(points, 801.4)).toBe(801);
+    const logInteger: SliderModel = { min: 1, max: 1000, step: null, log: true, stops: null, integer: true };
+    expect(sliderValue(logInteger, 0.5)).toBe(32); // 1000^0.5 = 31.6
+    expect(sliderPosition(logInteger, 1000)).toBe(1);
+    const real: SliderModel = { min: 0, max: 6e9, step: null, log: false, stops: null, integer: false };
+    expect(sliderInput(real).step).toBe("any");
+    expect(sliderValue(real, 1.5e9 + 0.25)).toBe(1.5e9 + 0.25);
   });
 });
 

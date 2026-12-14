@@ -2,12 +2,12 @@ import { expect, test } from "@playwright/test";
 import { openAndTakeControl, openGroup } from "./helpers";
 
 // Step P5l (doc/plan.md#p5l) on the device rail of doc/webui.md#workspace: a card's key opens its group's fields
-// inside the card, several groups may be open, and the card scrolls instead of the page. The viewport is the
+// inside the card, one group at a time, and the card scrolls instead of the page. The viewport is the
 // 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test("a key opens its group's fields and another key opens its own too", async ({ page }) => {
+test("a key opens its group's fields and another key replaces them with its own", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
@@ -16,7 +16,8 @@ test("a key opens its group's fields and another key opens its own too", async (
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await expect(page.getByLabel("RBW", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Frequency", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("the same key again and Escape close the open groups", async ({ page }) => {

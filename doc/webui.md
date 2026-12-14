@@ -53,7 +53,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
     `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the
-    schema's groups as keys that open their fields inside the card, several at once, the card scrolling when they need
+    schema's groups as keys that open their fields inside the card, one group at a time per card, the card scrolling when they need
     more room than the rail has; then, behind the Details key, the device's values as a plain list;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
@@ -67,12 +67,14 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     Amplitude, Sweep, Trigger — the `spectrum.trigger` parameters (device model §5), shown through their tags only, no
     device code —, Transducers, Position — the five `device.position` values, read-only —, and More for everything
     a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
-    its group's fields inside the card and the others stay open, Escape closes them all. The card also holds the Details
+    its group's fields inside the card and closes the group that was open, Escape closes it. The card also holds the Details
     key and, for a schema with a trace stream, the Measure key of layer 2 (Layer 2 below).
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
     which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
-    (logarithmic when `log_scale`); `allowed` values as a select; `choice` select; `text` field; `table`, arrays and bytes
+    (logarithmic when `log_scale`; a continuous `log_scale` range steps through 1-3-10 with its ends, as an
+    analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
+    `integer` slider sends whole numbers; the field still takes any value, which the device may coerce; `choice` select; `text` field; `table`, arrays and bytes
     read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
     read-only while auto is on. `read` access: read-only display.
   - Number fields take an SI prefix and an optional unit equal to the parameter's unit, case-insensitive:
@@ -341,8 +343,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in
-  schema order, groups nested by parent, a control per type, choices and allowed values as select options, auto
-  switches, sliders, an action's prompt and flags, text conversion) and `protocol.test.ts` the protocol client (hello
+  schema order, groups nested by parent, a control per type, choices as select options, auto
+  switches, sliders (allowed and 1-3-10 stops, whole numbers for an integer), an action's prompt and flags, text conversion) and `protocol.test.ts` the protocol client (hello
   first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
   of their name even when one handler throws, binary frames, the perf counters behind the flag).
 - Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100 MHz` in the
