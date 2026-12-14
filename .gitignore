@@ -6,3 +6,5 @@ CMakeUserPresets.json
 __pycache__/
 *.pyc
 node_modules/
+# The RSA API's calibration cache, written to the working directory of the process that opens the RSA
+Tektronix/
