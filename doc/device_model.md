@@ -296,10 +296,11 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.points` | integer | points per trace |
 | `spectrum.rbw`, `spectrum.vbw` | real, Hz | resolution and video bandwidth (the resolved number, never "auto") |
 | `spectrum.enbw_ratio` | real | equivalent noise bandwidth ÷ RBW of the RBW filter |
-| `spectrum.detector` | choice | detector; options carry `tag_value` (below) |
+| `spectrum.detector` | choice | detector of a channel's trace; options carry `tag_value` (below); a device with several detector traces carries one per channel (Device traces below) |
 | `spectrum.trace_mode` | choice | device trace mode: `tag_value` `clear_write`, `max_hold`, `min_hold`, `average`, `view` |
 | `spectrum.average_domain` | choice | `tag_value` `log`, `power`, `voltage` |
 | `spectrum.average_count` | integer | sweeps averaged by the device |
+| `spectrum.trace_enabled` | boolean | the device's trace n switch: whether channel `trace[n]` is delivered (Device traces below) |
 | `spectrum.sweep_time` | real, s | sweep time |
 | `spectrum.level_unit` | choice | the unit of the level axis; `tag_value`s are the unit symbols the device shows (`dBm`, `dBµV`, …) |
 | `spectrum.ref_level` | real, the level unit | reference level, in the unit of the device's `spectrum.level_unit` parameter (without one, the unit its plugin document states) |
@@ -323,6 +324,14 @@ channels of one frame). The R&S FSH "Auto Peak"
 trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
 has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added with the steps that need them.
 
+**Device traces.** A device that delivers several detector traces — the RSA's `trace[2]`/`trace[3]` (rsa.md §4), the
+sim's `trace[2]` (sim.md) — carries, per channel `trace[n]` (n ≥ 2), the switch `trace[n].enabled` tagged
+`spectrum.trace_enabled` (a change of it changes the channel set and is a schema change, §7) and, where the device has
+a detector per trace, `trace[n].detector` tagged `spectrum.detector`; channel `trace[1]` is always delivered and has
+no switch, and its detector is the parameter `detector` tagged `spectrum.detector`. Layer 2's Traces tab shows these
+beside its own traces as the device's (webui.md#layer-2); a write of one is an ordinary `device.write` — layer 2's
+measurement never changes device settings (measurement.md).
+
 **One spelling per function.** The consistency rule of [plan](plan.md) P5p: the same function has the same tag, parameter
 id, label, unit and behaviour on every plugin. The table fixes, per tag, the id, the label, the unit and `shapes_data` the
 parameter carries; the id is the one most plugins use and a tie goes to the tinySA's or the FSH's, the other columns follow
@@ -339,10 +348,11 @@ plugin carries yet keeps its definition above only.
 | `spectrum.rbw` | `rbw` | RBW | Hz | yes |
 | `spectrum.vbw` | `vbw` | VBW | Hz | yes |
 | `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
-| `spectrum.detector` | `detector` | Detector | — | yes |
+| `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
 | `spectrum.trace_mode` | `trace[1].mode` | Trace mode | — | yes |
 | `spectrum.average_domain` | — (no plugin carries it yet) | — | — | — |
 | `spectrum.average_count` | `trace[1].average_count` | Sweep count | — | yes |
+| `spectrum.trace_enabled` | `trace[n].enabled` (n ≥ 2; channel `trace[1]` is always delivered) | Trace n | — | yes |
 | `spectrum.sweep_time` | `sweep_time` | Sweep time | s | yes |
 | `spectrum.level_unit` | `unit.power` | Unit | — | yes |
 | `spectrum.ref_level` | `ref_level` | Reference level | the level unit | yes where it sets the input range (FSH, RSA), no where it is a display value (tinySA, sim, SDRs) |
@@ -426,6 +436,10 @@ waiting for a trigger delivers no frames and reports the wait as §4.5 says — 
 "waiting for trigger")` while it waits deaf; a device that stays responsive during the wait follows §4.5's
 poll-and-return rule, or — as the FSH documents in fsh.md §2d — keeps its call alive with progress reports.
 
+The trigger is per acquisition, not per trace: every layer-2 trace of a stream (measurement.md#traces) comes from the
+same triggered acquisition, as on the R&S and Keysight instruments where the trigger belongs to the measurement
+channel.
+
 **Device marker results (Q7k).** A device that computes a marker result of its own — a frequency counter, a noise
 marker, N dB down — offers it as an **action**, not as a layer-2 marker and not as a polled value: the action places
 the marker, switches the function on, runs one sweep synchronised to its end (the manuals' condition for a valid
@@ -504,7 +518,9 @@ struct Frame {
 
 - A frame carries everything one sweep or one block measured: S11 and S21 of one VNA sweep, two coherent SDR channels, a
   peak and a negative peak trace, the traces of a device that measures several at once. A change of the channel set (an SDR
-  channel enabled) is a schema change.
+  channel enabled) is a schema change. A layer-2 processed frame is the exception: its channels are one per non-blank
+  layer-2 trace plus the raw channels no non-blank trace sources ([measurement.md#traces](measurement.md#traces)), not one per
+  `Stream::channels` entry.
 - `sequence` lets every consumer detect frames dropped on the way (a jump); `gap` reports data lost before the frame was made.
 
 **Zero span.** `spectrum.span` 0 is zero span: the level at the center frequency against time. The trace frame's `x` is

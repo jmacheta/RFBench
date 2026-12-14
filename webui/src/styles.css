@@ -38,6 +38,8 @@
   --uplot-trace-2: #da1e28;
   --uplot-trace-3: #24a148;
   --uplot-trace-4: #8a3ffc;
+  --uplot-trace-5: #08bdba;
+  --uplot-trace-6: #b28600;
 }
 
 :root[data-scheme="dark"] {
@@ -61,6 +63,8 @@
   --uplot-trace-2: #fa4d56;
   --uplot-trace-3: #42be65;
   --uplot-trace-4: #be95ff;
+  --uplot-trace-5: #3ddbd9;
+  --uplot-trace-6: #f1c21b;
 }
 
 /* ---------- Base over the properties: the app shell, the shared elements, uPlot ---------- */

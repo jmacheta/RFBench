@@ -124,6 +124,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     Parameter trace2 = param("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
     trace2.description = "Adds a second channel with the sample detector to every frame.";
     trace2.shapes_data = true;
+    trace2.tag = "spectrum.trace_enabled";
     add(trace2);
     Parameter continuous = param("continuous", "Continuous", Type::boolean, "", "spectrum");
     continuous.description = "The device sweeps on its own; when off it sweeps only when armed.";

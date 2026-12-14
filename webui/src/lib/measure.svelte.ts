@@ -5,7 +5,7 @@
  */
 
 import { errorMessage } from "./format";
-import { activeMarker, decodeBytes, decodeFile, defaultSettings, encodeFile, type StreamSettings } from "./measure";
+import { activeMarker, decodeBytes, decodeFile, defaultSettings, encodeFile, shownTraces, type StreamSettings, type TraceSetting } from "./measure";
 import type { DecodedFrame } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
 
@@ -31,6 +31,9 @@ export class MeasureState {
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
+  chosen = $state(""); // the stream the Measure and Traces keys work on, shared per session
+  hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
+  storeFrom = $state<Record<string, number>>({}); // the trace a store takes its frame from, per stream
 
   /**
    * @param session the device session
@@ -48,6 +51,72 @@ export class MeasureState {
    */
   of(stream: string): StreamSettings {
     return this.streams[stream] ?? defaultSettings();
+  }
+
+  /**
+   * Picks the stream the keys work on.
+   *
+   * @param stream the stream id
+   */
+  pickStream(stream: string): void {
+    this.chosen = stream;
+  }
+
+  /**
+   * The trace numbers the tile draws of a stream: the non-blank ones minus the hidden.
+   *
+   * @param stream the stream id
+   *
+   * @return the shown trace numbers
+   */
+  shownTraces(stream: string): number[] {
+    return shownTraces(this.of(stream).traces, this.hidden[stream] ?? []);
+  }
+
+  /**
+   * Switches a trace's Show checkbox: shown traces are hidden, hidden ones shown again.
+   *
+   * @param stream the stream id
+   * @param id the trace number
+   */
+  toggleTrace(stream: string, id: number): void {
+    const hidden = this.hidden[stream] ?? [];
+    this.hidden[stream] = hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id];
+  }
+
+  /**
+   * The trace a store of a stream takes its frame from, 1 when none was picked.
+   *
+   * @param stream the stream id
+   *
+   * @return the trace number
+   */
+  storeTrace(stream: string): number {
+    return this.storeFrom[stream] ?? 1;
+  }
+
+  /**
+   * Picks the trace a store of a stream takes its frame from.
+   *
+   * @param stream the stream id
+   * @param id the trace number, 1–6
+   */
+  pickStoreTrace(stream: string, id: number): void {
+    this.storeFrom[stream] = id;
+  }
+
+  /**
+   * Changes one trace of a stream and sends the settings.
+   *
+   * @param stream the stream id
+   * @param id the trace number
+   * @param patch the trace's fields that change
+   *
+   * @return the request's promise
+   */
+  updateTrace(stream: string, id: number, patch: Partial<TraceSetting>): Promise<void> {
+    const traces = this.of(stream).traces.map((trace) => (trace.id === id ? { ...trace, ...patch } : trace));
+    return this.update(stream, { traces });
   }
 
   /**
@@ -131,15 +200,17 @@ export class MeasureState {
   }
 
   /**
-   * Stores the last processed frame of a stream into a slot; the answer's file is kept per session and stream.
+   * Stores the last processed frame of a stream into a slot, from the trace it names; the answer's file is kept per
+   * session and stream.
    *
    * @param stream the stream id
    * @param slot the slot
+   * @param trace the layer-2 trace the store is from, 1–6
    *
    * @return the request's promise
    */
-  async store(stream: string, slot: string): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.store", { stream, slot });
+  async store(stream: string, slot: string, trace: number): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.store", { stream, slot, trace });
     if (answer?.file !== undefined) {
       this.keep(stream, slot, decodeFile(answer.file.base64));
     }

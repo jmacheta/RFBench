@@ -5,6 +5,7 @@
  */
 
 import { formatQuantity, formatValue } from "./format";
+import type { Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 
@@ -14,6 +15,7 @@ export interface PlotSeries {
   unit: string;
   values: Float64Array;
   dashed?: boolean;
+  color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
 }
 
 /** The plot data of one frame: the x values with their unit, and one series per channel. */
@@ -21,6 +23,29 @@ export interface PlotData {
   x: Float64Array;
   xUnit: string;
   series: PlotSeries[];
+}
+
+/** A marker point drawn on a plot: its name, position in the plot's x unit and level, an N dB down's crossings and a noise density. */
+export interface PlotMarker {
+  id: string;
+  x: number;
+  y: number;
+  left?: number;
+  right?: number;
+  noise?: number;
+  unit?: string;
+}
+
+/** One plot of a trace view (doc/webui.md#layer-2): what it draws and what a click or a key on it acts on. */
+export interface PlotUnit {
+  key: string; // its identity across frames and layouts
+  trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
+  data: PlotData;
+  axis: { min: number; max: number } | null; // the fixed level range, null to scale to the data
+  markers: PlotMarker[]; // the markers drawn on it, in the plot's x unit
+  memoryNames: { slot: string; x: number; y: number }[]; // the shown memories named at their line's last point
+  xs: number[]; // the frame's x values, one per point, in its x unit
+  readouts: Readout[]; // the drawn frame's marker readouts
 }
 
 /** The SI prefixes a Hz axis scales to, smallest first (doc/webui.md#screens). */

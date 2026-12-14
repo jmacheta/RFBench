@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, controlWrite, OwnServer } from "./helpers";
+import { card, controlWrite, openGroup, OwnServer } from "./helpers";
 
 // Q5: markers on the plot, as on a front panel (doc/webui.md#layer-2, #vna-views): a click places the active marker, a
 // drag moves it fixed and out of window in a narrower window, Marker → Center writes its x to the sim's centre, the
@@ -50,6 +50,12 @@ async function openMeasure(page: Page): Promise<string> {
   await card(page, address).getByRole("button", { name: "Measure", exact: true }).click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
   return device;
+}
+
+/** Opens the Traces key and sets a trace's mode; the trace mode lives in the Traces tab since Q7m. */
+async function setTraceMode(page: Page, trace: number, mode: string): Promise<void> {
+  await openGroup(page, "Traces", card(page, address));
+  await page.getByLabel(`Mode of trace ${trace}`).selectOption(mode);
 }
 
 /** The number of a table cell: `100.002 MHz` → 100.002. */
@@ -122,13 +128,13 @@ test("the keyboard moves the marker one point, a tenth of the window with Shift,
 test("the noise marker reads the sim's noise density", async ({ page }) => {
   const device = await openMeasure(page);
   await controlWrite(server, device, [["detector", "sample"]]);
-  await page.getByLabel("Layer-2 trace mode").selectOption("average");
+  await setTraceMode(page, 1, "average");
   await page.getByRole("button", { name: "Noise", exact: true }).click();
   await expect(row(page, "M1").locator(".extra")).toContainText("dBm/Hz");
   await expect(row(page, "M1").locator(".warnings")).toContainText("ENBW"); // the frame's provenance lacks the ratio
   // The window's centre is 2 MHz off the tone, so the marker sits on the noise: the density cancels the RBW and the
   // sample correction, and the sim's floor is −174 dBm/Hz + a 10 dB noise figure, so it reads about −163.7 dBm/Hz.
-  await expect(line(page)).toContainText("average 10/10");
+  await expect(line(page)).toContainText("T1 average 10/10");
   const density = Number.parseFloat((await row(page, "M1").locator(".extra").textContent()) ?? "");
   expect(density).toBeLessThan(-150); // noise, not the tone at −40 dBm
   expect(Math.abs(density + 163.7)).toBeLessThan(6);

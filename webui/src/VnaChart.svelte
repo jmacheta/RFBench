@@ -56,7 +56,7 @@
   // marker table beside the cursor readout; a click places the active marker at the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? ""));
+  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.of(streamId).markers));
   let markerDots: { re: number; im: number }[] = [];
 
   // The space left around the chart for the labels at its rim, in CSS pixels.

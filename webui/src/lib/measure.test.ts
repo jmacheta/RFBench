@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, calibrationText, deleteMarker, mayWrite, markerRows, measureLabel, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, sameAxis, setMarkerTrace, setReference, setTrack, windowCentre, writableParameter, type MeasureHeader } from "./measure";
+import { activeMarker, addMarker, calibrationText, defaultSettings, deleteMarker, mayWrite, markerPlace, markerRows, measureSegments, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -67,8 +67,13 @@ function frameFile(extra: Record<string, unknown> = {}): string {
   return btoa(text);
 }
 
+/** One entry of the header's `traces`, the defaults under a patch. */
+function entry(patch: Partial<TraceEntry>): TraceEntry {
+  return { id: 1, source: "t", mode: "average", average_count: 10, count: 1, sweeps: 1, ...patch };
+}
+
 function header(patch: Partial<MeasureHeader>): MeasureHeader {
-  return { trace_mode: "average", average_count: 10, count: 1, sweeps: 1, markers: [], ...patch };
+  return { traces: [entry({})], trace_mode: "average", average_count: 10, count: 1, sweeps: 1, markers: [], ...patch };
 }
 
 describe("marker list", () => {
@@ -135,6 +140,11 @@ describe("placing and writing", () => {
     expect(placeMarker(placed, "M1", 2.6e9)).toEqual([{ id: "M1", kind: "x", channel: "s21", x: 2.6e9 }]);
     expect(placeMarker(placed, "M1", 2.7e9, "s11")).toEqual([{ id: "M1", kind: "x", channel: "s11", x: 2.7e9 }]);
   });
+  it("places a new marker on the trace number a plot is given and keeps it on a placed one", () => {
+    const placed = placeMarker([], "", 100e6, undefined, 2);
+    expect(placed).toEqual([{ id: "M1", kind: "x", trace_no: 2, x: 100e6 }]);
+    expect(placeMarker(placed, "M1", 101e6, undefined, 3)).toEqual([{ id: "M1", kind: "x", trace_no: 2, x: 101e6 }]);
+  });
   it("finds the window's centre from the schema's tags, and the centre write's gate", () => {
     const schema = {
       parameters: [
@@ -181,23 +191,27 @@ describe("active marker and tracking", () => {
 });
 
 describe("measure header texts", () => {
-  it("labels the layer-2 state", () => {
-    expect(measureLabel(null)).toBe("");
-    expect(measureLabel(header({ trace_mode: "clear_write" }))).toBe("");
-    expect(measureLabel(header({ count: 7, sweeps: 7 }))).toBe("average 7/10");
-    expect(measureLabel(header({ count: 30, sweeps: 30 }))).toBe("average 10/10");
-    expect(measureLabel(header({ count: 7, sweeps: 9 }))).toBe("average 7/10, 2 sweeps missed");
-    expect(measureLabel(header({ trace_mode: "max_hold", count: 12, sweeps: 14 }))).toBe("max hold 12 of 14 sweeps");
-    expect(measureLabel(header({ trace_mode: "min_hold", count: 3, sweeps: 3, device_trace_mode: "max_hold" }))).toBe("min hold 3 sweeps on device max hold");
+  it("numbers the layer-2 state per trace", () => {
+    expect(measureSegments(null)).toEqual([]);
+    expect(measureSegments(header({ traces: [entry({ mode: "clear_write" })] }))).toEqual([]);
+    expect(measureSegments(header({ traces: [entry({ count: 7, sweeps: 7 })] }))).toEqual(["T1 average 7/10"]);
+    expect(measureSegments(header({ traces: [entry({ count: 30, sweeps: 30 })] }))).toEqual(["T1 average 10/10"]);
+    expect(measureSegments(header({ traces: [entry({ count: 7, sweeps: 9 })] }))).toEqual(["T1 average 7/10, 2 sweeps missed"]);
+    expect(measureSegments(header({ traces: [entry({ mode: "max_hold", count: 12, sweeps: 14 })] }))).toEqual(["T1 max hold 12 of 14 sweeps"]);
+    expect(
+      measureSegments(
+        header({ traces: [entry({ mode: "min_hold", count: 3, sweeps: 3 }), entry({ id: 2, source: "u", mode: "view", count: 5, sweeps: 5 })], device_trace_mode: "max_hold" }),
+      ),
+    ).toEqual(["T1 min hold 3 sweeps", "T2 view", "on device max hold"]);
   });
   it("builds the provenance line from the device, the sweep, the layer-2 state and the calibration", () => {
     const schema: SchemaJson = { parameters: [{ id: "calibration.active", tag: "vna.calibration", type: "text" }] } as SchemaJson;
     const line = provenanceLine(
-      frame({ device_sweep_count: 42, provenance: { "calibration.active": "SOLT" }, measure: header({ trace_mode: "max_hold", count: 2, sweeps: 2 }) }),
+      frame({ device_sweep_count: 42, provenance: { "calibration.active": "SOLT" }, measure: header({ traces: [entry({ mode: "max_hold", count: 2, sweeps: 2 })] }) }),
       schema,
       "Sim",
     );
-    expect(line).toMatch(/^Sim · \d\d:\d\d:\d\d · sweep 42 · max hold 2 sweeps · calibration SOLT$/);
+    expect(line).toMatch(/^Sim · \d\d:\d\d:\d\d · sweep 42 · T1 max hold 2 sweeps · calibration SOLT$/);
     expect(provenanceLine(frame({ uncalibrated: true }), {} as SchemaJson, "VNA")).toMatch(/· sweep 7 · uncalibrated$/);
   });
   it("names a transducer that is on by its selected factor", () => {
@@ -228,6 +242,7 @@ describe("measure header texts", () => {
         { id: "M6", channel: "t", found: true, unit: "dBm", x: 100e6, y: -102.3, noise: -163.7, warnings: [] },
       ],
       "Hz",
+      [],
     );
     expect(rows[0]).toMatchObject({ x: "100 MHz", y: "-40.04 dBm", delta: "" });
     expect(rows[1].delta).toBe("Δ -2.5 MHz, -71.96 dB");
@@ -252,12 +267,13 @@ describe("MeasureState", () => {
     const session = new SessionPool(client, "me").acquire("d1");
     const state = measureOf(session);
     expect(measureOf(session)).toBe(state);
-    await state.update("spectrum", { trace_mode: "average", average_count: 20 });
+    await state.updateTrace("spectrum", 1, { mode: "average", count: 20 });
     await state.update("spectrum", { markers: addMarker([], "peak") });
     await state.reset("spectrum");
     const sent = requests.filter((request) => request.method.startsWith("measure."));
-    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, excursion: 6, markers: [] });
-    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "average", average_count: 20, excursion: 6, markers: [{ id: "M1", kind: "peak" }] });
+    const averaged = defaultSettings().traces.map((trace) => (trace.id === 1 ? { ...trace, mode: "average" as const, count: 20 } : trace));
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: averaged, excursion: 6, markers: [] });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: averaged, excursion: 6, markers: [{ id: "M1", kind: "peak" }] });
     expect(sent[2]).toEqual({ method: "measure.reset", params: { device: "d1", stream: "spectrum" } });
     await state.update("spectrum", { markers: addMarker(state.of("spectrum").markers, "x", 95e6) });
     expect(state.active("spectrum")).toBe("M2");
@@ -266,14 +282,26 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
     expect(state.active("spectrum")).toBe("M2");
   });
+  it("shares the chosen stream and the store's trace per session", () => {
+    const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
+    const pool = new SessionPool(client, "me");
+    const state = measureOf(pool.acquire("d1"));
+    expect(state.chosen).toBe("");
+    state.pickStream("spectrum");
+    expect(measureOf(pool.acquire("d1")).chosen).toBe("spectrum");
+    expect(measureOf(pool.acquire("d2")).chosen).toBe("");
+    expect(state.storeTrace("spectrum")).toBe(1);
+    state.pickStoreTrace("spectrum", 3);
+    expect(state.storeTrace("spectrum")).toBe(3);
+  });
   it("shows a refusal", async () => {
     const client = {
       on: () => () => undefined,
-      request: (method: string) => (method.startsWith("measure.") ? Promise.reject(new Error("average_count is not within 2-10000")) : Promise.resolve({ devices: [] })),
+      request: (method: string) => (method.startsWith("measure.") ? Promise.reject(new Error("trace 1: count is not within 2-10000")) : Promise.resolve({ devices: [] })),
     } as unknown as ProtocolClient;
     const state = measureOf(new SessionPool(client, "me").acquire("d1"));
-    await state.update("spectrum", { average_count: 1 });
-    expect(state.error).toContain("average_count");
+    await state.updateTrace("spectrum", 1, { count: 1 });
+    expect(state.error).toContain("count");
   });
   it("toggles the shown slots per session and stream", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
@@ -296,7 +324,7 @@ describe("MeasureState", () => {
     } as unknown as ProtocolClient;
     const pool = new SessionPool(client, "me");
     const state = measureOf(pool.acquire("d1"));
-    await state.store("spectrum", "MEM1");
+    await state.store("spectrum", "MEM1", 2);
     expect(state.fileOf("spectrum", "MEM1")?.header.time).toBe("2026-12-13T10:00:01.000000Z");
     expect(state.fileOf("spectrum", "MEM2")).toBeUndefined();
     expect(state.fileOf("zero", "MEM1")).toBeUndefined();
@@ -305,7 +333,7 @@ describe("MeasureState", () => {
     expect(state.fileOf("spectrum", "MEM1")).toBeUndefined();
     const failing = { on: () => () => undefined, request: () => Promise.reject(new Error("no frame yet")) } as unknown as ProtocolClient;
     const other = measureOf(new SessionPool(failing, "me").acquire("d1"));
-    await other.store("spectrum", "MEM1");
+    await other.store("spectrum", "MEM1", 1);
     expect(other.error).toContain("no frame yet");
     expect(other.fileOf("spectrum", "MEM1")).toBeUndefined();
   });
@@ -322,16 +350,58 @@ describe("MeasureState", () => {
     await state.update("spectrum", { memory_math: "MEM1" });
     await state.update("spectrum", { memory_math: undefined });
     const sent = requests.filter((request) => request.method.startsWith("measure."));
-    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [], memory_math: "MEM1" });
-    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [] });
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: defaultSettings().traces, excursion: 6, markers: [], memory_math: "MEM1" });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: defaultSettings().traces, excursion: 6, markers: [] });
   });
 });
 
 describe("memory traces", () => {
+  it("starts with trace 1 clear/write and traces 2–6 blank", () => {
+    expect(defaultSettings().traces).toEqual([
+      { id: 1, source: "", mode: "clear_write", count: 10 },
+      { id: 2, source: "", mode: "blank", count: 10 },
+      { id: 3, source: "", mode: "blank", count: 10 },
+      { id: 4, source: "", mode: "blank", count: 10 },
+      { id: 5, source: "", mode: "blank", count: 10 },
+      { id: 6, source: "", mode: "blank", count: 10 },
+    ]);
+  });
+  it("draws the non-blank traces minus the hidden", () => {
+    const traces: TraceSetting[] = defaultSettings().traces.map((trace) => (trace.id === 2 ? { ...trace, mode: "max_hold" } : trace));
+    expect(shownTraces(traces, [])).toEqual([1, 2]);
+    expect(shownTraces(traces, [2])).toEqual([1]);
+    expect(shownTraces(traces, [1, 2])).toEqual([]);
+  });
   it("sets the trace a marker sits on: the live trace or a memory slot", () => {
     const markers = [{ id: "M1", kind: "peak" as const }];
     expect(setMarkerTrace(markers, "M1", "MEM1")[0]).toEqual({ id: "M1", kind: "peak", trace: "MEM1" });
     expect(setMarkerTrace(markers, "M1", "")[0]).toEqual({ id: "M1", kind: "peak", trace: undefined });
+    expect(setMarkerTraceNo(markers, "M1", 4)[0]).toEqual({ id: "M1", kind: "peak", trace: undefined, trace_no: 4 });
+    expect(markerPlace({ id: "M1", kind: "peak", trace_no: 4 })).toBe("T4");
+    expect(markerPlace({ id: "M1", kind: "peak", trace: "MEM2" })).toBe("MEM2");
+  });
+  it("inherits the active marker's trace number and channel in a relative addition", () => {
+    const markers = [{ id: "M1", kind: "peak" as const, trace_no: 3, channel: "trace[2]" }];
+    expect(addMarker(markers, "next_peak", undefined, "M1")[1]).toEqual({ id: "M2", kind: "next_peak", trace_no: 3, channel: "trace[2]", of: "M1" });
+    expect(addMarker(markers, "ndb", 6, "M1")[1]).toEqual({ id: "M2", kind: "ndb", trace_no: 3, channel: "trace[2]", of: "M1", db: 6 });
+    // An absolute addition sits on the stream's default trace.
+    expect(addMarker(markers, "peak")[1]).toEqual({ id: "M2", kind: "peak" });
+  });
+  it("resolves a readout to its frame channel: the setting's channel, its trace's, or its source's first", () => {
+    const traces: TraceSetting[] = [
+      { id: 1, source: "", mode: "max_hold", count: 10 },
+      { id: 2, source: "t2", mode: "average", count: 10 },
+      { id: 3, source: "u", mode: "blank", count: 10 },
+    ];
+    const headerWith = (ids: number[]) => header({ traces: ids.map((id) => entry({ id, source: `t${id}` })) });
+    const channelIds = ["t1", "t2", "u"];
+    // Trace 1 sits on the entry's position, trace 2 on its own; a blank trace reads the first channel with its source.
+    expect(readoutChannelIndex({ id: "M1", channel: "t1", found: true, unit: "dBm", warnings: [] }, { id: "M1", kind: "peak", trace_no: 1 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(0);
+    expect(readoutChannelIndex({ id: "M2", channel: "t2", found: true, unit: "dBm", warnings: [] }, { id: "M2", kind: "peak", trace_no: 2 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(1);
+    expect(readoutChannelIndex({ id: "M3", channel: "u", found: true, unit: "dBm", warnings: [] }, { id: "M3", kind: "peak", trace_no: 3 }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(2);
+    // A channel setting wins over the trace, and a memory marker resolves to none.
+    expect(readoutChannelIndex({ id: "M4", channel: "u", found: true, unit: "dBm", warnings: [] }, { id: "M4", kind: "peak", trace_no: 1, channel: "u" }, channelIds, headerWith([1, 2]), traces, "t1")).toBe(2);
+    expect(readoutChannelIndex({ id: "M5", channel: "t1", found: true, unit: "dBm", warnings: [] }, { id: "M5", kind: "peak", trace: "MEM1" }, channelIds, headerWith([1, 2]), traces, "t1")).toBeNull();
   });
   it("matches x axes the way the trace math does: the unit and the points form", () => {
     expect(sameAxis({ start: 0, stop: 1, count: 2, unit: "Hz" }, { start: 0, stop: 1, count: 2, unit: "Hz" })).toBe(true);
@@ -341,16 +411,19 @@ describe("memory traces", () => {
     expect(sameAxis({ points: [1, 2], unit: "Hz" }, { points: [1, 3], unit: "Hz" })).toBe(false);
     expect(sameAxis({ points: [], unit: "Hz" }, { start: 0, stop: 1, count: 0, unit: "Hz" })).toBe(false); // a grid never equals a points axis
   });
-  it("lists the trace a marker is on: the live trace or the slot", () => {
+  it("lists the trace a marker is on: its layer-2 trace or the slot, joined from the setting", () => {
     const rows = markerRows(
       [
         { id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40, warnings: [] },
-        { id: "M2", channel: "t", found: true, unit: "dBm", x: 100e6, y: 0.2, trace: "MEM1", warnings: [] },
+        { id: "M2", channel: "t", found: true, unit: "dBm", x: 100e6, y: 0.2, warnings: [] },
       ],
       "Hz",
+      [{ id: "M1", kind: "peak", trace_no: 3 }, { id: "M2", kind: "peak", trace: "MEM1" }],
     );
-    expect(rows[0].trace).toBe("live");
+    expect(rows[0].trace).toBe("T3");
     expect(rows[1].trace).toBe("MEM1");
+    // A marker without a setting sits on the stream's default trace.
+    expect(markerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40, warnings: [] }], "Hz", [])[0].trace).toBe("T1");
   });
   it("names each shown memory with its time in the provenance line", () => {
     const line = provenanceLine(frame(), {} as SchemaJson, "Sim", [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);

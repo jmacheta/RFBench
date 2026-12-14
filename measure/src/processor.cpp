@@ -1,13 +1,16 @@
-// Trace processing of doc/measurement.md#trace-processing: the settings check, the restart rules, the sweep counter, the
-// power average, the max/min hold, the places of markers that do not track, the memory slots and the trace math.
+// Trace processing of doc/measurement.md#trace-processing and doc/measurement.md#traces: the settings check, the
+// per-trace restart rules, the sweep counter, the power average, the max/min hold, the view freeze, the places of
+// markers that do not track, the memory slots and the trace math.
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -24,6 +27,7 @@ namespace {
 
 constexpr std::uint32_t min_average_count = 2;
 constexpr std::uint32_t max_average_count = 10000;
+constexpr std::size_t trace_count = 6;
 
 /**
  * Whether two x axes are the same: unit, and grid or points.
@@ -45,6 +49,34 @@ bool same_axis(device::Axis const &held, device::Axis const &other) {
 }
 
 /**
+ * The number of points an x axis holds.
+ *
+ * @param axis the x axis
+ *
+ * @return the point count
+ */
+std::uint64_t axis_points(device::Axis const &axis) {
+  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+    return points->size();
+  }
+  return std::get<device::Grid>(axis.points).count;
+}
+
+/**
+ * The number of values a channel holds.
+ *
+ * @param channel the channel
+ *
+ * @return the value count
+ */
+std::size_t data_points(device::Channel const &channel) {
+  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    return values->size();
+  }
+  return std::get<std::vector<std::complex<float>>>(channel.data).size();
+}
+
+/**
  * The channel set of a frame as one text: id, unit and complex or not of each channel.
  *
  * @param frame the frame
@@ -61,95 +93,31 @@ std::string channel_signature(device::Frame const &frame) {
 }
 
 /**
- * The parameter of a schema that carries a tag.
+ * One channel as one text: id, unit and complex or not; what a processing trace's result depends on of its source.
  *
- * @param schema the schema
- * @param tag the tag
+ * @param channel the channel
  *
- * @return the parameter, or nullptr
+ * @return the text
  */
-device::Parameter const *tagged(device::Schema const &schema, std::string_view tag) {
-  auto const found = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
-  return found == schema.parameters.end() ? nullptr : &*found;
+std::string source_signature(device::Channel const &channel) {
+  bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+  return channel.id + '\x1f' + channel.unit + (complex ? "\x1f" "c\x1e" : "\x1f" "r\x1e");
 }
 
 /**
- * The provenance value of a parameter.
+ * The index of the first channel of a frame with an id, or nullopt when it carries none.
  *
  * @param frame the frame
- * @param id the parameter id
+ * @param id the channel id
  *
- * @return the value, or nullptr when the provenance has none
+ * @return the index, or nullopt
  */
-device::Value const *provenance_of(device::Frame const &frame, device::Id const &id) {
-  auto const found = std::ranges::find(frame.provenance, id, &std::pair<device::Id, device::Value>::first);
-  return found == frame.provenance.end() ? nullptr : &found->second;
-}
-
-/**
- * The tag_value of the option of the parameter tagged `tag` whose id a frame's provenance carries.
- *
- * @param frame the frame
- * @param schema the schema
- * @param tag the semantic tag
- *
- * @return the tag_value, "" when the device has no such parameter or the provenance none of its choices
- */
-std::string tag_value_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
-  auto const *const parameter = tagged(schema, tag);
-  if (parameter == nullptr) {
-    return {};
-  }
-  auto const *const value = provenance_of(frame, parameter->id);
-  if (value == nullptr || !std::holds_alternative<std::string>(*value)) {
-    return {};
-  }
-  auto const choice = std::ranges::find(parameter->choices, std::get<std::string>(*value), &device::Choice::id);
-  return choice == parameter->choices.end() ? std::string{} : choice->tag_value;
-}
-
-/**
- * The number a frame's provenance carries for the parameter tagged `tag`.
- *
- * @param frame the frame
- * @param schema the schema
- * @param tag the semantic tag
- *
- * @return the number, or nullopt when the device has no such parameter or the provenance none
- */
-std::optional<double> number_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
-  auto const *const parameter = tagged(schema, tag);
-  if (parameter == nullptr) {
+std::optional<std::size_t> first_channel(device::Frame const &frame, device::Id const &id) {
+  auto const found = std::ranges::find(frame.channels, id, &device::Channel::id);
+  if (found == frame.channels.end()) {
     return std::nullopt;
   }
-  auto const *const value = provenance_of(frame, parameter->id);
-  if (value == nullptr) {
-    return std::nullopt;
-  }
-  if (auto const *real = std::get_if<double>(value); real != nullptr) {
-    return *real;
-  }
-  if (auto const *integer = std::get_if<std::int64_t>(value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
-}
-
-/**
- * What the noise density reads from a frame's provenance (doc/measurement.md#noise-marker): the RBW, the ENBW ratio,
- * the detector, the device trace mode and the averaging domain, by their tags.
- *
- * @param frame the frame
- * @param schema the schema
- *
- * @return the inputs
- */
-Provenance provenance_inputs(device::Frame const &frame, device::Schema const &schema) {
-  return Provenance{.rbw = number_of(frame, schema, "spectrum.rbw"),
-                    .enbw_ratio = number_of(frame, schema, "spectrum.enbw_ratio"),
-                    .detector = tag_value_of(frame, schema, "spectrum.detector"),
-                    .device_trace_mode = tag_value_of(frame, schema, "spectrum.trace_mode"),
-                    .average_domain = tag_value_of(frame, schema, "spectrum.average_domain")};
+  return static_cast<std::size_t>(found - frame.channels.begin());
 }
 
 /**
@@ -216,15 +184,15 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
 }
 
 /**
- * Adds one frame's channel to its average or hold and writes the result into the channel; a complex channel passes
- * through (doc/measurement.md#trace-processing).
+ * Adds one frame's source channel to its trace's average or hold and writes the result into the channel; a complex
+ * channel passes through (doc/measurement.md#trace-processing).
  *
- * @param settings the trace mode and average count
+ * @param spec the trace
  * @param count the frame's number since the restart, from 1
- * @param state the channel's power average or hold, sized on the first frame
+ * @param state the trace's power average or hold, sized on the first frame
  * @param channel the channel of the processed frame
  */
-void apply(Settings const &settings, std::uint64_t count, std::vector<double> &state, device::Channel &channel) {
+void apply(TraceSpec const &spec, std::uint64_t count, std::vector<double> &state, device::Channel &channel) {
   auto *const values = std::get_if<std::vector<float>>(&channel.data);
   if (values == nullptr) {
     return;
@@ -233,10 +201,10 @@ void apply(Settings const &settings, std::uint64_t count, std::vector<double> &s
   if (count == 1 || state.size() != values->size()) {
     state.assign(values->size(), 0.0);
   }
-  double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, settings.average_count));
+  double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, spec.count));
   for (auto [point, value] : enumerate(*values)) {
     double &acc = state[static_cast<std::size_t>(point)];
-    switch (settings.trace_mode) {
+    switch (spec.mode) {
     case TraceMode::average:
       acc += (to_power(value, scale) - acc) * weight;
       value = static_cast<float>(from_power(acc, scale));
@@ -250,6 +218,8 @@ void apply(Settings const &settings, std::uint64_t count, std::vector<double> &s
       value = static_cast<float>(acc);
       break;
     case TraceMode::clear_write:
+    case TraceMode::view:
+    case TraceMode::blank:
       break;
     }
   }
@@ -295,21 +265,22 @@ void apply_math(device::Channel &channel, device::Channel const &memory) {
 }
 
 /**
- * The marker readouts: the markers on the live trace evaluate on the result frame, the ones on a memory on its slot
- * (doc/measurement.md#markers-on-a-memory).
+ * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
+ * on their slot's frame (doc/measurement.md#markers-on-a-memory).
  *
  * @param result the result whose frame the live markers read
  * @param rules the marker rules, already pinned
  * @param schema the device's schema, for the tags of the provenance
  * @param memory the client's memory of the stream, or nullptr
  * @param excursion the peak excursion, dB
- * @param trace_mode the layer-2 trace mode of the live frame
+ * @param live_places where each live marker evaluates on the result frame
  *
  * @return one readout per marker, in order
  */
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): the grouping of live and memory markers stays beside the evaluation that reads the groups
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules,
                                         device::Schema const &schema, Memory const *memory, double excursion,
-                                        TraceMode trace_mode) {
+                                        std::vector<MarkerPlace> const &live_places) {
   std::vector<Readout> readouts(rules.size());
   std::array<std::vector<std::size_t>, Memory::slot_count + 1> groups; // 0: the live trace, 1..4: the slots
   for (auto [index, marker] : enumerate(rules)) {
@@ -323,9 +294,11 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     if (indices.empty()) {
       continue;
     }
+    std::vector<MarkerSpec> subset;
+    std::vector<MarkerPlace> places;
+    subset.reserve(indices.size());
+    places.reserve(indices.size());
     device::Frame const *target = result.frame.get();
-    Provenance prov;
-    TraceMode mode = trace_mode;
     if (group > 0) {
       Memory::Slot const &stored =
           memory != nullptr ? memory->slots[static_cast<std::size_t>(group - 1)] : Memory::Slot{};
@@ -341,17 +314,25 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
         continue;
       }
       target = stored.frame.get();
-      prov = provenance_inputs(*target, schema);
-      mode = stored.mode;
+      // A marker on a memory reads its `channel` on the memory's frame, the memory's first channel when none is given,
+      // under the mode the memory was stored under (doc/measurement.md#markers-on-a-memory).
+      for (auto index : indices) {
+        std::optional<std::size_t> channel;
+        if (!rules[index].channel.empty()) {
+          channel = first_channel(*target, rules[index].channel);
+        } else if (!target->channels.empty()) {
+          channel = 0;
+        }
+        places.push_back(MarkerPlace{.channel = channel, .mode = stored.mode});
+        subset.push_back(rules[index]);
+      }
     } else {
-      prov = provenance_inputs(*result.frame, schema);
+      for (auto index : indices) {
+        places.push_back(live_places[static_cast<std::size_t>(index)]);
+        subset.push_back(rules[index]);
+      }
     }
-    std::vector<MarkerSpec> subset;
-    subset.reserve(indices.size());
-    for (auto index : indices) {
-      subset.push_back(rules[index]);
-    }
-    auto const evaluated = evaluate_markers(*target, subset, prov, excursion, mode);
+    auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion);
     for (auto [position, index] : enumerate(indices)) {
       readouts[index] = evaluated[static_cast<std::size_t>(position)];
     }
@@ -362,8 +343,17 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
 } // namespace
 
 std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels) {
-  if (settings.average_count < min_average_count || settings.average_count > max_average_count) {
-    return "average_count is not within 2-10000";
+  for (auto [index, spec] : enumerate(settings.traces)) {
+    std::string const number = std::to_string(index + 1);
+    bool const known = spec.source.empty()
+                           ? !channels.empty()
+                           : std::ranges::find(channels, spec.source) != channels.end();
+    if (!known) {
+      return "trace " + number + ": source is not a channel of the stream";
+    }
+    if (spec.count < min_average_count || spec.count > max_average_count) {
+      return "trace " + number + ": count is not within 2-10000";
+    }
   }
   if (!std::isfinite(settings.excursion) || settings.excursion < 0) {
     return "excursion is not a number of at least 0";
@@ -377,6 +367,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     if (marker.id.empty() || !ids.insert(marker.id).second) {
       return "a marker id is empty or used twice";
     }
+    if (marker.trace_no < 1 || marker.trace_no > trace_count) {
+      return "marker " + marker.id + ": trace_no is not within 1-6";
+    }
     if (!marker.trace.empty() && !Memory::slot_of(marker.trace).has_value()) {
       return "marker " + marker.id + ": trace is not a memory slot";
     }
@@ -388,7 +381,10 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
 }
 
 bool active(Settings const &settings) {
-  return settings.trace_mode != TraceMode::clear_write || !settings.markers.empty() || !settings.memory_math.empty();
+  bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
+    return spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank;
+  });
+  return processing || !settings.markers.empty() || !settings.memory_math.empty();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -404,8 +400,27 @@ std::optional<std::size_t> Memory::slot_of(std::string const &name) {
 Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}
 
 void Processor::configure(Settings settings) {
-  bool const restart =
-      settings.trace_mode != current.trace_mode || settings.average_count != current.average_count;
+  for (auto [index, spec] : enumerate(settings.traces)) {
+    TraceSpec const &old = current.traces[static_cast<std::size_t>(index)];
+    TraceState &state = states[static_cast<std::size_t>(index)];
+    if (spec.mode == TraceMode::view && old.mode != TraceMode::view) {
+      // The switch to view freezes the last result instead of restarting it (doc/measurement.md#traces).
+      state.frozen = state.last_delivered;
+      state.frozen_count = state.count > 0 ? state.count : 1;
+      state.frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1;
+      state.count = 0;
+      state.sweeps = 0;
+      state.held.clear();
+      state.last_delivered.reset();
+      state.last_sequence = 0;
+      state.last_sweep_count.reset();
+      state.held_x = device::Axis{};
+      state.held_source.clear();
+      state.held_provenance.clear();
+    } else if (old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
+      state = TraceState{};
+    }
+  }
   std::vector<std::optional<double>> kept(settings.markers.size());
   for (auto [index, marker] : enumerate(settings.markers)) {
     if (auto const old = std::ranges::find(current.markers, marker); old != current.markers.end()) {
@@ -414,37 +429,36 @@ void Processor::configure(Settings settings) {
   }
   current = std::move(settings);
   pinned = std::move(kept);
-  if (restart) {
-    reset();
-  }
 }
 
 void Processor::reset() {
-  count = 0;
-  sweeps = 0;
-  held.clear();
+  states = {};
 }
 
-void Processor::advance(device::Frame const &frame) {
-  std::string signature = channel_signature(frame);
-  std::string provenance = device::to_json(frame.provenance).dump();
-  if (count == 0 || !same_axis(held_x, frame.x) || signature != held_channels || provenance != held_provenance) {
-    reset();
-    held_x = frame.x;
-    held_channels = std::move(signature);
-    held_provenance = std::move(provenance);
+void Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source,
+                        std::string const &provenance) {
+  std::string signature = source_signature(source);
+  if (state.count == 0 || !same_axis(state.held_x, frame.x) || signature != state.held_source ||
+      provenance != state.held_provenance) {
+    state.count = 0;
+    state.sweeps = 0;
+    state.held.clear();
+    state.held_x = frame.x;
+    state.held_source = std::move(signature);
+    state.held_provenance = provenance;
   }
-  if (count == 0) {
-    count = 1;
-    sweeps = 1;
+  if (state.count == 0) {
+    state.count = 1;
+    state.sweeps = 1;
   } else {
-    count += 1;
-    sweeps += sweeps_between(frame, last_sequence, last_sweep_count);
+    state.count += 1;
+    state.sweeps += sweeps_between(frame, state.last_sequence, state.last_sweep_count);
   }
-  last_sequence = frame.sequence;
-  last_sweep_count = frame.device_sweep_count;
+  state.last_sequence = frame.sequence;
+  state.last_sweep_count = frame.device_sweep_count;
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass delivers the traces, assembles the frame, applies the math and places the markers; the steps keep their order
 std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> const &frame,
                                          device::Schema const &schema, std::uint64_t settings_sequence,
                                          Memory const *memory) {
@@ -453,23 +467,94 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   Result result;
   result.frame = frame;
-  if (current.trace_mode != TraceMode::clear_write) {
-    advance(*frame);
-    held.resize(frame->channels.size());
+  std::string const provenance = device::to_json(frame->provenance).dump();
+  // One channel per non-blank trace whose source the frame carries, in trace-number order, then the raw channels no
+  // non-blank trace sources (doc/measurement.md#traces).
+  std::vector<device::Channel> delivered;
+  std::array<std::optional<std::size_t>, trace_count> positions;
+  positions.fill(std::nullopt);
+  std::vector<bool> sourced(frame->channels.size(), false);
+  bool processing = false;
+  for (auto [index, spec] : enumerate(current.traces)) {
+    TraceState &state = states[static_cast<std::size_t>(index)];
+    if (spec.mode == TraceMode::blank) {
+      state = TraceState{};
+      continue;
+    }
+    device::Channel const *source = nullptr;
+    if (spec.source.empty()) {
+      source = frame->channels.empty() ? nullptr : &frame->channels.front();
+    } else {
+      auto const found = std::ranges::find(frame->channels, spec.source, &device::Channel::id);
+      source = found == frame->channels.end() ? nullptr : &*found;
+    }
+    if (source == nullptr) {
+      state = TraceState{}; // the source left the stream: no delivery, no entry, the state cleared
+      continue;
+    }
+    sourced[static_cast<std::size_t>(source - frame->channels.data())] = true;
+    device::Channel channel = *source;
+    std::uint64_t count = 1;
+    std::uint64_t sweeps = 1;
+    switch (spec.mode) {
+    case TraceMode::clear_write:
+      break;
+    case TraceMode::view:
+      processing = true;
+      if (!state.frozen.has_value()) {
+        state.frozen = channel;
+        state.frozen_count = 1;
+        state.frozen_sweeps = 1;
+      }
+      channel = *state.frozen;
+      count = state.frozen_count;
+      sweeps = state.frozen_sweeps;
+      break;
+    case TraceMode::average:
+    case TraceMode::max_hold:
+    case TraceMode::min_hold:
+      processing = true;
+      advance(state, *frame, *source, provenance);
+      apply(spec, state.count, state.held, channel);
+      count = state.count;
+      sweeps = state.sweeps;
+      break;
+    case TraceMode::blank:
+      break; // handled above
+    }
+    if (spec.mode == TraceMode::view && data_points(channel) != axis_points(frame->x)) {
+      // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values; the
+      // freeze keeps, and this frame delivers no channel and no entry.
+      continue;
+    }
+    state.last_delivered = channel;
+    positions[static_cast<std::size_t>(index)] = delivered.size();
+    delivered.push_back(std::move(channel));
+    result.traces.push_back(TraceResult{.id = static_cast<std::uint32_t>(index + 1), .source = source->id,
+                                        .mode = spec.mode, .average_count = spec.count, .count = count,
+                                        .sweeps = sweeps});
+  }
+  if (!delivered.empty()) {
     auto processed = std::make_shared<device::Frame>(*frame);
-    for (auto [index, channel] : enumerate(processed->channels)) {
-      apply(current, count, held[static_cast<std::size_t>(index)], channel);
+    processed->channels.clear();
+    for (device::Channel &channel : delivered) {
+      processed->channels.push_back(std::move(channel));
+    }
+    for (auto [index, channel] : enumerate(frame->channels)) {
+      if (!sourced[static_cast<std::size_t>(index)]) {
+        processed->channels.push_back(channel);
+      }
     }
     result.frame = std::move(processed);
-    result.count = count;
-    result.sweeps = sweeps;
-    std::string device_mode = tag_value_of(*frame, schema, "spectrum.trace_mode");
+  }
+  if (processing) {
+    std::string const device_mode = tag_value_of(*frame, schema, "spectrum.trace_mode");
     if (!device_mode.empty() && device_mode != "clear_write") {
-      result.device_trace_mode = std::move(device_mode);
+      result.device_trace_mode = device_mode;
     }
   }
-  // The last frame layer 2 processed for the client, before the trace math, and the mode it ran under.
-  processed = Memory::Slot{.frame = result.frame, .mode = current.trace_mode};
+  // The last frame layer 2 delivered for the client, before the trace math.
+  processed = result.frame;
   // The trace math replaces the processed frame's channels with the difference or the ratio to a memory.
   if (!current.memory_math.empty()) {
     result.memory_math = current.memory_math;
@@ -497,7 +582,27 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       rule.x = pin.value();
     }
   }
-  result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, current.trace_mode);
+  // A live marker sits on its trace's delivered channel; one whose trace is blank or whose source left reads the
+  // first delivered channel with its source id (doc/measurement.md#markers).
+  std::vector<MarkerPlace> places(rules.size());
+  for (auto [index, rule] : enumerate(rules)) {
+    std::size_t const trace = rule.trace_no - 1; // check() refuses a trace_no outside 1-6
+    MarkerPlace place;
+    place.mode = current.traces[trace].mode;
+    if (!rule.channel.empty()) {
+      place.channel = first_channel(*result.frame, rule.channel);
+    } else if (positions[trace].has_value()) {
+      place.channel = positions[trace];
+    } else {
+      device::Id source = current.traces[trace].source;
+      if (source.empty() && !frame->channels.empty()) {
+        source = frame->channels.front().id;
+      }
+      place.channel = source.empty() ? std::nullopt : first_channel(*result.frame, source);
+    }
+    places[static_cast<std::size_t>(index)] = place;
+  }
+  result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places);
   for (auto [index, rule] : enumerate(rules)) {
     auto const position = static_cast<std::size_t>(index);
     bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::min || rule.kind == MarkerKind::next_peak ||

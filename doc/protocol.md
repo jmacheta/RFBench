@@ -36,11 +36,11 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{}` |
-| `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream |
-| `measure.store` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{}` |
+| `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
+| `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
-| `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; the slot's frame as one binary frame message, with its trace mode in `measure` |
+| `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; the slot's frame as one binary frame message, with its trace mode and trace number in `measure` |
 | `measure.load` | `{"device", "stream", "slot", "file": "<base64>"}` | `{"file": "<base64>"}`; parses the file, checks it fits the stream, stores it into the slot and answers with the stored frame's file; refused with the reason when the file is malformed or does not fit |
 
 A device id is a short string assigned by the server (`d1`, `d2`, ...). A client id is assigned at `hello` and appears in
@@ -129,28 +129,42 @@ without a `measure` header.
 | Field | Value |
 | --- | --- |
 | `stream` | a stream of kind `trace` in the schema |
-| `trace_mode` | `clear_write` (default), `average`, `max_hold`, `min_hold` |
-| `average_count` | 2–10000, default 10; used by `average` |
+| `traces` | array, default: trace 1 `clear_write` on the stream's first channel and traces 2–6 `blank`; a trace the list does not name is `blank`; each `{"id", "source", "mode", "count"}`: `id` an integer 1–6, unique in the list; `source` a channel of the stream or `""` (default: the stream's first); `mode` `clear_write`, `average`, `max_hold`, `min_hold`, `view` or `blank` (default `clear_write`); `count` an integer 2–10000, default 10, used by `average` — the layer-2 traces ([measurement](measurement.md#traces)) |
+| `trace_mode` | `clear_write` (the default only in a request that carries no `traces`), `average`, `max_hold`, `min_hold`: the pre-Q7m spelling of trace 1's mode; it sets trace 1's mode when the request carries it, after `traces`, and a request without `traces` takes trace 1 from it and `average_count` and leaves traces 2–6 blank |
+| `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
-| `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "x", "of", "db", "reference", "track"}` |
+| `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track"}` |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
-`peak_right`, `ndb` or `noise`; `channel` (a channel of the stream, default its first); `trace` (optional, the trace the
+`peak_right`, `ndb` or `noise`; `channel` (a channel of the stream; absent, the marker sits on trace `trace_no`'s
+channel — [measurement](measurement.md#markers)); `trace` (optional, the trace the
 marker sits on: absent or `""` is the live processed trace, `MEM1`–`MEM4` a memory slot — any other value is refused
-with `bad_request` — [measurement](measurement.md#markers-on-a-memory));
+with `bad_request` — [measurement](measurement.md#markers-on-a-memory)); `trace_no` (integer 1–6, default 1: the
+layer-2 trace the live marker sits on, its readout on that trace's result — [measurement](measurement.md#markers));
 `x` (number, needed by `x` and
-`noise`); `of` (the id of an earlier marker on the same trace, needed by `next_peak`, `peak_left`, `peak_right` and
+`noise`); `of` (the id of an earlier marker that resolves to the same channel — the same `channel` when given, else
+the `trace_no`'s channel; on a memory, the same slot and channel — needed by `next_peak`, `peak_left`, `peak_right` and
 `ndb`); `db` (number
-> 0, needed by `ndb`); `reference` (optional, the id of an earlier marker on the same trace: a delta marker); a marker
-whose `of` or `reference` lies on another trace is not found
+> 0, needed by `ndb`); `reference` (optional, the id of an earlier marker: a delta
+marker); a marker whose `of` resolves to another channel is not found; one whose `reference` resolves to another
+channel is found, without `dx` and `dy`
 ([measurement](measurement.md#markers-on-a-memory)); `track` (boolean, default
 true, used by `peak`, `min`, `next_peak`, `peak_left` and `peak_right`): false searches once and then keeps the marker at
 the x found while the marker stays unchanged in later `measure.set`s. A settings object that breaks a rule is refused
-with `bad_request` and the previous settings stay; a change of `trace_mode` or `average_count` restarts the average or
-hold. `trace_mode` `clear_write` without markers and without `memory_math` ends the processing: the client receives the
+with `bad_request` and the previous settings stay; the trace refusals read `a trace id is not within 1-6 or used
+twice`, `trace N: source is not a channel of the stream`, `trace N: mode is not clear_write, average, max_hold,
+min_hold, view or blank`, `trace N: count is not within 2-10000` and `marker M1: trace_no is not within 1-6` (N the
+trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
+for a `trace_no` that is no integer either. The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
+names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
+2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
+a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
+instead. Settings whose traces are all `clear_write` or `blank`, without markers and without `memory_math`, end
+the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`,
-`next_peak`, `ndb`) still loads, and one saved before Q6 (no `trace`, no `memory_math`) still loads.
+`next_peak`, `ndb`) still loads, one saved before Q6 (no `trace`, no `memory_math`) still loads, and one saved before
+Q7m (no `traces`, no `trace_no`) still loads — its `trace_mode` and `average_count` set trace 1.
 
 ### Memory slots
 
@@ -160,28 +174,39 @@ The slots are the client's state per (device, stream) and survive a `measure.set
 dropped when the client unwatches the device or disconnects.
 
 The file of a slot is one binary frame message — the encoding of [Binary frames](#binary-frames) of the stored frame,
-with the `measure` header exactly the slot's trace mode and nothing else (`{"trace_mode": ...}`; a file without it loads
-as clear/write): a `uint32` little-endian header length, the JSON header, 0–3 zero pad bytes and the channels' float32
+with the `measure` header exactly the slot's trace mode and the trace number it was stored from and nothing else
+(`{"trace_mode": ..., "trace": ...}`; a file without it loads
+as clear/write, trace 1): a `uint32` little-endian header length, the JSON header, 0–3 zero pad bytes and the channels' float32
 data. It travels base64-encoded in the JSON of the method's result or params (`file`); the `file` of every answer below
 is exactly this file of the slot, its header carrying the device id the server encoded it with — a save → load → save
 round trip within one session is byte-exact. Every refusal about the file or the slot is `bad_request` with the reason
 as the message; a device that does not exist answers `no_such_device` as elsewhere. `measure.save` answers with the
 slot's file, and is refused with `memory MEM1 holds no trace` (the slot's name in place of MEM1) when the slot holds no
-trace. `measure.load` parses the file — the mode from the header JSON, the frame with the frame decoder — and refuses a
+trace. `measure.load` parses the file — the mode and the trace number from the header JSON, the frame with the frame
+decoder — and refuses a
 message that is not a frame (a `file` that is not valid base64 included), one whose `stream` is not the stream named in
-the request, one whose channels do not match the stream's — the ids in the schema stream's order, and the units and
-complex-or-not of the device's last frame on that stream when it has one — or one whose frame is 2-D (carries a `y`
-axis), each with the reason; it does not check the x axis (the memory's axis is its own; a mismatch with the current
-frames surfaces as the math's refusal). It stores the frame and the mode into the slot and answers with the stored
-frame's file; the loader reads `trace_mode` from the header and ignores every other field of `measure` (as it ignores
-the device id), refusing a `trace_mode` that is not one of the four mode names. `measure.store` replaces the slot's
+the request, one whose channels do not match the stream's — an id that is no channel of the stream, or a unit or
+complex-or-not that differs from the device's last frame on that stream for that id when it has one — or one whose frame
+is 2-D (carries a `y` axis), each with the reason; it does not check the x axis (the memory's axis is its own; a mismatch
+with the current
+frames surfaces as the math's refusal). It stores the frame, the mode and the trace number into the slot and answers
+with the stored frame's file; the loader reads `trace_mode` and `trace` from the header and ignores every other field of
+`measure` (as it ignores the device id), refusing a `trace_mode` that is not one of the five non-blank mode names of
+[measurement.md#traces](measurement.md#traces) (`clear_write`, `average`, `max_hold`, `min_hold`, `view`; a file cannot
+carry `blank`, no store makes one) with `the file's trace_mode is not a trace mode`, refusing a `trace` that is
+not within 1–6 or no integer with `the file's trace is not within 1-6`, and reading an absent `trace` as 1. `measure.store` replaces the slot's
 content with the last frame layer 2 processed for the client on that stream and answers with the slot's file, so the
-browser draws the memory without asking again; with no frame yet it is refused with `no frame yet`.
+browser draws the memory without asking again; with no frame yet it is refused with `no frame yet`. Its optional `trace`
+(integer 1–6, default 1) names the layer-2 trace the store is from: a `trace` that is not within 1–6 or not an integer
+is refused with `trace is not within 1-6`, and a blank trace with `trace N is blank` (the trace's number in place of
+N), both before the `no frame yet` check; the slot records the trace's mode and number.
 
 The header field `measure` of a processed frame:
 
 ```json
 {"trace_mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14, "device_trace_mode": "average",
+ "traces": [{"id": 1, "source": "trace[1]", "mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14},
+            {"id": 2, "source": "trace[2]", "mode": "average", "average_count": 4, "count": 7, "sweeps": 7}],
  "memory_math": {"slot": "MEM1", "reason": ""},
  "markers": [{"id": "m1", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -40.1, "unit": "dBm",
               "warnings": []},
@@ -193,10 +218,16 @@ The header field `measure` of a processed frame:
               "noise": -164.0, "warnings": []}]}
 ```
 
+- `traces`: one entry per non-blank trace, in trace-number order — the order of the frame's per-trace channels
+  ([measurement](measurement.md#traces)); `source` the trace's resolved channel id (a `""` source reads as the stream's
+  first channel); `count` and `sweeps` are that trace's counts, `average_count` its count
+  setting. The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank entry;
+  a frame with no non-blank trace (markers only) carries none of those four fields and an
+  empty `traces` array.
 - `count`: frames in the result since the restart; `sweeps`: sweeps since the restart by the sweep counter; `count` <
   `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not
-  `clear_write` and the layer-2 trace mode is not `clear_write` either.
+  `clear_write` and a trace processes (`average`, `max_hold`, `min_hold` or `view`) too.
 - `memory_math`: present only when the setting names a slot; `slot` is its name, `reason` is empty when the math
   applied to this frame, and otherwise names why it did not: `the memory's x axis does not match the frame's`,
   `the memory's channels do not match the frame's`, or `memory MEM1 holds no trace` (the slot's name in place of MEM1)

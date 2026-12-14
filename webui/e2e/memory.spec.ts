@@ -42,12 +42,15 @@ const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker 
 const plot = (page: Page): Locator => page.locator(".plot-canvas").first();
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 
-/** Opens the sim and the page on it, with the Measure key of its card pressed. */
+/** Opens the sim and the page on it, with the Measure and Traces keys of its card pressed; the memory rows live in the Traces tab since Q7m. */
 async function openMeasure(page: Page, where: string): Promise<string> {
   const [device] = await server.open(where);
   await page.goto(`/#/device/${device}`);
-  await page.locator(`.card[data-device="${device}"]`).getByRole("button", { name: "Measure", exact: true }).click();
+  const cardEl = page.locator(`.card[data-device="${device}"]`);
+  await cardEl.getByRole("button", { name: "Measure", exact: true }).click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
+  await cardEl.getByRole("button", { name: "Traces", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Traces" })).toBeVisible();
   return device;
 }
 
@@ -117,9 +120,9 @@ test("a memory saved and loaded back still reads ≈ 0 dB / 0°", async ({ page 
   expect(path).not.toBeNull();
   // The slot empties: the math refuses until the saved file is loaded back, so the load is what the test measures.
   await page.getByRole("button", { name: "Clear MEM1" }).click();
-  await expect(page.getByRole("group", { name: "Measure" })).toContainText("memory MEM1 holds no trace");
+  await expect(page.getByRole("group", { name: "Traces" })).toContainText("memory MEM1 holds no trace");
   await page.getByLabel("Load MEM1").setInputFiles(path as string);
-  await expect(page.getByRole("group", { name: "Measure" })).not.toContainText("memory MEM1 holds no trace");
+  await expect(page.getByRole("group", { name: "Traces" })).not.toContainText("memory MEM1 holds no trace");
   const [magnitude, phase] = await complexOf(page, "M1", 3);
   expect(Math.abs(magnitude)).toBeLessThan(0.1);
   expect(Math.abs(phase)).toBeLessThan(1);
@@ -128,7 +131,7 @@ test("a memory saved and loaded back still reads ≈ 0 dB / 0°", async ({ page 
 test("a load of a file that is not a frame shows the refusal", async ({ page }) => {
   await openMeasure(page, address);
   await page.getByLabel("Load MEM1").setInputFiles({ name: "bad.rfb", mimeType: "application/octet-stream", buffer: Buffer.from("not a frame") });
-  await expect(page.locator('[role="alert"]')).toContainText("frame message");
+  await expect(page.locator('[role="alert"]').first()).toContainText("frame message");
   // The refusal clears on the next layer-2 request, so the spec ends without an error banner.
   await page.getByRole("button", { name: "Store MEM1" }).click();
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
@@ -139,5 +142,5 @@ test("a math whose memory does not match the frame shows its reason under the Ma
   await storeMemory(page, "MEM1", plot(page));
   await page.getByLabel("Trace math").selectOption("MEM1");
   await controlWrite(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
-  await expect(page.getByRole("group", { name: "Measure" })).toContainText("the memory's x axis does not match the frame's");
+  await expect(page.getByRole("group", { name: "Traces" })).toContainText("the memory's x axis does not match the frame's");
 });

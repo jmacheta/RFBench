@@ -71,7 +71,7 @@
   // active marker, the keyboard moves it; the marker table beside the cursor readout lists the complex readouts.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? ""));
+  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.of(streamId).markers));
   let markerPoints: { id: string; x: number }[] = [];
   let dragId = "";
   let downClientX = 0;

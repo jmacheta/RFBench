@@ -31,32 +31,98 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 
 ## State: per client and stream
 
-Each client keeps its own layer-2 settings and state per (device, trace stream): the trace mode, the average count, the
-peak excursion, the markers, the places of markers that do not track, the running average or hold and the memory slots
-([Memory traces](#memory-traces)). Two browser tabs on one device are two users at two screens: one tab's reset or
-average count never changes what the other sees, and nothing a watcher does touches the controller's view. The state is
-dropped when the client unwatches the device or disconnects; the client sends its settings again after a new watch.
+Each client keeps its own layer-2 settings and state per (device, trace stream): the [traces](#traces) with their modes,
+sources and average counts, the peak excursion, the markers, the places of markers that do not track, the running
+average or hold of every trace and the memory slots ([Memory traces](#memory-traces)). Two browser tabs on one device
+are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
+does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
+sends its settings again after a new watch.
+
+## Traces
+
+Layer 2 holds **traces 1–6** per (client, stream): more than any device delivers on its own — the survey's analyzers
+hold one to four (analyzer_features.md §5) — so the traces are layer 2's, and two of them can share one device channel.
+A trace has:
+
+- a **source** — a channel id of the stream (`trace[1]`, and on the devices that deliver several, `trace[2]`, …);
+  `""` is the stream's first channel. Trace 1 starts with the stream's first channel as its source and `clear_write`;
+  traces 2–6 start `blank`;
+- a **mode** — `clear_write` (no processing), `average`, `max_hold`, `min_hold`, the processing names of
+  [Trace processing](#trace-processing) and of the device model's `spectrum.trace_mode` `tag_value`s, plus `view`
+  (frozen at its last result, also a device `tag_value`) and `blank` (hidden and not computed, layer 2's own);
+- an **average count** — 2–10000, per trace, used by `average`;
+- a **colour slot** — the trace number: the web UI draws trace n in the n-th trace colour.
+
+The per-stream trace mode of Q6 becomes trace 1's mode: the protocol keeps `trace_mode` and `average_count` as trace 1's
+fields (doc/protocol.md#layer-2), and a request that carries them and no `traces` sets trace 1 and leaves traces 2–6
+blank.
+
+**Processing** is [Trace processing](#trace-processing) — the power average, the holds, the restart rules, the sweep
+counter — run per trace on its source channel, every trace with its own mode, count, counters and held state. Two
+traces on the same source with different modes (clear write plus max hold on one channel) need no device trace and are
+the cheap way to get both: the device delivers the channel once and layer 2 computes both results. (An enabled device
+trace costs the RSA its frame rate — one `SPECTRUM_GetTrace` per trace, rsa.md §2h — so a layer-2 trace on the same
+channel is the first choice there.) A trace whose source is a complex channel passes through like any
+[complex channel](#trace-processing).
+
+- **View.** A `view` trace shows the result it last computed and stops updating: the last frame processed under another
+  mode of that trace is frozen and the frames after the switch to `view` do not change it. A view trace that has
+  computed nothing (view from the start, switched from `blank`, or after a `measure.reset`, which clears the frozen
+  result) freezes the first
+  frame it sees and shows that. The frame a view trace freezes counts in its counters — 1 for one frozen from its first
+  frame — and its counts do not advance afterwards; the header entry carries them.
+- **Blank.** A `blank` trace is hidden and not computed: it holds no state, delivers no channel and carries no entry in
+  the [Results](#results).
+- **Restart.** `measure.reset` restarts every trace of the stream; a change of one trace's mode, source or count
+  restarts that trace, a switch to `view` freezing its last result instead; the per-frame [restart rule](#trace-processing)
+  runs per trace, on its own source channel.
+- **A source that leaves the stream.** When its source channel leaves the stream — a device's `trace[n].enabled`
+  written off, a schema change (device model §7) — a trace delivers no channel and no header entry and its state is
+  cleared, until its source is set again; `measure.set` refuses a source that is no channel of the stream, so a request
+  still naming the gone channel is refused. A store from such a trace records its mode and number like any non-blank
+  trace: the memory holds the delivered frame, which carries no channel of it.
+
+**Detectors are the device's.** A trace shows the detector of its source channel — the device's `detector` for
+`trace[1]`, `trace[n].detector` where the device carries one (rsa.md §4) — and layer 2 never writes the device (the
+rule of [Rules that are fixed](#rules-that-are-fixed)); the Traces tab of the web UI shows the device's per-channel
+trace parameters beside the layer-2 traces (webui.md#layer-2). The device's own trace mode (`trace[1].mode` of the FSH,
+the LibreVNA, the tinySA, the soapy plugin's SDRs and the sim) stays a device parameter, shown and set as the device's,
+and the web UI shows a layer-2 trace processed on top of one as its own provenance segment plus the trailing `on device …`
+segment (webui.md#layer-2).
+
+**The trigger is per acquisition.** Every trace of a stream comes from the same triggered acquisition, as on the R&S
+and Keysight instruments where the trigger belongs to the measurement channel, not to a trace (device model §5
+Trigger); the Traces tab carries no trigger control.
+
+**The processed frame.** A client whose layer 2 is active receives, for every used frame, a frame whose channels are
+the results of its traces: one channel per non-blank trace, in trace-number order, each carrying its source channel's id
+(a source appears twice when two traces share it), and then the stream's channels that no non-blank trace sources, raw
+and in schema order — so a channel the views draw without a trace (an S-parameter of a VNA) is still there. The
+`measure` header carries one entry per non-blank trace with its counts ([Results](#results)).
 
 ## Trace processing
 
-The trace mode of layer 2 is one of `clear_write` (no processing), `average`, `max_hold`, `min_hold`, the names of the
-device model's `spectrum.trace_mode` `tag_value`s.
+Each [trace](#traces) has a mode: `clear_write` (no processing), `average`, `max_hold`, `min_hold` — the processing
+`tag_value`s of the device model's `spectrum.trace_mode` — plus `view`, also a device `tag_value`, and `blank`, layer
+2's own. The processing below runs per trace on its source channel.
 
 - **Frames used.** A frame is used when it is complete, has no `y` axis and its settings sequence is not below the
   device's current one (the last write's). A frame not used goes to the client unprocessed (without `measure`, protocol
   below) and leaves the state as it is.
-- **Restart.** The average or hold restarts — count and sweep counter back to zero — on `measure.reset`, on a change of
-  the trace mode or the average count, and when a used frame differs from the previous one in what the result depends
-  on: the x axis (its unit, its form — grid or points — its count, and for a grid its start and stop, for points its
-  values), the channels (ids, units, complex or not) or the provenance (window, RBW,
-  detector, level unit and every other `shapes_data` value). A window, RBW or unit change thus restarts it.
-- **Average.** Per point and channel, the level becomes linear power p by the channel unit, the running mean is
+- **Restart.** A trace's average or hold restarts — count and sweep counter back to zero — on `measure.reset` (every
+  trace), on a change of that trace's mode, source or average count, and when a used frame differs from the previous
+  one in what that trace's result depends on: the x axis (its unit, its form — grid or points — its count, and for a
+  grid its start and stop, for points its values), its source channel (id, unit, complex or not) or the provenance
+  (window, RBW, detector, level unit and every other `shapes_data` value). A window, RBW or unit change thus restarts
+  every trace. Switching a trace to `view` freezes its last result instead of restarting it ([Traces](#traces)).
+- **Average.** Per point, the level becomes linear power p by the channel unit, the running mean is
   `avg += (p − avg) / min(k, N)` for the k-th frame since the restart, and the result converts back to the unit. Up to N
-  frames this is the plain mean; after N it is an exponential average with weight 1/N, as analyzers do. N is 2–10000.
-- **Hold.** Per point and channel the largest (`max_hold`) or smallest (`min_hold`) value since the restart, compared in
+  frames this is the plain mean; after N it is an exponential average with weight 1/N, as analyzers do. N is the trace's
+  count, 2–10000.
+- **Hold.** Per point the largest (`max_hold`) or smallest (`min_hold`) value since the restart, compared in
   the frame's unit (every conversion below is monotonic).
-- **Sweep counter.** After a restart the first used frame counts 1 frame and 1 sweep. Each later used frame adds 1 frame
-  and `device_sweep_count − previous` sweeps when both frames carry the counter and it rose, otherwise
+- **Sweep counter.** Per trace: after a restart the first used frame counts 1 frame and 1 sweep. Each later used frame
+  adds 1 frame and `device_sweep_count − previous` sweeps when both frames carry the counter and it rose, otherwise
   `sequence − previous`. Frames counted < sweeps counted means sweeps were missed: the result is incomplete, shown as
   "k of n sweeps" (average and hold alike).
 - **Units** (the channel's `unit`):
@@ -74,14 +140,16 @@ device model's `spectrum.trace_mode` `tag_value`s.
   (its averaging or IF bandwidth). Their markers work as below.
 - **Device trace modes.** Setting a layer-2 trace mode other than `clear_write` is the user's request; when the frame's
   provenance shows a device trace mode other than `clear_write` (the parameter tagged `spectrum.trace_mode`, by its
-  option's `tag_value`), the result names it, and the web UI labels the trace ("max hold on device max hold"). A device
+  option's `tag_value`), the result names it, and the web UI's provenance line shows it as the trailing `on device …`
+  segment (webui.md#layer-2). A device
   that holds or averages itself (the soapy plugin's `trace[1].mode`, the sim's) and layer 2 are independent: the device
-  panel sets one, the Measure key the other.
+  panel sets one, the Traces tab the other.
 
 ## Memory traces
 
 A memory is a slot that holds a copy of one processed trace: the frame layer 2 processed for the client — after
-averaging or hold, before the trace math — with its provenance, time and the layer-2 trace mode it was processed under.
+averaging or hold, before the trace math — with its provenance, time, the layer-2 trace mode it was processed under and
+the number of the [trace](#traces) it was stored from.
 The slots are **MEM1–MEM4**, four per client and trace stream. The count follows the front panels of the
 [survey](analyzer_features.md): the R&S FSH keeps one memory trace per live trace (two traces, two memories, both white
 — Operating Manual §3.2.5.4), and the survey's largest trace count is four (Siglent, Rigol and FieldFox), so four slots
@@ -90,35 +158,42 @@ special in the design. The names are MEM1–MEM4, not M1–M4: the marker
 names `M1`, `M2`, … belong to the markers ([Markers](#markers)), and one namespace per kind keeps the marker table and
 the provenance line unambiguous. The slots belong to the client, like the rest of the layer-2 state: two tabs are two
 users at two screens, so one tab's store, clear or math never changes what the other sees. The slots are the client's
-state per (device, stream) and survive a `measure.set` that ends the processing (clear/write without markers and no
-math); they are dropped when the client unwatches the device or disconnects, and a new watch starts with none — the
+state per (device, stream) and survive a `measure.set` that ends the processing (all traces `clear_write` or `blank`,
+without markers and no math); they are dropped when the client unwatches the device or disconnects, and a new watch starts with none — the
 client sends its settings again after it. Persistence across sessions is the file below, not the slot: the file survives
 a reload and a server restart, the slot does not — after a reload the user loads the file again.
 
 - **Store.** `measure.store` replaces the slot's previous content with the last frame layer 2 processed for the client
-  on that stream — the processed trace after averaging or hold, before the trace math, or the device's frame when layer
-  2 processed none, recorded under `clear_write` — and answers with the slot's file; with no frame yet it is refused
-  with `no frame yet`. Storing into
+  on that stream — the [processed frame](#traces) after averaging or hold, before the trace math, or the device's frame
+  when layer 2 processed none, recorded under `clear_write` — and answers with the slot's file; with no frame yet it is
+  refused with `no frame yet`. The request names the [trace](#traces) it stores from (`trace`, 1–6, default 1): the slot
+  records that trace's mode and number; a `trace` outside 1–6 is refused with `trace is not within 1-6` and a blank
+  trace with `trace N is blank`, both before the `no frame yet` check. Storing into
   the slot the math names is allowed: the memory holds the trace before the math, so the math keeps comparing against
   it.
 - **Clear.** `measure.clear` empties the slot.
-- **Shown.** Which slots are drawn beside the live trace is the browser's choice per session (the Measure key's Show
+- **Shown.** Which slots are drawn beside the live trace is the browser's choice per session (the Traces tab's Show
   checkboxes); a stored slot's file travels with the answer of its store or load, so a view draws what the session
   shows without asking the server again.
 - **Save and load.** A slot is saved to a file and loaded back. The file is one binary frame message — the protocol's
   frame encoding ([protocol.md#binary-frames](protocol.md#binary-frames)) of the stored frame, with the `measure`
-  header exactly the slot's trace mode and nothing else (`{"trace_mode": "max_hold"}`; a file without it loads as
-  clear/write), so the file is a pure function of the stored frame and mode and the save → load round trip is
-  byte-exact. It is lossless for the slot — the trace as delivered (float32, the x axis, the channels, the provenance
-  and the times in the header) and the layer-2 trace mode — so a memory survives a reload and a server restart through
+  header exactly the slot's trace mode and the trace number it was stored from and nothing else
+  (`{"trace_mode": "max_hold", "trace": 2}`; a file without it loads as clear/write, trace 1), so the file is a pure
+  function of the stored frame, mode and trace number and the save → load round trip is byte-exact. It is lossless for
+  the slot — the trace as delivered (float32, the x axis, the channels, the provenance and the times in the header),
+  the layer-2 trace mode and the trace number — so a memory survives a reload and a server restart through
   the file; CSV and Touchstone export stay Q11. `measure.save` answers with the slot's file (base64); `measure.load`
-  parses the file — the mode from the header JSON, the frame with the frame decoder — stores them into the slot, and
-  answers with the stored frame's file. A file that is not a frame message, whose `stream` is not the stream named in
-  the request, whose channels do not match the stream's — the ids in the schema stream's order, and the units and
-  complex-or-not of the device's last frame on that stream when it has one — or one whose frame is 2-D (carries a `y`
-  axis), is refused with the reason; the device id in the file is ignored — a file names a stream, not a session.
-  `measure.save` on a slot that holds no trace is refused with `memory MEM1 holds no trace` (the slot's name in place of
-  MEM1).
+  parses the file — the mode and the trace number from the header JSON, an absent `trace` reading as 1, the frame with the
+  frame decoder — stores them
+  into the slot, and answers with the stored frame's file. A file that is not a frame message, whose `stream` is not the
+  stream named in the request, whose channels do not match the stream's — an id that is no channel of the stream, or a
+  unit or complex-or-not that differs from the device's last frame on that stream for that id when it has one — or one
+  whose frame is 2-D (carries a `y` axis), is refused with the reason; the device id in the file is ignored — a file
+  names a stream, not a session. The loader refuses a `trace_mode` that is not one of the five non-blank mode names of
+  [Traces](#traces) — `clear_write`, `average`, `max_hold`, `min_hold`, `view`; a file cannot carry `blank`, no store
+  makes one — with `the file's trace_mode is not a trace mode`, and a `trace` that is not within 1–6 or no integer with
+  `the file's trace is not within 1-6`. `measure.save` on a slot that holds no trace is refused with
+  `memory MEM1 holds no trace` (the slot's name in place of MEM1).
 
 ## Trace math
 
@@ -146,7 +221,9 @@ evaluate on the result like on any processed trace.
 **The x axis and the channels must match.** The math needs the memory's x axis to equal the frame's — the same unit,
 the same form (grid or points), the same count, and for a grid the same start and stop, for points the same values —
 and its channels to equal the frame's: the ids in order, the units and complex-or-not, the [restart
-rule](#trace-processing)'s axis and channel checks. The comparisons are exact (the same doubles), as both frames come
+rule](#trace-processing)'s axis and channel checks. The memory holds the [processed frame](#traces) — one channel per
+non-blank trace plus the unsourced raw ones — so the match holds while the stream's traces stand as they were at the
+store. The comparisons are exact (the same doubles), as both frames come
 from the same device settings. When either does not match, the math is not applied to that frame and the header's
 `memory_math` carries the reason — `the memory's x axis does not match the frame's` or `the memory's channels do not
 match the frame's`; there is no interpolation guess. The FSH manuals state no interpolation for the trace math: the
@@ -160,14 +237,14 @@ A marker may sit on a memory trace: its `trace` field names the slot (`""` — t
 server evaluates it on the memory's channels, with the memory's provenance and the layer-2 trace mode the memory was
 delivered under — the [noise rules](#noise-marker) (held trace, the average correction) apply under that mode — and the
 readout says which trace it is on. A marker on a slot that holds no trace is not found, with the warning
-`memory MEM1 holds no trace` (the slot's name in place of MEM1). `of` and `reference` name markers on the same trace
-only: a marker whose `of` lies on another trace is not found, as one on another channel is (the last rule of
-[Markers](#markers)).
+`memory MEM1 holds no trace` (the slot's name in place of MEM1). `of` names markers on the same trace only: a marker
+whose `of` lies on another trace or another channel is not found; one whose `reference` does is found,
+without `dx` and `dy` (the last rule of [Markers](#markers)).
 
 ## Markers
 
-A marker is a rule evaluated on every used frame, on the processed trace of one channel (default: the stream's first).
-Markers are listed in order, and a marker refers only to markers before it.
+A marker is a rule evaluated on every used frame, on the result of one [trace](#traces) (default: trace 1) or of one
+channel of the stream. Markers are listed in order, and a marker refers only to markers before it.
 
 | Kind | Placed at |
 | --- | --- |
@@ -201,8 +278,18 @@ Markers are listed in order, and a marker refers only to markers before it.
 - **Warnings.** `peak`, `min`, `next_peak`, `peak_left`, `peak_right` and `ndb` warn `point spacing above RBW / 2` when
   the x axis is in Hz and the x spacing at the marker exceeds half the RBW of the provenance (the parameter tagged
   `spectrum.rbw`); without an RBW, or on an x axis in another unit (a zero span's seconds), there is no such check.
-- A marker whose `of` is not found, or lies on another channel, is not found either; one whose `reference` is not found
-  is found, without `dx` and `dy`.
+- **Trace.** A marker carries its trace number (`trace_no`, 1–6, default 1) as on the reference instruments. The data
+  it evaluates on is that trace's own channel in the processed frame — the channel of the non-blank trace with that
+  number, in the frame's trace-number order — and a `channel` given instead selects the first delivered channel with
+  that id, so a marker with both reads the `channel`'s data. A marker on a trace's source thus reads that trace's
+  result, and one on a channel no non-blank trace sources reads the device's raw channel; a `trace_no` naming a blank
+  trace reads whatever the first delivered channel with its source id is. A marker on a memory
+  ([Markers on a memory](#markers-on-a-memory)) resolves its `channel` on the memory's frame as on a live frame — the
+  memory's first channel when none is given — and its `trace_no` plays no role: the number a store records names where
+  the memory came from and persists in its file, but no readout resolves a memory's channel by trace number.
+- A marker whose `of` is not found, or resolves to another channel — another trace's channel, another `channel` or
+  another memory slot — is not found either; one whose `reference` is not found, or resolves to another channel, is
+  found, without `dx` and `dy`.
 
 ## Noise marker
 
@@ -215,8 +302,8 @@ rule: N = P − 10·log10(RBW · ENBW ratio) + C. The correction C = 2.51 dB for
 log-domain average is the log-averaging correction — the mean of the logarithm of an exponentially distributed power sits
 2.51 dB below the logarithm of its mean — not a number the manuals state; the exact correction the device applies is
 measured against the FSH's own noise marker by the Q7k advanced-tier test (setup `fsh_input_10db`, quiet band, sample
-and RMS detectors, [fsh.md](plugins/fsh.md) §5 — written, not run on the bench yet, the hardware having gone away on
-the 2026-12-14 evening): it compares the layer-2 density with the FSH's
+and RMS detectors, [fsh.md](plugins/fsh.md) §5; on the 2026-12-14 bench −0.85 ± 1.20 dB with the sample detector and
++0.76 ± 0.80 dB with RMS, so the 2.51 dB stands): it compares the layer-2 density with the FSH's
 `CALC:MARK1:FUNCtion:NOISe:RESult?` over pairs taken at the same frequency and settings and reports the mean and the
 spread of the difference, and this section and `measure/` follow the measurement when it disagrees with the 2.51 dB.
 The bench probe of 2026-12-14 took 16 same-sweep pairs — 8 per detector — the FSH result and the marker pixel of the
@@ -233,8 +320,13 @@ x the user placed it at (like an `x` marker); it never searches. Its readout car
 
 - `y`: the level P at that point, in the channel's unit (as an `x` marker reads it);
 - `noise`: the density N, in the channel's unit per Hz (the browser shows it as `<unit>/Hz`, e.g. `dBm/Hz`), read from
-  the frame's provenance: the RBW (`spectrum.rbw`), the ENBW ratio (`spectrum.enbw_ratio`) and the detector
-  (`spectrum.detector`), with the device's trace mode and averaging domain. No plugin carries `spectrum.enbw_ratio` in
+  the frame's provenance: the RBW (`spectrum.rbw`), the ENBW ratio (`spectrum.enbw_ratio`) and the detector of the
+  channel the marker reads — the parameter tagged `spectrum.detector` whose id is `trace[n].detector` for the channel
+  `trace[n]` (n ≥ 2), else `detector` (device model §5 Device traces) — with the device's trace mode and averaging
+  domain. A channel the schema carries no detector parameter of its own reads the `detector` parameter's provenance
+  value (the stream's, trace 1's); the sim's `trace[2]`, whose detector the device fixes to `sample` (sim.md), is read
+  through that fallback. On a memory the frame is the memory's and the channel the one the marker reads there, so the
+  density follows the memory's provenance. No plugin carries `spectrum.enbw_ratio` in
   the provenance today — it is `shapes_data = no` (device_model.md §5), and provenance holds the `shapes_data` values
   (§6.2) — so every density uses an ENBW ratio of 1 with the warning `no ENBW ratio, using 1` (0.27 dB at the tinySA's
   and the sim's 1.065); tagging it `shapes_data` is a device-model change left to a later step.
@@ -252,8 +344,9 @@ ENBW ratio) it uses it and warns, where it does not the readout carries no `nois
   the warning `not a power unit`; the density of a dB, W or V channel is computed from the level in that unit's dB scale
   and reported in the unit per Hz.
 
-The layer-2 trace mode is the mode the frame was processed under (its `average` averages in power, so the correction
-follows the rule above). On a held trace — a layer-2 `max_hold`/`min_hold` or a device hold in the provenance — the
+The layer-2 trace mode is the mode of the [trace](#traces) the marker sits on (its `average` averages in power, so the
+correction follows the rule above); on a memory it is the mode the memory was stored under. On a held trace — a
+layer-2 `max_hold`/`min_hold` or a device hold in the provenance — the
 noise marker carries no density and the warning `held trace`, as it does for an unsupported detector: a held extremum is
 not a noise sample. An averaging domain the rule does not name (`voltage`) likewise carries no density and a warning. A
 noise marker on a channel whose provenance the schema does not tag carries the warnings and no density.
@@ -276,9 +369,12 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 
 ## Results
 
-A client with a trace mode other than `clear_write`, at least one marker or a trace math on a stream receives, for every
-used frame, its own frame in place of the device's: the processed channels and a `measure` field in the header with the
-trace mode, the counts, the device trace mode, the trace math and the marker readouts (protocol below). The readouts
+A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker or a
+trace math on a stream receives, for every used frame, its own frame in place of the device's: the
+[processed frame](#traces) and a `measure` field in the header with one entry per non-blank trace — its number, source,
+mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math and the marker readouts
+(protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
+trace. The readouts
 travel with the trace they were computed on, so a `latest` delivery that drops a frame drops its readouts with it. Every
 other client receives the device's frame as encoded once for all. A stored memory is not a frame the client receives:
 its file travels with the answer of its store or load.
@@ -287,7 +383,8 @@ its file travels with the answer of its store or load.
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-per channel for the processing, one pass per channel for the trace math when it is on, one per marker, and one frame
-encoding. At 10001 points, average, three markers and the trace math stay within the 10 ms per frame the unit test
-`AProcessorKeepsUpWithALargeTraceAtFrameRate` allows. A client without settings costs nothing beyond the shared
+of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, and
+one frame encoding. At 10001 points, one processing trace, average, three markers and the trace math stay within the
+10 ms per frame the unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate` allows; every further processing trace adds
+its own pass over its source channel. A client without settings costs nothing beyond the shared
 encoding.

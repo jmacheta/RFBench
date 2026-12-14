@@ -1,18 +1,19 @@
 <script lang="ts">
   import { formatQuantity, parseQuantity } from "./lib/format";
-  import { addMarker, deleteMarker, mayWrite, measureOfFrame, memory_slots, setMarkerTrace, setReference, setTrack, trace_modes, windowCentre, writableParameter, type MarkerKind, type MarkerSetting, type MeasureHeader, type TraceMode } from "./lib/measure";
+  import { addMarker, deleteMarker, mayWrite, measureOfFrame, markerPlace, memory_slots, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, trace_ids, windowCentre, writableParameter, type MarkerKind, type MarkerSetting, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Measure key's fields on a device card (doc/webui.md#layer-2): the layer-2 trace mode and the markers of one trace
-  // stream. A watcher sets its own; no control is needed, except the Marker → Center and Reference level writes.
+  // The Measure key's fields on a device card (doc/webui.md#layer-2): the markers of one trace stream; the traces and
+  // the memories are in the Traces tab. A watcher sets its own; no control is needed, except the Marker → Center and
+  // Reference level writes.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
   const streams = $derived((session.schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0));
-  let chosen = $state("");
-  const stream = $derived(streams.some((candidate) => candidate.id === chosen) ? chosen : (streams[0]?.id ?? ""));
+  // The stream select is shared with the Traces key, per session (doc/webui.md#layer-2).
+  const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const active = $derived(measure.active(stream));
   let db = $state("3");
@@ -140,36 +141,13 @@
 <div class="measure" role="group" aria-label="Measure">
   {#if streams.length > 1}
     <label>Stream
-      <select bind:value={chosen} aria-label="Measure stream">
+      <select value={stream} aria-label="Measure stream" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
         {#each streams as candidate (candidate.id)}
           <option value={candidate.id}>{candidate.label || candidate.id}</option>
         {/each}
       </select>
     </label>
   {/if}
-  <div class="row">
-    <label>Trace
-      <select aria-label="Layer-2 trace mode" value={settings.trace_mode} onchange={(event) => measure.update(stream, { trace_mode: event.currentTarget.value as TraceMode })}>
-        {#each trace_modes as mode (mode.id)}
-          <option value={mode.id}>{mode.label}</option>
-        {/each}
-      </select>
-    </label>
-    {#if settings.trace_mode === "average"}
-      <label>Count
-        <input
-          class="count"
-          type="number"
-          min="2"
-          max="10000"
-          aria-label="Average count"
-          value={settings.average_count}
-          onchange={(event) => measure.update(stream, { average_count: Math.round(Number(event.currentTarget.value)) })}
-        />
-      </label>
-    {/if}
-    <button onclick={() => measure.reset(stream)} disabled={settings.trace_mode === "clear_write"}>Reset</button>
-  </div>
   <div class="row" role="group" aria-label="Marker">
     <span class="menu-label">Marker →</span>
     {#if centerParameter !== undefined && frameXUnit === "Hz"}
@@ -201,49 +179,6 @@
     </label>
     <span>dB</span>
   </div>
-  <div class="row" role="group" aria-label="Memory">
-    {#each memory_slots as slot (slot)}
-      <span class="slot">
-        <span class="slot-name">{slot}</span>
-        <button aria-label="Store {slot}" onclick={() => measure.store(stream, slot)}>Store</button>
-        <button aria-label="Clear {slot}" onclick={() => measure.clear(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Clear</button>
-        <label class="show">
-          <input type="checkbox" aria-label="Show {slot}" checked={measure.shownSlots(stream).includes(slot)} onchange={() => measure.toggleShow(stream, slot)} />show
-        </label>
-        <button aria-label="Save {slot}" onclick={() => measure.save(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Save</button>
-        <label class="load">
-          Load
-          <input
-            type="file"
-            aria-label="Load {slot}"
-            onchange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file !== undefined) {
-                void measure.load(stream, slot, file);
-              }
-            }}
-          />
-        </label>
-      </span>
-    {/each}
-    <label>
-      Math
-      <select
-        aria-label="Trace math"
-        value={settings.memory_math ?? ""}
-        onchange={(event) => measure.update(stream, { memory_math: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
-      >
-        <option value="">none</option>
-        {#each memory_slots as slot (slot)}
-          <option value={slot}>{slot}</option>
-        {/each}
-      </select>
-    </label>
-  </div>
-  {#if header?.memory_math != null && header.memory_math.reason !== ""}
-    <p class="message">{header.memory_math.reason}</p>
-  {/if}
   <div class="row">
     <input class="at" aria-label="Marker frequency" placeholder="frequency" bind:value={at} onkeydown={(event) => event.key === "Enter" && addAt()} />
     <button onclick={addAt}>Add at</button>
@@ -280,10 +215,17 @@
             </select>
             <select
               aria-label="Trace of {marker.id}"
-              value={marker.trace ?? ""}
-              onchange={(event) => measure.update(stream, { markers: setMarkerTrace(settings.markers, marker.id, event.currentTarget.value) })}
+              value={markerPlace(marker)}
+              onchange={(event) => {
+                const place = event.currentTarget.value;
+                void measure.update(stream, {
+                  markers: place.startsWith("MEM") ? setMarkerTrace(settings.markers, marker.id, place) : setMarkerTraceNo(settings.markers, marker.id, Number.parseInt(place.slice(1), 10)),
+                });
+              }}
             >
-              <option value="">live</option>
+              {#each trace_ids as id (`T${id}`)}
+                <option value={`T${id}`}>{`T${id}`}</option>
+              {/each}
               {#each memory_slots as slot (slot)}
                 <option value={slot}>{slot}</option>
               {/each}
@@ -314,9 +256,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.3rem;
-  }
-  .count {
-    width: 5em;
   }
   .db {
     width: 3em;
@@ -367,28 +306,5 @@
     display: flex;
     align-items: center;
     gap: 0.15rem;
-  }
-  .slot {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-    white-space: nowrap;
-  }
-  .slot-name {
-    font-weight: bold;
-  }
-  .show {
-    display: flex;
-    align-items: center;
-    gap: 0.15rem;
-  }
-  .load {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-  }
-  .load input {
-    max-width: 8em;
-    font-size: 0.8em;
   }
 </style>

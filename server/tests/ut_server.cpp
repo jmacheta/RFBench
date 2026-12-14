@@ -1207,6 +1207,266 @@ TEST_F(Server, MeasureMathReplacesTheChannelsAndAMarkerCanSitOnAMemory) {
   EXPECT_TRUE(measure["markers"][0]["found"].get<bool>());
 }
 
+/**
+ * The measure object of a memory file's base64 answer field.
+ *
+ * @param file the {"base64": ...} field of a store, save or load answer
+ *
+ * @return the header's measure object
+ */
+nlohmann::json file_measure(nlohmann::json const &file) {
+  auto decoded = device::value_from_json(file, device::Type::bytes);
+  EXPECT_TRUE(decoded.has_value());
+  if (!decoded.has_value()) {
+    return {};
+  }
+  auto const &bytes = std::get<device::Bytes>(decoded.value());
+  std::string text(bytes.size(), '\0');
+  for (std::size_t index = 0; index < bytes.size(); ++index) {
+    text[index] = static_cast<char>(bytes[index]);
+  }
+  return frame_header(text).at("measure");
+}
+
+TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // Two traces on one source — the cheap way of doc/measurement.md#traces — and no entry for traces 3–6.
+  nlohmann::json const traces = nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}},
+                                                       {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"},
+                                                        {"count", 4}}});
+  manager->request(client, request(92, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 92).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 4;
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  ASSERT_TRUE(measure.contains("traces"));
+  ASSERT_EQ(measure["traces"].size(), 2U);
+  EXPECT_EQ(measure["traces"][0]["id"], 1);
+  EXPECT_EQ(measure["traces"][0]["source"], "trace[1]");
+  EXPECT_EQ(measure["traces"][0]["mode"], "max_hold");
+  EXPECT_EQ(measure["traces"][0]["average_count"], 10);
+  EXPECT_EQ(measure["traces"][1]["id"], 2);
+  EXPECT_EQ(measure["traces"][1]["source"], "trace[1]");
+  EXPECT_EQ(measure["traces"][1]["mode"], "average");
+  EXPECT_EQ(measure["traces"][1]["average_count"], 4);
+  // The top-level fields mirror the lowest-numbered entry, and the frame carries one channel per trace.
+  EXPECT_EQ(measure["trace_mode"], "max_hold");
+  EXPECT_EQ(measure["average_count"], 10);
+  EXPECT_EQ(measure["count"], measure["traces"][0]["count"]);
+  EXPECT_EQ(measure["sweeps"], measure["traces"][0]["sweeps"]);
+  ASSERT_EQ((*header)["channels"].size(), 2U);
+  EXPECT_EQ((*header)["channels"][0]["id"], "trace[1]");
+  EXPECT_EQ((*header)["channels"][1]["id"], "trace[1]");
+}
+
+TEST_F(Server, MeasureSetWithoutTracesTakesTraceOneFromTheLegacyFields) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  manager->request(client, request(93, "measure.set", {{"device", device}, {"stream", "spectrum"},
+                                                       {"trace_mode", "average"}, {"average_count", 3}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 93).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  ASSERT_EQ(measure["traces"].size(), 1U); // traces 2–6 stay blank
+  EXPECT_EQ(measure["traces"][0]["id"], 1);
+  EXPECT_EQ(measure["traces"][0]["mode"], "average");
+  EXPECT_EQ(measure["traces"][0]["average_count"], 3);
+  EXPECT_EQ(measure["trace_mode"], "average");
+  EXPECT_EQ(measure["average_count"], 3);
+}
+
+TEST_F(Server, MeasureSetRefusesTracesSettings) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto traces = [&device](nlohmann::json entries) {
+    return nlohmann::json{{"device", device}, {"stream", "spectrum"}, {"traces", std::move(entries)}};
+  };
+  auto markers = [&device](nlohmann::json entries) {
+    return nlohmann::json{{"device", device}, {"stream", "spectrum"}, {"markers", std::move(entries)}};
+  };
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {traces("nope"), "traces is not an array"},
+      {traces(nlohmann::json::array({{{"id", 0}}})), "a trace id is not within 1-6 or used twice"},
+      {traces(nlohmann::json::array({{{"id", 7}}})), "a trace id is not within 1-6 or used twice"},
+      {traces(nlohmann::json::array({{{"id", "x"}}})), "a trace id is not within 1-6 or used twice"},
+      {traces(nlohmann::json::array({nlohmann::json::object()})), "a trace id is not within 1-6 or used twice"},
+      {traces(nlohmann::json::array({{{"id", 1}}, {{"id", 1}}})), "a trace id is not within 1-6 or used twice"},
+      {traces(nlohmann::json::array({{{"id", 1}, {"source", "trace[9]"}}})),
+       "trace 1: source is not a channel of the stream"},
+      {traces(nlohmann::json::array({{{"id", 1}, {"mode", "sometimes"}}})),
+       "trace 1: mode is not clear_write, average, max_hold, min_hold, view or blank"},
+      {traces(nlohmann::json::array({{{"id", 1}, {"count", 1}}})), "trace 1: count is not within 2-10000"},
+      {traces(nlohmann::json::array({{{"id", 1}, {"count", 2.5}}})), "trace 1: count is not within 2-10000"},
+      {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", 7}}})),
+       "marker m1: trace_no is not within 1-6"},
+      {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", "x"}}})),
+       "marker m1: trace_no is not within 1-6"},
+  };
+  int id = 100;
+  for (auto const &[params, message] : refused) {
+    manager->request(client, request(++id, "measure.set", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, MeasureStoreFromATraceRecordsItsModeAndNumber) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  // The list names trace 2 only, so traces 1 and 3–6 are blank and a store from one of them is refused.
+  manager->request(client, request(94, "measure.set", {{"device", device}, {"stream", "spectrum"},
+                                                       {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 94).has_value());
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+  }).has_value());
+  std::vector<std::pair<std::uint32_t, std::string>> const refusals{{7, "trace is not within 1-6"},
+                                                                    {1, "trace 1 is blank"},
+                                                                    {3, "trace 3 is blank"}};
+  int id = 110;
+  for (auto const &[trace, message] : refusals) {
+    manager->request(client, request(++id, "measure.store",
+                                     {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", trace}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+    EXPECT_EQ((*answer)["error"]["message"], message);
+  }
+  manager->request(client, request(++id, "measure.store",
+                                   {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", 2}}));
+  auto const stored = wait_answer(*manager, client, id);
+  ASSERT_TRUE(stored.has_value());
+  ASSERT_TRUE(stored->contains("result")) << stored->dump();
+  auto const measure = file_measure((*stored)["result"]["file"]);
+  EXPECT_EQ(measure["trace_mode"], "max_hold");
+  EXPECT_EQ(measure["trace"], 2);
+  // The save answers with the same file.
+  manager->request(client, request(++id, "measure.save", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const saved = wait_answer(*manager, client, id);
+  ASSERT_TRUE(saved.has_value());
+  EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
+}
+
+TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  nlohmann::json const traces =
+      nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}}, {{"id", 2}, {"mode", "average"}, {"count", 4}}});
+  manager->request(client, request(120, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+  }).has_value());
+  manager->request(client, request(121, "measure.store", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const stored = wait_answer(*manager, client, 121);
+  ASSERT_TRUE(stored.has_value());
+  ASSERT_TRUE(stored->contains("result")) << stored->dump();
+  // The stored processed frame carries two channels of trace[1]; the load fits it by id, not by position.
+  manager->request(client, request(122, "measure.load",
+                                   {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM2"},
+                                    {"file", (*stored)["result"]["file"]}}));
+  auto const loaded = wait_answer(*manager, client, 122);
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_TRUE(loaded->contains("result")) << loaded->dump();
+  EXPECT_EQ((*loaded)["result"]["file"], (*stored)["result"]["file"]);
+}
+
+TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // The list names trace 2 only; the legacy fields set trace 1 after it (doc/protocol.md#layer-2).
+  manager->request(client, request(130, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"traces", nlohmann::json::array({{{"id", 2}, {"mode", "max_hold"}}})},
+                                    {"trace_mode", "average"},
+                                    {"average_count", 3}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 3;
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  ASSERT_EQ(measure["traces"].size(), 2U);
+  EXPECT_EQ(measure["traces"][0]["id"], 1);
+  EXPECT_EQ(measure["traces"][0]["mode"], "average");
+  EXPECT_EQ(measure["traces"][0]["average_count"], 3);
+  EXPECT_EQ(measure["traces"][1]["id"], 2);
+  EXPECT_EQ(measure["traces"][1]["mode"], "max_hold");
+}
+
+TEST_F(Server, MeasureLoadRefusesAFileHeaderWhoseTraceIsNotValid) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  auto file = [](nlohmann::json const &measure) {
+    device::Frame const frame = load_test_frame("spectrum", "trace[1]", "dBm");
+    std::string const bytes = device::encode_frame(frame, "d1", nlohmann::json{{"measure", measure}});
+    device::Bytes raw(bytes.size());
+    for (std::size_t index = 0; index < bytes.size(); ++index) {
+      raw[index] = static_cast<std::byte>(bytes[index]);
+    }
+    return device::to_json(device::Value{std::move(raw)});
+  };
+  std::vector<std::pair<nlohmann::json, std::string>> const refused = {
+      {file({{"trace_mode", "max_hold"}, {"trace", 7}}), "the file's trace is not within 1-6"},
+      {file({{"trace_mode", "max_hold"}, {"trace", "x"}}), "the file's trace is not within 1-6"},
+      {file({{"trace_mode", "blank"}}), "the file's trace_mode is not a trace mode"},
+  };
+  int id = 131;
+  for (auto const &[bad_file, message] : refused) {
+    manager->request(client,
+                     request(++id, "measure.load",
+                             {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"file", bad_file}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+    EXPECT_EQ((*answer)["error"]["message"], message);
+  }
+}
+
+TEST_F(Server, MeasureStoreRefusesTheTraceBeforeTheNoFrameYet) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  // No watch: the memory holds no frame, and the refusals still name the trace first (doc/protocol.md#layer-2).
+  manager->request(client, request(132, "measure.store",
+                                   {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", 3}}));
+  auto const blank = wait_answer(*manager, client, 132);
+  ASSERT_TRUE(blank.has_value());
+  EXPECT_EQ((*blank)["error"]["code"], "bad_request");
+  EXPECT_EQ((*blank)["error"]["message"], "trace 3 is blank");
+  manager->request(client, request(133, "measure.store",
+                                   {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", 7}}));
+  auto const ranged = wait_answer(*manager, client, 133);
+  ASSERT_TRUE(ranged.has_value());
+  EXPECT_EQ((*ranged)["error"]["code"], "bad_request");
+  EXPECT_EQ((*ranged)["error"]["message"], "trace is not within 1-6");
+}
+
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   auto const log_file = std::filesystem::temp_directory_path() / "rfbench_ut_server_statistics.log";
   std::error_code ignored;

@@ -3,6 +3,7 @@
 
 #include <array>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -15,8 +16,37 @@
 
 namespace rfbench::measure {
 
-// The layer-2 trace mode; the names are the device model's spectrum.trace_mode tag_values.
-enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold };
+// The layer-2 trace mode; the names but `blank` are the device model's spectrum.trace_mode tag_values.
+enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold, view, blank };
+
+// One layer-2 trace (doc/measurement.md#traces); its number is its position in Settings::traces plus one.
+struct TraceSpec {
+  device::Id source;                 // "" = the stream's first channel
+  TraceMode mode = TraceMode::clear_write;
+  std::uint32_t count = 10;          // the average count, 2–10000
+
+  /**
+   * Whether two traces are the same rule.
+   *
+   * @param other the other trace
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(TraceSpec const &other) const = default;
+};
+
+/**
+ * The default traces: trace 1 clear_write on the stream's first channel, traces 2–6 blank.
+ *
+ * @return the six traces
+ */
+[[nodiscard]] constexpr std::array<TraceSpec, 6> default_traces() {
+  std::array<TraceSpec, 6> traces{};
+  for (std::size_t index = 1; index < traces.size(); ++index) {
+    traces[index].mode = TraceMode::blank;
+  }
+  return traces;
+}
 
 // Where a marker is placed (doc/measurement.md#markers).
 enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_right, ndb, noise };
@@ -24,9 +54,10 @@ enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_
 // One marker rule; it refers only to markers before it in the list.
 struct MarkerSpec {
   std::string id;
-  device::Id channel;                     // "" = the stream's first channel
+  device::Id channel;                     // "" = the trace's channel
   std::string trace;                      // "" = the live processed trace, or a memory slot MEM1–MEM4
   MarkerKind kind = MarkerKind::peak;
+  std::uint8_t trace_no = 1;              // the layer-2 trace the live marker sits on, 1–6
   double x = 0;                           // kind x: the position in the frame's x unit
   std::string of;                         // next_peak, ndb: an earlier marker
   double db = 3;                          // ndb: how far below `of`, dB
@@ -45,8 +76,7 @@ struct MarkerSpec {
 
 // What one client asked for on one stream.
 struct Settings {
-  TraceMode trace_mode = TraceMode::clear_write;
-  std::uint32_t average_count = 10;
+  std::array<TraceSpec, 6> traces = default_traces(); // the layer-2 traces 1–6
   std::vector<MarkerSpec> markers;
   double excursion = 6;                   // next_peak: dB a peak rises above the lowest points beside it
   std::string memory_math;                // "" = none, or a memory slot MEM1–MEM4: the trace math
@@ -74,9 +104,15 @@ struct Readout {
 struct Provenance {
   std::optional<double> rbw = std::nullopt;    // the parameter tagged spectrum.rbw, Hz
   std::optional<double> enbw_ratio = std::nullopt; // the parameter tagged spectrum.enbw_ratio; nullopt when absent
-  std::string detector;                        // the spectrum.detector tag_value, "" when absent
+  std::string detector;                        // the spectrum.detector tag_value of the channel the marker reads
   std::string device_trace_mode;               // the spectrum.trace_mode tag_value, "" when absent
   std::string average_domain;                  // the spectrum.average_domain tag_value, "" when absent
+};
+
+// Where one marker evaluates on a frame: its channel's index and the mode of the trace it sits on.
+struct MarkerPlace {
+  std::optional<std::size_t> channel; // the frame's channel index; nullopt: no channel resolves, not found
+  TraceMode mode = TraceMode::clear_write;
 };
 
 // The memory of one client and trace stream (doc/measurement.md#memory-traces): the slots MEM1–MEM4 and the last
@@ -85,14 +121,17 @@ struct Provenance {
 struct Memory {
   static constexpr std::size_t slot_count = 4;
 
-  // One slot: the stored frame and the layer-2 trace mode it was processed under; a null frame is an empty slot.
+  // One slot: the stored frame, the layer-2 trace mode it was processed under and the trace number it was stored
+  // from; a null frame is an empty slot.
   struct Slot {
     std::shared_ptr<device::Frame const> frame;
     TraceMode mode = TraceMode::clear_write;
+    std::uint32_t trace = 1;
+    bool processed = false; // last: whether its frame is one layer 2 processed, not the device's own
   };
 
   std::array<Slot, slot_count> slots;
-  Slot last; // the last frame layer 2 processed for the client; a null frame: none yet
+  Slot last; // the last frame for a store: the one layer 2 processed, or the device's when it processed none; a null frame: none yet
 
   /**
    * The slot index of a name.
@@ -104,11 +143,20 @@ struct Memory {
   [[nodiscard]] static std::optional<std::size_t> slot_of(std::string const &name);
 };
 
+// One non-blank trace's entry in the result (doc/protocol.md#layer-2).
+struct TraceResult {
+  std::uint32_t id = 0;              // the trace's number, 1–6
+  device::Id source;                 // the resolved source channel's id
+  TraceMode mode = TraceMode::clear_write;
+  std::uint32_t average_count = 10;  // the trace's count setting
+  std::uint64_t count = 1;           // frames in the result since the restart
+  std::uint64_t sweeps = 1;          // sweeps since the restart by the sweep counter
+};
+
 // The result of one used frame.
 struct Result {
-  std::shared_ptr<device::Frame const> frame; // the processed frame; the input itself under clear_write
-  std::uint64_t count = 1;                    // frames in the result since the restart
-  std::uint64_t sweeps = 1;                   // sweeps since the restart by the sweep counter
+  std::shared_ptr<device::Frame const> frame; // the processed frame; the input itself when no trace delivers
+  std::vector<TraceResult> traces;            // one entry per non-blank trace the frame delivers a channel of
   std::string device_trace_mode;              // the device's trace mode when both it and layer 2 process, else ""
   std::string memory_math;                    // the slot the setting names, "" when none
   std::string memory_math_reason;             // why the math did not apply to this frame, "" when it did or is off
@@ -126,7 +174,7 @@ struct Result {
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels);
 
 /**
- * Whether settings ask layer 2 for anything: a trace mode other than clear_write or a marker.
+ * Whether settings ask layer 2 for anything: a trace that processes, a marker or a trace math.
  *
  * @param settings the settings
  *
@@ -138,15 +186,16 @@ struct Result {
  * The marker readouts of one frame (doc/measurement.md#markers).
  *
  * @param frame the (processed) frame
+ * @param schema the device's schema, for the tags of the provenance
  * @param markers the marker rules, already checked
- * @param prov the frame's provenance the noise density reads (RBW, ENBW ratio, detector, trace mode, domain)
+ * @param places where each marker evaluates, one per marker in order
  * @param excursion the peak excursion of next_peak, peak_left and peak_right, dB
- * @param trace_mode the layer-2 trace mode the frame was processed under
  *
  * @return one readout per marker, in order
  */
-[[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                                    Provenance const &prov, double excursion, TraceMode trace_mode);
+[[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
+                                                    std::vector<MarkerSpec> const &markers,
+                                                    std::vector<MarkerPlace> const &places, double excursion);
 
 // The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
 class Processor {
@@ -157,14 +206,15 @@ public:
   explicit Processor(Settings settings);
 
   /**
-   * Replaces the settings; a change of the trace mode or the average count restarts the average or hold. A marker
-   * that does not track keeps its place when the new settings hold it unchanged.
+   * Replaces the settings; a change of a trace's mode, source or count restarts that trace's average or hold, a switch
+   * to `view` freezes its last result. A marker that does not track keeps its place when the new settings hold it
+   * unchanged.
    *
    * @param settings checked settings
    */
   void configure(Settings settings);
 
-  /** Restarts the average or hold: the next used frame is the first. */
+  /** Restarts every trace: the next used frame is the first. */
   void reset();
 
   /**
@@ -189,31 +239,45 @@ public:
                                               Memory const *memory = nullptr);
 
   /**
-   * The last frame layer 2 processed for the client, before the trace math, and the mode it was processed under.
+   * The last frame layer 2 delivered for the client, before the trace math.
    *
-   * @return the slot holding them; a null frame: no frame processed yet
+   * @return the frame; a null frame: none delivered yet
    */
-  [[nodiscard]] Memory::Slot const &last_processed() const { return processed; }
+  [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
 
 private:
+  // The processing state of one trace (doc/measurement.md#traces).
+  struct TraceState {
+    std::uint64_t count = 0;         // frames since the restart; 0: no frame yet
+    std::uint64_t sweeps = 0;
+    std::uint64_t last_sequence = 0;
+    std::optional<std::uint64_t> last_sweep_count;
+    device::Axis held_x;             // what the result depends on, of the last used frame
+    std::string held_source;         // its source channel's id, unit and complex flag
+    std::string held_provenance;
+    std::vector<double> held;        // the power average or the hold of the source channel
+    std::optional<device::Channel> last_delivered; // the last delivered channel, for a switch to view
+    std::optional<device::Channel> frozen;         // the view trace's frozen result
+    std::uint64_t frozen_count = 0;
+    std::uint64_t frozen_sweeps = 0;
+  };
+
   /**
-   * Counts a used frame: restarts when what the result depends on changed, then adds the frame and its sweeps.
+   * Counts one used frame of a processing trace: restarts when what its result depends on changed, then adds the frame
+   * and its sweeps.
    *
+   * @param state the trace's state
    * @param frame the frame
+   * @param source the trace's source channel of the frame
+   * @param provenance the frame's provenance as one text
    */
-  void advance(device::Frame const &frame);
+  static void advance(TraceState &state, device::Frame const &frame, device::Channel const &source,
+                      std::string const &provenance);
 
   Settings current;
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
-  std::uint64_t count = 0;                 // 0: restarted, no frame yet
-  std::uint64_t sweeps = 0;
-  std::uint64_t last_sequence = 0;
-  std::optional<std::uint64_t> last_sweep_count;
-  device::Axis held_x;                     // what the result depends on, of the last used frame
-  std::string held_channels;
-  std::string held_provenance;
-  std::vector<std::vector<double>> held;   // per channel: the power average or the hold; empty for complex channels
-  Memory::Slot processed;                  // the last frame processed for the client, before the math, and its mode
+  std::array<TraceState, 6> states;
+  std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
 };
 
 } // namespace rfbench::measure

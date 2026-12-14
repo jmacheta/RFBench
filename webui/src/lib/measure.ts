@@ -7,26 +7,34 @@ import { formatQuantity, formatValue } from "./format";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
-export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold";
+export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
 export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
+
+/** One layer-2 trace as `measure.set` takes it (doc/protocol.md#layer-2); its number is its id. */
+export interface TraceSetting {
+  id: number; // 1–6
+  source?: string; // the channel it processes; the stream's first when unset
+  mode: TraceMode;
+  count?: number; // the average count, 2–10000, used by `average`
+}
 
 /** One marker as `measure.set` takes it. */
 export interface MarkerSetting {
   id: string;
   kind: MarkerKind;
-  channel?: string; // the channel the marker reads; the stream's first when unset
+  channel?: string; // the channel the marker reads; the trace's channel when unset
   x?: number;
   of?: string;
   db?: number;
   reference?: string;
   track?: boolean;
   trace?: string; // the memory slot the marker sits on; the live trace when unset
+  trace_no?: number; // the layer-2 trace the live marker sits on, 1–6; trace 1 when unset
 }
 
 /** The settings of one stream. */
 export interface StreamSettings {
-  trace_mode: TraceMode;
-  average_count: number;
+  traces: TraceSetting[]; // the layer-2 traces 1–6
   excursion: number;
   markers: MarkerSetting[];
   memory_math?: string; // the memory slot the live trace is divided by; none when unset
@@ -50,12 +58,23 @@ export interface Readout {
   trace?: string; // the memory slot the marker is on; the live trace when unset
 }
 
-/** The `measure` field of a processed frame's header. */
-export interface MeasureHeader {
-  trace_mode: TraceMode;
+/** One non-blank trace's entry in the `measure` header (doc/protocol.md#layer-2). */
+export interface TraceEntry {
+  id: number;
+  source: string; // the trace's resolved channel id
+  mode: TraceMode;
   average_count: number;
   count: number;
   sweeps: number;
+}
+
+/** The `measure` field of a processed frame's header. */
+export interface MeasureHeader {
+  traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
+  trace_mode?: TraceMode; // the mirror of the lowest-numbered entry, absent when it has none
+  average_count?: number;
+  count?: number;
+  sweeps?: number;
   device_trace_mode?: string;
   markers: Readout[];
   memory_math?: { slot: string; reason: string } | null;
@@ -64,20 +83,38 @@ export interface MeasureHeader {
 /** The memory slots, in their order (doc/measurement.md#memory-traces). */
 export const memory_slots = ["MEM1", "MEM2", "MEM3", "MEM4"] as const;
 
+/** The six layer-2 traces, in their order (doc/measurement.md#traces). */
+export const trace_ids = [1, 2, 3, 4, 5, 6] as const;
+
 export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "clear_write", label: "Clear/write" },
   { id: "average", label: "Average" },
   { id: "max_hold", label: "Max hold" },
   { id: "min_hold", label: "Min hold" },
+  { id: "view", label: "View" },
+  { id: "blank", label: "Blank" },
 ];
 
 /**
- * The settings of a stream nobody changed yet.
+ * The settings of a stream nobody changed yet: trace 1 clear/write on the stream's first channel, traces 2–6 blank.
  *
- * @return clear/write, average count 10, excursion 6 dB, no markers
+ * @return the defaults
  */
 export function defaultSettings(): StreamSettings {
-  return { trace_mode: "clear_write", average_count: 10, excursion: 6, markers: [] };
+  const traces: TraceSetting[] = trace_ids.map((id) => ({ id, source: "", mode: id === 1 ? "clear_write" : "blank", count: 10 }));
+  return { traces, excursion: 6, markers: [] };
+}
+
+/**
+ * The trace numbers the tile draws: the non-blank ones minus the hidden (doc/webui.md#layer-2).
+ *
+ * @param traces the settings' traces
+ * @param hidden the traces the user switched off
+ *
+ * @return the shown trace numbers, in trace order
+ */
+export function shownTraces(traces: TraceSetting[], hidden: number[]): number[] {
+  return traces.filter((trace) => trace.mode !== "blank" && !hidden.includes(trace.id)).map((trace) => trace.id);
 }
 
 /**
@@ -112,7 +149,8 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
 
 /**
  * Adds a marker; next peak, peak left, peak right and N dB down are relative to a marker (the newest by default), and
- * need one. A `noise` marker takes the x it is placed at.
+ * need one, inheriting its trace number and channel so their `of` and `reference` resolve on the same channel. A
+ * `noise` marker takes the x it is placed at; Peak, Min, Noise and the frequency field's marker sit on trace 1.
  *
  * @param markers the markers
  * @param kind the kind
@@ -123,7 +161,15 @@ export function nextMarkerId(markers: MarkerSetting[]): string {
  */
 export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: number, of = markers.at(-1)?.id): MarkerSetting[] {
   const id = nextMarkerId(markers);
-  const known = markers.some((marker) => marker.id === of);
+  const source = markers.find((marker) => marker.id === of);
+  const known = source !== undefined;
+  const inherited: Pick<MarkerSetting, "channel" | "trace_no"> = {};
+  if (source?.channel !== undefined) {
+    inherited.channel = source.channel;
+  }
+  if (source?.trace_no !== undefined) {
+    inherited.trace_no = source.trace_no;
+  }
   switch (kind) {
     case "peak":
     case "min":
@@ -134,9 +180,9 @@ export function addMarker(markers: MarkerSetting[], kind: MarkerKind, value?: nu
     case "next_peak":
     case "peak_left":
     case "peak_right":
-      return known ? [...markers, { id, kind, of }] : markers;
+      return known ? [...markers, { id, kind, ...inherited, of }] : markers;
     case "ndb":
-      return known ? [...markers, { id, kind, of, db: value ?? 3 }] : markers;
+      return known ? [...markers, { id, kind, ...inherited, of, db: value ?? 3 }] : markers;
   }
 }
 
@@ -201,22 +247,49 @@ export function setMarkerTrace(markers: MarkerSetting[], id: string, trace: stri
 }
 
 /**
+ * Sets the layer-2 trace a live marker sits on: its readout is on that trace's result (doc/measurement.md#markers).
+ *
+ * @param markers the markers
+ * @param id the marker
+ * @param traceNo the trace number, 1–6
+ *
+ * @return the new list
+ */
+export function setMarkerTraceNo(markers: MarkerSetting[], id: string, traceNo: number): MarkerSetting[] {
+  return markers.map((marker) => (marker.id === id ? { ...marker, trace: undefined, trace_no: traceNo } : marker));
+}
+
+/**
+ * The trace a marker's row select shows: its memory slot, or its layer-2 trace as `T1`–`T6`.
+ *
+ * @param marker the marker
+ *
+ * @return the select's value
+ */
+export function markerPlace(marker: MarkerSetting): string {
+  return marker.trace ?? `T${marker.trace_no ?? 1}`;
+}
+
+/**
  * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
  * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
- * new `x` marker is added when the stream has none (doc/webui.md#layer-2). A VNA tile passes its shown channel, so the
- * placed marker reads that channel; the trace views pass none and the marker keeps its channel.
+ * new `x` marker is added when the stream has none (doc/webui.md#layer-2). A placed marker keeps its channel and trace
+ * number; a new one takes the channel and trace number passed, the stream's default trace when none is (a trace view's
+ * click keeps the marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
  *
  * @param markers the markers
  * @param activeId the active marker's id, or "" for none
  * @param x the x to place at, in the frame's x unit
  * @param channel the channel to place on, or undefined to keep the marker's
+ * @param traceNo the layer-2 trace a new marker sits on, or undefined for the stream's default (trace 1)
  *
  * @return the new list
  */
-export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string): MarkerSetting[] {
+export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string, traceNo?: number): MarkerSetting[] {
   const placed = channel === undefined ? {} : { channel };
   if (activeId === "") {
-    return [...markers, { id: nextMarkerId(markers), kind: "x", ...placed, x }];
+    const onTrace = traceNo === undefined ? {} : { trace_no: traceNo };
+    return [...markers, { id: nextMarkerId(markers), kind: "x", ...placed, ...onTrace, x }];
   }
   return markers.map((marker) => {
     if (marker.id !== activeId) {
@@ -225,7 +298,7 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
     if (marker.kind === "x" || marker.kind === "noise") {
       return { ...marker, ...placed, x };
     }
-    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference };
+    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no };
   });
 }
 
@@ -359,31 +432,50 @@ export function windowCentre(schema: SchemaJson, values: Record<string, JsonValu
 }
 
 /**
- * The layer-2 state as the provenance line shows it: `average 7/10`, `max hold 12 of 14 sweeps`, `on device average`.
+ * The layer-2 state as the provenance line shows it: one numbered segment per trace that processes — `T1 average 7/10`,
+ * `T2 max hold 12 of 14 sweeps`, `T3 view` — and a separate trailing `on device average` segment. A view segment
+ * carries no count: its frozen count stays in the header entry.
  *
  * @param measure the header field
  *
- * @return the text, empty under clear/write
+ * @return the segments, empty when no trace processes
  */
-export function measureLabel(measure: MeasureHeader | null): string {
-  if (measure === null || measure.trace_mode === "clear_write") {
-    return "";
+export function measureSegments(measure: MeasureHeader | null): string[] {
+  if (measure === null) {
+    return [];
   }
-  const missed = measure.sweeps > measure.count;
-  let text: string;
-  if (measure.trace_mode === "average") {
-    text = `average ${Math.min(measure.count, measure.average_count)}/${measure.average_count}`;
-    if (missed) {
-      text += `, ${measure.sweeps - measure.count} sweeps missed`;
+  const segments: string[] = [];
+  for (const entry of measure.traces) {
+    const missed = entry.sweeps > entry.count;
+    switch (entry.mode) {
+      case "average": {
+        let text = `T${entry.id} average ${Math.min(entry.count, entry.average_count)}/${entry.average_count}`;
+        if (missed) {
+          text += `, ${entry.sweeps - entry.count} sweeps missed`;
+        }
+        segments.push(text);
+        break;
+      }
+      case "max_hold":
+      case "min_hold": {
+        const name = entry.mode === "max_hold" ? "max hold" : "min hold";
+        segments.push(
+          missed ? `T${entry.id} ${name} ${entry.count} of ${entry.sweeps} sweeps` : `T${entry.id} ${name} ${entry.count} ${entry.count === 1 ? "sweep" : "sweeps"}`,
+        );
+        break;
+      }
+      case "view":
+        segments.push(`T${entry.id} view`);
+        break;
+      case "clear_write":
+      case "blank":
+        break; // a clear_write trace does not process and a blank one carries no entry
     }
-  } else {
-    const name = measure.trace_mode === "max_hold" ? "max hold" : "min hold";
-    text = missed ? `${name} ${measure.count} of ${measure.sweeps} sweeps` : `${name} ${measure.count} ${measure.count === 1 ? "sweep" : "sweeps"}`;
   }
   if (measure.device_trace_mode !== undefined) {
-    text += ` on device ${measure.device_trace_mode.replace("_", " ")}`;
+    segments.push(`on device ${measure.device_trace_mode.replace("_", " ")}`);
   }
-  return text;
+  return segments;
 }
 
 /**
@@ -451,7 +543,7 @@ export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, deviceNa
     const clock = clockOf(memory.frame);
     return clock === "" ? memory.slot : `${memory.slot} · ${clock}`;
   });
-  return [deviceName, clockOf(frame), `sweep ${sweep}`, measureLabel(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
+  return [deviceName, clockOf(frame), `sweep ${sweep}`, ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
     .filter((part) => part !== "")
     .join(" · ");
 }
@@ -532,17 +624,21 @@ function levelText(y: Readout["y"], unit: string): string {
 }
 
 /**
- * The marker table of a frame's readouts.
+ * The marker table of a frame's readouts. The trace column joins the marker's setting by its id: the memory slot it
+ * sits on, or the layer-2 trace `T1`–`T6` it sits on — the readout carries no trace number.
  *
  * @param readouts the readouts
  * @param xUnit the frame's x unit
+ * @param markers the marker settings, by id
  *
  * @return one row per marker
  */
-export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
+export function markerRows(readouts: Readout[], xUnit: string, markers: MarkerSetting[]): MarkerRow[] {
   return readouts.map((readout) => {
+    const setting = markers.find((marker) => marker.id === readout.id);
+    const trace = setting?.trace ?? `T${setting?.trace_no ?? 1}`;
     if (!readout.found) {
-      return { id: readout.id, trace: readout.trace ?? "live", x: "not found", y: "", delta: "", extra: "", warnings: readout.warnings.join("; ") };
+      return { id: readout.id, trace, x: "not found", y: "", delta: "", extra: "", warnings: readout.warnings.join("; ") };
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined ? `Δ ${formatQuantity(readout.dx, xUnit, 6)}, ${readout.dy >= 0 ? "+" : ""}${readout.dy.toFixed(2)} dB` : "";
@@ -554,7 +650,7 @@ export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
           : "";
     return {
       id: readout.id,
-      trace: readout.trace ?? "live",
+      trace,
       x: formatQuantity(readout.x ?? 0, xUnit, 6),
       y: levelText(readout.y, readout.unit),
       delta,
@@ -562,4 +658,42 @@ export function markerRows(readouts: Readout[], xUnit: string): MarkerRow[] {
       warnings: readout.warnings.join("; "),
     };
   });
+}
+
+/**
+ * The frame channel index a live marker's readout sits on (doc/webui.md#layer-2): its `channel` by id, else the
+ * delivered channel of its trace — the header entry's position — else the first channel with its trace's source id,
+ * which is what a `trace_no` naming a blank trace reads.
+ *
+ * @param readout the readout
+ * @param setting the marker's setting, when the frame's readouts have one
+ * @param channelIds the frame's channel ids, in order
+ * @param header the frame's `measure` header
+ * @param traces the settings' traces
+ * @param firstChannel the stream's first channel's id
+ *
+ * @return the index, or null when the marker sits on a memory or no channel resolves
+ */
+export function readoutChannelIndex(
+  readout: Readout,
+  setting: MarkerSetting | undefined,
+  channelIds: string[],
+  header: MeasureHeader | null,
+  traces: TraceSetting[],
+  firstChannel: string,
+): number | null {
+  if (!readout.found || (setting?.trace !== undefined && setting.trace !== "")) {
+    return null;
+  }
+  if (setting?.channel !== undefined && setting.channel !== "") {
+    return channelIds.includes(setting.channel) ? channelIds.indexOf(setting.channel) : null;
+  }
+  const traceNo = setting?.trace_no ?? 1;
+  const entry = header?.traces.findIndex((candidate) => candidate.id === traceNo) ?? -1;
+  if (entry >= 0) {
+    return entry;
+  }
+  const spec = traces[traceNo - 1];
+  const source = spec?.source === undefined || spec.source === "" ? firstChannel : spec.source;
+  return channelIds.includes(source) ? channelIds.indexOf(source) : null;
 }

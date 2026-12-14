@@ -1,0 +1,354 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import uPlot from "uplot";
+  import "uplot/dist/uPlot.min.css";
+  import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
+  import { frameX, type MarkerSetting } from "./lib/measure";
+  import { formatQuantity } from "./lib/format";
+  import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
+  import type { PlotUnit } from "./lib/plot";
+
+  // One plot of a trace view (doc/webui.md#layer-2): the uPlot instance of one PlotUnit, the markers drawn on it, and
+  // the pointer and keyboard interaction; the view computes the units and applies what a click or a key asks for.
+  let {
+    unit,
+    scheme,
+    stale,
+    streamId,
+    label,
+    markers,
+    activeId,
+    onDown,
+    onMove,
+    onUp,
+    onKey,
+    onScale,
+    register,
+  }: {
+    unit: PlotUnit;
+    scheme: "light" | "dark";
+    stale: boolean;
+    streamId: string;
+    label: string;
+    markers: MarkerSetting[];
+    activeId: string;
+    onDown: (id: string) => void;
+    onMove: (id: string, x: number) => void;
+    onUp: (id: string, x: number | null, dragged: boolean) => void;
+    onKey: (action: NonNullable<KeyAction>) => void;
+    onScale?: (plot: uPlot) => void;
+    register?: (plot: uPlot | null) => void;
+  } = $props();
+
+  let container = $state<HTMLDivElement | null>(null);
+  // The uPlot instance and the key it was built with (units, level axis and colour scheme): any change rebuilds it.
+  let plot: uPlot | null = null;
+  let plotKey = "";
+  let plotXUnit = "";
+  let dragId = "";
+  let downClientX = 0;
+  let dragged = false;
+  let observer: ResizeObserver | null = null;
+
+  onMount(() => {
+    observer = new ResizeObserver(() => {
+      const el = container;
+      if (el !== null && plot !== null) {
+        plot.setSize({ width: el.clientWidth, height: el.clientHeight });
+      }
+    });
+    if (container !== null) {
+      observer.observe(container);
+    }
+    return () => {
+      observer?.disconnect();
+      plot?.destroy();
+      plot = null;
+      plotKey = "";
+      register?.(null);
+    };
+  });
+
+  $effect(() => {
+    const el = container;
+    const current = unit;
+    if (el === null) {
+      return;
+    }
+    plotXUnit = current.data.xUnit;
+    const key = [
+      current.key,
+      current.data.xUnit,
+      ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}`),
+      current.axis === null ? "auto" : `${current.axis.min},${current.axis.max}`,
+      scheme,
+    ].join("|");
+    if (plot === null || key !== plotKey) {
+      plot?.destroy();
+      plotKey = key;
+      plot = new uPlot(plotOptions(current, el.clientWidth, el.clientHeight), uPlotData(current), el);
+      register?.(plot);
+    } else {
+      plot.setData(uPlotData(current));
+    }
+    // The x scale snaps to the data extent (uPlot pads only y), so these are the window the axis shows.
+    el.dataset.xMin = String(plot.scales.x.min ?? "");
+    el.dataset.xMax = String(plot.scales.x.max ?? "");
+    el.dataset.yMin = String(plot.scales.y.min ?? "");
+    el.dataset.yMax = String(plot.scales.y.max ?? "");
+    el.dataset.memory = current.memoryNames.map((memory) => memory.slot).join(",");
+    el.dataset.series = String(current.data.series.length);
+    el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests of doc/webui.md#tests
+  });
+
+  /**
+   * Reads one colour from the CSS custom properties of the current scheme (src/styles.css), so the plot follows the
+   * scheme; a property that is not set falls back to `fallback`.
+   *
+   * @param name the custom property to read
+   * @param fallback the colour to use when the property is unset
+   *
+   * @return the colour
+   */
+  function plotColor(name: string, fallback: string): string {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value === "" ? fallback : value;
+  }
+
+  /**
+   * The uPlot options of one unit: the x axis with the scaled unit as its label, the y axis with the channel unit and,
+   * when the level axis holds one, the fixed display range, and one series per channel in its colour slot. The grid,
+   * axis and trace colours come from the CSS custom properties of the current scheme (doc/plan.md#p5l).
+   *
+   * @param current the plot unit
+   * @param width the container width in CSS pixels
+   * @param height the container height in CSS pixels
+   *
+   * @return the uPlot options
+   */
+  function plotOptions(current: PlotUnit, width: number, height: number): uPlot.Options {
+    const data = current.data;
+    const scales: uPlot.Scales = { x: { time: false } };
+    if (current.axis !== null) {
+      scales.y = { range: [current.axis.min, current.axis.max] };
+    }
+    const grid = plotColor("--uplot-grid", "#c9ccd2");
+    const axis_color = plotColor("--uplot-axis", "#5a6068");
+    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawMarkers] };
+    if (onScale !== undefined) {
+      // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom
+      // (doc/webui.md#layer-2, #tests).
+      hooks.setScale = [(u, key) => {
+        if (key === "x") {
+          if (container !== null) {
+            container.dataset.xMin = String(u.scales.x.min ?? "");
+            container.dataset.xMax = String(u.scales.x.max ?? "");
+          }
+          onScale(u);
+        }
+      }];
+    }
+    return {
+      width,
+      height,
+      // uPlot's x scale is a time scale by default; a spectrum's x axis is a frequency, not a timestamp.
+      scales,
+      // The y axis and the right edge have fixed sizes, so a waterfall tile above or below lines up with the plot area.
+      padding: [8, plot_padding_right, 0, 0],
+      // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
+      legend: { show: false },
+      hooks,
+      series: [
+        {},
+        ...data.series.map((series, index) => ({
+          label: series.id,
+          stroke: plotColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8"),
+          width: 1,
+          ...(series.dashed === true ? { dash: [4, 4] } : {}),
+        })),
+      ],
+      axes: [
+        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color } },
+        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color } },
+      ],
+    };
+  }
+
+  /**
+   * Paints the layer-2 markers: a small triangle above each marker's point and its name; an N dB down marker is a bar
+   * between its two crossings, named at its right end.
+   *
+   * @param u the plot
+   */
+  function drawMarkers(u: uPlot): void {
+    const ctx = u.ctx;
+    const ratio = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.fillStyle = plotColor("--text", "#1b1f24");
+    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.textAlign = "center";
+    // The name of each drawn memory at its line's last point (doc/webui.md#layer-2).
+    for (const name of unit.memoryNames) {
+      const cx = u.valToPos(name.x, "x", true);
+      const cy = u.valToPos(name.y, "y", true);
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        ctx.fillText(name.slot, cx, cy - 4 * ratio);
+      }
+    }
+    for (const marker of unit.markers) {
+      const cx = u.valToPos(marker.x, "x", true);
+      const cy = u.valToPos(marker.y, "y", true);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+        continue;
+      }
+      const size = 5 * ratio;
+      if (marker.left !== undefined && marker.right !== undefined) {
+        const left = u.valToPos(marker.left, "x", true);
+        const right = u.valToPos(marker.right, "x", true);
+        ctx.fillRect(left, cy - ratio, Math.max(right - left, ratio), 2 * ratio);
+        ctx.fillRect(left - ratio, cy - size, 2 * ratio, 2 * size);
+        ctx.fillRect(right - ratio, cy - size, 2 * ratio, 2 * size);
+        ctx.textAlign = "left";
+        ctx.fillText(marker.id, right + 2 * size, cy + 4 * ratio);
+        ctx.textAlign = "center";
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 2 * ratio);
+      ctx.lineTo(cx - size, cy - 2 * ratio - 1.6 * size);
+      ctx.lineTo(cx + size, cy - 2 * ratio - 1.6 * size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
+      // A noise marker carries its density under the point (doc/webui.md#layer-2).
+      if (marker.noise !== undefined) {
+        ctx.fillText(formatQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * The data array uPlot takes: the x values first, then one array per channel.
+   *
+   * @param current the plot unit
+   *
+   * @return the aligned data
+   */
+  function uPlotData(current: PlotUnit): uPlot.AlignedData {
+    return [current.data.x, ...current.data.series.map((series) => series.values)];
+  }
+
+  /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
+  function frameXAt(event: PointerEvent): number | null {
+    if (plot === null) {
+      return null;
+    }
+    const rect = plot.root.getBoundingClientRect();
+    const value = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
+  }
+
+  /** The id of the drawn marker whose x lies within one point of the pointer's, or "" for none. */
+  function markerAt(event: PointerEvent): string {
+    const xs = unit.data.x;
+    if (plot === null || xs.length < 2 || unit.markers.length === 0) {
+      return "";
+    }
+    const rect = plot.root.getBoundingClientRect();
+    const x = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
+    if (!Number.isFinite(x)) {
+      return "";
+    }
+    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    let best = "";
+    let bestDistance = spacing;
+    for (const marker of unit.markers) {
+      const distance = Math.abs(marker.x - x);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = marker.id;
+      }
+    }
+    return best;
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    downClientX = event.clientX;
+    dragged = false;
+    dragId = markerAt(event);
+    if (dragId !== "") {
+      onDown(dragId);
+    }
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (Math.abs(event.clientX - downClientX) > 3) {
+      dragged = true;
+    }
+    if (dragId === "" || !dragged) {
+      return;
+    }
+    const x = frameXAt(event);
+    if (x !== null) {
+      onMove(dragId, x);
+    }
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    if (!dragged) {
+      onUp(dragId, frameXAt(event), false);
+    }
+    dragId = "";
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (unit.xs.length === 0) {
+      return;
+    }
+    const activeReadout = unit.readouts.find((readout) => readout.id === activeId);
+    const context: KeyContext = {
+      markers,
+      activeId,
+      activeX: activeReadout !== undefined && activeReadout.found ? (activeReadout.x ?? null) : null,
+      step: unit.xs.length > 1 ? unit.xs[1] - unit.xs[0] : 0,
+      window: unit.xs[unit.xs.length - 1] - unit.xs[0],
+      centre: (unit.xs[0] + unit.xs[unit.xs.length - 1]) / 2,
+    };
+    const action = keyAction(event.key, event.shiftKey, context);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    onKey(action);
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<div
+  bind:this={container}
+  class="plot-canvas"
+  data-stream={streamId}
+  data-stale={stale ? "true" : "false"}
+  role="application"
+  aria-label={`${label} plot; the arrow keys move the marker`}
+  tabindex="0"
+  title={key_help}
+  onpointerdown={onPointerDown}
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+  onpointerleave={() => (dragId = "")}
+  onkeydown={onKeyDown}
+></div>
+
+<style>
+  .plot-canvas {
+    width: 100%;
+    /* The spectrum plot is the centre of the device view (doc/plan.md#p5l): it fills the space the layout leaves it. */
+    flex: 1;
+    min-height: 0;
+  }
+  .plot-canvas[data-stale="true"] {
+    opacity: 0.35;
+  }
+</style>

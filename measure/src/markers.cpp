@@ -509,8 +509,9 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
 
 } // namespace
 
-std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<MarkerSpec> const &markers,
-                                      Provenance const &prov, double excursion, TraceMode trace_mode) {
+std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
+                                      std::vector<MarkerSpec> const &markers, std::vector<MarkerPlace> const &places,
+                                      double excursion) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
   std::vector<std::optional<Trace>> traces(frame.channels.size()); // prepared on first use
@@ -518,6 +519,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
   placed.reserve(markers.size());
   // The point-spacing warning compares an x spacing to the RBW, so it only means something on a frequency axis.
   bool const hz_axis = frame.x.unit == "Hz";
+  Provenance prov = provenance_inputs(frame, schema);
   auto const placed_of = [&markers, &placed](std::string const &id) -> Placed const * {
     for (auto [index, marker] : enumerate(markers | std::views::take(placed.size()))) {
       if (marker.id == id) {
@@ -526,34 +528,37 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, std::vector<Ma
     }
     return nullptr;
   };
-  for (MarkerSpec const &spec : markers) {
+  for (auto [position, spec] : enumerate(markers)) {
     Readout readout{.id = spec.id, .channel = spec.channel, .trace = spec.trace, .unit = {}, .found = false, .x = 0,
                     .y = {}, .value = {}, .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {}, .warnings = {}};
-    auto const channel = spec.channel.empty()
-                             ? frame.channels.begin()
-                             : std::ranges::find(frame.channels, spec.channel, &device::Channel::id);
-    if (channel == frame.channels.end()) {
+    MarkerPlace const &spot = places[static_cast<std::size_t>(position)];
+    if (!spot.channel.has_value()) {
       readouts.push_back(std::move(readout));
       placed.emplace_back();
       continue;
     }
-    auto const channel_index = static_cast<std::size_t>(channel - frame.channels.begin());
+    auto const channel_index = spot.channel.value();
+    device::Channel const &channel = frame.channels[channel_index];
     std::optional<Trace> &slot = traces[channel_index];
     if (!slot.has_value()) {
-      slot = prepare(frame, *channel);
+      slot = prepare(frame, channel);
     }
     Trace const &trace = *slot;
-    readout.channel = channel->id;
-    readout.unit = channel->unit;
+    readout.channel = channel.id;
+    readout.unit = channel.unit;
+    // The noise density reads the detector of the channel the marker reads (doc/measurement.md#noise-marker).
+    prov.detector = detector_of(frame, schema, channel.id);
     Placed const where = place(spec, trace, placed_of(spec.of), excursion, readout);
     if (where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
         spacing_at(trace, where.index) > *prov.rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);
     }
     if (where.found && spec.kind == MarkerKind::noise) {
-      readout.noise = noise_density(trace, where.index, prov, trace_mode, readout.warnings);
+      readout.noise = noise_density(trace, where.index, prov, spot.mode, readout.warnings);
     }
-    if (Placed const *reference = placed_of(spec.reference); where.found && reference != nullptr && reference->found) {
+    // A reference on another channel is found, without dx and dy (doc/measurement.md#markers).
+    if (Placed const *reference = placed_of(spec.reference);
+        where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
     }

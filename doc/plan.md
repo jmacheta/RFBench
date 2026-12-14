@@ -782,7 +782,7 @@ Extensions:
   2026-12-14: the alignment (1.85 s, clears `alignment_needed`) and the source round trip pass (external without a
   reference: 3009, stays internal); the spectrum path reports no overrange even with the trace saturated; GNSS and
   position are unverified (no antenna).
-- Q7k: FSH minor settings and the FSH's own marker results. [x] 05ad7b6 (2026-12-14; hardware tests not run, see below).
+- Q7k: FSH minor settings and the FSH's own marker results. [x] 05ad7b6, daaef41 (2026-12-14).
   Delivers, per the owner's decisions (fsh.md §2–§5, device model §5 "Device marker results", measurement.md): the
   settings `freq.offset` (`shapes_data` — it shifts the measurement window, the read-back center already carries it),
   `sweep.center_step`, `display.ref_position` (the bench unit takes 0 although the manual says 1–10 and rounds to whole
@@ -799,9 +799,29 @@ Extensions:
   with the sample detector and +0.51 ± 0.55 dB with the RMS detector: the 2.51 dB correction stands, no `measure/`
   change; the counter-vs-signal comparison is **not runnable on this bench** — the tracking generator is undefined in
   `SAN` (−113, queries unanswered, M28) — so the counter test checks protocol and no-value answers only. The Q7k
-  hardware tests (two basic, one advanced) and the six unit tests replaying their recordings are written but **not run
-  on the bench yet** — the hardware went away on the 2026-12-14 evening, before those sessions were recorded
-  (fsh.md §5).
+  hardware tests (two basic, one advanced) pass on the 2026-12-14 evening bench, and the six unit tests replay their
+  recordings. daaef41: a pause no longer aborts a query in flight — its late reply had become the marker save reply.
+- Q7m: traces — several layer-2 traces per stream, a Traces tab, overlay or one plot per trace. [ ]
+  The owner's request (2026-12-14): each trace has a detector and a trace mode on the reference instruments; a separate
+  tab should manage traces; with more traces, each on its own plot and all on one plot. Delivers (design in
+  measurement.md#traces, protocol.md#layer-2, webui.md#layer-2, device_model.md §5 Device traces): per (client,
+  stream) layer 2 holds traces 1–6 — source channel, mode `clear_write`/`average`/`max_hold`/`min_hold`/`view`/`blank`,
+  own average count, colour slot — processed per trace on its source channel (two traces on one channel need no device
+  trace); the processed frame carries one channel per non-blank trace plus the unsourced raw ones; markers carry a
+  trace number (default 1) and read on that trace's result; memories store from a trace (`measure.store` `trace`,
+  default 1) and record its mode and number; `measure.set` gains `traces` (the old `trace_mode`/`average_count` set
+  trace 1, protocol version stays 1) and the header gains the per-trace `traces` entries with the Q6 top-level fields
+  as the lowest-numbered non-blank trace's mirror; the card's Traces key opens the Traces tab (trace rows with source,
+  the device's per-channel detector, mode, count, show; the device's enable and trace-mode rows; the memory rows moved
+  from the Measure key) and a trace tile switches overlay (default) or split (one plot per shown trace, shared x zoom),
+  stored in the tile layout, the stylesheet's trace colours extended to six per scheme. Tags: `spectrum.trace_enabled`
+  on `trace[n].enabled` and `spectrum.detector` on
+  `trace[n].detector` — the RSA's and the sim's code change is the tags only. No hardware: everything on the sim.
+  Verification: `measure/` unit tests (two traces on one source: clear write and max hold; per-trace average counts;
+  blank not computed; view frozen; a marker on trace 2; store from a trace), the server's protocol tests (the `traces`
+  settings and their refusals, the legacy migration, the per-trace header, the store's trace), Vitest for the panel
+  models and Playwright e2e (`traces.spec.ts`: the Traces tab, overlay vs split, a marker on trace 2); each new test
+  break-checked once.
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]

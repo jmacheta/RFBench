@@ -68,7 +68,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     device code —, Transducers, Position — the five `device.position` values, read-only —, and More for everything
     a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
     its group's fields inside the card and closes the group that was open, Escape closes it. The card also holds the Details
-    key and, for a schema with a trace stream, the Measure key of layer 2 (Layer 2 below).
+    key and, for a schema with a trace stream, the Measure and Traces keys of layer 2 (Layer 2 below).
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
     which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
@@ -139,14 +139,14 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
 Nothing is device-specific: it works on every trace stream.
 
-- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the trace mode, the average count, the
-  peak excursion, the
-  markers and the trace math (`memory_math`: none or a memory slot MEM1–MEM4), held in the browser and sent whole with
-  `measure.set` on every change. Which memory slots are drawn beside the live trace is browser-side per session (the
-  Measure key's Show checkboxes); the slots' files arrive with the answer of their store or load. A new session (the
-  device watched again) starts with none.
+- **Settings** (`lib/measure.svelte.ts`): per device session and trace stream, the layer-2 traces (number, source,
+  mode, average count — `traces`), the peak excursion, the
+  markers (each with its trace number) and the trace math (`memory_math`: none or a memory slot MEM1–MEM4), held in the
+  browser and sent whole with `measure.set` on every change. Which traces and which memory slots are drawn is
+  browser-side per session (the Traces tab's Show checkboxes); the slots' files arrive with the answer of their store or
+  load. A new session (the device watched again) starts with none.
 - **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
-  stream; Trace (Clear/write, Average, Max hold, Min hold), the average count and Reset (`measure.reset`); a **Marker →**
+  stream; the trace mode, the average count and Reset are in the Traces tab below; a **Marker →**
   menu that acts on the active marker — **Center** and **Reference level** write its x and y to the device (ordinary
   parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`; they show when the schema
   carries a writable tag — a device without the tag or with a read-only reference level shows no action — and are
@@ -160,28 +160,65 @@ Nothing is device-specific: it works on every trace stream.
   Noise add a marker: Noise adds a `noise` marker (doc/measurement.md#noise-marker) at the window's centre — the
   parameter tagged `spectrum.center`, else the midpoint of `spectrum.start` and `spectrum.stop` — fixed there for the
   user to drag onto the noise; Excursion sets the
-  peak excursion of next peak, peak left and peak right (dB, default 6); a frequency field adds an `x` marker. The
+  peak excursion of next peak, peak left and peak right (dB, default 6); a frequency field adds an `x` marker. Every
+  added marker carries its trace: the relative additions — next peak, peak left, peak right, Delta, N dB down — inherit
+  the active marker's trace number and channel, so their `of` and `reference` resolve on the same channel, and Peak, Min,
+  Noise and the frequency field's marker sit on trace 1. The
   active marker is the one whose name was clicked, or the newest one: adding a marker makes it active. Each marker row
   has the marker's name (click: active), its rule (`, fixed` when it does not track), a track checkbox for the searching
-  kinds (peak, min, next peak, peak left, peak right), a Δ select (the marker it is a delta to, or none) and a Delete
+  kinds (peak, min, next peak, peak left, peak right), a Δ select (the marker it is a delta to, or none), a trace select
+  (the layer-2 trace it sits on, `T1`–`T6`, or a memory slot MEM1–MEM4: `trace_no` or `trace` of
+  doc/protocol.md#layer-2) and a Delete
   button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
   markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own, except the
   Marker → Center and Reference level writes, which need it.
-- **Memory** (the Measure key's Memory row, `src/MeasureControls.svelte`): one row per slot MEM1–MEM4 — the name, a Store
+- **Traces key** of the card, next to Measure (`src/TracesControls.svelte`), for a schema with a trace stream: the
+  same stream select — the Measure key's chosen stream, shared per session — then the **Traces tab**. Trace rows, one per trace 1–6 (doc/measurement.md#traces): its number in
+  its colour (the n-th of six `--uplot-trace-n` colours), a source select (the stream's channels), the source channel's
+  device detector as a device control — the parameter tagged `spectrum.detector` whose id is `detector` for `trace[1]`
+  and `trace[n].detector` for `trace[n]` (device model §5 Device traces), read-only without control — the mode select
+  (Clear/write, Average, Max hold, Min hold, View, Blank), the average count (for Average) and a Show checkbox (which
+  traces the tile draws, browser-side per session; every non-blank trace is shown by default); a source channel the
+  schema carries no detector parameter for (the sim's `trace[2]`; an S-parameter channel shows none either) shows no
+  detector control.
+  A Reset button (`measure.reset`) restarting every trace. The tab applies to every trace stream, S-parameter streams
+  included: their channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and the tab
+  sources them like any channel. Then the
+  device's own rows, as device controls (writes, needing control) labelled as the device's: the trace enable switch of
+  each device channel but `trace[1]`, which is always delivered (`spectrum.trace_enabled`), its detector
+  (`spectrum.detector` per channel), the device trace mode
+  and the device sweep count (`spectrum.trace_mode`, `spectrum.average_count`) — the device's hold or average stays a
+  device parameter (doc/measurement.md#traces). Then the memory rows: one row per slot MEM1–MEM4 — the name, a Store
   button (`measure.store`), a Clear button (`measure.clear`), a Show checkbox (drawn beside the live trace), Save
-  (downloads the slot's file, `measure.save`) and Load (uploads a file, `measure.load`) — and a Math select (none, MEM1,
-  MEM2, MEM3, MEM4: `memory_math`). A refusal (a store with no frame yet, a load whose file does not fit the stream) shows as
-  the Measure key's error; a math that did not apply to the shown frame shows its reason under the Math select. The
+  (downloads the slot's file, `measure.save`) and Load (uploads a file, `measure.load`) — a "Store from" trace select
+  (`T1`–`T6`, default `T1`: the `trace` of the store) and a Math select (none, MEM1,
+  MEM2, MEM3, MEM4: `memory_math`). A refusal (a store with no frame yet or from a blank trace, a load whose file does
+  not fit the stream) shows as the tab's error; a math that did not apply to the shown frame shows its reason under the
+  Math select. The
   slot's file arrives with the answer of its store or load and is kept per session and stream — a page reload keeps no
-  files, the user loads them again; a marker row gains a
-  trace select (the live trace or a stored slot) so a marker can sit on a memory.
+  files, the user loads them again. The tab carries no trigger control: the trigger is per acquisition, not per trace
+  (device model §5 Trigger). `spectrum.trace_enabled` has no key of its own: the tag names no group, so its parameters
+  stay in More.
+- **Trace layout** (tile setting `trace_layout`): a tile of the trace view has a layout switch in the plot's caption —
+  **overlay** (every shown trace on one plot, the default) or **split** (one plot per shown trace, stacked, the same x
+  axis and x zoom: the plots share the x scale, so zooming one moves the others). The VNA views have no switch. The
+  layout is stored with the tile layout. In the split layout the raw channels no non-blank trace sources are drawn on the first
+  plot, a shown memory is drawn on every plot, and each plot draws the markers of its own trace — a marker with a
+  `channel` on the plot its channel resolves to, a marker on a memory on every plot's memory line, a marker whose
+  `trace_no` names a blank trace on the plot its fallback channel is drawn on, and a marker on a trace the tile does not
+  show on no plot; with no trace shown the split layout
+  draws on one plot what the overlay draws — the shown traces' channels and the appended raw ones. Every plot keeps its own level axis and follows
+  the tile's Autoscale checkbox; a click on any plot places the active marker at the clicked x, keeping its channel and
+  trace number.
 - **Placing and dragging** (`src/TraceView.svelte`, `src/VnaPlot.svelte`, `src/VnaChart.svelte`): a click on the plot
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
   marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
   it (its x follows the pointer, still fixed). The click and drag work on every trace view, the VNA views included: a
-  click places on the tile's shown channel — the stream's first when the tile shows none — and sets a new marker's
-  channel to it, and a tile draws the markers of its channel while the marker table lists all of the stream's.
+  trace view's click keeps the marker's channel and trace number, and a new marker sits on the stream's default trace —
+  in the split layout, on the plot's own trace — while a click on a VNA tile places on the tile's channel — the stream's first when the tile shows none — and sets a
+  new marker's channel to it; a VNA tile draws the markers of its channel while the marker table lists all of the
+  stream's.
 - **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
   point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
   the next peak to the right / left of the active marker (Peak right / Peak left), which becomes active; `p` adds a peak
@@ -192,20 +229,30 @@ Nothing is device-specific: it works on every trace stream.
   need an active marker — the Marker → writes, `c`, `↑`/`↓`, a move, a delete — are disabled when the stream has none.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
   marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
-  their magnitude in dB. A shown memory is drawn beside the live trace as a dashed line in its own colour with its name
+  their magnitude in dB. On a processed frame (a `measure` header with `traces`), the overlay draws one series per
+  shown trace's delivered channel in its trace's colour (the colour slot is the trace number, doc/measurement.md#traces)
+  and the raw channels it appends cycle the same six `--uplot-trace-n` colours, starting at the colour after the
+  highest-numbered shown trace's and wrapping within the six, colour 1 when no trace is shown; the split layout draws one plot
+  per shown trace. A trace's delivered channel is the frame's channel of the non-blank trace with that number, in the
+  order of the header's `traces` entries — a shared source delivers two channels of the same id, so the position, not
+  the id, ties a trace to its channel.
+  A shown memory is drawn beside the live trace as a dashed line in its own colour with its name
   (MEM1–MEM4) when its x axis equals the shown frame's — the same check as the trace math's axis rule — and is not drawn
-  otherwise; the plot container carries `data-memory` listing the shown slots; under an applied math
-  (`memory_math` with an empty reason) no memory is drawn and the plot's level axis
+  otherwise; the plot container carries `data-memory` listing the shown slots and `data-series` counting the series it
+  draws; under an applied math (`memory_math` with an empty reason) no memory is drawn and the plot's level axis
   scales to the result (a difference around 0 dB, not a level) instead of the device's fixed axis. A marker on a memory
   is drawn on that memory's line when the memory is drawn; the marker table lists every marker either way, with the
   trace it is on. Under the plot
   (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists
-  each marker: name, the trace it is on (the live trace or the slot MEM1–MEM4 it sits on), x, level (a complex value as
+  each marker: name, the trace it is on (the layer-2 trace `T1`–`T6` it sits on, or the memory slot MEM1–MEM4 — the
+  column joins the marker's setting `trace_no` or `trace` by its id, the readout carrying no trace number), x, level (a complex value as
   magnitude in dB and phase in degrees), Δx and Δy for a delta, left,
   right and bandwidth for N dB down, the noise density for a noise marker, `not found`, and the warnings.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
-  (`device_sweep_count`, otherwise `sequence`), the layer-2 state (`average 7/10`, `max hold 12 of 14 sweeps`, `on
-  device average`), each shown memory with its time (`MEM1 · 12:03:44`) and the calibration where present (the value of
+  (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
+  `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view` (a view segment carries no count — its frozen count stays
+  in the header entry), and a separate trailing segment `on device average`
+  where the frame's `device_trace_mode` names one — each shown memory with its time (`MEM1 · 12:03:44`) and the calibration where present (the value of
   the parameter tagged `vna.calibration` in the provenance, `uncalibrated` when the frame says so, and each transducer
   that is on). The Details key adds the full provenance under it.
 - The waterfall and every other view of the stream draw the processed frames, the frames the session receives.
@@ -279,7 +326,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   no saved default starts from it (`startPreset` in `lib/views.ts`).
 - Each tile has a Channel select, kept in the tile's settings (`channel`, and `unwrap`): one channel, or All on log mag,
   phase, VSWR and group delay. Without a setting a tile shows the first reflection (S11), and Mag + phase and Group
-  delay the first transmission (S21).
+  delay the first transmission (S21). A tile draws the first delivered channel of its id, also when a processed frame
+  delivers several of them — the positional trace tie and the overlay/split switch are the trace view's.
 - The cartesian views are uPlot plots with the trace view's axis sizes and colours; the dB axis rounds out to 10 dB,
   the unwrapped phase to 90°, so the axes do not move from frame to frame.
 - Smith and polar are drawn on a canvas at the device pixel ratio, in the `--uplot-*` colours of the scheme: the Smith
@@ -328,10 +376,13 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   order of the list, and
   `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, the new kinds min, peak
   left, peak right and noise added relative to the active marker, the Marker → Center and Reference level writes only
-  with the tag and control, the click and drag placement of a fixed `x` marker, the keyboard moves, the layer-2 label,
-  the provenance line with calibration and transducer, the marker table with complex, delta, N dB down, the noise
-  density and not found, the memory settings — the shown slots toggled per session, the file of a stored slot kept per
-  session and stream, the marker's trace select, the marker table's trace column and the provenance line's memory part
+  with the tag and control, the click and drag placement of a fixed `x` marker, the keyboard moves, the layer-2 label —
+  one numbered segment per processing trace —, the provenance line with calibration and transducer, the marker table
+  with complex, delta, N dB down, the noise
+  density and not found, the trace settings — the six default traces, a trace's mode, source and count edits, the
+  shown traces toggled per session, the marker's trace number and trace select, the marker table's trace column —, the
+  memory settings — the shown slots toggled per session, the file of a stored slot kept per
+  session and stream, the marker's trace select, the provenance line's memory part
   — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
@@ -386,7 +437,13 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   a drag moves it (fixed, out of window in a narrower window), the Marker → Center write moves the sim's centre, the
   keyboard moves the marker one point and `p` places it at the peak, the noise marker (detector `sample`) reads about
   −164 dBm/Hz, and a marker on the sim VNA's S11 reads its complex value;
-  `memory.spec.ts`, on its own server (port 18750, `sim:analyzer` and `sim:vna`) — a stored memory is drawn beside the
+  `traces.spec.ts`, on its own server (port 18850, `sim:analyzer`) — the Traces key opens the tab with the six trace
+  rows; the device rows write `trace[2].enabled` and trace 2 on `trace[2]` with Max hold: the overlay shows the held
+  line beside the plain one and the split layout one plot per shown trace, stacked with the same x window; a marker set
+  to T2 reads the held trace and the marker table names T2; a memory stored from T2 keeps its mode; and the screenshot
+  `test-results/traces-split.png` is made;
+  `memory.spec.ts`, on its own server (port 18750, `sim:analyzer` and `sim:vna`) — the memory rows of the Traces tab:
+  a stored memory is drawn beside the
   live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), data − memory reads ≈ 0 dB on an unchanged
   signal (a marker on the result), a VNA S21 data / memory reads ≈ 0 dB / 0° (a marker on S21), a memory saved and
   loaded back still reads ≈ 0 dB / 0°, a load of a file that is not a frame shows the refusal, and a math whose memory

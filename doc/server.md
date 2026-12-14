@@ -181,13 +181,14 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the bytes are shared by all clients. Steady-clock times (`busy` until) are converted to UTC when encoded; `time_point::max()` is encoded as `until: null`.
   The `device.run` response is queued before the manager mutex is released, and the `device.watch` response before the
   cached schema and values.
-- **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings, under the
+- **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings — the processor
+  keeps the state of every layer-2 trace 1–6 of the stream (doc/measurement.md#traces) — under the
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the
   client's processors. The `frame` event runs the processors of the watchers that receive the stream, on the runner
   thread under the mutex, and pushes each such client its own encoded frame; the device's frame is encoded once, only
   when a watcher without a processor (or a frame layer 2 does not use) needs it. Each `DeviceEntry` also holds a
   `measure::Memory` per (client, stream) — the client's memory slots MEM1–MEM4, each with the frame it holds, its
-  layer-2 trace mode and its provenance, and the last frame layer 2 processed for it on that stream — created by the
+  layer-2 trace mode, the trace number it was stored from and its provenance, and the last frame layer 2 processed for it on that stream — created by the
   frame fan-out when it first delivers a frame of that stream to the client, or by the first `measure.load` for that
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,

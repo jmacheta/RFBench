@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, controlWrite, OwnServer } from "./helpers";
+import { card, controlWrite, openGroup, OwnServer } from "./helpers";
 
 // Layer 2 on the sim analyzer (doc/measurement.md, doc/webui.md#layer-2): the power average narrows the noise, max hold
 // stays at or above every frame it held, the markers find the sim's tone (100 MHz, −40 dBm, doc/plugins/sim.md), next
@@ -121,6 +121,12 @@ async function openMeasure(page: Page): Promise<string> {
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker readouts" }).first().locator(`tr[data-marker="${id}"]`);
 
+/** Opens the Traces key and sets a trace's mode; the trace mode lives in the Traces tab since Q7m. */
+async function setTraceMode(page: Page, trace: number, mode: string): Promise<void> {
+  await openGroup(page, "Traces", card(page, address));
+  await page.getByLabel(`Mode of trace ${trace}`).selectOption(mode);
+}
+
 const markerList = (page: Page) => page.getByRole("list", { name: "Markers" });
 
 /** The sweep number of the provenance line. */
@@ -219,8 +225,8 @@ test("the average narrows the noise spread and max hold stays at or above every 
 
 test("the card sets the trace mode and the markers find the tone, the next peak, a delta and the 3 dB bandwidth", async ({ page }) => {
   await openMeasure(page);
-  await page.getByLabel("Layer-2 trace mode").selectOption("average");
-  await expect(line(page)).toContainText("average 10/10");
+  await setTraceMode(page, 1, "average");
+  await expect(line(page)).toContainText("T1 average 10/10");
   await expect(line(page)).toContainText("Sim");
   await expect(line(page)).toContainText(/sweep \d+/);
 
@@ -275,7 +281,7 @@ test("a marker that does not track stays at its frequency and is out of window i
 
 test("the active marker drives next peak, N dB down and delta", async ({ page }) => {
   await openMeasure(page);
-  await page.getByLabel("Layer-2 trace mode").selectOption("average");
+  await setTraceMode(page, 1, "average");
   await setExcursion(page, "0");
   await page.getByRole("button", { name: "Peak", exact: true }).click();
   await page.getByLabel("Marker frequency").fill("95 MHz");
@@ -304,11 +310,11 @@ test("the active marker drives next peak, N dB down and delta", async ({ page })
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
   const device = await openMeasure(page);
   await controlWrite(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
-  await page.getByLabel("Layer-2 trace mode").selectOption("max_hold");
+  await setTraceMode(page, 1, "max_hold");
   await page.getByRole("button", { name: "Peak", exact: true }).click();
-  await expect(line(page)).toContainText(/max hold ([6-9]|\d\d+) /);
+  await expect(line(page)).toContainText(/T1 max hold ([6-9]|\d\d+) /);
   await controlWrite(server, device, [["sweep.span", 10e6]]);
-  await expect(line(page)).toContainText(/max hold [1-5] /);
+  await expect(line(page)).toContainText(/T1 max hold [1-5] /);
 
   await page.getByRole("button", { name: "Preset 2×2" }).click();
   await expect(page.locator("section.tile")).toHaveCount(4);
@@ -322,7 +328,7 @@ test("a window change restarts a max hold and two tiles show the markers", async
 test("screenshots of averaging, max hold and three markers", async ({ page }) => {
   const device = await openMeasure(page);
   await page.getByRole("button", { name: "Preset 2 stacked" }).click();
-  await page.getByLabel("Layer-2 trace mode").selectOption("average");
+  await setTraceMode(page, 1, "average");
   // M2 is 3 dB down of M1; M1 made active again, M3 is its next peak at excursion 0, fixed where it was found.
   await setExcursion(page, "0");
   await page.getByRole("button", { name: "Peak", exact: true }).click();
@@ -333,10 +339,10 @@ test("screenshots of averaging, max hold and three markers", async ({ page }) =>
   await page.getByLabel("Delta of M3").selectOption("M1");
   await expect(row(page, "M2").locator(".extra")).toContainText("BW");
   await expect(row(page, "M3").locator(".delta")).toContainText("Δ");
-  await expect(line(page)).toContainText("average 10/10");
+  await expect(line(page)).toContainText("T1 average 10/10");
   await page.screenshot({ path: "test-results/measure-average.png" });
-  await page.getByLabel("Layer-2 trace mode").selectOption("max_hold");
-  await expect(line(page)).toContainText(/max hold \d\d+ /);
+  await setTraceMode(page, 1, "max_hold");
+  await expect(line(page)).toContainText(/T1 max hold \d\d+ /);
   await page.screenshot({ path: "test-results/measure-max-hold.png" });
   expect(device).not.toBe("");
 });

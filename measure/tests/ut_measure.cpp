@@ -1,6 +1,7 @@
 // Unit tests of layer 2 (doc/measurement.md): the power average, the max/min hold with its restart and sweep counter, the
 // markers on synthetic traces, and the settings check.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -67,24 +68,89 @@ std::vector<float> const &values_of(rfbench::measure::Result const &result) {
 }
 
 Settings mode(TraceMode trace_mode, std::uint32_t average_count = 10) {
-  return Settings{.trace_mode = trace_mode, .average_count = average_count, .markers = {}, .excursion = 6,
-                  .memory_math = {}};
+  Settings settings;
+  settings.traces[0].mode = trace_mode;
+  settings.traces[0].count = average_count;
+  return settings;
+}
+
+// A frame copy whose provenance carries the values of a Provenance, on a schema with the tags that read them.
+std::pair<device::Schema, std::shared_ptr<Frame const>> with_prov(std::shared_ptr<Frame const> const &input,
+                                                                  rfbench::measure::Provenance const &prov) {
+  device::Schema tags;
+  device::Values provenance;
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
+  auto choice = [&tags, &provenance](std::string const &id, std::string tag, std::optional<std::string> value) {
+    device::Parameter parameter;
+    parameter.id = id;
+    parameter.tag = std::move(tag);
+    parameter.type = device::Type::choice;
+    tags.parameters.push_back(std::move(parameter));
+    if (value.has_value()) {
+      tags.parameters.back().choices = {{.id = value.value(), .label = value.value(), .tag_value = value.value()}};
+      provenance.emplace_back(id, value.value());
+    }
+  };
+  choice("detector", "spectrum.detector", prov.detector.empty() ? std::nullopt : std::optional{prov.detector});
+  choice("trace[1].mode", "spectrum.trace_mode",
+         prov.device_trace_mode.empty() ? std::nullopt : std::optional{prov.device_trace_mode});
+  choice("average_domain", "spectrum.average_domain",
+         prov.average_domain.empty() ? std::nullopt : std::optional{prov.average_domain});
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
+  auto number = [&tags, &provenance](std::string const &id, std::string tag, std::optional<double> value) {
+    if (!value.has_value()) {
+      return;
+    }
+    device::Parameter parameter;
+    parameter.id = id;
+    parameter.tag = std::move(tag);
+    parameter.type = device::Type::real;
+    tags.parameters.push_back(std::move(parameter));
+    provenance.emplace_back(id, value.value());
+  };
+  number("rbw", "spectrum.rbw", prov.rbw);
+  number("enbw_ratio", "spectrum.enbw_ratio", prov.enbw_ratio);
+  auto out = std::make_shared<Frame>(*input);
+  out->provenance = std::move(provenance);
+  return {std::move(tags), std::move(out)};
+}
+
+// The place of a marker on a frame: its channel by id ("" the first) and the trace mode it sits on.
+std::vector<rfbench::measure::MarkerPlace> places_of(std::vector<MarkerSpec> const &specs, Frame const &frame,
+                                                     TraceMode trace_mode) {
+  std::vector<rfbench::measure::MarkerPlace> places;
+  for (auto const &spec : specs) {
+    std::optional<std::size_t> channel;
+    if (spec.channel.empty()) {
+      channel = frame.channels.empty() ? std::nullopt : std::optional<std::size_t>{0};
+    } else {
+      auto const found = std::ranges::find(frame.channels, spec.channel, &device::Channel::id);
+      if (found != frame.channels.end()) {
+        channel = static_cast<std::size_t>(found - frame.channels.begin());
+      }
+    }
+    places.push_back(rfbench::measure::MarkerPlace{.channel = channel, .mode = trace_mode});
+  }
+  return places;
 }
 
 // The readouts of markers on a frame, without processing; the excursion is 0 unless a test sets it.
 std::vector<Readout> markers(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
                              std::optional<double> rbw = std::nullopt, double excursion = 0) {
-  return rfbench::measure::evaluate_markers(*input, specs,
-                                            rfbench::measure::Provenance{.rbw = rbw, .enbw_ratio = std::nullopt, .detector = "",
-                                                                         .device_trace_mode = "", .average_domain = ""},
-                                            excursion, TraceMode::clear_write);
+  auto [tags, with_values] =
+      with_prov(input, rfbench::measure::Provenance{.rbw = rbw, .enbw_ratio = std::nullopt, .detector = "",
+                                                    .device_trace_mode = "", .average_domain = ""});
+  return rfbench::measure::evaluate_markers(*with_values, tags, specs, places_of(specs, *with_values, TraceMode::clear_write),
+                                            excursion);
 }
 
 // The readouts of markers with a full provenance, for the noise density.
 std::vector<Readout> markers_with(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
                                   rfbench::measure::Provenance const &prov, double excursion = 0,
                                   TraceMode trace_mode = TraceMode::clear_write) {
-  return rfbench::measure::evaluate_markers(*input, specs, prov, excursion, trace_mode);
+  auto [tags, with_values] = with_prov(input, prov);
+  return rfbench::measure::evaluate_markers(*with_values, tags, specs,
+                                            places_of(specs, *with_values, trace_mode), excursion);
 }
 
 MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
@@ -99,8 +165,8 @@ TEST(Measure, AnAverageOfMinus10AndMinus20DbmIsMinus12Point6Dbm) {
   auto const result = processor.process(frame({-20}, "dBm", 2), tags, 1);
   ASSERT_TRUE(result.has_value());
   EXPECT_NEAR(values_of(result.value())[0], -12.596, 1e-3);
-  EXPECT_EQ(result->count, 2U);
-  EXPECT_EQ(result->sweeps, 2U);
+  EXPECT_EQ(result->traces.front().count, 2U);
+  EXPECT_EQ(result->traces.front().sweeps, 2U);
 }
 
 TEST(Measure, ADbMicroVoltTraceAveragesInPowerAsDbmDoes) {
@@ -134,7 +200,7 @@ TEST(Measure, AnAverageIsExponentialWithWeightOneOverNAfterNFrames) {
   auto const result = processor.process(frame({6.0F}, "W", 3), tags, 1); // 2 + (6 − 2) / 2
   ASSERT_TRUE(result.has_value());
   EXPECT_NEAR(values_of(result.value())[0], 4.0, 1e-6);
-  EXPECT_EQ(result->count, 3U);
+  EXPECT_EQ(result->traces.front().count, 3U);
 }
 
 TEST(Measure, MaxHoldKeepsTheLargestAndMinHoldTheSmallestValue) {
@@ -161,17 +227,17 @@ TEST(Measure, AHoldRestartsWhenTheWindowTheUnitOrTheProvenanceChanges) {
   auto const window = processor.process(frame({-50, -50}, "dBm", 2, 0, 200), tags, 1);
   ASSERT_TRUE(window.has_value());
   EXPECT_EQ(values_of(window.value()), (std::vector<float>{-50, -50}));
-  EXPECT_EQ(window->count, 1U);
+  EXPECT_EQ(window->traces.front().count, 1U);
   auto const unit = processor.process(frame({40, 40}, "dBµV", 3, 0, 200), tags, 1);
   ASSERT_TRUE(unit.has_value());
-  EXPECT_EQ(unit->count, 1U);
+  EXPECT_EQ(unit->traces.front().count, 1U);
   auto const same = processor.process(frame({30, 30}, "dBµV", 4, 0, 200), tags, 1);
   ASSERT_TRUE(same.has_value());
-  EXPECT_EQ(same->count, 2U);
+  EXPECT_EQ(same->traces.front().count, 2U);
   EXPECT_EQ(values_of(same.value()), (std::vector<float>{40, 40}));
   auto const rbw = processor.process(frame({30, 30}, "dBµV", 5, 0, 200, {{"rbw", 1000.0}}), tags, 1);
   ASSERT_TRUE(rbw.has_value());
-  EXPECT_EQ(rbw->count, 1U);
+  EXPECT_EQ(rbw->traces.front().count, 1U);
   EXPECT_EQ(values_of(rbw.value()), (std::vector<float>{30, 30}));
 }
 
@@ -186,14 +252,14 @@ TEST(Measure, AHoldCountsMissedSweepsByTheDeviceCounterAndOtherwiseBySequence) {
   std::ignore = counter.process(with_count(1, 100), tags, 1);
   auto const counted = counter.process(with_count(2, 104), tags, 1);
   ASSERT_TRUE(counted.has_value());
-  EXPECT_EQ(counted->count, 2U);
-  EXPECT_EQ(counted->sweeps, 5U);
+  EXPECT_EQ(counted->traces.front().count, 2U);
+  EXPECT_EQ(counted->traces.front().sweeps, 5U);
   Processor sequence{mode(TraceMode::min_hold)};
   std::ignore = sequence.process(frame({-10}, "dBm", 1), tags, 1);
   auto const jumped = sequence.process(frame({-10}, "dBm", 4), tags, 1);
   ASSERT_TRUE(jumped.has_value());
-  EXPECT_EQ(jumped->count, 2U);
-  EXPECT_EQ(jumped->sweeps, 4U);
+  EXPECT_EQ(jumped->traces.front().count, 2U);
+  EXPECT_EQ(jumped->traces.front().sweeps, 4U);
 }
 
 TEST(Measure, IncompleteFramesAndFramesOlderThanTheSettingsAreNotUsed) {
@@ -205,7 +271,7 @@ TEST(Measure, IncompleteFramesAndFramesOlderThanTheSettingsAreNotUsed) {
   EXPECT_FALSE(processor.process(frame({-10}), tags, 2).has_value()); // settings sequence 1 < 2
   auto const used = processor.process(frame({-10}), tags, 1);
   ASSERT_TRUE(used.has_value());
-  EXPECT_EQ(used->count, 1U);
+  EXPECT_EQ(used->traces.front().count, 1U);
 }
 
 TEST(Measure, ConfigureRestartsOnlyWhenTheModeOrTheCountChanges) {
@@ -217,15 +283,15 @@ TEST(Measure, ConfigureRestartsOnlyWhenTheModeOrTheCountChanges) {
   processor.configure(with_marker);
   auto const kept = processor.process(frame({-10}, "dBm", 2), tags, 1);
   ASSERT_TRUE(kept.has_value());
-  EXPECT_EQ(kept->count, 2U);
+  EXPECT_EQ(kept->traces.front().count, 2U);
   processor.configure(mode(TraceMode::average, 5));
   auto const restarted = processor.process(frame({-10}, "dBm", 3), tags, 1);
   ASSERT_TRUE(restarted.has_value());
-  EXPECT_EQ(restarted->count, 1U);
+  EXPECT_EQ(restarted->traces.front().count, 1U);
   processor.reset();
   auto const reset = processor.process(frame({-10}, "dBm", 4), tags, 1);
   ASSERT_TRUE(reset.has_value());
-  EXPECT_EQ(reset->count, 1U);
+  EXPECT_EQ(reset->traces.front().count, 1U);
 }
 
 TEST(Measure, ComplexChannelsPassThroughTraceProcessing) {
@@ -252,8 +318,9 @@ TEST(Measure, TheDeviceTraceModeIsNamedWhenBothTheDeviceAndLayer2Process) {
   auto const on_clear = processor.process(frame({-10}, "dBm", 2, 0, 0, {{"trace[1].mode", std::string{"clear"}}}), tags, 1);
   ASSERT_TRUE(on_clear.has_value());
   EXPECT_EQ(on_clear->device_trace_mode, "");
-  Processor markers_only{Settings{.trace_mode = TraceMode::clear_write, .average_count = 10,
-                                  .markers = {marker("m1", MarkerKind::peak)}, .excursion = 6, .memory_math = {}}};
+  Settings marker_settings = mode(TraceMode::clear_write);
+  marker_settings.markers = {marker("m1", MarkerKind::peak)};
+  Processor markers_only{std::move(marker_settings)};
   auto const plain = markers_only.process(frame({-10}, "dBm", 1, 0, 0, {{"trace[1].mode", std::string{"avg"}}}), tags, 1);
   ASSERT_TRUE(plain.has_value());
   EXPECT_EQ(plain->device_trace_mode, "");
@@ -643,7 +710,7 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
     ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1, &memory)
                     .has_value());
     if (sequence == 1) {
-      memory.slots[0] = processor.last_processed(); // the store: the first frame into MEM1
+      memory.slots[0] = Memory::Slot{.frame = processor.last_processed()}; // the store: the first frame into MEM1
     }
   }
   double const per_frame_ms =
@@ -811,6 +878,254 @@ TEST(Measure, TheMemoryFieldsAreCheckedAndTheOldSettingsStillLoad) {
   on_second.trace = "MEM2";
   good.markers = {on_second};
   EXPECT_FALSE(rfbench::measure::check(good, channels).has_value());
+}
+
+// A frame of the two real channels of the sim's analyzer stream, on a grid from 0 to count − 1.
+std::shared_ptr<Frame const> two_channel_frame(std::vector<float> first, std::vector<float> second,
+                                               std::uint64_t sequence = 1) {
+  auto out = std::make_shared<Frame>();
+  out->stream = "spectrum";
+  out->sequence = sequence;
+  out->settings_sequence = 1;
+  auto const count = static_cast<std::uint32_t>(first.size());
+  out->x = device::Axis{.points = device::Grid{.start = 0, .stop = static_cast<double>(count - 1), .count = count},
+                        .unit = "Hz"};
+  out->channels.push_back(device::Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(first)});
+  out->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(second)});
+  return out;
+}
+
+TEST(Measure, TwoTracesOnOneSourceDeliverClearWriteAndMaxHold) {
+  // The cheap way of doc/measurement.md#traces: the device delivers trace[1] once, layer 2 computes both results.
+  Settings settings;
+  settings.traces[1].mode = TraceMode::max_hold;
+  Processor processor{settings};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  auto const result = processor.process(frame({-30}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->frame->channels.size(), 2U); // one channel per trace, both of the source's id
+  EXPECT_EQ(result->frame->channels[0].id, "trace[1]");
+  EXPECT_EQ(result->frame->channels[1].id, "trace[1]");
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[0].data)[0], -30.0, 1e-6); // the clear write
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[1].data)[0], -10.0, 1e-6); // the hold
+  ASSERT_EQ(result->traces.size(), 2U);
+  EXPECT_EQ(result->traces[0].mode, TraceMode::clear_write);
+  EXPECT_EQ(result->traces[0].count, 1U); // a clear_write trace counts 1
+  EXPECT_EQ(result->traces[1].mode, TraceMode::max_hold);
+  EXPECT_EQ(result->traces[1].count, 2U);
+  EXPECT_EQ(result->traces[1].sweeps, 2U);
+}
+
+TEST(Measure, TheAverageCountIsPerTrace) {
+  Settings settings;
+  settings.traces[0].mode = TraceMode::average;
+  settings.traces[0].count = 2;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].mode = TraceMode::average;
+  settings.traces[1].count = 10;
+  Processor processor{settings};
+  std::ignore = processor.process(two_channel_frame({-10.0F}, {-10.0F}, 1), schema(), 1);
+  std::ignore = processor.process(two_channel_frame({-20.0F}, {-20.0F}, 2), schema(), 1);
+  auto const result = processor.process(two_channel_frame({-40.0F}, {-40.0F}, 3), schema(), 1);
+  // The power average with weight 1/min(count, k) after −10, −20 and −40 dBm: −15.60 dBm at count 2, −14.35 dBm at 10.
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[0].data)[0], -15.599, 1e-2);
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[1].data)[0], -14.354, 1e-2);
+  EXPECT_EQ(result->traces[0].average_count, 2U);
+  EXPECT_EQ(result->traces[1].average_count, 10U);
+}
+
+TEST(Measure, ABlankTraceDeliversNoChannelAndNoEntry) {
+  Settings settings;
+  settings.traces[0].mode = TraceMode::max_hold;
+  settings.traces[1].source = "trace[2]"; // blank: its channel is appended raw
+  Processor processor{settings};
+  std::ignore = processor.process(two_channel_frame({-30}, {5}, 1), schema(), 1);
+  auto const result = processor.process(two_channel_frame({-10}, {7}, 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->traces.size(), 1U);
+  ASSERT_EQ(result->frame->channels.size(), 2U); // the held trace[1] and the raw trace[2]
+  EXPECT_EQ(result->frame->channels[1].id, "trace[2]");
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[0].data)[0], -10.0, 1e-6);
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[1].data)[0], 7.0, 1e-6);
+}
+
+TEST(Measure, AViewTraceFreezesTheLastResultOfAnotherMode) {
+  Processor processor{mode(TraceMode::average, 2)};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  ASSERT_TRUE(processor.process(frame({-20}, "dBm", 2), schema(), 1).has_value());
+  processor.configure(mode(TraceMode::view));
+  auto const frozen = processor.process(frame({-30}, "dBm", 3), schema(), 1);
+  ASSERT_TRUE(frozen.has_value());
+  EXPECT_NEAR(std::get<std::vector<float>>(frozen->frame->channels[0].data)[0], -12.596, 1e-3); // the average froze
+  EXPECT_EQ(frozen->traces.front().count, 2U); // the counts froze at the switch
+  auto const later = processor.process(frame({-40}, "dBm", 4), schema(), 1);
+  ASSERT_TRUE(later.has_value());
+  EXPECT_NEAR(std::get<std::vector<float>>(later->frame->channels[0].data)[0], -12.596, 1e-3);
+  EXPECT_EQ(later->traces.front().count, 2U); // they do not advance afterwards
+  EXPECT_EQ(later->traces.front().sweeps, 2U);
+}
+
+TEST(Measure, AViewTraceFromTheStartFreezesTheFirstFrame) {
+  Processor processor{mode(TraceMode::view)};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  auto const result = processor.process(frame({-20}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[0].data)[0], -10.0, 1e-6);
+  EXPECT_EQ(result->traces.front().count, 1U);
+  EXPECT_EQ(result->traces.front().sweeps, 1U);
+}
+
+TEST(Measure, AMarkerOnTraceTwoReadsTraceTwo) {
+  Settings settings;
+  settings.traces[0].mode = TraceMode::max_hold;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].mode = TraceMode::clear_write;
+  MarkerSpec on_two = marker("m1", MarkerKind::peak);
+  on_two.trace_no = 2;
+  settings.markers = {on_two};
+  Processor processor{settings};
+  auto const result = processor.process(two_channel_frame({-10, -50, -10}, {-50, -10, -50}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_TRUE(result->markers[0].found);
+  EXPECT_EQ(result->markers[0].channel, "trace[2]");
+  EXPECT_NEAR(result->markers[0].x, 1.0, 1e-9);
+  ASSERT_TRUE(result->markers[0].y.has_value());
+  EXPECT_NEAR(result->markers[0].y.value(), -10.0, 1e-5);
+}
+
+TEST(Measure, AMarkerOnABlankTraceReadsTheFirstChannelWithItsSourceId) {
+  Settings settings;
+  settings.traces[0].mode = TraceMode::max_hold;
+  settings.traces[1].source = "trace[2]"; // blank
+  MarkerSpec on_blank = marker("m1", MarkerKind::peak);
+  on_blank.trace_no = 2;
+  settings.markers = {on_blank};
+  Processor processor{settings};
+  auto const result = processor.process(two_channel_frame({-10, -50, -10}, {-50, -10, -50}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_TRUE(result->markers[0].found);
+  EXPECT_EQ(result->markers[0].channel, "trace[2]"); // the raw channel no non-blank trace sources
+  EXPECT_NEAR(result->markers[0].x, 1.0, 1e-9);
+}
+
+TEST(Measure, AReferenceOnAnotherChannelIsFoundWithoutDx) {
+  // The two markers sit on the two delivered channels of one source: same id, but another channel, so no dx and dy.
+  Settings settings;
+  settings.traces[1].mode = TraceMode::max_hold;
+  MarkerSpec second = marker("m2", MarkerKind::peak, "", 3, "m1");
+  second.trace_no = 2;
+  settings.markers = {marker("m1", MarkerKind::peak), second};
+  Processor processor{settings};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  auto const result = processor.process(frame({-30}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 2U);
+  EXPECT_TRUE(result->markers[0].found);
+  EXPECT_TRUE(result->markers[1].found);
+  EXPECT_FALSE(result->markers[1].dx.has_value());
+  EXPECT_FALSE(result->markers[1].dy.has_value());
+}
+
+TEST(Measure, ASourceThatLeftTheStreamDeliversNoChannelAndClearsTheState) {
+  Settings settings;
+  settings.traces[0].mode = TraceMode::max_hold;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].mode = TraceMode::average;
+  Processor processor{settings};
+  std::ignore = processor.process(two_channel_frame({-30}, {5}, 1), schema(), 1);
+  auto const both = processor.process(two_channel_frame({-10}, {7}, 2), schema(), 1);
+  ASSERT_TRUE(both.has_value());
+  ASSERT_EQ(both->traces.size(), 2U);
+  auto const gone = processor.process(frame({-20}, "dBm", 3), schema(), 1); // trace[2] written off: one channel only
+  ASSERT_TRUE(gone.has_value());
+  ASSERT_EQ(gone->traces.size(), 1U);
+  EXPECT_EQ(gone->frame->channels.size(), 1U);
+  auto const back = processor.process(two_channel_frame({-40}, {9}, 4), schema(), 1);
+  ASSERT_TRUE(back.has_value());
+  ASSERT_EQ(back->traces.size(), 2U);
+  EXPECT_EQ(back->traces[1].count, 1U); // its state was cleared while its source was gone
+}
+
+TEST(Measure, ALastProcessedHoldsTheFrameBeforeTheTraceMath) {
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::max_hold);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->memory_math, "MEM1");
+  EXPECT_EQ(result->frame->channels[0].unit, "dB"); // the math replaced the displayed channels
+  ASSERT_TRUE(processor.last_processed() != nullptr);
+  EXPECT_EQ(processor.last_processed()->channels[0].unit, "dBm");
+  auto const &held = std::get<std::vector<float>>(processor.last_processed()->channels[0].data);
+  EXPECT_NEAR(held[0], -10.0, 1e-6);
+  EXPECT_NEAR(held[1], -30.0, 1e-6);
+}
+
+TEST(Measure, ATraceSettingThatBreaksARuleIsRefused) {
+  std::vector<device::Id> const channels{"trace[1]"};
+  Settings bad_source = mode(TraceMode::clear_write);
+  bad_source.traces[1].source = "trace[9]";
+  EXPECT_EQ(rfbench::measure::check(bad_source, channels).value_or(""), "trace 2: source is not a channel of the stream");
+  Settings bad_count = mode(TraceMode::clear_write);
+  bad_count.traces[0].count = 1;
+  EXPECT_EQ(rfbench::measure::check(bad_count, channels).value_or(""), "trace 1: count is not within 2-10000");
+  Settings bad_trace_no = mode(TraceMode::clear_write);
+  MarkerSpec out_of_range = marker("m1", MarkerKind::peak);
+  out_of_range.trace_no = 7;
+  bad_trace_no.markers = {out_of_range};
+  EXPECT_EQ(rfbench::measure::check(bad_trace_no, channels).value_or(""), "marker m1: trace_no is not within 1-6");
+}
+
+TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
+  // The frozen result cannot ride a frame of another point count: every channel holds x.count values (protocol.md).
+  Processor processor{mode(TraceMode::average, 2)};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  ASSERT_TRUE(processor.process(frame({-20}, "dBm", 2), schema(), 1).has_value());
+  processor.configure(mode(TraceMode::view));
+  auto const other = processor.process(frame({-30, -40}, "dBm", 3), schema(), 1);
+  ASSERT_TRUE(other.has_value());
+  EXPECT_TRUE(other->traces.empty()); // no entry, and the device's frame goes through unchanged
+  EXPECT_EQ(other->frame->channels.size(), 1U);
+  auto const back = processor.process(frame({-50}, "dBm", 4), schema(), 1);
+  ASSERT_TRUE(back.has_value());
+  ASSERT_EQ(back->traces.size(), 1U);
+  EXPECT_NEAR(std::get<std::vector<float>>(back->frame->channels[0].data)[0], -12.596, 1e-3); // the freeze kept
+}
+
+TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
+  // trace[2] carries its own `detector` parameter (rsa.md §4): the noise marker on it reads that channel's detector,
+  // and the stream's `detector` stays trace[1]'s.
+  device::Schema schema;
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
+  auto choice = [&schema](std::string const &id, std::string const &tag, std::string const &value) {
+    device::Parameter parameter;
+    parameter.id = id;
+    parameter.tag = tag;
+    parameter.type = device::Type::choice;
+    parameter.choices = {{.id = value, .label = value, .tag_value = value}};
+    schema.parameters.push_back(std::move(parameter));
+  };
+  choice("detector", "spectrum.detector", "sample");
+  choice("trace[2].detector", "spectrum.detector", "rms");
+  device::Parameter rbw;
+  rbw.id = "rbw";
+  rbw.tag = "spectrum.rbw";
+  rbw.type = device::Type::real;
+  schema.parameters.push_back(rbw);
+  auto input = std::make_shared<Frame>(*two_channel_frame({-100, -100, -100}, {-100, -100, -100}));
+  input->provenance = {{"detector", "sample"}, {"trace[2].detector", "rms"}, {"rbw", 1000.0}};
+  MarkerSpec noise = marker("m1", MarkerKind::noise);
+  noise.x = 1;
+  auto const readouts = rfbench::measure::evaluate_markers(
+      *input, schema, {noise}, {rfbench::measure::MarkerPlace{.channel = 1, .mode = TraceMode::clear_write}}, 0);
+  ASSERT_TRUE(readouts[0].found);
+  ASSERT_TRUE(readouts[0].noise.has_value());
+  EXPECT_NEAR(readouts[0].noise.value(), -130.0, 1e-2); // −100 − 10·log10(1000) + 0, the rms detector's correction
+  EXPECT_EQ(readouts[0].warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
 } // namespace

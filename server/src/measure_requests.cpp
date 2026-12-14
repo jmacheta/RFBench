@@ -17,11 +17,24 @@
 namespace rfbench::server {
 namespace {
 
-constexpr std::uint32_t default_average_count = 10;
 constexpr double default_excursion = 6;
+// The protocol's six traces, numbered 1 to last_trace (doc/protocol.md#layer-2).
+constexpr std::int64_t last_trace = 6;
+constexpr std::int64_t max_average_count = 10000;
+// The largest value the protocol's uint32 count field carries.
+constexpr std::int64_t max_count_field = 4294967295;
 
 // The protocol names of the trace modes and marker kinds.
-constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> trace_modes{{
+constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 6> trace_modes{{
+    {"clear_write", measure::TraceMode::clear_write},
+    {"average", measure::TraceMode::average},
+    {"max_hold", measure::TraceMode::max_hold},
+    {"min_hold", measure::TraceMode::min_hold},
+    {"view", measure::TraceMode::view},
+    {"blank", measure::TraceMode::blank},
+}};
+// The four modes the pre-Q7m trace_mode field takes (doc/protocol.md#layer-2).
+constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> legacy_trace_modes{{
     {"clear_write", measure::TraceMode::clear_write},
     {"average", measure::TraceMode::average},
     {"max_hold", measure::TraceMode::max_hold},
@@ -156,7 +169,52 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
     why = "marker " + marker.id + ": an x or noise marker needs x";
     return std::nullopt;
   }
+  if (auto const trace_no = json.find("trace_no"); trace_no != json.end()) {
+    std::int64_t const number = trace_no->is_number_integer() ? trace_no->get<std::int64_t>() : 0;
+    if (number < 1 || number > last_trace) {
+      why = "marker " + marker.id + ": trace_no is not within 1-6";
+      return std::nullopt;
+    }
+    marker.trace_no = static_cast<std::uint8_t>(number);
+  }
   return marker;
+}
+
+/**
+ * One entry of a measure.set `traces` list.
+ *
+ * @param json the entry object
+ * @param why the reason when it is refused
+ *
+ * @return the trace, or nullopt with why set
+ */
+std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::uint32_t number, std::string &why) {
+  measure::TraceSpec spec;
+  std::string const prefix = "trace " + std::to_string(number);
+  if (auto const source = json.find("source"); source != json.end()) {
+    if (!source->is_string()) {
+      why = prefix + ": source is not a channel of the stream";
+      return std::nullopt;
+    }
+    spec.source = source->get<std::string>();
+  }
+  if (auto const mode = json.find("mode"); mode != json.end()) {
+    auto const found = mode->is_string() ? lookup(trace_modes, mode->get<std::string>()) : std::nullopt;
+    if (!found.has_value()) {
+      why = prefix + ": mode is not clear_write, average, max_hold, min_hold, view or blank";
+      return std::nullopt;
+    }
+    spec.mode = found.value();
+  }
+  if (auto const count = json.find("count"); count != json.end()) {
+    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
+    if (value < 0 || value > max_count_field) {
+      why = prefix + ": count is not within 2-10000";
+      return std::nullopt;
+    }
+    spec.count = static_cast<std::uint32_t>(value);
+  }
+  return spec;
 }
 
 /**
@@ -167,25 +225,55 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
  *
  * @return the settings, or nullopt with why set
  */
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): the settings parser keeps every field's check in one place, so a refusal names its field
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
-  measure::Settings settings{.trace_mode = measure::TraceMode::clear_write, .average_count = default_average_count,
-                             .markers = {}, .excursion = default_excursion, .memory_math = {}};
-  std::string mode = "clear_write";
-  std::optional<measure::TraceMode> trace_mode;
-  if (read_string(params, "trace_mode", mode)) {
-    trace_mode = lookup(trace_modes, mode);
+  measure::Settings settings{.traces = measure::default_traces(), .markers = {}, .excursion = default_excursion,
+                             .memory_math = {}};
+  if (auto const traces = params.find("traces"); traces != params.end()) {
+    if (!traces->is_array()) {
+      why = "traces is not an array";
+      return std::nullopt;
+    }
+    // A trace the list does not name is blank (doc/protocol.md#layer-2).
+    for (auto &spec : settings.traces) {
+      spec.mode = measure::TraceMode::blank;
+    }
+    std::array<bool, static_cast<std::size_t>(last_trace)> seen{};
+    for (auto const &entry : *traces) {
+      auto const id = entry.is_object() ? entry.find("id") : entry.end();
+      std::int64_t const number = id != entry.end() && id->is_number_integer() ? id->get<std::int64_t>() : 0;
+      if (number < 1 || number > last_trace || seen[static_cast<std::size_t>(number - 1)]) {
+        why = "a trace id is not within 1-6 or used twice";
+        return std::nullopt;
+      }
+      seen[static_cast<std::size_t>(number - 1)] = true;
+      auto const spec = parse_trace(entry, static_cast<std::uint32_t>(number), why);
+      if (!spec.has_value()) {
+        return std::nullopt;
+      }
+      settings.traces[static_cast<std::size_t>(number - 1)] = spec.value();
+    }
   }
-  if (!trace_mode.has_value()) {
-    why = "trace_mode is not clear_write, average, max_hold or min_hold";
-    return std::nullopt;
+  // The pre-Q7m fields set trace 1 after the list, when the request carries them.
+  if (auto const field = params.find("trace_mode"); field != params.end()) {
+    std::string mode = "clear_write";
+    std::optional<measure::TraceMode> trace_mode;
+    if (read_string(params, "trace_mode", mode)) {
+      trace_mode = lookup(legacy_trace_modes, mode);
+    }
+    if (!trace_mode.has_value()) {
+      why = "trace_mode is not clear_write, average, max_hold or min_hold";
+      return std::nullopt;
+    }
+    settings.traces[0].mode = trace_mode.value();
   }
-  settings.trace_mode = trace_mode.value();
   if (auto const count = params.find("average_count"); count != params.end()) {
-    if (!count->is_number_integer() || count->get<std::int64_t>() < 0 || count->get<std::int64_t>() > UINT32_MAX) {
+    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
+    if (value < 2 || value > max_average_count) {
       why = "average_count is not within 2-10000";
       return std::nullopt;
     }
-    settings.average_count = count->get<std::uint32_t>();
+    settings.traces[0].count = static_cast<std::uint32_t>(value);
   }
   if (!read_number(params, "excursion", settings.excursion)) {
     why = "excursion is not a number of at least 0";
@@ -253,23 +341,35 @@ nlohmann::json readout_json(measure::Readout const &readout) {
 }
 
 /**
- * The header field `measure` of a processed frame.
+ * The header field `measure` of a processed frame: one entry per non-blank trace, the top-level fields mirroring the
+ * lowest-numbered one, the device trace mode, the trace math and the marker readouts (doc/protocol.md#layer-2).
  *
- * @param settings the client's settings
  * @param result the processor's result
  *
  * @return {"measure": {...}}
  */
-nlohmann::json measure_header(measure::Settings const &settings, measure::Result const &result) {
+nlohmann::json measure_header(measure::Result const &result) {
   nlohmann::json markers = nlohmann::json::array();
   for (auto const &readout : result.markers) {
     markers.push_back(readout_json(readout));
   }
-  nlohmann::json body{{"trace_mode", mode_name(settings.trace_mode)},
-                      {"average_count", settings.average_count},
-                      {"count", result.count},
-                      {"sweeps", result.sweeps},
-                      {"markers", std::move(markers)}};
+  nlohmann::json traces = nlohmann::json::array();
+  for (auto const &entry : result.traces) {
+    traces.push_back({{"id", entry.id},
+                      {"source", entry.source},
+                      {"mode", mode_name(entry.mode)},
+                      {"average_count", entry.average_count},
+                      {"count", entry.count},
+                      {"sweeps", entry.sweeps}});
+  }
+  nlohmann::json body{{"traces", std::move(traces)}, {"markers", std::move(markers)}};
+  if (!result.traces.empty()) {
+    auto const &first = result.traces.front();
+    body["trace_mode"] = mode_name(first.mode);
+    body["average_count"] = first.average_count;
+    body["count"] = first.count;
+    body["sweeps"] = first.sweeps;
+  }
   if (!result.device_trace_mode.empty()) {
     body["device_trace_mode"] = result.device_trace_mode;
   }
@@ -374,7 +474,8 @@ std::string to_string(device::Bytes const &bytes) {
 }
 
 /**
- * The file of a memory slot: the frame encoding of its frame with the slot's trace mode in the measure header.
+ * The file of a memory slot: the frame encoding of its frame with the slot's trace mode and trace number in the
+ * measure header.
  *
  * @param slot the slot
  * @param device the device id the header carries
@@ -385,7 +486,8 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
   if (slot.frame == nullptr) {
     return std::nullopt;
   }
-  return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", {{"trace_mode", mode_name(slot.mode)}}}});
+  return device::encode_frame(*slot.frame, device,
+                              nlohmann::json{{"measure", {{"trace_mode", mode_name(slot.mode)}, {"trace", slot.trace}}}});
 }
 
 /**
@@ -406,14 +508,14 @@ nlohmann::json file_answer(std::optional<std::string> const &file, std::string c
 }
 
 /**
- * The trace mode a memory file's header carries.
+ * The trace mode and trace number a memory file's header carries; a file cannot carry `blank`, no store makes one.
  *
  * @param bytes the file
- * @param why the reason when the header holds no mode or one that is not a name
+ * @param why the reason when the header holds no mode or ones that are not valid
  *
- * @return the mode, clear_write when the header carries none
+ * @return the pair, clear_write and 1 when the header carries no measure object
  */
-std::optional<measure::TraceMode> file_mode(std::string const &bytes, std::string &why) {
+std::optional<std::pair<measure::TraceMode, std::uint32_t>> file_mode(std::string const &bytes, std::string &why) {
   if (bytes.size() < 4) {
     why = "the file is not a frame message";
     return std::nullopt;
@@ -429,7 +531,7 @@ std::optional<measure::TraceMode> file_mode(std::string const &bytes, std::strin
   }
   auto const measure = header.find("measure");
   if (measure == header.end() || !measure->is_object()) {
-    return measure::TraceMode::clear_write;
+    return std::pair{measure::TraceMode::clear_write, 1U};
   }
   auto const mode = measure->find("trace_mode");
   if (mode == measure->end() || !mode->is_string()) {
@@ -437,15 +539,26 @@ std::optional<measure::TraceMode> file_mode(std::string const &bytes, std::strin
     return std::nullopt;
   }
   auto const found = lookup(trace_modes, mode->get<std::string>());
-  if (!found.has_value()) {
+  if (!found.has_value() || found.value() == measure::TraceMode::blank) {
     why = "the file's trace_mode is not a trace mode";
     return std::nullopt;
   }
-  return found;
+  std::uint32_t trace = 1;
+  if (auto const number = measure->find("trace"); number != measure->end()) {
+    std::int64_t const value = number->is_number_integer() ? number->get<std::int64_t>() : 0;
+    if (value < 1 || value > last_trace) {
+      why = "the file's trace is not within 1-6";
+      return std::nullopt;
+    }
+    trace = static_cast<std::uint32_t>(value);
+  }
+  return std::pair{found.value(), trace};
 }
 
 /**
- * The reason a memory file does not fit the stream, or nullopt when it does.
+ * The reason a memory file does not fit the stream, or nullopt when it does. The channels match by id — a processed
+ * frame delivers one channel per trace, so ids repeat and the count need not equal the stream's — and on unit and
+ * complex-or-not against the device's last frame for that id when it has one.
  *
  * @param file the frame the file holds
  * @param stream the stream the request names
@@ -461,25 +574,21 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
   if (file.y.has_value()) {
     return "the file's frame is 2-D";
   }
-  if (file.channels.size() != stream.channels.size()) {
-    return "the file's channels do not match the stream's";
-  }
-  for (auto [index, channel] : enumerate(file.channels)) {
-    if (channel.id != stream.channels[static_cast<std::size_t>(index)]) {
+  for (auto const &channel : file.channels) {
+    if (std::ranges::find(stream.channels, channel.id) == stream.channels.end()) {
       return "the file's channels do not match the stream's";
     }
-  }
-  if (last != nullptr) {
-    if (last->channels.size() != file.channels.size()) {
-      return "the file's channels do not match the stream's";
+    if (last == nullptr) {
+      continue;
     }
-    for (auto [index, channel] : enumerate(file.channels)) {
-      auto const &raw = last->channels[static_cast<std::size_t>(index)];
-      bool const complex_file = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
-      bool const complex_raw = std::holds_alternative<std::vector<std::complex<float>>>(raw.data);
-      if (channel.unit != raw.unit || complex_file != complex_raw) {
-        return "the file's channels do not match the stream's";
-      }
+    auto const raw = std::ranges::find(last->channels, channel.id, &device::Channel::id);
+    if (raw == last->channels.end()) {
+      continue;
+    }
+    bool const complex_file = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+    bool const complex_raw = std::holds_alternative<std::vector<std::complex<float>>>(raw->data);
+    if (channel.unit != raw->unit || complex_file != complex_raw) {
+      return "the file's channels do not match the stream's";
     }
   }
   return std::nullopt;
@@ -516,11 +625,37 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
         if (slot.has_value()) {
           auto &memory = entry.memories[key];
           if (method == "measure.store") {
-            if (memory.last.frame == nullptr) {
-              why = "no frame yet";
-            } else {
-              memory.slots[slot.value()] = memory.last;
-              result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+            std::uint32_t trace_no = 1;
+            if (auto const trace = params.find("trace"); trace != params.end()) {
+              std::int64_t const value = trace->is_number_integer() ? trace->get<std::int64_t>() : 0;
+              if (value < 1 || value > last_trace) {
+                why = "trace is not within 1-6";
+              } else {
+                trace_no = static_cast<std::uint32_t>(value);
+              }
+            }
+            if (why.empty()) {
+              // The slot records the stored-from trace's mode and number; without a processor the traces are the
+              // defaults: trace 1 clear_write, traces 2–6 blank.
+              auto const mode_of = [&entry, &key](std::uint32_t number) {
+                auto const held = entry.measures.find(key);
+                if (held != entry.measures.end()) {
+                  return held->second.settings().traces[number - 1].mode;
+                }
+                return number == 1 ? measure::TraceMode::clear_write : measure::TraceMode::blank;
+              };
+              if (mode_of(trace_no) == measure::TraceMode::blank) {
+                why = "trace " + std::to_string(trace_no) + " is blank";
+              } else if (memory.last.frame == nullptr) {
+                why = "no frame yet";
+              } else {
+                // A device frame layer 2 did not process records under clear_write (doc/measurement.md#memories).
+                auto const mode = memory.last.processed ? mode_of(trace_no) : measure::TraceMode::clear_write;
+                memory.slots[slot.value()] = measure::Memory::Slot{.frame = memory.last.frame,
+                                                                   .mode = mode,
+                                                                   .trace = trace_no};
+                result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+              }
             }
           } else if (method == "measure.clear") {
             memory.slots[slot.value()] = measure::Memory::Slot{};
@@ -542,7 +677,8 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
               } else if (auto const mode = file_mode(text, why); mode.has_value()) {
                 memory.slots[slot.value()] = measure::Memory::Slot{
                     .frame = std::make_shared<device::Frame>(std::move(decoded.value().second)),
-                    .mode = mode.value()};
+                    .mode = mode->first,
+                    .trace = mode->second};
                 result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
               }
             }
@@ -579,18 +715,18 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
                                                  measure::Memory &memory) {
   auto const held = entry.measures.find(std::pair{client, frame->stream});
   if (held == entry.measures.end()) {
-    memory.last = measure::Memory::Slot{.frame = frame, .mode = measure::TraceMode::clear_write};
+    memory.last = measure::Memory::Slot{.frame = frame};
     return nullptr;
   }
   auto const result =
       held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence, &memory);
   if (!result.has_value()) {
-    memory.last = measure::Memory::Slot{.frame = frame, .mode = measure::TraceMode::clear_write};
+    memory.last = measure::Memory::Slot{.frame = frame};
     return nullptr;
   }
-  memory.last = held->second.last_processed();
+  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = true};
   return std::make_shared<std::string const>(
-      device::encode_frame(*result->frame, entry.id, measure_header(held->second.settings(), result.value())));
+      device::encode_frame(*result->frame, entry.id, measure_header(result.value())));
 }
 
 } // namespace rfbench::server

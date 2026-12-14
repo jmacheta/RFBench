@@ -440,9 +440,10 @@ Schema RsaDevice::build_schema() const {
   for (int const trace : {2, 3}) {
     std::string const prefix = "trace[" + std::to_string(trace) + "].";
     list.push_back(make(prefix + "enabled", "Trace " + std::to_string(trace), "adds this trace to the spectrum stream.", Type::boolean,
-                        Access::read_write, "", true, ""));
+                        Access::read_write, "", true, "spectrum.trace_enabled"));
     auto trace_detector = make(prefix + "detector", "Trace " + std::to_string(trace) + " detector",
-                               "what trace " + std::to_string(trace) + " holds per point.", Type::choice, Access::read_write, "", true, "");
+                               "what trace " + std::to_string(trace) + " holds per point.", Type::choice, Access::read_write, "", true,
+                               "spectrum.detector");
     for (Named const &named : detectors) {
       trace_detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
     }
