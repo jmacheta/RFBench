@@ -219,7 +219,7 @@ struct Pending {
 };
 
 // What a ready wait ended with (acquire.cpp).
-enum class Wait : std::uint8_t { ready, stopped };
+enum class Wait : std::uint8_t { ready, stopped, waiting_for_trigger };
 
 // One vendor call a write sends, with the request entries it settles (rsa.md §2e step 3).
 enum class WriteCallKind : std::uint8_t {

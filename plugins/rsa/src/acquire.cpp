@@ -31,6 +31,9 @@ constexpr double estimate_span_hz = 1e9;
 constexpr double estimate_growth = 1.2;
 // The progress report of an acquisition never announces more than this fraction (§2f step 4).
 constexpr double max_report_fraction = 0.99;
+// A triggered acquisition still not ready this long after acquire entered and after its estimate is waiting for its
+// trigger: acquire returns without a frame and the next call keeps waiting (device model §4.5, rsa.md §2f).
+constexpr auto trigger_wait_slice = 1s;
 
 } // namespace
 
@@ -75,6 +78,9 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
     }
     if (ready) {
       return Wait::ready;
+    }
+    if (acquiring && read_back.trigger_mode == v::triggered && now >= expected_end && now - entered >= trigger_wait_slice) {
+      return Wait::waiting_for_trigger;
     }
     if (!acquiring && now >= next_extension) {
       next_extension = now + std::chrono::duration_cast<SteadyTime::duration>((now - acquisition.start) / 2);
@@ -179,6 +185,15 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   if (!pending.has_value()) {
     return {};
   }
+  if (read_back.trigger_mode == v::triggered) {
+    // A triggered acquisition may wait for ever: read and run end it instead, and the next acquire arms a new one.
+    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    running = false;
+    pending.reset();
+    return {};
+  }
   Pending &acquisition = *pending; // no call between the check and the move-out ends the pending acquisition
   busy_set = false;
   auto const waited = wait_ready(progress, false);
@@ -249,6 +264,9 @@ Result<void> RsaDevice::acquire(Sink &sink) {
     }
     if (waited.value() == Wait::stopped) {
       return {};
+    }
+    if (waited.value() == Wait::waiting_for_trigger) {
+      return poll_status(sink); // responsive while it waits: no frame, the status values that are due (device model §4.5)
     }
     if (pending.has_value()) { // the ready wait ended the acquisition this loop armed or found pending
       auto frame = take_trace(std::move(pending.value()));

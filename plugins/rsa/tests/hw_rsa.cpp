@@ -766,8 +766,8 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
   runner->close();
 }
 
-// P5z (device model §4, rsa.md §2d): the close ends the session only — the generator stays on as the device holds it
-// and the next open reads it as the device's; the fixture's teardown switches the output off through the plugin.
+// P5z (device model §4, rsa.md §2d): the close ends the session only and sends no switch-off; the next open reads the
+// generator as the device reports it; the fixture's teardown switches the output off through the plugin.
 // P5h2 advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
@@ -786,12 +786,66 @@ TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   open(); // the next open reads the device's state and changes nothing (rsa.md §2d)
   auto const all = device->read({}, sink);
   ASSERT_TRUE(all.has_value());
-  EXPECT_TRUE(std::get<bool>(*find(*all, "generator.output"))) << "the close left the generator on and the open read it as the device's";
+  // A Disconnect and a new Connect leave the tracking generator off (bench 2026-12-14, rsa.md §2d): the open reads what
+  // the device reports.
+  bool device_enable = true;
+  ASSERT_EQ(api.TRKGEN_GetEnable(&device_enable), v::noError);
+  EXPECT_EQ(std::get<bool>(*find(*all, "generator.output")), device_enable) << "the open reads the generator as the device reports it";
+  std::println("[teardown] generator.output after close and open {}", device_enable ? "true" : "false");
   std::println("[teardown] gnss.antenna_power {}", std::get<bool>(*find(*all, "gnss.antenna_power")) ? "true" : "false");
   double level = 0;
   auto const status = api.TRKGEN_GetOutputLevel(&level);
-  std::println("[teardown] TRKGEN_GetOutputLevel with the output on: status {}, {:.2f} dBm", static_cast<int>(status), level);
+  std::println("[teardown] TRKGEN_GetOutputLevel after the reopen: status {}, {:.2f} dBm", static_cast<int>(status), level);
   // device stays open: the fixture's teardown switches the generator off (hardware_bench.md rule 4) and checks the claim ends.
 }
 
+// Q7h on the bench (rsa.md §4): a video (IF power) trigger in normal mode holds the swept acquisition while the input
+// stays below its level and releases it once the generator lifts the input above it. The level sits 5 dB above the
+// generator's input level: the IF power of the whole acquisition band reads higher than the tone (bench 2026-12-14:
+// noise alone fires up to −50 dBm, the −50 dBm tone up to −45 dBm). Needs rsa_loopback_<dB>db.
+TEST_F(RsaHardware, ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached) {
+  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
+  if (!loopback.has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  double const trigger_dbm = -20.0 - *loopback + 5.0;
+  open();
+  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}},
+                        {Id{"sweep.span"}, Value{10e6}},
+                        {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                        {Id{"rbw"}, Value{100e3}},
+                        {Id{"ref_level"}, Value{-30.0}},
+                        {Id{"generator.output"}, Value{false}},
+                        {Id{"trigger.source"}, Value{"video"}},
+                        {Id{"trigger.slope"}, Value{"rising"}},
+                        {Id{"trigger.level"}, Value{trigger_dbm}},
+                        {Id{"trigger.mode"}, Value{"normal"}}},
+                       "normal trigger")
+                  .has_value());
+  RunnerRecorder recorder;
+  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  struct ResetRunner {
+    std::unique_ptr<DeviceRunner> &runner;
+    ~ResetRunner() { runner.reset(); }
+  } const reset_runner{runner}; // the runner ends before the recorder it reports to, also after a failed assertion
+  RunnerOff const off{*runner, recorder};
+  auto const frames_now = [&] {
+    std::scoped_lock const lock{recorder.mutex};
+    return recorder.frame_count;
+  };
+  runner->watch();
+  std::this_thread::sleep_for(1s);
+  auto const before = frames_now();
+  std::this_thread::sleep_for(3s);
+  auto const held = frames_now() - before;
+  ASSERT_TRUE(runner_write(*runner, recorder, {{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
+  std::this_thread::sleep_for(1s);
+  auto const on = frames_now();
+  std::this_thread::sleep_for(3s);
+  auto const fired = frames_now() - on;
+  std::println("[trigger] level {:.0f} dBm: {} frames in 3 s with the generator off, {} with it on", trigger_dbm, held, fired);
+  EXPECT_LE(held, 10U) << "the trigger did not hold the sweep (noise spikes give a few frames)";
+  EXPECT_GE(fired, 100U) << "the trigger did not fire with the generator on";
+  EXPECT_TRUE(runner_write(*runner, recorder, {{Id{"trigger.mode"}, Value{"auto"}}}).has_value());
+}
 } // namespace

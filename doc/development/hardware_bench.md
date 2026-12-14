@@ -73,14 +73,14 @@ and cables it means:
 | --- | --- | --- |
 | `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand`, `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak`, `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` |
 | `fsh_input_10db` | FSH port 2 through a 10 dB attenuator into port 1, tracking generator off | `AFshSweepsOnceSeesTheNoiseFloor` |
-| `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack` (the last two switch the generator on) |
+| `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached` (the last three switch the generator on) |
 | `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
 | `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
 
 On this bench the fitted cabling is the antennas on the tinySA, the LimeSDR's `LNAW` and the LibreSDR's RX1A, and the
 LibreVNA's port 1 through 3 dB to port 2 (owner, 2026-12-13 21:50):
-`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_thru`. The RSA is not attached, so its tests skip.
+`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_thru`. The RSA (2026-12-14) is attached with `rsa_loopback_30db`.
 
 Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices
 on USB are found by discovery.

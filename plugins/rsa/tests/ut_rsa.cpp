@@ -1379,6 +1379,32 @@ TEST_F(Rsa, ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPendi
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
 }
 
+// Q7h (rsa.md §2f): a triggered acquisition that waits stays responsive: acquire returns without a frame after the
+// trigger wait slice and the next call waits for the same acquisition; a read ends it with DEVICE_Stop instead of waiting.
+TEST_F(Rsa, ARsaTriggeredAcquisitionWaitsWithoutBlockingAndAReadEndsIt) {
+  open();
+  ASSERT_EQ(written({{Id{"trigger.mode"}, Value{"normal"}}}).results.at(0).outcome, Outcome::applied);
+  fake().ready_after = 100000;
+  fake().clear_calls();
+  auto const start = clock.now();
+  ASSERT_TRUE(dev().acquire(probe).has_value()) << "a trigger wait is not an error";
+  EXPECT_LT(clock.now() - start, 10s) << "acquire returned within the trigger wait slice";
+  EXPECT_TRUE(probe.frames().empty());
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the same acquisition is waited for again";
+  EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
+
+  fake().clear_calls();
+  auto const read = values({"sweep.center"});
+  EXPECT_DOUBLE_EQ(real(read, "sweep.center"), 1.5e9);
+  EXPECT_TRUE(contains(fake().calls(), "DEVICE_Stop")) << "the read ended the waiting acquisition";
+  EXPECT_EQ(fake().count_of("SPECTRUM_WaitForTraceReady"), 0) << "the read did not wait for the trigger";
+
+  fake().ready_after = 0;
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the next acquire armed a new acquisition";
+}
+
 TEST_F(Rsa, ARsaTraceOfAnotherPointCountIsADeviceError) {
   open();
   fake().trace_points = 800;
