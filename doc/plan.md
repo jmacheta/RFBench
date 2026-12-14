@@ -752,7 +752,7 @@ Extensions:
   `TRIG_ForceTrigger` are not offered (no shared id). The FSH follows with the tag on its existing `trigger.source`/
   `trigger.slope` — its ids did not change, so its tests and recordings do not. The web UI shows the trigger through the
   tags only and a waiting device shows its note (`waiting for trigger`, webui.md). Presets: not now (owner).
-- Q7f: SDR receive controls (LimeSDR, LibreSDR) through the Soapy seam and libiio. [x] 2026-12-14 (design fixed in the
+- Q7f: SDR receive controls (LimeSDR, LibreSDR) through the Soapy seam and libiio. [x] 5e80788 (2026-12-14; design fixed in the
   documents; the code, the bench run and one review round are done in this step). Delivers, per the
   owner's decisions (soapy.md §2a, §2b, §3b step 4, §4, §6f, §7; the audit rows closed in limesdr.md and libresdr.md):
   `rf.sample_rate` and `rf.bandwidth` as settings with `.auto` flags (device model §5 — the derivation stays the
