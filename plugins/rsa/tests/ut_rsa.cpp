@@ -30,8 +30,12 @@ using namespace std::chrono_literals;
 using std::views::enumerate;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using fake::fake;
+namespace v = rfbench::plugins::rsa::vendor;
 
 constexpr char const *serial = "B010676";
+constexpr std::array<char const *, 7> acquisition_flag_ids_for_test = {"status.adc_overrange",  "status.ref_osc_unlock", "status.low_supply",
+                                                                       "status.data_lost",      "status.event_overrange", "status.event_trigger",
+                                                                       "status.event_1pps"};
 
 // Records what the plugin tells its caller; stop_requested follows a script.
 class Probe final : public Sink {
@@ -408,7 +412,9 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
       "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
       "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
       "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerPositionPercent", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
-      "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower"};
+      "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower", "CONFIG_GetFrequencyReferenceSource",
+      "CONFIG_GetExternalRefFrequency", "GNSS_GetEnable", "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetStatusGnssFreqRefCorrection",
+      "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetStatusGnssTimeRefAlign", "REFTIME_GetReferenceTimeSource", "POWER_GetStatus"};
   EXPECT_EQ(names(fake().calls()), expected);
   auto const calls = fake().calls();
   EXPECT_EQ(calls[2], "DEVICE_Connect(1)");
@@ -445,8 +451,14 @@ TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
   EXPECT_FALSE(contains(calls, "GNSS_SetAntennaPower"));
   EXPECT_FALSE(contains(calls, "GNSS_GetAntennaPower"));
   for (auto const &parameter : dev().schema().parameters) {
-    EXPECT_FALSE(parameter.id.starts_with("generator.") || parameter.id == "gnss.antenna_power") << parameter.id;
+    EXPECT_FALSE(parameter.id.starts_with("generator.") || parameter.id.starts_with("gnss.") || parameter.id.starts_with("gps.") ||
+                 parameter.id.starts_with("position.") || parameter.id.starts_with("status.gnss_"))
+        << parameter.id;
   }
+  EXPECT_FALSE(contains(calls, "GNSS_GetEnable"));
+  EXPECT_FALSE(contains(calls, "CONFIG_GetModeGnssFreqRefCorrection"));
+  EXPECT_FALSE(contains(calls, "GNSS_GetNavMessageData"));
+  EXPECT_NE(parameter_of(dev().schema(), "clock.source"), nullptr) << "the reference source is no GNSS function";
   device.reset();
   ASSERT_TRUE(wait_until_released(5s));
   EXPECT_FALSE(contains(fake().calls(), "TRKGEN_SetEnable")) << "no generator call on the close thread either";
@@ -1167,13 +1179,16 @@ TEST_F(Rsa, ARsaWritesToReadOnlyParametersAreRejected) {
   auto const report = written({{Id{"mode"}, Value{std::string{"analyzer"}}},
                                {Id{"info.model"}, Value{std::string{"x"}}},
                                {Id{"status.warmed_up"}, Value{false}},
-                               {Id{"gnss.antenna_power"}, Value{true}}});
+                               {Id{"status.adc_overrange"}, Value{false}},
+                               {Id{"clock.reference_rate"}, Value{10e6}},
+                               {Id{"position.latitude"}, Value{1.0}},
+                               {Id{"position.fix"}, Value{std::string{"gps"}}}});
+  EXPECT_EQ(report.results.size(), 7U);
   for (auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_EQ(result.message, "read-only") << result.id;
   }
   EXPECT_TRUE(mutating(fake().calls()).empty());
-  EXPECT_FALSE(contains(fake().calls(), "GNSS_SetAntennaPower"));
 }
 
 TEST_F(Rsa, ARsaReadsStatusInfoAndGnssValues) {
@@ -1409,7 +1424,8 @@ TEST_F(Rsa, ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirs
   ASSERT_GE(calls.size(), 5U);
   EXPECT_EQ(names(calls),
             (std::vector<std::string>{"SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady",
-                                      "SPECTRUM_GetTrace", "SPECTRUM_GetTraceInfo", "CONFIG_GetCenterFreq"}))
+                                      "SPECTRUM_GetTrace", "SPECTRUM_GetTraceInfo", "DEVICE_GetEventStatus", "DEVICE_GetEventStatus",
+                                      "DEVICE_GetEventStatus", "CONFIG_GetCenterFreq"}))
       << "no other call while the acquisition is pending";
   EXPECT_TRUE(probe.frames().empty());
 
@@ -1454,7 +1470,11 @@ TEST_F(Rsa, ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleS
   EXPECT_TRUE(fake().calls().empty()) << "not armed and no poll due";
   clock.advance(10s);
   EXPECT_TRUE(dev().acquire(probe).has_value());
-  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded"}));
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded",
+                                                      "GNSS_GetEnable", "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetStatusGnssFreqRefCorrection",
+                                                      "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetStatusGnssTimeRefAlign",
+                                                      "REFTIME_GetReferenceTimeSource"}))
+      << "the status Gets, the receiver and its corrections and the reference time; no power Get without power rows";
   EXPECT_TRUE(probe.changed_values().empty());
   clock.advance(9s);
   fake().clear_calls();
@@ -1639,6 +1659,376 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
       EXPECT_NE(report->results[0].message.find("(" + std::to_string(row.status) + ")"), std::string::npos);
     }
   }
+}
+
+// Q7i (rsa.md §4): the source reads and writes through the vendor enum; what the bench's device did with a source it
+// could not take (2026-12-14) is the fake's behavior.
+TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
+  open();
+  Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
+  auto const *source = parameter_of(schema_copy, "clock.source");
+  ASSERT_NE(source, nullptr);
+  EXPECT_EQ(source->access, Access::read_write);
+  ASSERT_EQ(source->choices.size(), 4U);
+  EXPECT_EQ(source->choices[2].id, "gnss");
+  EXPECT_EQ(source->choices[2].tag_value, "vendor:gnss");
+  EXPECT_EQ(source->choices[3].tag_value, "vendor:user");
+  EXPECT_EQ(parameter_of(dev().schema(), "clock.reference_rate")->access, Access::read);
+  auto const initial = values({"clock.source", "clock.reference_rate"});
+  EXPECT_EQ(std::get<std::string>(*find(initial, "clock.source")), "internal");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(initial, "clock.reference_rate"))) << "3010 with the internal source: no value";
+
+  fake().clear_calls();
+  auto const gnss = written({{Id{"clock.source"}, Value{std::string{"gnss"}}}});
+  EXPECT_EQ(result_for(gnss, "clock.source").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetFrequencyReferenceSource(2)"));
+  EXPECT_LT(position(fake().calls(), "DEVICE_Stop"), 0) << "nothing runs: no stop";
+  EXPECT_EQ(fake().ref_source, v::FRS_GNSS);
+
+  // nothing at the reference input: 3009, the source stays
+  fake().ref_source = v::FRS_INTERNAL;
+  auto const external = written({{Id{"clock.source"}, Value{std::string{"external"}}}});
+  EXPECT_EQ(result_for(external, "clock.source").outcome, Outcome::rejected);
+  EXPECT_NE(result_for(external, "clock.source").message.find("(3009)"), std::string::npos);
+  EXPECT_EQ(std::get<std::string>(result_for(external, "clock.source").value), "internal");
+
+  // no stored user setting: status 0 and the source reads back internal
+  auto const user = written({{Id{"clock.source"}, Value{std::string{"user"}}}});
+  EXPECT_EQ(result_for(user, "clock.source").outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::string>(result_for(user, "clock.source").value), "internal");
+
+  fake().external_reference_present = true;
+  auto const locked = written({{Id{"clock.source"}, Value{std::string{"external"}}}});
+  EXPECT_EQ(result_for(locked, "clock.source").outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(real(values({"clock.reference_rate"}), "clock.reference_rate"), 10e6);
+
+  EXPECT_EQ(result_for(written({{Id{"clock.source"}, Value{std::string{"nothing"}}}}), "clock.source").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(written({{Id{"clock.source"}, Value{true}}}), "clock.source").outcome, Outcome::rejected);
+}
+
+// Q7i: the receiver switch, the satellite system (no value while the receiver is off: 107), the antenna power as a
+// write, and the two corrections with their status values.
+TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
+  open();
+  EXPECT_EQ(parameter_of(dev().schema(), "gps.receiver")->access, Access::read_write);
+  EXPECT_EQ(parameter_of(dev().schema(), "gnss.antenna_power")->access, Access::read_write);
+  EXPECT_EQ(parameter_of(dev().schema(), "gnss.system")->choices.size(), 5U) << "GNSS_NOSYS is not offered";
+  auto const off = values({"gps.receiver", "gnss.system"});
+  EXPECT_FALSE(std::get<bool>(*find(off, "gps.receiver")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(off, "gnss.system")));
+
+  // a system write while the receiver is off: the vendor's 107 rejects it
+  auto const early = written({{Id{"gnss.system"}, Value{std::string{"gps"}}}});
+  EXPECT_EQ(result_for(early, "gnss.system").outcome, Outcome::rejected);
+  EXPECT_NE(result_for(early, "gnss.system").message.find("(107)"), std::string::npos);
+  // the correction mode is refused with 302 with the internal source and the receiver off (bench)
+  auto const refused = written({{Id{"gnss.freq_correction"}, Value{std::string{"hold"}}}});
+  EXPECT_EQ(result_for(refused, "gnss.freq_correction").outcome, Outcome::rejected);
+  EXPECT_NE(result_for(refused, "gnss.freq_correction").message.find("(302)"), std::string::npos);
+
+  fake().clear_calls();
+  auto const switched_on = written({{Id{"gps.receiver"}, Value{true}}});
+  EXPECT_EQ(result_for(switched_on, "gps.receiver").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "GNSS_SetEnable(1)"));
+  EXPECT_TRUE(fake().gnss_enabled);
+  auto const reported = [&](std::string_view id) { return std::ranges::any_of(switched_on.changed, [&](auto const &entry) { return entry.first == id; }); };
+  EXPECT_TRUE(reported("gps.receiver"));
+  EXPECT_TRUE(reported("gnss.system")) << "the system reads gps_glonass once the receiver is on (bench)";
+  EXPECT_EQ(std::get<std::string>(*find(values({"gnss.system"}), "gnss.system")), "gps_glonass");
+
+  fake().clear_calls();
+  auto const system = written({{Id{"gnss.system"}, Value{std::string{"beidou"}}}});
+  EXPECT_EQ(result_for(system, "gnss.system").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "GNSS_SetSatSystem(5)"));
+  EXPECT_EQ(std::get<std::string>(*find(values({"gnss.system"}), "gnss.system")), "beidou");
+
+  fake().clear_calls();
+  auto const mode = written({{Id{"gnss.freq_correction"}, Value{std::string{"phase_track"}}}, {Id{"gnss.time_align"}, Value{true}}});
+  EXPECT_EQ(result_for(mode, "gnss.freq_correction").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(mode, "gnss.time_align").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetModeGnssFreqRefCorrection(3)"));
+  EXPECT_TRUE(contains(fake().calls(), "CONFIG_SetEnableGnssTimeRefAlign(1)"));
+  fake().correction_state = v::GFRS_PHASETRACKING;
+  fake().correction_quality = v::GFRQ_HIGH;
+  fake().time_aligned = true;
+  auto const status = values({"status.gnss_freq_correction", "status.gnss_freq_quality", "status.gnss_time_aligned", "gnss.freq_correction"});
+  EXPECT_EQ(std::get<std::string>(*find(status, "status.gnss_freq_correction")), "phase_tracking");
+  EXPECT_EQ(std::get<std::string>(*find(status, "status.gnss_freq_quality")), "high");
+  EXPECT_TRUE(std::get<bool>(*find(status, "status.gnss_time_aligned")));
+  EXPECT_EQ(std::get<std::string>(*find(status, "gnss.freq_correction")), "phase_track");
+  EXPECT_FALSE(contains(fake().calls(), "GNSS_SetAntennaPower"));
+
+  fake().clear_calls();
+  auto const antenna = written({{Id{"gnss.antenna_power"}, Value{true}}});
+  EXPECT_EQ(result_for(antenna, "gnss.antenna_power").outcome, Outcome::applied);
+  EXPECT_TRUE(contains(fake().calls(), "GNSS_SetAntennaPower(1)"));
+  EXPECT_TRUE(fake().gnss_power);
+  EXPECT_EQ(result_for(written({{Id{"gnss.antenna_power"}, Value{false}}}), "gnss.antenna_power").outcome, Outcome::applied);
+
+  // the receiver off again: the system has no value and a position goes
+  EXPECT_EQ(result_for(written({{Id{"gps.receiver"}, Value{false}}}), "gps.receiver").outcome, Outcome::applied);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values({"gnss.system"}), "gnss.system")));
+}
+
+// Q7i: the position comes from the GGA sentences of GNSS_GetNavMessageData: the fix is none until a GGA reports a quality
+// above 0, the last sentence of a read wins, a sentence split across two reads is joined, and a bad checksum or another
+// sentence is ignored.
+TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
+  open();
+  for (std::string_view const id : {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}) {
+    Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
+    auto const *parameter = parameter_of(schema_copy, id);
+    ASSERT_NE(parameter, nullptr) << id;
+    EXPECT_EQ(parameter->access, Access::read) << id;
+    EXPECT_EQ(parameter->tag, "device.position") << id;
+    EXPECT_FALSE(parameter->shapes_data) << id;
+  }
+  EXPECT_EQ(parameter_of(dev().schema(), "position.latitude")->unit, "°");
+  EXPECT_EQ(parameter_of(dev().schema(), "position.altitude")->unit, "m");
+  EXPECT_EQ(parameter_of(dev().schema(), "position.satellites")->type, Type::integer);
+  auto const position_ids = std::vector<Id>{"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"};
+
+  // receiver off: no call of the buffer, no fix
+  fake().clear_calls();
+  auto const idle = values(position_ids);
+  EXPECT_FALSE(contains(fake().calls(), "GNSS_GetNavMessageData"));
+  EXPECT_EQ(std::get<std::string>(*find(idle, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(idle, "position.latitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(idle, "position.satellites")));
+
+  fake().gnss_enabled = true;
+  // quality 0: still none; the satellites carry no value either
+  fake().nav_bytes = "$GPGGA,235947.000,0000.0000,N,00000.0000,E,0,00,99.99,0.0,M,0.0,M,,*63\r\n";
+  auto const none = values(position_ids);
+  EXPECT_EQ(std::get<std::string>(*find(none, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(none, "position.longitude")));
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(none, "position.satellites")));
+
+  // a fix; the NMEA example of the standard (north, east)
+  fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
+  auto const fixed = values(position_ids);
+  EXPECT_EQ(std::get<std::string>(*find(fixed, "position.fix")), "gps");
+  EXPECT_NEAR(real(fixed, "position.latitude"), 48.0 + (7.038 / 60.0), 1e-9);
+  EXPECT_NEAR(real(fixed, "position.longitude"), 11.0 + (31.0 / 60.0), 1e-9);
+  EXPECT_DOUBLE_EQ(real(fixed, "position.altitude"), 545.4);
+  EXPECT_EQ(std::get<std::int64_t>(*find(fixed, "position.satellites")), 8);
+  Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
+  auto const *fix_parameter = parameter_of(schema_copy, "position.fix");
+  ASSERT_NE(fix_parameter, nullptr);
+  EXPECT_EQ(fix_parameter->choices.front().tag_value, "none");
+  EXPECT_EQ(fix_parameter->choices[1].tag_value, "vendor:gps");
+
+  // no new bytes: the position stays; a sentence of another talker and kind, a bad checksum and a partial line change nothing
+  EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "gps");
+  fake().nav_bytes = "$GPGLL,4916.45,N,12311.12,W,225444,A*31\r\n$GPGGA,134658.00,5106.9792,S,11402.3003,W,2,09,1.0,1048.47,M,-16.27,M,08,AAAA*00\r\n"
+                     "$GPGGA,134658.00,5106.9792,S,114";
+  EXPECT_DOUBLE_EQ(real(values(position_ids), "position.altitude"), 545.4);
+  // the rest of the split sentence arrives: south and west are negative, the quality names dgps
+  fake().nav_bytes = "02.3003,W,2,09,1.0,1048.47,M,-16.27,M,08,AAAA*7D\r\n";
+  auto const joined = values(position_ids);
+  EXPECT_EQ(std::get<std::string>(*find(joined, "position.fix")), "dgps");
+  EXPECT_NEAR(real(joined, "position.latitude"), -(51.0 + (6.9792 / 60.0)), 1e-9);
+  EXPECT_NEAR(real(joined, "position.longitude"), -(114.0 + (2.3003 / 60.0)), 1e-9);
+  EXPECT_DOUBLE_EQ(real(joined, "position.altitude"), 1048.47);
+  EXPECT_EQ(std::get<std::int64_t>(*find(joined, "position.satellites")), 9);
+
+  // two sentences in one read: the last wins, and a GGA without a fix takes the fix away
+  fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
+                     "$GNGGA,092750.000,5321.6802,N,00630.3372,W,1,8,1.03,61.7,M,55.2,M,,*68\r\n";
+  auto const latest = values(position_ids);
+  EXPECT_NEAR(real(latest, "position.latitude"), 53.0 + (21.6802 / 60.0), 1e-9);
+  EXPECT_NEAR(real(latest, "position.longitude"), -(6.0 + (30.3372 / 60.0)), 1e-9);
+  fake().nav_bytes = "$GPGGA,235947.000,0000.0000,N,00000.0000,E,0,00,99.99,0.0,M,0.0,M,,*63\r\n";
+  EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "none");
+
+  // switching the receiver off clears a fix
+  fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
+  EXPECT_EQ(std::get<std::string>(*find(values(position_ids), "position.fix")), "gps");
+  fake().gnss_enabled = false;
+  auto const gone = values(position_ids);
+  EXPECT_EQ(std::get<std::string>(*find(gone, "position.fix")), "none");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(gone, "position.latitude")));
+}
+
+// Q7i: the status poll of the stopped device reads the buffer and reports a position that arrived.
+TEST_F(Rsa, ARsaStatusPollReportsAPositionThatArrived) {
+  fake().gnss_enabled = true;
+  open();
+  written({{Id{"continuous"}, Value{false}}});
+  clock.advance(10s);
+  fake().nav_bytes = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
+  EXPECT_TRUE(dev().acquire(probe).has_value());
+  auto const changed = probe.changed_values();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_EQ(std::get<std::string>(*find(changed[0].first, "position.fix")), "gps");
+  EXPECT_NE(find(changed[0].first, "position.latitude"), nullptr);
+  EXPECT_EQ(find(changed[0].first, "gps.receiver"), nullptr) << "only what differs";
+}
+
+TEST_F(Rsa, ARsaReadsTheReferenceTimeSource) {
+  open();
+  EXPECT_EQ(std::get<std::string>(*find(values({"status.reference_time_source"}), "status.reference_time_source")), "system");
+  fake().clear_calls();
+  fake().reference_time = v::RTSRC_GNSS;
+  EXPECT_EQ(std::get<std::string>(*find(values({"status.reference_time_source"}), "status.reference_time_source")), "gnss");
+  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"REFTIME_GetReferenceTimeSource"}));
+  EXPECT_EQ(parameter_of(dev().schema(), "status.reference_time_source")->access, Access::read);
+}
+
+// Q7i: the power rows exist only when POWER_GetStatus succeeds at open; the bench's 3502 leaves them out and the open
+// succeeds.
+TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
+  open();
+  EXPECT_TRUE(contains(fake().calls(), "POWER_GetStatus"));
+  for (auto const &parameter : dev().schema().parameters) {
+    EXPECT_FALSE(parameter.id.starts_with("status.battery_") || parameter.id == "status.external_power") << parameter.id;
+  }
+  fake().clear_calls();
+  values();
+  EXPECT_FALSE(contains(fake().calls(), "POWER_GetStatus")) << "no power Get on a unit that answered 3502";
+  device.reset();
+  ASSERT_TRUE(wait_until_released(5s));
+
+  fake().power_status = v::noError;
+  fake().power_info = v::POWER_INFO{.externalPowerPresent = true, .batteryPresent = true, .batteryChargeLevel = 73.5, .batteryCharging = true,
+                                    .batteryOverTemperature = false, .batteryHardwareError = true};
+  open();
+  auto const all = values();
+  EXPECT_TRUE(std::get<bool>(*find(all, "status.external_power")));
+  EXPECT_TRUE(std::get<bool>(*find(all, "status.battery_present")));
+  EXPECT_DOUBLE_EQ(real(all, "status.battery_level"), 73.5);
+  EXPECT_TRUE(std::get<bool>(*find(all, "status.battery_charging")));
+  EXPECT_FALSE(std::get<bool>(*find(all, "status.battery_over_temperature")));
+  EXPECT_TRUE(std::get<bool>(*find(all, "status.battery_error")));
+  EXPECT_EQ(parameter_of(dev().schema(), "status.battery_level")->unit, "%");
+  fake().power_info.batteryChargeLevel = 20;
+  EXPECT_DOUBLE_EQ(real(values({"status.battery_level"}), "status.battery_level"), 20.0);
+  EXPECT_EQ(result_for(written({{Id{"status.battery_level"}, Value{1.0}}}), "status.battery_level").outcome, Outcome::rejected);
+}
+
+// Q7i: a failure of POWER_GetStatus of the disconnected kind fails the open; any other status leaves the rows out.
+TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTheOpen) {
+  fake().power_status = 3603;
+  open();
+  EXPECT_EQ(parameter_of(dev().schema(), "status.battery_present"), nullptr);
+  device.reset();
+  ASSERT_TRUE(wait_until_released(5s));
+  fake().power_status = 3101;
+  auto const failed = open_device();
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, Code::disconnected);
+  ASSERT_TRUE(wait_until_released(5s));
+}
+
+// Q7i: every frame updates the flags of its acqDataStatus and the event status; a change goes to Sink::changed, a repeat
+// does not, and frame.info keeps acq_status.
+TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyChange) {
+  open();
+  for (char const *const id : acquisition_flag_ids_for_test) {
+    Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
+    auto const *parameter = parameter_of(schema_copy, id);
+    ASSERT_NE(parameter, nullptr) << id;
+    EXPECT_EQ(parameter->access, Access::read) << id;
+    EXPECT_EQ(parameter->type, Type::boolean) << id;
+  }
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_TRUE(probe.changed_values().empty()) << "all false at open and on the first frame";
+
+  fake().trace_info.acqDataStatus = 0x11;
+  fake().events[0] = true;
+  fake().events[2] = true;
+  fake().clear_calls();
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_EQ(fake().count_of("DEVICE_GetEventStatus(0)"), 1);
+  EXPECT_EQ(fake().count_of("DEVICE_GetEventStatus(1)"), 1);
+  EXPECT_EQ(fake().count_of("DEVICE_GetEventStatus(2)"), 1);
+  auto const read = values({"status.adc_overrange", "status.ref_osc_unlock", "status.low_supply", "status.data_lost", "status.event_overrange",
+                            "status.event_trigger", "status.event_1pps"});
+  EXPECT_TRUE(std::get<bool>(*find(read, "status.adc_overrange")));
+  EXPECT_FALSE(std::get<bool>(*find(read, "status.ref_osc_unlock")));
+  EXPECT_TRUE(std::get<bool>(*find(read, "status.low_supply")));
+  EXPECT_FALSE(std::get<bool>(*find(read, "status.data_lost")));
+  EXPECT_TRUE(std::get<bool>(*find(read, "status.event_overrange")));
+  EXPECT_FALSE(std::get<bool>(*find(read, "status.event_trigger")));
+  EXPECT_TRUE(std::get<bool>(*find(read, "status.event_1pps")));
+  auto changed = probe.changed_values();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_EQ(changed[0].first.size(), 4U);
+  EXPECT_EQ(changed[0].second, 1U) << "no settings sequence rises";
+  EXPECT_TRUE(std::get<bool>(*find(changed[0].first, "status.adc_overrange")));
+  EXPECT_EQ(std::get<std::int64_t>(*find(probe.frames().back().info, "acq_status")), 0x11);
+
+  // the same again: no report; then the flags fall
+  ASSERT_TRUE(acquire_until(3).has_value());
+  EXPECT_EQ(probe.changed_values().size(), 1U);
+  fake().trace_info.acqDataStatus = 0x22;
+  fake().events[0] = fake().events[2] = false;
+  fake().events[1] = true;
+  ASSERT_TRUE(acquire_until(4).has_value());
+  changed = probe.changed_values();
+  ASSERT_EQ(changed.size(), 2U);
+  EXPECT_FALSE(std::get<bool>(*find(changed[1].first, "status.adc_overrange")));
+  EXPECT_TRUE(std::get<bool>(*find(changed[1].first, "status.ref_osc_unlock")));
+  EXPECT_TRUE(std::get<bool>(*find(changed[1].first, "status.data_lost")));
+  EXPECT_TRUE(std::get<bool>(*find(changed[1].first, "status.event_trigger")));
+  EXPECT_FALSE(std::get<bool>(*find(changed[1].first, "status.event_1pps")));
+}
+
+// Q7i: a read that finishes a pending acquisition takes the frame's flags too; the held frame's delivery reports them.
+TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) {
+  open();
+  fake().ready_after = 3;
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  fake().trace_info.acqDataStatus = 0x1;
+  probe.script({});
+  EXPECT_TRUE(std::get<bool>(*find(values({"status.adc_overrange"}), "status.adc_overrange")));
+  EXPECT_TRUE(probe.changed_values().empty());
+  fake().ready_after = 0;
+  ASSERT_TRUE(acquire_until(1).has_value());
+  ASSERT_EQ(probe.changed_values().size(), 1U);
+  EXPECT_TRUE(std::get<bool>(*find(probe.changed_values()[0].first, "status.adc_overrange")));
+}
+
+// Q7i (rsa.md §2i): the align action stops the acquisition like a write, announces the deaf time, runs the alignment and
+// reads the status back; it is not cancellable and carries the confirmation text.
+TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
+  open();
+  auto const schema = dev().schema();
+  auto const found = std::ranges::find_if(schema.actions, [](Action const &action) { return action.id == "align"; });
+  ASSERT_NE(found, schema.actions.end());
+  EXPECT_EQ(found->label, "Align");
+  EXPECT_EQ(found->prompt, "Runs the internal alignment (about 2 s); the acquisition stops while it runs.");
+  EXPECT_FALSE(found->cancellable);
+  EXPECT_TRUE(std::get<bool>(*find(values({"status.alignment_needed"}), "status.alignment_needed")));
+
+  fake().ready_after = 1000000; // an acquisition stays pending
+  probe.pause_after_waits(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  probe.script({});
+  fake().clear_calls();
+  auto const busy_before = probe.busy().size();
+  auto const not_busy_before = probe.not_busy_count();
+  auto const result = dev().run("align", {}, probe);
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  EXPECT_TRUE(result->empty());
+  EXPECT_EQ(names(fake().calls()), (std::vector<std::string>{"DEVICE_Stop", "ALIGN_RunAlignment", "DEVICE_GetOverTemperatureStatus",
+                                                             "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded"}));
+  EXPECT_EQ(fake().alignments, 1);
+  ASSERT_EQ(probe.busy().size(), busy_before + 1);
+  EXPECT_EQ(probe.busy().back().second, "aligning the analyzer");
+  EXPECT_EQ(probe.not_busy_count(), not_busy_before + 1);
+  EXPECT_FALSE(std::get<bool>(*find(values({"status.alignment_needed"}), "status.alignment_needed")));
+
+  // stopped and nothing pending: no stop; a failure of the call is the call's error
+  fake().clear_calls();
+  EXPECT_TRUE(dev().run("align", {}, probe).has_value());
+  EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
+  fake().fail("ALIGN_RunAlignment", 3004);
+  auto const failed = dev().run("align", {}, probe);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, Code::device_error);
+  EXPECT_EQ(probe.not_busy_count(), not_busy_before + 3) << "busy ends on a failure too";
 }
 
 } // namespace

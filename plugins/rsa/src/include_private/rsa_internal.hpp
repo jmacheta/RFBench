@@ -42,6 +42,9 @@ constexpr double max_ref_level_dbm = 30.0;
 constexpr double max_attenuation_db = 51.0;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
+// The axes of the position (device model §5 Position), in degrees.
+constexpr double max_latitude_deg = 90.0;
+constexpr double max_longitude_deg = 180.0;
 
 // A name of one of the tables below: the id the schema shows, its label, the vendor's value and the choice's tag_value
 // ("" when the tables below do not carry one; the trigger tables do, device model §5).
@@ -85,6 +88,46 @@ constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = 
                                          {.id = "V", .label = "V", .value = v::SpectrumVerticalUnit_Volt, .tag_value = "V"},
                                          {.id = "A", .label = "A", .value = v::SpectrumVerticalUnit_Amp, .tag_value = "A"},
                                          {.id = "dBmV", .label = "dBmV", .value = v::SpectrumVerticalUnit_dBmV, .tag_value = "dBmV"}}};
+
+// The reference, GNSS, time and power choices of Q7i (rsa.md §4): the ids, the vendor's enum and the tag_values (the
+// ones that are no shared id carry `vendor:`).
+constexpr std::array<Named, 4> clock_sources = {{{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
+                                                 {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
+                                                 {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
+                                                 {.id = "user", .label = "User setting", .value = v::FRS_USER, .tag_value = "vendor:user"}}};
+constexpr std::array<Named, 5> satellite_systems = {{{.id = "gps_glonass", .label = "GPS and GLONASS", .value = v::GNSS_GPS_GLONASS},
+                                                     {.id = "gps_beidou", .label = "GPS and BeiDou", .value = v::GNSS_GPS_BEIDOU},
+                                                     {.id = "gps", .label = "GPS", .value = v::GNSS_GPS},
+                                                     {.id = "glonass", .label = "GLONASS", .value = v::GNSS_GLONASS},
+                                                     {.id = "beidou", .label = "BeiDou", .value = v::GNSS_BEIDOU}}};
+constexpr std::array<Named, 4> correction_modes = {{{.id = "off", .label = "Off", .value = v::GFRM_OFF},
+                                                    {.id = "freq_track", .label = "Frequency tracking", .value = v::GFRM_FREQTRACK},
+                                                    {.id = "phase_track", .label = "Phase tracking", .value = v::GFRM_PHASETRACK},
+                                                    {.id = "hold", .label = "Hold", .value = v::GFRM_HOLD}}};
+constexpr std::array<Named, 5> correction_states = {{{.id = "off", .label = "Off", .value = v::GFRS_OFF},
+                                                     {.id = "acquiring", .label = "Acquiring", .value = v::GFRS_ACQUIRING},
+                                                     {.id = "freq_tracking", .label = "Frequency tracking", .value = v::GFRS_FREQTRACKING},
+                                                     {.id = "phase_tracking", .label = "Phase tracking", .value = v::GFRS_PHASETRACKING},
+                                                     {.id = "holding", .label = "Holding", .value = v::GFRS_HOLDING}}};
+constexpr std::array<Named, 4> correction_qualities = {{{.id = "invalid", .label = "Invalid", .value = v::GFRQ_INVALID},
+                                                        {.id = "low", .label = "Low", .value = v::GFRQ_LOW},
+                                                        {.id = "medium", .label = "Medium", .value = v::GFRQ_MEDIUM},
+                                                        {.id = "high", .label = "High", .value = v::GFRQ_HIGH}}};
+constexpr std::array<Named, 4> reference_time_sources = {{{.id = "none", .label = "None", .value = v::RTSRC_NONE},
+                                                          {.id = "system", .label = "System clock", .value = v::RTSRC_SYSTEM},
+                                                          {.id = "gnss", .label = "GNSS", .value = v::RTSRC_GNSS},
+                                                          {.id = "user", .label = "User", .value = v::RTSRC_USER}}};
+// position.fix (device model §5 Position): `none` until a GGA sentence reports a fix quality above 0, then the NMEA
+// quality of that sentence, the value being the quality number.
+constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fix", .value = 0, .tag_value = "none"},
+                                                  {.id = "gps", .label = "GPS", .value = 1, .tag_value = "vendor:gps"},
+                                                  {.id = "dgps", .label = "DGPS", .value = 2, .tag_value = "vendor:dgps"},
+                                                  {.id = "pps", .label = "PPS", .value = 3, .tag_value = "vendor:pps"},
+                                                  {.id = "rtk", .label = "RTK", .value = 4, .tag_value = "vendor:rtk"},
+                                                  {.id = "float_rtk", .label = "Float RTK", .value = 5, .tag_value = "vendor:float_rtk"},
+                                                  {.id = "estimated", .label = "Estimated", .value = 6, .tag_value = "vendor:estimated"},
+                                                  {.id = "manual", .label = "Manual", .value = 7, .tag_value = "vendor:manual"},
+                                                  {.id = "simulation", .label = "Simulation", .value = 8, .tag_value = "vendor:simulation"}}};
 
 // The load the levels of the linear units refer to, in ohm (rsa.md §4).
 constexpr double load_ohm = 50.0;
@@ -164,7 +207,7 @@ enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, r
 [[nodiscard]] device::Error status_error(Api const &api, std::string_view function, int status, device::Id id = {});
 
 // The read-back groups of rsa.md §2e: one bit per group of Gets; a read asks for the groups its ids need.
-using GroupFlags = std::uint16_t;
+using GroupFlags = std::uint32_t;
 constexpr GroupFlags center_group = 1U << 0;
 constexpr GroupFlags settings_group = 1U << 1;
 constexpr GroupFlags reference_group = 1U << 2;
@@ -178,12 +221,22 @@ constexpr GroupFlags warmup_group = 1U << 9;
 constexpr GroupFlags alignment_group = 1U << 10;
 constexpr GroupFlags gnss_group = 1U << 11;
 constexpr GroupFlags trigger_group = 1U << 12;
-// The groups a write reads back (the entries a write can affect), the three status Gets of a poll and everything an
-// open and a full read read.
+// Q7i: the reference source and rate, the receiver switch and satellite system, the position, the two GNSS corrections,
+// the reference time source and the power status.
+constexpr GroupFlags clock_group = 1U << 13;
+constexpr GroupFlags receiver_group = 1U << 14;
+constexpr GroupFlags position_group = 1U << 15;
+constexpr GroupFlags correction_group = 1U << 16;
+constexpr GroupFlags reference_time_group = 1U << 17;
+constexpr GroupFlags power_group = 1U << 18;
+// The groups a write reads back (the entries a write can affect), the status Gets of a poll and everything an open and a
+// full read read. A write that names a clock, GNSS or GPS id reads the whole GNSS family back as well (family_groups).
 constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group |
                                     preamp_group | detector_group | trigger_group | generator_group;
 constexpr GroupFlags status_groups = over_temperature_group | warmup_group | alignment_group;
-constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group;
+constexpr GroupFlags family_groups = clock_group | gnss_group | receiver_group | position_group | correction_group | reference_time_group;
+constexpr GroupFlags poll_groups = status_groups | receiver_group | position_group | correction_group | reference_time_group | power_group;
+constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group | family_groups | power_group;
 
 // The group of an id, 0 when the id reads no Gets.
 inline GroupFlags groups_of(std::string_view id) {
@@ -219,6 +272,27 @@ inline GroupFlags groups_of(std::string_view id) {
       {"status.warmed_up", warmup_group},
       {"status.alignment_needed", alignment_group},
       {"gnss.antenna_power", gnss_group},
+      {"clock.source", clock_group},
+      {"clock.reference_rate", clock_group},
+      {"gps.receiver", receiver_group},
+      {"gnss.system", receiver_group},
+      {"position.latitude", position_group | receiver_group},
+      {"position.longitude", position_group | receiver_group},
+      {"position.altitude", position_group | receiver_group},
+      {"position.fix", position_group | receiver_group},
+      {"position.satellites", position_group | receiver_group},
+      {"gnss.freq_correction", correction_group},
+      {"status.gnss_freq_correction", correction_group},
+      {"status.gnss_freq_quality", correction_group},
+      {"gnss.time_align", correction_group},
+      {"status.gnss_time_aligned", correction_group},
+      {"status.reference_time_source", reference_time_group},
+      {"status.external_power", power_group},
+      {"status.battery_present", power_group},
+      {"status.battery_level", power_group},
+      {"status.battery_charging", power_group},
+      {"status.battery_over_temperature", power_group},
+      {"status.battery_error", power_group},
   };
   auto const found = table.find(id);
   return found == table.end() ? GroupFlags{0} : found->second;
@@ -244,6 +318,29 @@ inline bool values_equal(device::Value const &first, device::Value const &second
   return true; // monostate
 }
 
+// What one GGA sentence says (NMEA 0183; rsa.md §4 Position): the fix quality, and with a fix the coordinates in degrees
+// (south and west negative), the altitude above mean sea level in m and the satellites in use.
+struct Gga {
+  int quality = 0;
+  double latitude_deg = 0;
+  double longitude_deg = 0;
+  double altitude_m = 0;
+  int satellites = 0;
+};
+
+// Parses one NMEA line (no line end): the GGA sentence of any talker, checked by its checksum when it has one; no value
+// for another sentence or a malformed one (nmea.cpp).
+[[nodiscard]] std::optional<Gga> parse_gga(std::string_view line);
+
+// The position the receiver reports: no value while no fix is valid (device model §5 Position).
+struct Position {
+  int fix = 0; // the NMEA quality; 0 = none
+  std::optional<double> latitude_deg;
+  std::optional<double> longitude_deg;
+  std::optional<double> altitude_m;
+  std::optional<std::int64_t> satellites;
+};
+
 // The last read-back of everything the library reports (rsa.md §2e).
 struct ReadBack {
   double center_hz = 0;
@@ -266,7 +363,32 @@ struct ReadBack {
   bool warmed_up = false;
   bool alignment_needed = false;
   bool gnss_power = false;
+  v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
+  std::optional<double> ref_rate_hz; // no value while the library says the external reference is not enabled
+  bool gnss_enabled = false;
+  std::optional<v::GNSS_SATSYS> gnss_system; // no value while the receiver is off
+  Position position;
+  v::GFR_MODE correction_mode = v::GFRM_OFF;
+  v::GFR_STATE correction_state = v::GFRS_OFF;
+  v::GFR_QUALITY correction_quality = v::GFRQ_INVALID;
+  bool time_align = false;
+  bool time_aligned = false;
+  v::REFTIME_SRC reference_time = v::RTSRC_NONE;
+  v::POWER_INFO power{};
+  // The flags of the last frame's acqDataStatus and the event status polled after it (rsa.md §2f).
+  bool adc_overrange = false;
+  bool ref_osc_unlock = false;
+  bool low_supply = false;
+  bool data_lost = false;
+  bool event_overrange = false;
+  bool event_trigger = false;
+  bool event_1pps = false;
 };
+
+// The ids the acquisition updates by itself and reports with Sink::changed (rsa.md §2f).
+constexpr std::array<char const *, 7> acquisition_flag_ids = {"status.adc_overrange", "status.ref_osc_unlock", "status.low_supply",
+                                                              "status.data_lost",     "status.event_overrange", "status.event_trigger",
+                                                              "status.event_1pps"};
 
 // One acquisition started and not yet delivered (rsa.md §2f): when it began on both clocks, under which settings
 // sequence, and the grid and provenance its frame carries.
@@ -303,6 +425,12 @@ enum class WriteCallKind : std::uint8_t {
   generator_off,
   generator_level,
   keep_level,
+  clock_source,
+  gnss_enable,
+  gnss_system,
+  gnss_antenna,
+  gnss_freq_correction,
+  gnss_time_align,
   no_call
 };
 
@@ -415,9 +543,19 @@ private:
   device::Result<void> refresh_trigger(GroupFlags groups);
   device::Result<void> refresh_outputs(GroupFlags groups);
   device::Result<void> refresh_status(GroupFlags groups);
+  device::Result<void> refresh_reference(GroupFlags groups);
+  device::Result<void> refresh_gnss(GroupFlags groups);
+  device::Result<void> refresh_receiver();
+  device::Result<void> refresh_corrections();
+  device::Result<void> refresh_platform(GroupFlags groups);
+  device::Result<void> read_nav_messages();
+  device::Result<void> read_power();
 
   // The schema and the values (schema.cpp).
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Value reference_value_of(device::Id const &id) const;
+  [[nodiscard]] device::Value power_or_flag_value_of(device::Id const &id) const;
+  void add_reference_parameters(std::vector<device::Parameter> &list) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] device::Schema build_schema() const;
@@ -433,6 +571,8 @@ private:
                                                      WriteState &state);
   [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
+  [[nodiscard]] static std::string check_reference_entry(device::Id const &id, device::Value const &value, std::size_t index,
+                                                          WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                          WriteState &state);
   void reject_sweep_entries(WriteState &state) const;
@@ -450,6 +590,9 @@ private:
   [[nodiscard]] std::vector<v::SpectrumTraces> enabled_traces() const;
   device::Result<void> finish_pending(device::Progress &progress);
   device::Result<void> poll_status(device::Sink &sink);
+  device::Result<void> read_events();
+  void report_acquisition_flags(device::Sink &sink);
+  device::Result<device::Values> align(device::Progress &progress);
 
   Api api;
   std::string serial;
@@ -463,6 +606,9 @@ private:
   double max_center_hz = 0;
   bool generator_installed = false;
   bool gnss_installed = false;
+  bool power_installed = false; // POWER_GetStatus answered at open (rsa.md §2d)
+  std::string nmea_pending;     // the bytes of GNSS_GetNavMessageData after the last complete line
+  device::Values acquisition_flags_reported;
 
   ReadBack read_back;
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off

@@ -13,6 +13,31 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
+namespace {
+
+// One parameter of the schema; the id, the label and the description are the user's view, the rest its kind.
+Parameter make_parameter(Id id, std::string label, std::string description, Type type, Access access, std::string unit, bool shapes,
+                         std::string tag) {
+  Parameter parameter;
+  parameter.id = std::move(id);
+  parameter.label = std::move(label);
+  parameter.description = std::move(description);
+  parameter.type = type;
+  parameter.access = access;
+  parameter.unit = std::move(unit);
+  parameter.shapes_data = shapes;
+  parameter.tag = std::move(tag);
+  return parameter;
+}
+
+void add_named_choices(Parameter &parameter, auto const &table) {
+  for (Named const &named : table) {
+    parameter.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
+  }
+}
+
+} // namespace
+
 Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
   v::Spectrum_Settings const &settings = read_back.settings;
   if (id == "mode") {
@@ -136,6 +161,102 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
   if (id == "gnss.antenna_power") {
     return Value{read_back.gnss_power};
   }
+  return reference_value_of(id);
+}
+
+// The values of Q7i (rsa.md §4): the reference, the GNSS receiver and its position, the reference time, the power status
+// and the flags of the last frame.
+Value RsaDevice::reference_value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table like value_of
+  if (id == "clock.source") {
+    return Value{name_of(clock_sources, read_back.ref_source)};
+  }
+  if (id == "clock.reference_rate") {
+    return read_back.ref_rate_hz.has_value() ? Value{read_back.ref_rate_hz.value()} : Value{};
+  }
+  if (id == "gps.receiver") {
+    return Value{read_back.gnss_enabled};
+  }
+  if (id == "gnss.system") {
+    return read_back.gnss_system.has_value() ? Value{name_of(satellite_systems, read_back.gnss_system.value())} : Value{};
+  }
+  Position const &position = read_back.position;
+  if (id == "position.fix") {
+    return Value{name_of(position_fixes, position.fix)};
+  }
+  if (id == "position.latitude") {
+    return position.latitude_deg.has_value() ? Value{position.latitude_deg.value()} : Value{};
+  }
+  if (id == "position.longitude") {
+    return position.longitude_deg.has_value() ? Value{position.longitude_deg.value()} : Value{};
+  }
+  if (id == "position.altitude") {
+    return position.altitude_m.has_value() ? Value{position.altitude_m.value()} : Value{};
+  }
+  if (id == "position.satellites") {
+    return position.satellites.has_value() ? Value{position.satellites.value()} : Value{};
+  }
+  if (id == "gnss.freq_correction") {
+    return Value{name_of(correction_modes, read_back.correction_mode)};
+  }
+  if (id == "status.gnss_freq_correction") {
+    return Value{name_of(correction_states, read_back.correction_state)};
+  }
+  if (id == "status.gnss_freq_quality") {
+    return Value{name_of(correction_qualities, read_back.correction_quality)};
+  }
+  if (id == "gnss.time_align") {
+    return Value{read_back.time_align};
+  }
+  if (id == "status.gnss_time_aligned") {
+    return Value{read_back.time_aligned};
+  }
+  if (id == "status.reference_time_source") {
+    return Value{name_of(reference_time_sources, read_back.reference_time)};
+  }
+  return power_or_flag_value_of(id);
+}
+
+Value RsaDevice::power_or_flag_value_of(Id const &id) const {
+  v::POWER_INFO const &power = read_back.power;
+  if (id == "status.external_power") {
+    return Value{power.externalPowerPresent};
+  }
+  if (id == "status.battery_present") {
+    return Value{power.batteryPresent};
+  }
+  if (id == "status.battery_level") {
+    return Value{power.batteryChargeLevel};
+  }
+  if (id == "status.battery_charging") {
+    return Value{power.batteryCharging};
+  }
+  if (id == "status.battery_over_temperature") {
+    return Value{power.batteryOverTemperature};
+  }
+  if (id == "status.battery_error") {
+    return Value{power.batteryHardwareError};
+  }
+  if (id == "status.adc_overrange") {
+    return Value{read_back.adc_overrange};
+  }
+  if (id == "status.ref_osc_unlock") {
+    return Value{read_back.ref_osc_unlock};
+  }
+  if (id == "status.low_supply") {
+    return Value{read_back.low_supply};
+  }
+  if (id == "status.data_lost") {
+    return Value{read_back.data_lost};
+  }
+  if (id == "status.event_overrange") {
+    return Value{read_back.event_overrange};
+  }
+  if (id == "status.event_trigger") {
+    return Value{read_back.event_trigger};
+  }
+  if (id == "status.event_1pps") {
+    return Value{read_back.event_1pps};
+  }
   return Value{};
 }
 
@@ -157,6 +278,85 @@ Values RsaDevice::provenance_now() const {
   return out;
 }
 
+// The rows of Q7i (rsa.md §4): the reference, the GNSS receiver with its position and corrections, the reference time, the
+// power status of a unit that answers it and the flags of the acquisition.
+void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
+  auto source = make_parameter("clock.source", "Clock source", "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
+                               Type::choice, Access::read_write, "", false, "");
+  add_named_choices(source, clock_sources);
+  list.push_back(std::move(source));
+  list.push_back(make_parameter("clock.reference_rate", "Reference rate", "the frequency of the external reference; no value while the source is not external.",
+                                Type::real, Access::read, "Hz", false, ""));
+  auto reference_time = make_parameter("status.reference_time_source", "Reference time source", "where the analyzer's reference time comes from.",
+                                       Type::choice, Access::read, "", false, "");
+  add_named_choices(reference_time, reference_time_sources);
+  list.push_back(std::move(reference_time));
+  if (gnss_installed) {
+    list.push_back(make_parameter("gnss.antenna_power", "GNSS antenna power", "the bias voltage at the GNSS antenna input.", Type::boolean,
+                                  Access::read_write, "", false, ""));
+    list.push_back(make_parameter("gps.receiver", "GPS receiver", "the GNSS receiver is on; the position and the corrections need it.", Type::boolean,
+                                  Access::read_write, "", false, ""));
+    auto system = make_parameter("gnss.system", "GNSS system", "the satellite systems the receiver uses; no value while the receiver is off.",
+                                 Type::choice, Access::read_write, "", false, "");
+    add_named_choices(system, satellite_systems);
+    list.push_back(std::move(system));
+    auto correction = make_parameter("gnss.freq_correction", "GNSS frequency correction", "how the GNSS receiver corrects the reference frequency.",
+                                     Type::choice, Access::read_write, "", false, "");
+    add_named_choices(correction, correction_modes);
+    list.push_back(std::move(correction));
+    auto state = make_parameter("status.gnss_freq_correction", "GNSS correction state", "what the frequency correction is doing.", Type::choice,
+                                Access::read, "", false, "");
+    add_named_choices(state, correction_states);
+    list.push_back(std::move(state));
+    auto quality = make_parameter("status.gnss_freq_quality", "GNSS correction quality", "the quality of the frequency correction.", Type::choice,
+                                  Access::read, "", false, "");
+    add_named_choices(quality, correction_qualities);
+    list.push_back(std::move(quality));
+    list.push_back(make_parameter("gnss.time_align", "GNSS time alignment", "aligns the reference time to the GNSS time.", Type::boolean,
+                                  Access::read_write, "", false, ""));
+    list.push_back(make_parameter("status.gnss_time_aligned", "GNSS time aligned", "the reference time is aligned to the GNSS time.", Type::boolean,
+                                  Access::read, "", false, ""));
+    auto latitude = make_parameter("position.latitude", "Latitude", "the latitude the GNSS receiver reports; no value while there is no fix.",
+                                   Type::real, Access::read, "°", false, "device.position");
+    latitude.ranges = {Range{.min = -max_latitude_deg, .max = max_latitude_deg, .step = 0}};
+    list.push_back(std::move(latitude));
+    auto longitude = make_parameter("position.longitude", "Longitude", "the longitude the GNSS receiver reports; no value while there is no fix.",
+                                    Type::real, Access::read, "°", false, "device.position");
+    longitude.ranges = {Range{.min = -max_longitude_deg, .max = max_longitude_deg, .step = 0}};
+    list.push_back(std::move(longitude));
+    list.push_back(make_parameter("position.altitude", "Altitude", "the altitude in m above sea level; no value while there is no fix.", Type::real,
+                                  Access::read, "m", false, "device.position"));
+    auto fix = make_parameter("position.fix", "Fix", "the fix state: `none` while no GGA sentence reports a fix, else the NMEA fix quality.",
+                              Type::choice, Access::read, "", false, "device.position");
+    add_named_choices(fix, position_fixes);
+    list.push_back(std::move(fix));
+    list.push_back(make_parameter("position.satellites", "Satellites", "the satellites in use; no value while there is no fix.", Type::integer,
+                                  Access::read, "", false, "device.position"));
+  }
+  if (power_installed) {
+    list.push_back(make_parameter("status.external_power", "External power", "external power is connected.", Type::boolean, Access::read, "", false, ""));
+    list.push_back(make_parameter("status.battery_present", "Battery present", "a battery is installed.", Type::boolean, Access::read, "", false, ""));
+    auto level = make_parameter("status.battery_level", "Battery level", "the battery charge.", Type::real, Access::read, "%", false, "");
+    level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+    list.push_back(std::move(level));
+    list.push_back(make_parameter("status.battery_charging", "Battery charging", "the battery is charging.", Type::boolean, Access::read, "", false, ""));
+    list.push_back(make_parameter("status.battery_over_temperature", "Battery over temperature", "the battery is too hot.", Type::boolean, Access::read,
+                                  "", false, ""));
+    list.push_back(make_parameter("status.battery_error", "Battery error", "the battery or its charger reports a hardware error.", Type::boolean,
+                                  Access::read, "", false, ""));
+  }
+  for (auto const &[id, label, description] : std::array<std::array<char const *, 3>, 7>{{
+           {"status.adc_overrange", "ADC overrange", "the last frame's ADC overranged."},
+           {"status.ref_osc_unlock", "Reference oscillator unlocked", "the reference oscillator was not locked during the last frame."},
+           {"status.low_supply", "Low supply voltage", "the supply voltage was low during the last frame."},
+           {"status.data_lost", "Data lost", "the last frame lost ADC data."},
+           {"status.event_overrange", "Overrange event", "the device's overrange event after the last frame."},
+           {"status.event_trigger", "Trigger event", "the device's trigger event after the last frame."},
+           {"status.event_1pps", "1PPS event", "the device's 1PPS event after the last frame."}}}) {
+    list.push_back(make_parameter(id, label, description, Type::boolean, Access::read, "", false, ""));
+  }
+}
+
 Schema RsaDevice::build_schema() const {
   Schema schema;
   schema.device_label = "Tektronix " + std::string{text_of(info.nomenclature)} + " " + serial + " (firmware " +
@@ -165,19 +365,7 @@ Schema RsaDevice::build_schema() const {
   double const edge_low = std::max(0.0, min_center_hz - (max_span / 2));
   double const edge_high = max_center_hz + (max_span / 2);
 
-  auto make = [](Id id, std::string label, std::string description, Type type, Access access, std::string unit, bool shapes,
-                 std::string tag) {
-    Parameter parameter;
-    parameter.id = std::move(id);
-    parameter.label = std::move(label);
-    parameter.description = std::move(description);
-    parameter.type = type;
-    parameter.access = access;
-    parameter.unit = std::move(unit);
-    parameter.shapes_data = shapes;
-    parameter.tag = std::move(tag);
-    return parameter;
-  };
+  auto const make = make_parameter;
   auto &list = schema.parameters;
 
   auto mode = make("mode", "Mode", "the analyzer measures spectrum; IQ and DPX are not offered yet.", Type::choice, Access::read, "", true,
@@ -308,10 +496,7 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("status.warmed_up", "Warmed up", "the analyzer has reached its operating temperature.", Type::boolean, Access::read, "", false, ""));
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
-  if (gnss_installed) {
-    list.push_back(make("gnss.antenna_power", "GNSS antenna power", "the bias voltage at the GNSS antenna input; it is never switched on.",
-                        Type::boolean, Access::read, "", false, ""));
-  }
+  add_reference_parameters(list);
 
   Action single;
   single.id = "single_sweep";
@@ -320,6 +505,15 @@ Schema RsaDevice::build_schema() const {
   single.cancellable = true;
   single.tag = "spectrum.single_sweep";
   schema.actions.push_back(std::move(single));
+
+  Action align;
+  align.id = "align";
+  align.label = "Align";
+  align.description = "runs the analyzer's internal alignment.";
+  align.prompt = "Runs the internal alignment (about 2 s); the acquisition stops while it runs.";
+  align.long_running = false;
+  align.cancellable = false;
+  schema.actions.push_back(std::move(align));
 
   Stream spectrum;
   spectrum.id = "spectrum";

@@ -24,12 +24,15 @@ enum ReturnStatus : int {
   errorTimeout = 3001,
   errorTransfer = 3002,
   errorFailed = 3004,
+  errorLOLockFailure = 3009,
+  errorExternalReferenceNotEnabled = 3010,
   errorDisconnectedDeviceRemoved = 3101,
   errorDisconnectedDeviceNodeChangedAndRemoved = 3102,
   errorDisconnectedTimeoutWaitingForADcData = 3103,
   errorDisconnectedIOBeginTransfer = 3104,
   errorOperationNotSupportedInSimMode = 3105,
   errorDisconnectedIOFinishTransfer = 3106,
+  errorAuxDataNotAvailable = 3502,
 };
 
 /** The array sizes of DEVICE_Search and DEVICE_GetInfo. */
@@ -46,6 +49,22 @@ struct DEVICE_INFO {
 };
 
 enum FREQREF_SOURCE : int { FRS_INTERNAL = 0, FRS_EXTREF = 1, FRS_GNSS = 2, FRS_USER = 3 };
+
+// The reference, GNSS, time and power types of Q7i, the header's names and values (RSA_API.h 1.0.0014).
+enum GFR_MODE : int { GFRM_OFF = 0, GFRM_FREQTRACK = 2, GFRM_PHASETRACK = 3, GFRM_HOLD = 4 };
+enum GFR_STATE : int { GFRS_OFF = 0, GFRS_ACQUIRING = 1, GFRS_FREQTRACKING = 2, GFRS_PHASETRACKING = 3, GFRS_HOLDING = 4 };
+enum GFR_QUALITY : int { GFRQ_INVALID = 0, GFRQ_LOW = 1, GFRQ_MEDIUM = 2, GFRQ_HIGH = 3 };
+enum GNSS_SATSYS : int { GNSS_NOSYS = 0, GNSS_GPS_GLONASS = 1, GNSS_GPS_BEIDOU = 2, GNSS_GPS = 3, GNSS_GLONASS = 4, GNSS_BEIDOU = 5 };
+enum REFTIME_SRC : int { RTSRC_NONE = 0, RTSRC_SYSTEM = 1, RTSRC_GNSS = 2, RTSRC_USER = 3 };
+enum { DEVEVENT_OVERRANGE = 0, DEVEVENT_TRIGGER = 1, DEVEVENT_1PPS = 2 };
+struct POWER_INFO {
+  bool externalPowerPresent;
+  bool batteryPresent;
+  double batteryChargeLevel; // in percent
+  bool batteryCharging;
+  bool batteryOverTemperature;
+  bool batteryHardwareError;
+};
 
 enum SpectrumWindows : int {
   SpectrumWindow_Kaiser = 0,
@@ -121,7 +140,7 @@ enum {
 };
 
 static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 &&
-              sizeof(DEVICE_INFO) == 600);
+              sizeof(DEVICE_INFO) == 600 && sizeof(POWER_INFO) == 24);
 static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
               offsetof(Spectrum_Settings, actualNumIQSamples) == 88);
 
@@ -137,6 +156,10 @@ ReturnStatus DEVICE_GetOverTemperatureStatus(bool *);
 char const *DEVICE_GetErrorString(ReturnStatus);
 ReturnStatus ALIGN_GetWarmupStatus(bool *);
 ReturnStatus ALIGN_GetAlignmentNeeded(bool *);
+ReturnStatus ALIGN_RunAlignment();
+ReturnStatus DEVICE_GetEventStatus(int, bool *, std::uint64_t *);
+ReturnStatus REFTIME_GetReferenceTimeSource(REFTIME_SRC *);
+ReturnStatus POWER_GetStatus(POWER_INFO *);
 ReturnStatus CONFIG_Preset();
 ReturnStatus CONFIG_GetMinCenterFreq(double *);
 ReturnStatus CONFIG_GetMaxCenterFreq(double *);
@@ -151,6 +174,14 @@ ReturnStatus CONFIG_GetAutoAttenuationEnable(bool *);
 ReturnStatus CONFIG_SetRFAttenuator(double);
 ReturnStatus CONFIG_GetRFAttenuator(double *);
 ReturnStatus CONFIG_SetFrequencyReferenceSource(FREQREF_SOURCE);
+ReturnStatus CONFIG_GetFrequencyReferenceSource(FREQREF_SOURCE *);
+ReturnStatus CONFIG_GetExternalRefFrequency(double *);
+ReturnStatus CONFIG_SetModeGnssFreqRefCorrection(GFR_MODE);
+ReturnStatus CONFIG_GetModeGnssFreqRefCorrection(GFR_MODE *);
+ReturnStatus CONFIG_GetStatusGnssFreqRefCorrection(GFR_STATE *, GFR_QUALITY *);
+ReturnStatus CONFIG_SetEnableGnssTimeRefAlign(bool);
+ReturnStatus CONFIG_GetEnableGnssTimeRefAlign(bool *);
+ReturnStatus CONFIG_GetStatusGnssTimeRefAlign(bool *);
 ReturnStatus SPECTRUM_SetEnable(bool);
 ReturnStatus SPECTRUM_SetDefault();
 ReturnStatus SPECTRUM_SetSettings(Spectrum_Settings);
@@ -180,9 +211,14 @@ ReturnStatus TRKGEN_GetOutputLevel(double *);
 ReturnStatus GNSS_GetHwInstalled(bool *);
 ReturnStatus GNSS_SetAntennaPower(bool);
 ReturnStatus GNSS_GetAntennaPower(bool *);
+ReturnStatus GNSS_SetEnable(bool);
+ReturnStatus GNSS_GetEnable(bool *);
+ReturnStatus GNSS_SetSatSystem(GNSS_SATSYS);
+ReturnStatus GNSS_GetSatSystem(GNSS_SATSYS *);
+ReturnStatus GNSS_GetNavMessageData(int *, char const **);
 // NOLINTEND
 
-// The functions the plugin calls: the one list for the struct, the loader and the fake. ALIGN_RunAlignment and DEVICE_Reset are not in it.
+// The functions the plugin calls: the one list for the struct, the loader and the fake. DEVICE_Reset is not in it.
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage): an X-macro
 #define RFBENCH_RSA_FUNCTIONS(X)                                                                                                                     \
   X(DEVICE_GetErrorString)                                                                                                                           \
@@ -196,6 +232,10 @@ ReturnStatus GNSS_GetAntennaPower(bool *);
   X(DEVICE_GetOverTemperatureStatus)                                                                                                                 \
   X(ALIGN_GetWarmupStatus)                                                                                                                           \
   X(ALIGN_GetAlignmentNeeded)                                                                                                                        \
+  X(ALIGN_RunAlignment)                                                                                                                               \
+  X(DEVICE_GetEventStatus)                                                                                                                            \
+  X(REFTIME_GetReferenceTimeSource)                                                                                                                   \
+  X(POWER_GetStatus)                                                                                                                                  \
   X(CONFIG_Preset)                                                                                                                                   \
   X(CONFIG_GetMinCenterFreq)                                                                                                                         \
   X(CONFIG_GetMaxCenterFreq)                                                                                                                         \
@@ -210,6 +250,14 @@ ReturnStatus GNSS_GetAntennaPower(bool *);
   X(CONFIG_SetRFAttenuator)                                                                                                                          \
   X(CONFIG_GetRFAttenuator)                                                                                                                          \
   X(CONFIG_SetFrequencyReferenceSource)                                                                                                              \
+  X(CONFIG_GetFrequencyReferenceSource)                                                                                                               \
+  X(CONFIG_GetExternalRefFrequency)                                                                                                                   \
+  X(CONFIG_SetModeGnssFreqRefCorrection)                                                                                                              \
+  X(CONFIG_GetModeGnssFreqRefCorrection)                                                                                                              \
+  X(CONFIG_GetStatusGnssFreqRefCorrection)                                                                                                            \
+  X(CONFIG_SetEnableGnssTimeRefAlign)                                                                                                                 \
+  X(CONFIG_GetEnableGnssTimeRefAlign)                                                                                                                 \
+  X(CONFIG_GetStatusGnssTimeRefAlign)                                                                                                                 \
   X(SPECTRUM_SetEnable)                                                                                                                              \
   X(SPECTRUM_SetDefault)                                                                                                                             \
   X(SPECTRUM_SetSettings)                                                                                                                            \
@@ -238,7 +286,12 @@ ReturnStatus GNSS_GetAntennaPower(bool *);
   X(TRKGEN_GetOutputLevel)                                                                                                                           \
   X(GNSS_GetHwInstalled)                                                                                                                             \
   X(GNSS_SetAntennaPower)                                                                                                                            \
-  X(GNSS_GetAntennaPower)
+  X(GNSS_GetAntennaPower)                                                                                                                             \
+  X(GNSS_SetEnable)                                                                                                                                   \
+  X(GNSS_GetEnable)                                                                                                                                   \
+  X(GNSS_SetSatSystem)                                                                                                                                \
+  X(GNSS_GetSatSystem)                                                                                                                                \
+  X(GNSS_GetNavMessageData)
 
 } // namespace rfbench::plugins::rsa::vendor
 

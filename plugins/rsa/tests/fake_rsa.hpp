@@ -54,6 +54,16 @@ public:
   device::ManualClock *clock = nullptr; // advanced by every not-ready wait
   bool generator_stays_on = false;      // TRKGEN_SetEnable(false) has no effect
   bool gnss_power_on = false;           // the antenna power at connect
+  bool external_reference_present = false; // a 10 MHz reference at the input: FRS_EXTREF locks only then
+  bool user_setting_stored = false;        // a stored user setting: FRS_USER takes only then (else status 0 and no change)
+  v::GFR_STATE correction_state = v::GFRS_OFF; // what CONFIG_GetStatusGnssFreqRefCorrection reports
+  v::GFR_QUALITY correction_quality = v::GFRQ_INVALID;
+  bool time_aligned = false;            // what CONFIG_GetStatusGnssTimeRefAlign reports
+  v::REFTIME_SRC reference_time = v::RTSRC_SYSTEM;
+  int power_status = v::errorAuxDataNotAvailable; // POWER_GetStatus: the RSA507A answers 3502 every time
+  v::POWER_INFO power_info{};
+  std::string nav_bytes;                // returned by the next GNSS_GetNavMessageData, then cleared
+  bool events[3] = {false, false, false}; // DEVICE_GetEventStatus
 
   // ---- state ----
   bool connected = false;
@@ -81,6 +91,12 @@ public:
   bool pending = false;
   int waits = 0;
   bool gnss_power = false;
+  v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
+  bool gnss_enabled = false;
+  v::GNSS_SATSYS sat_system = v::GNSS_GPS_GLONASS;
+  v::GFR_MODE correction_mode = v::GFRM_OFF;
+  bool time_align = false;
+  int alignments = 0;
 
   Fake() { reset(); }
 
@@ -113,6 +129,21 @@ public:
     generator_stays_on = false;
     gnss_power_on = false;
     gnss_power = false;
+    external_reference_present = user_setting_stored = false;
+    correction_state = v::GFRS_OFF;
+    correction_quality = v::GFRQ_INVALID;
+    time_aligned = false;
+    reference_time = v::RTSRC_SYSTEM;
+    power_status = v::errorAuxDataNotAvailable;
+    power_info = {};
+    nav_bytes.clear();
+    events[0] = events[1] = events[2] = false;
+    ref_source = v::FRS_INTERNAL;
+    gnss_enabled = false;
+    sat_system = v::GNSS_GPS_GLONASS;
+    correction_mode = v::GFRM_OFF;
+    time_align = false;
+    alignments = 0;
     connected = running = spectrum_enabled = false;
     generator_on = false;
     generator_level = -30;
@@ -416,8 +447,116 @@ struct Calls {
     *out = fake().attenuator;
     return v::noError;
   }
+  // The bench (2026-12-14): FRS_EXTREF with nothing at the input returns 3009 and the source stays; FRS_GNSS is accepted;
+  // FRS_USER without a stored setting returns 0 and the source stays.
   static v::ReturnStatus CONFIG_SetFrequencyReferenceSource(v::FREQREF_SOURCE src) {
-    return fake().enter("CONFIG_SetFrequencyReferenceSource", std::to_string(static_cast<int>(src)));
+    if (v::ReturnStatus const s = fake().enter("CONFIG_SetFrequencyReferenceSource", std::to_string(static_cast<int>(src))); s) {
+      return s;
+    }
+    if (src == v::FRS_EXTREF && !fake().external_reference_present) {
+      return v::errorLOLockFailure;
+    }
+    if (src != v::FRS_USER || fake().user_setting_stored) {
+      fake().ref_source = src;
+    }
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetFrequencyReferenceSource(v::FREQREF_SOURCE *out) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetFrequencyReferenceSource"); s) {
+      return s;
+    }
+    *out = fake().ref_source;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetExternalRefFrequency(double *out) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetExternalRefFrequency"); s) {
+      return s;
+    }
+    if (fake().ref_source != v::FRS_EXTREF) {
+      return v::errorExternalReferenceNotEnabled;
+    }
+    *out = 10e6;
+    return v::noError;
+  }
+  // The bench: the correction mode is refused with 302 while the source is internal and the receiver off.
+  static v::ReturnStatus CONFIG_SetModeGnssFreqRefCorrection(v::GFR_MODE mode) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_SetModeGnssFreqRefCorrection", std::to_string(static_cast<int>(mode))); s) {
+      return s;
+    }
+    if (fake().ref_source == v::FRS_INTERNAL && !fake().gnss_enabled) {
+      return v::errorParameter;
+    }
+    fake().correction_mode = mode;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetModeGnssFreqRefCorrection(v::GFR_MODE *out) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetModeGnssFreqRefCorrection"); s) {
+      return s;
+    }
+    *out = fake().correction_mode;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetStatusGnssFreqRefCorrection(v::GFR_STATE *state, v::GFR_QUALITY *quality) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssFreqRefCorrection"); s) {
+      return s;
+    }
+    *state = fake().correction_state;
+    *quality = fake().correction_quality;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_SetEnableGnssTimeRefAlign(bool enable) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_SetEnableGnssTimeRefAlign", std::to_string(enable)); s) {
+      return s;
+    }
+    fake().time_align = enable;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetEnableGnssTimeRefAlign(bool *out) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetEnableGnssTimeRefAlign"); s) {
+      return s;
+    }
+    *out = fake().time_align;
+    return v::noError;
+  }
+  static v::ReturnStatus CONFIG_GetStatusGnssTimeRefAlign(bool *out) {
+    if (v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssTimeRefAlign"); s) {
+      return s;
+    }
+    *out = fake().time_aligned;
+    return v::noError;
+  }
+  static v::ReturnStatus ALIGN_RunAlignment() {
+    if (v::ReturnStatus const s = fake().enter("ALIGN_RunAlignment"); s) {
+      return s;
+    }
+    ++fake().alignments;
+    fake().alignment_needed = false;
+    return v::noError;
+  }
+  static v::ReturnStatus DEVICE_GetEventStatus(int event, bool *occurred, std::uint64_t *timestamp) {
+    if (v::ReturnStatus const s = fake().enter("DEVICE_GetEventStatus", std::to_string(event)); s) {
+      return s;
+    }
+    *occurred = fake().events[event];
+    *timestamp = 0;
+    return v::noError;
+  }
+  static v::ReturnStatus REFTIME_GetReferenceTimeSource(v::REFTIME_SRC *out) {
+    if (v::ReturnStatus const s = fake().enter("REFTIME_GetReferenceTimeSource"); s) {
+      return s;
+    }
+    *out = fake().reference_time;
+    return v::noError;
+  }
+  static v::ReturnStatus POWER_GetStatus(v::POWER_INFO *out) {
+    if (v::ReturnStatus const s = fake().enter("POWER_GetStatus"); s) {
+      return s;
+    }
+    if (fake().power_status != v::noError) {
+      return static_cast<v::ReturnStatus>(fake().power_status);
+    }
+    *out = fake().power_info;
+    return v::noError;
   }
   static v::ReturnStatus SPECTRUM_SetEnable(bool x) {
     if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetEnable", std::to_string(x)); s) {
@@ -647,6 +786,56 @@ struct Calls {
       return s;
     }
     fake().gnss_power = x;
+    return v::noError;
+  }
+  static v::ReturnStatus GNSS_SetEnable(bool enable) {
+    if (v::ReturnStatus const s = fake().enter("GNSS_SetEnable", std::to_string(enable)); s) {
+      return s;
+    }
+    fake().gnss_enabled = enable;
+    return v::noError;
+  }
+  static v::ReturnStatus GNSS_GetEnable(bool *out) {
+    if (v::ReturnStatus const s = fake().enter("GNSS_GetEnable"); s) {
+      return s;
+    }
+    *out = fake().gnss_enabled;
+    return v::noError;
+  }
+  // The bench: the satellite system reads 107 while the receiver is off.
+  static v::ReturnStatus GNSS_SetSatSystem(v::GNSS_SATSYS system) {
+    if (v::ReturnStatus const s = fake().enter("GNSS_SetSatSystem", std::to_string(static_cast<int>(system))); s) {
+      return s;
+    }
+    if (!fake().gnss_enabled) {
+      return v::errorGNSSNotEnabled;
+    }
+    fake().sat_system = system;
+    return v::noError;
+  }
+  static v::ReturnStatus GNSS_GetSatSystem(v::GNSS_SATSYS *out) {
+    if (v::ReturnStatus const s = fake().enter("GNSS_GetSatSystem"); s) {
+      return s;
+    }
+    if (!fake().gnss_enabled) {
+      return v::errorGNSSNotEnabled;
+    }
+    *out = fake().sat_system;
+    return v::noError;
+  }
+  // The bytes the receiver wrote since the last call: the scripted text once, then nothing.
+  static v::ReturnStatus GNSS_GetNavMessageData(int *length, char const **message) {
+    if (v::ReturnStatus const s = fake().enter("GNSS_GetNavMessageData"); s) {
+      return s;
+    }
+    if (!fake().gnss_enabled) {
+      return v::errorGNSSNotEnabled;
+    }
+    static std::string buffer;
+    buffer = std::move(fake().nav_bytes);
+    fake().nav_bytes.clear();
+    *length = static_cast<int>(buffer.size());
+    *message = buffer.c_str();
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetAntennaPower(bool *out) {

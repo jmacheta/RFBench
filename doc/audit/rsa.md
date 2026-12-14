@@ -8,8 +8,9 @@ The RSA507A has no panel at all; "panel" = Tektronix SignalVu-PC (unverified lis
 
 Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/center/span/points`, `rbw`, `window`, `ref_level`, `display.range` (plugin copy),
 `attenuation(.auto)`, `preamp`, `detector`, `generator.output/level` (when the tracking generator is installed), `continuous`, `single_sweep`, `info.*`,
-`status.over_temperature/warmed_up/alignment_needed`, `gnss.antenna_power` (read-only), stream `spectrum` (`trace[1]`); since Q7h (2026-12-14) also `trigger.mode/source/slope/level/position`
-(tag `spectrum.trigger`, **unverified** — the RSA is not attached), `vbw`, `vbw.enabled`, `unit.power`, `trace[2/3].enabled/.detector` and `generator.frequency`. Exported by HDR but not in the seam at the audit (44 members; 54 since Q7h): see below.
+`status.over_temperature/warmed_up/alignment_needed`, `gnss.antenna_power` (read-only at the audit), stream `spectrum` (`trace[1]`); since Q7h (2026-12-14) also `trigger.mode/source/slope/level/position`
+(tag `spectrum.trigger`, **unverified** — the RSA is not attached), `vbw`, `vbw.enabled`, `unit.power`, `trace[2/3].enabled/.detector` and `generator.frequency`. Exported by HDR but not in the seam at the audit (44 members; 54 since Q7h, 71 since Q7i): see below.
+Q7i (2026-12-14) added `clock.source`, `clock.reference_rate`, `gps.receiver`, `gnss.system`, `gnss.antenna_power` (rw), `gnss.freq_correction`, `gnss.time_align`, `position.*`, the `status.*` rows of the GNSS corrections, the reference time, the power status (when present), the acquisition flags and events, and the action `align`.
 
 ## Frequency, bandwidth, amplitude
 
@@ -32,7 +33,7 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 | Three traces with detectors (pos peak, neg peak, sample, average V RMS) | `SPECTRUM_SetTraceType` Trace1-3 (HDR) | `trace[1]`, `trace[2/3].enabled` and `.detector` (a schema change when the enabled set changes) | closed: Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 | Trace hold/average in the device | none: `SpectrumTraces` is only Trace1-3, each with a detector (HDR) | n/a | max hold, min hold, average run in layer 2 (Q6/server), not in the device | - |
 | Run/stop | `DEVICE_Run/Stop`, `SPECTRUM_Enable` | yes | none | - |
-| Trace info, acquisition status | `SPECTRUM_GetTraceInfo` `acqDataStatus`: ADC overrange, ref osc unlock, low supply, data lost (RS §2b) | read internally | the flags are not shown to the user | Q7i |
+| Trace info, acquisition status | `SPECTRUM_GetTraceInfo` `acqDataStatus`: ADC overrange, ref osc unlock, low supply, data lost (RS §2b) | `status.adc_overrange`, `status.ref_osc_unlock`, `status.low_supply`, `status.data_lost`, updated by every frame and reported with `Sink::changed` (Q7i; `frame.info.acq_status` stays) | closed: Q7i (2026-12-14), hardware test `ARsaOverrangeShowsInTheStatus` not run yet | Q7i (done 2026-12-14) |
 
 ## DPX, IQ, audio, IF (RSA-specific analyzers)
 
@@ -44,18 +45,18 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 | IF stream | `IFSTREAM_*` (HDR) | none | rare | later |
 | Audio demodulation | `AUDIO_SetMode`, `...FrequencyOffset`, `...Volume`, `AUDIO_Start`, `AUDIO_GetData` (HDR `AudioDemodMode`) | none | AM/FM listen: needs audio out in the browser | Q10 |
 | Playback of recorded files | `PLAYBACK_OpenDiskFile`, `PLAYBACK_GetReplayComplete` (HDR) | none | replay recordings through the device API: not needed | - |
-| Alignment | `ALIGN_RunAlignment` (never-called, RS), status read | status only | run alignment is a deliberate action (takes seconds; needs warm-up): a button behind confirmation | Q7i |
+| Alignment | `ALIGN_RunAlignment` (never-called, RS), status read | status, and the action `align` (`prompt` "Runs the internal alignment (about 2 s); the acquisition stops while it runs.") | closed: Q7i (2026-12-14); bench: 1.88 s, clears `alignment_needed`; `ALIGN_GetWarmupStatus` reads false even after an hour on | Q7i (done 2026-12-14) |
 
 ## Reference, GNSS, time, power
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Frequency reference source | `CONFIG_SetFrequencyReferenceSource`: internal, external, GNSS, user (HDR `FREQREF_SOURCE`); `CONFIG_SetExternalRefEnable`, `...ExternalRefFrequency`, `...FreqRefUserSetting` | open only (RS §2b) | selectable source, external frequency, user setting | Q7i |
-| GNSS receiver | `GNSS_SetEnable`, `...SatSystem` (GPS, GLONASS, BeiDou combos), `GNSS_GetStatusRxLock`, `GNSS_Get1PPSTimestamp`, `GNSS_GetNavMessageData`, `GNSS_SetAntennaPower` (HDR) | antenna power read-only | position and fix (the FSH plugin has `position.*`); NMEA message data; enabling it is receive-only | Q7i |
-| GNSS frequency/time corrections | `CONFIG_SetModeGnssFreqRefCorrection`, `...GnssTimeRefAlign`, `...Status...` (HDR) | none | GPS-disciplined reference | Q7i |
-| Reference time | `REFTIME_*` (HDR) | none | time stamps: needed for correlating with other devices; unverified use | Q7i |
-| Power status, battery | `POWER_GetStatus` (HDR); RS "later" rows with 3501/3502/3601-3603 errors | none | battery, external power, over temperature | Q7i |
-| Over temperature, warm-up, event status | `DEVICE_GetOverTemperatureStatus`, `ALIGN_GetWarmupStatus`, `DEVICE_GetEventStatus` | yes except `GetEventStatus` | trigger/overload events | Q7i |
+| Frequency reference source | `CONFIG_SetFrequencyReferenceSource`: internal, external, GNSS, user (HDR `FREQREF_SOURCE`); `CONFIG_SetExternalRefEnable`, `...ExternalRefFrequency`, `...FreqRefUserSetting` | `clock.source` (internal, external, gnss, user) and `clock.reference_rate` (Q7i); `CONFIG_SetExternalRefEnable` is deprecated by the header and not offered; the user setting itself (`...FreqRefUserSetting`) is not offered (no header function was read for it: unverified) | closed for the source and the rate: Q7i (2026-12-14); bench: external with no reference returns 3009 and stays internal, gnss is accepted with the receiver off, user without a stored setting reads internal | Q7i (done 2026-12-14) |
+| GNSS receiver | `GNSS_SetEnable`, `...SatSystem` (GPS, GLONASS, BeiDou combos), `GNSS_GetStatusRxLock`, `GNSS_Get1PPSTimestamp`, `GNSS_GetNavMessageData`, `GNSS_SetAntennaPower` (HDR) | `gps.receiver`, `gnss.system`, `gnss.antenna_power` (rw), `position.*` from the GGA sentence of `GNSS_GetNavMessageData` (Q7i); `GNSS_Get1PPSTimestamp`, `GNSS_GetStatusRxLock` and `GNSS_ClearNavMessageData` are not offered (the 1PPS event is `status.event_1pps`) | closed: Q7i (2026-12-14), the parser is unit-tested with real GGA lines and **unverified on the bench** (no antenna: no lock, no bytes, no 1PPS in 20 s) | Q7i (done 2026-12-14) |
+| GNSS frequency/time corrections | `CONFIG_SetModeGnssFreqRefCorrection`, `...GnssTimeRefAlign`, `...Status...` (HDR) | `gnss.freq_correction`, `status.gnss_freq_correction`, `status.gnss_freq_quality`, `gnss.time_align`, `status.gnss_time_aligned` (Q7i) | closed: Q7i (2026-12-14); **unverified** except that the mode set returns 302 with the source internal and the receiver off | Q7i (done 2026-12-14) |
+| Reference time | `REFTIME_*` (HDR) | `status.reference_time_source` (Q7i); the other `REFTIME_*` calls are not offered | closed for the source: Q7i (2026-12-14); bench: system, timestamp rate 112 MHz; the time stamps for correlating devices are not offered | Q7i (done 2026-12-14) |
+| Power status, battery | `POWER_GetStatus` (HDR); RS "later" rows with 3501/3502/3601-3603 errors | `status.external_power`, `status.battery_present`, `status.battery_level`, `status.battery_charging`, `status.battery_over_temperature`, `status.battery_error`, present only when `POWER_GetStatus` succeeds at open (Q7i) | closed: Q7i (2026-12-14); the bench RSA507A answers 3502, so there the rows are absent (unit-tested with the fake only) | Q7i (done 2026-12-14) |
+| Over temperature, warm-up, event status | `DEVICE_GetOverTemperatureStatus`, `ALIGN_GetWarmupStatus`, `DEVICE_GetEventStatus` | yes, and `status.event_overrange`, `status.event_trigger`, `status.event_1pps` polled after each frame (Q7i) | closed: Q7i (2026-12-14); bench: all false at idle, the event semantics unverified | Q7i (done 2026-12-14) |
 | Device info | `DEVICE_GetInfo`, `GetFPGAVersion`, ... | `info.*` | none | - |
 | Preset | `CONFIG_Preset` at open (RS §2d) | not exposed | stored state not changed by the user | - |
 
@@ -67,7 +68,6 @@ Schema today (RS §4, SCH): `mode` (analyzer, read-only), `sweep.start/stop/cent
 
 ## Summary
 
-Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (unverified). Partial: reference/GNSS (antenna power only), status. Missing: DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation, GNSS position, reference source
-selection, power/battery, alignment action. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 lists `reference.source`
-(`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` is already a seam member, called at open; (3) the doc listed
+Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (unverified). Reference, GNSS, time, power, flags, events and alignment are complete after Q7i (2026-12-14), the GNSS position and corrections and the power rows without measurement on the bench. Missing: DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 listed `reference.source`
+(`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` was already a seam member (the open never called it; Q7i made it `clock.source`); (3) the doc listed
 `trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows; Q7h delivered `trigger.*` (unverified), `trace[2/3]` and `vbw`, and `iq.*` stays a later row.

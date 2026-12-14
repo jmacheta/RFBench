@@ -115,8 +115,17 @@ Result<void> RsaDevice::initialize() {
   if (auto const checked = check("SPECTRUM_GetLimits", api.SPECTRUM_GetLimits(&limits)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  if (auto const refreshed = refresh(all_groups); !refreshed.has_value()) {
+  if (auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
+  }
+  // The power rows exist only on a unit that answers POWER_GetStatus (the RSA507A answers 3502, rsa.md §3).
+  if (int const status = api.POWER_GetStatus(&read_back.power); status == v::noError) {
+    power_installed = true;
+  } else if (ends_write(classify(status))) {
+    return std::unexpected{status_error(api, "POWER_GetStatus", status)};
+  }
+  for (char const *id : acquisition_flag_ids) {
+    acquisition_flags_reported.emplace_back(id, Value{false});
   }
   built_schema = build_schema();
   last_poll = clock.now();

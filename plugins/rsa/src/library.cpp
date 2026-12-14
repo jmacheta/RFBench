@@ -121,6 +121,7 @@ Kind classify(int status) {
     return Kind::rejecting;
   case v::errorGNSSNotInstalled:
   case v::errorGNSSNotEnabled:
+  case v::errorExternalReferenceNotEnabled:
     return Kind::unavailable;
   default:
     return Kind::other;

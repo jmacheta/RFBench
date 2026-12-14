@@ -11,6 +11,7 @@ add_library(rfbench_rsa STATIC
   src/read.cpp
   src/write.cpp
   src/acquire.cpp
+  src/nmea.cpp
 )
 target_include_directories(
   rfbench_rsa

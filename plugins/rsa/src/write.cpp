@@ -100,8 +100,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       state.rejected[index] = "unknown parameter";
       continue;
     }
-    if (id == "mode" || id.starts_with("info.") || id.starts_with("status.") || id == "gnss.antenna_power" ||
-        id == "generator.frequency") {
+    if (id == "mode" || id.starts_with("info.") || id.starts_with("status.") || id.starts_with("position.") ||
+        id == "clock.reference_rate" || id == "generator.frequency") {
       state.rejected[index] = "read-only";
       continue;
     }
@@ -123,6 +123,9 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       problem = check_trigger_entry(id, value, index, state);
     } else if (id == "generator.level" || id == "generator.output") {
       problem = check_generator_entry(id, value, index, state);
+    } else if (id == "clock.source" || id == "gps.receiver" || id == "gnss.system" || id == "gnss.antenna_power" ||
+               id == "gnss.freq_correction" || id == "gnss.time_align") {
+      problem = check_reference_entry(id, value, index, state);
     }
     if (!problem.empty()) {
       state.rejected[index] = problem;
@@ -366,6 +369,42 @@ std::string RsaDevice::check_trigger_entry(Id const &id, Value const &value, std
   return "";
 }
 
+// The reference and GNSS rules of rsa.md §4 (Q7i): a choice sends its vendor enum, a boolean its flag; the plugin adds no
+// limit of its own, the read-back decides applied or coerced and the library's status rejects.
+std::string RsaDevice::check_reference_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
+  if (id == "gps.receiver" || id == "gnss.antenna_power" || id == "gnss.time_align") {
+    auto const *const flag = std::get_if<bool>(&value);
+    if (flag == nullptr) {
+      return "a boolean is expected";
+    }
+    WriteCallKind kind = WriteCallKind::gnss_time_align;
+    if (id == "gps.receiver") {
+      kind = WriteCallKind::gnss_enable;
+    } else if (id == "gnss.antenna_power") {
+      kind = WriteCallKind::gnss_antenna;
+    }
+    state.calls.push_back(WriteCall{.kind = kind, .number = 0, .flag = *flag, .entries = {index}});
+    return "";
+  }
+  auto const *const text = std::get_if<std::string>(&value);
+  Named const *named = nullptr;
+  WriteCallKind kind = WriteCallKind::clock_source;
+  if (text != nullptr && id == "clock.source") {
+    named = find_named(clock_sources, *text);
+  } else if (text != nullptr && id == "gnss.system") {
+    named = find_named(satellite_systems, *text);
+    kind = WriteCallKind::gnss_system;
+  } else if (text != nullptr) {
+    named = find_named(correction_modes, *text);
+    kind = WriteCallKind::gnss_freq_correction;
+  }
+  if (named == nullptr) {
+    return "not one of the choices";
+  }
+  state.calls.push_back(WriteCall{.kind = kind, .number = static_cast<double>(named->value), .flag = false, .entries = {index}});
+  return "";
+}
+
 // The generator rules of rsa.md §4: the level is sent as the device takes it, a switch on needs a level, and a level
 // written while the output is off is only kept.
 std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
@@ -525,6 +564,30 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
     case WriteCallKind::keep_level:
       generator_level_copy = call.number;
       break;
+    case WriteCallKind::clock_source:
+      function = "CONFIG_SetFrequencyReferenceSource";
+      status = api.CONFIG_SetFrequencyReferenceSource(static_cast<v::FREQREF_SOURCE>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::gnss_enable:
+      function = "GNSS_SetEnable";
+      status = api.GNSS_SetEnable(call.flag);
+      break;
+    case WriteCallKind::gnss_system:
+      function = "GNSS_SetSatSystem";
+      status = api.GNSS_SetSatSystem(static_cast<v::GNSS_SATSYS>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::gnss_antenna:
+      function = "GNSS_SetAntennaPower";
+      status = api.GNSS_SetAntennaPower(call.flag);
+      break;
+    case WriteCallKind::gnss_freq_correction:
+      function = "CONFIG_SetModeGnssFreqRefCorrection";
+      status = api.CONFIG_SetModeGnssFreqRefCorrection(static_cast<v::GFR_MODE>(static_cast<int>(call.number)));
+      break;
+    case WriteCallKind::gnss_time_align:
+      function = "CONFIG_SetEnableGnssTimeRefAlign";
+      status = api.CONFIG_SetEnableGnssTimeRefAlign(call.flag);
+      break;
     case WriteCallKind::no_call: {
       // The call is dispatched by its entry's id: a generator.output entry while the output is on changes nothing (rsa.md §4).
       std::string_view const entry = changes[call.entries.front()].first;
@@ -677,7 +740,13 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
 
   // Step 5; a write that made no call reads nothing back, so a pending acquisition sees no Get.
   if (needs_call) {
-    if (auto const refreshed = refresh(write_groups); !refreshed.has_value()) {
+    GroupFlags groups = write_groups;
+    for (auto const &entry : changes) {
+      if ((groups_of(entry.first) & family_groups) != 0) {
+        groups |= family_groups; // a clock, GNSS or GPS entry reads the whole family back (§2e)
+      }
+    }
+    if (auto const refreshed = refresh(groups); !refreshed.has_value()) {
       return std::unexpected{refreshed.error()};
     }
   }

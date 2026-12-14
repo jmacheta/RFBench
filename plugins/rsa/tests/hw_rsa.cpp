@@ -948,4 +948,56 @@ TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
   EXPECT_NEAR(peak, tone_dbm, 2.0);
   EXPECT_NEAR(rms, peak, 3.0); // a CW tone: the rms and peak detectors agree within the RBW shape
 }
+
+// The values of ids as the device reports them now, for a RestoreOnExit.
+Values current_values(Device &device, std::vector<Id> const &ids) {
+  BenchSink quiet;
+  auto const read = device.read(ids, quiet);
+  return read.has_value() ? *read : Values{};
+}
+
+// Q7i (rsa.md §2i): the align action runs the internal alignment and clears status.alignment_needed (bench 2026-12-14: 1.88 s).
+TEST_F(RsaHardware, ARsaRunsTheAlignmentAndClearsAlignmentNeeded) {
+  open();
+  auto const start = std::chrono::steady_clock::now();
+  auto const result = device->run("align", {}, sink);
+  auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  std::println("[align] ALIGN_RunAlignment took {:.2f} s", seconds);
+  EXPECT_LE(seconds, 10.0);
+  auto const after = current_values(*device, {"status.alignment_needed"});
+  auto const *const needed = find(after, "status.alignment_needed");
+  ASSERT_NE(needed, nullptr);
+  EXPECT_FALSE(std::get<bool>(*needed)) << "the alignment did not clear alignment_needed";
+}
+
+// Q7i (rsa.md §4, §3): clock.source gnss is accepted and reads back, internal restores; an external write finds no
+// reference at the bench input, so the report is not applied and the source reads internal. The source and the receiver
+// switch (the library may start the receiver for the GNSS source) come back as the test found them, also on failure.
+TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
+  open();
+  auto const gnss_installed = find(current_values(*device, {"gps.receiver"}), "gps.receiver") != nullptr;
+  Values start = current_values(*device, {"clock.source"});
+  ASSERT_NE(find(start, "clock.source"), nullptr);
+  if (gnss_installed) {
+    start.push_back(current_values(*device, {"gps.receiver"}).front());
+  }
+  RestoreOnExit const restore{*device, start};
+  auto const source_after = [&] { return std::get<std::string>(*find(current_values(*device, {"clock.source"}), "clock.source")); };
+  std::println("[reference] the source at open: {}", std::get<std::string>(*find(start, "clock.source")));
+
+  auto report = write_ok({{Id{"clock.source"}, Value{"gnss"}}}, "gnss");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(source_after(), "gnss");
+  report = write_ok({{Id{"clock.source"}, Value{"internal"}}}, "internal");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(source_after(), "internal");
+
+  auto const external = device->write({{Id{"clock.source"}, Value{"external"}}}, sink);
+  ASSERT_TRUE(external.has_value()) << external.error().message;
+  std::println("[reference] external with nothing at the input: {}", external->results.at(0).message);
+  EXPECT_NE(external->results.at(0).outcome, Outcome::applied) << "the bench has no reference at the input";
+  EXPECT_EQ(source_after(), "internal");
+}
+
 } // namespace

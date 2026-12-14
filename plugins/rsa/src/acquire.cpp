@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@ constexpr auto acquire_timeout = 10min;  // a wait longer than this ends in Erro
 constexpr auto report_every = 250ms;     // the progress report of an acquiring acquire comes at most this often (§2f)
 constexpr auto status_every = 10s;       // the status poll of the stopped device comes at most this often (§2f step 1)
 constexpr double busy_margin_s = 2.0;    // a wait expected to last longer announces busy (§2f)
+constexpr auto align_busy = 5s;          // the busy window announced for ALIGN_RunAlignment, which takes about 2 s (§2i)
 constexpr std::uint16_t acq_status_mask = 0x33; // the acqDataStatus bits the frame reports (§2f)
 // The estimate of an acquisition (§2f): the first after a settings change expects the base plus the rate per GHz of
 // span; the later ones expect the last duration grown by the margin.
@@ -175,6 +177,13 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
     return std::unexpected{checked.error()};
   }
   auto const status = static_cast<std::uint16_t>(trace_info.acqDataStatus & acq_status_mask);
+  read_back.adc_overrange = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
+  read_back.ref_osc_unlock = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
+  read_back.low_supply = (status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0;
+  read_back.data_lost = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
+  if (auto const events = read_events(); !events.has_value()) {
+    return std::unexpected{events.error()};
+  }
   if ((status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0 && !low_supply_logged) {
     low_supply_logged = true;
     host.log(Level::warning, "RSA reports a low supply voltage (power or USB)");
@@ -196,6 +205,36 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
     armed = false;
   }
   return frame;
+}
+
+// The event status after a frame (§2f step 5): overrange, trigger and 1PPS, each the latest answer.
+Result<void> RsaDevice::read_events() {
+  for (auto const &[event, id, flag] : {std::tuple{v::DEVEVENT_OVERRANGE, "status.event_overrange", &read_back.event_overrange},
+                                        std::tuple{v::DEVEVENT_TRIGGER, "status.event_trigger", &read_back.event_trigger},
+                                        std::tuple{v::DEVEVENT_1PPS, "status.event_1pps", &read_back.event_1pps}}) {
+    std::uint64_t timestamp = 0;
+    if (auto const checked = check("DEVICE_GetEventStatus", api.DEVICE_GetEventStatus(event, flag, &timestamp), id); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+  }
+  return {};
+}
+
+// Reports the acquisition flags that differ from what the sink last heard (§2f step 5); the settings sequence is not
+// raised, the flags are no shapes_data.
+void RsaDevice::report_acquisition_flags(Sink &sink) {
+  Values now;
+  Values changed;
+  for (auto const [index, id] : enumerate(acquisition_flag_ids)) {
+    now.emplace_back(id, value_of(id));
+    if (!values_equal(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
+      changed.push_back(now.back());
+    }
+  }
+  acquisition_flags_reported = std::move(now);
+  if (!changed.empty()) {
+    sink.changed(std::move(changed), settings_sequence);
+  }
 }
 
 // Finishes a pending acquisition for read and run: the frame is held for the next acquire (§2f busy rule).
@@ -231,16 +270,19 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   return {};
 }
 
-// The three status values of the stopped device, polled every status_every and reported when one differs (§2f step 1).
+// The status values of the stopped device (the three status Gets, the receiver, its position and corrections, the
+// reference time and the power status), polled every status_every and reported when one differs (§2f step 1).
 Result<void> RsaDevice::poll_status(Sink &sink) {
   if (clock.now() - last_poll < status_every) {
     return {};
   }
   Values before;
-  for (char const *id : {"status.over_temperature", "status.warmed_up", "status.alignment_needed"}) {
-    before.emplace_back(id, value_of(id));
+  for (Parameter const &parameter : built_schema.parameters) {
+    if ((groups_of(parameter.id) & poll_groups) != 0) {
+      before.emplace_back(parameter.id, value_of(parameter.id));
+    }
   }
-  if (auto const refreshed = refresh(status_groups); !refreshed.has_value()) {
+  if (auto const refreshed = refresh(poll_groups); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
   last_poll = clock.now();
@@ -261,6 +303,7 @@ Result<void> RsaDevice::acquire(Sink &sink) {
     if (held_frame.has_value()) {
       sink.frame(std::move(held_frame.value()));
       held_frame.reset();
+      report_acquisition_flags(sink);
     }
     if (!pending.has_value()) {
       if (sink.stop_requested() != StopReason::none) {
@@ -293,11 +336,37 @@ Result<void> RsaDevice::acquire(Sink &sink) {
         return std::unexpected{frame.error()};
       }
       sink.frame(std::move(frame.value()));
+      report_acquisition_flags(sink);
     }
   }
 }
 
+// The align action (§2i): the acquisition ends first as a write ends it, the library aligns while the device is deaf, and
+// the status values are read again so status.alignment_needed follows.
+Result<Values> RsaDevice::align(Progress &progress) {
+  if (pending.has_value() || running) {
+    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    running = false;
+    pending.reset();
+  }
+  progress.busy_until(clock.now() + align_busy, "aligning the analyzer");
+  auto const aligned = check("ALIGN_RunAlignment", api.ALIGN_RunAlignment());
+  progress.not_busy();
+  if (!aligned.has_value()) {
+    return std::unexpected{aligned.error()};
+  }
+  if (auto const refreshed = refresh(status_groups); !refreshed.has_value()) {
+    return std::unexpected{refreshed.error()};
+  }
+  return Values{};
+}
+
 Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
+  if (action == "align") {
+    return align(progress);
+  }
   if (action != "single_sweep") {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};
   }
