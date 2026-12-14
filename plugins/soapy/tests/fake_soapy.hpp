@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <ranges>
 #include <string>
@@ -64,6 +65,39 @@ struct Fake {
   // every set_frequency value in order, so a test can check the LOs a stepped sweep wrote (§3b step 8)
   std::vector<double> frequency_writes;
 
+  // ---- Q7f state (§2a): the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
+  // The Lime script's answers; set_pluto() turns the ones the module lacks off.
+  bool has_dc_offset_mode = true;
+  bool dc_offset_mode_auto = false;
+  std::complex<double> dc_offset{0.25, -0.5};
+  bool has_dc_offset = true;
+  bool has_iq_balance = true;
+  std::complex<double> iq_balance{1.0, 0.0};
+  bool has_gain_mode = false;
+  bool gain_mode_auto = false;
+  std::vector<std::string> clock_sources{"internal", "external"};
+  std::string clock_source = "internal";
+  double reference_clock_rate = 0;
+  double master_clock_rate = 40e6;
+  // the device-level and channel-level settings; the Lime carries OVERSAMPLING and ENABLE_GFIR_LPF, the module none
+  std::map<std::string, std::string> device_settings{{"OVERSAMPLING", "0"}};
+  std::map<std::string, std::string> channel_settings{{"ENABLE_GFIR_LPF", "-1"}};
+  // the sensors: the global and the channel lists, their info and their values (a test changes a value to check the poll)
+  std::vector<std::string> sensors{"clock_locked", "lms7_temp"};
+  std::map<std::string, s::SoapySensorInfo> sensor_infos{{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
+                                                          {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
+  std::map<std::string, std::string> sensor_values{{"clock_locked", "true"}, {"lms7_temp", "35.0"}};
+  std::vector<std::string> channel_sensors{"lo_locked"};
+  std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{
+      {"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
+  std::map<std::string, std::string> channel_sensor_values{{"lo_locked", "true"}};
+  // the libiio context (§6f): present when iio_present, the attributes in iio_attrs keyed "device.attr" or
+  // "device.channel.attr"; a test fills it for the Pluto over ip: and leaves it empty over usb
+  bool iio_present = false;
+  std::map<std::string, std::string> iio_attrs;
+  // every write_setting/write_device_setting call, so a test can check what reached the device (§5)
+  std::vector<std::pair<std::string, std::string>> setting_writes;
+
   // ---- read script ----
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
   double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
@@ -108,6 +142,30 @@ struct Fake {
     element_gains = {{"LNA", 20}, {"TIA", 0}};
     antenna = "LNAP";
     frequency_writes.clear();
+    has_dc_offset_mode = true;
+    dc_offset_mode_auto = false;
+    dc_offset = {0.25, -0.5};
+    has_dc_offset = true;
+    has_iq_balance = true;
+    iq_balance = {1.0, 0.0};
+    has_gain_mode = false;
+    gain_mode_auto = false;
+    clock_sources = {"internal", "external"};
+    clock_source = "internal";
+    reference_clock_rate = 0;
+    master_clock_rate = 40e6;
+    device_settings = {{"OVERSAMPLING", "0"}};
+    channel_settings = {{"ENABLE_GFIR_LPF", "-1"}, {"CALIBRATE", "0"}}; // the Lime module carries CALIBRATE on every channel
+    sensors = {"clock_locked", "lms7_temp"};
+    sensor_infos = {{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
+                    {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
+    sensor_values = {{"clock_locked", "true"}, {"lms7_temp", "35.0"}};
+    channel_sensors = {"lo_locked"};
+    channel_sensor_infos = {{"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
+    channel_sensor_values = {{"lo_locked", "true"}};
+    iio_present = false;
+    iio_attrs.clear();
+    setting_writes.clear();
     tone_bin = 0;
     tone_amplitude = 1.0;
     tone_amplitude_mod = 0;
@@ -134,7 +192,8 @@ struct Fake {
     std::scoped_lock const lock{mutex};
     driver_key = "PlutoSDR";
     hardware_key = "ADALM-PLUTO";
-    hardware_info = {{"library_version", "0.26"}, {"backend_version", "0.26"}, {"hw_serial", "10:00:00:00"}};
+    hardware_info = {{"library_version", "0.26"}, {"backend_version", "0.26"}, {"hw_serial", "10:00:00:00"},
+                     {"fw_version", "ad9363-0.36"}};
     num_channels = 1;
     frequency_range = {{70e6, 6e9, 0}};
     sample_rate_range = {{25e6 / 384, 61440000, 0}}; // the module's range with libad9361 (PlutoSDR_Settings.cpp:656)
@@ -151,6 +210,34 @@ struct Fake {
     gain = 20;
     element_gains = {{"PGA", 20}};
     antenna = "A_BALANCED";
+    // The module's Q7f answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings,
+    // the 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
+    has_dc_offset_mode = false;
+    has_gain_mode = true;
+    gain_mode_auto = false; // the module's constructor sets the RX gain mode manual (PlutoSDR_Settings.cpp:45)
+    clock_sources.clear();
+    clock_source.clear();
+    reference_clock_rate = 0;
+    master_clock_rate = 0;
+    device_settings.clear();
+    channel_settings.clear();
+    sensors = {"xadc_temp0", "xadc_voltage0", "xadc_voltage1", "xadc_voltage2", "xadc_voltage3", "xadc_voltage4",
+               "xadc_voltage5", "xadc_voltage6", "xadc_voltage7", "xadc_voltage8", "adm1177_current0",
+               "adm1177_voltage0", "ad9361-phy_temp0", "ad9361-phy_voltage2"};
+    sensor_infos.clear();
+    sensor_values.clear();
+    for (std::string const &name : sensors) {
+      std::string const unit = name.find("temp") != std::string::npos   ? "C"
+                               : name.find("voltage") != std::string::npos ? "V"
+                                                                            : "A";
+      sensor_infos[name] = s::SoapySensorInfo{.is_bool = false, .unit = unit, .name = name};
+      sensor_values[name] = "0.0";
+    }
+    channel_sensors.clear();
+    channel_sensor_infos.clear();
+    channel_sensor_values.clear();
+    iio_present = false;
+    iio_attrs.clear();
   }
 
   void log(std::string method, int direction) {
@@ -399,6 +486,181 @@ public:
     return fake().stream_time_ns;
   }
   void close_stream(void *) override { fake().log("close_stream", -1); }
+
+  // The Q7f seam methods (§2a): each logs its call and answers the fake's scripted state.
+  bool has_dc_offset_mode(int direction, std::size_t) override {
+    fake().log("has_dc_offset_mode", direction);
+    return fake().has_dc_offset_mode;
+  }
+  bool get_dc_offset_mode(int direction, std::size_t) override {
+    fake().log("get_dc_offset_mode", direction);
+    return fake().dc_offset_mode_auto;
+  }
+  device::Result<void> set_dc_offset_mode(int direction, std::size_t, bool automatic) override {
+    fake().log("set_dc_offset_mode", direction);
+    fake().dc_offset_mode_auto = automatic;
+    return {};
+  }
+  bool has_dc_offset(int direction, std::size_t) override {
+    fake().log("has_dc_offset", direction);
+    return fake().has_dc_offset;
+  }
+  std::complex<double> get_dc_offset(int direction, std::size_t) override {
+    fake().log("get_dc_offset", direction);
+    return fake().dc_offset;
+  }
+  device::Result<void> set_dc_offset(int direction, std::size_t, std::complex<double> offset) override {
+    fake().log("set_dc_offset", direction);
+    fake().dc_offset = offset;
+    return {};
+  }
+  bool has_iq_balance(int direction, std::size_t) override {
+    fake().log("has_iq_balance", direction);
+    return fake().has_iq_balance;
+  }
+  std::complex<double> get_iq_balance(int direction, std::size_t) override {
+    fake().log("get_iq_balance", direction);
+    return fake().iq_balance;
+  }
+  device::Result<void> set_iq_balance(int direction, std::size_t, std::complex<double> balance) override {
+    fake().log("set_iq_balance", direction);
+    fake().iq_balance = balance;
+    return {};
+  }
+  bool has_gain_mode(int direction, std::size_t) override {
+    fake().log("has_gain_mode", direction);
+    return fake().has_gain_mode;
+  }
+  bool get_gain_mode(int direction, std::size_t) override {
+    fake().log("get_gain_mode", direction);
+    return fake().gain_mode_auto;
+  }
+  device::Result<void> set_gain_mode(int direction, std::size_t, bool automatic) override {
+    fake().log("set_gain_mode", direction);
+    fake().gain_mode_auto = automatic;
+    return {};
+  }
+  std::vector<std::string> list_clock_sources() override {
+    fake().log("list_clock_sources", -1);
+    return fake().clock_sources;
+  }
+  std::string get_clock_source() override {
+    fake().log("get_clock_source", -1);
+    return fake().clock_source;
+  }
+  device::Result<void> set_clock_source(std::string const &source) override {
+    fake().log("set_clock_source", -1);
+    fake().clock_source = source;
+    return {};
+  }
+  double get_reference_clock_rate() override {
+    fake().log("get_reference_clock_rate", -1);
+    return fake().reference_clock_rate;
+  }
+  device::Result<void> set_reference_clock_rate(double hz) override {
+    fake().log("set_reference_clock_rate", -1);
+    fake().reference_clock_rate = hz;
+    return {};
+  }
+  double get_master_clock_rate() override {
+    fake().log("get_master_clock_rate", -1);
+    return fake().master_clock_rate;
+  }
+  std::optional<std::string> read_setting(int direction, std::size_t, std::string const &key) override {
+    fake().log("read_setting", direction);
+    if (fake().driver_key == "PlutoSDR") {
+      return std::nullopt; // the module's readSetting is empty (PlutoSDR_Settings.cpp:316-321)
+    }
+    auto const found = fake().channel_settings.find(key);
+    return found == fake().channel_settings.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  device::Result<void> write_setting(int direction, std::size_t, std::string const &key, std::string const &value) override {
+    fake().log("write_setting", direction);
+    fake().setting_writes.emplace_back(key, value);
+    if (key == "ENABLE_GFIR_LPF") {
+      fake().channel_settings[key] = value;
+    } else if (key == "DISABLE_GFIR_LPF") {
+      fake().channel_settings["ENABLE_GFIR_LPF"] = "-1";
+    }
+    return {};
+  }
+  std::optional<std::string> read_device_setting(std::string const &key) override {
+    fake().log("read_device_setting", -1);
+    if (fake().driver_key == "PlutoSDR") {
+      return std::nullopt; // the module's readSetting is empty (PlutoSDR_Settings.cpp:316-321)
+    }
+    auto const found = fake().device_settings.find(key);
+    return found == fake().device_settings.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  device::Result<void> write_device_setting(std::string const &key, std::string const &value) override {
+    fake().log("write_device_setting", -1);
+    fake().setting_writes.emplace_back(key, value);
+    fake().device_settings[key] = value;
+    return {};
+  }
+  std::vector<std::string> list_sensors() override {
+    fake().log("list_sensors", -1);
+    return fake().sensors;
+  }
+  std::vector<std::string> list_sensors(int direction, std::size_t) override {
+    fake().log("list_sensors_channel", direction);
+    return fake().channel_sensors;
+  }
+  s::SoapySensorInfo sensor_info(std::string const &key) override {
+    fake().log("sensor_info", -1);
+    auto const found = fake().sensor_infos.find(key);
+    return found == fake().sensor_infos.end() ? s::SoapySensorInfo{} : found->second;
+  }
+  s::SoapySensorInfo sensor_info(int direction, std::size_t, std::string const &key) override {
+    fake().log("sensor_info_channel", direction);
+    auto const found = fake().channel_sensor_infos.find(key);
+    return found == fake().channel_sensor_infos.end() ? s::SoapySensorInfo{} : found->second;
+  }
+  std::optional<std::string> read_sensor(std::string const &key) override {
+    fake().log("read_sensor", -1);
+    auto const found = fake().sensor_values.find(key);
+    return found == fake().sensor_values.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  std::optional<std::string> read_sensor(int direction, std::size_t, std::string const &key) override {
+    fake().log("read_sensor_channel", direction);
+    auto const found = fake().channel_sensor_values.find(key);
+    return found == fake().channel_sensor_values.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) override {
+    fake().log("iio_device_attr_read", -1);
+    if (!fake().iio_present) {
+      return std::nullopt;
+    }
+    auto const found = fake().iio_attrs.find(device + "." + attr);
+    return found == fake().iio_attrs.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
+                                             std::string const &value) override {
+    fake().log("iio_device_attr_write", -1);
+    if (!fake().iio_present) {
+      return std::unexpected{device::Error{.code = device::Code::unsupported, .message = "no libiio context", .id = ""}};
+    }
+    fake().iio_attrs[device + "." + attr] = value;
+    return {};
+  }
+  std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel,
+                                                   std::string const &attr) override {
+    fake().log("iio_channel_attr_read", -1);
+    if (!fake().iio_present) {
+      return std::nullopt;
+    }
+    auto const found = fake().iio_attrs.find(device + "." + channel + "." + attr);
+    return found == fake().iio_attrs.end() ? std::nullopt : std::optional<std::string>{found->second};
+  }
+  device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel,
+                                              std::string const &attr, std::string const &value) override {
+    fake().log("iio_channel_attr_write", -1);
+    if (!fake().iio_present) {
+      return std::unexpected{device::Error{.code = device::Code::unsupported, .message = "no libiio context", .id = ""}};
+    }
+    fake().iio_attrs[device + "." + channel + "." + attr] = value;
+    return {};
+  }
 };
 
 // The drivers the fake enumeration was asked for, so a discovery test can check it walked the plugin's driver list and

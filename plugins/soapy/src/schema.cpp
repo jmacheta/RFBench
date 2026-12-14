@@ -21,7 +21,7 @@ constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8
 
 } // namespace
 
-void SoapyDevice::build_schema() {
+void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
   Schema schema;
   schema.device_label = name.empty() ? hardware_key : name + (serial.empty() ? "" : " " + serial);
   auto &list = schema.parameters;
@@ -120,18 +120,106 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.sample_rate", "Sample rate", "samples per second of the received stream, derived from the window (§3b).", Type::real, "Hz", true, "");
+    auto param = make("rf.sample_rate", "Sample rate", "samples per second of the received stream: the derived rate while the auto is on, the fixed setting while it is off (§3b).", Type::real, "Hz", true, "");
     for (SoapyRange const &range : sample_rate_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
-    param.access = Access::read;
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter; it follows the rate (§3b).", Type::real, "Hz", true, "");
+    auto param = make("rf.sample_rate.auto", "Sample rate auto", "on: the derivation picks the rate; a rf.sample_rate write turns it off (§3b).", Type::boolean, "", false, "");
+    param.auto_of = "rf.sample_rate";
+    list.push_back(std::move(param));
+  }
+  {
+    auto param = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter: the rate-following value while the auto is on, the fixed setting while it is off (§3b).", Type::real, "Hz", true, "");
     for (SoapyRange const &range : bandwidth_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
+    list.push_back(std::move(param));
+  }
+  {
+    auto param = make("rf.bandwidth.auto", "Bandwidth auto", "on: the bandwidth follows the rate; a rf.bandwidth write turns it off (§3b).", Type::boolean, "", false, "");
+    param.auto_of = "rf.bandwidth";
+    list.push_back(std::move(param));
+  }
+  if (has_oversampling) {
+    auto param = make("rf.oversampling", "Oversampling", "the chip's oversampling ratio; 0 is the auto choice (§4).", Type::integer, "", true, "");
+    for (std::int64_t ratio : oversampling_ratios) {
+      param.allowed.push_back(static_cast<double>(ratio));
+    }
+    list.push_back(std::move(param));
+  }
+  if (has_gfir) {
+    auto param = make("rf.gfir", "GFIR LPF", "the wide GFIR low-pass filter of the Lime (§4).", Type::boolean, "", true, "");
+    list.push_back(std::move(param));
+  }
+  if (has_dc_offset_mode || pluto_dc_offset_mode) {
+    auto param = make("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR) (§4).", Type::boolean, "", true, "");
+    list.push_back(std::move(param));
+  }
+  if (has_dc_offset) {
+    auto param = make("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime) (§4).", Type::real, "", true, "");
+    list.push_back(std::move(param));
+    auto imag = make("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime) (§4).", Type::real, "", true, "");
+    list.push_back(std::move(imag));
+  }
+  if (has_iq_balance) {
+    auto param = make("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime) (§4).", Type::real, "", true, "");
+    list.push_back(std::move(param));
+    auto imag = make("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime) (§4).", Type::real, "", true, "");
+    list.push_back(std::move(imag));
+  }
+  {
+    // The libiio rows (Pluto over ip:, §6f): present when the attribute read at open.
+    if (iq_tracking.has_value()) {
+      auto param = make("rf.iq_tracking", "IQ tracking", "the chip's quadrature (image) tracking (§6f).", Type::boolean, "", true, "");
+      list.push_back(std::move(param));
+    }
+    if (agc_libiio || has_gain_mode) {
+      auto param = make("agc.mode", "AGC mode", "the receive chain's automatic gain control (§4, §6f).", Type::choice, "", true, "");
+      param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
+                       Choice{.id = "slow_attack", .label = "Slow attack", .tag_value = ""}};
+      if (agc_libiio) {
+        param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
+        param.choices.push_back(Choice{.id = "hybrid", .label = "Hybrid", .tag_value = ""});
+      }
+      list.push_back(std::move(param));
+    }
+    if (has_clocking) {
+      auto source = make("clock.source", "Clock source", "the device's reference clock source (§4).", Type::choice, "", false, "");
+      for (std::string const &source_name : clock_sources) {
+        source.choices.push_back(Choice{.id = source_name, .label = source_name, .tag_value = ""});
+      }
+      list.push_back(std::move(source));
+      auto reference = make("clock.reference_rate", "Reference rate", "the reference clock rate the device takes (§4).", Type::real, "Hz", false, "");
+      list.push_back(std::move(reference));
+      auto master = make("clock.master_rate", "Master rate", "the rate the device's master clock runs at (§4).", Type::real, "Hz", false, "");
+      master.access = Access::read;
+      list.push_back(std::move(master));
+    }
+    if (freq_correction_present) {
+      // The unit is the attribute's own: the bench (2026-12-14, §7) found it is not ppm — the value reads 40000000 and
+      // writes outside a narrow window around it are refused.
+      auto param = make("rf.freq_correction", "Frequency correction", "the reference oscillator correction, written to the driver at run time only (§6f).", Type::real, "", true, "");
+      list.push_back(std::move(param));
+    }
+    if (rssi_present) {
+      auto param = make("rf.rssi", "RSSI", "the chip's received signal strength indication (§6f).", Type::real, "", false, "");
+      param.access = Access::read;
+      list.push_back(std::move(param));
+    }
+  }
+  for (Sensor const &sensor : sensors) {
+    // The shared status.temperature carries the device model's fixed label (device model §5); the device-specific
+    // sensors carry the name the device reports, or its id when it reports none.
+    std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
+    if (sensor.id == "status.temperature") {
+      label = "Temperature";
+    }
+    auto param = make(sensor.id, std::move(label), "the device's status sensor (§4).",
+                      sensor.info.is_bool ? Type::boolean : Type::real, sensor.info.unit == "C" ? "°C" : sensor.info.unit,
+                      false, "");
     param.access = Access::read;
     list.push_back(std::move(param));
   }
@@ -183,6 +271,17 @@ void SoapyDevice::build_schema() {
     param.access = Access::read; // the info values are read at open and never written (§4)
     list.push_back(std::move(param));
   }
+  // The libiio context info the module's getHardwareInfo carries (§6a): present only when the device reports the key.
+  if (hw_serial.has_value()) {
+    auto param = make("info.hw_serial", "Hardware serial", "the device's hardware serial (§6a).", Type::text, "", false, "");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
+  if (fw_version.has_value()) {
+    auto param = make("info.fw_version", "Firmware version", "the device's firmware version (§6a).", Type::text, "", false, "");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
 
   Stream iq_stream;
   iq_stream.id = "iq";
@@ -196,6 +295,18 @@ void SoapyDevice::build_schema() {
   trace.kind = StreamKind::trace;
   trace.channels = {Id{"trace[1]"}};
   schema.streams.push_back(std::move(trace));
+
+  // The calibrate_rx action (§2b): the user starts it, on the devices that carry the CALIBRATE setting (the Lime), not
+  // cancellable, no values.
+  if (has_calibrate_rx) {
+    Action action;
+    action.id = "calibrate_rx";
+    action.label = "Calibrate RX";
+    action.description = "runs the chip's RX calibration at the current bandwidth (§2b).";
+    action.long_running = false;
+    action.cancellable = false;
+    schema.actions.push_back(std::move(action));
+  }
 
   built_schema = std::move(schema);
 }
@@ -244,15 +355,73 @@ Value SoapyDevice::value_of(Id const &id) const {
 
 // The value of the ids the device reports or the derivation shows (§4): the rf.*, the gain and its elements, the antenna,
 // the channel, the FFT size and window, and the info values read at open.
-Value SoapyDevice::value_of_reported(Id const &id) const {
+Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
   if (id == "rf.frequency") {
     return Value{frequency};
   }
   if (id == "rf.sample_rate") {
     return Value{sample_rate};
   }
+  if (id == "rf.sample_rate.auto") {
+    return Value{sample_rate_auto};
+  }
   if (id == "rf.bandwidth") {
     return Value{bandwidth};
+  }
+  if (id == "rf.bandwidth.auto") {
+    return Value{bandwidth_auto};
+  }
+  if (id == "rf.oversampling") {
+    return has_oversampling ? Value{oversampling} : Value{};
+  }
+  if (id == "rf.gfir") {
+    return has_gfir ? Value{gfir_on} : Value{};
+  }
+  if (id == "rf.dc_offset_mode") {
+    if (has_dc_offset_mode) {
+      return Value{dc_offset_mode_auto};
+    }
+    return pluto_dc_offset_mode ? Value{bb_dc_offset_tracking} : Value{};
+  }
+  if (id == "rf.dc_offset.re") {
+    return has_dc_offset ? Value{dc_offset.real()} : Value{};
+  }
+  if (id == "rf.dc_offset.im") {
+    return has_dc_offset ? Value{dc_offset.imag()} : Value{};
+  }
+  if (id == "rf.iq_balance.re") {
+    return has_iq_balance ? Value{iq_balance.real()} : Value{};
+  }
+  if (id == "rf.iq_balance.im") {
+    return has_iq_balance ? Value{iq_balance.imag()} : Value{};
+  }
+  if (id == "rf.iq_tracking") {
+    return iq_tracking.has_value() ? Value{*iq_tracking} : Value{};
+  }
+  if (id == "agc.mode") {
+    if (agc_libiio) {
+      return Value{agc_mode};
+    }
+    return has_gain_mode ? Value{gain_mode_auto ? "slow_attack" : "manual"} : Value{};
+  }
+  if (id == "clock.source") {
+    return has_clocking ? Value{clock_source} : Value{};
+  }
+  if (id == "clock.reference_rate") {
+    return has_clocking ? Value{reference_clock_rate_hz} : Value{};
+  }
+  if (id == "clock.master_rate") {
+    return has_clocking ? Value{master_clock_rate_hz} : Value{};
+  }
+  if (id == "rf.freq_correction") {
+    return freq_correction_present ? Value{freq_correction_value} : Value{};
+  }
+  if (id == "rf.rssi") {
+    return rssi.has_value() ? Value{*rssi} : Value{};
+  }
+  if (id.starts_with("status.")) {
+    auto const found = std::ranges::find_if(sensors, [&](Sensor const &sensor) { return sensor.id == id; });
+    return found == sensors.end() ? Value{} : found->value;
   }
   if (id == "gain") {
     return Value{gain};
@@ -299,6 +468,12 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   }
   if (id == "info.name") {
     return Value{name};
+  }
+  if (id == "info.hw_serial") {
+    return hw_serial.has_value() ? Value{*hw_serial} : Value{};
+  }
+  if (id == "info.fw_version") {
+    return fw_version.has_value() ? Value{*fw_version} : Value{};
   }
   return Value{};
 }

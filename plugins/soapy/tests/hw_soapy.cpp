@@ -99,6 +99,9 @@ public:
       }
       if (auto const *samples = std::get_if<std::vector<std::complex<float>>>(&frame.channels[0].data); samples != nullptr) {
         iq_sample_count += samples->size();
+        for (std::complex<float> const &sample : *samples) {
+          iq_sum += std::complex<double>(static_cast<double>(sample.real()), static_cast<double>(sample.imag()));
+        }
       }
     } else if (frame.stream == "trace") {
       ++trace_frame_count;
@@ -138,6 +141,10 @@ public:
   [[nodiscard]] std::size_t trace_frames() const { return trace_frame_count; }
   [[nodiscard]] std::size_t gaps() const { return gap_count; }
   [[nodiscard]] std::size_t iq_samples() const { return iq_sample_count; }
+  // The mean of the counted iq samples — the DC component of the stream (§5): the centre bin of the LO.
+  [[nodiscard]] std::complex<double> iq_mean() const {
+    return iq_sample_count > 0 ? iq_sum / static_cast<double>(iq_sample_count) : std::complex<double>{};
+  }
   [[nodiscard]] std::size_t discontinuities() const { return discontinuity_count; }
   [[nodiscard]] std::optional<Frame> const &first_trace() const { return kept_first_trace; }
   [[nodiscard]] std::optional<Frame> const &last_trace() const { return kept_last_trace; }
@@ -158,6 +165,7 @@ private:
   std::size_t trace_frame_count = 0;
   std::size_t gap_count = 0;
   std::size_t iq_sample_count = 0;
+  std::complex<double> iq_sum;
   std::size_t discontinuity_count = 0;
   std::optional<Frame> kept_first_trace;
   std::optional<Frame> kept_last_trace;
@@ -328,6 +336,63 @@ void check_setting(Device &device, NullProgress &progress, Id const &id, Value v
   }
 }
 
+// The start state of the settings a Q7f test writes, restored when the test leaves — also on a failed assertion (the
+// bench rules: the tests set their own start state and restore it). The ids are written back in the order given: the
+// rate and bandwidth writes turn their autos off, the auto writes turn them back on, so the end state has the autos as
+// the test found them.
+class StartState {
+public:
+  StartState(Device &device, NullProgress &progress, std::vector<Id> const &ids) : device_(&device), progress_(&progress) {
+    // Each id is read on its own: a batched read fails whole on the first unknown id, so a device that does not carry
+    // some of the rows (the LibreSDR's rf.dc_offset_mode, rf.iq_tracking) would save nothing and restore nothing.
+    for (Id const &id : ids) {
+      std::vector<Id> const one{id};
+      auto const back = device.read(one, *progress_);
+      if (back.has_value()) {
+        saved_.insert(saved_.end(), back->begin(), back->end());
+      }
+    }
+  }
+  ~StartState() {
+    if (device_ != nullptr && !saved_.empty()) {
+      (void)device_->write(saved_, *progress_); // NOLINT(bugprone-unused-return-value): the restore is best effort; the test's own assertions already ran
+    }
+  }
+  StartState(StartState const &) = delete;
+  StartState &operator=(StartState const &) = delete;
+  StartState(StartState &&) = delete;
+  StartState &operator=(StartState &&) = delete;
+
+private:
+  Device *device_;
+  NullProgress *progress_;
+  Values saved_;
+};
+
+// One trace frame after a change (§5): its x axis is exactly the window the device holds and its levels finite dBFS.
+void expect_trace_frame(Device &device, NullProgress &progress) {
+  CountingSink sink;
+  sink.stop_after_trace();
+  sink.deadline(std::chrono::steady_clock::now() + 10s);
+  auto const result = device.acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  if (!sink.first_trace().has_value()) {
+    ADD_FAILURE() << "no trace frame arrived";
+    return;
+  }
+  Frame const &frame = *sink.first_trace();
+  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; }))
+      << "a level is not finite dBFS";
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  ASSERT_NE(grid, nullptr);
+  auto const back = device.read(std::vector<Id>{"sweep.start", "sweep.stop"}, progress);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_DOUBLE_EQ(grid->start, real(*back, "sweep.start"));
+  EXPECT_DOUBLE_EQ(grid->stop, real(*back, "sweep.stop"));
+}
+
 class SoapyHardware : public testing::Test {
 protected:
   void SetUp() override {
@@ -429,6 +494,91 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
   check_one("ref_level", Value{-20.0});
   check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
+}
+
+// Q7f basic tier (§5): every writable receive control of the LimeSDR, written and read back, never rejected; the start
+// state is restored at the end and on failure, and one trace frame with the right shape arrives after each change.
+TEST_F(SoapyHardware, ALimeSdrReadsBackEveryReceiveControl) {
+  open();
+  Schema const schema = dev().schema();
+  StartState const guard{dev(), progress,
+                         {Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rf.sample_rate"}, Id{"rf.bandwidth"},
+                          Id{"rf.sample_rate.auto"}, Id{"rf.bandwidth.auto"}, Id{"rf.oversampling"}, Id{"rf.gfir"},
+                          Id{"rf.dc_offset_mode"}, Id{"rf.dc_offset.re"}, Id{"rf.dc_offset.im"}, Id{"rf.iq_balance.re"},
+                          Id{"rf.iq_balance.im"}, Id{"clock.source"}, Id{"clock.reference_rate"}}};
+  auto const check_one = [&](Id const &id, Value value) {
+    check_setting(dev(), progress, id, std::move(value));
+    expect_trace_frame(dev(), progress);
+  };
+  // The fixed rate and the span coercion (§3b step 4): a window wider than the fixed rate holds reads back coerced.
+  check_one("rf.sample_rate.auto", Value{false});
+  double const fixed_rate = fit(10e6, span_of(schema, "rf.sample_rate"));
+  check_one("rf.sample_rate", Value{fixed_rate});
+  double const guard_at_10k = 150e3 + (8 * 10e3);
+  double const widest = (0.4 * fixed_rate) - guard_at_10k;
+  auto const wide = dev().write({{Id{"sweep.span"}, Value{widest * 2}}}, progress);
+  ASSERT_TRUE(wide.has_value()) << wide.error().message;
+  ASSERT_EQ(wide->results.size(), 1U);
+  EXPECT_EQ(wide->results[0].outcome, Outcome::coerced) << "the too-wide window was not coerced: " << wide->results[0].message;
+  auto const span_back = dev().read(std::vector<Id>{"sweep.span"}, progress);
+  ASSERT_TRUE(span_back.has_value());
+  EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
+  expect_trace_frame(dev(), progress);
+  // The fixed bandwidth (§3b step 4): written and read back; the device's rounding reads back as a coercion.
+  check_one("rf.bandwidth.auto", Value{false});
+  check_one("rf.bandwidth", Value{fit(2e6, span_of(schema, "rf.bandwidth"))});
+  // Every allowed oversampling ratio the chip accepts at this rate (§4): the module re-applies the rate with the new
+  // ratio. Ratio 32 needs a 640 MHz master clock (rate × 2 × ratio) at 10 MHz — beyond the CGEN range, so the device
+  // rejects it (bench 2026-12-14, §7) and keeps the ratio set; the test writes 0 back to leave the device usable.
+  for (std::int64_t ratio : {std::int64_t{0}, std::int64_t{1}, std::int64_t{2}, std::int64_t{4}, std::int64_t{8},
+                             std::int64_t{16}}) {
+    check_one("rf.oversampling", Value{ratio});
+  }
+  auto const ratio_32 = dev().write({{Id{"rf.oversampling"}, Value{std::int64_t{32}}}}, progress);
+  ASSERT_TRUE(ratio_32.has_value()) << ratio_32.error().message;
+  ASSERT_EQ(ratio_32->results.size(), 1U);
+  std::println("[q7f lime] oversampling 32 at 10 MHz: outcome {} — {}", static_cast<int>(ratio_32->results[0].outcome),
+               ratio_32->results[0].message);
+  check_one("rf.oversampling", Value{std::int64_t{0}}); // the ratio back to auto, which re-applies the rate and recovers
+  // The GFIR on and off (§4): on writes ENABLE_GFIR_LPF with the current bandwidth, off DISABLE_GFIR_LPF.
+  check_one("rf.gfir", Value{true});
+  check_one("rf.gfir", Value{false});
+  // The DC offset mode, the manual DC offset and the IQ balance (§4).
+  check_one("rf.dc_offset_mode", Value{true});
+  check_one("rf.dc_offset_mode", Value{false});
+  check_one("rf.dc_offset.re", Value{0.25});
+  check_one("rf.dc_offset.im", Value{-0.25});
+  check_one("rf.iq_balance.re", Value{1.0});
+  check_one("rf.iq_balance.im", Value{0.0});
+  // The clocking (§4): the source and the reference rate; the master rate is read-only and printed.
+  std::string const external = first_choice(schema, "clock.source") == "internal" ? "external" : "internal";
+  check_one("clock.source", Value{external});
+  check_one("clock.reference_rate", Value{40e6});
+  auto const master = dev().read(std::vector<Id>{"clock.master_rate"}, progress);
+  ASSERT_TRUE(master.has_value());
+  std::println("[q7f lime] clock.master_rate {} Hz", real(*master, "clock.master_rate"));
+}
+
+// Q7f basic tier (§5): the status sensors are read and printed with their units; read-only, nothing to restore.
+TEST_F(SoapyHardware, ALimeSdrStatusSensorsAreRead) {
+  open();
+  Schema const schema = dev().schema();
+  auto const all = dev().read({}, progress);
+  ASSERT_TRUE(all.has_value()) << all.error().message;
+  for (Parameter const &param : schema.parameters) {
+    if (!param.id.starts_with("status.")) {
+      continue;
+    }
+    auto const *value = find(*all, param.id);
+    ASSERT_NE(value, nullptr) << param.id << ": the read has no entry";
+    if (auto const *number = std::get_if<double>(value)) {
+      std::println("[sensor lime] {} {} {}", param.id, *number, param.unit);
+    } else if (auto const *flag = std::get_if<bool>(value)) {
+      std::println("[sensor lime] {} {}", param.id, *flag ? "true" : "false");
+    } else {
+      ADD_FAILURE() << param.id << ": the sensor carries no value";
+    }
+  }
 }
 
 TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
@@ -990,6 +1140,57 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
                n_steps, static_cast<std::size_t>(grid_count), n_sweeps, sweep_s, grid_start, grid_stop, median_dbfs, *peak, peak_hz, fm_max);
 }
 
+// P5h2 advanced tier (§5): the DC component of the iq stream — the mean of the samples of LO-centred blocks, the centre
+// bin of the LO — measured with rf.dc_offset_mode on and off over ~1 s each. The measure and the tolerance are what the
+// bench answered with (§7); the test reports why none holds when the mode does not move the spike.
+TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
+  if (!test_support::rf_setup("lime_fm_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=lime_fm_antenna is not set (an FM antenna on LNAW)";
+  }
+  open();
+  // The FM antenna is on LNAW (doc/development/hardware_bench.md)
+  auto const schema = dev().schema();
+  std::string fm_antenna;
+  for (Parameter const &param : schema.parameters) {
+    if (param.id == "antenna") {
+      for (Choice const &choice : param.choices) {
+        if (choice.id == "lnaw" || choice.label == "LNAW") {
+          fm_antenna = choice.id;
+        }
+      }
+    }
+  }
+  if (fm_antenna.empty()) {
+    GTEST_SKIP() << "the LimeSDR reports no LNAW antenna";
+  }
+  StartState const guard{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"},
+                                           Id{"rf.dc_offset_mode"}}};
+  written({{Id{"antenna"}, Value{fm_antenna}}, {Id{"sweep.center"}, Value{100e6}},
+           {Id{"sweep.span"}, Value{span_for_rate(2e6)}}, {Id{"rbw"}, Value{10e3}}});
+  // One ~1 s run of the iq stream at the written mode; the mean of its samples is the DC component.
+  auto const measure = [&](bool mode) {
+    check_setting(dev(), progress, "rf.dc_offset_mode", Value{mode});
+    CountingSink sink;
+    sink.deadline(std::chrono::steady_clock::now() + 1s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    EXPECT_GT(sink.iq_samples(), 0U) << "no iq samples arrived";
+    return sink.iq_mean();
+  };
+  std::complex<double> const on_mean = measure(true);
+  std::complex<double> const off_mean = measure(false);
+  std::println("[dc lime] the centre bin with the mode on {:.6f}{:+.6f}j (|{:.6f}|), off {:.6f}{:+.6f}j (|{:.6f}|) — the "
+               "measure and the tolerance §7 records",
+               on_mean.real(), on_mean.imag(), std::abs(on_mean), off_mean.real(), off_mean.imag(), std::abs(off_mean));
+  // The measure is finite and the runs delivered. The bench (2026-12-14, §7) measured the mode-off centre bin 58× the
+  // mode-on one — the automatic correction suppresses the spike — so the test asserts the mode-off bin is at least 5×
+  // the mode-on one, a tolerance well below the measured effect.
+  EXPECT_TRUE(std::isfinite(on_mean.real()) && std::isfinite(on_mean.imag()));
+  EXPECT_TRUE(std::isfinite(off_mean.real()) && std::isfinite(off_mean.imag()));
+  EXPECT_GT(std::abs(off_mean), 5.0 * std::abs(on_mean))
+      << "the DC offset mode does not move the centre bin: on |" << std::abs(on_mean) << "|, off |" << std::abs(off_mean) << "|";
+}
+
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   open(); // the open reads the device's state and writes nothing (§2c)
   RunnerRecorder recorder;
@@ -1034,9 +1235,10 @@ protected:
     if (uri.empty()) {
       GTEST_SKIP() << "no LibreSDR on the " << GetParam() << " transport (SoapySDR driver=plutosdr)";
     }
-    // The product open, through the driver's address and wire format; a failure here is the clean skip of §6e.
-    SoapyDriver driver;
-    auto opened = driver.open("soapy:driver=plutosdr,uri=" + uri, host, progress);
+    // The product open, through the driver's address and wire format; a failure here is the clean skip of §6e. The driver
+    // is a fixture member: the device holds the driver's clock for the sensor poll (§3a), so it must outlive the device.
+    driver = std::make_unique<SoapyDriver>();
+    auto opened = driver->open("soapy:driver=plutosdr,uri=" + uri, host, progress);
     if (!opened.has_value()) {
       GTEST_SKIP() << "cannot open the LibreSDR at " << uri << ": " << opened.error().message;
     }
@@ -1046,6 +1248,7 @@ protected:
   void TearDown() override {
     device.reset();
     runner.reset();
+    driver.reset(); // the device holds the driver's clock; it goes last
   }
 
   // Opens the device on one wire format for the rate test, which measures CF32 and CS16 itself (§6d). It returns false and
@@ -1080,6 +1283,7 @@ protected:
   QuietHost host;
   NullProgress progress;
   SteadyClock clock;
+  std::unique_ptr<SoapyDriver> driver;
   std::unique_ptr<Device> device;
   std::unique_ptr<DeviceRunner> runner;
 };
@@ -1140,6 +1344,99 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
   check_one("ref_level", Value{-20.0});
   check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
+}
+
+// Q7f basic tier (§6e): every writable receive control the schema carries on this transport, written and read back,
+// never rejected; the start state is restored at the end and on failure, and one trace frame arrives after each change.
+TEST_P(PlutoHardware, APlutoSdrReadsBackEveryReceiveControl) {
+  Schema const schema = dev().schema();
+  StartState const guard{dev(), progress, {Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rf.sample_rate"},
+                                           Id{"rf.bandwidth"}, Id{"rf.sample_rate.auto"}, Id{"rf.bandwidth.auto"},
+                                           Id{"agc.mode"}, Id{"rf.dc_offset_mode"}, Id{"rf.iq_tracking"},
+                                           Id{"rf.freq_correction"}}};
+  auto const check_one = [&](Id const &id, Value value) {
+    check_setting(dev(), progress, id, std::move(value));
+    expect_trace_frame(dev(), progress);
+  };
+  // Both transports: the fixed rate and the span coercion (§3b step 4); the rate stays within the sustained 8 MS/s (§6e).
+  check_one("rf.sample_rate.auto", Value{false});
+  double const fixed_rate = fit(4e6, span_of(schema, "rf.sample_rate"));
+  check_one("rf.sample_rate", Value{fixed_rate});
+  double const guard_at_10k = 150e3 + (8 * 10e3);
+  double const widest = (0.4 * fixed_rate) - guard_at_10k;
+  auto const wide = dev().write({{Id{"sweep.span"}, Value{widest * 2}}}, progress);
+  ASSERT_TRUE(wide.has_value()) << wide.error().message;
+  ASSERT_EQ(wide->results.size(), 1U);
+  EXPECT_EQ(wide->results[0].outcome, Outcome::coerced) << "the too-wide window was not coerced: " << wide->results[0].message;
+  auto const span_back = dev().read(std::vector<Id>{"sweep.span"}, progress);
+  ASSERT_TRUE(span_back.has_value());
+  EXPECT_NEAR(real(*span_back, "sweep.span"), widest, 1.0);
+  expect_trace_frame(dev(), progress);
+  // The fixed bandwidth (§3b step 4): the device's own rounding reads back as a coercion.
+  check_one("rf.bandwidth.auto", Value{false});
+  check_one("rf.bandwidth", Value{fit(2e6, span_of(schema, "rf.bandwidth"))});
+  // The AGC mode: over usb the module's two choices, over ip: the libiio gain_control_mode's four (§6f).
+  check_one("agc.mode", Value{std::string{"manual"}});
+  check_one("agc.mode", Value{std::string{"slow_attack"}});
+  if (GetParam() == "ip") {
+    check_one("agc.mode", Value{std::string{"fast_attack"}});
+    check_one("agc.mode", Value{std::string{"hybrid"}});
+    // The libiio rows over ip: (§6f): rf.dc_offset_mode and rf.iq_tracking need attributes the LibreSDR's firmware does
+    // not carry (bench 2026-12-14, §7), so the schema does not offer them; rf.freq_correction is offered, but the device
+    // refuses the write outside a narrow window around its read value.
+    std::array<Id, 2> const absent_rows = {Id{"rf.dc_offset_mode"}, Id{"rf.iq_tracking"}};
+    for (Id const &id : absent_rows) {
+      if (find_param(schema, id) == nullptr) {
+        std::println("[q7f ip] {} is absent: the firmware does not carry its libiio attribute (§6f, §7)", id);
+      }
+    }
+    auto const correction = dev().write({{Id{"rf.freq_correction"}, Value{5.0}}}, progress);
+    ASSERT_TRUE(correction.has_value()) << correction.error().message;
+    ASSERT_EQ(correction->results.size(), 1U);
+    std::println("[q7f ip] rf.freq_correction 5.0: outcome {} — {}", static_cast<int>(correction->results[0].outcome),
+                 correction->results[0].message);
+  } else {
+    std::println("[q7f {}] the transport does not carry the libiio rows (§6f): rf.dc_offset_mode, rf.iq_tracking, "
+                 "rf.freq_correction, rf.rssi and the fast_attack/hybrid AGC choices",
+                 GetParam());
+  }
+  // The libiio context info the module's getHardwareInfo carries (§6a): read and printed.
+  auto const info = dev().read(std::vector<Id>{"info.hw_serial", "info.fw_version"}, progress);
+  ASSERT_TRUE(info.has_value());
+  auto const *serial_value = find(*info, "info.hw_serial");
+  auto const *fw_value = find(*info, "info.fw_version");
+  ASSERT_NE(serial_value, nullptr);
+  ASSERT_NE(fw_value, nullptr);
+  std::println("[q7f {}] info.hw_serial '{}' info.fw_version '{}'", GetParam(), std::get<std::string>(*serial_value),
+               std::get<std::string>(*fw_value));
+}
+
+// Q7f basic tier (§6e): every status.* sensor the schema carries is read and printed with its units; the same list over
+// both transports — the sensors travel through the module, not libiio. Read-only, nothing to restore.
+TEST_P(PlutoHardware, APlutoSdrStatusSensorsAreRead) {
+  Schema const schema = dev().schema();
+  auto const all = dev().read({}, progress);
+  ASSERT_TRUE(all.has_value()) << all.error().message;
+  for (Parameter const &param : schema.parameters) {
+    if (!param.id.starts_with("status.")) {
+      continue;
+    }
+    auto const *value = find(*all, param.id);
+    ASSERT_NE(value, nullptr) << param.id << ": the read has no entry";
+    if (auto const *number = std::get_if<double>(value)) {
+      std::println("[sensor {}] {} {} {}", GetParam(), param.id, *number, param.unit);
+    } else if (auto const *flag = std::get_if<bool>(value)) {
+      std::println("[sensor {}] {} {}", GetParam(), param.id, *flag ? "true" : "false");
+    } else {
+      // The module's sensor list is fixed; a sensor the device does not carry reads back empty and carries no value
+      // (the LibreSDR's adm1177 pair, bench 2026-12-14, §7).
+      std::println("[sensor {}] {} no value (the device does not carry it, §7)", GetParam(), param.id);
+    }
+  }
+  // The chip temperature is the one sensor every bench device carries; one that reads no value for it is broken.
+  auto const *temperature = find(*all, "status.temperature");
+  ASSERT_NE(temperature, nullptr);
+  EXPECT_TRUE(std::holds_alternative<double>(*temperature)) << "status.temperature carries no value";
 }
 
 TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
@@ -1457,6 +1754,61 @@ TEST_P(PlutoHardware, APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis) {
   // the settings go back to what the session found (bench rules: leave them as found)
   written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
            {Id{"sweep_time"}, Value{0.1}}});
+}
+
+// P5h2 advanced tier (§6e): the RSSI of the chip against the FFT level of the same signal — over ip: only, rf.rssi needs
+// the libiio context (§6f). With a clear station on RX1A the test compares rf.rssi with the frame's level at the station
+// and at the noise floor and prints the relation; the tolerance is what the bench answered with (§7), and the test reports
+// why none holds when no relation does.
+TEST_P(PlutoHardware, APlutoSdrRssiAgainstTheFftLevel) {
+  if (!test_support::rf_setup("libresdr_antenna")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
+  }
+  if (GetParam() != "ip") {
+    GTEST_SKIP() << "rf.rssi needs the libiio context (§6f): the usb transport does not carry it";
+  }
+  StartState const guard{dev(), progress, {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"rbw"}}};
+  // The FM band at RBW 10 kHz (§3b): where the antenna on RX1A shows a clear station, the RSSI is compared with it.
+  written({{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
+  CountingSink spectrum_sink;
+  spectrum_sink.stop_after_trace();
+  spectrum_sink.deadline(std::chrono::steady_clock::now() + 60s);
+  auto const spectrum_run = dev().acquire(spectrum_sink);
+  EXPECT_TRUE(spectrum_run.has_value()) << (spectrum_run.has_value() ? "" : spectrum_run.error().message);
+  ASSERT_TRUE(spectrum_sink.first_trace().has_value()) << "no trace frame arrived";
+  Frame const &spectrum = *spectrum_sink.first_trace();
+  auto const *levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
+  auto const *grid = std::get_if<Grid>(&spectrum.x.points);
+  ASSERT_NE(levels, nullptr);
+  ASSERT_NE(grid, nullptr);
+  // the peak and median arithmetic below indexes the levels and divides by the grid's interval count, so an empty frame
+  // or a one-point grid would read out of bounds or divide by zero rather than fail cleanly.
+  ASSERT_FALSE(levels->empty()) << "the trace frame carries no bins";
+  ASSERT_GT(grid->count, 1U) << "the grid has no interval to place the peak on";
+  auto const peak = std::ranges::max_element(*levels);
+  auto const peak_index = static_cast<std::size_t>(peak - levels->begin());
+  double const peak_hz = grid->start +
+                         ((grid->stop - grid->start) * static_cast<double>(peak_index) / static_cast<double>(grid->count - 1));
+  double const peak_dbfs = *peak;
+  std::vector<double> sorted(levels->begin(), levels->end());
+  std::ranges::sort(sorted);
+  double const floor_dbfs = sorted[sorted.size() / 2];
+  std::println("[rssi {}] the spectrum peaks at {:.3f} MHz with {:.1f} dBFS, the floor median {:.1f} dBFS", GetParam(),
+               peak_hz / 1e6, peak_dbfs, floor_dbfs);
+  if (peak_dbfs < -70.0) {
+    GTEST_SKIP() << "no clear station on the antenna on RX1A (the bench's antenna is not an FM antenna)";
+  }
+  // The RSSI of the same signal: read and compared with the frame's level at the station and at the floor.
+  auto const rssi_read = dev().read(std::vector<Id>{"rf.rssi"}, progress);
+  ASSERT_TRUE(rssi_read.has_value());
+  auto const *rssi_value = find(*rssi_read, "rf.rssi");
+  ASSERT_NE(rssi_value, nullptr) << "the schema carries no rf.rssi";
+  ASSERT_TRUE(std::holds_alternative<double>(*rssi_value));
+  double const rssi_db = std::get<double>(*rssi_value);
+  EXPECT_TRUE(std::isfinite(rssi_db)) << "rf.rssi is not finite";
+  std::println("[rssi {}] rf.rssi {:.1f} (the device's own unit, unverified §6f): {:.1f} from the station's level, {:.1f} "
+               "from the floor — the relation and the tolerance §7 records",
+               GetParam(), rssi_db, rssi_db - peak_dbfs, rssi_db - floor_dbfs);
 }
 
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {

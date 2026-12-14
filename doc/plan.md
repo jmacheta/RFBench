@@ -752,6 +752,22 @@ Extensions:
   `TRIG_ForceTrigger` are not offered (no shared id). The FSH follows with the tag on its existing `trigger.source`/
   `trigger.slope` — its ids did not change, so its tests and recordings do not. The web UI shows the trigger through the
   tags only and a waiting device shows its note (`waiting for trigger`, webui.md). Presets: not now (owner).
+- Q7f: SDR receive controls (LimeSDR, LibreSDR) through the Soapy seam and libiio. [x] 2026-12-14 (design fixed in the
+  documents; the code, the bench run and one review round are done in this step). Delivers, per the
+  owner's decisions (soapy.md §2a, §2b, §3b step 4, §4, §6f, §7; the audit rows closed in limesdr.md and libresdr.md):
+  `rf.sample_rate` and `rf.bandwidth` as settings with `.auto` flags (device model §5 — the derivation stays the
+  default; a fixed rate coerces the span to one capture and ends the stepped sweep), `rf.oversampling`, `rf.gfir`,
+  `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `rf.iq_tracking`, `agc.mode`, `clock.source`,
+  `clock.reference_rate`, `clock.master_rate`, `rf.freq_correction` (run time only, nothing stored), `rf.rssi` and the
+  `status.*` sensors (polled in `acquire`), `info.hw_serial`/`info.fw_version`, and the `calibrate_rx` action (Lime
+  `CALIBRATE_RX` over the chip's internal loopback, **unverified on the bench**; the streams keep `skipCal`). The
+  libiio rows travel through the plugin's own context over `ip:` only — over USB libiio resets the device's pipes when
+  a context is created (libiio v0.26 `usb.c`), so they are absent there, not faked. The bench (2026-12-14, soapy.md §7)
+  found the LibreSDR's firmware does not carry the DC/IQ tracking attributes, so `rf.dc_offset_mode` and `rf.iq_tracking`
+  are absent on it on both transports; `rf.rssi` is the `rssi` of `ad9361-phy` `voltage0` (not `in_voltage0_rssi` of
+  `cf-ad9361-lpc`); `rf.freq_correction` (`xo_correction`) is not in ppm and refuses writes outside a narrow window
+  around its read value. Open: the Pluto `calib_mode` (attribute unverified, no source on this machine), the
+  absolute-level calibration table (owner decides).
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]

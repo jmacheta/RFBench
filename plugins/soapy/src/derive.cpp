@@ -65,10 +65,25 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // The sample rate the window needs (§3b steps 2 and 4): the device's highest rate when the window is wider than one
 // capture — swept in LO steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44
 // MS/s capture (measured 2026-12-12); else the smallest achievable rate at or above f_min, which holds the window and
-// lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range above it. False with the
-// rejection when no range holds the window.
+// lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range above it. With the rate's
+// auto off (Q7f), the fixed rate is written whatever the span and the window never steps: a span wider than the usable
+// band holds is coerced to one capture around the same center (§3b step 4). False with the rejection when no range holds
+// the window.
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const { // NOLINT(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
   auto const rate_bounds = bounds_of(sample_rate_range);
+  if (!sample_rate_auto) {
+    derived.rate = rate_bounds.has_value() ? std::clamp(fixed_sample_rate, rate_bounds->min, rate_bounds->max) : fixed_sample_rate;
+    if (derived.rate <= 0) {
+      derived.rejection = "the fixed sample rate is not usable";
+      return false;
+    }
+    double const max_span = std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
+    if (derived.span > max_span) {
+      derived.span = max_span;
+      derived.span_coerced = true;
+    }
+    return true;
+  }
   if (rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
     derived.stepped = true;
     derived.rate = rate_bounds->max;
@@ -101,7 +116,13 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
 }
 
 // The bandwidth that follows the rate: the smallest achievable value at or above it, else the device's highest (§3b step 4).
+// With the bandwidth's auto off (Q7f), the fixed bandwidth is written instead — the receive filter the user picks, with
+// no coupling to the window or the rate.
 void SoapyDevice::derive_bandwidth(Derivation &derived) const {
+  if (!bandwidth_auto) {
+    derived.bandwidth = fixed_bandwidth;
+    return;
+  }
   auto const bw_bounds = bounds_of(bandwidth_range);
   if (!bw_bounds.has_value()) {
     derived.bandwidth = derived.rate;

@@ -53,8 +53,22 @@ public:
     std::scoped_lock const lock{mutex};
     recorded_frames.push_back(std::move(frame));
   }
-  void changed([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t sequence) override {}
+  void changed(Values values, std::uint64_t sequence) override {
+    std::scoped_lock const lock{mutex};
+    changed_values.push_back(std::move(values));
+    changed_seq.push_back(sequence);
+  }
   void schema_changed() override {}
+  // The values a Sink::changed reported, in order (§4.3: the sensor poll's changes).
+  [[nodiscard]] std::vector<Values> changed_reports() const {
+    std::scoped_lock const lock{mutex};
+    return changed_values;
+  }
+  // The settings sequence each Sink::changed carried, in order (§3a: the poll does not rise it).
+  [[nodiscard]] std::vector<std::uint64_t> changed_sequences() const {
+    std::scoped_lock const lock{mutex};
+    return changed_seq;
+  }
 
   void pause_after_frames(std::size_t wanted) {
     std::scoped_lock const lock{mutex};
@@ -125,6 +139,8 @@ private:
   std::function<StopReason()> stop_script;
   std::vector<Frame> recorded_frames;
   std::vector<std::pair<double, std::string>> reports;
+  std::vector<Values> changed_values;
+  std::vector<std::uint64_t> changed_seq;
 };
 
 class QuietHost final : public Host {
@@ -287,6 +303,9 @@ protected:
   }
 
   SteadyClock clock;
+  // A poll test opens a device on this clock and advances it; as a fixture member it outlives the device through
+  // TearDown's reset, so a failed assertion cannot leave the device holding a dangling clock pointer (§3a).
+  ManualClock poll_clock;
   QuietHost host;
   Probe probe;
   std::unique_ptr<Device> device;
@@ -382,11 +401,41 @@ TEST_F(Soapy, ASoapyBuildsTheSchemaFromTheFakeRanges) {
   EXPECT_EQ(range->tag, "spectrum.display_range");
   EXPECT_EQ(range->unit, "dB");
   EXPECT_FALSE(range->shapes_data);
-  for (char const *id : {"rf.frequency", "rf.sample_rate", "rf.bandwidth"}) {
+  for (char const *id : {"rf.frequency"}) {
     auto const *param = find_param(schema, id);
     ASSERT_NE(param, nullptr) << id;
     EXPECT_EQ(param->access, Access::read) << id << " is a derived result of the window (§3b)";
   }
+  // Q7f: the rate and the bandwidth are settings with their autos; the value reads back the device's held one (§4).
+  for (char const *id : {"rf.sample_rate", "rf.bandwidth"}) {
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->access, Access::read_write) << id;
+    EXPECT_TRUE(param->shapes_data) << id;
+  }
+  EXPECT_EQ(find_param(schema, "rf.sample_rate.auto")->auto_of, "rf.sample_rate");
+  EXPECT_EQ(find_param(schema, "rf.bandwidth.auto")->auto_of, "rf.bandwidth");
+  // The Q7f rows the Lime fake carries: the corrections, the clocking, the settings and the sensors (§4).
+  EXPECT_NE(find_param(schema, "rf.oversampling"), nullptr);
+  EXPECT_NE(find_param(schema, "rf.gfir"), nullptr);
+  EXPECT_NE(find_param(schema, "rf.dc_offset_mode"), nullptr);
+  EXPECT_NE(find_param(schema, "rf.dc_offset.re"), nullptr);
+  EXPECT_NE(find_param(schema, "rf.iq_balance.re"), nullptr);
+  EXPECT_NE(find_param(schema, "clock.source"), nullptr);
+  EXPECT_NE(find_param(schema, "clock.reference_rate"), nullptr);
+  EXPECT_EQ(find_param(schema, "clock.master_rate")->access, Access::read);
+  EXPECT_NE(find_param(schema, "status.temperature"), nullptr);
+  EXPECT_NE(find_param(schema, "status.clock_locked"), nullptr);
+  EXPECT_NE(find_param(schema, "status.lo_locked"), nullptr);
+  // The libiio rows are absent without a context (§6f), and so is agc.mode on the Lime (no gain mode).
+  EXPECT_EQ(find_param(schema, "rf.freq_correction"), nullptr);
+  EXPECT_EQ(find_param(schema, "rf.rssi"), nullptr);
+  EXPECT_EQ(find_param(schema, "rf.iq_tracking"), nullptr);
+  EXPECT_EQ(find_param(schema, "agc.mode"), nullptr);
+  // The calibrate_rx action is the Lime's (§2b).
+  ASSERT_EQ(schema.actions.size(), 1U);
+  EXPECT_EQ(schema.actions[0].id, "calibrate_rx");
+  EXPECT_FALSE(schema.actions[0].cancellable);
 
   ASSERT_EQ(schema.streams.size(), 2U);
   EXPECT_EQ(schema.streams[0].id, "iq");
@@ -1299,7 +1348,21 @@ TEST_F(Soapy, ASoapyMakesNoTransmitCall) {
                        {Id{"gain.lna"}, Value{10.0}},
                        {Id{"antenna"}, Value{std::string{"lnaw"}}},
                        {Id{"channel"}, Value{std::int64_t{1}}}, // the channel write rebuilds the stream (§4)
-                       {Id{"trace.window"}, Value{std::string{"hann"}}}};
+                       {Id{"trace.window"}, Value{std::string{"hann"}}},
+                       // Q7f: every receive control the Lime fake carries (§2b invariant: no TX call, skipCal)
+                       {Id{"rf.sample_rate.auto"}, Value{false}},
+                       {Id{"rf.bandwidth.auto"}, Value{false}},
+                       {Id{"rf.sample_rate"}, Value{10e6}},
+                       {Id{"rf.bandwidth"}, Value{2e6}},
+                       {Id{"rf.oversampling"}, Value{std::int64_t{4}}},
+                       {Id{"rf.gfir"}, Value{true}},
+                       {Id{"rf.dc_offset_mode"}, Value{true}},
+                       {Id{"rf.dc_offset.re"}, Value{0.1}},
+                       {Id{"rf.dc_offset.im"}, Value{-0.1}},
+                       {Id{"rf.iq_balance.re"}, Value{1.0}},
+                       {Id{"rf.iq_balance.im"}, Value{0.0}},
+                       {Id{"clock.source"}, Value{std::string{"external"}}},
+                       {Id{"clock.reference_rate"}, Value{40e6}}};
   (void)written(changes);
   acquire_until(2);
   EXPECT_FALSE(fake::fake().saw_tx()) << "the plugin made a call with SOAPY_SDR_TX";
@@ -1354,12 +1417,13 @@ TEST_F(Soapy, ASoapyCoercesNumbersOutsideTheRanges) {
 
 TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
   open();
-  // the info values and the derived values of §3b are read-only
+  // the info values, the derived values of §3b and the Q7f read-only rows are read-only (§4); rf.rssi is rejected
+  // read-only where it exists — ASoapyFrequencyCorrectionAndRssiViaLibiio covers it on the Pluto over ip:
   auto const report = write({{Id{"info.serial"}, Value{std::string{"9"}}},
                              {Id{"rf.frequency"}, Value{200e6}},
-                             {Id{"rf.sample_rate"}, Value{4e6}},
-                             {Id{"rf.bandwidth"}, Value{2e6}},
-                             {Id{"trace.fft_size"}, Value{std::int64_t{2048}}}});
+                             {Id{"trace.fft_size"}, Value{std::int64_t{2048}}},
+                             {Id{"clock.master_rate"}, Value{50e6}},
+                             {Id{"status.temperature"}, Value{40.0}}});
   ASSERT_TRUE(report.has_value()) << report.error().message;
   ASSERT_EQ(report->results.size(), 5U);
   for (auto const &result : report->results) {
@@ -1452,6 +1516,338 @@ TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   auto const elapsed = std::chrono::steady_clock::now() - start;
   EXPECT_LT(elapsed, 200ms);
   fake::fake().release_reads();
+}
+
+// ---- Q7f: the receive controls (soapy.md §3b step 4, §4, §6f) ----
+
+TEST_F(Soapy, ASoapyFixedSampleRateConstrainsTheSpan) {
+  open();
+  // the auto off and a fixed rate (§3b step 4): the derivation writes the fixed rate, the window must fit its usable band
+  (void)written({{Id{"rf.sample_rate.auto"}, Value{false}}, {Id{"rf.sample_rate"}, Value{10e6}}});
+  ASSERT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6);
+  // a window wider than one capture at the fixed rate is clamped, never stepped: the span shrinks to 0.4 · rate − guard
+  // around the same center (the guard is 230 kHz at the default RBW 10 kHz)
+  auto const report = written({{Id{"sweep.center"}, Value{200e6}}, {Id{"sweep.span"}, Value{30e6}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[1].outcome, Outcome::coerced) << report.results[1].message;
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), (0.4 * 10e6) - 230e3);
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.center"), 200e6); // the center stays
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6); // the fixed rate, not a derived one
+  // never stepped: the two writes' derivations and one acquire make two setFrequency calls, not a sweep's steps (§3b step 8)
+  acquire_trace_until(1);
+  EXPECT_EQ(fake::fake().frequency_writes.size(), 2U);
+  auto const frames = probe.frames();
+  auto const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *grid = std::get_if<Grid>(&trace->x.points);
+  ASSERT_NE(grid, nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 200e6 - ((0.4 * 10e6 - 230e3) / 2)); // the frame's axis is the clamped window
+  EXPECT_DOUBLE_EQ(grid->stop, 200e6 + ((0.4 * 10e6 - 230e3) / 2));
+}
+
+TEST_F(Soapy, ASoapySampleRateWriteTurnsTheAutoOffAndApplies) {
+  open();
+  // a rate write while the auto is on turns it off and applies the value (§3b step 4)
+  auto const report = written({{Id{"rf.sample_rate"}, Value{10e6}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 10e6);
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), 10e6);
+  EXPECT_EQ(std::get<bool>(*find(values(), "rf.sample_rate.auto")), false);
+  // the derivation ran on the fixed rate: the default 2 MHz window fits it and stays (§3b step 4)
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), 2e6);
+}
+
+TEST_F(Soapy, ASoapySampleRateOutsideTheRangeIsCoerced) {
+  open();
+  // a rate write outside the device's range is coerced to the nearest limit and carries the value applied (§4)
+  auto const high = written({{Id{"rf.sample_rate"}, Value{100e6}}});
+  ASSERT_EQ(high.results.size(), 1U);
+  EXPECT_EQ(high.results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(high.results[0].value), 61e6); // the device's highest rate
+  auto const low = written({{Id{"rf.sample_rate"}, Value{0.5}}});
+  EXPECT_EQ(low.results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(low.results[0].value), 1.0); // the device's lowest rate
+}
+
+TEST_F(Soapy, ASoapyFixedBandwidthIsWrittenAndReadBack) {
+  open();
+  // with the bandwidth's auto off, the derivation writes the fixed bandwidth instead of the rate-following one (§3b step 4)
+  (void)written({{Id{"rf.bandwidth.auto"}, Value{false}}, {Id{"rf.bandwidth"}, Value{5e6}}});
+  ASSERT_DOUBLE_EQ(real(values(), "rf.bandwidth"), 5e6);
+  EXPECT_DOUBLE_EQ(fake::fake().bandwidth, 5e6); // the device holds it
+  // a write outside the device's bandwidth bounds is coerced to the nearest limit
+  auto const report = written({{Id{"rf.bandwidth"}, Value{50e6}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[0].value), 28e6); // the device's highest bandwidth
+  // the fixed bandwidth does not constrain the window or the rate: the window keeps its span (§3b step 4)
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.span"), 2e6);
+}
+
+TEST_F(Soapy, ASoapyOversamplingWritesReadsBackAndRejectsOtherValues) {
+  open();
+  // an allowed ratio reaches write_device_setting(OVERSAMPLING) and reads back (§4)
+  auto const report = written({{Id{"rf.oversampling"}, Value{std::int64_t{4}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(std::get<std::int64_t>(report.results[0].value), 4);
+  EXPECT_EQ(std::get<std::int64_t>(*find(values(), "rf.oversampling")), 4);
+  ASSERT_EQ(fake::fake().setting_writes.size(), 1U);
+  EXPECT_EQ(fake::fake().setting_writes[0].first, "OVERSAMPLING");
+  EXPECT_EQ(fake::fake().setting_writes[0].second, "4");
+  // a value outside the allowed list is rejected
+  auto const bad = write({{Id{"rf.oversampling"}, Value{std::int64_t{3}}}});
+  ASSERT_TRUE(bad.has_value());
+  EXPECT_EQ(bad->results[0].outcome, Outcome::rejected);
+}
+
+TEST_F(Soapy, ASoapyGfirWriteReadsBack) {
+  open();
+  // on writes ENABLE_GFIR_LPF with the current bandwidth and reads back on (§4)
+  auto const on_report = written({{Id{"rf.gfir"}, Value{true}}});
+  ASSERT_EQ(on_report.results.size(), 1U);
+  EXPECT_EQ(on_report.results[0].outcome, Outcome::applied) << on_report.results[0].message;
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.gfir")));
+  ASSERT_FALSE(fake::fake().setting_writes.empty());
+  EXPECT_EQ(fake::fake().setting_writes.back().first, "ENABLE_GFIR_LPF");
+  EXPECT_EQ(fake::fake().setting_writes.back().second, std::to_string(real(values(), "rf.bandwidth")));
+  // off writes DISABLE_GFIR_LPF and reads back off
+  auto const off = written({{Id{"rf.gfir"}, Value{false}}});
+  EXPECT_EQ(off.results[0].outcome, Outcome::applied);
+  EXPECT_FALSE(std::get<bool>(*find(values(), "rf.gfir")));
+  EXPECT_EQ(fake::fake().setting_writes.back().first, "DISABLE_GFIR_LPF");
+}
+
+TEST_F(Soapy, ASoapyDcOffsetModeWriteReadsBack) {
+  // the Lime fake: the write reaches set_dc_offset_mode and reads back (§4)
+  open();
+  auto const report = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.dc_offset_mode")));
+  EXPECT_TRUE(fake::fake().dc_offset_mode_auto);
+  // the Pluto fake over ip:: the write reaches the libiio bb_dc_offset_tracking_en and rf_dc_offset_tracking_en together
+  // and the read comes from them (§6f)
+  fake::fake().set_pluto();
+  fake::fake().iio_present = true;
+  fake::fake().iio_attrs["ad9361-phy.bb_dc_offset_tracking_en"] = "false";
+  fake::fake().iio_attrs["ad9361-phy.rf_dc_offset_tracking_en"] = "false";
+  open();
+  auto const pluto = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
+  ASSERT_EQ(pluto.results.size(), 1U);
+  EXPECT_EQ(pluto.results[0].outcome, Outcome::applied) << pluto.results[0].message;
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.dc_offset_mode")));
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.bb_dc_offset_tracking_en"], "true");
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.rf_dc_offset_tracking_en"], "true");
+}
+
+TEST_F(Soapy, ASoapyManualDcOffsetAndIqBalanceRoundTrip) {
+  open();
+  // a write of rf.dc_offset.re/.im reaches set_dc_offset with the complex value and reads back (§4)
+  auto const dc_report = written({{Id{"rf.dc_offset.re"}, Value{0.3}}, {Id{"rf.dc_offset.im"}, Value{-0.4}}});
+  ASSERT_EQ(dc_report.results.size(), 2U);
+  EXPECT_EQ(dc_report.results[0].outcome, Outcome::applied);
+  EXPECT_EQ(dc_report.results[1].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(real(values(), "rf.dc_offset.re"), 0.3);
+  EXPECT_DOUBLE_EQ(real(values(), "rf.dc_offset.im"), -0.4);
+  EXPECT_DOUBLE_EQ(fake::fake().dc_offset.real(), 0.3);
+  EXPECT_DOUBLE_EQ(fake::fake().dc_offset.imag(), -0.4);
+  // the same for rf.iq_balance.re/.im and set_iq_balance
+  auto const iq_report = written({{Id{"rf.iq_balance.re"}, Value{1.2}}, {Id{"rf.iq_balance.im"}, Value{0.5}}});
+  EXPECT_EQ(iq_report.results[0].outcome, Outcome::applied);
+  EXPECT_EQ(iq_report.results[1].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(fake::fake().iq_balance.real(), 1.2);
+  EXPECT_DOUBLE_EQ(fake::fake().iq_balance.imag(), 0.5);
+}
+
+TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
+  // over usb: the schema carries manual and slow_attack only, the write reaches set_gain_mode (§6f)
+  fake::fake().set_pluto();
+  open();
+  Schema const usb_schema = dev().schema();
+  auto const *agc = find_param(usb_schema, "agc.mode");
+  ASSERT_NE(agc, nullptr);
+  ASSERT_EQ(agc->choices.size(), 2U);
+  EXPECT_EQ(agc->choices[0].id, "manual");
+  EXPECT_EQ(agc->choices[1].id, "slow_attack");
+  auto const report = written({{Id{"agc.mode"}, Value{std::string{"slow_attack"}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(std::get<std::string>(*find(values(), "agc.mode")), "slow_attack");
+  EXPECT_TRUE(fake::fake().gain_mode_auto);
+  // over ip:: all four choices reach the libiio gain_control_mode and read back from it
+  fake::fake().set_pluto();
+  fake::fake().iio_present = true;
+  fake::fake().iio_attrs["ad9361-phy.voltage0.gain_control_mode"] = "manual";
+  open();
+  Schema const ip_schema = dev().schema();
+  agc = find_param(ip_schema, "agc.mode");
+  ASSERT_NE(agc, nullptr);
+  ASSERT_EQ(agc->choices.size(), 4U);
+  auto const fast = written({{Id{"agc.mode"}, Value{std::string{"fast_attack"}}}});
+  EXPECT_EQ(fast.results[0].outcome, Outcome::applied) << fast.results[0].message;
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.voltage0.gain_control_mode"], "fast_attack");
+  EXPECT_EQ(std::get<std::string>(*find(values(), "agc.mode")), "fast_attack");
+}
+
+TEST_F(Soapy, ASoapyClockSourceAndReferenceRate) {
+  open();
+  // a clock.source write reaches set_clock_source and reads back (§4)
+  auto const source = written({{Id{"clock.source"}, Value{std::string{"external"}}}});
+  ASSERT_EQ(source.results.size(), 1U);
+  EXPECT_EQ(source.results[0].outcome, Outcome::applied) << source.results[0].message;
+  EXPECT_EQ(std::get<std::string>(*find(values(), "clock.source")), "external");
+  EXPECT_EQ(fake::fake().clock_source, "external");
+  // a clock.reference_rate write reaches set_reference_clock_rate
+  auto const rate = written({{Id{"clock.reference_rate"}, Value{40e6}}});
+  EXPECT_EQ(rate.results[0].outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(fake::fake().reference_clock_rate, 40e6);
+  // a write to clock.master_rate is rejected read-only (§4)
+  auto const master = write({{Id{"clock.master_rate"}, Value{50e6}}});
+  ASSERT_TRUE(master.has_value());
+  EXPECT_EQ(master->results[0].outcome, Outcome::rejected);
+  // on the Pluto fake the three are absent (§6f: the module carries no clocking)
+  fake::fake().set_pluto();
+  open();
+  Schema const pluto_schema = dev().schema();
+  EXPECT_EQ(find_param(pluto_schema, "clock.source"), nullptr);
+  EXPECT_EQ(find_param(pluto_schema, "clock.reference_rate"), nullptr);
+  EXPECT_EQ(find_param(pluto_schema, "clock.master_rate"), nullptr);
+}
+
+TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
+  fake::fake().set_pluto();
+  fake::fake().iio_present = true;
+  fake::fake().iio_attrs["ad9361-phy.xo_correction"] = "0";
+  fake::fake().iio_attrs["ad9361-phy.quadrature_tracking_en"] = "false";
+  fake::fake().iio_attrs["ad9361-phy.voltage0.rssi"] = "-50";
+  open();
+  // an rf.freq_correction write reaches the libiio xo_correction and reads back (§6f)
+  auto const correction = written({{Id{"rf.freq_correction"}, Value{12.5}}});
+  ASSERT_EQ(correction.results.size(), 1U);
+  EXPECT_EQ(correction.results[0].outcome, Outcome::applied) << correction.results[0].message;
+  EXPECT_DOUBLE_EQ(real(values(), "rf.freq_correction"), 12.5);
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.xo_correction"], std::to_string(12.5));
+  // an rf.iq_tracking write reaches the libiio quadrature_tracking_en and reads back
+  auto const tracking = written({{Id{"rf.iq_tracking"}, Value{true}}});
+  EXPECT_EQ(tracking.results[0].outcome, Outcome::applied);
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.iq_tracking")));
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.quadrature_tracking_en"], "true");
+  // rf.rssi reads the libiio rssi of ad9361-phy voltage0 and a write to it is rejected read-only (§4)
+  EXPECT_DOUBLE_EQ(real(values(), "rf.rssi"), -50.0);
+  auto const rssi = write({{Id{"rf.rssi"}, Value{-40.0}}});
+  ASSERT_TRUE(rssi.has_value());
+  EXPECT_EQ(rssi->results[0].outcome, Outcome::rejected);
+  EXPECT_NE(rssi->results[0].message.find("read-only"), std::string::npos);
+}
+
+TEST_F(Soapy, ASoapyLibiioParametersAreAbsentOverUsb) {
+  // the Pluto fake without a libiio context: the usb transport (§6f)
+  fake::fake().set_pluto();
+  open();
+  Schema const schema = dev().schema();
+  EXPECT_EQ(find_param(schema, "rf.freq_correction"), nullptr);
+  EXPECT_EQ(find_param(schema, "rf.rssi"), nullptr);
+  EXPECT_EQ(find_param(schema, "rf.iq_tracking"), nullptr);
+  EXPECT_EQ(find_param(schema, "rf.dc_offset_mode"), nullptr);
+  auto const *agc = find_param(schema, "agc.mode");
+  ASSERT_NE(agc, nullptr);
+  EXPECT_EQ(agc->choices.size(), 2U) << "the module carries manual and slow_attack on both transports";
+}
+
+TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
+  open();
+  // the schema carries the sensors with the device's types and units (§4)
+  Schema const schema = dev().schema();
+  auto const *temperature = find_param(schema, "status.temperature");
+  ASSERT_NE(temperature, nullptr);
+  EXPECT_EQ(temperature->type, Type::real);
+  EXPECT_EQ(temperature->unit, "°C"); // the device's "C" mapped (§4)
+  auto const *clock_locked = find_param(schema, "status.clock_locked");
+  ASSERT_NE(clock_locked, nullptr);
+  EXPECT_EQ(clock_locked->type, Type::boolean);
+  EXPECT_NE(find_param(schema, "status.lo_locked"), nullptr);
+  // read answers their values
+  auto const back = values();
+  EXPECT_DOUBLE_EQ(real(back, "status.temperature"), 35.0);
+  EXPECT_EQ(std::get<bool>(*find(back, "status.clock_locked")), true);
+  EXPECT_EQ(std::get<bool>(*find(back, "status.lo_locked")), true);
+  // the poll (§3a): a changed sensor value is reported with Sink::changed after the interval passes on the ManualClock,
+  // and the settings sequence does not rise
+  device.reset();
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device = std::move(*opened);
+  probe.pause_after_frames(1);
+  auto result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  auto const reports = probe.changed_reports();
+  ASSERT_EQ(reports.size(), 1U); // the first poll reports every sensor (§3a)
+  EXPECT_EQ(reports[0].size(), 3U);
+  // change one sensor and let the interval pass; the next acquire reports only it
+  fake::fake().sensor_values["lms7_temp"] = "36.5";
+  poll_clock.advance(std::chrono::duration_cast<std::chrono::nanoseconds>(1100ms));
+  probe.pause_after_frames(probe.frames().size() + 1); // one more frame, so the loop runs and polls (§3a)
+  result = dev().acquire(probe);
+  ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  auto const after = probe.changed_reports();
+  ASSERT_EQ(after.size(), 2U);
+  ASSERT_EQ(after[1].size(), 1U);
+  EXPECT_EQ(after[1][0].first, Id{"status.temperature"});
+  EXPECT_DOUBLE_EQ(std::get<double>(after[1][0].second), 36.5);
+  // the settings sequence did not rise: both reports and the frames carry the same one (§3a)
+  auto const frames = probe.frames();
+  ASSERT_FALSE(frames.empty());
+  EXPECT_EQ(probe.changed_sequences(),
+            (std::vector<std::uint64_t>{frames[0].settings_sequence, frames[0].settings_sequence}));
+  // the Pluto fake: the temperatures and the supply sensors from the module's list (§4)
+  device.reset();
+  probe.clear_stop(); // the pause script of the poll acquires would cancel the open
+  fake::fake().set_pluto();
+  open();
+  auto const pluto_schema = dev().schema();
+  EXPECT_NE(find_param(pluto_schema, "status.temperature"), nullptr);
+  EXPECT_NE(find_param(pluto_schema, "status.board_temperature"), nullptr);
+  EXPECT_NE(find_param(pluto_schema, "status.xadc_voltage0"), nullptr);
+  EXPECT_NE(find_param(pluto_schema, "status.adm1177_current0"), nullptr);
+  EXPECT_NE(find_param(pluto_schema, "status.ad9361_phy_voltage2"), nullptr);
+  EXPECT_DOUBLE_EQ(real(values(), "status.temperature"), 0.0);
+}
+
+TEST_F(Soapy, ASoapyCalibrateRxAction) {
+  open();
+  // run("calibrate_rx") writes CALIBRATE_RX on the current channel with the current bandwidth clamped to 2.5–120 MHz (§2b)
+  auto const run = dev().run("calibrate_rx", {}, probe);
+  ASSERT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
+  ASSERT_EQ(fake::fake().setting_writes.size(), 1U);
+  EXPECT_EQ(fake::fake().setting_writes[0].first, "CALIBRATE_RX");
+  EXPECT_DOUBLE_EQ(std::stod(fake::fake().setting_writes[0].second), 2.5e6); // the fake's 1 MHz clamped to the floor
+  // The gate is the CALIBRATE setting's presence, not the driver key: the real Lime module's getDriverKey answers its
+  // connection module's name (e.g. "FX3"), not "lime", and the action is still offered.
+  fake::fake().driver_key = "FX3";
+  open();
+  EXPECT_EQ(dev().schema().actions.size(), 1U);
+  // the Pluto fake carries no such action (§2b)
+  fake::fake().set_pluto();
+  open();
+  EXPECT_TRUE(dev().schema().actions.empty());
+  auto const pluto_run = dev().run("calibrate_rx", {}, probe);
+  EXPECT_FALSE(pluto_run.has_value());
+}
+
+TEST_F(Soapy, ASoapyInfoHwSerialAndFwVersion) {
+  // the Pluto fake: info.hw_serial and info.fw_version read from hardware_info (§6a)
+  fake::fake().set_pluto();
+  open();
+  auto const back = values();
+  EXPECT_EQ(std::get<std::string>(*find(back, "info.hw_serial")), "10:00:00:00");
+  EXPECT_EQ(std::get<std::string>(*find(back, "info.fw_version")), "ad9363-0.36");
+  // the Lime fake carries neither (§6a: no hw_serial/fw_version keys)
+  fake::fake().reset();
+  open();
+  EXPECT_EQ(find(values(), "info.hw_serial"), nullptr);
+  EXPECT_EQ(find(values(), "info.fw_version"), nullptr);
 }
 
 // ---- the plutosdr driver on the Pluto-like fake (doc/plugins/soapy.md §6e) ----

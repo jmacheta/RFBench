@@ -8,13 +8,17 @@
 
 #include <array>
 #include <atomic>
+#include <complex>
 #include <exception>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "rfbench/plugins/soapy/soapy_device.hpp"
+
+#include "iio_access.hpp"
 
 namespace rfbench::plugins::soapy {
 namespace {
@@ -50,10 +54,26 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
   }
 }
 
+// Runs a SoapySDR call that returns a value and answers `fallback` when the driver throws, so no exception escapes (§2a).
+template <class Value, class Call> Value guarded(Call &&action, Value fallback) {
+  try {
+    return std::forward<Call>(action)();
+  } catch (std::exception const &) {
+    return fallback;
+  }
+}
+
 // One SoapySDR::Device wrapped as the Soapy interface; unmake'd in the destructor, after the stream is closed.
 class SoapySdr final : public Soapy {
 public:
-  SoapySdr(SoapySDR::Device *device, bool plutosdr) : device(device), plutosdr(plutosdr) {}
+  SoapySdr(SoapySDR::Device *device, bool plutosdr, std::optional<std::string> const &uri) : device(device), plutosdr(plutosdr) {
+    // The libiio rows exist over the Ethernet transport only (§6f): a second context on a USB device resets the module's
+    // pipes when it is created, so the plugin's own context is opened for `ip:` uris only. A failed open leaves the
+    // libiio attributes absent, not the device unusable (§6f).
+    if (plutosdr && uri.has_value() && uri->starts_with("ip:")) {
+      iio = IioAccess::open(*uri);
+    }
+  }
   ~SoapySdr() override {
     if (device != nullptr) {
       try {
@@ -125,6 +145,157 @@ public:
     return call([&] { device->setAntenna(direction, channel, name); }, "setAntenna");
   }
 
+  // The frontend corrections and the gain mode (Q7f, §2a): each behind the device's has_* answer, so a driver that lacks
+  // one says so and the plugin offers no parameter for it.
+  bool has_dc_offset_mode(int direction, std::size_t channel) override {
+    return guarded([&] { return device->hasDCOffsetMode(direction, channel); }, false);
+  }
+  bool get_dc_offset_mode(int direction, std::size_t channel) override {
+    return guarded([&] { return device->getDCOffsetMode(direction, channel); }, false);
+  }
+  device::Result<void> set_dc_offset_mode(int direction, std::size_t channel, bool automatic) override {
+    return call([&] { device->setDCOffsetMode(direction, channel, automatic); }, "setDCOffsetMode");
+  }
+  bool has_dc_offset(int direction, std::size_t channel) override {
+    return guarded([&] { return device->hasDCOffset(direction, channel); }, false);
+  }
+  std::complex<double> get_dc_offset(int direction, std::size_t channel) override {
+    return guarded([&] { return device->getDCOffset(direction, channel); }, std::complex<double>{});
+  }
+  device::Result<void> set_dc_offset(int direction, std::size_t channel, std::complex<double> offset) override {
+    return call([&] { device->setDCOffset(direction, channel, offset); }, "setDCOffset");
+  }
+  bool has_iq_balance(int direction, std::size_t channel) override {
+    return guarded([&] { return device->hasIQBalance(direction, channel); }, false);
+  }
+  std::complex<double> get_iq_balance(int direction, std::size_t channel) override {
+    return guarded([&] { return device->getIQBalance(direction, channel); }, std::complex<double>{});
+  }
+  device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) override {
+    return call([&] { device->setIQBalance(direction, channel, balance); }, "setIQBalance");
+  }
+  bool has_gain_mode(int direction, std::size_t channel) override {
+    return guarded([&] { return device->hasGainMode(direction, channel); }, false);
+  }
+  bool get_gain_mode(int direction, std::size_t channel) override {
+    return guarded([&] { return device->getGainMode(direction, channel); }, false);
+  }
+  device::Result<void> set_gain_mode(int direction, std::size_t channel, bool automatic) override {
+    return call([&] { device->setGainMode(direction, channel, automatic); }, "setGainMode");
+  }
+
+  // The clocking (Q7f, §2a).
+  std::vector<std::string> list_clock_sources() override {
+    return guarded([&] { return device->listClockSources(); }, std::vector<std::string>{});
+  }
+  std::string get_clock_source() override { return guarded([&] { return device->getClockSource(); }, std::string{}); }
+  device::Result<void> set_clock_source(std::string const &source) override {
+    return call([&] { device->setClockSource(source); }, "setClockSource");
+  }
+  double get_reference_clock_rate() override {
+    return guarded([&] { return device->getReferenceClockRate(); }, 0.0);
+  }
+  device::Result<void> set_reference_clock_rate(double rate_hz) override {
+    return call([&] { device->setReferenceClockRate(rate_hz); }, "setReferenceClockRate");
+  }
+  double get_master_clock_rate() override { return guarded([&] { return device->getMasterClockRate(); }, 0.0); }
+
+  // The settings (Q7f, §2a): a read answers nullopt when the driver throws or carries no such setting (an empty string).
+  std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
+    return guarded(
+        [&]() -> std::optional<std::string> {
+          std::string const value = device->readSetting(direction, channel, key);
+          return value.empty() ? std::nullopt : std::optional<std::string>{value};
+        },
+        std::optional<std::string>{});
+  }
+  device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key,
+                                     std::string const &value) override {
+    return call([&] { device->writeSetting(direction, channel, key, value); }, "writeSetting");
+  }
+  std::optional<std::string> read_device_setting(std::string const &key) override {
+    return guarded(
+        [&]() -> std::optional<std::string> {
+          std::string const value = device->readSetting(key);
+          return value.empty() ? std::nullopt : std::optional<std::string>{value};
+        },
+        std::optional<std::string>{});
+  }
+  device::Result<void> write_device_setting(std::string const &key, std::string const &value) override {
+    return call([&] { device->writeSetting(key, value); }, "writeSetting");
+  }
+
+  // The sensors (Q7f, §2a): the lists, their info and their values; a throw reads as no such sensor.
+  std::vector<std::string> list_sensors() override {
+    return guarded([&] { return device->listSensors(); }, std::vector<std::string>{});
+  }
+  std::vector<std::string> list_sensors(int direction, std::size_t channel) override {
+    return guarded([&] { return device->listSensors(direction, channel); }, std::vector<std::string>{});
+  }
+  SoapySensorInfo sensor_info(std::string const &key) override {
+    return guarded([&] {
+      SoapySDR::ArgInfo const info = device->getSensorInfo(key);
+      return SoapySensorInfo{.is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units,
+                             .name = info.name.empty() ? info.key : info.name};
+    }, SoapySensorInfo{});
+  }
+  SoapySensorInfo sensor_info(int direction, std::size_t channel, std::string const &key) override {
+    return guarded([&] {
+      SoapySDR::ArgInfo const info = device->getSensorInfo(direction, channel, key);
+      return SoapySensorInfo{.is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units,
+                             .name = info.name.empty() ? info.key : info.name};
+    }, SoapySensorInfo{});
+  }
+  std::optional<std::string> read_sensor(std::string const &key) override {
+    return guarded(
+        [&]() -> std::optional<std::string> {
+          std::string const value = device->readSensor(key);
+          return value.empty() ? std::nullopt : std::optional<std::string>{value};
+        },
+        std::optional<std::string>{});
+  }
+  std::optional<std::string> read_sensor(int direction, std::size_t channel, std::string const &key) override {
+    return guarded(
+        [&]() -> std::optional<std::string> {
+          std::string const value = device->readSensor(direction, channel, key);
+          return value.empty() ? std::nullopt : std::optional<std::string>{value};
+        },
+        std::optional<std::string>{});
+  }
+
+  // The libiio attributes (Q7f, §6f): the plugin's own context, present for the Ethernet transport only.
+  std::optional<std::string> iio_device_attr_read(std::string const &device_name, std::string const &attr) override {
+    return iio.has_value() ? iio->device_attr_read(device_name, attr) : std::nullopt;
+  }
+  device::Result<void> iio_device_attr_write(std::string const &device_name, std::string const &attr,
+                                             std::string const &value) override {
+    if (!iio.has_value()) {
+      return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: no libiio context for " + device_name, .id = ""}};
+    }
+    if (!iio->device_attr_write(device_name, attr, value)) {
+      return std::unexpected{Error{.code = Code::unsupported,
+                                   .message = "soapy: cannot write " + attr + " on " + device_name,
+                                   .id = ""}};
+    }
+    return {};
+  }
+  std::optional<std::string> iio_channel_attr_read(std::string const &device_name, std::string const &channel_name,
+                                                   std::string const &attr) override {
+    return iio.has_value() ? iio->channel_attr_read(device_name, channel_name, attr) : std::nullopt;
+  }
+  device::Result<void> iio_channel_attr_write(std::string const &device_name, std::string const &channel_name,
+                                              std::string const &attr, std::string const &value) override {
+    if (!iio.has_value()) {
+      return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: no libiio context for " + device_name, .id = ""}};
+    }
+    if (!iio->channel_attr_write(device_name, channel_name, attr, value)) {
+      return std::unexpected{Error{.code = Code::unsupported,
+                                   .message = "soapy: cannot write " + attr + " on " + device_name + "." + channel_name,
+                                   .id = ""}};
+    }
+    return {};
+  }
+
   // skipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback (soapy.md §2b).
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
@@ -190,6 +361,7 @@ public:
 private:
   SoapySDR::Device *device;
   bool plutosdr;
+  std::optional<IioAccess> iio; // the plugin's libiio context, §6f; empty over USB and for the LimeSDR
 };
 
 } // namespace
@@ -228,7 +400,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
     }
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: no device for driver " + driver, .id = ""}};
   }
-  return std::make_unique<SoapySdr>(device, pluto);
+  return std::make_unique<SoapySdr>(device, pluto, uri);
 }
 
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {

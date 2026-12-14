@@ -1,6 +1,9 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_INTERNAL_HPP
 #define RFBENCH_PLUGIN_SOAPY_INTERNAL_HPP
 
+#include <array>
+#include <charconv>
+#include <chrono>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +15,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
+#include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 
 #include "fft.hpp"
@@ -65,6 +70,15 @@ constexpr std::int64_t default_sweep_points = 1001;
 // The slowest trace rate: one trace frame per 1/30 s of stream time, so a fast iq rate does not flood the trace consumers
 // (§3). The iq frames stay complete.
 constexpr double trace_min_interval_s = 1.0 / 30.0;
+// The sensor poll interval of §3a: at most one read of every sensor per second of host clock; the values that differ go
+// to Sink::changed, and no settings sequence rises.
+constexpr double sensor_poll_interval_s = 1.0;
+// The sample-rate ratios the Lime's OVERSAMPLING setting takes (§4); the value 0 is the chip's auto choice.
+constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 32};
+// The CALIBRATE_RX bandwidth bounds of §2b: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
+// activateStream itself uses (Streaming.cpp:249).
+constexpr double calibrate_rx_min_hz = 2.5e6;
+constexpr double calibrate_rx_max_hz = 120e6;
 
 // The equivalent noise bandwidth of the supported windows in bins (§3b step 5).
 constexpr double enbw_rectangle = 1.0;
@@ -82,6 +96,21 @@ constexpr double enbw_blackman_harris = 2.0;
     return enbw_blackman_harris;
   }
   return enbw_rectangle;
+}
+
+// A number out of a device answer (§4, §6f): the value, or nothing when the text is not a number. The libstdc++
+// floating-point from_chars takes const char*, so the text's own pointer pair is passed.
+[[nodiscard]] inline std::optional<double> parse_number(std::string const &text) {
+  double value = 0;
+  auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
+  return result.ec == std::errc{} ? std::optional<double>{value} : std::nullopt;
+}
+
+// An integer out of a device answer (§4): the value, or nothing when the text is not an integer.
+[[nodiscard]] inline std::optional<std::int64_t> parse_int(std::string const &text) {
+  std::int64_t value = 0;
+  auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
+  return result.ec == std::errc{} ? std::optional<std::int64_t>{value} : std::nullopt;
 }
 
 // The overall bounds of a range list, or nothing when the list is empty (a write is then rejected).
@@ -102,6 +131,7 @@ struct Derivation {
   double bandwidth = 0;      // the analogue bandwidth that follows the rate (§3b step 4)
   std::int64_t fft_size = 0; // the FFT size the RBW sets (§3b step 5)
   bool stepped = false;      // the window is wider than one capture and is swept in LO steps (§3b step 8)
+  bool span_coerced = false; // the fixed rate (Q7f) shrank the span to one capture (§3b step 4)
 };
 
 // The FFT bin indices of one crop (§3b step 7): `first` and `last` (inclusive) are the indices whose centres lie inside
@@ -124,6 +154,15 @@ struct SweepPlan {
 // Which edge of the sweep window a write entry names (soapy.md §3b step 1).
 enum class WindowEdge { start, stop, center, span };
 
+// One sensor the device lists (§4): its schema id, its device name and info, and its last value.
+struct Sensor {
+  std::string id;          // the schema id: a mapped one or "status.<the device's name sanitized>"
+  std::string name;        // the device's sensor key
+  bool is_channel = false; // read from the current RX channel's list rather than the global one
+  SoapySensorInfo info;    // the device's sensor_info answer
+  device::Value value;     // the last read value; monostate until one arrives
+};
+
 // One accepted sweep.start/stop/center/span entry: its slot in the write's results, the value as written, and the edge.
 struct WindowEntry {
   std::size_t index = 0;
@@ -137,6 +176,13 @@ struct WriteState {
   std::vector<WindowEntry> window_entries;
   std::vector<std::size_t> rbw_entries;
   std::vector<std::pair<std::size_t, std::int64_t>> points_entries; // the accepted sweep.points entries: index, the request
+  // Q7f: the rate, bandwidth and auto entries the derivation applies (§3b step 4), and the receive-chain entries applied
+  // after it (§3a): index, the request.
+  std::vector<std::pair<std::size_t, double>> rate_entries;
+  std::vector<std::pair<std::size_t, double>> bandwidth_entries;
+  std::vector<std::pair<std::size_t, bool>> auto_entries;
+  std::vector<std::pair<std::size_t, std::int64_t>> oversampling_entries;
+  std::vector<std::pair<std::size_t, bool>> gfir_entries;
   double center = 0;   // the window the entries have moved it to
   double span = 0;
   double rbw_target = 0; // the requested RBW; the resolved one reads back (§3b step 5)
@@ -154,7 +200,7 @@ struct WriteState {
 // thread; no locks inside (§4.1).
 class SoapyDevice final : public device::Device {
 public:
-  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format);
+  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, device::Clock const *clock);
   ~SoapyDevice() override;
   SoapyDevice(SoapyDevice const &) = delete;
   SoapyDevice &operator=(SoapyDevice const &) = delete;
@@ -188,6 +234,11 @@ private:
   // The device state read back from the device (soapy_device.cpp).
   void read_ranges();
   void read_settings();
+  // The Q7f receive controls: the reads at open and by read, the sensor refresh and poll, the action (§2c, §3a, §4).
+  void read_sensors();
+  void read_receive_controls();
+  void refresh_sensors();
+  void poll_sensors(device::Sink &sink);
   [[nodiscard]] device::Result<void> switch_channel(std::size_t new_channel);
   // The schema and the values (schema.cpp).
   void build_schema();
@@ -214,6 +265,30 @@ private:
   [[nodiscard]] device::WriteResult write_trace_mode(device::Value const &value);
   [[nodiscard]] device::WriteResult write_average_count(device::Value const &value);
   [[nodiscard]] device::WriteResult write_sweep_time(device::Value const &value);
+  // The Q7f receive-control writes (§3b step 4, §3a, §4): the rate, bandwidth and auto entries run through the
+  // derivation; the receive-chain entries stamp the stale samples (§3); the oversampling and GFIR entries are applied
+  // after the derivation in the same write.
+  [[nodiscard]] device::WriteResult write_sample_rate(std::size_t index, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_bandwidth(std::size_t index, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_auto(std::size_t index, device::Id const &flag_id, device::Value const &value,
+                                               WriteState &state);
+  static device::WriteResult write_oversampling(std::size_t index, device::Value const &value, WriteState &state);
+  static device::WriteResult write_gfir(std::size_t index, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_dc_offset_mode(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_dc_offset_component(device::Id const &id, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_iq_balance_component(device::Id const &id, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_iq_tracking(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_agc_mode(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_clock_source(device::Value const &value);
+  [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
+  // The result filling of the Q7f entries after the derivation and the receive-chain writes (read_write.cpp).
+  void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
+                         std::string const &derive_error) const;
+  void fill_bandwidth_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
+                              std::string const &derive_error) const;
+  void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
+  void apply_receive_chain(WriteState &state, std::vector<device::WriteResult> &results);
   // The derivation of §3b and the result filling that follows the entries (read_write.cpp).
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
@@ -284,6 +359,49 @@ private:
   double gain = 0;
   std::map<std::string, double> element_gains; // by device element name
   std::string antenna;
+
+  // Q7f: the receive controls the device carries (§4), read back at open and by read (§2c step 5)
+  bool has_dc_offset_mode = false;   // the device's DC offset mode (Lime, through SoapySDR)
+  bool dc_offset_mode_auto = false;  // its value: true = automatic
+  bool has_dc_offset = false;        // the device's manual DC offset (Lime)
+  std::complex<double> dc_offset{};  // its value
+  bool has_iq_balance = false;       // the device's IQ balance (Lime)
+  std::complex<double> iq_balance{}; // its value
+  bool has_gain_mode = false;        // the Pluto's gain mode (AGC) through the module
+  bool gain_mode_auto = false;       // its value
+  bool has_clocking = false;         // the Lime's clocking parameters (§4)
+  std::vector<std::string> clock_sources;
+  std::string clock_source;
+  double reference_clock_rate_hz = 0;
+  double master_clock_rate_hz = 0;   // the device's master clock rate, read-only (§4)
+  bool has_oversampling = false;     // the Lime's OVERSAMPLING setting
+  std::int64_t oversampling = 0;     // its value, 0 = auto
+  bool has_gfir = false;             // the Lime's GFIR settings
+  bool gfir_on = false;              // the current ENABLE_GFIR_LPF state
+  bool has_calibrate_rx = false;     // the device carries the CALIBRATE setting (the Lime; §2b)
+  // the libiio rows (Pluto over ip:, §6f): each present when its attribute reads at open
+  bool pluto_dc_offset_mode = false;  // the Pluto's DC offset tracking, through bb_dc_offset_tracking_en
+  bool bb_dc_offset_tracking = false; // its value
+  std::optional<bool> iq_tracking;    // the libiio quadrature_tracking_en value; nothing when the attribute is absent (§6f)
+  bool freq_correction_present = false; // the libiio xo_correction exists
+  double freq_correction_value = 0;     // its value, in the attribute's own unit (§7)
+  bool rssi_present = false;          // the libiio rssi of ad9361-phy voltage0 exists (§7)
+  std::optional<double> rssi;          // its value, none until read
+  bool agc_libiio = false;             // the libiio gain_control_mode exists (ip:): all four choices (§6f)
+  std::string agc_mode = "manual";     // the libiio gain_control_mode value, over ip:
+  // the autos (§3b step 4): on, the derivation picks the rate and the bandwidth; off, the fixed values are the settings
+  bool sample_rate_auto = true;
+  bool bandwidth_auto = true;
+  double fixed_sample_rate = 0; // the fixed rate while the auto is off
+  double fixed_bandwidth = 0;   // the fixed bandwidth while the auto is off
+  // the libiio context info the module's getHardwareInfo carries (§6a)
+  std::optional<std::string> hw_serial;
+  std::optional<std::string> fw_version;
+  // the sensors (§4) and their poll (§3a)
+  std::vector<Sensor> sensors;
+  // the last poll's host time; the minimum marks "never polled", so the first acquire's poll is due whatever the clock
+  std::chrono::steady_clock::time_point last_sensor_poll = std::chrono::steady_clock::time_point::min();
+  device::Clock const *clock = nullptr; // the host clock of the sensor poll (§4.3)
 
   // the sweep window and the RBW, plugin-side; the LO, the rate and the FFT size derive from them (§3b)
   double center_hz = default_frequency_hz;

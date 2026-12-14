@@ -47,6 +47,51 @@ bool in_range(double value, double low, double high) {
   return value >= low && value <= high; // false for NaN
 }
 
+// The sensor ids of the Q7f rows (§4): the mapped ones, the rest the device's name sanitized like the gain elements'.
+std::string sensor_id_of(std::string const &name) {
+  if (name == "lms7_temp" || name == "ad9361-phy_temp0") {
+    return "status.temperature";
+  }
+  if (name == "xadc_temp0") {
+    return "status.board_temperature";
+  }
+  if (name == "clock_locked") {
+    return "status.clock_locked";
+  }
+  if (name == "lo_locked") {
+    return "status.lo_locked";
+  }
+  return "status." + sanitize_id(name);
+}
+
+// The value of one sensor read (§4): a lock flag as a boolean, the rest as a real; nothing when the read failed or the
+// text is not a number.
+Value sensor_value_of(SoapySensorInfo const &info, std::optional<std::string> const &raw) {
+  if (!raw.has_value()) {
+    return Value{};
+  }
+  if (info.is_bool) {
+    return Value{*raw == "true" || *raw == "1"};
+  }
+  auto const number = parse_number(*raw);
+  return number.has_value() ? Value{*number} : Value{};
+}
+
+// The equality of two sensor values (§3a): the same alternative and the same value; monostate reads as no value.
+bool sensor_values_equal(Value const &lhs, Value const &rhs) {
+  if (lhs.index() != rhs.index()) {
+    return false;
+  }
+  if (lhs.index() == 0) {
+    return true; // both monostate
+  }
+  if (auto const *left = std::get_if<bool>(&lhs)) {
+    return *left == std::get<bool>(rhs);
+  }
+  auto const *left_number = std::get_if<double>(&lhs);
+  return left_number != nullptr && *left_number == std::get<double>(rhs);
+}
+
 // A value the device takes: the value when it is positive and inside the range, else the fallback clamped into it.
 double fit(double value, SoapyRangeList const &ranges, double fallback) {
   auto const bounds = bounds_of(ranges);
@@ -98,8 +143,8 @@ Found found_entry(std::map<std::string, std::string> const &info, std::string co
 
 } // namespace
 
-SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format)
-  : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16") {}
+SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, device::Clock const *host_clock)
+  : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), clock(host_clock) {}
 
 SoapyDevice::~SoapyDevice() {
   // No blocking wait: deactivate and close the stream and let the Soapy interface release the device (§2c).
@@ -123,12 +168,22 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   serial = info_serial != info.end() ? info_serial->second : std::string{};
   auto const info_name = info.find("name");
   name = info_name != info.end() ? info_name->second : hardware_key;
+  // The libiio context info the module's getHardwareInfo carries (§6a): the parameters exist only when the keys are there.
+  auto const info_hw_serial = info.find("hw_serial");
+  if (info_hw_serial != info.end()) {
+    hw_serial = info_hw_serial->second;
+  }
+  auto const info_fw_version = info.find("fw_version");
+  if (info_fw_version != info.end()) {
+    fw_version = info_fw_version->second;
+  }
 
   num_channels = sdr->num_channels(soapysdr_rx);
   if (num_channels == 0) {
     return std::unexpected{Error{.code = Code::device_error, .message = "the SDR reports no RX channel", .id = ""}};
   }
   read_ranges();
+  read_sensors(); // the lists and their info (§4); the values come with the first read or poll
 
   // The open writes nothing (device model §4): it reads the LO the device holds and places the default window so
   // that the derivation's LO is exactly it (§3b step 3: lo = start − guard), so no setFrequency goes out and the LO
@@ -171,7 +226,131 @@ void SoapyDevice::read_settings() {
     element_gains[element] = sdr->get_gain(soapysdr_rx, channel, element);
   }
   antenna = sdr->get_antenna(soapysdr_rx, channel);
+  read_receive_controls();
   provenance_valid = false;
+}
+
+// Reads the sensors the device lists with their info (§4): the global list and the current RX channel's.
+void SoapyDevice::read_sensors() {
+  sensors.clear();
+  for (std::string const &name : sdr->list_sensors()) {
+    sensors.push_back(Sensor{.id = sensor_id_of(name),
+                             .name = name,
+                             .is_channel = false,
+                             .info = sdr->sensor_info(name),
+                             .value = {}});
+  }
+  for (std::string const &name : sdr->list_sensors(soapysdr_rx, channel)) {
+    sensors.push_back(Sensor{.id = sensor_id_of(name),
+                             .name = name,
+                             .is_channel = true,
+                             .info = sdr->sensor_info(soapysdr_rx, channel, name),
+                             .value = {}});
+  }
+}
+
+// Reads the Q7f receive controls the device carries (§3a, §4): the corrections, the gain mode, the clocking, the
+// settings and the libiio attributes. Each parameter exists when the device answers its read, so an attribute the
+// device does not carry makes its parameter absent (§6f).
+void SoapyDevice::read_receive_controls() {
+  has_dc_offset_mode = sdr->has_dc_offset_mode(soapysdr_rx, channel);
+  if (has_dc_offset_mode) {
+    dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channel);
+  }
+  has_dc_offset = sdr->has_dc_offset(soapysdr_rx, channel);
+  if (has_dc_offset) {
+    dc_offset = sdr->get_dc_offset(soapysdr_rx, channel);
+  }
+  has_iq_balance = sdr->has_iq_balance(soapysdr_rx, channel);
+  if (has_iq_balance) {
+    iq_balance = sdr->get_iq_balance(soapysdr_rx, channel);
+  }
+  has_gain_mode = sdr->has_gain_mode(soapysdr_rx, channel);
+  if (has_gain_mode) {
+    gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel);
+  }
+  clock_sources = sdr->list_clock_sources();
+  has_clocking = !clock_sources.empty();
+  if (has_clocking) {
+    clock_source = sdr->get_clock_source();
+    reference_clock_rate_hz = sdr->get_reference_clock_rate();
+    master_clock_rate_hz = sdr->get_master_clock_rate();
+  }
+  auto const oversampling_setting = sdr->read_device_setting("OVERSAMPLING");
+  has_oversampling = oversampling_setting.has_value();
+  if (has_oversampling) {
+    oversampling = parse_int(*oversampling_setting).value_or(0);
+  }
+  auto const gfir_setting = sdr->read_setting(soapysdr_rx, channel, "ENABLE_GFIR_LPF");
+  has_gfir = gfir_setting.has_value();
+  if (has_gfir) {
+    gfir_on = parse_number(*gfir_setting).value_or(-1) >= 0;
+  }
+  // The calibrate_rx action (§2b): offered when the device carries the CALIBRATE setting. The Lime module answers it for
+  // every channel; the plutosdr module's readSetting is empty, so the action stays absent there.
+  has_calibrate_rx = sdr->read_setting(soapysdr_rx, channel, "CALIBRATE").has_value();
+  // The libiio rows (Pluto over ip:, §6f): each parameter exists when its attribute reads.
+  auto const bb_dc = sdr->iio_device_attr_read("ad9361-phy", "bb_dc_offset_tracking_en");
+  pluto_dc_offset_mode = bb_dc.has_value();
+  if (pluto_dc_offset_mode) {
+    bb_dc_offset_tracking = *bb_dc == "true" || *bb_dc == "1";
+  }
+  auto const quadrature = sdr->iio_device_attr_read("ad9361-phy", "quadrature_tracking_en");
+  iq_tracking = quadrature.has_value() ? std::optional<bool>{*quadrature == "true" || *quadrature == "1"} : std::nullopt;
+  auto const xo_correction = sdr->iio_device_attr_read("ad9361-phy", "xo_correction");
+  freq_correction_present = xo_correction.has_value();
+  if (xo_correction.has_value()) {
+    freq_correction_value = parse_number(*xo_correction).value_or(0);
+  }
+  auto const rssi_value = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "rssi");
+  rssi_present = rssi_value.has_value();
+  if (rssi_present) {
+    rssi = parse_number(*rssi_value);
+  }
+  auto const agc_setting = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "gain_control_mode");
+  agc_libiio = agc_setting.has_value();
+  if (agc_libiio) {
+    agc_mode = *agc_setting;
+  }
+}
+
+// Reads every sensor's value into the cache (§4): what read() refreshes before it answers.
+void SoapyDevice::refresh_sensors() {
+  for (Sensor &sensor : sensors) {
+    auto const raw = sensor.is_channel ? sdr->read_sensor(soapysdr_rx, channel, sensor.name) : sdr->read_sensor(sensor.name);
+    Value const value = sensor_value_of(sensor.info, raw);
+    if (value.index() != 0) { // a failed read keeps the last value, as the poll does (§3a)
+      sensor.value = value;
+    }
+  }
+}
+
+// The sensor poll of §3a: at most one read of every sensor per second of host clock; the values that differ go to
+// Sink::changed, and no settings sequence rises (the sensors are not shapes_data).
+void SoapyDevice::poll_sensors(device::Sink &sink) {
+  auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+  auto const interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(sensor_poll_interval_s));
+  // The minimum marks "never polled" (the first poll is due); subtracting it would overflow, so it is checked apart.
+  if (last_sensor_poll != std::chrono::steady_clock::time_point::min() && now - last_sensor_poll < interval) {
+    return;
+  }
+  last_sensor_poll = now;
+  Values changed;
+  for (Sensor &sensor : sensors) {
+    auto const raw = sensor.is_channel ? sdr->read_sensor(soapysdr_rx, channel, sensor.name) : sdr->read_sensor(sensor.name);
+    Value const value = sensor_value_of(sensor.info, raw);
+    if (value.index() == 0) {
+      continue; // a failed read keeps the last value
+    }
+    if (!sensor_values_equal(sensor.value, value)) {
+      sensor.value = value;
+      changed.emplace_back(Id{sensor.id}, value);
+    }
+  }
+  if (!changed.empty()) {
+    sink.changed(std::move(changed), settings_sequence);
+  }
 }
 
 // Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back (§2c, §4).
@@ -213,6 +392,7 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
   }
   stream_sequence = 0; // the iq run restarts on the new channel
   read_ranges();
+  read_sensors(); // the channel's sensor list can differ (§4)
   read_settings();
   // The window the plugin holds is placed on the new channel too (§4): the derivation runs again on the new ranges.
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
@@ -236,7 +416,7 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
 
 Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, [[maybe_unused]] Host &host, Progress &progress,
                                            Clock const &clock, std::string const &stream_format) {
-  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format);
+  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, &clock);
   progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
   auto const initialized = device->initialize(progress);
   progress.not_busy();

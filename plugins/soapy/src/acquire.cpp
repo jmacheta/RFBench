@@ -443,6 +443,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
     if (stop != StopReason::none) {
       return finish_run(stop);
     }
+    poll_sensors(sink); // the sensor poll of §3a, at most once per second of host clock
     if (settings_sequence != stream_sequence) {
       stream_sequence = settings_sequence;
       provenance_valid = false; // the frame of the new run carries the new values (§3)
@@ -562,6 +563,7 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
     if (stop != StopReason::none) {
       return finish_run(stop);
     }
+    poll_sensors(sink); // the sensor poll of §3a, at most once per second of host clock
     if (settings_sequence != stream_sequence) {
       stream_sequence = settings_sequence;
       iq_time_s = 0; // the iq stream restarts and x starts again at 0 (§6.3)

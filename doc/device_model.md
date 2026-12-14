@@ -424,6 +424,30 @@ waiting for a trigger delivers no frames and reports the wait as §4.5 says — 
 "waiting for trigger")` while it waits deaf; a device that stays responsive during the wait follows §4.5's
 poll-and-return rule, or — as the FSH documents in fsh.md §2d — keeps its call alive with progress reports.
 
+**Receiver controls of the SDRs (Q7f).** The two SDR drivers of the soapy plugin carry these functions on both units
+where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are
+untagged — no layer-2 consumer needs them yet (the IQ tags come with P8). A function one driver does not carry has no
+parameter on that device; the per-device rows, ranges and the device calls behind them are in
+[doc/plugins/soapy.md](plugins/soapy.md).
+
+| id | Type, unit | Label | shapes_data | Carried by |
+| --- | --- | --- | --- | --- |
+| `rf.sample_rate` | real, Hz | Sample rate | yes | both — the capture rate: derived from the window while `rf.sample_rate.auto` is on, the fixed rate when it is off |
+| `rf.sample_rate.auto` | boolean | Sample rate auto | no | both — `auto_of` `rf.sample_rate`; on (the default): the derivation picks the rate (§3b of soapy.md) |
+| `rf.bandwidth` | real, Hz | Bandwidth | yes | both — the analogue RX bandwidth: it follows the rate while `rf.bandwidth.auto` is on, the fixed value when it is off |
+| `rf.bandwidth.auto` | boolean | Bandwidth auto | no | both — `auto_of` `rf.bandwidth` |
+| `rf.dc_offset_mode` | boolean | DC offset mode | yes | both — automatic DC offset correction of the RX path (Lime: `setDCOffsetMode`; the LibreSDR would use its libiio DC tracking attributes, one switch for both, but the bench of 2026-12-14 found the firmware does not carry them, so the row is absent on it — soapy.md §7) |
+| `status.temperature` | real, °C | Temperature | no | both — the RF chip's temperature (the LMS7002M / the AD9361), a status value §4.3 polls |
+
+The rules of the two pairs: a write of `rf.sample_rate` or `rf.bandwidth` while its auto is on turns the auto off and
+applies the value (the front panel's manual override); with the rate fixed, the window must fit the capture's usable
+band and is coerced when it does not, and the stepped sweep does not run (soapy.md §3b step 4). `rf.sample_rate` and
+`rf.bandwidth` keep their `shapes_data`: the frames carry the rate and bandwidth they ran under. The LibreSDR adds
+device-specific status values the Lime does not carry — `status.board_temperature` (its XADC) and its supply sensors
+(`status.xadc_voltage0`…`status.xadc_voltage8`, `status.adm1177_current0`, `status.adm1177_voltage0`,
+`status.ad9361_phy_voltage2`); they are defined in soapy.md §4, not here, because no second device shares the
+function.
+
 ## 6. Frames
 
 ```cpp

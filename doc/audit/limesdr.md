@@ -69,3 +69,31 @@ copy), `display.range`, `rf.frequency/sample_rate/bandwidth` (read-only, derived
 Complete: frequency window, gain per element, antenna, streams, spectrum views. Partial: bandwidth (derived only), calibration (disabled). Missing:
 DC/IQ correction and a calibrate action, clock source, sensors (temperature, lock), GFIR switch, oversampling, TX generator (blocked by the receive-only rule),
 absolute level calibration. Nothing the docs claim is missing from the schema (SO §4 lists no unimplemented rows).
+
+## Q7f outcome (2026-12-14)
+
+Every Q7f row above is closed here by the soapy plugin (doc/plugins/soapy.md §2a, §2b, §4, §7 — the design, fixed in
+the documents; the code, the bench run and one review round are done in this step); the rows are listed below, the open
+ones stated as open.
+
+- **Sample rate, analog RX bandwidth**: `rf.sample_rate`/`rf.bandwidth` are settings with `.auto` flags (device model
+  §5, soapy.md §3b step 4); the default keeps the derivation. The bench answers: soapy.md §7.
+- **GFIR**: `rf.gfir` (boolean) via `writeSetting(ENABLE_GFIR_LPF/DISABLE_GFIR_LPF)`, read back from
+  `readSetting(ENABLE_GFIR_LPF)`.
+- **Frequency correction**: not available through SoapyLMS7 (no `setFrequencyCorrection` in its sources) — the row stays
+  "none"; the reference clock rate is offered instead (`clock.reference_rate`, `clock.source`, read-only
+  `clock.master_rate`).
+- **DC offset mode, manual DC offset, IQ balance**: `rf.dc_offset_mode` (`setDCOffsetMode`), `rf.dc_offset.re/.im`
+  (`setDCOffset`), `rf.iq_balance.re/.im` (`setIQBalance`); the advanced test measures the mode against the centre bin
+  (soapy.md §5, §7).
+- **RX calibration**: the `calibrate_rx` action (Lime only) writes `CALIBRATE_RX`; the streams keep `skipCal=true`.
+  Whether it emits on a TX port: the SoapyLMS7 sources show only the call into the LimeSuite core (`Calibrate`), which
+  is not in the extracted tree; the RX calibration runs over the chip's internal TX-to-RX loopback (soapy.md §2b), so
+  nothing leaves the chip — **unverified on the bench** (the bench never runs the action; the TX ports are not cabled).
+- **Reference level, units, attenuator** (absolute level): **stays open** — the calibration table is an owner decision
+  the task did not make; no parameter offered.
+- **Clock source, master clock**: `clock.source`, `clock.reference_rate`, `clock.master_rate` (read-only).
+- **Sensors**: `status.temperature` (`lms7_temp`), `status.clock_locked`, `status.lo_locked` (channel sensor), polled
+  in `acquire` (§3a).
+- Not offered, as the row says: test signals, save/load config, register access, GPIO, hardware time (Q10), MIMO, TX
+  (Q7g).

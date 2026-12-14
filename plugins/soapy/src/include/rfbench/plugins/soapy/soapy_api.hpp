@@ -1,8 +1,10 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_API_HPP
 #define RFBENCH_PLUGIN_SOAPY_API_HPP
 
+#include <complex>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +35,14 @@ struct StreamRead {
   long result = 0;
   int flags = 0;
   long long time_ns = 0;
+};
+
+// The metadata one sensor carries (doc/plugins/soapy.md §2a, Q7f): the device's getSensorInfo answer, copied out so the
+// interface does not leak SoapySDR's ArgInfo.
+struct SoapySensorInfo {
+  bool is_bool = false;    // the sensor reads as a boolean (a lock flag) rather than a real
+  std::string unit;        // the device's unit string ("C", "V", "A", …); "" when none
+  std::string name;        // the device's sensor name
 };
 
 class Soapy {
@@ -74,6 +84,59 @@ public:
   // The stream's time now, in ns; 0 when the driver reports none (doc/plugins/soapy.md §3).
   virtual long long stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;
+
+  // Frontend corrections (doc/plugins/soapy.md §2a, Q7f): the DC offset mode, the manual DC offset and the IQ balance,
+  // each behind the device's has_* answer. The offsets and balances are complex, as SoapySDR carries them.
+  virtual bool has_dc_offset_mode(int direction, std::size_t channel) = 0;
+  virtual bool get_dc_offset_mode(int direction, std::size_t channel) = 0;
+  virtual device::Result<void> set_dc_offset_mode(int direction, std::size_t channel, bool automatic) = 0;
+  virtual bool has_dc_offset(int direction, std::size_t channel) = 0;
+  virtual std::complex<double> get_dc_offset(int direction, std::size_t channel) = 0;
+  virtual device::Result<void> set_dc_offset(int direction, std::size_t channel, std::complex<double> offset) = 0;
+  virtual bool has_iq_balance(int direction, std::size_t channel) = 0;
+  virtual std::complex<double> get_iq_balance(int direction, std::size_t channel) = 0;
+  virtual device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) = 0;
+
+  // Gain mode (doc/plugins/soapy.md §2a, Q7f): the AGC on/off the module maps onto gain_control_mode.
+  virtual bool has_gain_mode(int direction, std::size_t channel) = 0;
+  virtual bool get_gain_mode(int direction, std::size_t channel) = 0;
+  virtual device::Result<void> set_gain_mode(int direction, std::size_t channel, bool automatic) = 0;
+
+  // Clocking (doc/plugins/soapy.md §2a, Q7f): the sources, the reference rate and the master rate.
+  virtual std::vector<std::string> list_clock_sources() = 0;
+  virtual std::string get_clock_source() = 0;
+  virtual device::Result<void> set_clock_source(std::string const &source) = 0;
+  virtual double get_reference_clock_rate() = 0;
+  virtual device::Result<void> set_reference_clock_rate(double hz) = 0;
+  virtual double get_master_clock_rate() = 0;
+
+  // Settings (doc/plugins/soapy.md §2a, Q7f): the channel-level and the device-level read/write; a read answers
+  // std::nullopt when the driver throws or carries no such setting.
+  virtual std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) = 0;
+  virtual device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key,
+                                             std::string const &value) = 0;
+  virtual std::optional<std::string> read_device_setting(std::string const &key) = 0;
+  virtual device::Result<void> write_device_setting(std::string const &key, std::string const &value) = 0;
+
+  // Sensors (doc/plugins/soapy.md §2a, Q7f): the global and the per-channel lists, their info and their values; a read
+  // that throws answers std::nullopt.
+  virtual std::vector<std::string> list_sensors() = 0;
+  virtual std::vector<std::string> list_sensors(int direction, std::size_t channel) = 0;
+  virtual SoapySensorInfo sensor_info(std::string const &key) = 0;
+  virtual SoapySensorInfo sensor_info(int direction, std::size_t channel, std::string const &key) = 0;
+  virtual std::optional<std::string> read_sensor(std::string const &key) = 0;
+  virtual std::optional<std::string> read_sensor(int direction, std::size_t channel, std::string const &key) = 0;
+
+  // libiio attributes (doc/plugins/soapy.md §6f, Q7f): the plugin's own context, present for a plutosdr device over
+  // the Ethernet transport only. A read answers std::nullopt and a write an Error{Code::unsupported} when there is no
+  // context or the attribute is absent.
+  virtual std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) = 0;
+  virtual device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
+                                                     std::string const &value) = 0;
+  virtual std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel,
+                                                           std::string const &attr) = 0;
+  virtual device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel,
+                                                      std::string const &attr, std::string const &value) = 0;
 };
 
 } // namespace rfbench::plugins::soapy
