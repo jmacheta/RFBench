@@ -768,6 +768,12 @@ Extensions:
   `cf-ad9361-lpc`); `rf.freq_correction` (`xo_correction`) is not in ppm and refuses writes outside a narrow window
   around its read value. Open: the Pluto `calib_mode` (attribute unverified, no source on this machine), the
   absolute-level calibration table (owner decides).
+- Q7h (rest): RSA VBW, traces 2 and 3, the power unit and the generator frequency. [x] 75d1316 (2026-12-14).
+  `vbw` + `vbw.enabled`, `trace[2/3].enabled/.detector` (a change of the enabled traces is a schema change; frames
+  carry trace 1 and the enabled traces), `unit.power` (dBm/W/V/A/dBmV; `ref_level` converted at 50 Ω, a schema change)
+  and the read-only `generator.frequency` (the center) (rsa.md §4). Bench 2026-12-14 (`rsa_loopback_30db`): the
+  device's V and dBmV traces match the plugin's conversion within 0.1 dB; `actualVBW` reads 0, so `vbw` is read from
+  `Spectrum_Settings.vbw`.
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]
