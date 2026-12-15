@@ -8,6 +8,7 @@
 // packet it receives and flags a packet type it does not list or that is on the never-send list.
 
 #include <chrono>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -110,10 +112,20 @@ public:
   std::uint64_t f_stop = 0;
   std::int64_t points = 0;
   std::int64_t stage_count = 1; // the network analyzer's stages of the last SweepSettings
-  std::int16_t cdbm = 0;
+  std::int16_t cdbm = 0;        // the excitation start of the last SweepSettings
+  std::int16_t cdbm_stop = 0;   // the excitation stop: the firmware walks it across the points (FW VNA.cpp:226)
+  bool standby = false;         // the standby bit: the device configures and waits for InitiateSweep
+  bool suppress_peaks = false;  // the suppress peaks bit of the last SweepSettings (FW Protocol.hpp:161)
+  bool fixed_power = false;     // the fixed power bit: the attenuator and source power stay across the sweep
+  bool log_sweep = false;       // the log bit: the point frequencies run logarithmically (FW VNA.cpp:59)
+  std::uint16_t dwell_us = 0;   // the dwell time of the last SweepSettings
   bool zero_span = false;
   std::uint8_t window = 1;     // the analyzer's last DFT window
   std::uint8_t detector = 0;   // the analyzer's last detector
+  bool sa_signal_id = false;   // the analyzer's last signal ID bit
+  bool sa_use_dft = false;     // the analyzer's last DFT bit
+  bool sa_arc = true;          // the analyzer's last receiver correction bit
+  bool sa_asc = false;         // the analyzer's last source correction bit
   bool tracking_generator = false;
   std::uint8_t tracking_port = 0;
   std::int64_t tracking_offset = 0;
@@ -125,6 +137,23 @@ public:
   std::uint8_t generator_port = 0;
   bool generator_amplitude_correction = false;
   std::int64_t generator_sends = 0;
+
+  // The last Reference packet's fields.
+  std::uint32_t reference_freq = 0;
+  bool reference_auto = false;
+  bool reference_external = false;
+  std::int64_t reference_sends = 0;
+
+  // The InitiateSweep count and the analyzer's port 2 level the generated results carry.
+  std::int64_t initiate_sends = 0;
+  float sa_level2 = 0.0F; // linear, where 1.0 = 0 dBm
+
+  // The stored tables the calibration requests answer with and the frequency correction; the defaults are the
+  // firmware's (one point at 1 GHz with no corrections, FW Cal.cpp:61). One row: the frequency in 10 Hz steps, the
+  // two port corrections in 0.01 dB.
+  std::vector<std::tuple<std::uint32_t, std::int16_t, std::int16_t>> source_cal{{100000000, 0, 0}};
+  std::vector<std::tuple<std::uint32_t, std::int16_t, std::int16_t>> receiver_cal{{100000000, 0, 0}};
+  float frequency_correction_ppm = 0.0F;
 
   /**
    * Answers one packet the way the firmware does: the requests with Ack and the data packet, the settings packets with
@@ -181,10 +210,52 @@ public:
       }
       break;
     }
+    case PacketType::RequestSourceCal:
+    case PacketType::RequestReceiverCal: {
+      queue_ack();
+      auto const &rows = packet.type == PacketType::RequestSourceCal ? source_cal : receiver_cal;
+      auto const point_type = packet.type == PacketType::RequestSourceCal ? PacketType::SourceCalPoint : PacketType::ReceiverCalPoint;
+      for (std::size_t index = 0; index < rows.size(); ++index) {
+        queue(Packet{.type = point_type, .payload = build_cal_point(rows.at(index), static_cast<std::uint8_t>(rows.size()),
+                                                                    static_cast<std::uint8_t>(index))});
+      }
+      break;
+    }
+    case PacketType::RequestFrequencyCorrection: {
+      queue_ack();
+      std::vector<std::uint8_t> payload;
+      fake_detail::put<float>(payload, frequency_correction_ppm);
+      queue(Packet{.type = PacketType::FrequencyCorrection, .payload = std::move(payload)});
+      break;
+    }
     case PacketType::SetIdle:
       sweeping = false;
       queue_ack();
       break;
+    case PacketType::Reference: {
+      if (packet.payload.size() < 5) {
+        return std::unexpected{Error{.code = Code::device_error, .message = "fake: a short Reference payload", .id = ""}};
+      }
+      reference_freq = fake_detail::at<std::uint32_t>(packet.payload, 0);
+      auto const config = fake_detail::at<std::uint8_t>(packet.payload, 4);
+      reference_auto = (config & 0x01U) != 0;
+      reference_external = (config & 0x02U) != 0;
+      ++reference_sends;
+      queue_ack();
+      break;
+    }
+    case PacketType::InitiateSweep: {
+      ++initiate_sends;
+      queue_ack();
+      // One pass of the configured standby sweep, then the device waits again (FW VNA.cpp:429); an InitiateSweep
+      // while the device runs does nothing (VNA.cpp:336), and the fake drops it the same way.
+      if (standby && kind == Kind::vna && !sweeping) {
+        sweeping = true;
+        one_pass = true;
+        gen_next = 0;
+      }
+      break;
+    }
     case PacketType::SweepSettings: {
       if (packet.payload.size() < 31) {
         return std::unexpected{Error{.code = Code::device_error, .message = "fake: a short SweepSettings payload", .id = ""}};
@@ -194,11 +265,19 @@ public:
       f_stop = fake_detail::at<std::uint64_t>(packet.payload, 8);
       points = fake_detail::at<std::uint16_t>(packet.payload, 16);
       cdbm = fake_detail::at<std::int16_t>(packet.payload, 22);
+      auto const config = fake_detail::at<std::uint8_t>(packet.payload, 24);
+      standby = (config & 0x01U) != 0;
+      suppress_peaks = (config & 0x04U) != 0;
+      fixed_power = (config & 0x08U) != 0;
+      log_sweep = (config & 0x10U) != 0;
       stage_count = static_cast<std::int64_t>(fake_detail::at<std::uint16_t>(packet.payload, 25) & 0x07) + 1;
-      zero_span = f_start == f_stop;
+      cdbm_stop = fake_detail::at<std::int16_t>(packet.payload, 27);
+      dwell_us = fake_detail::at<std::uint16_t>(packet.payload, 29);
+      zero_span = f_start == f_stop && cdbm == cdbm_stop;
       gen_next = 0;
       gen_pass = 0;
-      sweeping = true;
+      one_pass = false;
+      sweeping = !standby; // standby: the device configures the sweep and waits (FW VNA.cpp:326)
       queue_ack();
       break;
     }
@@ -212,8 +291,12 @@ public:
       points = fake_detail::at<std::uint16_t>(packet.payload, 20);
       auto const config = fake_detail::at<std::uint16_t>(packet.payload, 22);
       window = static_cast<std::uint8_t>(config & 0x03);
+      sa_signal_id = (config & 0x04U) != 0;
       detector = static_cast<std::uint8_t>((config >> 3) & 0x07);
+      sa_use_dft = (config & 0x40U) != 0;
+      sa_arc = (config & 0x80U) != 0;
       tracking_generator = (config & 0x100) != 0;
+      sa_asc = (config & 0x200U) != 0;
       tracking_port = static_cast<std::uint8_t>((config >> 10) & 0x03);
       tracking_offset = fake_detail::at<std::int64_t>(packet.payload, 24);
       tracking_power = fake_detail::at<std::int16_t>(packet.payload, 32);
@@ -221,6 +304,7 @@ public:
       zero_span = f_start == f_stop;
       gen_next = 0;
       gen_pass = 0;
+      one_pass = false;
       sweeping = true;
       queue_ack();
       break;
@@ -310,7 +394,8 @@ private:
   std::vector<std::string> unlisted;
   std::vector<std::string> never_sent;
   bool sweeping = false;
-  bool started = false; // the left sweep of an open is configured at the first receive
+  bool one_pass = false; // an InitiateSweep of a standby sweep runs one pass and waits again (FW VNA.cpp:429)
+  bool started = false;  // the left sweep of an open is configured at the first receive
   std::int64_t generated = 0;
   std::uint16_t gen_next = 0;
   std::int64_t gen_pass = 0;
@@ -321,10 +406,15 @@ private:
     switch (type) {
     case PacketType::RequestDeviceInfo:
     case PacketType::RequestDeviceStatus:
+    case PacketType::RequestSourceCal:
+    case PacketType::RequestReceiverCal:
+    case PacketType::RequestFrequencyCorrection:
     case PacketType::SetIdle:
     case PacketType::SweepSettings:
     case PacketType::SpectrumAnalyzerSettings:
     case PacketType::Generator:
+    case PacketType::Reference:
+    case PacketType::InitiateSweep:
       return true;
     default:
       return false;
@@ -332,6 +422,21 @@ private:
   }
 
   void queue(Packet packet) { responses.push_back(std::move(packet)); }
+
+  // One 14-byte calibration point packet: the two port corrections, then the two trailing fields the firmware leaves
+  // unfilled (FW Cal.cpp:112).
+  static std::vector<std::uint8_t> build_cal_point(std::tuple<std::uint32_t, std::int16_t, std::int16_t> const &row, std::uint8_t total,
+                                                   std::uint8_t number) {
+    std::vector<std::uint8_t> payload;
+    fake_detail::put<std::uint8_t>(payload, total);
+    fake_detail::put<std::uint8_t>(payload, number);
+    fake_detail::put<std::uint32_t>(payload, std::get<0>(row));
+    fake_detail::put<std::int16_t>(payload, std::get<1>(row));
+    fake_detail::put<std::int16_t>(payload, std::get<2>(row));
+    fake_detail::put<std::int16_t>(payload, 0);
+    fake_detail::put<std::int16_t>(payload, 0);
+    return payload;
+  }
 
   std::vector<std::uint8_t> build_device_info() const {
     std::vector<std::uint8_t> payload;
@@ -420,6 +525,10 @@ private:
     if (gen_next >= points) {
       gen_next = 0;
       ++gen_pass; // the device repeats its sweep until SetIdle (librevna.md §3)
+      if (one_pass) {
+        sweeping = false; // the standby sweep ran once; the device waits again (FW VNA.cpp:429)
+        one_pass = false;
+      }
     }
     if (announce_after.has_value() && generated == *announce_after) {
       responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
@@ -435,15 +544,28 @@ private:
     if (zero_span) {
       return static_cast<std::int64_t>(point) * step_us;
     }
-    auto const span = static_cast<std::int64_t>(f_stop) - static_cast<std::int64_t>(f_start);
     auto const steps = std::max<std::int64_t>(points - 1, 1);
+    if (log_sweep && kind == Kind::vna && f_start > 0 && f_stop > 0) {
+      // The firmware multiplies by the log multiplier per point (FW VNA.cpp:66); the closed form gives the same frequencies.
+      auto const freq = static_cast<double>(f_start) * std::pow(10.0, static_cast<double>(point) *
+                                                                         std::log10(static_cast<double>(f_stop) / static_cast<double>(f_start)) /
+                                                                         static_cast<double>(steps));
+      return static_cast<std::int64_t>(freq);
+    }
+    auto const span = static_cast<std::int64_t>(f_stop) - static_cast<std::int64_t>(f_start);
     return static_cast<std::int64_t>(f_start) + span * static_cast<std::int64_t>(point) / steps;
   }
 
   Packet vna_point(std::uint16_t point) {
     std::vector<std::uint8_t> payload;
     fake_detail::put<std::int64_t>(payload, point_frequency(point));
-    fake_detail::put<std::int16_t>(payload, cdbm);
+    // The firmware walks the excitation across the points (FW VNA.cpp:226); in a frequency sweep the two levels are
+    // equal, so the walk is flat.
+    auto const power = points > 1
+                           ? static_cast<std::int16_t>(cdbm + (static_cast<std::int32_t>(cdbm_stop) - static_cast<std::int32_t>(cdbm)) *
+                                                                                      static_cast<std::int32_t>(point) / (points - 1))
+                           : cdbm;
+    fake_detail::put<std::int16_t>(payload, power);
     fake_detail::put<std::uint16_t>(payload, point);
     // Three arrays of equal length, as the firmware lays them out (FW Protocol.hpp:48): the port 1, port 2 and
     // reference value of every stage, the reference carrying all the port bits (FW VNA.cpp:375).
@@ -470,8 +592,8 @@ private:
   Packet sa_point(std::uint16_t point) {
     std::vector<std::uint8_t> payload;
     auto const level = gen_pass >= 1 && second_pass_level.has_value() ? *second_pass_level : sa_level;
-    fake_detail::put<float>(payload, level); // port 1, the channel the schema describes
-    fake_detail::put<float>(payload, 0.0F);
+    fake_detail::put<float>(payload, level);   // port 1, trace[1]
+    fake_detail::put<float>(payload, sa_level2); // port 2, trace[2] (librevna.md §2e)
     fake_detail::put<float>(payload, 0.0F);
     fake_detail::put<float>(payload, 0.0F);
     fake_detail::put<std::int64_t>(payload, point_frequency(point));

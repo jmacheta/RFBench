@@ -53,13 +53,13 @@ if (RFBENCH_TESTS)
   # hardware_rf on the advanced tier (plan P5h2), the test that needs the thru cabling; gtest splits the filter at the
   # first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_librevna
-    TEST_FILTER "-LibreVnaHardware.ALibreVnaRunsInARunnerForSixtySeconds:LibreVnaHardware.ALibreVnaMeasuresTheThruOfPortOneToPortTwo"
+    TEST_FILTER "-LibreVnaHardware.ALibreVnaRunsInARunnerForSixtySeconds:LibreVnaHardware.ALibreVnaMeasuresTheThruOfPortOneToPortTwo:LibreVnaHardware.ALibreVnaPowerSweepOfTheThruStaysFlat:LibreVnaHardware.ALibreVnaSignalIdMovesTheImageLines"
     PROPERTIES LABELS hardware TIMEOUT 180)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_librevna
     TEST_FILTER "LibreVnaHardware.ALibreVnaRunsInARunnerForSixtySeconds"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 180)
   gtest_discover_tests(rfbench_hw_librevna
-    TEST_FILTER "LibreVnaHardware.ALibreVnaMeasuresTheThruOfPortOneToPortTwo"
+    TEST_FILTER "LibreVnaHardware.ALibreVnaMeasuresTheThruOfPortOneToPortTwo:LibreVnaHardware.ALibreVnaPowerSweepOfTheThruStaysFlat:LibreVnaHardware.ALibreVnaSignalIdMovesTheImageLines"
     PROPERTIES LABELS "hardware_rf" TIMEOUT 180)
 endif ()

@@ -144,6 +144,12 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams.front().id, "spectrum");
   EXPECT_EQ(schema.streams.front().channels, (std::vector<std::string>{"trace[1]"}));
+  // The Q7d/Q7e analyzer settings and the values every mode carries (librevna.md §4).
+  for (char const *id : {"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled",
+                         "acquisition.limit", "temperature.source", "temperature.lo", "temperature.cpu", "clock.source",
+                         "reference.output", "frequency.correction", "calibration.source", "calibration.receiver"}) {
+    EXPECT_NE(find_parameter(schema, id), nullptr) << id;
+  }
 
   Session vna;
   ASSERT_TRUE(vna.open()) << vna.error.message;
@@ -153,6 +159,24 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   ASSERT_EQ(vna_schema.streams.size(), 1U);
   EXPECT_EQ(vna_schema.streams.front().id, "s_parameters");
   EXPECT_EQ(vna_schema.streams.front().channels, (std::vector<std::string>{"s11", "s21"}));
+  for (char const *id : {"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop",
+                         "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit", "clock.source"}) {
+    EXPECT_NE(find_parameter(vna_schema, id), nullptr) << id;
+  }
+  EXPECT_EQ(find_parameter(vna_schema, "signal_id"), nullptr); // the analyzer's id
+  // The defaults are the GUI's (librevna.md §4).
+  EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "signal_id")));
+  EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "dft_mode")));
+  EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "apply_receiver_correction")));
+  EXPECT_FALSE(std::get<bool>(*find_value(analyzer.read({}).value(), "apply_source_correction")));
+  EXPECT_FALSE(std::get<bool>(*find_value(analyzer.read({}).value(), "trace[2].enabled")));
+  EXPECT_EQ(std::get<std::int64_t>(*find_value(vna.read({}).value(), "acquisition.limit")), 0);
+  EXPECT_EQ(std::get<std::string>(*find_value(vna.read({}).value(), "clock.source")), "internal");
+  EXPECT_EQ(std::get<std::string>(*find_value(vna.read({}).value(), "reference.output")), "0");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(vna.read({}).value(), "sweep.stimulus_frequency")), 1e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(vna.read({}).value(), "sweep.power_start")), -30.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(vna.read({}).value(), "sweep.power_stop")), -10.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(vna.read({}).value(), "dwell_time")), 0.0);
 }
 
 // The device drops the data packet of a request when its transmit FIFO is full (FW usb.c:244); the request goes out once

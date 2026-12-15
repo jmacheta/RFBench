@@ -163,6 +163,52 @@ Result<void> LibreVnaDevice::set_idle() {
   return command(Packet{.type = PacketType::SetIdle, .payload = {}});
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the request and the point packet it answers are two packets of the firmware's enum
+Result<std::vector<CalPoint>> LibreVnaDevice::read_cal_points(PacketType request_type, PacketType point_type, device::Sink *sink) {
+  if (auto const done = command(Packet{.type = request_type, .payload = {}}, sink); !done.has_value()) {
+    return std::unexpected{done.error()};
+  }
+  // The firmware answers the request with the Ack and then one point packet per point, the first naming the count
+  // (FW App.cpp:237, Cal.cpp:107); an empty table answers nothing and the deadline ends the collection.
+  std::vector<CalPoint> rows;
+  auto const deadline = steady_now() + command_limit;
+  while (true) {
+    if (stop_requested()) {
+      return std::unexpected{stopped()};
+    }
+    auto const now = steady_now();
+    if (now >= deadline) {
+      break;
+    }
+    auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
+    if (!received.has_value()) {
+      return std::unexpected{received.error()};
+    }
+    if (!received->has_value()) {
+      continue;
+    }
+    Packet const &got = received->value();
+    if (got.type != point_type) {
+      handle_packet(got, sink); // what arrives beside the table: datapoints join a pending cycle, status updates the copies
+      continue;
+    }
+    auto const point = parse_cal_point(got.payload);
+    if (!point.has_value()) {
+      return std::unexpected{point.error()};
+    }
+    rows.push_back(point.value());
+    if (rows.size() >= point.value().total_points) {
+      return rows;
+    }
+  }
+  if (rows.empty()) {
+    return rows; // the device holds no points: the table reads empty
+  }
+  return std::unexpected{Error{.code = Code::timeout,
+                               .message = "librevna: the device did not answer " + std::string{packet_name(request_type)} + " completely",
+                               .id = ""}};
+}
+
 Result<void> LibreVnaDevice::read_identity() {
   auto const answer = request(PacketType::RequestDeviceInfo, PacketType::DeviceInfo);
   if (!answer.has_value()) {

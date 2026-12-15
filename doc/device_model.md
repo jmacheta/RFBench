@@ -484,6 +484,16 @@ device-specific status values the Lime does not carry — `status.board_temperat
 `status.ad9361_phy_voltage2`); they are defined in soapy.md §4, not here, because no second device shares the
 function.
 
+**Reference of the instruments (Q7d).** The frequency-reference choice is the shared id `clock.source` (owner,
+2026-12-14: the FSH, the RSA and the SDRs use it; the LibreVNA joins with the same id), fixed once here (the
+consistency rule above) and untagged, like the Q7f rows. The per-device choices, labels and the calls behind them are
+in the plugin documents; the LibreVNA's 10 MHz reference output is `reference.output`, defined here for the first time.
+
+| id | Type, unit | Label | shapes_data | Carried by |
+| --- | --- | --- | --- | --- |
+| `clock.source` | choice | Reference source (FSH, LibreVNA), Clock source (RSA, SDR) | FSH and LibreVNA yes, RSA and SDR no | FSH (`internal`, `external` — fsh.md §4), RSA (`internal`, `external`, `gnss`, `user` — rsa.md §4), SDR (the device's `listClockSources`: `internal`, `external`; Lime only — soapy.md §4), LibreVNA (`internal`, `external`, `auto` — librevna.md §4); a device whose reference offers no choice carries none |
+| `reference.output` | choice, MHz | Reference output | yes | LibreVNA (`0`, `10`, `100` — librevna.md §4); a device whose reference output is off only, or none, carries none |
+
 ## 6. Frames
 
 ```cpp

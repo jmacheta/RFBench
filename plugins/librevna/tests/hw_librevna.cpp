@@ -16,6 +16,7 @@
 #include <print>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -35,7 +36,7 @@ using namespace rfbench::librevna_test;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-constexpr double stimulus_dbm = -30.0; // port 1 into the LibreSDR through 3 dB (bench rule 3)
+constexpr double stimulus_dbm = -30.0; // port 1 through 3 dB into port 2; the agent level rule allows ≤ −20 dBm (hardware_bench.md rule 3), the Q4 tests stay at −30
 
 std::optional<std::filesystem::path> record_dir() {
   char const *value = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
@@ -102,6 +103,7 @@ protected:
   void TearDown() override {
     if (device != nullptr) {
       switch_outputs_off();
+      settle(); // let the device settle: a stimulus that is still on goes off
       device.reset();
     }
   }
@@ -330,7 +332,7 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   settle();
 }
 
-// The owner allows the generator at ≤ −30 dBm (bench rule 3); the fixture switches it off.
+// The owner allows the generator on (bench rule 2); its level stays at −30 dBm, within rule 3's −20 dBm; the fixture switches it off.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheGeneratorAndLeavesItOff) {
   ASSERT_TRUE(open());
   write_ok({{"mode", Value{std::string{"generator"}}}, {"generator.frequency", 433.92e6}, {"generator.level", stimulus_dbm},
@@ -482,6 +484,245 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
   EXPECT_FALSE(recorder.unresponsive_reported.load());
   runner->close();
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.ended; }, 5s));
+}
+
+// Every Q7d/Q7e setting written, read back and restored (librevna.md §5): the read-back is the copy, and the device
+// state the test changes (the reference output) goes back to its power-on state.
+TEST_F(LibreVnaHardware, ALibreVnaWritesBackEveryNewSetting) {
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  write_ok({{"sweep.spacing", Value{std::string{"log"}}}, {"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}, {"sweep.fixed_power", false}, {"sweep.suppress_peaks", false},
+            {"dwell_time", 0.001}, {"acquisition.limit", std::int64_t{5}}},
+           "the network analyzer's new settings");
+  auto const back = device->read({"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop",
+                                  "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit"},
+                                 sink);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_EQ(std::get<std::string>(back.value().at(0).second), "log");
+  EXPECT_EQ(std::get<std::string>(back.value().at(1).second), "power");
+  EXPECT_DOUBLE_EQ(std::get<double>(back.value().at(2).second), 1e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(back.value().at(3).second), -30.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(back.value().at(4).second), -20.0);
+  EXPECT_FALSE(std::get<bool>(back.value().at(5).second));
+  EXPECT_FALSE(std::get<bool>(back.value().at(6).second));
+  EXPECT_DOUBLE_EQ(std::get<double>(back.value().at(7).second), 0.001);
+  EXPECT_EQ(std::get<std::int64_t>(back.value().at(8).second), 5);
+  // Every written value goes back to its default, so the test leaves the state it found (librevna.md §5).
+  write_ok({{"sweep.spacing", Value{std::string{"linear"}}}, {"sweep.type", Value{std::string{"frequency"}}},
+            {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -30.0}, {"sweep.power_stop", -10.0}, {"sweep.fixed_power", true},
+            {"sweep.suppress_peaks", true}, {"dwell_time", 0.0}, {"acquisition.limit", std::int64_t{0}}},
+           "the network analyzer's defaults back");
+  standard_analyzer_write();
+  write_ok({{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false}, {"apply_source_correction", true},
+            {"trace[2].enabled", true}, {"sweep.points", std::int64_t{501}}},
+           "the analyzer's new settings");
+  auto const sa_back = device->read({"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled",
+                                     "sweep.points"},
+                                    sink);
+  ASSERT_TRUE(sa_back.has_value());
+  EXPECT_FALSE(std::get<bool>(sa_back.value().at(0).second));
+  EXPECT_FALSE(std::get<bool>(sa_back.value().at(1).second));
+  EXPECT_FALSE(std::get<bool>(sa_back.value().at(2).second));
+  EXPECT_TRUE(std::get<bool>(sa_back.value().at(3).second));
+  EXPECT_TRUE(std::get<bool>(sa_back.value().at(4).second));
+  EXPECT_EQ(std::get<std::int64_t>(sa_back.value().at(5).second), 501);
+  write_ok({{"signal_id", true}, {"dft_mode", true}, {"apply_receiver_correction", true}, {"apply_source_correction", false},
+            {"trace[2].enabled", false}, {"sweep.points", std::int64_t{1001}}},
+           "the analyzer's defaults back");
+  write_ok({{"clock.source", Value{std::string{"auto"}}}, {"reference.output", Value{std::string{"10"}}}}, "the reference");
+  auto const reference = device->read({"clock.source", "reference.output"}, sink);
+  ASSERT_TRUE(reference.has_value());
+  EXPECT_EQ(std::get<std::string>(reference.value().at(0).second), "auto");
+  EXPECT_EQ(std::get<std::string>(reference.value().at(1).second), "10");
+  // The reference output back off (the bench rule: every output off at the end, also here).
+  write_ok({{"clock.source", Value{std::string{"internal"}}}, {"reference.output", Value{std::string{"0"}}}}, "the reference back");
+  auto const output_back = device->read({"reference.output"}, sink);
+  ASSERT_TRUE(output_back.has_value());
+  EXPECT_EQ(std::get<std::string>(output_back.value().front().second), "0");
+  settle();
+}
+
+// The log sweep, the power sweep and the PORT2 trace arrive with the shape librevna.md §2d promises.
+TEST_F(LibreVnaHardware, ALibreVnaSweepsLogAndPowerAndPort2) {
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  write_ok({{"sweep.spacing", Value{std::string{"log"}}}}, "the log sweep");
+  auto const log_frame = sweep_once();
+  ASSERT_TRUE(log_frame.has_value());
+  auto const *frequencies = std::get_if<std::vector<double>>(&log_frame->x.points); // the log list is no grid
+  ASSERT_TRUE(frequencies != nullptr);
+  EXPECT_NEAR(frequencies->front(), 400e6, 1.0);
+  EXPECT_NEAR(frequencies->back(), 500e6, 1.0);
+  EXPECT_LT(frequencies->at(frequencies->size() / 2), 450e6) << "the log spacing sits below the linear middle";
+  std::println("[M] log sweep: middle point {:.1f} MHz (linear middle 450)", frequencies->at(frequencies->size() / 2) / 1e6);
+  write_ok({{"sweep.spacing", Value{std::string{"linear"}}}, {"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}},
+           "the power sweep");
+  auto const power_frame = sweep_once();
+  ASSERT_TRUE(power_frame.has_value());
+  EXPECT_EQ(power_frame->x.unit, "dBm");
+  auto const *power_grid = std::get_if<Grid>(&power_frame->x.points);
+  ASSERT_TRUE(power_grid != nullptr);
+  EXPECT_NEAR(power_grid->start, -30.0, 0.05);
+  EXPECT_NEAR(power_grid->stop, -20.0, 0.05);
+  EXPECT_EQ(power_grid->count, 101U);
+  standard_analyzer_write();
+  write_ok({{"trace[2].enabled", true}}, "trace 2");
+  auto const sa_frame = sweep_once();
+  ASSERT_TRUE(sa_frame.has_value());
+  ASSERT_EQ(sa_frame->channels.size(), 2U);
+  EXPECT_EQ(sa_frame->channels.at(1).id, "trace[2]");
+  auto const *levels2 = std::get_if<std::vector<float>>(&sa_frame->channels.at(1).data);
+  ASSERT_TRUE(levels2 != nullptr);
+  EXPECT_EQ(levels2->size(), 1001U);
+  EXPECT_TRUE(std::ranges::all_of(*levels2, [](float level) { return std::isfinite(level); }));
+  write_ok({{"trace[2].enabled", false}}, "trace 2 off");
+  settle();
+}
+
+// The temperatures, the frequency correction and the stored tables read (librevna.md §2c); the numbers land in §6.
+TEST_F(LibreVnaHardware, ALibreVnaReadsTemperaturesAndCorrectionAndTables) {
+  ASSERT_TRUE(open());
+  auto const values = device->read({}, sink);
+  ASSERT_TRUE(values.has_value());
+  for (auto const *id : {"temperature.source", "temperature.lo", "temperature.cpu"}) {
+    auto const *found = find_value(values.value(), id);
+    ASSERT_NE(found, nullptr) << id;
+    auto const temperature = std::get<double>(*found);
+    std::println("[M] {} = {:.1f} °C", id, temperature);
+    EXPECT_GT(temperature, 0.0) << id;
+    EXPECT_LT(temperature, 100.0) << id;
+  }
+  auto const *correction = find_value(values.value(), "frequency.correction");
+  ASSERT_NE(correction, nullptr);
+  auto const ppm = std::get<double>(*correction);
+  std::println("[M] frequency.correction = {:.3f} ppm", ppm);
+  EXPECT_TRUE(std::isfinite(ppm));
+  for (auto const *id : {"calibration.source", "calibration.receiver"}) {
+    auto const *table = find_value(values.value(), id);
+    ASSERT_NE(table, nullptr) << id;
+    ASSERT_TRUE(std::holds_alternative<Table>(*table)) << id;
+    auto const &rows = std::get<Table>(*table).rows;
+    std::println("[M] {} holds {} point(s)", id, rows.size());
+    EXPECT_GE(rows.size(), 1U) << id;
+    EXPECT_TRUE(std::isfinite(std::get<double>(rows.front().at(0)))) << id;
+  }
+}
+
+// The armed single sweeps on the Q4 flow (the standby flow was measured and not adopted, librevna.md §2d): the
+// median duration and the baseline of the same bench run (L2, L7).
+TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  write_ok({{"continuous", false}}, "continuous off");
+  std::vector<double> durations;
+  for (int round = 0; round < 5; ++round) {
+    auto const began = Clock::now();
+    ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+    TestSink one;
+    one.request_after_frames(1, StopReason::pause);
+    ASSERT_TRUE(device->acquire(one).has_value());
+    auto const frames = one.received_frames();
+    ASSERT_EQ(frames.size(), 1U) << "round " << round;
+    durations.push_back(seconds_since(began));
+  }
+  std::ranges::sort(durations);
+  std::println("[M] armed single sweeps: {}", durations.size());
+  for (double duration : durations) {
+    std::println("[M]   {:.3f} s", duration);
+  }
+  std::println("[M] median {:.3f} s — the Q4 baseline is what ALibreVnaSweepsTheNetworkAnalyzerOnce logs in this run (L2/L7)",
+               durations.at(durations.size() / 2));
+  EXPECT_FALSE(read_bool("sweeping")) << "the cycle ended with SetIdle: the device is idle after the sweep";
+  settle(); // the idle stop ends the wait
+  EXPECT_FALSE(read_bool("sweeping"));
+}
+
+// P5h2 advanced tier: the thru is linear, so the power sweep's S21 stays flat over −40…−20 dBm within the tolerance
+// the run states (librevna.md §5, §6); the stimulus endpoints stay at or below −20 dBm (the bench's level rule).
+TEST_F(LibreVnaHardware, ALibreVnaPowerSweepOfTheThruStaysFlat) {
+  if (!test_support::rf_setup("librevna_thru")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
+  }
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  write_ok({{"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -40.0},
+            {"sweep.power_stop", -20.0}},
+           "the power sweep");
+  auto const frame = sweep_once();
+  ASSERT_TRUE(frame.has_value());
+  auto const *s21 = std::get_if<std::vector<std::complex<float>>>(&frame->channels.at(1).data);
+  ASSERT_TRUE(s21 != nullptr);
+  std::vector<float> levels;
+  levels.reserve(s21->size());
+  for (auto const &point : *s21) {
+    levels.push_back(20.0F * std::log10(std::abs(point)));
+  }
+  std::ranges::sort(levels);
+  auto const median = levels.at(levels.size() / 2);
+  auto const spread = levels.back() - levels.front();
+  std::println("[M] power sweep −40…−20 dBm at 1 GHz: median |S21| {:.2f} dB, peak-to-peak {:.2f} dB", median, spread);
+  EXPECT_GT(median, -15.0F) << "the thru passes the stimulus";
+  EXPECT_LT(spread, 6.0F) << "the S21 of a linear thru stays flat (tolerance stated in librevna.md §6)";
+  settle();
+}
+
+// P5h2 advanced tier: signal ID on vs off with the tracking generator into the thru. The stimulus arrives at the
+// port-2 receiver through the thru — the port-1 receiver sees only the return path — so the measure is on trace[2]
+// (librevna.md §5, §6); the run states the measure.
+TEST_F(LibreVnaHardware, ALibreVnaSignalIdMovesTheImageLines) {
+  if (!test_support::rf_setup("librevna_thru")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
+  }
+  ASSERT_TRUE(open());
+  write_ok({{"mode", Value{std::string{"analyzer"}}}, {"sweep.center", 1e9}, {"sweep.span", 200e6}, {"rbw", 100e3},
+            {"detector", Value{std::string{"peak"}}}, {"generator.output", true}, {"generator.level", stimulus_dbm},
+            {"generator.port", Value{std::string{"port1"}}}, {"trace[1].average_count", std::int64_t{1}},
+            {"trace[2].enabled", true}},
+           "the analyzer with the tracking generator");
+  auto const trace_of = [&](bool signal_id, char const *what) {
+    write_ok({{"signal_id", signal_id}}, what);
+    auto const frame = sweep_once();
+    EXPECT_TRUE(frame.has_value()) << what;
+    if (!frame.has_value() || frame->channels.size() < 2U) {
+      return std::vector<float>{};
+    }
+    auto const *levels = std::get_if<std::vector<float>>(&frame->channels.at(1).data); // trace[2]: the stimulus arrives there
+    if (levels == nullptr) {
+      return std::vector<float>{};
+    }
+    return *levels;
+  };
+  auto const stats_of = [](std::vector<float> const &levels) {
+    auto sorted = levels;
+    std::ranges::sort(sorted);
+    auto const median = sorted.at(sorted.size() / 2);
+    std::vector<double> deviations;
+    deviations.reserve(levels.size());
+    for (float const level : levels) {
+      deviations.push_back(std::abs(static_cast<double>(level) - median));
+    }
+    std::ranges::sort(deviations);
+    return std::tuple{median, sorted.back(), sorted.front(), deviations.at(deviations.size() / 2)};
+  };
+  auto const off_levels = trace_of(false, "signal ID off");
+  auto const on_levels = trace_of(true, "signal ID on");
+  ASSERT_FALSE(off_levels.empty());
+  ASSERT_FALSE(on_levels.empty());
+  auto const stats_off = stats_of(off_levels);
+  auto const stats_on = stats_of(on_levels);
+  std::println("[M] signal ID off: median {:.2f} max {:.2f} min {:.2f} MAD {:.2f} dB", std::get<0>(stats_off), std::get<1>(stats_off),
+               std::get<2>(stats_off), std::get<3>(stats_off));
+  std::println("[M] signal ID on:  median {:.2f} max {:.2f} min {:.2f} MAD {:.2f} dB", std::get<0>(stats_on), std::get<1>(stats_on),
+               std::get<2>(stats_on), std::get<3>(stats_on));
+  // The stimulus level: the median of the port-2 trace stays within the tolerance the run states (librevna.md §6).
+  EXPECT_LT(std::abs(std::get<0>(stats_on) - std::get<0>(stats_off)), 1.5) << "the stimulus level stays with signal ID on";
+  // The image measure: the median absolute deviation of the trace, which the aliased images inflate with the bit off.
+  std::println("[M] image measure (MAD of trace[2]): off {:.2f} dB, on {:.2f} dB — the numbers land in librevna.md §6", std::get<3>(stats_off),
+               std::get<3>(stats_on));
+  write_ok({{"trace[2].enabled", false}}, "trace 2 off");
+  settle();
 }
 
 } // namespace

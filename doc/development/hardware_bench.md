@@ -25,11 +25,11 @@ coefficients stored in it. Ports that must **never be opened**: the PlutoSDR con
 2. **No emission over the air**: the tinySA generator stays off (its port has an antenna); an SDR transmits only under a
    setup name of `RFBENCH_RF_SETUP` that says a cable and attenuator are fitted (plan P5h2 replaced `RFBENCH_RF_LOOPBACK`;
    no SDR test transmits, the SDR plugins never set up TX). The owner allows the LibreVNA's generator and its port 2 sweep stimulus on the port 2
-   port at ≤ −30 dBm (Q4, 2026-12-13).
+   port (Q4, 2026-12-13); the level follows rule 3.
 3. **Generators** used in a test stay at or below −20 dBm. FSH20 tracking generator: port 2 → 10 dB attenuator → port 1,
    at most 0 dBm allowed, tests use ≤ −20 dBm. RSA507A tracking generator: through 30 dB into its own input, at most
-   0 dBm allowed, tests use ≤ −20 dBm. LibreVNA: port 1 through 3 dB into port 2, the stimulus, the generator and the tracking generator at ≤ −30 dBm (agent rule
-   for the tests; the plugin limits nothing).
+   0 dBm allowed, tests use ≤ −20 dBm. LibreVNA: port 1 through 3 dB into port 2, its stimulus, generator and tracking generator in tests at ≤ −20 dBm
+   (an agent rule like the other generators; the plugin limits nothing).
 4. **Outputs off at the end** of every test, also when it fails (a fixture's teardown, not the test body).
 5. **Time limit**: every hardware test has a CTest `TIMEOUT`; long ones carry the label `hw_long`.
 6. **RSA507A**: the GNSS antenna power stays off.
@@ -74,7 +74,7 @@ and cables it means:
 | `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand`, `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak`, `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` |
 | `fsh_input_10db` | FSH port 2 through a 10 dB attenuator into port 1, tracking generator off | `AFshSweepsOnceSeesTheNoiseFloor` |
 | `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached`, `ARsaUnitsTracesAndVbwMatchTheDevice` (the last four switch the generator on) |
-| `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
+| `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
 | `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
 

@@ -90,6 +90,16 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
 [[nodiscard]] device::Axis frequency_axis(std::span<double const> frequencies);
 
 /**
+ * The axis of a power sweep's frame: a uniform grid from the first to the last excitation when the points lie on one
+ * within 0.02 dB (librevna.md §2d), the explicit list otherwise.
+ *
+ * @param powers_dbm the point excitations in dBm
+ *
+ * @return the axis, unit dBm
+ */
+[[nodiscard]] device::Axis power_axis(std::span<double const> powers_dbm);
+
+/**
  * The zero-span axis: the device's own times in seconds as explicit points (librevna.md §2d).
  *
  * @param times_us the device's µs per point

@@ -112,6 +112,12 @@ TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
   ASSERT_TRUE(session.run("single_sweep").has_value());
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
+  // The armed sweep runs on the flow every sweep uses: no standby bit, no InitiateSweep, SetIdle at the cycle end
+  // (the standby flow was measured on the bench and not adopted, librevna.md §2d).
+  EXPECT_FALSE(session.fake->standby);
+  EXPECT_TRUE(sent_of_type(session, PacketType::InitiateSweep).empty());
+  EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
+  EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
   // The sweep is not armed again: the next acquire delivers nothing.
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
@@ -289,6 +295,112 @@ TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {
   ASSERT_TRUE(s11 != nullptr);
   EXPECT_EQ(s11->size(), 11U);
   EXPECT_TRUE(std::ranges::all_of(*s11, [](std::complex<float> point) { return std::isfinite(point.real()); }));
+}
+
+// The acquisition limit: a continuous run delivers its frames and then stops; a write of the limit or `continuous`,
+// a mode switch and an arm start the count over (librevna.md §2d).
+TEST(LibreVna, AnAcquisitionLimitStopsTheContinuousRun) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.sink.request_after_frames(10, StopReason::pause); // no stop before the limit: the run ends by itself
+  write_ok(session, {{"acquisition.limit", std::int64_t{2}}}, "the limit");
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.received_frames().size(), 2U);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value()); // the device is idle: the read passes deliver nothing
+  EXPECT_EQ(session.sink.received_frames().size(), 2U);
+  write_ok(session, {{"acquisition.limit", std::int64_t{1}}}, "the limit again"); // a write of the limit starts over
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.received_frames().size(), 3U);
+  ASSERT_TRUE(session.run("single_sweep").has_value()); // an arm starts over
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.received_frames().size(), 4U);
+  write_ok(session, {{"continuous", true}}, "the continuous flag"); // a write of `continuous` starts over
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.received_frames().size(), 5U);
+  write_ok(session, {{"mode", text("analyzer")}}, "the mode"); // a mode switch starts over
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.received_frames().size(), 6U);
+}
+
+
+
+// The power sweep's frame carries the per-point excitation as its dBm axis (librevna.md §2d).
+TEST(LibreVna, APowerSweepFrameCarriesTheDbmAxis) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"sweep.type", text("power")},
+                     {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}},
+           "the power sweep");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames.front().x.unit, "dBm");
+  auto const *grid = std::get_if<Grid>(&frames.front().x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, -30.0);
+  EXPECT_DOUBLE_EQ(grid->stop, -20.0);
+  EXPECT_EQ(grid->count, 11U);
+  // The settings packet carried the stimulus as both edges and the power endpoints as the excitation (GUI vna.cpp:2037).
+  EXPECT_EQ(session.fake->f_start, 1000000000U);
+  EXPECT_EQ(session.fake->f_stop, 1000000000U);
+  EXPECT_EQ(session.fake->cdbm, -3000);
+  EXPECT_EQ(session.fake->cdbm_stop, -2000);
+}
+
+// A log sweep's frame carries the device's log-spaced frequencies as its x list (librevna.md §2d).
+TEST(LibreVna, ALogSweepFrameCarriesTheDeviceFrequencies) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.start", 1e6}, {"sweep.stop", 1e9}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3},
+                     {"sweep.spacing", text("log")}},
+           "the log sweep");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames.front().x.unit, "Hz");
+  EXPECT_TRUE(std::holds_alternative<std::vector<double>>(frames.front().x.points)); // the log list is no grid
+  EXPECT_TRUE(session.fake->log_sweep);
+}
+
+// trace[2] carries the port 2 level of the same results, written fresh (librevna.md §2e).
+TEST(LibreVna, APort2TraceCarriesTheSecondChannel) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"trace[2].enabled", true}}, "the analyzer with trace 2");
+  session.fake->sa_level2 = 0.5F;
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  ASSERT_EQ(frames.front().channels.size(), 2U);
+  EXPECT_EQ(frames.front().channels.at(0).id, "trace[1]");
+  EXPECT_EQ(frames.front().channels.at(1).id, "trace[2]");
+  auto const *levels2 = std::get_if<std::vector<float>>(&frames.front().channels.at(1).data);
+  ASSERT_TRUE(levels2 != nullptr);
+  EXPECT_EQ(levels2->size(), 1001U);
+  EXPECT_NEAR(levels2->front(), -6.02F, 0.01F); // 20·log10(0.5)
+}
+
+// The analyzer frame says uncalibrated while the receiver correction is off: the device applies its stored table
+// only with the bit (librevna.md §2d).
+TEST(LibreVna, AnAnalyzerFrameWithoutReceiverCorrectionIsUncalibrated) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_FALSE(session.sink.received_frames().front().uncalibrated); // the ARC copy starts on
+  write_ok(session, {{"apply_receiver_correction", false}}, "the correction off");
+  session.sink.request(StopReason::none);
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_TRUE(frames.back().uncalibrated);
+  EXPECT_FALSE(session.fake->sa_arc); // the settings packet carried the bit off
 }
 
 } // namespace

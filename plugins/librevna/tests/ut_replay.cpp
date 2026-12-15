@@ -23,6 +23,28 @@ std::filesystem::path recording(std::string const &name) {
   return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl");
 }
 
+// Whether a recording was made before Q7d/Q7e: read({}) asks for the stored tables and the frequency correction
+// since (librevna.md §2c), and a recording whose sends carry none of those three request types is stale — the bench
+// re-makes it and the replay follows (librevna.md §5).
+bool recording_predates_q7d(std::filesystem::path const &path) {
+  std::ifstream file(path);
+  std::string line;
+  bool saw_q7d_request = false;
+  while (std::getline(file, line) && !saw_q7d_request) {
+    if (line.find(R"("dir":"tx")") == std::string::npos) {
+      continue;
+    }
+    auto const hex_start = line.find(R"("hex":")");
+    if (hex_start == std::string::npos || line.size() < hex_start + 7 + 8) {
+      continue;
+    }
+    // The type byte is the fourth of the packet: the hex characters 6-7 of the line's hex field.
+    std::string const type_hex = line.substr(hex_start + 7 + 6, 2);
+    saw_q7d_request = type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
+  }
+  return !saw_q7d_request;
+}
+
 // The value of a read as the type the test expects; a missing entry or the wrong type fails the test and the return is
 // not looked at.
 template <class T> T read_typed(Values const &held, std::string const &id) {
@@ -64,6 +86,9 @@ struct Replayed {
 TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
   if (!std::filesystem::exists(recording("IsDiscoveredAndOpens"))) {
     GTEST_SKIP() << "the recording is re-made by the bench run";
+  }
+  if (recording_predates_q7d(recording("IsDiscoveredAndOpens"))) {
+    GTEST_SKIP() << "the recording is re-made by the bench run (Q7d/Q7e reads)";
   }
   Replayed session;
   ASSERT_TRUE(session.open("IsDiscoveredAndOpens"));

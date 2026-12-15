@@ -136,6 +136,17 @@ inline Value const *find_value(Values const &values, std::string_view id) {
   return found == values.end() ? nullptr : &found->second;
 }
 
+// The packets of one type the plugin sent.
+inline std::vector<Packet> sent_of_type(Session const &session, PacketType type) {
+  std::vector<Packet> found;
+  for (Packet const &packet : session.fake->sent_packets()) {
+    if (packet.type == type) {
+      found.push_back(packet);
+    }
+  }
+  return found;
+}
+
 inline Parameter const *find_parameter(Schema const &schema, std::string_view id) {
   auto const found = std::ranges::find(schema.parameters, id, &Parameter::id);
   return found == schema.parameters.end() ? nullptr : &*found;

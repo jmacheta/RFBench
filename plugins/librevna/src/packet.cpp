@@ -30,6 +30,9 @@ constexpr std::size_t spectrum_result_len = 26;
 constexpr std::size_t sweep_settings_len = 31;
 constexpr std::size_t sa_settings_len = 34;
 constexpr std::size_t generator_len = 11;
+constexpr std::size_t reference_len = 5;
+constexpr std::size_t cal_point_len = 14;
+constexpr std::size_t frequency_correction_len = 4;
 constexpr std::size_t datapoint_head_len = 12; // frequency 8, cdbm 2, point number 2
 constexpr std::size_t datapoint_value_len = 9; // real 4, imag 4, description 1
 
@@ -377,11 +380,12 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint16_t>(out, settings.points);
   put<std::uint32_t>(out, settings.if_bandwidth);
   put<std::int16_t>(out, settings.cdbm_excitation_start);
-  // The configuration byte (FW Protocol.hpp:161): standby, sync master, log sweep and the sync mode stay 0.
-  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.suppress_peaks ? 0x04U : 0U) | (settings.fixed_power ? 0x08U : 0U)));
+  // The configuration byte (FW Protocol.hpp:161): the sync master and the sync mode stay 0 until the compound step.
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.standby ? 0x01U : 0U) | (settings.suppress_peaks ? 0x04U : 0U) |
+                                                    (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);
   put<std::int16_t>(out, settings.cdbm_excitation_stop);
-  put<std::uint16_t>(out, 0); // dwell time, µs: Q7d
+  put<std::uint16_t>(out, settings.dwell_time_us);
   return out;
 }
 
@@ -392,15 +396,63 @@ std::vector<std::uint8_t> build_spectrum_analyzer_settings(SpectrumAnalyzerSetti
   put<std::uint64_t>(out, settings.f_stop);
   put<std::uint32_t>(out, settings.rbw);
   put<std::uint16_t>(out, settings.points);
-  // The configuration word (FW Protocol.hpp:475): signal ID, DFT and the sync mode stay 0.
+  // The configuration word (FW Protocol.hpp:475): the sync mode and the sync master stay 0.
   auto const config = static_cast<std::uint16_t>(
-      (static_cast<unsigned>(settings.window) & 0x03U) | (static_cast<unsigned>(settings.detector) << 3U) |
-      (settings.apply_receiver_correction ? 0x80U : 0U) | (settings.tracking_generator ? 0x100U : 0U) |
+      (static_cast<unsigned>(settings.window) & 0x03U) | (settings.signal_id ? 0x04U : 0U) | (static_cast<unsigned>(settings.detector) << 3U) |
+      (settings.use_dft ? 0x40U : 0U) | (settings.apply_receiver_correction ? 0x80U : 0U) | (settings.tracking_generator ? 0x100U : 0U) |
       (settings.apply_source_correction ? 0x200U : 0U) | ((static_cast<unsigned>(settings.tracking_generator_port) & 0x03U) << 10U));
   put<std::uint16_t>(out, config);
   put<std::int64_t>(out, settings.tracking_generator_offset);
   put<std::int16_t>(out, settings.tracking_power);
   return out;
+}
+
+std::vector<std::uint8_t> build_reference(ReferenceSettings const &settings) {
+  std::vector<std::uint8_t> out;
+  out.reserve(reference_len);
+  put<std::uint32_t>(out, settings.output_freq_hz);
+  // The configuration byte (FW Protocol.hpp:188): bit 0 the automatic switch, bit 1 the forced external reference.
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.automatic_switch ? 0x01U : 0U) | (settings.use_external_ref ? 0x02U : 0U)));
+  return out;
+}
+
+Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
+  CalPoint point;
+  auto const total = read_at<std::uint8_t>(payload, 0, "calibration point");
+  auto const number = read_at<std::uint8_t>(payload, 1, "calibration point");
+  auto const freq = read_at<std::uint32_t>(payload, 2, "calibration point");
+  auto const port1 = read_at<std::int16_t>(payload, 6, "calibration point");
+  auto const port2 = read_at<std::int16_t>(payload, 8, "calibration point");
+  for (Error const *error : {total.has_value() ? nullptr : &total.error(), number.has_value() ? nullptr : &number.error(),
+                             freq.has_value() ? nullptr : &freq.error(), port1.has_value() ? nullptr : &port1.error(),
+                             port2.has_value() ? nullptr : &port2.error()}) {
+    if (error != nullptr) {
+      return std::unexpected{*error};
+    }
+  }
+  point.total_points = total.value();
+  point.point_num = number.value();
+  point.freq_lsb10hz = freq.value();
+  point.port1_dbm100 = port1.value();
+  point.port2_dbm100 = port2.value();
+  // The payload is 14 bytes: the two port 3 and port 4 corrections trail and the firmware leaves them unfilled.
+  if (payload.size() < cal_point_len) {
+    return std::unexpected{device_error("the calibration point payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
+                                        std::to_string(cal_point_len))};
+  }
+  return point;
+}
+
+Result<float> parse_frequency_correction(std::span<std::uint8_t const> payload) {
+  auto const ppm = read_at<float>(payload, 0, "FrequencyCorrection");
+  if (!ppm.has_value()) {
+    return std::unexpected{ppm.error()};
+  }
+  if (payload.size() < frequency_correction_len) {
+    return std::unexpected{device_error("the FrequencyCorrection payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
+                                        std::to_string(frequency_correction_len))};
+  }
+  return ppm.value();
 }
 
 std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {

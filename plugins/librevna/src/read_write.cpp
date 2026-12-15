@@ -14,10 +14,34 @@ using namespace rfbench::device;
 
 namespace {
 
-// The order the entries of a write are applied in, after the mode, the S-parameter set and the window (§2c).
-constexpr std::array<std::string_view, 12> entry_order{"sweep.points",          "rbw",          "if_bandwidth", "detector",         "dft_window",
-                                                       "trace[1].mode",          "trace[1].average_count", "generator.frequency", "generator.level",
-                                                       "generator.offset",        "generator.port", "generator.output"};
+// The order the entries of a write are applied in, after the mode, the S-parameter set, trace[2] and the window
+// (librevna.md §2c). `continuous` and `acquisition.limit` are copy only and follow the entries (§2c, order 12).
+constexpr std::array<std::string_view, 26> entry_order{"sweep.points",
+                                                       "dwell_time",
+                                                       "sweep.spacing",
+                                                       "sweep.type",
+                                                       "sweep.stimulus_frequency",
+                                                       "sweep.power_start",
+                                                       "sweep.power_stop",
+                                                       "sweep.fixed_power",
+                                                       "sweep.suppress_peaks",
+                                                       "rbw",
+                                                       "if_bandwidth",
+                                                       "detector",
+                                                       "dft_window",
+                                                       "signal_id",
+                                                       "dft_mode",
+                                                       "apply_receiver_correction",
+                                                       "apply_source_correction",
+                                                       "trace[1].mode",
+                                                       "trace[1].average_count",
+                                                       "generator.frequency",
+                                                       "generator.level",
+                                                       "generator.offset",
+                                                       "generator.port",
+                                                       "generator.output",
+                                                       "clock.source",
+                                                       "reference.output"};
 
 bool is_window_id(Id const &id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
@@ -56,6 +80,21 @@ std::string describe_mode(Mode mode) {
 }
 
 double clamped(double wanted, double low, double high) { return std::clamp(wanted, low, high); }
+
+// The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB
+// from the 0.01 dB steps (librevna.md §2, FW Cal.cpp:15).
+device::Table cal_table(std::span<CalPoint const> rows) {
+  constexpr double hz_per_step = 10.0;
+  constexpr double db_per_step = 0.01;
+  device::Table table;
+  table.columns = {"frequency", "port1", "port2"};
+  table.rows.reserve(rows.size());
+  for (CalPoint const &row : rows) {
+    table.rows.push_back({static_cast<double>(row.freq_lsb10hz) * hz_per_step, static_cast<double>(row.port1_dbm100) * db_per_step,
+                          static_cast<double>(row.port2_dbm100) * db_per_step});
+  }
+  return table;
+}
 
 } // namespace
 
@@ -134,10 +173,11 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
       return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown parameter " + id, .id = id}};
     }
   }
-  bool const asks_status = everything || std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status."); });
+  bool const asks_status = everything ||
+                           std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status.") || id.starts_with("temperature."); });
   if (asks_status) {
-    // status.* and read({}) send RequestDeviceStatus and update the copy first; a pending sweep stays pending and
-    // datapoints that arrive during the read join its accumulator (librevna.md §2c).
+    // status.*, temperature.* and read({}) send RequestDeviceStatus and update the copies first; a pending sweep stays
+    // pending and datapoints that arrive during the read join its accumulator (librevna.md §2c).
     auto const answer = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
     if (!answer.has_value()) {
       return std::unexpected{answer.error()};
@@ -147,6 +187,32 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
       return std::unexpected{status.error()};
     }
     apply_status(status.value(), nullptr);
+  }
+  // The stored tables and the frequency correction: the reads fetch them into the copies (librevna.md §2c).
+  if (everything || std::ranges::contains(wanted, Id{"calibration.source"})) {
+    auto const rows = read_cal_points(PacketType::RequestSourceCal, PacketType::SourceCalPoint, nullptr);
+    if (!rows.has_value()) {
+      return std::unexpected{rows.error()};
+    }
+    calibration_source = cal_table(rows.value());
+  }
+  if (everything || std::ranges::contains(wanted, Id{"calibration.receiver"})) {
+    auto const rows = read_cal_points(PacketType::RequestReceiverCal, PacketType::ReceiverCalPoint, nullptr);
+    if (!rows.has_value()) {
+      return std::unexpected{rows.error()};
+    }
+    calibration_receiver = cal_table(rows.value());
+  }
+  if (everything || std::ranges::contains(wanted, Id{"frequency.correction"})) {
+    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection, nullptr);
+    if (!answer.has_value()) {
+      return std::unexpected{answer.error()};
+    }
+    auto const ppm = parse_frequency_correction(answer->payload);
+    if (!ppm.has_value()) {
+      return std::unexpected{ppm.error()};
+    }
+    frequency_correction = static_cast<double>(ppm.value());
   }
   Values values;
   for (Id const &id : wanted) {
@@ -191,6 +257,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   }
   pending.reset();
   sweeping = false;
+  frames_delivered = 0; // the acquisition limit's count starts over with the mode (librevna.md §2c)
   mode = target.value();
   active().output = false; // the tracking generator's enable and the generator output reset with the mode (§2c)
   state.schema_changed = true;
@@ -199,16 +266,24 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
 }
 
 Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
-  auto const index = state.find("s_parameters.select");
-  if (!index.has_value()) {
-    return {};
+  // The two entries that change the stream's channels: s_parameters.select and trace[2].enabled (librevna.md §2c).
+  if (auto const index = state.find("s_parameters.select"); index.has_value()) {
+    state.final.at(index.value()) = true;
+    auto const before = active().sparameters;
+    active().sparameters = std::get<std::string>(state.changes.at(index.value()).second);
+    state.results.at(index.value()).outcome = Outcome::applied;
+    if (active().sparameters != before) {
+      state.schema_changed = true; // the stream's channels change (§2c)
+    }
   }
-  state.final.at(index.value()) = true;
-  auto const before = active().sparameters;
-  active().sparameters = std::get<std::string>(state.changes.at(index.value()).second);
-  state.results.at(index.value()).outcome = Outcome::applied;
-  if (active().sparameters != before) {
-    state.schema_changed = true; // the stream's channels change (§2c)
+  if (auto const index = state.find("trace[2].enabled"); index.has_value()) {
+    state.final.at(index.value()) = true;
+    auto const before = active().port2_trace;
+    active().port2_trace = std::get<bool>(state.changes.at(index.value()).second);
+    state.results.at(index.value()).outcome = Outcome::applied;
+    if (active().port2_trace != before) {
+      state.schema_changed = true; // the stream's channels change, as the sim's trace[2].enabled does (sim.md §4)
+    }
   }
   return {};
 }
@@ -229,8 +304,24 @@ Result<void> LibreVnaDevice::apply_window(WriteState &state) {
   return {};
 }
 
+Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices) {
+  auto const done = command(packet);
+  if (!done.has_value()) {
+    if (done.error().code != Code::device_error) {
+      return done;
+    }
+    for (std::size_t const index : indices) {
+      state.reject(index, done.error().message);
+    }
+    return {};
+  }
+  state.shaping_sent = true;
+  return {};
+}
+
 Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
-  bool generator_written = false;
+  std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them (librevna.md §2c)
+  std::vector<std::size_t> reference_indices; // the entries the Reference packet sets
   for (std::string_view const id : entry_order) {
     auto const found = state.find(id);
     if (!found.has_value()) {
@@ -246,22 +337,21 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     state.final.at(found.value()) = true;
     state.results.at(found.value()).outcome = Outcome::applied;
     if (mode == Mode::gen && id.starts_with("generator.")) {
-      generator_written = true; // the packet is the setter: one with all four values (§2c)
+      generator_indices.push_back(found.value()); // the packet is the setter: one with all four values (§2c)
+    }
+    if (id == "clock.source" || id == "reference.output") {
+      reference_indices.push_back(found.value()); // one Reference packet carries both (§2c)
     }
   }
-  if (generator_written) {
-    if (auto const done = command(generator_packet()); !done.has_value()) {
-      if (done.error().code != Code::device_error) {
-        return done;
-      }
-      for (std::string_view const id : {"generator.frequency", "generator.level", "generator.offset", "generator.port", "generator.output"}) {
-        if (auto const found = state.find(id); found.has_value()) {
-          state.reject(found.value(), done.error().message);
-        }
-      }
-      return {};
+  if (!generator_indices.empty()) {
+    if (auto const done = send_setting_packet(generator_packet(), state, generator_indices); !done.has_value()) {
+      return done;
     }
-    state.shaping_sent = true;
+  }
+  if (!reference_indices.empty()) {
+    if (auto const done = send_setting_packet(reference_packet(), state, reference_indices); !done.has_value()) {
+      return done;
+    }
   }
   return {};
 }
@@ -288,16 +378,62 @@ bool LibreVnaDevice::apply_choice(std::string_view id, Value const &value) {
     active().output = std::get<bool>(value);
     return true;
   }
+  if (id == "sweep.spacing") {
+    active().log_spacing = std::get<std::string>(value) == "log";
+    return true;
+  }
+  if (id == "sweep.type") {
+    active().power_sweep = std::get<std::string>(value) == "power";
+    return true;
+  }
+  if (id == "sweep.fixed_power") {
+    active().fixed_power = std::get<bool>(value);
+    return true;
+  }
+  if (id == "sweep.suppress_peaks") {
+    active().suppress_peaks = std::get<bool>(value);
+    return true;
+  }
+  if (id == "signal_id") {
+    active().signal_id = std::get<bool>(value);
+    return true;
+  }
+  if (id == "dft_mode") {
+    active().dft_mode = std::get<bool>(value);
+    return true;
+  }
+  if (id == "apply_receiver_correction") {
+    active().arc = std::get<bool>(value);
+    return true;
+  }
+  if (id == "apply_source_correction") {
+    active().asc = std::get<bool>(value);
+    return true;
+  }
+  if (id == "clock.source") {
+    clock_source = std::get<std::string>(value); // the device's reference is not per mode (librevna.md §4)
+    return true;
+  }
+  if (id == "reference.output") {
+    reference_output = std::get<std::string>(value);
+    return true;
+  }
   return false;
 }
 
 // The numeric entries of a write, clamped into the device's range (librevna.md §2c).
 void LibreVnaDevice::apply_number(std::string_view id, double number) {
   if (id == "sweep.points") {
-    if (mode == Mode::vna) {
-      active().points = static_cast<std::int64_t>(
-          clamped(static_cast<double>(std::llround(number)), minimum_sweep_points, static_cast<double>(info.max_points)));
-    }
+    active().points = static_cast<std::int64_t>(
+        clamped(static_cast<double>(std::llround(number)), minimum_sweep_points, static_cast<double>(info.max_points)));
+  } else if (id == "dwell_time") {
+    active().dwell_time_s = clamped(number, 0.0, static_cast<double>(info.max_dwell_time_us) / 1e6);
+  } else if (id == "sweep.stimulus_frequency") {
+    active().stimulus_freq_hz = clamped(number, static_cast<double>(info.min_freq_hz), static_cast<double>(info.max_freq_hz));
+  } else if (id == "sweep.power_start") {
+    active().power_start_dbm = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
+  } else if (id == "sweep.power_stop") {
+    active().power_stop_dbm = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
   } else if (id == "rbw") {
     active().rbw_hz = clamped(number, static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
   } else if (id == "if_bandwidth") {
@@ -364,15 +500,14 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
     auto const index = static_cast<std::size_t>(position);
     auto const &[id, value] = change;
     auto reason = reject_reason(id, value, id == "mode" ? mode : target, id == "mode" ? current_schema : target_schema);
-    if (!reason.has_value() && id == "sweep.points" && target == Mode::sa && number_of(value).value_or(0) != static_cast<double>(analyzer_points)) {
-      reason = "the analyzer delivers " + std::to_string(analyzer_points) + " points";
-    }
     if (reason.has_value()) {
       state.reject(index, reason.value());
-    } else {
-      state.valid.at(index) = true;
-      shaping = shaping || id != "continuous";
+      continue;
     }
+    state.valid.at(index) = true;
+    // A shapes_data entry drops a pending cycle (librevna.md §2c); `continuous` and `acquisition.limit` are copy only.
+    auto const known = std::ranges::find(target_schema.parameters, id, &Parameter::id);
+    shaping = shaping || (known != target_schema.parameters.end() && known->shapes_data);
   }
   return shaping;
 }
@@ -433,8 +568,16 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   if (auto const done = apply_entries(state); !done.has_value()) {
     return std::unexpected{done.error()};
   }
+  // `continuous` and `acquisition.limit` are copy only and follow the entries (librevna.md §2c, order 12); either
+  // write starts the acquisition limit's count over (§2d).
   if (auto const index = state.find("continuous"); index.has_value()) {
     continuous = std::get<bool>(changes.at(index.value()).second);
+    frames_delivered = 0;
+  }
+  if (auto const index = state.find("acquisition.limit"); index.has_value()) {
+    acquisition_limit =
+        static_cast<std::int64_t>(clamped(number_of(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
+    frames_delivered = 0;
   }
   if (shaping) {
     trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does (§2e)
@@ -452,6 +595,7 @@ Result<Values> LibreVnaDevice::run(Id const &action, [[maybe_unused]] Values con
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown action " + action, .id = action}};
   }
   armed = true;
+  frames_delivered = 0; // an arm starts the acquisition limit's count over (librevna.md §2d)
   return Values{};
 }
 

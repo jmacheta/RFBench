@@ -2,6 +2,7 @@
 // other unit tests use is scripted from the document, not recorded; no hardware is touched here.
 
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <print>
@@ -40,14 +41,22 @@ bool is_listed_for_replay(PacketType type) {
   switch (type) {
   case PacketType::RequestDeviceInfo:
   case PacketType::RequestDeviceStatus:
+  case PacketType::RequestSourceCal:
+  case PacketType::RequestReceiverCal:
+  case PacketType::RequestFrequencyCorrection:
   case PacketType::SetIdle:
   case PacketType::SweepSettings:
   case PacketType::SpectrumAnalyzerSettings:
   case PacketType::Generator:
+  case PacketType::Reference:
+  case PacketType::InitiateSweep:
   case PacketType::Ack:
   case PacketType::Nack:
   case PacketType::DeviceInfo:
   case PacketType::DeviceStatus:
+  case PacketType::SourceCalPoint:
+  case PacketType::ReceiverCalPoint:
+  case PacketType::FrequencyCorrection:
   case PacketType::VNADatapoint:
   case PacketType::SpectrumAnalyzerResult:
     return true;
@@ -233,20 +242,37 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   sweep.if_bandwidth = 50000;
   sweep.cdbm_excitation_start = -4000;
   sweep.cdbm_excitation_stop = -4000;
+  sweep.standby = true;
+  sweep.log_sweep = true;
+  sweep.suppress_peaks = false;
+  sweep.fixed_power = false;
+  sweep.dwell_time_us = 10239;
   SpectrumAnalyzerSettings analyzer;
   analyzer.f_start = 0;
   analyzer.f_stop = 6000000000;
   analyzer.rbw = 111500;
-  analyzer.points = 1001;
+  analyzer.points = 4501;
+  analyzer.signal_id = true;
+  analyzer.use_dft = true;
+  analyzer.apply_receiver_correction = false;
+  analyzer.apply_source_correction = true;
   analyzer.tracking_generator_port = 1;
   analyzer.tracking_power = 0;
   GeneratorSettings generator;
   generator.frequency = 6000000000;
   generator.cdbm_level = 0;
   generator.active_port = 2;
+  ReferenceSettings reference;
+  reference.output_freq_hz = 100000000;
+  reference.automatic_switch = true;
+  reference.use_external_ref = true;
   for (Packet const &packet : {made_packet(PacketType::RequestDeviceInfo, {}),
                                made_packet(PacketType::RequestDeviceStatus, {}),
+                               made_packet(PacketType::RequestSourceCal, {}),
+                               made_packet(PacketType::RequestReceiverCal, {}),
+                               made_packet(PacketType::RequestFrequencyCorrection, {}),
                                made_packet(PacketType::SetIdle, {}),
+                               made_packet(PacketType::Reference, build_reference(reference)),
                                made_packet(PacketType::SweepSettings, build_sweep_settings(sweep)),
                                made_packet(PacketType::SpectrumAnalyzerSettings, build_spectrum_analyzer_settings(analyzer)),
                                made_packet(PacketType::Generator, build_generator(generator))}) {
@@ -255,7 +281,84 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   }
 }
 
-// Every packet of every recording decodes to the fields the document names, and none is on the never-send list.
+// The Q7d/Q7e fields of the two settings packets, exactly as librevna.md §2 lays them out.
+TEST(LibreVna, TheQ7dQ7eSettingsPacketsCarryTheirBits) {
+  SweepSettings const sweep{.f_start = 1000000000,
+                            .f_stop = 1000000000,
+                            .points = 101,
+                            .if_bandwidth = 10000,
+                            .cdbm_excitation_start = -3000,
+                            .cdbm_excitation_stop = -2000,
+                            .standby = true,
+                            .suppress_peaks = true,
+                            .fixed_power = false,
+                            .log_sweep = true,
+                            .dwell_time_us = 500};
+  auto const wire = build_sweep_settings(sweep);
+  ASSERT_EQ(wire.size(), 31U);
+  // The configuration byte (offset 24): standby 0x01, suppress peaks 0x04, fixed power off, log 0x10 (FW Protocol.hpp:161).
+  EXPECT_EQ(wire.at(24), 0x15U);
+  EXPECT_EQ(static_cast<std::uint16_t>(static_cast<unsigned>(wire.at(29)) | (static_cast<unsigned>(wire.at(30)) << 8U)), 500U);
+  SpectrumAnalyzerSettings const analyzer{.f_start = 950000000,
+                                          .f_stop = 1050000000,
+                                          .rbw = 1000,
+                                          .points = 1001,
+                                          .signal_id = true,
+                                          .use_dft = true,
+                                          .apply_receiver_correction = true,
+                                          .apply_source_correction = false,
+                                          .tracking_generator_port = 0,
+                                          .tracking_power = -2000};
+  auto const sa_wire = build_spectrum_analyzer_settings(analyzer);
+  ASSERT_EQ(sa_wire.size(), 34U);
+  // The configuration word (offset 22): signal ID 0x04, DFT 0x40, ARC 0x80 (FW Protocol.hpp:475).
+  EXPECT_EQ(static_cast<unsigned>(sa_wire.at(22)) | (static_cast<unsigned>(sa_wire.at(23)) << 8U), 0xC4U);
+}
+
+// The Reference packet (11, 5 bytes): the output frequency in Hz and the two input bits (FW Protocol.hpp:186).
+TEST(LibreVna, AReferencePacketCarriesTheOutputFrequencyAndTheInputBits) {
+  auto const wire = build_reference(ReferenceSettings{.output_freq_hz = 10000000, .automatic_switch = false, .use_external_ref = true});
+  ASSERT_EQ(wire.size(), 5U);
+  EXPECT_EQ(static_cast<std::uint32_t>(static_cast<unsigned>(wire.at(0))) | (static_cast<unsigned>(wire.at(1)) << 8U) |
+                (static_cast<unsigned>(wire.at(2)) << 16U) | (static_cast<unsigned>(wire.at(3)) << 24U),
+            10000000U);
+  EXPECT_EQ(wire.at(4), 0x02U); // bit 1 the forced external reference (FW Protocol.hpp:189)
+  EXPECT_EQ(build_reference(ReferenceSettings{.output_freq_hz = 0}).size(), 5U);
+}
+
+// One calibration point packet (18/19, 14 bytes): the count, the number, the frequency in 10 Hz steps and the two
+// port corrections in 0.01 dB; the two trailing port fields hardware 1 never fills (FW Protocol.hpp:519, Cal.cpp:112).
+TEST(LibreVna, ACalPointParsesToItsDocumentFields) {
+  // total 1, number 0, frequency 100000000 (1 GHz in 10 Hz steps), port 1 +100 (1 dB), port 2 −50 (−0.5 dB),
+  // then the two trailing zeros.
+  std::vector<std::uint8_t> payload{1, 0, 0x00, 0xE1, 0xF5, 0x05, 0x64, 0x00, 0xCE, 0xFF, 0x00, 0x00, 0x00, 0x00};
+  auto const point = parse_cal_point(payload);
+  ASSERT_TRUE(point.has_value()) << point.error().message;
+  EXPECT_EQ(point->total_points, 1);
+  EXPECT_EQ(point->point_num, 0);
+  EXPECT_EQ(point->freq_lsb10hz, 100000000U);
+  EXPECT_EQ(point->port1_dbm100, 100);
+  EXPECT_EQ(point->port2_dbm100, -50);
+  auto const short_payload = parse_cal_point({payload.begin(), payload.begin() + 13});
+  ASSERT_FALSE(short_payload.has_value());
+  EXPECT_EQ(short_payload.error().code, Code::device_error);
+}
+
+// The frequency correction packet (22, 4 bytes): the stored TCXO correction in ppm as a float (FW Protocol.hpp:529).
+TEST(LibreVna, AFrequencyCorrectionParsesToItsPpm) {
+  std::vector<std::uint8_t> payload(4);
+  auto const two_five = static_cast<float>(2.5);
+  std::memcpy(payload.data(), &two_five, sizeof(two_five));
+  auto const ppm = parse_frequency_correction(payload);
+  ASSERT_TRUE(ppm.has_value()) << ppm.error().message;
+  EXPECT_FLOAT_EQ(ppm.value(), 2.5F);
+  auto const short_payload = parse_frequency_correction({payload.begin(), payload.begin() + 3});
+  ASSERT_FALSE(short_payload.has_value());
+}
+
+// Every rx packet of every recording decodes to the fields the document names; the never-send guard covers the tx
+// lines only (NoLibreVnaRecordingContainsAnUnlistedPacket) — an rx table or correction packet is the device's answer
+// to a read, not a send of the plugin.
 TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
   auto const files = recordings();
   if (files.empty()) {
@@ -299,7 +402,6 @@ TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
         EXPECT_TRUE(is_listed_for_replay(packet->type)) << file << ": " << std::string{packet_name(packet->type)};
         break;
       }
-      EXPECT_FALSE(is_never_sent(packet->type)) << file << ": " << std::string{packet_name(packet->type)};
       ++packets;
     }
   }

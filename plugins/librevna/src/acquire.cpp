@@ -29,6 +29,12 @@ void grow_cycle(Cycle &cycle, std::size_t size) {
   if (cycle.level_sums.size() < size) {
     cycle.level_sums.resize(size, 0);
   }
+  if (cycle.level2_sums.size() < size) {
+    cycle.level2_sums.resize(size, 0);
+  }
+  if (cycle.power_dbm.size() < size) {
+    cycle.power_dbm.resize(size, nan());
+  }
   if (cycle.frequencies.size() < size) {
     cycle.frequencies.resize(size, nan());
   }
@@ -63,6 +69,7 @@ void LibreVnaDevice::accumulate_datapoint(VnaDatapoint const &point, Cycle &cycl
   grow_cycle(cycle, index + 1);
   cycle.counts.at(index) += 1;
   cycle.frequencies.at(index) = static_cast<double>(point.frequency_or_us);
+  cycle.power_dbm.at(index) = static_cast<double>(point.cdbm) / 100.0; // the excitation the firmware reports per point
   if (cycle.zero_span) {
     cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
   }
@@ -95,11 +102,32 @@ void LibreVnaDevice::accumulate_result(SpectrumAnalyzerPoint const &point, Cycle
   if (cycle.zero_span) {
     cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
   }
-  cycle.level_sums.at(index) += point.levels.at(0); // port 1, linear, the device's receiver correction applied
+  cycle.level_sums.at(index) += point.levels.at(0);  // port 1, linear, the device's receiver correction applied
+  cycle.level2_sums.at(index) += point.levels.at(1); // port 2, trace[2] (librevna.md §2e)
   if (point.point_num + 1 == cycle.points) {
     cycle.passes += 1;
     cycle.next_point = 0;
   }
+}
+
+bool LibreVnaDevice::acquisition_limit_reached() const {
+  return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit;
+}
+
+Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
+  if ((!continuous && !armed) || acquisition_limit_reached()) {
+    // Nothing starts a cycle: no arm, or the limit is reached — the device is idle by then (the cycle ended with
+    // SetIdle) and acquire does its read passes (librevna.md §2d); a write of the limit or `continuous`, a mode
+    // switch or an arm starts the count over.
+    if (auto const done = read_pass(sink); !done.has_value()) {
+      return std::unexpected{done.error()};
+    }
+    return false;
+  }
+  if (auto const done = start_cycle(sink); !done.has_value()) {
+    return std::unexpected{done.error()};
+  }
+  return true;
 }
 
 Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
@@ -114,6 +142,8 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     pending.reset();
     sweeping = false;
   }
+  // The armed single sweep runs on the flow every sweep uses: the settings packet starts the sweep and the cycle
+  // ends with SetIdle. The firmware's standby flow was measured on the bench and not adopted (librevna.md §2d).
   Cycle cycle;
   cycle.started = steady_now();
   cycle.wall_started = std::chrono::system_clock::now();
@@ -122,9 +152,16 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   cycle.sequence = settings_sequence;
   cycle.settings = active();
   cycle.provenance = provenance_now();
-  cycle.channels = mode == Mode::vna ? sparameter_channels(cycle.settings.sparameters) : std::vector<std::string>{"trace[1]"};
-  cycle.zero_span = cycle.settings.start_hz == cycle.settings.stop_hz;
-  cycle.points = mode == Mode::vna ? cycle.settings.points : analyzer_points;
+  if (mode == Mode::vna) {
+    cycle.channels = sparameter_channels(cycle.settings.sparameters);
+  } else {
+    cycle.channels = cycle.settings.port2_trace ? std::vector<std::string>{"trace[1]", "trace[2]"} : std::vector<std::string>{"trace[1]"};
+  }
+  // The firmware's zero-span rule: the edges equal and the two excitations equal (FW VNA.cpp:217); in a power sweep
+  // the edges always are, so the rule is the power endpoints' equality (librevna.md §2d).
+  cycle.zero_span = cycle.settings.power_sweep ? cycle.settings.power_start_dbm == cycle.settings.power_stop_dbm
+                                               : cycle.settings.start_hz == cycle.settings.stop_hz;
+  cycle.points = cycle.settings.points;
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
   if (auto const done = command(sweep_packet(), &sink); !done.has_value()) {
     pending.reset();
@@ -185,11 +222,12 @@ Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
   pending.reset();
   sweeping = false;
   armed = false;
-  // The device goes idle, the stimulus off (librevna.md §2d); set_idle does not ask the caller's stop.
   if (auto const done = set_idle(); !done.has_value()) {
+    // The device goes idle, the stimulus off (librevna.md §2d); set_idle does not ask the caller's stop.
     return done;
   }
   sink.frame(build_frame(cycle, std::chrono::system_clock::now()));
+  ++frames_delivered;
   return {};
 }
 
@@ -222,7 +260,17 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
   frequencies.resize(size, nan());
   std::vector<double> times = cycle.times_us;
   times.resize(size, nan());
-  frame.x = cycle.zero_span ? time_axis(times) : frequency_axis(frequencies);
+  std::vector<double> powers = cycle.power_dbm;
+  powers.resize(size, nan());
+  // A power sweep's axis is the per-point excitation in dBm (librevna.md §2d); a log sweep's frequencies do not lie
+  // on a grid, so frequency_axis carries them as the device's list.
+  if (cycle.zero_span) {
+    frame.x = time_axis(times);
+  } else if (cycle.settings.power_sweep) {
+    frame.x = power_axis(powers);
+  } else {
+    frame.x = frequency_axis(frequencies);
+  }
   std::vector<std::uint32_t> counts = cycle.counts;
   counts.resize(size, 0);
   if (mode == Mode::vna) {
@@ -251,9 +299,23 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
       levels.push_back(to_dbm(held));
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
+    if (cycle.settings.port2_trace) {
+      // trace[2] is written fresh: the plugin's hold modes apply to trace[1] only (librevna.md §2e).
+      std::vector<double> level2_sums = cycle.level2_sums;
+      level2_sums.resize(size, 0);
+      auto const means2 = mean_per_point(level2_sums, counts);
+      std::vector<float> levels2;
+      levels2.reserve(size);
+      for (double const &mean : means2) {
+        levels2.push_back(to_dbm(static_cast<float>(mean)));
+      }
+      frame.channels.push_back(Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(levels2)});
+    }
   }
   frame.provenance = cycle.provenance;
-  frame.uncalibrated = mode == Mode::vna; // there is no error correction anywhere in the plugin until Q8
+  // There is no error correction anywhere in the plugin until Q8; in the analyzer mode the frame is uncalibrated
+  // while the receiver correction is off, because the device applies its stored table only with the bit (librevna.md §2d).
+  frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
   frame.overload = adc_overload;
   frame.complete = !cycle.lost;
   frame.gap = false;
@@ -287,11 +349,12 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
       return read_pass(sink); // the generator mode delivers no frames (librevna.md §2d)
     }
     if (!pending.has_value()) {
-      if (!continuous && !armed) {
-        return read_pass(sink);
+      auto const begun = begin_cycle(sink);
+      if (!begun.has_value()) {
+        return std::unexpected{begun.error()};
       }
-      if (auto const done = start_cycle(sink); !done.has_value()) {
-        return done;
+      if (!begun.value()) {
+        return {};
       }
     }
     auto const finished = wait_for_cycle(sink);

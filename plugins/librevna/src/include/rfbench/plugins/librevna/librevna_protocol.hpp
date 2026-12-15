@@ -236,7 +236,10 @@ struct SpectrumAnalyzerPoint {
 [[nodiscard]] std::optional<std::complex<double>> receiver_value(VnaDatapoint const &point, std::uint8_t stage, std::uint8_t mask);
 
 // The fields of a SweepSettings packet (2, 31 bytes), as the firmware struct lays them out (FW Protocol.hpp:155). The
-// plugin sends standby 0, sync 0, log 0 and dwell 0; suppress peaks and fixed power follow the GUI's defaults.
+// sync master and the sync mode stay 0 until the compound-device step (librevna.md §7); the standby bit stays 0 — the
+// firmware's standby flow was measured on the bench and not adopted (librevna.md §2d) — the log bit and the dwell time
+// follow `sweep.spacing` and `dwell_time`, and the fixed power and suppress peaks bits follow the GUI's derivation
+// (librevna.md §2e).
 struct SweepSettings {
   std::uint64_t f_start = 0;
   std::uint64_t f_stop = 0;
@@ -244,17 +247,20 @@ struct SweepSettings {
   std::uint32_t if_bandwidth = 0;
   std::int16_t cdbm_excitation_start = 0; // 1/100 dBm
   std::int16_t cdbm_excitation_stop = 0;
+  bool standby = false;
   bool suppress_peaks = true;
   bool fixed_power = true;
+  bool log_sweep = false;
   // bits 0-2 the stage count minus one, 3-5 port 1, 6-8 port 2, 9-11 port 3, 12-14 port 4 (FW Protocol.hpp:175)
   std::uint16_t stages_word = 0;
+  std::uint16_t dwell_time_us = 0;
 };
 
 [[nodiscard]] std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings);
 
 // The fields of a SpectrumAnalyzerSettings packet (13, 34 bytes), as the firmware struct lays them out
-// (FW Protocol.hpp:470). The plugin sends signal ID 0 and DFT 0 (librevna.md §3, Q7d/Q7e); the receiver correction is
-// on as the GUI sets it (GUI librevnadriver.cpp:572).
+// (FW Protocol.hpp:470). The signal ID and the DFT bit follow the GUI's defaults and derivation, the receiver and
+// source corrections the plugin's copies (librevna.md §2e); the sync mode and the sync master stay 0.
 struct SpectrumAnalyzerSettings {
   std::uint64_t f_start = 0;
   std::uint64_t f_stop = 0;
@@ -262,6 +268,8 @@ struct SpectrumAnalyzerSettings {
   std::uint16_t points = 0;
   std::uint8_t window = 0; // 0 none, 1 kaiser, 2 hann, 3 flattop (FW FPGA.hpp:98)
   std::uint8_t detector = 0; // 0 positive peak, 1 negative peak, 2 sample, 3 normal, 4 average (FW SpectrumAnalyzer.hpp:8)
+  bool signal_id = false;
+  bool use_dft = false;
   bool apply_receiver_correction = true;
   bool tracking_generator = false;
   bool apply_source_correction = false;
@@ -271,6 +279,47 @@ struct SpectrumAnalyzerSettings {
 };
 
 [[nodiscard]] std::vector<std::uint8_t> build_spectrum_analyzer_settings(SpectrumAnalyzerSettings const &settings);
+
+// The fields of a Reference packet (11, 5 bytes), as the firmware struct lays them out (FW Protocol.hpp:186; the
+// firmware's field name misspells "Output"). The firmware keeps the setting in RAM and applies it at its next
+// reference update (FW App.cpp:138, Hardware.cpp:378).
+struct ReferenceSettings {
+  std::uint32_t output_freq_hz = 0; // 0 disables the output
+  bool automatic_switch = false;    // switch to the external reference when one is detected
+  bool use_external_ref = false;    // force the external reference
+};
+
+[[nodiscard]] std::vector<std::uint8_t> build_reference(ReferenceSettings const &settings);
+
+// One point of a stored amplitude calibration table (18/19, 14 bytes; FW Protocol.hpp:519). The firmware sends the
+// port 1 and port 2 corrections only; port 3 and port 4 are trailing fields hardware 1 never fills, and the plugin
+// ignores them (FW Cal.cpp:112-116). The frequency counts 10 Hz steps, the corrections 0.01 dB (FW Cal.cpp:15-20).
+struct CalPoint {
+  std::uint8_t total_points = 0;
+  std::uint8_t point_num = 0;
+  std::uint32_t freq_lsb10hz = 0;
+  std::int16_t port1_dbm100 = 0;
+  std::int16_t port2_dbm100 = 0;
+};
+
+/**
+ * Parses one calibration point payload.
+ *
+ * @param payload the packet's bytes
+ *
+ * @return the fields, or Code::device_error when the payload is too short
+ */
+[[nodiscard]] device::Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload);
+
+/**
+ * Parses the FrequencyCorrection packet (22, 4 bytes): the stored TCXO correction in ppm as a float (FW
+ * Protocol.hpp:529, Cal.cpp:174).
+ *
+ * @param payload the packet's bytes
+ *
+ * @return the correction, or Code::device_error when the payload is too short
+ */
+[[nodiscard]] device::Result<float> parse_frequency_correction(std::span<std::uint8_t const> payload);
 
 // The fields of a Generator packet (12, 11 bytes), as the firmware struct lays them out (FW Protocol.hpp:192). The
 // amplitude correction is on as the GUI sets it (GUI librevnadriver.cpp:607).

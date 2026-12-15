@@ -19,8 +19,9 @@ namespace {
 constexpr std::uint8_t source_port1 = 0x01; // PacketConstants.h:42
 constexpr std::uint8_t source_port2 = 0x02;
 constexpr std::uint8_t source_reference = 0x10;
-constexpr double uniform_tolerance_hz = 1.0; // a frequency list this close to a grid is one
-constexpr double seconds_from_us = 1e-6;     // the device's zero-span times are in µs, the frame's axis is in s
+constexpr double uniform_tolerance_hz = 1.0;   // a frequency list this close to a grid is one
+constexpr double uniform_tolerance_db = 0.02;  // a power list this close to a grid is one (librevna.md §2d)
+constexpr double seconds_from_us = 1e-6;       // the device's zero-span times are in µs, the frame's axis is in s
 
 [[nodiscard]] std::complex<double> nan_value() {
   return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
@@ -112,6 +113,25 @@ Axis frequency_axis(std::span<double const> frequencies) {
     axis.points = Grid{.start = frequencies.front(), .stop = frequencies.back(), .count = static_cast<std::uint32_t>(frequencies.size())};
   } else {
     axis.points = std::vector<double>{frequencies.begin(), frequencies.end()};
+  }
+  return axis;
+}
+
+Axis power_axis(std::span<double const> powers_dbm) {
+  Axis axis;
+  axis.unit = "dBm";
+  if (powers_dbm.size() < 2) {
+    axis.points = std::vector<double>{powers_dbm.begin(), powers_dbm.end()};
+    return axis;
+  }
+  double const step = (powers_dbm.back() - powers_dbm.front()) / static_cast<double>(powers_dbm.size() - 1);
+  bool const uniform = std::ranges::all_of(enumerate(powers_dbm), [&](auto const &entry) {
+    return std::abs(std::get<1>(entry) - (powers_dbm.front() + (static_cast<double>(std::get<0>(entry)) * step))) <= uniform_tolerance_db;
+  });
+  if (uniform) {
+    axis.points = Grid{.start = powers_dbm.front(), .stop = powers_dbm.back(), .count = static_cast<std::uint32_t>(powers_dbm.size())};
+  } else {
+    axis.points = std::vector<double>{powers_dbm.begin(), powers_dbm.end()};
   }
   return axis;
 }

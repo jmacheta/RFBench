@@ -184,6 +184,29 @@ TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
   // A list that is no grid stays explicit.
   auto const ragged = frequency_axis({400000000.0, 460000000.0, 500000001.5});
   EXPECT_TRUE(std::holds_alternative<std::vector<double>>(ragged.points));
+
+  // A log sweep's frequencies do not lie on a grid: the axis carries the device's list (librevna.md §2d).
+  auto const log_spaced = frequency_axis({1000000.0, 3162277.0, 10000000.0, 31622776.0, 100000000.0});
+  EXPECT_TRUE(std::holds_alternative<std::vector<double>>(log_spaced.points));
+}
+
+// The power sweep's axis: the per-point excitation in dBm, a Grid while the points lie on one within 0.02 dB
+// (librevna.md §2d, FW VNA.cpp:226).
+TEST(LibreVna, APowerAxisCarriesTheExcitationInDbm) {
+  auto const uniform = power_axis({-30.0, -25.0, -20.0});
+  EXPECT_EQ(uniform.unit, "dBm");
+  auto const *grid = std::get_if<Grid>(&uniform.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, -30.0);
+  EXPECT_DOUBLE_EQ(grid->stop, -20.0);
+  EXPECT_EQ(grid->count, 3U);
+
+  // The firmware's 1/100 dBm walk stays on the grid within the 0.02 dB tolerance (FW VNA.cpp:226); a point off it
+  // keeps the axis explicit.
+  auto const stepped = power_axis({-30.0, -29.9, -29.8});
+  EXPECT_TRUE(std::holds_alternative<Grid>(stepped.points));
+  auto const ragged = power_axis({-30.0, -29.85, -29.6});
+  EXPECT_TRUE(std::holds_alternative<std::vector<double>>(ragged.points));
 }
 
 } // namespace

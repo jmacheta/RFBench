@@ -645,7 +645,7 @@ tests.
 
 The owner's idea (2026-12-11): a waterfall (spectrogram) of the trace stream under the spectrum plot, switchable per plot,
 drawn in the browser from the frames already received (canvas, one row per frame, colour scale tied to the level axis).
-Proposal and owner decision still owed; built after P5l.
+Built in P5ws-1 (`WaterfallView.svelte`, the waterfall view of a trace tile with its display settings per panel).
 
 ### P5g — Data path throughput
 
@@ -752,6 +752,22 @@ Extensions:
   `TRIG_ForceTrigger` are not offered (no shared id). The FSH follows with the tag on its existing `trigger.source`/
   `trigger.slope` — its ids did not change, so its tests and recordings do not. The web UI shows the trigger through the
   tags only and a waiting device shows its note (`waiting for trigger`, webui.md). Presets: not now (owner).
+- Q7d + Q7e: the audit's remaining LibreVNA rows on the native driver. [ ] (design fixed in the documents 2026-12-14;
+  the code, the bench run and one review round are the step). Delivers, per the owner's decisions of 2026-12-13 (every
+  audit row as a parameter, read-only value or action with shared ids where device model §5 has one; the stored
+  calibration-table and frequency-correction writes stay never-send; compound devices, sync and the four stages go to a
+  separate step that needs two units; the tracking-generator normalisation is Q6's data − memory): the VNA's log sweep
+  (`sweep.spacing`), power sweep (`sweep.type` `power` with `sweep.stimulus_frequency` and `sweep.power_start/stop`, the
+  frame's `x` in dBm), dwell time (`dwell_time`), fixed power and suppress peaks (`sweep.fixed_power`,
+  `sweep.suppress_peaks`); the plugin's own acquisition limit (`acquisition.limit`: delivered frames per continuous run —
+  the audit's `VNA:ACQ:LIMit` is the graph-limit PASS/FAIL query); armed single sweeps on standby + `InitiateSweep`
+  (adopted only if the bench shows lower latency); the analyzer's signal ID (`signal_id`, default the GUI's on), DFT
+  mode (`dft_mode`, the GUI's derivation), settable point count, PORT2 trace (`trace[2].enabled`, a schema change as in
+  sim), ARC/ASC choice (`apply_receiver_correction`, `apply_source_correction`); the reference in and out
+  (`clock.source` — the shared id device model §5 Reference fixes, the FSH's, the RSA's and the SDRs' — and `reference.output`); read-only
+  `temperature.source/lo/cpu`, `frequency.correction` (ppm) and the stored amplitude tables
+  (`calibration.source`/`calibration.receiver`). Signal ID first: the §6 GUI comparison repeats with the signal ID on in
+  both and the +9.15 dB offset must close or be explained (librevna.md §6); audit rows closed in audit/librevna.md.
 - Q7f: SDR receive controls (LimeSDR, LibreSDR) through the Soapy seam and libiio. [x] 5e80788 (2026-12-14; design fixed in the
   documents; the code, the bench run and one review round are done in this step). Delivers, per the
   owner's decisions (soapy.md §2a, §2b, §3b step 4, §4, §6f, §7; the audit rows closed in limesdr.md and libresdr.md):
@@ -822,6 +838,7 @@ Extensions:
   settings and their refusals, the legacy migration, the per-trace header, the store's trace), Vitest for the panel
   models and Playwright e2e (`traces.spec.ts`: the Traces tab, overlay vs split, a marker on trace 2); each new test
   break-checked once.
+- Q13: code coverage measurement and the report of the real gaps. [x] ea768b9 (2026-12-15)
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]

@@ -19,17 +19,6 @@ using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 using namespace std::chrono_literals;
 
-// The packets of one type the plugin sent.
-std::vector<Packet> sent_of_type(Session const &session, PacketType type) {
-  std::vector<Packet> found;
-  for (Packet const &packet : session.fake->sent_packets()) {
-    if (packet.type == type) {
-      found.push_back(packet);
-    }
-  }
-  return found;
-}
-
 TEST(LibreVna, ALibreVnaWindowEntriesActInRequestOrder) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -126,12 +115,16 @@ TEST(LibreVna, ALibreVnaWriteRefusesFaultyEntries) {
   EXPECT_EQ(report.value().results.at(3).outcome, Outcome::rejected); // not one of the choices
   EXPECT_EQ(report.value().results.at(4).outcome, Outcome::rejected); // "other" is gone with the GUI's traces
   EXPECT_EQ(report.value().results.at(5).outcome, Outcome::rejected); // the analyzer's id in the network analyzer mode
-  // The analyzer refuses a point count other than 1001.
+  // The analyzer's point count is settable since Q7e: 500 applies, and a count outside the range coerces (librevna.md §2c).
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
   auto const points = session.write({{"sweep.points", std::int64_t{500}}});
   ASSERT_TRUE(points.has_value());
-  EXPECT_EQ(points.value().results.front().outcome, Outcome::rejected);
-  EXPECT_NE(points.value().results.front().message.find("1001"), std::string::npos);
+  EXPECT_EQ(points.value().results.front().outcome, Outcome::applied);
+  EXPECT_EQ(std::get<std::int64_t>(*find_value(points.value().changed, "sweep.points")), 500);
+  auto const coerced = session.write({{"sweep.points", std::int64_t{1}}});
+  ASSERT_TRUE(coerced.has_value());
+  EXPECT_EQ(coerced.value().results.front().outcome, Outcome::coerced);
+  EXPECT_EQ(std::get<std::int64_t>(*find_value(coerced.value().changed, "sweep.points")), 2);
 }
 
 TEST(LibreVna, ALibreVnaModeSwitchSendsSetIdleAndChangesTheSchema) {
@@ -285,13 +278,171 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   auto const overloaded = session.read({"status.adc_overload"});
   ASSERT_TRUE(overloaded.has_value());
   EXPECT_TRUE(std::get<bool>(overloaded.value().front().second));
-  // read({}) asks for the status too, and an unknown id is refused without a packet.
+  // read({}) asks for the status, both stored tables and the frequency correction (librevna.md §2f), and an unknown
+  // id is refused without a packet.
   auto const everything = session.read_all();
   ASSERT_TRUE(everything.has_value());
-  EXPECT_EQ(session.fake->sent_packets().size(), before + 3U);
+  EXPECT_EQ(session.fake->sent_packets().size(), before + 6U);
   auto const unknown = session.read({"banana"});
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
+}
+
+// The Q7d/Q7e settings: every entry applies and reads back, and the coercions are the clamps of librevna.md §2a.
+TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.spacing", text("log")}, {"sweep.type", text("power")}, {"sweep.stimulus_frequency", 2.4e9},
+                     {"sweep.power_start", -35.0}, {"sweep.power_stop", -15.0}, {"sweep.fixed_power", false},
+                     {"sweep.suppress_peaks", false}, {"dwell_time", 0.001}, {"acquisition.limit", std::int64_t{10}}},
+           "the new settings");
+  auto const back = session.read({"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start",
+                                  "sweep.power_stop", "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit"});
+  ASSERT_TRUE(back.has_value());
+  EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "sweep.spacing")), "log");
+  EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "sweep.type")), "power");
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(back.value(), "sweep.stimulus_frequency")), 2.4e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(back.value(), "sweep.power_start")), -35.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(back.value(), "sweep.power_stop")), -15.0);
+  EXPECT_FALSE(std::get<bool>(*find_value(back.value(), "sweep.fixed_power")));
+  EXPECT_FALSE(std::get<bool>(*find_value(back.value(), "sweep.suppress_peaks")));
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(back.value(), "dwell_time")), 0.001);
+  EXPECT_EQ(std::get<std::int64_t>(*find_value(back.value(), "acquisition.limit")), 10);
+  // The coercions: the dwell beyond the device's limit, the limit beyond its range, the power outside the levels.
+  auto const coerced = session.write({{"dwell_time", 1.0}, {"acquisition.limit", std::int64_t{99999}}, {"sweep.power_start", -90.0}});
+  ASSERT_TRUE(coerced.has_value());
+  for (auto const &result : coerced.value().results) {
+    EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
+  }
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "dwell_time")), 10239e-6);
+  EXPECT_EQ(std::get<std::int64_t>(read_one(session, "acquisition.limit")), 65535);
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.power_start")), -40.0);
+  // The analyzer's Q7e settings, and the ids of the other mode are refused.
+  write_ok(session, {{"mode", text("analyzer")}}, "the mode");
+  write_ok(session, {{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false},
+                     {"apply_source_correction", true}},
+           "the analyzer settings");
+  auto const sa_back = session.read({"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction"});
+  ASSERT_TRUE(sa_back.has_value());
+  EXPECT_FALSE(std::get<bool>(*find_value(sa_back.value(), "signal_id")));
+  EXPECT_FALSE(std::get<bool>(*find_value(sa_back.value(), "dft_mode")));
+  EXPECT_FALSE(std::get<bool>(*find_value(sa_back.value(), "apply_receiver_correction")));
+  EXPECT_TRUE(std::get<bool>(*find_value(sa_back.value(), "apply_source_correction")));
+  EXPECT_EQ(find_parameter(session.device->schema(), "sweep.spacing"), nullptr);
+}
+
+// The bits the plugin derives go out as the GUI derives them (librevna.md §2e): the fixed power bit with the two
+// excitation levels' equality, the DFT bit with the tracking generator off, a non-zero span and the RBW at most
+// 3 kHz, the signal ID, ARC and ASC bits with their copies.
+TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"dwell_time", 0.0005}}, "the sweep");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.fake->dwell_us, 500); // the dwell time rides the settings packet
+  EXPECT_TRUE(session.fake->fixed_power); // the parameter is on and the one stimulus level makes the levels equal
+  EXPECT_TRUE(session.fake->suppress_peaks);
+  EXPECT_FALSE(session.fake->log_sweep);
+  write_ok(session, {{"sweep.type", text("power")}, {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}}, "the power sweep");
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_FALSE(session.fake->fixed_power); // the two excitation levels differ, as the GUI's derivation clears the bit
+  write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
+  session.sink.request_after_frames(3, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.fake->sa_signal_id); // the GUI's default is on
+  EXPECT_TRUE(session.fake->sa_arc);
+  EXPECT_FALSE(session.fake->sa_asc);
+  EXPECT_FALSE(session.fake->sa_use_dft); // the analyzer's 10 kHz RBW is above the 3 kHz limit
+  write_ok(session, {{"rbw", 1e3}}, "the narrow RBW");
+  session.sink.request_after_frames(4, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.fake->sa_use_dft); // the tracking generator off, the span non-zero, the RBW at most 3 kHz
+  write_ok(session, {{"generator.output", true}}, "the tracking generator");
+  session.sink.request_after_frames(5, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_FALSE(session.fake->sa_use_dft); // the tracking generator turns the bit off (GUI librevnadriver.cpp:568)
+  write_ok(session, {{"apply_source_correction", true}}, "the source correction");
+  session.sink.request_after_frames(6, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.fake->sa_asc);
+}
+
+// The reference write sends one Reference packet with both values (librevna.md §2c).
+TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const &fake = *session.fake;
+  write_ok(session, {{"clock.source", text("external")}, {"reference.output", text("10")}}, "the reference");
+  EXPECT_EQ(fake.reference_sends, 1);
+  EXPECT_EQ(fake.reference_freq, 10000000U);
+  EXPECT_TRUE(fake.reference_external);
+  EXPECT_FALSE(fake.reference_auto);
+  write_ok(session, {{"clock.source", text("auto")}}, "the automatic switch");
+  EXPECT_EQ(fake.reference_sends, 2);
+  EXPECT_TRUE(fake.reference_auto);
+  EXPECT_FALSE(fake.reference_external);
+  write_ok(session, {{"clock.source", text("internal")}, {"reference.output", text("0")}}, "internal, output off");
+  EXPECT_EQ(fake.reference_sends, 3);
+  EXPECT_EQ(fake.reference_freq, 0U);
+  EXPECT_FALSE(fake.reference_auto);
+  EXPECT_FALSE(fake.reference_external);
+  auto const back = session.read({"clock.source", "reference.output"});
+  ASSERT_TRUE(back.has_value());
+  EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "clock.source")), "internal");
+  EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "reference.output")), "0");
+  write_ok(session, {{"reference.output", text("100")}}, "the 100 MHz output");
+  EXPECT_EQ(fake.reference_freq, 100000000U);
+}
+
+// trace[2].enabled is a schema change: the stream's channels follow, as the sim's does (librevna.md §2c).
+TEST(LibreVna, ATrace2EnableChangesTheSchemaAndTheChannels) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}}, "the mode");
+  auto const report = session.write({{"trace[2].enabled", true}});
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report.value().schema_changed);
+  EXPECT_EQ(session.device->schema().streams.front().channels, (std::vector<std::string>{"trace[1]", "trace[2]"}));
+  EXPECT_TRUE(std::get<bool>(read_one(session, "trace[2].enabled")));
+  auto const same = session.write({{"trace[2].enabled", true}});
+  ASSERT_TRUE(same.has_value());
+  EXPECT_FALSE(same.value().schema_changed); // the value did not change
+  // In the network analyzer mode the id belongs to no schema and is refused.
+  write_ok(session, {{"mode", text("network_analyzer")}}, "the mode back");
+  auto const refused = session.write({{"trace[2].enabled", true}});
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ(refused.value().results.front().outcome, Outcome::rejected);
+}
+
+// The reads fetch the stored tables and the frequency correction into the copies (librevna.md §2c).
+TEST(LibreVna, AReadFetchesTheStoredTablesAndTheCorrection) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  session.fake->source_cal = {{200000000, 50, -25}}; // 2 GHz in 10 Hz steps, +0.5 dB, −0.25 dB
+  session.fake->frequency_correction_ppm = 1.25F;
+  auto const table = read_one(session, "calibration.source");
+  ASSERT_TRUE(std::holds_alternative<Table>(table)) << "the source table reads as a table";
+  auto const &rows = std::get<Table>(table).rows;
+  ASSERT_EQ(rows.size(), 1U);
+  EXPECT_DOUBLE_EQ(std::get<double>(rows.at(0).at(0)), 2e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(rows.at(0).at(1)), 0.5);
+  EXPECT_DOUBLE_EQ(std::get<double>(rows.at(0).at(2)), -0.25);
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "frequency.correction")), 1.25);
+  // The receiver table keeps the firmware's default: one point at 1 GHz with no corrections (FW Cal.cpp:61).
+  auto const receiver = read_one(session, "calibration.receiver");
+  ASSERT_TRUE(std::holds_alternative<Table>(receiver));
+  auto const &default_rows = std::get<Table>(receiver).rows;
+  ASSERT_EQ(default_rows.size(), 1U);
+  EXPECT_DOUBLE_EQ(std::get<double>(default_rows.at(0).at(0)), 1e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(default_rows.at(0).at(1)), 0.0);
+  // The temperatures come with the status packet the read sends.
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 30.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.lo")), 31.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.cpu")), 32.0);
+  session.fake->temp_source = 41;
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 41.0);
 }
 
 TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {
