@@ -752,7 +752,7 @@ Extensions:
   `TRIG_ForceTrigger` are not offered (no shared id). The FSH follows with the tag on its existing `trigger.source`/
   `trigger.slope` — its ids did not change, so its tests and recordings do not. The web UI shows the trigger through the
   tags only and a waiting device shows its note (`waiting for trigger`, webui.md). Presets: not now (owner).
-- Q7d + Q7e: the audit's remaining LibreVNA rows on the native driver. [ ] (design fixed in the documents 2026-12-14;
+- Q7d + Q7e: the audit's remaining LibreVNA rows on the native driver. [x] adaa892 (2026-12-15) (design fixed in the documents 2026-12-14;
   the code, the bench run and one review round are the step). Delivers, per the owner's decisions of 2026-12-13 (every
   audit row as a parameter, read-only value or action with shared ids where device model §5 has one; the stored
   calibration-table and frequency-correction writes stay never-send; compound devices, sync and the four stages go to a
