@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -74,8 +75,12 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
     }
     auto const now = clock.now();
     if (acquiring && now - last_report >= report_every) {
-      progress.report(std::min(max_report_fraction, std::chrono::duration<double>(now - acquisition.start).count() / acquisition.estimate_s),
-                      "acquiring");
+      if (read_back.trigger_mode == v::triggered && now >= expected_end) { // past its estimate a triggered sweep waits for the trigger
+        progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger"); // as the fsh plugin reports it
+      } else {
+        progress.report(std::min(max_report_fraction, std::chrono::duration<double>(now - acquisition.start).count() / acquisition.estimate_s),
+                        "acquiring");
+      }
       last_report = now;
     }
     if (ready) {

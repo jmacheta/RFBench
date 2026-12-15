@@ -40,9 +40,10 @@ constexpr std::array<char const *, 7> acquisition_flag_ids_for_test = {"status.a
 // Records what the plugin tells its caller; stop_requested follows a script.
 class Probe final : public Sink {
 public:
-  void report(double fraction, [[maybe_unused]] std::string_view note) override {
+  void report(double fraction, std::string_view note) override {
     std::scoped_lock const lock{mutex};
     reported_fractions.push_back(fraction);
+    reported_notes.emplace_back(note);
   }
   void busy_until(SteadyTime end, std::string_view note) override {
     std::scoped_lock const lock{mutex};
@@ -90,6 +91,10 @@ public:
     std::scoped_lock const lock{mutex};
     return reported_fractions;
   }
+  [[nodiscard]] std::vector<std::string> report_notes() const {
+    std::scoped_lock const lock{mutex};
+    return reported_notes;
+  }
   [[nodiscard]] std::vector<std::pair<SteadyTime, std::string>> busy() const {
     std::scoped_lock const lock{mutex};
     return busy_announcements;
@@ -108,6 +113,7 @@ private:
   std::function<StopReason()> stop_script;
   std::vector<Frame> received_frames;
   std::vector<double> reported_fractions;
+  std::vector<std::string> reported_notes;
   std::vector<std::pair<SteadyTime, std::string>> busy_announcements;
   std::vector<std::pair<Values, std::uint64_t>> reported_changes;
   int not_busy_calls = 0;
@@ -1610,6 +1616,8 @@ TEST_F(Rsa, ARsaTriggeredAcquisitionWaitsWithoutBlockingAndAReadEndsIt) {
   ASSERT_TRUE(dev().acquire(probe).has_value()) << "a trigger wait is not an error";
   EXPECT_LT(clock.now() - start, 10s) << "acquire returned within the trigger wait slice";
   EXPECT_TRUE(probe.frames().empty());
+  EXPECT_EQ(probe.report_notes().back(), "waiting for trigger") << "past its estimate the wait is reported as a trigger wait";
+  EXPECT_TRUE(std::isnan(probe.reports().back()));
   ASSERT_TRUE(dev().acquire(probe).has_value());
   EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 1) << "the same acquisition is waited for again";
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));

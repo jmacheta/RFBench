@@ -11,6 +11,8 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <format>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -18,6 +20,7 @@
 #include <ranges>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -106,6 +109,38 @@ v::ReturnStatus guarded_disconnect() {
   return guard().real.DEVICE_Disconnect();
 }
 
+// Total time and count of the vendor calls of one frame (the frame-rate measurement, rsa.md §5).
+struct CallTimes {
+  std::map<std::string, std::pair<double, std::size_t>> totals; // name -> total ms, calls
+};
+CallTimes &call_times() {
+  static CallTimes instance;
+  return instance;
+}
+template <class Function> auto timed(char const *name, Function call) {
+  auto const start = std::chrono::steady_clock::now();
+  auto const status = call();
+  auto &entry = call_times().totals[name];
+  entry.first += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  ++entry.second;
+  return status;
+}
+v::ReturnStatus timed_acquire() {
+  return timed("acquire", [] { return guard().real.SPECTRUM_AcquireTrace(); });
+}
+v::ReturnStatus timed_wait(int timeout_ms, bool *ready) {
+  return timed("wait", [&] { return guard().real.SPECTRUM_WaitForTraceReady(timeout_ms, ready); });
+}
+v::ReturnStatus timed_trace(v::SpectrumTraces trace, int max_points, float *data, int *out) {
+  return timed("trace", [&] { return guard().real.SPECTRUM_GetTrace(trace, max_points, data, out); });
+}
+v::ReturnStatus timed_info(v::Spectrum_TraceInfo *info) {
+  return timed("info", [&] { return guard().real.SPECTRUM_GetTraceInfo(info); });
+}
+v::ReturnStatus timed_event(int event, bool *occurred, std::uint64_t *timestamp) {
+  return timed("event", [&] { return guard().real.DEVICE_GetEventStatus(event, occurred, timestamp); });
+}
+
 Api guarded(Api real) {
   guard().real = real;
   {
@@ -119,6 +154,11 @@ Api guarded(Api real) {
   real.GNSS_SetAntennaPower = &guarded_gnss;
   real.DEVICE_Stop = &guarded_stop;
   real.DEVICE_Disconnect = &guarded_disconnect;
+  real.SPECTRUM_AcquireTrace = &timed_acquire;
+  real.SPECTRUM_WaitForTraceReady = &timed_wait;
+  real.SPECTRUM_GetTrace = &timed_trace;
+  real.SPECTRUM_GetTraceInfo = &timed_info;
+  real.DEVICE_GetEventStatus = &timed_event;
   return real;
 }
 
@@ -998,6 +1038,139 @@ TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
   std::println("[reference] external with nothing at the input: {}", external->results.at(0).message);
   EXPECT_NE(external->results.at(0).outcome, Outcome::applied) << "the bench has no reference at the input";
   EXPECT_EQ(source_after(), "internal");
+}
+
+// The frame-rate matrix of rsa.md §5 (Q-RSA phase B): for each row the settings are written, the frames of up to
+// `window` seconds are timed, and the vendor calls of the pipeline are totalled per frame. RFBENCH_RSA_RATE names the
+// group of rows (span, trigger, preamp, traces, points); the generator runs at -20 dBm through the loopback.
+struct RateRow {
+  std::string label;
+  Values settings;
+  double min_fps = 0; // a row the plugin must keep fast: spans up to 40 MHz
+};
+
+TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
+  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
+  if (!loopback.has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  char const *const group_env = std::getenv("RFBENCH_RSA_RATE");
+  std::string const group = group_env != nullptr ? group_env : "span"; // the other groups are bench probes, run by hand
+  auto const base = [](double center, double span, double rbw) {
+    return Values{{Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"rbw"}, Value{rbw}}};
+  };
+  auto const with = [](Values values, Values more) {
+    values.insert(values.end(), more.begin(), more.end());
+    return values;
+  };
+  // The sweep entries come first: SPECTRUM_SetSettings is sent at the position of the first entry that shares it (rsa.md §2e), and a
+  // span wider than twice the old center would fail with 1104 before the center write.
+  std::vector<RateRow> rows;
+  Values const clean{{Id{"trigger.mode"}, Value{"auto"}}, {Id{"preamp"}, Value{false}}, {Id{"trace[2].enabled"}, Value{false}},
+                     {Id{"trace[3].enabled"}, Value{false}}, {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                     {Id{"ref_level"}, Value{-30.0}}};
+  if (group == "span") {
+    for (auto const &[span, center, rbws] : std::vector<std::tuple<double, double, std::vector<double>>>{
+             {1e6, 1e9, {1e3, 10e3}}, {40e6, 1e9, {10e3, 100e3, 1e6}}, {1e9, 1.5e9, {100e3, 1e6}},
+             {1.5e9, 1.5e9, {100e3, 1e6}}, {6e9, 3.2e9, {1e6}}}) {
+      for (double const rbw : rbws) {
+        rows.push_back({std::format("span {:g} Hz rbw {:g} Hz", span, rbw), with(base(center, span, rbw), clean), span <= 40e6 ? 50.0 : 0.0});
+      }
+    }
+  } else if (group == "trigger") {
+    for (double const span : {10e6, 1e9}) {
+      auto const b = with(clean, base(1e9, span, 100e3));
+      rows.push_back({std::format("span {:g} free run", span), b});
+      rows.push_back({std::format("span {:g} normal video -60 dBm", span),
+                      with(b, {{Id{"trigger.source"}, Value{"video"}}, {Id{"trigger.slope"}, Value{"rising"}},
+                               {Id{"trigger.level"}, Value{-60.0}}, {Id{"trigger.mode"}, Value{"normal"}}})});
+    }
+  } else if (group == "preamp") {
+    for (double const span : {10e6, 1e9}) {
+      for (bool const preamp : {false, true}) {
+        rows.push_back({std::format("span {:g} preamp {}", span, preamp), with(with(clean, base(1e9, span, 100e3)), {{Id{"preamp"}, Value{preamp}}})});
+      }
+    }
+  } else if (group == "traces") {
+    for (double const span : {10e6, 1e9}) {
+      auto const b = with(clean, base(1e9, span, 100e3));
+      rows.push_back({std::format("span {:g} trace 1", span), b});
+      rows.push_back({std::format("span {:g} traces 1+2", span), with(b, {{Id{"trace[2].enabled"}, Value{true}}})});
+      rows.push_back({std::format("span {:g} traces 1+2+3", span),
+                      with(b, {{Id{"trace[2].enabled"}, Value{true}}, {Id{"trace[3].enabled"}, Value{true}}})});
+    }
+  } else if (group == "levels") {
+    auto const b = with(clean, base(1.5e9, 1.5e9, 100e3));
+    for (bool const preamp : {false, true}) {
+      for (double const level : {0.0, -30.0, -50.0}) {
+        rows.push_back({std::format("1.5 GHz preamp {} ref {:g} dBm", preamp, level),
+                        with(b, {{Id{"preamp"}, Value{preamp}}, {Id{"ref_level"}, Value{level}}})});
+      }
+    }
+  } else if (group == "points") {
+    for (std::int64_t const points : {801, 4001, 64001}) {
+      rows.push_back({std::format("span 10e6 points {}", points), with(with(clean, base(1e9, 10e6, 100e3)), {{Id{"sweep.points"}, Value{points}}})});
+    }
+  }
+  open();
+  GeneratorOff const off{*device};
+  ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
+  if (group == "rawwait") { // one long SPECTRUM_WaitForTraceReady against the plugin's 40 ms slices
+    for (double const span : {1e9, 1.5e9}) {
+      ASSERT_TRUE(write_ok(with(clean, base(1e9, span, 100e3)), "raw").has_value());
+      auto &real = guard().real;
+      ASSERT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
+      ASSERT_EQ(real.DEVICE_Run(), v::noError);
+      for (int const slice : {5000, 40, 5000, 40}) {
+        auto const began = std::chrono::steady_clock::now();
+        ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
+        bool ready = false;
+        while (!ready) {
+          ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(slice, &ready), v::noError);
+        }
+        std::println("[rate] span {:g} wait slice {} ms: {:.0f} ms", span, slice,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+      }
+      ASSERT_EQ(real.DEVICE_Stop(), v::noError);
+    }
+    return;
+  }
+  std::println("[rate] {:<42} {:>6} {:>10} {:>8} | per frame ms: {:>8} {:>8} {:>8} {:>7} {:>7}", "row", "frames", "frame ms", "fps",
+               "acquire", "wait", "trace", "info", "events");
+  for (auto const &row : rows) {
+    auto const report = write_ok(row.settings, row.label.c_str());
+    if (!report.has_value()) {
+      continue;
+    }
+    auto const first = next_frame(report->settings_sequence, 40s);
+    if (!first.has_value()) {
+      continue;
+    }
+    call_times().totals.clear();
+    auto const have = sink.frames().size();
+    auto const began = std::chrono::steady_clock::now();
+    sink.script([&] {
+      return (sink.frames().size() >= have + 20 || std::chrono::steady_clock::now() - began > 8s) ? StopReason::pause : StopReason::none;
+    });
+    auto const result = device->acquire(sink);
+    auto const elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    EXPECT_TRUE(result.has_value());
+    auto const count = std::max<std::size_t>(1, sink.frames().size() - have);
+    double started_to_ready_ms = 0; // the plugin's own acquisition time of each frame: arm to trace read
+    auto const frames = sink.frames();
+    for (std::size_t index = have; index < frames.size(); ++index) {
+      started_to_ready_ms += std::chrono::duration<double, std::milli>(frames[index].time - frames[index].time_start).count();
+    }
+    started_to_ready_ms /= static_cast<double>(count);
+    auto const per_frame = [&](char const *name) { return call_times().totals[name].first / static_cast<double>(count); };
+    if (row.min_fps > 0) {
+      EXPECT_GE(1000.0 * static_cast<double>(count) / elapsed, row.min_fps) << row.label;
+    }
+    std::println("[rate] {:<42} {:>6} {:>10.1f} {:>8.2f} acq {:>8.1f} first {:>8.0f} | {:>8.1f} {:>8.1f} {:>8.1f} {:>7.2f} {:>7.2f}", row.label, sink.frames().size() - have,
+                 elapsed / static_cast<double>(count), 1000.0 * static_cast<double>(count) / elapsed, started_to_ready_ms,
+                 std::chrono::duration<double, std::milli>(first->time - first->time_start).count(), per_frame("acquire"), per_frame("wait"),
+                 per_frame("trace"), per_frame("info"), per_frame("event"));
+  }
 }
 
 } // namespace
