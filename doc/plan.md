@@ -853,6 +853,22 @@ Extensions:
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback, and the RSA's DPX spectrum
   and spectrogram (Q7j, owner 2026-12-14: one design for the spectrogram and persistence views). Last but one. [ ]
 - Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
+- P7b: FSH network analyzer mode and tracking generator. [x] 9518e8c 2e693fe (2026-12-15)
+  Per the owner's goals (fsh.md §2–§5): `mode` becomes writable to `network_analyzer` (`INST NAN`; the mode switch of
+  fsh.md §2b, 12–16 s in the recordings, 3.7–11.6 s on the 2026-12-15 bench, M31; the limit stays 18 s); the NAN schema
+  carries `sweep.start/stop` (100 kHz to min(8 GHz, the top)), `sweep.points` 631, `if_bandwidth` (`BAND`),
+  `s_parameters.select` (`transmission` S12 / `reflection` S22 through `MEAS:FUNC:SEL`, the port-2 direction — the
+  device refuses S11/S21, M35), `generator.level` (`SOUR:TG:POW`, −40..0 dBm; no `generator.output`: the stimulus is on
+  while the sweep runs, device model §5) and `calibration.active` (`CAL:MODE?`/`CAL:STAT?`; the bench runs its factory
+  calibration, M38 — the FSH's calibration is never run or written, the standing bench rule; the data is factory-corrected
+  and usable as a ratio, M37, so Q8's "if the FSH gives uncorrected data" is not met for this unit); the stream `s_parameters`
+  carries one complex channel assembled from `MEAS:FORM MPH`'s `TRACE1` magnitudes (dB) and `TRACE2` phases (degrees)
+  with the `STAT:QUES` flags (M34); `SOUR:TG:AUTO ON` keeps the TG tracking (M33). Markers in `NAN` are layer 2's
+  (Q6/Q7m); the native measurements are Q9's; the web UI shows the stream through the existing VNA views. Bench evidence
+  2026-12-15 (fsh.md §3 M29–M40; the probe logs in `~/Dokumenty/strata/p7b_probe/`): the task's advanced item "TG reads
+  its level minus ~10 dB in SAN" is not runnable as written — the TG is a NAN-only subsystem (M30) and the FSH reports
+  the factory-corrected ratio, independent of the TG level (M37) — so the advanced test asserts the thru's S12 median
+  within −10 ± 1.5 dB and its spread below 1.5 dB in `NAN` instead.
 
 Owner 2026-12-13 on the audit and the research: the proposed order stands (Q7: trigger on tinySA and RSA, SDR receive
 controls, LibreVNA SCPI extras first, then the rest of doc/audit/README.md Q7a–Q7l; Q9: Q9a–Q9d after Q5 and Q6, then
@@ -865,7 +881,6 @@ undecided, not now.
 | Step | Scope |
 | --- | --- |
 | P7a | Done: 9ef4b50 and the review fixes 5794558. R&S FSH20 plugin `fsh` in spectrum mode over SCPI/TCP, as [fsh.md](plugins/fsh.md) specifies; 30 unit and 10 hardware tests; M1–M9 measured into fsh.md. No deviations beyond recording timing |
-| P7b | FSH network analyzer mode and tracking generator, markers and native measurements |
 | P8 | Spectrum from IQ in layer 2 (the SoapySDR plugin is P5i/P5q) |
 | P9 | Moved to P5r (LibreVNA plugin) |
 | P10a | Done: deb87fd and the review fixes after it. Tektronix RSA plugin `rsa`, in-process, as [rsa.md](plugins/rsa.md) specifies; 33 unit and 10 hardware tests. Deviation: the generator-off bound is 20 dB below the peak plus a flat spectrum (noise peaks reach −75 dBm) |
