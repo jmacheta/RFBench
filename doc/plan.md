@@ -857,6 +857,12 @@ Extensions:
 - Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). [ ]
 - Q16: markers placed and dragged by hand must be intuitive; two Peak markers with Track must not sit on the same
   peak (owner 2026-12-15). With the W1 layout step. [ ]
+- W4: the web UI menus after the owner's prototype review (2026-12-15; prototype build/w3ux approved with corrections;
+  research doc/research/webui_layout.md). W4a: page shell (General card, no title bar or preset row), rail hidden by
+  default as an overlay, tile device names, readout corner with every marker, common chips in the device's menu order,
+  aligned grid, auto+value lines, SI text inputs. [ ] W4b: Traces (device traces, "+ Add trace" server traces with
+  math, memories), Markers chip (sections, Clear all, chain rule), Measure only measurements, FSH schema gaps. [ ]
+  Open: stable device ids (plugin/serial) proposed in build/w2ux/variants.md, owner undecided.
 - Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
   it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
   the level nears the device's maximum safe input; one shared tag in device_model.md first, then plugins and the web UI. [ ]
