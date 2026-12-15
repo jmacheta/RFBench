@@ -35,6 +35,13 @@ if (RFBENCH_TESTS)
   target_compile_definitions(rfbench_ut_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>")
   gtest_discover_tests(rfbench_ut_rsa)
 
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline fake, label conformance
+  add_executable(rfbench_conformance_rsa tests/conformance.cpp)
+  target_link_libraries(rfbench_conformance_rsa PRIVATE rfbench_rsa rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>")
+  add_dependencies(rfbench_conformance_rsa rfbench_plugin_rsa)
+  gtest_discover_tests(rfbench_conformance_rsa PROPERTIES LABELS conformance)
+
   add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
   target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;

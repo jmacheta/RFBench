@@ -51,6 +51,15 @@ if (RFBENCH_TESTS)
     RFBENCH_UT_MODULE_LIBREVNA="$<TARGET_FILE:rfbench_plugin_librevna>")
   gtest_discover_tests(rfbench_ut_librevna)
 
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline fake, label conformance
+  add_executable(rfbench_conformance_librevna tests/conformance.cpp)
+  target_include_directories(rfbench_conformance_librevna PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
+  target_link_libraries(rfbench_conformance_librevna PRIVATE rfbench_librevna rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_librevna PRIVATE
+    RFBENCH_UT_MODULE_LIBREVNA="$<TARGET_FILE:rfbench_plugin_librevna>")
+  add_dependencies(rfbench_conformance_librevna rfbench_plugin_librevna)
+  gtest_discover_tests(rfbench_conformance_librevna PROPERTIES LABELS conformance)
+
   add_executable(rfbench_hw_librevna tests/hw_librevna.cpp)
   target_include_directories(rfbench_hw_librevna PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_link_libraries(rfbench_hw_librevna PRIVATE rfbench_librevna rfbench_test_support GTest::gtest_main)

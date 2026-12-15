@@ -32,4 +32,11 @@ if (RFBENCH_TESTS)
   target_link_libraries(rfbench_ut_sim PRIVATE rfbench_sim GTest::gtest_main)
   target_compile_definitions(rfbench_ut_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")
   gtest_discover_tests(rfbench_ut_sim)
+
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline devices, label conformance
+  add_executable(rfbench_conformance_sim tests/conformance.cpp)
+  target_link_libraries(rfbench_conformance_sim PRIVATE rfbench_sim rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")
+  add_dependencies(rfbench_conformance_sim rfbench_plugin_sim)
+  gtest_discover_tests(rfbench_conformance_sim PROPERTIES LABELS conformance)
 endif ()

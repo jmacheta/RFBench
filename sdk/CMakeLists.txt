@@ -3,3 +3,4 @@
 add_subdirectory(transport)
 add_subdirectory(device)
 add_subdirectory(test_support)
+add_subdirectory(conformance)

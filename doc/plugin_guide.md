@@ -14,6 +14,7 @@ plugins/<name>/
   src/include_private/    the private header: the device class, the inline helpers, the using-declarations
   tests/
     ut_<name>.cpp         unit tests on recorded sessions (replay), no hardware
+    conformance.cpp       the fixture of the conformance suite (below), label "conformance"
     hw_<name>.cpp         hardware tests, label "hardware"
     data/*.jsonl          recorded sessions
 doc/plugins/<name>.md     the device: identity, connection, schema table, quirks, coverage, tests
@@ -76,3 +77,61 @@ pass `transport::replay(file)`.
 - Never open a port or address that discovery did not match, and never probe ports on a timer.
 - The plugin keeps a copy of what it set only for values the device cannot report; everything else is read from the device.
 - No exceptions escape plugin methods; return `Error`.
+
+## Conformance suite
+
+`sdk/conformance/` (library `rfbench_conformance`, linking GTest) runs eight parameterised checks on the device a plugin
+opens offline, from the plugin's `tests/conformance.cpp`. It needs no hardware and runs in the normal test run under the
+ctest label `conformance`.
+
+| # | Check | Device model | Call order | What it checks |
+| --- | --- | --- | --- | --- |
+| 1 | Schema | §3, §5 | `schema()`, which sends nothing; `read` of the `unit.power` choice | ids unique; `min ≤ max` and `step ≥ 0` on ranges; `ranges` and `allowed` only on integer and real; `choices` only on choice, non-empty, with unique ids; `columns` only on table; tags only from §5 with the id, unit and `shapes_data` §5 fixes, except the fixture's `shapes_data_deviations`; `group` and `parent` name existing groups, and so do the `group` of streams and actions. The unit of `spectrum.ref_level` is the `tag_value` of the choice `read` returns for `unit.power`, or else the fixture's `level_unit` (§5: dBm for the analyzers, dBFS for the SDRs) |
+| 2 | Open and close change nothing | §4 | `open`, `close` | every command in `sent` is in the fixture's `read_only` list |
+| 3 | Read | §2, §3, §4.2 | `read({})`, then `read` of one id | every readable id reads a value of its type inside its `ranges` (edges with the fixture's `tolerance`), in `allowed` when `allowed` is non-empty, or among the choices; no value (`std::monostate`, §2) is allowed on any id |
+| 4 | Write | §4.2, §6.1 | per safe id: a one-entry `write` of the safe value; then, per id, a one-entry `write` of the out-of-range value and one of the unknown id | an applied write's `changed` carries the read-back; the settings sequence after a safe write is strictly greater than the previous one (baseline: 1 after `open`, §6.1) when a `shapes_data` value changed, and unchanged otherwise; the safe value differs from the value read after `open`; an out-of-range value is `coerced` and the read-back equals the nearest range limit, or `rejected`; during the out-of-range writes answered `rejected` and the unknown-id write, `sent` grows only by `read_only` commands or by the `rejected_after_send` command for that id; an unknown id and a choice's unknown option are `rejected` and send nothing |
+| 5 | Acquire | §4.5, §6 | `write` of the `running` values, then `run` of its `action` if it names one, then `acquire` until the first frame, then `idle` | frames carry the stream ids of the schema; each channel holds `x.count` values (`x.count × y.count` for 2-D data); the `x` unit is the fixture's unit for the stream; a frame's `settings_sequence` is at most the latest sequence the suite saw (from `WriteReport` or `changed`, 1 when none) |
+| 6 | Stop | §4.1, §4.4, §4.5 | `write` and `run` as check 5, `acquire`, then the stop after the first frame (for `cancel`: `run` of `cancel_action`, the stop after its first progress report) | `idle`, `pause` and `close` end `acquire`; after `pause` the next `acquire` delivers a frame; `cancel` ends the action with `Code::cancelled`; each within `stop_limit`; a stop with no frame within `first_frame_limit`, or for `cancel` no progress report within it, fails |
+| 7 | Errors | §4, §4.1, §4.6 | every call above | no exception leaves a call |
+| 8 | Module ABI | §9, §10 | `PluginLibrary::load`, `driver()`, `discover` | the module loads; its driver reports the plugin's name; `discover` with a context whose deadline has passed returns without opening a device |
+
+Check 2 compares the command strings `sent` returns, exactly. The `read_only` entries are the commands that only read or
+change no state the user sees, each with the plugin-document reference that says so for a non-query.
+
+The float tolerance of check 3 is the fixture's `tolerance` (`{absolute, relative, doc}`, default 1e-6 and 1e-9); the device model states none. A fixture may give its own value with
+a plugin-document reference.
+
+### Fixture
+
+`tests/conformance.cpp` builds one `Fixture` per offline device and expands the suite. The check is passed to `open` as a
+`Check` enum, so a replay device picks the recording of that check's sequence; a device with no recording of it opts out
+of that check with the reason "no recording of the check's sequence".
+
+```cpp
+std::vector<rfbench::conformance::Fixture> fixtures() { /* ... */ }
+RFBENCH_CONFORMANCE_SUITE(fixtures)
+```
+
+| Field | Content |
+| --- | --- |
+| `label`, `name`, `module` | the device's label (its gtest name: `sim_analyzer`), the plugin name, the built module (`RFBENCH_UT_MODULE_<P>`) |
+| `open(Check)` | opens the device for that check, with the suite's `Host` and `Progress` |
+| `sent` | `std::function<std::vector<std::string>()>`: the commands sent, with their arguments; absent for a device without a call log |
+| `read_only` | `{command, doc}` pairs: the commands that only read or change no user-visible state |
+| `safe_writes` | per id: the value to write, an out-of-range value if the type has one, and the plugin-document reference for each |
+| `rejected_after_send` | list of `{id, command, doc}`, one per id the device answers with its own error to an out-of-range value |
+| `running` | a set of values that put the device into the run state of §4.5, and an optional `action` to `run` after them |
+| `level_unit` | `{unit, doc}`: the level unit when the schema has no `unit.power`, or when the offline device cannot answer the read of it (a replay holds no such read) |
+| `tolerance` | `{absolute, relative, doc}`: the float tolerance of check 3, default 1e-6 and 1e-9 |
+| `x_units` | the `x` unit per stream |
+| `shapes_data_deviations` | `{id, shapes_data, doc}`: ids whose `shapes_data` differs from the §5 default for their tag |
+| `cancel_action` | `{id, arguments}` of an action that must be `long_running` and `cancellable` (§4.4); absent when the plugin has none |
+| `stop_limit` | default 500 ms, from the stop request to the return; a larger value states the number and its protocol fact |
+| `first_frame_limit` | default 30 s: the time a stop waits for its first frame or progress report |
+| `opt_outs` | `{check, part, reason}`: `part` is `""` for the whole check, or `"cancel"` for the cancel part of check 6 |
+
+### Opting out
+
+A plugin opts out of a check, or of the `cancel` part of check 6, with one line of reason in `opt_outs`, like a NOLINT: the
+device-model section or the plugin-document section it differs by. Checks 7 and 8 take no opt-out, and a check is never
+weakened to make a plugin pass.

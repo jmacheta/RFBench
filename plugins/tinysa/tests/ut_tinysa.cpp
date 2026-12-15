@@ -21,6 +21,8 @@
 
 #include <gtest/gtest.h>
 
+#include "spy.hpp"
+
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
@@ -219,31 +221,7 @@ std::unique_ptr<Session> open_session(char const *name) {
   return session;
 }
 
-// A stream that logs every write and every reply around a replay, so a test can check what the plugin sent (§5: "sent"
-// means the spy's log, as the FSH tests do). The replay itself refuses a write the recording does not hold.
-class SpyStream final : public transport::Stream {
-public:
-  explicit SpyStream(std::unique_ptr<transport::Stream> inner_stream) : inner{std::move(inner_stream)} {}
-
-  transport::Result<void> write(std::string_view data) override {
-    writes.emplace_back(data);
-    return inner->write(data);
-  }
-  transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
-    auto reply = inner->read_until(delimiter, timeout);
-    if (reply.has_value()) {
-      replies.push_back(*reply);
-    }
-    return reply;
-  }
-  void discard_input() override { inner->discard_input(); }
-
-  std::vector<std::string> writes;
-  std::vector<std::string> replies;
-
-private:
-  std::unique_ptr<transport::Stream> inner;
-};
+using rfbench::tinysa_spy::SpyStream;
 
 // A stream that answers each written command from a map, for the tests whose commands no recording holds (§5).
 class ScriptedStream final : public transport::Stream {

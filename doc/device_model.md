@@ -43,7 +43,7 @@ using Value = std::variant<std::monostate, bool, std::int64_t, double, std::stri
 using Values = std::vector<std::pair<Id, Value>>;   // ordered; at most one entry per id
 ```
 
-- `std::monostate` means "no value" (a read-only value the device does not report now, e.g. a battery level on mains).
+- `std::monostate` means "no value": a value the device does not report now (e.g. a battery level on mains, or a setting the device has no value for until written).
 - A `choice` parameter carries its option id as `std::string`.
 - Numbers are in the parameter's unit (§3). Frequencies are `double` Hz.
 - Construct values explicitly (`Value{std::string{"auto"}}`, `Value{2.0}`), never from `const char*`.

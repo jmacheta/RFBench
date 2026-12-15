@@ -37,6 +37,16 @@ if (RFBENCH_TESTS)
     RFBENCH_UT_MODULE_FSH="$<TARGET_FILE:rfbench_plugin_fsh>")
   gtest_discover_tests(rfbench_ut_fsh)
 
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the replayed sessions, label conformance
+  add_executable(rfbench_conformance_fsh tests/conformance.cpp)
+  target_include_directories(rfbench_conformance_fsh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(rfbench_conformance_fsh PRIVATE rfbench_fsh rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_fsh PRIVATE
+    RFBENCH_UT_FSH_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+    RFBENCH_UT_MODULE_FSH="$<TARGET_FILE:rfbench_plugin_fsh>")
+  add_dependencies(rfbench_conformance_fsh rfbench_plugin_fsh)
+  gtest_discover_tests(rfbench_conformance_fsh PROPERTIES LABELS conformance)
+
   add_executable(rfbench_hw_fsh tests/hw_fsh.cpp)
   target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;

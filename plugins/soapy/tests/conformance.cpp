@@ -1,0 +1,71 @@
+// The conformance suite on the soapy plugin's offline device: the Lime behind the fake Soapy of fake_soapy.hpp. The fake's
+// call log is the calls the plugin made, each with its direction, and the fixture reads it.
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fake_soapy.hpp"
+#include "rfbench/conformance/suite.hpp"
+#include "rfbench/device/clock.hpp"
+#include "rfbench/plugins/soapy/soapy_device.hpp"
+
+namespace {
+
+using rfbench::conformance::Check;
+using rfbench::conformance::Fixture;
+using rfbench::device::Value;
+using rfbench::plugins::soapy::fake::fake;
+
+// The calls that only read: the discovery and identity of the device, its ranges and the current settings (soapy.md §2a).
+std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
+  std::vector<rfbench::conformance::ReadOnlyCommand> commands;
+  for (char const *name : {"driver_key", "hardware_key", "hardware_info"}) {
+    commands.push_back({name, "soapy.md §2a"});
+  }
+  for (char const *name : {"num_channels", "frequency_range", "sample_rate_range", "bandwidth_range", "gain_range", "gain_range_element",
+                           "list_gains", "list_antennas", "get_frequency", "get_sample_rate", "get_bandwidth", "get_gain",
+                           "get_gain_element", "get_antenna", "has_dc_offset_mode", "get_dc_offset_mode", "has_dc_offset",
+                           "get_dc_offset", "list_sensors", "sensor_info", "list_sensors_channel", "sensor_info_channel", "has_iq_balance",
+                           "get_iq_balance", "has_gain_mode", "list_clock_sources", "get_clock_source", "get_reference_clock_rate",
+                           "get_master_clock_rate", "read_device_setting", "read_setting", "iio_device_attr_read", "iio_channel_attr_read"}) {
+    for (char const *direction : {"", " 0", " 1"}) {
+      commands.push_back({std::string{name} + direction, "soapy.md §2a"});
+    }
+  }
+  return commands;
+}
+
+std::vector<Fixture> fixtures() {
+  static rfbench::device::SteadyClock const clock;
+
+  Fixture fixture;
+  fixture.label = "soapy_lime";
+  fixture.name = "soapy";
+  fixture.module = RFBENCH_UT_MODULE_SOAPY;
+  fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
+  };
+  fixture.sent = [] {
+    std::vector<std::string> log;
+    for (auto const &call : fake().calls()) {
+      log.push_back(call.direction < 0 ? call.method : call.method + " " + std::to_string(call.direction));
+    }
+    return log;
+  };
+  fixture.read_only = read_only_commands();
+  fixture.x_units = {{"spectrum", "Hz"}, {"trace", "Hz"}, {"iq", "s"}};
+  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBFS", .doc = "device model §5 (SDRs: dBFS)"};
+  fixture.shapes_data_deviations = {{"ref_level", false, "device model §5: ref_level on an SDR is a display value"}};
+  fixture.safe_writes = {
+      {"sweep.center", Value{101.0e6}, Value{1.0e12}, "soapy.md §3"},
+      {"display.range", Value{80.0}, std::nullopt, "soapy.md §3"},
+      {"ref_level", Value{-25.0}, std::nullopt, "soapy.md §3"},
+  };
+  fixture.opt_outs = {{Check::stop, "cancel", "the soapy plugin has no long-running action (soapy.md §3)"}};
+  return {fixture};
+}
+
+} // namespace
+
+RFBENCH_CONFORMANCE_SUITE(fixtures);

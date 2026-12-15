@@ -68,11 +68,12 @@ void SimDevice::clear_busy(Progress &progress) {
 
 StopReason SimDevice::wait_until(SteadyTime deadline, Progress &progress) {
   for (;;) {
-    if (clock.now() >= deadline) {
-      return StopReason::none;
-    }
+    // the stop is asked first: a deadline the device has already passed must not hide a cancel (device model §4.1)
     if (StopReason const stop = progress.stop_requested(); stop != StopReason::none) {
       return stop;
+    }
+    if (clock.now() >= deadline) {
+      return StopReason::none;
     }
     std::this_thread::sleep_for(wait_slice);
   }

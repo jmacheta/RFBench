@@ -1,0 +1,73 @@
+// The conformance suite on the RSA507A's offline device: the scripted fake of the vendor library (fake_rsa.hpp). The fake's
+// call log is every vendor call with its arguments, and the fixture reads it.
+
+#include <chrono>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fake_rsa.hpp"
+#include "rfbench/conformance/suite.hpp"
+#include "rfbench/device/clock.hpp"
+#include "rfbench/plugins/rsa/rsa_device.hpp"
+
+namespace {
+
+using rfbench::conformance::Check;
+using rfbench::conformance::Fixture;
+using rfbench::device::Value;
+using rfbench::plugins::rsa::fake::fake;
+using rfbench::plugins::rsa::fake::make_api;
+
+// The getters of the vendor library and the connection calls: they read, or change nothing the user sees (rsa.md §2d, §2e).
+std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
+  std::vector<rfbench::conformance::ReadOnlyCommand> commands;
+  commands.push_back({"DEVICE_Connect(1)", "rsa.md §2d"});
+  commands.push_back({"SPECTRUM_GetTraceType(0)", "rsa.md §2e"});
+  commands.push_back({"SPECTRUM_GetTraceType(1)", "rsa.md §2e"});
+  commands.push_back({"SPECTRUM_GetTraceType(2)", "rsa.md §2e"});
+  for (char const *name : {"DEVICE_Disconnect", "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_GetErrorString",
+                           "DEVICE_GetEventStatus", "DEVICE_GetInfo", "DEVICE_GetOverTemperatureStatus", "POWER_GetStatus",
+                           "REFTIME_GetReferenceTimeSource", "SPECTRUM_GetLimits", "SPECTRUM_GetSettings", "SPECTRUM_GetTraceInfo", "ALIGN_GetAlignmentNeeded", "ALIGN_GetWarmupStatus", "CONFIG_GetAutoAttenuationEnable",
+                           "CONFIG_GetCenterFreq", "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetExternalRefFrequency",
+                           "CONFIG_GetFrequencyReferenceSource", "CONFIG_GetMaxCenterFreq", "CONFIG_GetMinCenterFreq",
+                           "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetReferenceLevel", "CONFIG_GetRFAttenuator",
+                           "CONFIG_GetRFPreampEnable", "CONFIG_GetStatusGnssFreqRefCorrection", "CONFIG_GetStatusGnssTimeRefAlign",
+                           "GNSS_GetAntennaPower", "GNSS_GetEnable", "GNSS_GetHwInstalled", "GNSS_GetNavMessageData", "GNSS_GetSatSystem",
+                           "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerMode", "TRIG_GetTriggerPositionPercent", "TRIG_GetTriggerSource",
+                           "TRIG_GetTriggerTransition", "TRKGEN_GetEnable", "TRKGEN_GetHwInstalled", "TRKGEN_GetOutputLevel"}) {
+    commands.push_back({name, "rsa.md §2e"});
+  }
+  return commands;
+}
+
+std::vector<Fixture> fixtures() {
+  static rfbench::device::SteadyClock const clock;
+
+  Fixture fixture;
+  fixture.label = "rsa";
+  fixture.name = "rsa";
+  fixture.module = RFBENCH_UT_MODULE_RSA;
+  fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    fake().reset();
+    fake().settings.vbw = 1000.0; // the fake starts with VBW 0, outside the range the library reports (rsa.md §4)
+    return rfbench::plugins::rsa::open_rsa(make_api(), "B010676", host, progress, clock);
+  };
+  fixture.sent = [] { return fake().calls(); };
+  fixture.read_only = read_only_commands();
+  fixture.x_units = {{"spectrum", "Hz"}};
+  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md §4 (ref_level)"};
+  fixture.shapes_data_deviations = {{"ref_level", true, "rsa.md §4: ref_level sets the input range"}};
+  fixture.safe_writes = {
+      {"attenuation.auto", Value{false}, std::nullopt, "rsa.md §4"},
+      {"attenuation", Value{10.0}, std::nullopt, "rsa.md §4"},
+      {"rbw", Value{100.0e3}, Value{1.0e12}, "rsa.md §4"},
+      {"ref_level", Value{-30.0}, std::nullopt, "rsa.md §4"},
+  };
+  fixture.opt_outs = {{Check::stop, "cancel", "no long-running action: single_sweep arms and returns (device model §4.5), align is not long-running (rsa.md §2i)"}};
+  return {fixture};
+}
+
+} // namespace
+
+RFBENCH_CONFORMANCE_SUITE(fixtures);

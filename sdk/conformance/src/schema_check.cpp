@@ -1,0 +1,215 @@
+// Check 1: the schema of the device against device model §3, §5 and §7, and the call that reads its level unit.
+
+#include <algorithm>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/conformance/checks.hpp"
+#include "rfbench/conformance/session.hpp"
+
+namespace rfbench::conformance {
+
+namespace {
+
+using device::Parameter;
+using device::Schema;
+using device::Type;
+
+// One row of device model §5: the tag, the ids it may carry (trace and transducer indices are written [n]), its unit ("*"
+// when it varies), and its shapes_data (1 yes, 0 no, -1 set by the fixture, as ref_level is).
+struct TagRow {
+  std::string_view tag;
+  std::vector<std::string_view> ids;
+  std::string_view unit;
+  int shapes;
+};
+
+std::vector<TagRow> const &tag_table() {
+  static std::vector<TagRow> const table{
+      {"spectrum.start", {"sweep.start"}, "Hz", 1},
+      {"spectrum.stop", {"sweep.stop"}, "Hz", 1},
+      {"spectrum.center", {"sweep.center"}, "Hz", 1},
+      {"spectrum.span", {"sweep.span"}, "Hz", 1},
+      {"spectrum.points", {"sweep.points"}, "", 1},
+      {"spectrum.rbw", {"rbw"}, "Hz", 1},
+      {"spectrum.vbw", {"vbw"}, "Hz", 1},
+      {"spectrum.enbw_ratio", {"enbw_ratio"}, "", 0},
+      {"spectrum.detector", {"detector", "trace[n].detector"}, "", 1},
+      {"spectrum.trace_mode", {"trace[n].mode"}, "", 1},
+      {"spectrum.average_count", {"trace[n].average_count"}, "", 1},
+      {"spectrum.trace_enabled", {"trace[n].enabled"}, "", 1},
+      {"spectrum.sweep_time", {"sweep_time"}, "s", 1},
+      {"spectrum.level_unit", {"unit.power"}, "", 1},
+      {"spectrum.ref_level", {"ref_level"}, "*", -1},
+      {"spectrum.display_range", {"display.range"}, "dB", 0},
+      {"spectrum.attenuation", {"attenuation"}, "dB", 1},
+      {"spectrum.preamp", {"preamp"}, "", 1},
+      {"spectrum.continuous", {"continuous"}, "", 0},
+      {"spectrum.trigger", {"trigger.mode", "trigger.source", "trigger.level", "trigger.slope", "trigger.position"}, "*", 1},
+      {"correction.transducer", {"correction.transducer[n].state", "correction.transducer[n].select", "correction.transducer[n].unit"}, "", 1},
+      {"device.position", {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}, "*", 0},
+      {"device.mode", {"mode"}, "", 1},
+      {"generator.frequency", {"generator.frequency"}, "Hz", 1},
+      {"generator.level", {"generator.level"}, "dBm", 1},
+      {"generator.output", {"generator.output"}, "", 1},
+      {"vna.if_bandwidth", {"if_bandwidth"}, "Hz", 1},
+      {"vna.parameters", {"s_parameters.select"}, "", 1},
+      {"vna.calibration", {"calibration.active"}, "", 1},
+  };
+  return table;
+}
+
+// The id with every [digits] written as [n], so that trace[2].mode matches trace[n].mode.
+std::string normalized(std::string_view id) {
+  std::string out;
+  while (!id.empty()) {
+    auto const open = id.find('[');
+    if (open == std::string_view::npos) {
+      out += id;
+      break;
+    }
+    auto const close = id.find(']', open);
+    out += id.substr(0, open);
+    out += "[n]";
+    if (close == std::string_view::npos) {
+      break;
+    }
+    id.remove_prefix(close + 1);
+  }
+  return out;
+}
+
+// Whether a parameter's range or allowed values, choices and columns fit its type.
+void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-function-cognitive-complexity): one check per field and type rule of device model §3, read top to bottom
+  bool const numeric = parameter.type == Type::integer || parameter.type == Type::real;
+  if (!numeric) {
+    EXPECT_TRUE(parameter.ranges.empty()) << parameter.id << ": ranges on a non-numeric parameter";
+    EXPECT_TRUE(parameter.allowed.empty()) << parameter.id << ": allowed values on a non-numeric parameter";
+  }
+  for (auto const &range : parameter.ranges) {
+    EXPECT_LE(range.min, range.max) << parameter.id << ": a range with min above max";
+    EXPECT_GE(range.step, 0) << parameter.id << ": a range with a negative step";
+  }
+  if (parameter.type == Type::choice) {
+    EXPECT_FALSE(parameter.choices.empty()) << parameter.id << ": a choice parameter without choices";
+    std::set<std::string> ids;
+    for (auto const &choice : parameter.choices) {
+      ids.insert(choice.id);
+    }
+    EXPECT_EQ(ids.size(), parameter.choices.size()) << parameter.id << ": two choices share an id";
+  } else {
+    EXPECT_TRUE(parameter.choices.empty()) << parameter.id << ": choices on a non-choice parameter";
+  }
+  if (parameter.type != Type::table) {
+    EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
+  }
+}
+
+// The unit of ref_level: the tag_value of the choice the device reports for unit.power, else the fixture's level unit.
+std::optional<std::string> level_unit(Session &session, Schema const &schema) {
+  bool const has_unit_power = std::ranges::any_of(schema.parameters, [](Parameter const &entry) { return entry.id == "unit.power"; });
+  if (!has_unit_power) {
+    if (session.fixture().level_unit.has_value()) {
+      return session.fixture().level_unit->unit;
+    }
+    return std::nullopt;
+  }
+  auto values = session.read({"unit.power"});
+  if (!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
+    // a replay holds no read of unit.power: the fixture's level unit stands in (the plugin document states it)
+    return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
+  }
+  auto const &current = std::get<std::string>(values->front().second);
+  auto const parameter = std::ranges::find(schema.parameters, std::string{"unit.power"}, &Parameter::id);
+  auto const choice = std::ranges::find(parameter->choices, current, &device::Choice::id);
+  if (choice == parameter->choices.end()) {
+    return std::nullopt;
+  }
+  return choice->tag_value;
+}
+
+} // namespace
+
+void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per schema rule of device model §3 and §5, sharing one session and one schema
+  Session session{fixture, Check::schema};
+  if (!session.opened()) {
+    return;
+  }
+  auto const sent_before = session.sent();
+  Schema const schema = session.schema();
+  if (session.has_log()) {
+    EXPECT_EQ(session.sent(), sent_before) << "schema() sends a command";
+  }
+
+  std::set<std::string> ids;
+  for (auto const &parameter : schema.parameters) {
+    EXPECT_TRUE(ids.insert(parameter.id).second) << "parameter id " << parameter.id << " is not unique";
+    check_fields_fit_type(parameter);
+  }
+  std::set<std::string> groups;
+  for (auto const &group : schema.groups) {
+    EXPECT_TRUE(groups.insert(group.id).second) << "group id " << group.id << " is not unique";
+  }
+  for (auto const &group : schema.groups) {
+    EXPECT_TRUE(group.parent.empty() || groups.contains(group.parent)) << "group " << group.id << " has no parent " << group.parent;
+  }
+  for (auto const &parameter : schema.parameters) {
+    EXPECT_TRUE(parameter.group.empty() || groups.contains(parameter.group)) << parameter.id << " names no group " << parameter.group;
+  }
+  for (auto const &action : schema.actions) {
+    EXPECT_TRUE(action.group.empty() || groups.contains(action.group)) << action.id << " names no group " << action.group;
+  }
+  for (auto const &stream : schema.streams) {
+    EXPECT_TRUE(stream.group.empty() || groups.contains(stream.group)) << stream.id << " names no group " << stream.group;
+  }
+
+  auto const &table = tag_table();
+  std::optional<std::optional<std::string>> ref_unit;   // computed on first use: nullopt-of-optional means none
+  for (auto const &parameter : schema.parameters) {
+    if (parameter.tag.empty()) {
+      continue;
+    }
+    auto const row = std::ranges::find(table, parameter.tag, &TagRow::tag);
+    if (row == table.end()) {
+      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << ", which device model §5 does not define";
+      continue;
+    }
+    auto const id = normalized(parameter.id);
+    EXPECT_TRUE(std::ranges::contains(row->ids, id)) << parameter.id << " carries tag " << parameter.tag << " but its id is not one §5 names";
+    if (parameter.tag == "spectrum.ref_level") {
+      if (!ref_unit.has_value()) {
+        ref_unit = level_unit(session, schema);
+      }
+      EXPECT_TRUE(ref_unit->has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
+      if (ref_unit->has_value()) {
+        EXPECT_EQ(parameter.unit, **ref_unit) << parameter.id << " has the wrong unit";
+      }
+    } else if (row->unit != "*") {
+      EXPECT_EQ(parameter.unit, row->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
+    }
+    auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
+    bool expected = row->shapes == 1;
+    if (override != fixture.shapes_data_deviations.end()) {
+      expected = override->shapes_data;
+    } else if (row->shapes == -1) {
+      ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
+      continue;
+    }
+    EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+  }
+
+  std::set<std::string> action_ids;
+  for (auto const &action : schema.actions) {
+    EXPECT_TRUE(action_ids.insert(action.id).second) << "action id " << action.id << " is not unique";
+  }
+  std::set<std::string> stream_ids;
+  for (auto const &stream : schema.streams) {
+    EXPECT_TRUE(stream_ids.insert(stream.id).second) << "stream id " << stream.id << " is not unique";
+  }
+}
+
+} // namespace rfbench::conformance

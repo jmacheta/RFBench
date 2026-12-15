@@ -38,6 +38,13 @@ if (RFBENCH_TESTS)
   # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
   gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)
 
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline fake, label conformance
+  add_executable(rfbench_conformance_soapy tests/conformance.cpp)
+  target_link_libraries(rfbench_conformance_soapy PRIVATE rfbench_soapy rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")
+  add_dependencies(rfbench_conformance_soapy rfbench_plugin_soapy)
+  gtest_discover_tests(rfbench_conformance_soapy PROPERTIES LABELS conformance TIMEOUT 60)
+
   # hardware rules of doc/development/hardware_bench.md: the label, a time limit, and hw_long on the rate-stepping
   # tests — the plutosdr ladder runs CF32 and CS16, 10 s a step (doc/plugins/soapy.md §6e); the advanced tier (plan
   # P5h2) carries hardware_rf and is registered separately below. The filters are suite-scoped (a "-" pattern is

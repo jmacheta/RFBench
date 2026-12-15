@@ -38,6 +38,16 @@ if (RFBENCH_TESTS)
     RFBENCH_UT_MODULE_TINYSA="$<TARGET_FILE:rfbench_plugin_tinysa>")
   gtest_discover_tests(rfbench_ut_tinysa)
 
+  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the replayed sessions, label conformance
+  add_executable(rfbench_conformance_tinysa tests/conformance.cpp)
+  target_include_directories(rfbench_conformance_tinysa PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(rfbench_conformance_tinysa PRIVATE rfbench_tinysa rfbench_conformance GTest::gtest_main)
+  target_compile_definitions(rfbench_conformance_tinysa PRIVATE
+    RFBENCH_UT_TINYSA_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+    RFBENCH_UT_MODULE_TINYSA="$<TARGET_FILE:rfbench_plugin_tinysa>")
+  add_dependencies(rfbench_conformance_tinysa rfbench_plugin_tinysa)
+  gtest_discover_tests(rfbench_conformance_tinysa PROPERTIES LABELS conformance)
+
   add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
   target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
   # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
