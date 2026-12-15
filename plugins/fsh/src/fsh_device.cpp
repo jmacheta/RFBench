@@ -86,25 +86,35 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
   if (!mode.has_value()) {
     return std::unexpected(mode.error());
   }
-  if (*mode != "SAN") {
-    if (auto const switched = opened->mode_switch(progress, "SAN"); !switched.has_value()) {
-      return std::unexpected(switched.error());
+  // The open changes no state, the mode included (fsh.md §2b): the plugin works in both modes and reads the one it finds.
+  if (*mode != "SAN" && *mode != "NAN") {
+    return std::unexpected(device_error(mode_message(*mode), "mode"));
+  }
+  if (*mode == "NAN") {
+    opened->mode = "network_analyzer";
+    opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query (fsh.md §3, M39)
+    if (auto const ok = opened->read_nan_settings(); !ok.has_value()) {
+      return std::unexpected(ok.error());
     }
-  }
-  // The open sends no state-changing command besides the mode switch and the transducer catalog's directory writes,
-  // which step 6 restores (fsh.md §2b): INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need
-  // them, and the instrument keeps the settings it holds.
-  if (auto const ok = opened->read_settings(); !ok.has_value()) {
-    return std::unexpected(ok.error());
-  }
-  if (auto const ok = opened->read_power(); !ok.has_value()) {
-    return std::unexpected(ok.error());
-  }
-  if (auto const ok = opened->read_transducers(); !ok.has_value()) { // §2b step 6: the catalog, the selections, the states
-    return std::unexpected(ok.error());
-  }
-  if (auto const ok = opened->read_gps(); !ok.has_value()) { // §2b step 7: the state, and the position when connected
-    return std::unexpected(ok.error());
+    if (auto const ok = opened->read_power(); !ok.has_value()) {
+      return std::unexpected(ok.error());
+    }
+  } else {
+    // The open sends no state-changing command besides the transducer catalog's directory writes, which step 6
+    // restores (fsh.md §2b): INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the
+    // instrument keeps the settings it holds.
+    if (auto const ok = opened->read_settings(); !ok.has_value()) {
+      return std::unexpected(ok.error());
+    }
+    if (auto const ok = opened->read_power(); !ok.has_value()) {
+      return std::unexpected(ok.error());
+    }
+    if (auto const ok = opened->read_transducers(); !ok.has_value()) { // §2b step 6: the catalog, the selections, the states
+      return std::unexpected(ok.error());
+    }
+    if (auto const ok = opened->read_gps(); !ok.has_value()) { // §2b step 7: the state, and the position when connected
+      return std::unexpected(ok.error());
+    }
   }
   opened->built_schema = opened->build_schema();
   opened->last_status = std::chrono::steady_clock::now();

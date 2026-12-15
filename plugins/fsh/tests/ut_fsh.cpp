@@ -7,10 +7,13 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <deque>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
+#include <map>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -299,13 +302,12 @@ public:
       open_message = replayed.error().message;
       return;
     }
-    auto opened = open_fsh(std::make_unique<SpyStream>(std::move(*replayed), spy_log), host, test_sink, options);
-    if (!opened.has_value()) {
-      open_code = opened.error().code;
-      open_message = opened.error().message;
-      return;
-    }
-    opened_device = std::move(*opened);
+    open_on(std::move(*replayed), options);
+  }
+  // A session on a stream the test scripts (FakeFsh) instead of a recording.
+  explicit Session(std::unique_ptr<transport::Stream> stream, FshOptions options = default_options())
+      : spy_log{std::make_shared<SpyLog>()}, test_sink{spy_log} {
+    open_on(std::move(stream), options);
   }
 
   static FshOptions default_options() {
@@ -337,6 +339,16 @@ public:
   }
 
 private:
+  void open_on(std::unique_ptr<transport::Stream> stream, FshOptions const &options) {
+    auto opened = open_fsh(std::make_unique<SpyStream>(std::move(stream), spy_log), host, test_sink, options);
+    if (!opened.has_value()) {
+      open_code = opened.error().code;
+      open_message = opened.error().message;
+      return;
+    }
+    opened_device = std::move(*opened);
+  }
+
   QuietHost host;
   std::shared_ptr<SpyLog> spy_log;
   TestSink test_sink;
@@ -392,6 +404,129 @@ constexpr char const *nan_settings_query_text =
 // The thirteen-value network analyzer status poll of §2d: the two flags and the eleven settings fields.
 constexpr char const *nan_status_poll_text =
     "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?\n";
+
+// The text of the field `key` of one recording line (`"key":"…"`), its JSON escapes undone.
+std::string recorded_field(std::string const &line, std::string const &key) {
+  auto const begin = line.find("\"" + key + "\":\"");
+  std::string out;
+  if (begin == std::string::npos) {
+    return out;
+  }
+  for (std::size_t at = begin + key.size() + 4; at < line.size() && line[at] != '"'; ++at) {
+    if (line[at] != '\\') {
+      out += line[at];
+      continue;
+    }
+    ++at;
+    out += line[at] == 'n' ? '\n' : line[at]; // the recordings hold only the escapes n, quote and backslash
+  }
+  return out;
+}
+
+// The first answer each recorded session gives to each command, the command without its newline.
+std::map<std::string, std::string> recorded_answers(std::initializer_list<char const *> names) {
+  std::map<std::string, std::string> answers;
+  for (char const *name : names) {
+    std::ifstream input{recording(name)};
+    std::optional<std::string> command;
+    for (std::string line; std::getline(input, line);) {
+      auto const direction = recorded_field(line, "dir");
+      if (direction == "tx") {
+        command = recorded_field(line, "data");
+        command->pop_back();
+      } else if (direction == "rx" && command.has_value()) {
+        answers.try_emplace(*command, recorded_field(line, "data"));
+        command.reset();
+      }
+    }
+  }
+  return answers;
+}
+
+// What the scripted FSH holds: the mode it answers INST? with, the answers by command, and the format the traces come in.
+struct FakeState {
+  std::string mode = "SAN";
+  std::map<std::string, std::string> answers; // the reply by command, with its newline
+  bool real32 = false;
+};
+
+// 631 values of one text, comma separated, as the ASCII trace answers.
+std::string ascii_trace(std::string const &value) {
+  std::string out;
+  for (int point = 0; point < 631; ++point) {
+    out += (point == 0 ? "" : ",") + value;
+  }
+  return out + "\n";
+}
+
+// The REAL,32 trace block of 631 values of 1.0.
+std::string real32_block() {
+  std::string out = "#42524";
+  for (int point = 0; point < 631; ++point) {
+    out += std::string{"\x00\x00\x80\x3F", 4};
+  }
+  return out + "\n";
+}
+
+// A scripted FSH: it follows INST and FORM, answers the recorded session's queries, the traces and the error queue, and
+// takes the rest of the commands without a reply. The tests change what it holds through the shared state, for a front-panel
+// change or another answer.
+class FakeFsh final : public transport::Stream {
+public:
+  explicit FakeFsh(std::shared_ptr<FakeState> state) : state{std::move(state)} {}
+
+  transport::Result<void> write(std::string_view data) override {
+    std::string const line{data.substr(0, data.size() - 1)};
+    if (line.starts_with("INST ")) {
+      state->mode = line.substr(5);
+    } else if (line == "INST?") {
+      replies.push_back(state->mode + "\n");
+    } else if (line.starts_with("FORM ")) {
+      state->real32 = line == "FORM REAL,32";
+    } else if (line == "SYST:ERR?") {
+      replies.emplace_back("0,\"No error\"\n");
+    } else if (line == "TRAC:DATA? TRACE1") {
+      replies.push_back(state->real32 ? real32_block() : ascii_trace("-10"));
+    } else if (line == "TRAC:DATA? TRACE2") {
+      replies.push_back(ascii_trace("0"));
+    } else if (auto const found = state->answers.find(line); found != state->answers.end()) {
+      replies.push_back(found->second);
+    }
+    return {};
+  }
+  transport::Result<std::string> read_until(std::string_view /*delimiter*/, std::chrono::milliseconds timeout) override {
+    if (replies.empty()) {
+      std::this_thread::sleep_for(timeout);
+      return std::unexpected{transport::Error{.status = transport::Status::timeout, .message = "fake: no reply"}};
+    }
+    auto reply = std::move(replies.front());
+    replies.pop_front();
+    return reply;
+  }
+  void discard_input() override { replies.clear(); }
+
+private:
+  std::shared_ptr<FakeState> state;
+  std::deque<std::string> replies;
+};
+
+// The state of a scripted FSH that opens in the spectrum analyzer mode; the network analyzer mode answers a 1 GHz center with
+// a 100 MHz span, the transmission selection and a short sweep.
+std::shared_ptr<FakeState> fake_state(char const *mode = "SAN") {
+  auto state = std::make_shared<FakeState>();
+  state->mode = mode;
+  state->answers = recorded_answers({"AFshOpens"});
+  for (auto const *query : {nan_settings_query_text, nan_status_poll_text}) {
+    std::string key{query};
+    key.pop_back();
+    state->answers[key] = std::string{query == nan_status_poll_text ? "0;0;" : ""} +
+                          "1000000000.000000;100000000.000000;10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n";
+  }
+  state->answers["*ESR?"] = "1\n";
+  state->answers["STAT:QUES?;:STAT:QUES:POW?"] = "0;0\n";
+  state->answers["CAL:STAT?"] = "NORM\n";
+  return state;
+}
 
 // The six transducer ids of fsh.md §4, in schema order; the hardware test reads them in one targeted read.
 std::vector<Id> transducer_ids() {
@@ -965,50 +1100,38 @@ TEST(Fsh, AnFshCloseOfAnIdleDeviceWritesNothing) {
   EXPECT_EQ(session.log().size(), open_entries) << "the close wrote something";
 }
 
-TEST(Fsh, AnFshOpenedInNetworkModeSwitchesToTheAnalyzer) {
-  Session session{"AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen"};
+// fsh.md §2b (P7b fixes, item 5): the open changes nothing, the mode included — an FSH in the network analyzer mode
+// opens in it: no `INST SAN`, the network analyzer settings and the power read, the network analyzer schema.
+TEST(Fsh, AnFshOpenedInNetworkModeStaysInIt) {
+  auto state = fake_state("NAN");
+  Session session{std::make_unique<FakeFsh>(state)};
   ASSERT_TRUE(session.ok()) << session.message();
   auto const sent = session.log().writes_from(0);
-  std::vector<std::string> const head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", "INST SAN\n", "INST?\n", "INST?\n", "INST?\n"};
-  ASSERT_GE(sent.size(), head.size() + 3);
-  EXPECT_TRUE(std::equal(head.begin(), head.end(), sent.begin()));
-  auto const entries = session.log().entries();
-  auto const last_poll = std::ranges::find_if(entries.rbegin(), entries.rend(), [](Entry const &entry) { return entry.write && entry.data == "INST?\n"; });
-  ASSERT_NE(last_poll, entries.rend());
-  auto const after = last_poll.base(); // the entry after the last poll
-  EXPECT_EQ(after->data, "SAN\n");
-  EXPECT_EQ((after + 1)->data, "*CLS\n");
-  EXPECT_EQ(session.sink().busy_count(), 1U);
-  EXPECT_GE(session.sink().not_busy_count(), 1U);
-  EXPECT_EQ(session.device().schema().device_label, "R&S FSH20 (V3.50)");
+  EXPECT_EQ(std::ranges::count_if(sent, [](auto const &line) { return line.starts_with("INST "); }), 0) << "the open sent a mode command";
+  std::vector<std::string> const head{"*IDN?\n", "*OPT?\n", "*CLS\n", "INST?\n", nan_settings_query_text, "SYST:POW:SOUR?\n", "SYST:POW:STAT?\n"};
+  EXPECT_EQ(sent, head);
+  EXPECT_EQ(state->mode, "NAN");
+  EXPECT_EQ(session.device().schema().streams.front().id, Id{"s_parameters"});
+  EXPECT_EQ(session.sink().busy_count(), 0U);
   auto const mode = session.read({Id{"mode"}});
-  EXPECT_EQ(std::get<std::string>(mode.at(0).second), "analyzer");
+  EXPECT_EQ(std::get<std::string>(mode.at(0).second), "network_analyzer");
+  // The first entry into the analyzer mode reads what the network analyzer mode does not answer: the transducers and the GPS state.
+  auto const mark = session.log().size();
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}});
+  auto const back = session.log().writes_from(mark);
+  EXPECT_NE(std::ranges::find(back, std::string{"MMEM:CAT?\n"}), back.end());
+  EXPECT_NE(std::ranges::find(back, std::string{gps_state_query_text}), back.end());
+  EXPECT_FALSE(session.device().schema().parameters.empty());
 }
 
-TEST(Fsh, AnFshThatStaysInTheNetworkModeFailsOpen) {
-  FshOptions options = Session::default_options();
-  options.mode_switch_limit = 50ms;
-  auto const start = std::chrono::steady_clock::now();
-  Session session{"AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen", options};
-  EXPECT_LT(seconds_since(start), 0.5);
+TEST(Fsh, AnFshInAThirdModeFailsOpenAndIsNotSwitched) {
+  auto state = fake_state("REC");
+  Session session{std::make_unique<FakeFsh>(state)};
   ASSERT_FALSE(session.ok());
-  EXPECT_EQ(session.code(), Code::timeout);
-  EXPECT_NE(session.message().find("the FSH did not enter the mode SAN in time"), std::string::npos) << session.message();
-  EXPECT_GE(session.sink().not_busy_count(), 1U);
-
-  // close at the first stop check after INST SAN: the open ends at once
-  auto log = std::make_shared<SpyLog>();
-  TestSink sink{log};
-  sink.stop_after("INST SAN\n", 1, StopReason::close);
-  auto replayed = transport::replay(recording("AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen"));
-  ASSERT_TRUE(replayed.has_value());
-  QuietHost host;
-  auto const begin = std::chrono::steady_clock::now();
-  auto const opened = open_fsh(std::make_unique<SpyStream>(std::move(*replayed), log), host, sink, Session::default_options());
-  EXPECT_LT(seconds_since(begin), 0.05);
-  ASSERT_FALSE(opened.has_value());
-  EXPECT_EQ(opened.error().code, Code::cancelled);
-  EXPECT_GE(sink.not_busy_count(), 1U);
+  EXPECT_EQ(session.code(), Code::device_error);
+  EXPECT_NE(session.message().find("the FSH is in the mode REC"), std::string::npos) << session.message();
+  EXPECT_EQ(state->mode, "REC");
+  EXPECT_EQ(session.log().count_writes("INST SAN\n", ""), 0);
 }
 
 // ---- recorded sessions: writes ----
@@ -3321,6 +3444,150 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_EQ(done.error().code, Code::device_error) << done.error().message;
   EXPECT_NE(done.error().message.find("TRACE1"), std::string::npos) << done.error().message;
   EXPECT_NE(done.error().message.find("the no-value sentinel"), std::string::npos) << done.error().message;
+}
+
+// ---- P7b review fixes: the mode flows on a scripted FSH ----
+
+// Item 1: a front-panel change SAN to NAN that the mode check of a watch finds: the schema the runner reads after the
+// schema_changed is the network analyzer's, and the first frame has the s12 channel, a real axis and the mode's provenance.
+TEST(Fsh, AModeCheckThatFindsTheNetworkAnalyzerRebuildsTheSchema) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  ASSERT_EQ(session.device().schema().streams.front().id, Id{"spectrum"});
+  state->mode = "NAN"; // the front panel
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  EXPECT_GE(sink.schema_changes(), 1U);
+  auto const &schema = session.device().schema();
+  ASSERT_EQ(schema.streams.front().id, Id{"s_parameters"});
+  EXPECT_EQ(schema.streams.front().channels, (std::vector<std::string>{"s12"}));
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &frame = frames.front();
+  EXPECT_EQ(frame.stream, "s_parameters");
+  EXPECT_EQ(frame.channels.front().id, Id{"s12"});
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_DOUBLE_EQ(std::get<Grid>(frame.x.points).start, 950e6);
+  EXPECT_DOUBLE_EQ(std::get<Grid>(frame.x.points).stop, 1.05e9);
+  EXPECT_NE(find(frame.provenance, "s_parameters.select"), nullptr) << "the provenance follows the new mode's schema";
+  EXPECT_EQ(find(frame.provenance, "rbw"), nullptr);
+}
+
+// Items 1 and 7: the other way, NAN to SAN found by the mode check of a call that began in the network analyzer mode:
+// the schema is the spectrum analyzer's, and the call asks INST? once, not again in the flow it hands over to.
+TEST(Fsh, AModeCheckThatFindsTheAnalyzerRebuildsTheSchemaAndAsksOnce) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  ASSERT_EQ(session.device().schema().streams.front().id, Id{"s_parameters"});
+  state->mode = "SAN"; // the front panel
+  auto const mark = session.log().size();
+  auto sink = session.fresh_sink();
+  sink.stop_after("INST?\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  EXPECT_GE(sink.schema_changes(), 1U);
+  auto const schema = session.device().schema();
+  EXPECT_EQ(schema.streams.front().id, Id{"spectrum"});
+  EXPECT_NE(std::ranges::find(schema.parameters, Id{"rbw"}, &Parameter::id), schema.parameters.end());
+  auto const sent = session.log().writes_from(mark);
+  EXPECT_EQ(std::ranges::count(sent, std::string{"INST?\n"}), 1) << "INST? once per call (§2d)";
+}
+
+// Item 2: the plugin holds the analyzer, the device already answers NAN, and the write asks for NAN: no switch command,
+// but the mode change is found — the schema changes and the report carries the network analyzer's values read from the device.
+TEST(Fsh, AWriteOfTheModeTheDeviceAlreadyHoldsReportsTheChange) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->mode = "NAN";
+  auto const mark = session.log().size();
+  auto const report = session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  EXPECT_TRUE(report.schema_changed);
+  EXPECT_EQ(session.log().count_writes("INST NAN\n", "", mark), 0) << "the device is in the mode already";
+  EXPECT_EQ(session.device().schema().streams.front().id, Id{"s_parameters"});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  ASSERT_NE(find(report.changed, "if_bandwidth"), nullptr) << "the report holds the network analyzer's values";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "if_bandwidth")), 10e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "sweep.start")), 950e6);
+  EXPECT_EQ(std::get<std::string>(*find(report.changed, "mode")), "network_analyzer");
+  EXPECT_EQ(std::get<std::string>(*find(session.read({Id{"mode"}}), "mode")), "network_analyzer");
+}
+
+// Item 3: a write that switches the mode and edits the window plans the window from the target mode's settings (fsh.md
+// §2c). From the spectrum analyzer's 433.92 MHz the NAN start 950 MHz would be above the old stop and collapse the window;
+// against the NAN window 950 MHz to 1.05 GHz... only the start moves, and the stop stays the device's.
+TEST(Fsh, AWriteThatSwitchesTheModeAndEditsTheWindowPlansFromTheTargetMode) {
+  auto state = fake_state();
+  state->answers["FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?"] =
+      "1000000000.000000;200000000.000000;10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n"; // 900 MHz to 1.1 GHz
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const mark = session.log().size();
+  auto const report = session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}, {Id{"sweep.start"}, Value{950e6}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_NE(report.results[1].outcome, Outcome::rejected) << report.results[1].message;
+  auto const sent = session.log().writes_from(mark);
+  EXPECT_NE(std::ranges::find(sent, std::string{"FREQ:STAR 950000000\n"}), sent.end());
+  EXPECT_EQ(std::ranges::count_if(sent, [](auto const &line) { return line.starts_with("FREQ:STOP"); }), 0)
+      << "the stop stays the device's: no command that collapses the window";
+}
+
+// Item 4: the format and the sweep state the plugin holds mirror what was last sent. A spectrum watch paused with FORM
+// REAL,32 in effect, a network analyzer acquire that sends FORM ASC, and the spectrum watch again: it sends FORM REAL,32
+// and INIT:CONT ON again.
+TEST(Fsh, ASpectrumWatchAfterANetworkAnalyzerAcquireSetsItsFormatAgain) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto first = session.fresh_sink();
+  first.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(first).has_value());
+  EXPECT_TRUE(state->real32) << "the spectrum watch holds FORM REAL,32 while paused";
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  auto second = session.fresh_sink();
+  second.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(second).has_value());
+  EXPECT_FALSE(state->real32) << "the network analyzer flow sent FORM ASC";
+  session.write({{Id{"mode"}, Value{std::string{"analyzer"}}}});
+  auto const mark = session.log().size();
+  auto third = session.fresh_sink();
+  third.stop_after("TRAC:DATA? TRACE1\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(third).has_value());
+  auto const sent = session.log().writes_from(mark);
+  EXPECT_NE(std::ranges::find(sent, std::string{"FORM REAL,32\n"}), sent.end()) << "the watch sets its format again";
+  EXPECT_NE(std::ranges::find(sent, std::string{"INIT:CONT ON\n"}), sent.end()) << "the watch starts its sweep again";
+  EXPECT_TRUE(state->real32);
+}
+
+// Item 6: a CAL:STAT? answer that changes calibration.active after a network analyzer measurement goes to `changed`
+// with the sequence raised (shapes_data).
+TEST(Fsh, ACalibrationStateThatChangesAfterAMeasurementIsReported) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  session.write({{Id{"continuous"}, Value{false}}});
+  state->answers["CAL:STAT?"] = "APPR\n";
+  auto arm = session.fresh_sink();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, arm).has_value());
+  auto sink = session.fresh_sink();
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  bool reported = false;
+  for (auto const &[values, sequence] : sink.changed()) {
+    if (auto const *value = find(values, "calibration.active"); value != nullptr) {
+      reported = true;
+      EXPECT_EQ(std::get<std::string>(*value), "approximated");
+      EXPECT_GT(sequence, frames.front().settings_sequence) << "a shapes_data change raises the sequence";
+    }
+  }
+  EXPECT_TRUE(reported);
+  EXPECT_EQ(std::get<std::string>(*find(session.read({Id{"calibration.active"}}), "calibration.active")), "approximated");
 }
 
 TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {

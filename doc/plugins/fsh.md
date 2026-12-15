@@ -170,15 +170,18 @@ Sequence (each a checked `Scpi::command` unless noted; a queue error fails open 
 2. `*OPT?` (query); `*CLS` (`Scpi::write`, not checked) — it clears the error queue, which belongs to the instrument and can
    hold an entry a stuck query of another program left behind (§3): the first checked command of the open would fail on a
    stale entry.
-3. `INST?` (query). Any reply but `SAN` runs the mode switch below.
-4. No state-changing command besides the mode switch (step 3) and the transducer catalog's directory writes (step 6,
+3. `INST?` (query). The open changes no state, the mode included: `SAN` and `NAN` are both accepted and the plugin's `mode` is the one the instrument holds; any other reply fails open with
+   `Error{Code::device_error}`, message `the FSH is in the mode <reply>; write mode analyzer to return` (§2d). No `INST` command is sent.
+4. No state-changing command besides the transducer catalog's directory writes (step 6,
    set and restored; device model §4): `INIT:CONT OFF`, `FORM ASC`, `FREQ:MODE SWE`, `TRIG:SOUR ` and `SOUR:TG:POW -40`
    stay out of the open; the operations that need them send them — the continuous watch writes `INIT:CONT ON` at its start
    and `FORM ASC` at its end (§2d), the single measurement writes `FORM ASC` (when the instrument is in `FORM REAL,32`),
    `INIT:CONT OFF` and `TRIG:SOUR <the source the user set>` before its `*CLS;:INIT;*OPC` (§2d), and a window write sends `FREQ:MODE SWE` before
    `FREQ:SPAN` and `FREQ:CENT` (§2c). The open resets no setting the instrument reports; no `UNIT:POW` is written: the open
    reads the level unit as field 22 of the settings query and the instrument keeps the unit it had.
-5. The settings query; `SYST:POW:SOUR?`; `SYST:POW:STAT?` (queries).
+5. The settings query of the mode — in `NAN` the network analyzer settings query (§2) — `SYST:POW:SOUR?` and `SYST:POW:STAT?` (queries). In `NAN` the open ends here: the mode answers no
+   transducer and no GPS query (§3, M39), so steps 6 and 7 wait for the first entry into the analyzer mode, which reads them after the analyzer settings (a write of `mode`, the mode check or a read
+   that finds the mode); the schema is the network analyzer's.
 6. The transducer read (§3): `MMEM:CDIR?` (query — the directory the catalog read returns to); `MMEM:CDIR '\Public\Transducers'` (checked);
    `MMEM:CAT?` (query — the factor catalog, which the FSH answers on one line: the bench's 92 files arrived as a single reply, 2026-12-11; `Scpi::query`
    reads it); `MMEM:CDIR '<the directory of the first query>'` (checked, in the same round trip as the catalog query);
@@ -210,8 +213,7 @@ After open: `Schema::device_label` is `R&S <model> (<firmware>)`, e.g. `R&S FSH2
 the FSH kept them between sessions (`fsh_settings.jsonl` line 22 opens at 433.92 MHz, span 2 MHz, RBW 30 kHz auto; `fsh_spectrum.jsonl` line 22 at the factory state);
 the transducer selection and state persist between sessions too, and open reads them and leaves them (§3).
 
-**Mode switch** (v1 `fsh_plugin.cpp:887–925`, `:715–745`; run by a write of `mode` = `analyzer` or `network_analyzer`, and by the open, which runs it only when
-`INST?` answered anything but `SAN` — the open always enters the spectrum analyzer mode, P7b included):
+**Mode switch** (v1 `fsh_plugin.cpp:887–925`, `:715–745`; run by a write of `mode` = `analyzer` or `network_analyzer` when `INST?` does not answer the target; the open never runs it):
 
 1. `progress.busy_until(now + mode_switch_limit, "switching to the <name>")` — `the spectrum analyzer` or `the network analyzer`.
 2. Write `INST SAN` or `INST NAN`. Loop: write `INST?`, `Scpi::read_reply(min(1 s, time left))`. The target mode ends the loop; another reply waits
@@ -226,7 +228,7 @@ the transducer selection and state persist between sessions too, and open reads 
 
 The switch sends no generator command: the instrument keeps the generator level it holds (P5z removed the mode switch's
 `SOUR:TG:POW -40`). In `NAN` the tracking generator then runs at that level while a sweep runs (M33); the bench rules keep the level at or below −20 dBm in tests,
-and the fixture's reopen switches the instrument back to `SAN`, where the generator is off.
+and the fixture's teardown switches the instrument back to `SAN` — it reopens, which changes nothing, and writes `mode` `analyzer` — where the generator is off.
 
 The `Device` destructor writes `ABOR` (`Scpi::write`) when a measurement is pending (also `lost`), `FORM ASC` when the instrument is
 in `FORM REAL,32` (§2d), and `INIT:CONT ON` when the FSH sweeps continuously (§2d) — each one the end of a running operation,
@@ -263,7 +265,7 @@ slope, impedance and reference source as fields 17–20 (P5p4, §4).
   starts the sweep (§2d). A write
   that sent settings commands while the FSH sweeps continuously stamps the time (a mode switch stamps too): the first frame after it waits one sweep time plus 100 ms (§2d).
 - **The network analyzer mode.** The entries of a write in `NAN` apply in this order: (1) `mode` — the switch of §2b, then the network analyzer settings query reads
-  the values back; a write that carries `mode` = `analyzer` with other entries switches first and validates the other entries against the spectrum analyzer schema —
+  the values back, and the window and the other entries below are planned from them; a write that carries `mode` = `analyzer` with other entries switches first and validates the other entries against the spectrum analyzer schema —
   an entry the target mode does not offer is `rejected` with `the <mode> mode does not offer it` and sends nothing for it; (2) `generator.level` — `SOUR:TG:POW <n>`
   (dBm; the instrument rounds to whole dB and the entry is `coerced` with the read-back, M33), sent before the window and the selection so that the new level holds
   before anything else restarts a sweep (v1 `fsh_plugin.cpp:1324–1326`); (3) the window — `sweep.start` and `sweep.stop` in request order on the start and stop
@@ -330,11 +332,13 @@ slope, impedance and reference source as fields 17–20 (P5p4, §4).
   validated against the two names; `display.ref_position` sends `DISP:TRAC:Y:RPOS <n>` (`%g`), and the device rounds
   it to whole numbers (§3). Neither shapes data: `TRAC:DATA?` returns the levels in the level unit under `LIN` too
   (bench 2026-12-14), and the plot's level axis reads `ref_level` and `display.range`, not these two (§3).
-- **Mode.** `mode` = `analyzer`: `INST?`; `SAN` is `applied` with no command, anything else runs the mode switch (§2b). `mode` = `network_analyzer`: `INST?`;
-  `NAN` is `applied` with no command, anything else runs the switch. `other` is `rejected` with `only the analyzer and the network analyzer modes can be entered`
+- **Mode.** `mode` = `analyzer`: `INST?`; `SAN` is `applied` with no command when the plugin's copy says `analyzer` too, anything else runs the mode switch (§2b). `mode` = `network_analyzer`: `INST?`;
+  `NAN` is `applied` with no command when the copy says `network_analyzer` too, anything else runs the switch. An instrument that already answers the target mode while the copy says the other one
+  is a mode change found: no `INST` command, the target mode's settings are read (with the transducers and the GPS state when they were never read, §2b), the schema is rebuilt and the write's report carries `schema_changed`. `other` is `rejected` with `only the analyzer and the network analyzer modes can be entered`
   and sends nothing. A write that carries `mode` with other entries switches first and validates the other entries against the target mode's schema — an entry
   the target mode does not offer is `rejected` with `the <mode> mode does not offer it` and sends nothing for it. A mode switch is a `shapes_data` change: the
-  sequence rises and the write's report carries `schema_changed` (the schema is mode-dependent, §4).
+  sequence rises and the write's report carries `schema_changed` (the schema is mode-dependent, §4). The switch comes before the rest of the write is planned: after it the target mode's settings query has
+  replaced the copy, so the window edges and the other entries are planned from the target mode's values, and the `sweeping` state is cleared; the write's own settings read-back follows only when a command was sent.
 - **Pending measurement.** A write with an entry of a `shapes_data` parameter first sends `ABOR`, then `*CLS`, both checked; the measurement is dropped (device model
   §4.2). `continuous` alone does not abort. In continuous mode there is no pending measurement: the write sends neither `ABOR` nor
   `*CLS` (the FSH restarts its own sweep with the new settings), and a frame held from a trace read in progress is dropped when the write changes a `shapes_data` value (§2d).
@@ -391,7 +395,8 @@ returns `Ok` without measuring. Both modes check the mode once per call when not
 the start of the call or — when the call begins with a pending `trace` read — at the start of the next pass, after the delivered frame and before that pass's
 status poll or query; a pass that ends on a stop reason does not run it. `SAN` runs the spectrum analyzer flow below, `NAN` the network analyzer flow of §2d's
 last section. A change of the mode copy goes to `sink.changed({mode})` with the sequence raised (the mode is `shapes_data`) and — because the schema is
-mode-dependent since P7b — to `sink.schema_changed()`, and the call runs the flow of the new mode. A mode a read synced and left unreported (§2c) is reported the
+mode-dependent since P7b — to `sink.schema_changed()`, and the call runs the flow of the new mode. The copy's new mode's settings are read and the schema rebuilt from them before `sink.schema_changed()`, so the `schema()` the runner reads next, the frame's channel and its provenance are the new mode's;
+the `sweeping` state is cleared (the next watch writes `INIT:CONT ON`). A call that hands over to the other mode's flow has asked `INST?` already and does not ask again. A mode a read synced and left unreported (§2c) is reported the
 same way by this call, so the runner re-emits the schema and the values whole. A third mode: `sink.changed({mode})`, then
 `Error{Code::device_error}`, message `the FSH is in the mode <reply>; write mode analyzer to return`.
 
@@ -402,7 +407,7 @@ button (§2c).
 
 ### Continuous mode
 
-State: `sweeping` (the `INIT:CONT ON` of this watch is in effect), `real32` (the instrument is in `FORM REAL,32`; the watch holds the format across its frames),
+State: `sweeping` (the `INIT:CONT ON` of this watch is in effect), `real32` (the instrument is in `FORM REAL,32`; the watch holds the format across its frames; it is false after every `FORM ASC` the plugin sends, the network analyzer flow's included),
 `stamp` (when the last stamping command went: the `INIT:CONT ON`, or a write that sent settings,
 §2c), `trace` (a `TRAC:DATA? TRACE1` query written whose reply is not yet complete: the bytes read so far, and the window, sequence and provenance the
 frame carries), `held` (a frame finished from a pending `trace` read by `read`, `write` or `run`; the next `acquire`, in either mode, delivers it before its own
@@ -526,7 +531,7 @@ at the watch's start, the wait of one sweep time + 100 ms, the `stamp`), one mea
   `std::polar(10^(magnitude/20), phase·π/180)` per point — the complex linear S-parameter of device model §5, unit `""` — and `x` the window at the start
   (`Grid{center − span/2, center + span/2, 631}` in Hz; a zero span from the front panel: `Grid{0, sweep_time, 631}` in s, as in `SAN`). The stream is `s_parameters`.
   After a measurement's end the plugin reads `CAL:STAT?` (the state in which it answers, M38) into its copy of the calibration state; `calibration.active` follows the two
-  queries (§4).
+  queries (§4), and a change of it goes to `sink.changed` with the sequence raised (it is `shapes_data`) like any other changed value.
 - The provenance carries every `shapes_data` value of the start as in `SAN`; `uncalibrated` and `overload` the flags.
 - The waits, the progress reports, the limit and the stop reasons are the spectrum analyzer's (§2d): the reports every 200 ms, the stop checked at most every 50 ms,
   `T = the sweep count (field 6 of the network analyzer settings query) × (sweep_time + 0.3 s)` and the limit
@@ -876,10 +881,10 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
 - In `SAN` the generator is off and the plugin sends no generator command there (P5z removed the mode switch's `SOUR:TG:POW -40`). In `NAN` the tracking generator runs at the level the instrument holds while a sweep runs (M33): the P7b tests keep it at or below −20 dBm (bench rule 3), and the fixture's teardown reopens the device, whose open switches the instrument back to `SAN` where the generator is off (rule 4). The plugin's mode switch sends no generator command (§2b). Port 2 → 10 dB attenuator → port 1 stays cabled; the spectrum tests see the noise floor.
 - The FSH's calibration is never run or written ([bench rules](../development/hardware_bench.md) rule 9): the plugin sends only the two queries `CAL:MODE?` and `CAL:STAT?` (§2).
 - No query that gets no reply in `NAN` is sent there (M32, M39): one of them in a combined line drops its field and shifts the rest, and the unanswered queries fill the error queue (`-113`, and `-350` on overflow) that the plugin's checked commands read (M32).
-- `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen` sends `INST NAN` and then `SOUR:TG:POW -40` on a raw `TcpSocket`. In between, for under a second, the generator runs
+- `AFshInNetworkModeOpensInTheNetworkAnalyzerMode` sends `INST NAN` and then `SOUR:TG:POW -40` on a raw `TcpSocket`. In between, for under a second, the generator runs
   at its kept level: at most 0 dBm (v1 range), −10 dBm at port 1 (rule 1). In `SAN` the generator is off.
-- Every fixture's teardown, also on failure, closes the device. The network-mode test's teardown then opens with `open_fsh` once more (its mode switch leaves `SAN`,
-  generator off) and closes (rule 4).
+- Every fixture's teardown, also on failure, closes the device. It then opens with `open_fsh` once more, which changes nothing, and writes `mode` `analyzer`, so an instrument left in `NAN`
+  ends in `SAN` with the generator off (rule 4).
 - P5p2 selects and switches transducer factors on the bench FSH: `SEL` only with a file name from the catalog just read (a name the FSH does not hold would
   create a factor, K40), `MMEM:CDIR` only to `\Public\Transducers` and back (§2), and no `STAT?`/`UNIT?` query while no factor is selected (§3). The test
   restores the selection, the state and the level unit it found; there is no documented deselect, so a factor the test selected stays selected and switched
@@ -974,6 +979,9 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
   The three P7b recordings — `AFshSwitchesToTheNetworkAnalyzerAndBack`, `AFshWritesAndReadsBackTheNetworkAnalyzerSettings`
   and `AFshDeliversANetworkAnalyzerFrame`, each recorded by its hardware test — follow the same rule; their mode switches'
   unanswered `INST?` polls are cut by edit (b) as the open's are.
+- **The scripted FSH.** The tests of the mode flows that no hardware session holds (the open in `NAN`, a front-panel mode change, a write of the mode the device already holds, a `CAL:STAT?` of `APPR`) run on
+  `FakeFsh` in `ut_fsh.cpp`: a stream that follows `INST` and `FORM`, answers the error queue, the traces and every query of the recording `AFshOpens`, and the network analyzer's queries with a 1 GHz center, a 100 MHz span and
+  the transmission selection; a test changes its mode or answers through the shared state.
 - **The recordings of 2026-12-14.** The hardware went away that evening, before the two Q7k sessions were recorded: of
   the seventeen bases, eight are the day's re-recordings, and the nine the run never reached keep their older recordings
   upgraded in place — the settings query line replaced by the 27-field one and every settings reply given the five
@@ -1001,8 +1009,8 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
 | `AnFshOpens` | `AFshOpens` | label `R&S FSH20 (V3.50)`; `options` `K40,K42,K43,K15,K16`; `mode` `analyzer`; `continuous` true; sequence 1; `read({})` has every readable id, `battery_percent` `monostate` on mains |
 | `AnFshOpenSendsNoResetCommand` | `AFshOpens` | (P5z) the spy's open writes begin with the classified head of §2b — `*IDN?`, `*OPT?`, `*CLS`, `INST?`, the settings query, the power queries, the transducer catalog reads and the GPS state line (§2b step 7) — and no state-changing command besides the mode switch and the transducer catalog's directory writes the instrument needs (§2b step 4) |
 | `AnFshCloseOfAnIdleDeviceWritesNothing` | `AFshOpens` | (P5z) the destructor of an idle device writes nothing — no pending measurement, no `FORM REAL,32`, no sweeping (§2b) |
-| `AnFshOpenedInNetworkModeSwitchesToTheAnalyzer` | `AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen`, (b) | sent: `INST SAN`, `INST?` polls, `*CLS` after `SAN` (no generator command, §2b); one `busy_until`, then `not_busy`; label and `mode` as `AnFshOpens` |
-| `AnFshThatStaysInTheNetworkModeFailsOpen` | same, (b) | `mode_switch_limit` 50 ms: `timeout` within 0.5 s, `not_busy` called; with `close` at the first stop check after `INST SAN`: `cancelled` within 50 ms, `not_busy` called |
+| `AnFshOpenedInNetworkModeStaysInIt` | scripted FSH | the open sends `*IDN?`, `*OPT?`, `*CLS`, `INST?`, the network analyzer settings query and the two power queries and no `INST` command; no `busy_until`; the schema's stream is `s_parameters`, `mode` `network_analyzer`; the write of `mode` `analyzer` then reads the transducer catalog and the GPS state line |
+| `AnFshInAThirdModeFailsOpenAndIsNotSwitched` | scripted FSH | `INST?` answers `REC`: `device_error` with the mode message of §2d, no `INST SAN` |
 | `AnFshWritesAndReadsBackEverySetting` | `AFshReadsBackEverySetting` | each write: outcome and value as the recorded read-back (M2 values); `changed` holds the read-back differences; the sequence rises by one per write with a `shapes_data` command, not for `continuous` or `mode` `analyzer` |
 | `AnFshSpanBeyondTheModelIsReportedAsTheFshAnswers` | same, its last write | `sweep.span` 30 GHz with `sweep.center` 433.92 MHz: per M2, `rejected` with the `Scpi::command` message and the center `applied`, or `coerced`; no `Error` |
 | `AnFshWriteAppliesEntriesInTheDocumentedOrder` | `AFshWritesEverySettingInOneWrite` | sent commands in the §2c order (`UNIT:POW DBUV` between `INST?` and the window, `FREQ:MODE SWE` before `FREQ:SPAN`/`FREQ:CENT`, §2b); results in request order |
@@ -1055,6 +1063,12 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
 | `AnFshNetworkAnalyzerSettingsWriteAndReadBack` | `AFshWritesAndReadsBackTheNetworkAnalyzerSettings`, (b) | the hardware test's calls in its order: the standard NAN write's commands in the §2c order (`SOUR:TG:POW` first, then `FREQ:STAR`/`FREQ:STOP` in the valid order, then `BAND`, `MEAS:FUNC:SEL`), every entry `applied` or `coerced` with the read-back — the level −23.5 `coerced` to −24 (M33), the 50 kHz start `rejected` with the recorded queue message (M36); the select change a schema change with the stream's channels following; the found values go back and read back |
 | `AnFshRefusesTheSpectrumIdsInTheNetworkAnalyzerMode` | `AFshWritesAndReadsBackTheNetworkAnalyzerSettings`, (b) | a write of `rbw`, `ref_level`, `unit.power`, `trigger.source`, `correction.transducer[1].state`, `gps.receiver` and a marker action in `NAN`: the entries `rejected` with `the network analyzer mode does not offer it` (the action `the device marker results need the analyzer mode`), nothing sent for them |
 | `AnFshDeliversANetworkAnalyzerFrame` | `AFshDeliversANetworkAnalyzerFrame`, (b) | the hardware test's calls in its order: the setup writes (`FORM ASC`, `SOUR:TG:AUTO ON`, `MEAS:FORM MPH`, `INIT:CONT OFF`), `*CLS;:INIT;*OPC`, the `*ESR?` polls, the flags line, `CAL:STAT?`, `TRAC:DATA? TRACE1` and `TRACE2`; the frame of the stream `s_parameters`, the channel `s12`/`s22` per the selection, 631 finite complex values from the recorded magnitude and phase (`std::polar` of the §2d formula), `x` the window in Hz, the provenance with the `shapes_data` ids, the flags; a sentinel reply a `device_error`; the `continuous` true pass: the setup writes (`FORM ASC`, `SOUR:TG:AUTO ON`, `MEAS:FORM MPH`), `INIT:CONT ON`, the 13-value poll (due at once after the open), the trace queries per pass and `INIT:CONT ON` at the idle (§2d) |
+| `AModeCheckThatFindsTheNetworkAnalyzerRebuildsTheSchema` | scripted FSH | a front-panel `SAN` to `NAN` change found by the watch's mode check: `schema_changed`, the schema's stream `s_parameters` with the channel `s12`, the first frame on `s12` with the window 950 MHz to 1.05 GHz and the provenance of the network analyzer's ids |
+| `AModeCheckThatFindsTheAnalyzerRebuildsTheSchemaAndAsksOnce` | scripted FSH | the way back, `NAN` to `SAN` at the start of a call: the spectrum schema, and `INST?` once in the whole call (§2d) |
+| `AWriteOfTheModeTheDeviceAlreadyHoldsReportsTheChange` | scripted FSH | the plugin holds `analyzer`, the device answers `NAN`, `mode` `network_analyzer` is written: no `INST NAN`, `schema_changed`, the report's `changed` holds the network analyzer values read from the device |
+| `AWriteThatSwitchesTheModeAndEditsTheWindowPlansFromTheTargetMode` | scripted FSH | `mode` `network_analyzer` with `sweep.start` 950 MHz right after the open in `SAN`: `FREQ:STAR` only, no `FREQ:STOP` (the stop stays the device's 1.1 GHz) |
+| `ASpectrumWatchAfterANetworkAnalyzerAcquireSetsItsFormatAgain` | scripted FSH | a spectrum watch paused in `REAL,32`, a network analyzer acquire, the spectrum watch again: it writes `FORM REAL,32` and `INIT:CONT ON` again |
+| `ACalibrationStateThatChangesAfterAMeasurementIsReported` | scripted FSH | a single network analyzer measurement whose `CAL:STAT?` answers `APPR`: `changed` carries `calibration.active` `approximated` with a sequence above the frame's |
 | `NoFshRecordingContainsAnUnlistedCommand` | every file in `tests/data` | each `tx` line is a command of §2 (the list holds `INIT:CONT ON`, `FORM REAL,32`, `DISP:TRAC:Y`, `UNIT:POW `, `TRIG:SOUR `, `TRIG:SLOP `, `INP:IMP `, `ROSC:SOUR `, the twenty-seven-field settings query, `FREQ:OFFS `, `FREQ:CENT:STEP `, `DISP:TRAC:Y:RPOS `, `DISP:TRAC:Y:SPAC `, `TRIG:LEV:VID `, the twelve-value continuous status poll, the `MMEM:CDIR?`/`MMEM:CDIR `/`MMEM:CAT?` and `CORR:TRAN…` commands of §2b step 6, the GPS state and position lines and `SYST:POS:GPS ` of §2b step 7 and the `CALC:MARK1…` marker commands, the save line and the `INIT:CONT OFF`/`ON` of the marker actions of §2c, and as well the eleven-field network analyzer settings query, the thirteen-value NAN status poll, `INST NAN`, `FREQ:STAR `, `FREQ:STOP `, `MEAS:FUNC:SEL `, `SOUR:TG:POW `, `SOUR:TG:AUTO ON`, `MEAS:FORM MPH`, `CAL:STAT?` and `TRAC:DATA? TRACE2` of P7b) and none of "never send" — the forbidden `SOUR:` prefix excepted for `SOUR:TG:POW ` and `SOUR:TG:AUTO ON`, and `INST ` excepted for `INST NAN` |
 | `ATraceHostSeesEveryExchange`, `AHostBelowTraceSeesNoExchange` (suite `FshTrace`) | `AFshOpens` | a host that keeps `trace` sees `> ` and `< ` lines; a host below `trace` sees no traffic line |
 

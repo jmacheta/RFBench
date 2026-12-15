@@ -297,6 +297,27 @@ Result<void> FshDevice::read_nan_settings() {
   return {};
 }
 
+// The values of the mode the copy holds: its settings, and on the first entry into the analyzer mode after an open in the
+// network analyzer mode the transducers and the GPS state, which the network analyzer mode does not answer (§2b).
+Result<void> FshDevice::read_mode_values() {
+  if (mode == "network_analyzer") {
+    return read_nan_settings();
+  }
+  if (auto const ok = read_settings(); !ok.has_value()) {
+    return ok;
+  }
+  if (spectrum_unread) {
+    if (auto const ok = read_transducers(); !ok.has_value()) {
+      return ok;
+    }
+    if (auto const ok = read_gps(); !ok.has_value()) {
+      return ok;
+    }
+    spectrum_unread = false;
+  }
+  return {};
+}
+
 Result<void> FshDevice::read_power() {
   auto const source = ask("SYST:POW:SOUR?");
   if (!source.has_value()) {

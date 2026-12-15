@@ -2,7 +2,7 @@
 // recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not
 // answer *IDN? within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
 // <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; the P7b network analyzer tests run the tracking generator at the
-// bench rule's level (-20 dBm, rule 3) while a sweep runs, and the fixture's reopen switches the instrument back to SAN, where the
+// bench rule's level (-20 dBm, rule 3) while a sweep runs, and the fixture's teardown switches the instrument back to SAN with a mode write after its reopen, where the
 // generator is off. The advanced tests AFshSweepsOnceSeesTheNoiseFloor and AFshMeasuresTheThruOfTheTrackingGenerator (label
 // hardware_rf) skip unless RFBENCH_RF_SETUP names the setup fsh_input_10db.
 
@@ -306,7 +306,7 @@ Values standard_nan_write() {
           {Id{"generator.level"}, Value{-20.0}}};
 }
 
-// The bench FSH: opened over a recorded TCP socket, and reopened after every test so that it ends in spectrum mode with no output.
+// The bench FSH: opened over a recorded TCP socket, and reopened and written back to the analyzer mode after every test so that it ends in spectrum mode with no output.
 class FshHardware : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -340,7 +340,11 @@ protected:
       }
     }
     auto reopened = connect(false, {});
-    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // the open switches to SAN only in network mode and changes nothing else (§2b)
+    EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message); // the open changes nothing, the mode included (§2b)
+    if (reopened.has_value()) { // an instrument left in NAN goes back to SAN by the write of the mode (§2c); one in SAN is asked INST? only
+      auto const back = (*reopened)->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, progress);
+      EXPECT_TRUE(back.has_value()) << (back.has_value() ? "" : back.error().message);
+    }
   }
 
   Result<std::unique_ptr<Device>> connect(bool recorded, FshOptions options, std::optional<std::string> name = std::nullopt,
@@ -483,7 +487,7 @@ TEST_F(FshHardware, AFshOpens) {
   EXPECT_TRUE(second.frames().empty());
 }
 
-TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
+TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
   // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers it (§5).
   {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
@@ -511,11 +515,11 @@ TEST_F(FshHardware, AFshInNetworkModeIsSwitchedToTheAnalyzerAtOpen) {
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   std::println("[M] open from the network analyzer mode took {:.1f} s", took);
-  EXPECT_GE(took, 10.0);
-  EXPECT_LE(took, 20.0);
+  EXPECT_LE(took, 5.0); // no mode switch: the open reads the network analyzer settings (§2b)
   auto const values = device->read({Id{"mode"}}, progress);
   ASSERT_TRUE(values.has_value()) << values.error().message;
-  EXPECT_EQ(show((*values)[0].second), "analyzer");
+  EXPECT_EQ(show((*values)[0].second), "network_analyzer");
+  EXPECT_EQ(device->schema().streams.front().id, Id{"s_parameters"});
 }
 
 // The basic tier (plan P5h2): one continuous sweep, the frame's shape only — the noise floor at the input is the
@@ -1824,7 +1828,7 @@ TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
 
 // fsh.md §5 (P7b): the mode switch both ways — into the network analyzer with one write, a read({}) that holds every
 // readable id and no spectrum id, and back to the spectrum schema. The switch is logged within the mode_switch_limit
-// (M31); the teardown reopens (the open switches to SAN, the generator off).
+// (M31); the teardown reopens and writes the analyzer mode (SAN, the generator off).
 TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
   open();
   auto const start = std::chrono::steady_clock::now();
@@ -1862,7 +1866,7 @@ TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
 
 // fsh.md §5 (P7b): the standard NAN write with every entry applied or coerced with the read-back, the 50 kHz start
 // rejected with the queue message (M36), -23.5 dBm coerced to -24 (M33) and the reflection selection a schema change
-// with the stream's channels following (M35). The found values go back and read back; the teardown reopens.
+// with the stream's channels following (M35). The found values go back and read back; the teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   open();
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -1918,7 +1922,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   EXPECT_EQ(show(select.results[0].value), "reflection");
   std::println("[M35] the selection reads back {}", show(select.results[0].value));
 
-  // The found values go back and read back, then the mode; the teardown reopens (SAN, the generator off).
+  // The found values go back and read back, then the mode; the teardown reopens and writes the analyzer mode (SAN, the generator off).
   write_ok({{Id{"sweep.start"}, Value{start0}},
             {Id{"sweep.stop"}, Value{stop0}},
             {Id{"if_bandwidth"}, Value{bandwidth0}},
@@ -1939,7 +1943,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
 
 // fsh.md §5 (P7b): the network analyzer's frames — the single measurement's s12 and s22 frames with the setup writes,
 // the *ESR? polls, the flags line, CAL:STAT? and the two trace queries (§2d), and the continuous watch's frame with
-// the 13-value poll due at once (M40). The teardown reopens.
+// the 13-value poll due at once (M40). The teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   open(300ms);
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -2041,7 +2045,7 @@ TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
   std::println("[M37] the phases: {:.1f}°, {:.1f}°, {:.1f}° at the first, middle and last point", phase_at(0), phase_at(315),
                phase_at(630));
 
-  // The level and window found go back, then the mode; the teardown reopens (SAN, the generator off).
+  // The level and window found go back, then the mode; the teardown reopens and writes the analyzer mode (SAN, the generator off).
   write_ok({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}, {Id{"generator.level"}, Value{level0}}},
            "restore the found level and window");
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");

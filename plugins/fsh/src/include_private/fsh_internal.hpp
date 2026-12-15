@@ -257,7 +257,7 @@ inline std::string calibration_state(std::string_view cal_stat, bool user_calibr
     if (reply.size() < 3 || reply.size() > name.size()) {
       return false;
     }
-    return std::ranges::equal(reply, name, [](char given, char manual) {
+    return std::ranges::equal(reply, name.substr(0, reply.size()), [](char given, char manual) {
       return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
     });
   };
@@ -426,8 +426,7 @@ public:
   FshDevice &operator=(FshDevice &&) = delete;
 
   /**
-   * Opens an FSH on the stream: the identity and the options, the analyzer mode when the instrument is not in it,
-   * and every value (fsh.md §2b).
+   * Opens an FSH on the stream: the identity and the options, the mode the instrument holds, and its values (fsh.md §2b).
    *
    * @param stream the byte stream, already recorded when the address asked for it
    * @param host where to log
@@ -482,6 +481,7 @@ private:
   // The reads and the mode switch (read.cpp).
   device::Result<void> read_settings();
   device::Result<void> read_nan_settings();
+  device::Result<void> read_mode_values();
   device::Result<void> read_power();
   device::Result<std::string> read_mode();
   device::Result<void> read_transducer_state();
@@ -596,6 +596,7 @@ private:
   bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check (§2c)
   bool mode_check_done = false; // the mode check of §2d ran in this acquire call
   bool mode_changed = false;    // check_mode reported a mode change: the call runs the flow of the new mode (§2d)
+  bool spectrum_unread = false; // the open found the network analyzer mode: the transducers and the GPS state are read when the analyzer mode is first entered (§2b)
   std::string power_source = "mains";
   std::optional<double> battery_percent;
   bool continuous = true;

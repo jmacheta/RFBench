@@ -533,22 +533,30 @@ Result<void> FshDevice::drop_pending_measurement(WriteState const &state) {
   return {};
 }
 
-// The mode entry of a write: the FSH is asked for its mode, and a mode that is not the target's is switched to it and
-// the schema rebuilt for it (§2c); the return says whether a mode command went to the device.
+// The mode entry of a write: the FSH is asked for its mode, and a mode that is not the target's is switched to it (§2c);
+// a device already in the target mode while the plugin's copy says otherwise is a mode change found, not a no-op. A
+// changed mode reads the target mode's settings and rebuilds the schema, so the rest of the write plans from them; the
+// return says whether the mode changed.
 Result<bool> FshDevice::apply_mode_write(Progress &progress, std::string_view target) {
   auto const reply = read_mode();
   if (!reply.has_value()) {
     return std::unexpected(reply.error());
   }
+  std::string const target_mode = target == "SAN" ? "analyzer" : "network_analyzer";
   if (*reply != target) {
     if (auto const switched = mode_switch(progress, target); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
-    built_schema = build_schema(); // the schema is mode-dependent (§2c); the settings read-back follows it
-    return true;
+  } else if (mode == target_mode) {
+    return false;
   }
-  mode = target == "SAN" ? "analyzer" : "network_analyzer";
-  return false;
+  mode = target_mode;
+  sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again (§2d)
+  if (auto const ok = read_mode_values(); !ok.has_value()) {
+    return std::unexpected(ok.error());
+  }
+  built_schema = build_schema(); // the schema is mode-dependent (§2c)
+  return true;
 }
 
 // Sends the planned commands in their order; a command the instrument refuses rejects its entries (§2c).
@@ -730,6 +738,21 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   bool const nan = target_is_nan(changes, mode);
   WriteState state;
   validate_entries(changes, state, state_write, nan);
+  Values const before = snapshot();
+  if (auto const dropped = drop_pending_measurement(state); !dropped.has_value()) {
+    return std::unexpected(dropped.error());
+  }
+  if (state.valid.contains("mode")) { // first: the rest of the write plans from the target mode's settings (§2c)
+    auto const written = std::get<std::string>(changes[state.valid.at("mode")].second);
+    auto const switched = apply_mode_write(progress, written == "analyzer" ? "SAN" : "NAN");
+    if (!switched.has_value()) {
+      return std::unexpected(switched.error());
+    }
+    if (*switched) {
+      state.shapes_sent = true;
+      report.schema_changed = true; // the schema is mode-dependent (§2c)
+    }
+  }
   WindowPlan const window = plan_window(changes, state, nan);
   if (window.rejected) {
     for (std::size_t const index : window.entries) {
@@ -739,22 +762,6 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     }
   }
   auto const commands = plan_commands(changes, state, window, nan);
-  Values const before = snapshot();
-  if (auto const dropped = drop_pending_measurement(state); !dropped.has_value()) {
-    return std::unexpected(dropped.error());
-  }
-  if (state.valid.contains("mode")) {
-    auto const written = std::get<std::string>(changes[state.valid.at("mode")].second);
-    auto const switched = apply_mode_write(progress, written == "analyzer" ? "SAN" : "NAN");
-    if (!switched.has_value()) {
-      return std::unexpected(switched.error());
-    }
-    if (*switched) {
-      state.sent = true;
-      state.shapes_sent = true;
-      report.schema_changed = true; // the schema is mode-dependent (§2c)
-    }
-  }
   if (auto const sent = send_commands(changes, commands, state); !sent.has_value()) {
     return std::unexpected(sent.error());
   }

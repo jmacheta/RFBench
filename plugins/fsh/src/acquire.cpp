@@ -130,7 +130,7 @@ Result<void> FshDevice::acquire_continuous(Sink &sink) {
     if (auto const ok = read_trace(sink); !ok.has_value()) {
       return fail_acquire(ok.error(), sink);
     }
-  } else {
+  } else if (!mode_checked) { // one INST? per call: a handoff from the other mode's flow has asked it already (§2d)
     if (auto const ok = check_mode(sink); !ok.has_value()) {
       return fail_acquire(ok.error(), sink);
     }
@@ -364,15 +364,16 @@ Result<void> FshDevice::check_mode(Sink &sink) {
   if (*found != mode || mode_unreported) {
     mode = *found;
     mode_unreported = false;
+    sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again (§2d)
     ++sequence; // the mode is shapes_data (§4)
+    // The flow of the new mode runs with the new mode's values: one settings read refreshes the copy the flow reads, as
+    // the read of §2c does on a sync, and the schema follows them.
+    auto const read = read_mode_values();
+    built_schema = build_schema();
     sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
     sink.schema_changed(); // the schema is mode-dependent since P7b (§2d)
     mode_changed = true;
-    // The flow of the new mode runs with the new mode's values: one settings read refreshes the copy the flow reads,
-    // as the read of §2c does on a sync.
-    if (auto const ok = mode == "network_analyzer" ? read_nan_settings() : read_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+    return read;
   }
   return {};
 }
@@ -482,7 +483,9 @@ Result<void> FshDevice::process_reply(Sink &sink) {
     return {};
   }
   if (kind == Await::cal) {
+    Values const before = snapshot();
     cal_status = trim(reply_text);
+    report_changes(sink, before); // calibration.active follows CAL:STAT? and is shapes_data (§2d)
     if (auto const sent = scpi.write("TRAC:DATA? TRACE1"); !sent.has_value()) {
       return std::unexpected(lift(sent.error()));
     }
@@ -852,6 +855,7 @@ std::optional<Result<std::string>> FshDevice::ask_nan_trace(Sink &sink, char con
 Result<void> FshDevice::acquire_nan_continuous(Sink &sink) {
   // The setup the flow needs, written unchecked when the watch starts (§2d).
   std::ignore = scpi.write("FORM ASC");
+  real32 = false; // the flag mirrors the format last sent (§2d)
   std::ignore = scpi.write("SOUR:TG:AUTO ON");
   std::ignore = scpi.write("MEAS:FORM MPH");
   for (;;) {
@@ -967,6 +971,7 @@ Result<void> FshDevice::start_nan_measurement(Sink &sink) {
   // The setup is written unchecked, as the spectrum measurement's sweep-state writes are: the instrument that refuses
   // one keeps the state it holds (§2d).
   std::ignore = scpi.write("FORM ASC");
+  real32 = false; // the flag mirrors the format last sent (§2d)
   std::ignore = scpi.write("SOUR:TG:AUTO ON");
   std::ignore = scpi.write("MEAS:FORM MPH");
   std::ignore = scpi.write("INIT:CONT OFF");
