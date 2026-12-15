@@ -56,6 +56,7 @@ async function openMeasure(page: Page): Promise<string> {
 async function setTraceMode(page: Page, trace: number, mode: string): Promise<void> {
   await openGroup(page, "Traces", card(page, address));
   await page.getByLabel(`Mode of trace ${trace}`).selectOption(mode);
+  await openGroup(page, "Measure", card(page, address)); // the Traces key closes the Measure key: the marker keys come back
 }
 
 /** The number of a table cell: `100.002 MHz` → 100.002. */

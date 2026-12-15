@@ -137,12 +137,15 @@
         return [series];
       });
 
-    /** The shown memories named at their line's last point of a unit's data. */
+    /** The drawn memories' names at their line's last point of a unit's data; a memory without a line has none. */
     const names = (unitData: PlotData): { slot: string; x: number; y: number }[] =>
-      drawn.map((memory) => {
+      drawn.flatMap((memory) => {
         const series = unitData.series.find((candidate) => candidate.id === memory.slot);
-        const last = (series?.values.length ?? 1) - 1;
-        return { slot: memory.slot, x: unitData.x[last] ?? 0, y: series?.values[last] ?? 0 };
+        if (series === undefined) {
+          return [];
+        }
+        const last = series.values.length - 1;
+        return [{ slot: memory.slot, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
       });
 
     // A device without the level tags keeps a stable axis: the unit's first frame's range, taken once per x window
@@ -179,8 +182,8 @@
           series.push({ ...raw, color: cursor.next });
           cursor.next = (cursor.next % 6) + 1;
         }
-        series.push(...memorySeries(cursor));
       }
+      series.push(...memorySeries(cursor)); // drawn without a processed frame too: the memories need no measure header
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
       return {
         key: "overlay",

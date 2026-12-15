@@ -80,6 +80,9 @@ function formatResult(result: Record<string, JsonValue>): string {
   return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
 }
 
+/** The keys of a card that are not softkey groups. */
+const layerKeys = ["measure", "traces", "details"];
+
 /** One open device as the screen sees it. */
 export class DeviceSession {
   readonly client: ProtocolClient;
@@ -100,10 +103,13 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The open softkey group of the device's card (one at a time, an empty or one-entry list), and the Details pane, both closed by default
+  // The one open key of the device's card, closed by default: a softkey group's id, or measure, traces or details
   // (doc/webui.md#workspace).
-  openGroups = $state<string[]>([]);
-  detailsOpen = $state(false);
+  openKey = $state<string | null>(null);
+  readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
+  readonly measureOpen = $derived(this.openKey === "measure");
+  readonly tracesOpen = $derived(this.openKey === "traces");
+  readonly detailsOpen = $derived(this.openKey === "details");
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
 
@@ -185,14 +191,14 @@ export class DeviceSession {
     this.lastWriteSequence = sequence;
   };
 
-  /** Opens or closes a softkey group: the pressed key toggles it and closes the group that was open. */
-  toggleGroup = (id: string): void => {
-    this.openGroups = this.openGroups.includes(id) ? [] : [id];
+  /** Opens or closes a key of the card: the pressed key toggles it and closes the key that was open. */
+  toggleKey = (key: string): void => {
+    this.openKey = this.openKey === key ? null : key;
   };
 
-  /** Closes every open group, as Escape does on an analyzer's menu. */
-  closeAllGroups = (): void => {
-    this.openGroups = [];
+  /** Closes the open key, as Escape does on an analyzer's menu. */
+  closeAllKeys = (): void => {
+    this.openKey = null;
   };
 
   /** Starts watching: subscribes to the device's events and asks the server for its schema, values and frames. */

@@ -31,8 +31,6 @@
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Measure and Traces keys of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
-  let measureOpen = $state(false);
-  let tracesOpen = $state(false);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   const groups = $derived(session.schema === null ? [] : softkeyGroups(session.schema));
@@ -47,10 +45,10 @@
     }
   });
 
-  /** Closes the open groups on Escape, as an analyzer's menu does. */
+  /** Closes the open key on Escape, as an analyzer's menu does. */
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && session.openGroups.length > 0) {
-      session.closeAllGroups();
+    if (event.key === "Escape" && session.openKey !== null) {
+      session.closeAllKeys();
     }
   }
 </script>
@@ -125,16 +123,16 @@
   {/if}
   <div class="keys" role="toolbar" aria-label="Softkeys">
     {#each groups as group (group.id)}
-      <button aria-pressed={session.openGroups.includes(group.id)} onclick={() => session.toggleGroup(group.id)}>
+      <button aria-pressed={session.openKey === group.id} onclick={() => session.toggleKey(group.id)}>
         {group.label}
       </button>
     {/each}
     {#if hasTrace}
-      <button aria-pressed={measureOpen} onclick={() => (measureOpen = !measureOpen)}>Measure</button>
-      <button aria-pressed={tracesOpen} onclick={() => (tracesOpen = !tracesOpen)}>Traces</button>
+      <button aria-pressed={session.measureOpen} onclick={() => session.toggleKey("measure")}>Measure</button>
+      <button aria-pressed={session.tracesOpen} onclick={() => session.toggleKey("traces")}>Traces</button>
     {/if}
     <!-- The raw values list lives behind this key, closed by default (doc/plan.md#p5l). -->
-    <button aria-pressed={session.detailsOpen} onclick={() => (session.detailsOpen = !session.detailsOpen)}>Details</button>
+    <button aria-pressed={session.detailsOpen} onclick={() => session.toggleKey("details")}>Details</button>
   </div>
   {#if session.schema !== null}
     <div class="fields">
@@ -152,10 +150,10 @@
       {/each}
     </div>
   {/if}
-  {#if measureOpen && hasTrace}
+  {#if session.measureOpen && hasTrace}
     <MeasureControls {session} />
   {/if}
-  {#if tracesOpen && hasTrace}
+  {#if session.tracesOpen && hasTrace}
     <TracesControls {session} />
   {/if}
   {#if session.detailsOpen}

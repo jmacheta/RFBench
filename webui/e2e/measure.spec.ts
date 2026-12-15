@@ -125,6 +125,7 @@ const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker 
 async function setTraceMode(page: Page, trace: number, mode: string): Promise<void> {
   await openGroup(page, "Traces", card(page, address));
   await page.getByLabel(`Mode of trace ${trace}`).selectOption(mode);
+  await openGroup(page, "Measure", card(page, address)); // the Traces key closes the Measure key: the marker keys come back
 }
 
 const markerList = (page: Page) => page.getByRole("list", { name: "Markers" });

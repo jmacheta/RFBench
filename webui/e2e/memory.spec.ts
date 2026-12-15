@@ -83,13 +83,29 @@ test("a stored memory is drawn beside the live trace", async ({ page }) => {
   await storeMemory(page, "MEM1", plot(page));
   await page.getByLabel("Show MEM1").check();
   await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");
+  // The line is drawn at once: the live trace and the memory, with no marker action (doc/webui.md#layer-2).
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
   await expect(line(page)).toContainText("MEM1 ·");
+});
+
+test("a stored memory is drawn at once after a single sweep, with no measure header yet", async ({ page }) => {
+  await openMeasure(page, address);
+  await page.getByRole("button", { name: "Take control" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Single", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Single", exact: true })).toBeEnabled();
+  await storeMemory(page, "MEM1", plot(page));
+  await page.getByLabel("Show MEM1").check();
+  await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
 });
 
 test("data − memory reads ≈ 0 dB on an unchanged signal", async ({ page }) => {
   await openMeasure(page, address);
   await storeMemory(page, "MEM1", plot(page));
   await page.getByLabel("Trace math").selectOption("MEM1");
+  await page.getByRole("button", { name: "Measure", exact: true }).click(); // the Traces key is open: Measure has the marker keys
   await page.getByLabel("Marker frequency").fill("100M");
   await page.getByRole("button", { name: "Add at" }).click();
   await expect(row(page, "M1").locator(".x")).toContainText("100 MHz");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openAndTakeControl, openGroup } from "./helpers";
+import { card, openAndTakeControl, openGroup } from "./helpers";
 
 // Step P5l (doc/plan.md#p5l) on the device rail of doc/webui.md#workspace: a card's key opens its group's fields
 // inside the card, one group at a time, and the card scrolls instead of the page. The viewport is the
@@ -31,6 +31,29 @@ test("the same key again and Escape close the open groups", async ({ page }) => 
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+});
+
+test("one key of a card is open at a time: groups, Measure, Traces and Details replace each other", async ({ page }) => {
+  await openAndTakeControl(page);
+  const key = (name: string) => card(page, "sim:analyzer").getByRole("button", { name, exact: true });
+  await openGroup(page, "Frequency");
+  await key("Measure").click();
+  await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
+  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+  await expect(key("Frequency")).toHaveAttribute("aria-pressed", "false");
+  await key("Traces").click();
+  await expect(page.getByRole("group", { name: "Traces" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Measure" })).toHaveCount(0);
+  await expect(key("Measure")).toHaveAttribute("aria-pressed", "false");
+  await key("Details").click();
+  await expect(page.getByRole("group", { name: "Traces" })).toHaveCount(0);
+  await expect(key("Traces")).toHaveAttribute("aria-pressed", "false");
+  await expect(key("Details")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(key("Details")).toHaveAttribute("aria-pressed", "false");
+  await key("Traces").click();
+  await key("Traces").click();
+  await expect(page.getByRole("group", { name: "Traces" })).toHaveCount(0);
 });
 
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {

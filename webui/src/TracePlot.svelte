@@ -205,7 +205,8 @@
     ctx.fillStyle = plotColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
-    // The name of each drawn memory at its line's last point (doc/webui.md#layer-2).
+    // The name of each drawn memory ends at its line's last point, inside the plot (doc/webui.md#layer-2).
+    ctx.textAlign = "right";
     for (const name of unit.memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
       const cy = u.valToPos(name.y, "y", true);
@@ -213,6 +214,7 @@
         ctx.fillText(name.slot, cx, cy - 4 * ratio);
       }
     }
+    ctx.textAlign = "center";
     for (const marker of unit.markers) {
       const cx = u.valToPos(marker.x, "x", true);
       const cy = u.valToPos(marker.y, "y", true);

@@ -67,8 +67,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     Amplitude, Sweep, Trigger — the `spectrum.trigger` parameters (device model §5), shown through their tags only, no
     device code —, Transducers, Position — the five `device.position` values, read-only —, and More for everything
     a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
-    its group's fields inside the card and closes the group that was open, Escape closes it. The card also holds the Details
-    key and, for a schema with a trace stream, the Measure and Traces keys of layer 2 (Layer 2 below).
+    its group's fields inside the card and closes the open key, Escape closes it. The card also holds the Details
+    key and, for a schema with a trace stream, the Measure and Traces keys of layer 2 (Layer 2 below); only one key of
+    a card is open at a time, Measure, Traces and Details sharing that slot with the groups.
     A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
     which carries no `correction.transducer` — has no Transducers key.
   - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
