@@ -842,9 +842,6 @@ Extensions:
 - Q13: code coverage measurement and the report of the real gaps. [x] ea768b9 (2026-12-15)
 - Q13b: tests for the offline gaps of the Q13 report. [x] 55dde12 (2026-12-15)
 - Q14: a generic plugin conformance suite in the SDK; every plugin runs it offline. [x] c78c293 f89229a (2026-12-15)
-- Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
-  standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
-  FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. [ ]
 - Q9: EMI receiver and advanced measurements: research what R&S (ESR, ESW, ESL, FSH/FPH EMI options), Keysight (MXE,
   N9048), Rigol, Siglent and Tekbox offer (scan tables, CISPR detectors and bandwidths, limit lines of the standards,
   transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
@@ -853,6 +850,14 @@ Extensions:
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback, and the RSA's DPX spectrum
   and spectrogram (Q7j, owner 2026-12-14: one design for the spectrogram and persistence views). Last but one. [ ]
 - Q11: export (CSV, Touchstone, recordings) and screenshots. Last. [ ]
+- Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
+  standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
+  FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. after Q11 (owner 2026-12-15). [ ]
+- Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). [ ]
+- Q16: markers placed and dragged by hand must be intuitive; two Peak markers with Track must not sit on the same
+  peak (owner 2026-12-15). With the W1 layout step. [ ]
+- QR: everything that needs the RSA507A before it is detached (owner 2026-12-15): baseline, frame rate (F2/F3),
+  the unverified trigger and events, zero span from IQ, the `iq` stream, IQ and DPX recordings for Q10/Q9. [ ]
 - P7b: FSH network analyzer mode and tracking generator. [x] 9518e8c 2e693fe (2026-12-15)
   Per the owner's goals (fsh.md §2–§5): `mode` becomes writable to `network_analyzer` (`INST NAN`; the mode switch of
   fsh.md §2b, 12–16 s in the recordings, 3.7–11.6 s on the 2026-12-15 bench, M31; the limit stays 18 s); the NAN schema
