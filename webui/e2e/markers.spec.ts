@@ -78,7 +78,10 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   expect(placed).toBeLessThan(100);
   await expect(page.getByLabel("Activate M1")).toHaveAttribute("aria-pressed", "true"); // the newest is the active one
 
-  // A drag from the marker's own position moves it right, still fixed.
+  // A drag from the marker's own position moves it right, still fixed, and leaves the x window: the zoom belongs to a
+  // drag that starts away from a marker.
+  const beforeMin = (await plot(page).getAttribute("data-x-min")) ?? "";
+  const beforeMax = (await plot(page).getAttribute("data-x-max")) ?? "";
   const box = (await plot(page).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
   await page.mouse.move(box.x + box.width * 0.35, box.y + box.height / 2);
   await page.mouse.down();
@@ -86,6 +89,8 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   await page.mouse.up();
   await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(placed + 0.5);
   await expect(page.getByRole("list", { name: "Markers" })).toContainText("at ");
+  await expect(plot(page)).toHaveAttribute("data-x-min", beforeMin);
+  await expect(plot(page)).toHaveAttribute("data-x-max", beforeMax);
 
   // A window that ends below the marker leaves it out of window.
   await controlWrite(server, device, [["sweep.stop", (placed - 1) * 1e6]]);

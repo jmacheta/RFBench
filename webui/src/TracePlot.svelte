@@ -45,6 +45,9 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   let plotXUnit = "";
+  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the
+  // zoom; between two such changes a drag-zoomed window survives the frames that follow (doc/webui.md#layer-2).
+  let fittedX: [number, number] | null = null;
   let dragId = "";
   let downClientX = 0;
   let dragged = false;
@@ -83,13 +86,28 @@
       current.axis === null ? "auto" : `${current.axis.min},${current.axis.max}`,
       scheme,
     ].join("|");
+    const xs = current.data.x;
+    const extent: [number, number] = [xs[0], xs[xs.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       plotKey = key;
       plot = new uPlot(plotOptions(current, el.clientWidth, el.clientHeight), uPlotData(current), el);
       register?.(plot);
-    } else {
+      fittedX = extent;
+    } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
+      // The data's window changed: refit both scales, so the zoom on the old window goes with it.
+      fittedX = extent;
       plot.setData(uPlotData(current));
+    } else {
+      const min = plot.scales.x.min;
+      const max = plot.scales.x.max;
+      if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
+        plot.setData(uPlotData(current));
+      } else {
+        // The drag zoom: the new data draws once at the window the user chose (setScale commits the redraw).
+        plot.setData(uPlotData(current), false);
+        plot.setScale("x", { min, max });
+      }
     }
     // The x scale snaps to the data extent (uPlot pads only y), so these are the window the axis shows.
     el.dataset.xMin = String(plot.scales.x.min ?? "");
@@ -277,6 +295,11 @@
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
+    // A drag that starts on a marker moves the marker: uPlot's drag zoom stays off for the gesture, because its moves
+    // read drag.x live, and the next pointer down decides it again.
+    if (plot !== null && plot.cursor.drag !== undefined) {
+      plot.cursor.drag.x = dragId === "";
+    }
     if (dragId !== "") {
       onDown(dragId);
     }

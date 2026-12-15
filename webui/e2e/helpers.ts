@@ -98,11 +98,13 @@ export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 100;
 /** A server of the spec's own, started and stopped (killed by its PID) by the spec; its sim devices start closed. */
 export class OwnServer {
   private process: ChildProcess | null = null;
+  readonly port: number;
   readonly base: string;
 
-  /** @param port the port the server listens on */
-  constructor(readonly port = own_port) {
-    this.base = `http://127.0.0.1:${port}`;
+  /** @param port the spec's base port; each Playwright worker takes the next thousand of them, so workers of one spec keep separate ports */
+  constructor(port = own_port) {
+    this.port = port + 1000 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+    this.base = `http://127.0.0.1:${this.port}`;
   }
 
   /** Starts `rfb serve` on its port and waits until it answers. */

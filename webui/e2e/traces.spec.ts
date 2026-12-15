@@ -94,8 +94,9 @@ test("the device row writes the enable switch, the overlay shows the held line b
   await card(page, address).getByRole("button", { name: "Take control" }).click();
   await expect(enableSwitch(page)).toBeEnabled();
   await expect(enableSwitch(page)).toBeChecked();
-  // The row's switch writes `trace[2].enabled` off: the channel leaves the stream and its row with it.
-  await enableSwitch(page).uncheck();
+  // The row's switch writes `trace[2].enabled` off: the channel leaves the stream and its row with it. A click, not
+  // `uncheck`: `uncheck` re-reads the checkbox's state after clicking, and that read waits on a row the write removes.
+  await enableSwitch(page).click();
   await expect(enableSwitch(page)).toHaveCount(0);
   await card(page, address).getByRole("button", { name: "Release control" }).click();
   await trace2HeldOnSecond(page, device);

@@ -201,8 +201,10 @@ Nothing is device-specific: it works on every trace stream.
   stay in More.
 - **Trace layout** (tile setting `trace_layout`): a tile of the trace view has a layout switch in the plot's caption —
   **overlay** (every shown trace on one plot, the default) or **split** (one plot per shown trace, stacked, the same x
-  axis and x zoom: the plots share the x scale, so zooming one moves the others). The VNA views have no switch. The
-  layout is stored with the tile layout. In the split layout the raw channels no non-blank trace sources are drawn on the first
+  axis and x zoom: the plots share the x scale, so zooming one moves the others). A horizontal drag that starts away
+  from a marker zooms the x scale, and the zoomed window survives the frames that follow; a span or centre write, which
+  gives the data a new window, refits the plot. The VNA views have no switch. The layout is stored with the tile layout.
+  In the split layout the raw channels no non-blank trace sources are drawn on the first
   plot, a shown memory is drawn on every plot, and each plot draws the markers of its own trace — a marker with a
   `channel` on the plot its channel resolves to, a marker on a memory on every plot's memory line, a marker whose
   `trace_no` names a blank trace on the plot its fallback channel is drawn on, and a marker on a trace the tile does not
