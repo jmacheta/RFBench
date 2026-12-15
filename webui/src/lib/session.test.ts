@@ -159,4 +159,11 @@ describe("SessionPool", () => {
     expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
     vi.useRealTimers();
   });
+  it("does not re-watch a device that closed when its schema event arrives late", () => {
+    const { client, requests, emit } = fakeClient();
+    new SessionPool(client, "me").acquire("d1");
+    emit("device.closed", { device: "d1", reason: null });
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p", unit: "Hz" }], streams: [{ id: "s" }] } });
+    expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(1); // only the start's watch
+  });
 });

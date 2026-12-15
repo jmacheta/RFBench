@@ -217,6 +217,10 @@ export class DeviceSession {
         for (const stream of event.schema.streams ?? []) {
           streams[stream.id] = (stream.kind ?? "trace") === "trace" ? "latest" : "none";
         }
+        if (this.closed) {
+          // The device closed: the session no longer has it open, and the server would refuse the watch.
+          return;
+        }
         client.request("device.watch", { device: deviceId, streams }).catch((reason: unknown) => {
           console.error("device.watch failed", reason);
         });

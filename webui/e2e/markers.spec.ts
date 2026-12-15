@@ -4,8 +4,8 @@ import { card, controlWrite, openGroup, OwnServer } from "./helpers";
 // Q5: markers on the plot, as on a front panel (doc/webui.md#layer-2, #vna-views): a click places the active marker, a
 // drag moves it fixed and out of window in a narrower window, Marker → Center writes its x to the sim's centre, the
 // keyboard moves it one point and `p` places the peak, the noise marker reads the sim's density, and a marker on the
-// sim VNA's S11 reads its complex value. The spec runs its own server; every test fails on a console error, a page
-// error or an error banner.
+// sim VNA's S11 reads its complex value — with the VNA plot's drag zoom surviving the frames and a marker drag keeping
+// the x window. The spec runs its own server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18650);
 const address = "sim:analyzer";
@@ -145,12 +145,39 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   expect(Math.abs(density + 163.7)).toBeLessThan(6);
 });
 
-test("a marker on the sim VNA's S11 reads its complex value", async ({ page }) => {
+test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survives the frames and a marker drag keeps the x window", async ({ page }) => {
   const [device] = await server.open("sim:vna?speed=5");
   await page.goto(`/#/device/${device}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
-  await clickPlot(page, tile(page, 1).locator(".plot-canvas"), 0.5);
+  const plot = tile(page, 1).locator(".plot-canvas");
+  await clickPlot(page, plot, 0.5);
   const table = tile(page, 1).getByRole("table", { name: "Marker readouts" });
   await expect(table.locator('tr[data-marker="M1"] .x')).toContainText("GHz");
   await expect(table.locator('tr[data-marker="M1"] .y')).toContainText("∠"); // the complex value as magnitude and phase
+
+  // A drag from the marker's own position moves it and keeps the x window, and a drag zoom of the VNA plot survives
+  // the frames that follow, as on the trace view (doc/webui.md#vna-views).
+  const before = (await plot.getAttribute("data-x-min")) ?? "";
+  const beforeMax = (await plot.getAttribute("data-x-max")) ?? "";
+  const box = (await plot.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  const placed = (await table.locator('tr[data-marker="M1"] .x').textContent()) ?? "";
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5 + 80, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await table.locator('tr[data-marker="M1"] .x').textContent()) ?? "").not.toBe(placed);
+  await expect(plot).toHaveAttribute("data-x-min", before);
+  await expect(plot).toHaveAttribute("data-x-max", beforeMax);
+
+  // A drag that starts away from the marker zooms the x scale, and the zoomed window survives the frames that follow.
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+  await page.mouse.up();
+  await expect.poll(async () => (await plot.getAttribute("data-x-min")) ?? "").not.toBe(before);
+  const zoomed = (await plot.getAttribute("data-x-min")) ?? "";
+  const zoomedMax = (await plot.getAttribute("data-x-max")) ?? "";
+  await page.waitForTimeout(600); // the streaming sim keeps sending frames over the zoomed window
+  await expect(plot).toHaveAttribute("data-x-min", zoomed);
+  await expect(plot).toHaveAttribute("data-x-max", zoomedMax);
 });

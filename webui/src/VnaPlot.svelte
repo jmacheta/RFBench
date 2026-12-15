@@ -54,6 +54,9 @@
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;
   let plotKey = "";
+  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
+  // between two such changes a drag-zoomed window survives the frames that follow (doc/webui.md#vna-views).
+  let fittedX: [number, number] | null = null;
   let observer: ResizeObserver | null = null;
   // The ranges the scales take on the next redraw; the range functions of the plot read them.
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
@@ -119,6 +122,11 @@
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
+    // A drag that starts on a marker moves the marker: uPlot's drag zoom stays off for the gesture, because its moves
+    // read drag.x live, and the next pointer down decides it again.
+    if (plot !== null && plot.cursor.drag !== undefined) {
+      plot.cursor.drag.x = dragId === "";
+    }
     if (dragId !== "") {
       measure.pick(streamId, dragId);
     }
@@ -259,12 +267,26 @@
     ranges = rangesOf(lines, format, unwrap);
     const key = [format, xUnit, ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
     const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
+    const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
       plotKey = key;
       plot = new uPlot(plotOptions(el.clientWidth, el.clientHeight), data, el);
-    } else {
+      fittedX = extent;
+    } else if (fittedX === null || fittedX[0] !== extent[0] || fittedX[1] !== extent[1]) {
+      // The data's window changed: refit both scales, so the zoom on the old window goes with it.
+      fittedX = extent;
       plot.setData(data);
+    } else {
+      const min = plot.scales.x.min;
+      const max = plot.scales.x.max;
+      if (min === undefined || max === undefined || (min === extent[0] && max === extent[1])) {
+        plot.setData(data);
+      } else {
+        // The drag zoom: the new data draws once at the window the user chose (setScale commits the redraw).
+        plot.setData(data, false);
+        plot.setScale("x", { min, max });
+      }
     }
     el.dataset.xMin = String(plot.scales.x.min ?? "");
     el.dataset.xMax = String(plot.scales.x.max ?? "");

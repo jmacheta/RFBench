@@ -331,7 +331,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   delay the first transmission (S21). A tile draws the first delivered channel of its id, also when a processed frame
   delivers several of them — the positional trace tie and the overlay/split switch are the trace view's.
 - The cartesian views are uPlot plots with the trace view's axis sizes and colours; the dB axis rounds out to 10 dB,
-  the unwrapped phase to 90°, so the axes do not move from frame to frame.
+  the unwrapped phase to 90°, so the axes do not move from frame to frame. A drag that starts away from a marker zooms
+  the x scale and the zoomed window survives the frames that follow; a drag that starts on a marker moves the marker
+  only (a span or centre write, which gives the data a new window, refits the plot).
 - Smith and polar are drawn on a canvas at the device pixel ratio, in the `--uplot-*` colours of the scheme: the Smith
   grid has the resistance circles and reactance arcs 0.2, 0.5, 1, 2, 5 normalised to Z0 = 50 Ω, labelled on the real
   axis and the rim; the polar grid has |S| circles every 0.2 and angle lines every 30°. A dot marks the sweep's first
