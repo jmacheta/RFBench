@@ -2214,7 +2214,8 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
 
 TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
   open();
-  auto const *const mode = parameter_of(dev().schema(), "mode");
+  auto const opened = dev().schema();
+  auto const *const mode = parameter_of(opened, "mode");
   ASSERT_NE(mode, nullptr);
   EXPECT_EQ(mode->access, Access::read_write);
   EXPECT_EQ(mode->choices.size(), 2U);
