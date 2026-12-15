@@ -559,7 +559,7 @@ without a value carrying `std::monostate`.
 
 ### 6.3 IQ streams
 
-A stream of kind `iq` delivers consecutive blocks of complex samples (`std::complex<float>`, full scale 1.0). `x` is a `Grid`
+A stream of kind `iq` delivers consecutive blocks of complex samples (`std::complex<float>`). The channel's unit states the scale: unit `""` is full scale 1.0, `V` is volts at 50 Ω (the RSA). `x` is a `Grid`
 in `s` measured from the start of the stream, so the position of every block is exact; the center frequency and the sample
 rate are `shapes_data` parameters in the provenance (tags come with step P8). When the settings sequence changes, the stream
 restarts and `x` starts again at 0. Clients receive IQ frames only when they ask for them (protocol `device.watch`).

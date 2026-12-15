@@ -634,8 +634,9 @@ private:
   device::Result<void> start_measurement();
   device::Result<void> start_stream();
   device::Result<void> stop_stream();
+  device::Result<void> finish_stream(device::StopReason stop);
   device::Result<void> acquire_stream(device::Sink &sink);
-    device::Result<void> stop_run();
+  device::Result<void> stop_run();
   device::Result<bool> apply_mode(device::Values const &changes, WriteState &state);
   device::Result<void> arm_acquisition();
   device::Result<std::vector<device::Channel>> read_spectrum_channels(Pending const &acquisition, std::uint16_t &status);
@@ -678,6 +679,7 @@ private:
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;
   bool spectrum_enabled = false;
+  bool spectrum_set = false; // SPECTRUM_SetEnable was called since open: the library's state is known, not assumed
   bool running = false;
   bool busy_set = false;         // the busy state currently reported to the Progress
   bool low_supply_logged = false;

@@ -65,7 +65,8 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{zero_span ? 0.0 : settings.actualStopFreq - settings.actualStartFreq};
   }
   if (id == "sweep_time") {
-    return Value{sweep_time_s};
+    // zero span: the block the sweep ran under, whole samples at the IQ rate (device model §4.2, §6)
+    return Value{zero_span && read_back.iq_rate_hz > 0 ? read_back.iq_length / read_back.iq_rate_hz : sweep_time_s};
   }
   if (id == "sweep.points") {
     return Value{static_cast<std::int64_t>(settings.traceLength)};

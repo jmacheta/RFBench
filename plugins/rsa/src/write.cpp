@@ -217,8 +217,17 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
   return "";
 }
 
-// The IQ stream's entries (rsa.md §4 IQ mode): the center joins the shared center call, the sample rate and the bandwidth
-// set one working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
+/**
+ * Validates one `iq.*` entry (rsa.md §4 IQ mode): the center joins the shared center call, the sample rate and the
+ * bandwidth set one working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
+ *
+ * @param id the entry's parameter id
+ * @param value the requested value
+ * @param index the entry's position in the write
+ * @param state the working values and the calls of the write
+ *
+ * @return an empty string when the entry is taken, else the reason it is rejected
+ */
 std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   auto const number = real_of(value);
   if (!number.has_value() || !std::isfinite(number.value())) {
@@ -533,16 +542,24 @@ void RsaDevice::reject_sweep_entries(WriteState &state) const {
   }
 }
 
-// The IQ block of the zero span (rsa.md §4): the spectrum measurement is disabled first (the library aborts an IQ block
-// with it enabled), the bandwidth is the RBW clamped to the library's range, and the record holds the sweep time at the
-// rate that bandwidth gives, up to the longest record. Returns the first failing status and its function.
+/**
+ * Configures the IQ block of the zero span (rsa.md §4): the spectrum measurement is disabled first (the library aborts the
+ * process on an IQ block with it enabled, also when the plugin never enabled it), the bandwidth is the RBW clamped to the
+ * library's range, and the record holds the sweep time at the rate that bandwidth gives, up to the longest record.
+ *
+ * @param state the working values of the write
+ * @param function receives the name of the vendor function that failed
+ *
+ * @return the first failing status, or noError
+ */
 int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
-  if (spectrum_enabled) {
+  if (spectrum_enabled || !spectrum_set) {
     function = "SPECTRUM_SetEnable";
     if (int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
       return status;
     }
     spectrum_enabled = false;
+    spectrum_set = true;
   }
   function = "IQBLK_SetIQBandwidth";
   read_back.iq_bandwidth_hz = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
@@ -566,7 +583,18 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
 
 namespace {
 
-// SPECTRUM_SetSettings from the working values; a zero span keeps the spectrum setting valid at the narrowest span the RBW allows.
+/**
+ * Sends SPECTRUM_SetSettings from the working values; a zero span keeps the spectrum setting valid at the narrowest span
+ * the RBW allows.
+ *
+ * @param api the vendor functions
+ * @param settings the settings the library holds, changed by the working values
+ * @param state the working values of the write
+ * @param min_span the library's smallest span in Hz
+ * @param sweep_given whether the write carried a sweep entry
+ *
+ * @return the status of SPECTRUM_SetSettings
+ */
 int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState const &state, double min_span, bool sweep_given) {
   if (state.zero_span) {
     settings.span = std::max(min_span, state.rbw_hz);
@@ -838,8 +866,15 @@ bool span_mode_rejected(WriteState const &state) {
 
 } // namespace
 
-// The mode entry is settled before the validation: the other entries are validated against the schema of the mode it asks
-// for. A change stops the device and rebuilds the schema; returns whether the mode changed.
+/**
+ * Settles the mode entry before the validation, so the other entries are validated against the schema of the mode it asks
+ * for. A change stops the device and rebuilds the schema.
+ *
+ * @param changes the requested entries, in request order
+ * @param state receives the rejection of an invalid mode entry
+ *
+ * @return whether the mode changed, or the Error of the vendor call that stops the device
+ */
 Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
   bool mode_changed = false;
   for (auto const [position, entry] : enumerate(changes)) {

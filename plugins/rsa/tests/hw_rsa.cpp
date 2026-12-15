@@ -1142,8 +1142,10 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
     for (int index = 0; index < count; ++index) {
       ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
+      auto const deadline = std::chrono::steady_clock::now() + 5s; // the generator stays on until TearDown if this fails
       while (!ready) {
         ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
+        ASSERT_TRUE(ready || std::chrono::steady_clock::now() < deadline) << "no trace within 5 s";
       }
       std::vector<float> data(801);
       int out = 0;
@@ -1219,8 +1221,14 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
     for (int index = 0; index < 3; ++index) {
       EXPECT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
+      auto const deadline = std::chrono::steady_clock::now() + 5s; // the generator stays on until TearDown if this fails
       while (!ready) {
         EXPECT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
+        if (!ready && std::chrono::steady_clock::now() >= deadline) {
+          ADD_FAILURE() << "no trace within 5 s";
+          real.DEVICE_Stop();
+          return false;
+        }
       }
       std::vector<float> data(801);
       int out = 0;

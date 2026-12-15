@@ -2265,20 +2265,21 @@ TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
   EXPECT_FALSE(written({{Id{"mode"}, Value{std::string{"analyzer"}}}}).schema_changed) << "no change";
 }
 
-TEST_F(Rsa, ARsaIqStreamDeliversCf32BlocksWithXFromTheTimestampsAndStopsTheStreamOnPause) {
+TEST_F(Rsa, ARsaIqStreamDeliversCf32BlocksWithXFromTheTimestampsAndStopsTheStreamOnIdle) {
   open();
   written({{Id{"mode"}, Value{std::string{"iq"}}}});
   fake().clear_calls();
   fake().stream_block = 2048;
   fake().iq_levels_dbm = {-50.0};
-  ASSERT_TRUE(acquire_until(3).has_value());
+  probe.script([this] { return probe.frames().size() >= 3 ? StopReason::idle : StopReason::none; });
+  ASSERT_TRUE(dev().acquire(probe).has_value());
   auto const frames = probe.frames();
   ASSERT_EQ(frames.size(), 3U);
   auto const calls = fake().calls();
   EXPECT_LT(position(calls, "DEVICE_Run"), position(calls, "IQSTREAM_Start")) << "the device runs before the stream starts";
   EXPECT_GE(position(calls, "IQSTREAM_SetOutputConfiguration(0,0)"), 0) << "to the client, as float32";
   EXPECT_FALSE(contains(calls, "SPECTRUM_AcquireTrace"));
-  EXPECT_EQ(calls.back(), "IQSTREAM_Stop") << "a pause ends the stream";
+  EXPECT_EQ(calls.back(), "IQSTREAM_Stop") << "idle ends the stream";
   EXPECT_FALSE(fake().streaming);
   double const rate = 56e6;
   for (auto const [position_in_run, frame] : enumerate(frames)) {
@@ -2299,7 +2300,64 @@ TEST_F(Rsa, ARsaIqStreamDeliversCf32BlocksWithXFromTheTimestampsAndStopsTheStrea
     EXPECT_FALSE(frame.overload);
     EXPECT_DOUBLE_EQ(real(frame.provenance, "iq.sample_rate"), rate);
   }
-  EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop")) << "a pause stops only the stream";
+  EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop")) << "idle stops only the stream";
+}
+
+TEST_F(Rsa, ARsaIqStreamKeepsRunningOnPauseAndTheNextBlockCarriesTheGapAndCloseIsCancelled) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_TRUE(fake().streaming) << "a pause leaves the hardware stream running";
+  EXPECT_EQ(fake().count_of("IQSTREAM_Stop"), 0);
+  fake().stream_status = v::IQSTRM_STATUS_XFER_DISCONTINUITY; // the samples lost while nobody read
+  ASSERT_TRUE(acquire_until(3).has_value());
+  EXPECT_EQ(fake().count_of("IQSTREAM_Start"), 1) << "the next acquire continues the stream";
+  EXPECT_FALSE(probe.frames().at(1).gap);
+  EXPECT_TRUE(probe.frames().at(2).gap);
+
+  probe.script([] { return StopReason::close; });
+  auto const closed = dev().acquire(probe);
+  ASSERT_FALSE(closed.has_value());
+  EXPECT_EQ(closed.error().code, Code::cancelled);
+}
+
+TEST_F(Rsa, ARsaSwitchesTheSpectrumOffBeforeTheFirstIqCallWhateverTheLibraryHolds) {
+  open();
+  fake().spectrum_enabled = true; // the library is process-global: an earlier session left it on
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value()) << "the fake fails IQSTREAM_Start with the spectrum on";
+  EXPECT_EQ(fake().count_of("SPECTRUM_SetEnable(0)"), 1);
+}
+
+TEST_F(Rsa, ARsaSwitchesTheSpectrumOffInTheFirstZeroSpanWriteWhateverTheLibraryHolds) {
+  open();
+  fake().spectrum_enabled = true;
+  written({{Id{"rbw"}, Value{1e6}}, {Id{"sweep.span"}, Value{0.0}}});
+  EXPECT_FALSE(fake().spectrum_enabled);
+  ASSERT_TRUE(acquire_until(1).has_value());
+}
+
+TEST_F(Rsa, ARsaZeroSpanSweepTimeReadsBackTheRecordTheSweepRunsUnder) {
+  open();
+  auto const report = written({{Id{"rbw"}, Value{100.0}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.001}}});
+  double const applied = 2.0 / fake::Calls::iq_rate_of(100.0);
+  EXPECT_DOUBLE_EQ(real(values({"sweep_time"}), "sweep_time"), applied) << "1 ms is under one sample: the shortest record, two samples";
+  EXPECT_EQ(result_for(report, "sweep_time").outcome, Outcome::coerced);
+}
+
+TEST_F(Rsa, ARsaAlignAfterAFailedIqReadStopsTheStreamAndTheStreamRestarts) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value());
+  fake().fail("IQSTREAM_GetIQData", 3004);
+  probe.script({});
+  EXPECT_FALSE(dev().acquire(probe).has_value());
+  fake().clear_calls();
+  ASSERT_TRUE(dev().run("align", {}, probe).has_value());
+  EXPECT_EQ(fake().count_of("IQSTREAM_Stop"), 1) << "align ends the stream through stop_run";
+  EXPECT_FALSE(fake().streaming);
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_EQ(fake().count_of("IQSTREAM_Start"), 1) << "the stream starts again";
 }
 
 TEST_F(Rsa, ARsaIqStreamEntriesSetTheBandwidthAndTheRateThroughOneCall) {
@@ -2311,7 +2369,8 @@ TEST_F(Rsa, ARsaIqStreamEntriesSetTheBandwidthAndTheRateThroughOneCall) {
   auto report = written({{Id{"iq.sample_rate"}, Value{7e6}}});
   EXPECT_EQ(result_for(report, "iq.sample_rate").outcome, Outcome::applied);
   EXPECT_DOUBLE_EQ(real(values({"iq.bandwidth"}), "iq.bandwidth"), 5e6) << "the widest bandwidth of the rate, 5/7 of it";
-  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"DEVICE_Stop", "IQSTREAM_SetAcqBandwidth(5000000)"}));
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"IQSTREAM_Stop", "DEVICE_Stop", "IQSTREAM_SetAcqBandwidth(5000000)"}))
+      << "the stream a pause left running stops first";
   EXPECT_TRUE(report.schema_changed == false);
   EXPECT_NE(report.settings_sequence, 0U);
 

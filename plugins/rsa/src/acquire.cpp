@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <tuple>
@@ -51,15 +52,30 @@ constexpr double zero_span_overhead_s = 0.5;
 constexpr double watt_to_dbm_offset = 30.0;
 constexpr double iq_power_divisor = 2.0 * iq_load_ohm; // W = (I^2 + Q^2) / (2 R) for peak-amplitude I and Q
 
-// The level of one group of the block's power samples under a detector, in the vertical unit (rsa.md §4 zero span).
-float reduce_group(std::span<double const> watts, v::SpectrumDetectors detector, v::SpectrumVerticalUnits unit) {
-  double power = watts.front(); // sample: the first of the group
+/**
+ * Reduces one group of a zero-span block to a level in the vertical unit (rsa.md §4 zero span); the power of each sample
+ * is computed here from the group's interleaved I, Q pairs.
+ *
+ * @param group the interleaved I, Q samples of the group, at least one pair
+ * @param detector how the powers of the group become one level
+ * @param unit the vertical unit of the level
+ *
+ * @return the level of the group in the unit
+ */
+float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, v::SpectrumVerticalUnits unit) {
+  std::size_t const count = group.size() / 2;
+  auto const watts = iota(std::size_t{0}, count) | std::views::transform([&](std::size_t sample) {
+                       double const i_sample = group[2 * sample];
+                       double const q_sample = group[(2 * sample) + 1];
+                       return ((i_sample * i_sample) + (q_sample * q_sample)) / iq_power_divisor;
+                     });
+  double power = *watts.begin(); // sample: the first of the group
   if (detector == v::SpectrumDetector_PosPeak) {
     power = *std::ranges::max_element(watts);
   } else if (detector == v::SpectrumDetector_NegPeak) {
     power = *std::ranges::min_element(watts);
   } else if (detector == v::SpectrumDetector_AverageVRMS) {
-    power = std::ranges::fold_left(watts, 0.0, std::plus<>{}) / static_cast<double>(watts.size());
+    power = std::ranges::fold_left(watts, 0.0, std::plus<>{}) / static_cast<double>(count);
   }
   constexpr double floor_w = 1e-30; // the log of an exact zero
   return static_cast<float>(from_dbm((10.0 * std::log10(std::max(power, floor_w))) + watt_to_dbm_offset, unit));
@@ -142,11 +158,12 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
 
 // §2f step 2: the spectrum measurement is enabled and the device runs before an acquisition starts.
 Result<void> RsaDevice::start_measurement() {
-  if (zero_span == spectrum_enabled) { // the zero span needs the spectrum measurement off, the spectrum needs it on
+  if (zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
     if (auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     spectrum_enabled = !zero_span;
+    spectrum_set = true;
   }
   if (!running) {
     if (auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
@@ -237,9 +254,15 @@ Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &ac
   return channels;
 }
 
-// Reads the ready IQ block of a zero-span acquisition (rsa.md §4): the power of each sample is (I² + Q²) / (2 · 50 Ω), the
-// block's samples are grouped into the grid's points and each enabled trace reduces a group with its own detector. The
-// block's status bits map onto the flags of a spectrum frame.
+/**
+ * Reads the ready IQ block of a zero-span acquisition (rsa.md §4): the samples are grouped into the grid's points and each
+ * enabled trace reduces a group with its own detector. The block's status bits map onto the flags of a spectrum frame.
+ *
+ * @param acquisition the pending acquisition: block length, grid, detectors, unit
+ * @param status receives the acqDataStatus bits the block maps to
+ *
+ * @return the channels of the enabled traces, or the Error of the failing vendor call
+ */
 Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisition, std::uint16_t &status) {
   auto const length = static_cast<std::size_t>(acquisition.iq_length);
   std::vector<float> samples(2 * length);
@@ -269,12 +292,6 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
   if ((info.acqStatus & (v::IQBLK_STATUS_ACQ_SYS_ERROR | v::IQBLK_STATUS_DATA_XFER_ERROR)) != 0) {
     status |= v::AcqDataStatus_ADC_DATA_LOST;
   }
-  std::vector<double> watts(length);
-  for (auto const index : iota(std::size_t{0}, length)) {
-    double const i_sample = samples[2 * index];
-    double const q_sample = samples[(2 * index) + 1];
-    watts[index] = ((i_sample * i_sample) + (q_sample * q_sample)) / iq_power_divisor;
-  }
   std::vector<Channel> channels;
   std::size_t const points = acquisition.grid.count;
   for (v::SpectrumTraces const trace : acquisition.traces) {
@@ -282,7 +299,7 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
     for (auto const point : iota(std::size_t{0}, points)) {
       std::size_t const begin = point * length / points;
       std::size_t const end = (point + 1) * length / points; // points <= length: every group holds at least one sample
-      data[point] = reduce_group(std::span{watts}.subspan(begin, end - begin), acquisition.detectors[static_cast<std::size_t>(trace)],
+      data[point] = reduce_group(std::span<float const>{samples}.subspan(2 * begin, 2 * (end - begin)), acquisition.detectors[static_cast<std::size_t>(trace)],
                                  acquisition.vertical_unit);
     }
     channels.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = acquisition.unit, .data = std::move(data)});
@@ -438,14 +455,20 @@ Result<void> RsaDevice::stop_run() {
   return {};
 }
 
-// The IQ mode's start (rsa.md §4 IQ mode): the spectrum measurement is off, the device runs, and the library delivers blocks of
-// CF32 samples to the client until IQSTREAM_Stop.
+/**
+ * Starts the IQ stream (rsa.md §4 IQ mode): the spectrum measurement is switched off (once after open even when the plugin
+ * believes it is off, the library aborts the process on IQ with it on), the device runs, and the library delivers blocks of
+ * CF32 samples to the client until IQSTREAM_Stop.
+ *
+ * @return nothing, or the Error of the first failing vendor call
+ */
 Result<void> RsaDevice::start_stream() {
-  if (spectrum_enabled) {
+  if (spectrum_enabled || !spectrum_set) {
     if (auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     spectrum_enabled = false;
+    spectrum_set = true;
   }
   if (!running) {
     if (auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
@@ -467,6 +490,11 @@ Result<void> RsaDevice::start_stream() {
   return {};
 }
 
+/**
+ * Stops the IQ stream when it runs; the device keeps running.
+ *
+ * @return nothing, or the Error of IQSTREAM_Stop
+ */
 Result<void> RsaDevice::stop_stream() {
   if (!streaming) {
     return {};
@@ -478,11 +506,35 @@ Result<void> RsaDevice::stop_stream() {
   return {};
 }
 
-// The IQ mode's acquire (rsa.md §4 IQ mode): one frame per block the library delivers, `x` in s from the first block of the
-// settings sequence by the blocks' timestamps, until a stop request ends the stream.
+/**
+ * The end of an IQ run on a stop request (device model §4.5): close ends it with the cancellation, idle stops the hardware
+ * stream, pause leaves the stream running so the next block carries the gap of the samples lost meanwhile.
+ *
+ * @param stop the stop request, not none
+ *
+ * @return nothing, or the cancellation of a close, or the Error of IQSTREAM_Stop
+ */
+Result<void> RsaDevice::finish_stream(StopReason stop) {
+  if (stop == StopReason::close) {
+    return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the IQ stream", .id = {}}};
+  }
+  if (stop == StopReason::idle) {
+    return stop_stream();
+  }
+  return {};
+}
+
+/**
+ * The IQ mode's acquire (rsa.md §4 IQ mode): one frame per block the library delivers, `x` in s from the first block of the
+ * settings sequence by the blocks' timestamps, until a stop request ends the run.
+ *
+ * @param sink receives the frames and the changed values, and tells the stop request
+ *
+ * @return nothing when a pause or idle ended the run, the cancellation on close, or the Error of the failing vendor call
+ */
 Result<void> RsaDevice::acquire_stream(Sink &sink) {
-  if (sink.stop_requested() != StopReason::none) {
-    return {};
+  if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+    return finish_stream(stop);
   }
   if (auto const started = start_stream(); !started.has_value()) {
     return std::unexpected{started.error()};
@@ -497,8 +549,8 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
   double const rate = read_back.stream_rate_hz;
   auto last_block = clock.now();
   for (;;) {
-    if (sink.stop_requested() != StopReason::none) {
-      return stop_stream();
+    if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+      return finish_stream(stop);
     }
     bool ready = false;
     if (auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
@@ -595,12 +647,8 @@ Result<void> RsaDevice::acquire(Sink &sink) {
 // The align action (§2i): the acquisition ends first as a write ends it, the library aligns while the device is deaf, and
 // the status values are read again so status.alignment_needed follows.
 Result<Values> RsaDevice::align(Progress &progress) {
-  if (pending.has_value() || running) {
-    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    running = false;
-    pending.reset();
+  if (auto const stopped = stop_run(); !stopped.has_value()) {
+    return std::unexpected{stopped.error()};
   }
   progress.busy_until(clock.now() + align_busy, "aligning the analyzer");
   auto const aligned = check("ALIGN_RunAlignment", api.ALIGN_RunAlignment());
