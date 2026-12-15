@@ -845,7 +845,8 @@ Extensions:
 - Q9: EMI receiver and advanced measurements: research what R&S (ESR, ESW, ESL, FSH/FPH EMI options), Keysight (MXE,
   N9048), Rigol, Siglent and Tekbox offer (scan tables, CISPR detectors and bandwidths, limit lines of the standards,
   transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
-  ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. Research [x] doc/research/ (steps Q9a–Q9l, owner questions); scope [ ].
+  ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. Research [x] doc/research/ (steps Q9a–Q9l, owner questions). Scope (owner 2026-12-15): Q9a, Q9c, Q9d, Q9f,
+  Q9i, then Q9k after Q10 and Q9j after Q8; Q9b, Q9e, Q9g, Q9h, Q9l wait in the backlog. [ ]
 - Q10: IQ mode for the SDRs (and the RSA when it can be attached): research what a real-time analyzer offers, then
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback, and the RSA's DPX spectrum
   and spectrogram (Q7j, owner 2026-12-14: one design for the spectrogram and persistence views). Last but one. [ ]
@@ -856,6 +857,9 @@ Extensions:
 - Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). [ ]
 - Q16: markers placed and dragged by hand must be intuitive; two Peak markers with Track must not sit on the same
   peak (owner 2026-12-15). With the W1 layout step. [ ]
+- Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
+  it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
+  the level nears the device's maximum safe input; one shared tag in device_model.md first, then plugins and the web UI. [ ]
 - QR: everything that needs the RSA507A before it is detached (owner 2026-12-15): baseline, frame rate (F2/F3),
   the unverified trigger and events, zero span from IQ, the `iq` stream, IQ and DPX recordings for Q10/Q9. [ ]
 - P7b: FSH network analyzer mode and tracking generator. [x] 9518e8c 2e693fe (2026-12-15)
