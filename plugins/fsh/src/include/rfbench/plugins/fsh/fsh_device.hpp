@@ -12,8 +12,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The R&S FSH4, FSH8, FSH13 and FSH20 of doc/plugins/fsh.md in spectrum mode, over SCPI on a TCP socket. The device is private to
-// the plugin's sources; tests reach it through open_fsh with a replay stream.
+// The R&S FSH4, FSH8, FSH13 and FSH20 of doc/plugins/fsh.md in the spectrum analyzer and the network analyzer mode, over
+// SCPI on a TCP socket. The device is private to the plugin's sources; tests reach it through open_fsh with a replay stream.
 
 namespace rfbench::plugins::fsh {
 
@@ -73,6 +73,27 @@ struct FshPoll {
   std::string trigger_slope;  // POS or NEG (field 10)
   double impedance_ohm = 0;   // 50 or 75 (field 11)
   std::string reference;      // INT or EXT (field 12)
+};
+
+// The 11 values of the network analyzer settings query, in the order of fsh.md §2 (P7b).
+struct FshNanSettings {
+  double center_hz = 0;         // field 1
+  double span_hz = 0;           // field 2
+  double if_bandwidth_hz = 0;   // field 3
+  double sweep_time_s = 0;      // field 4
+  bool sweep_time_auto = false; // field 5
+  std::int64_t sweep_count = 1; // field 6
+  std::string trace_mode;       // field 7: WRIT, MAXH, MINH or AVER
+  std::string s_parameter;      // field 8: S11, S21, S12 or S22
+  double tg_level_dbm = 0;      // field 9: the tracking generator's level
+  bool user_calibration = false; // field 10
+  bool continuous = false;      // field 11
+};
+
+// What the network analyzer's status poll reads in one line: the two flags and the eleven settings fields (fsh.md §2).
+struct FshNanPoll {
+  FshFlags flags;
+  FshNanSettings settings;
 };
 
 // The GPS state line of fsh.md §2b step 7: the receiver, the connection and the frequency correction.
@@ -140,6 +161,24 @@ struct FshOptions {
  * @return the flags, the two display values, the unit, the GPS state and the four settings fields 17-20, or Code::device_error naming the reply
  */
 [[nodiscard]] device::Result<FshPoll> parse_fsh_poll(std::string_view reply);
+
+/**
+ * Takes the reply of the network analyzer settings query apart.
+ *
+ * @param reply the 11 values separated by `;`
+ *
+ * @return the settings, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<FshNanSettings> parse_fsh_nan_settings(std::string_view reply);
+
+/**
+ * Takes the reply of the network analyzer's status poll apart.
+ *
+ * @param reply the two status flags and the eleven settings fields of the network analyzer settings query, separated by `;`
+ *
+ * @return the flags and the settings, or Code::device_error naming the reply
+ */
+[[nodiscard]] device::Result<FshNanPoll> parse_fsh_nan_poll(std::string_view reply);
 
 /**
  * Takes the reply of the GPS state line apart.

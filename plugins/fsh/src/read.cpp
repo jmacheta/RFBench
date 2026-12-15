@@ -142,20 +142,86 @@ Result<Values> parse_ndb_results(std::string_view crossings, std::string_view wi
 
 } // namespace
 
-// What a read must re-query on the device for the ids it was asked for; an id the plugin cannot read ends the read (§4.2).
-Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) {
+// What a read must re-query on the device for the ids it was asked for; an id the mode's schema does not carry ends
+// the read (§4.2).
+Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
   for (Id const &id : wanted) {
-    if (std::ranges::find(readable, id) == readable.end()) {
+    if (std::ranges::find(readable_ids(), id) == readable_ids().end()) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "fsh: not a readable parameter", .id = id});
     }
-    plan.settings = plan.settings || is_spectrum_id(id);
     plan.mode = plan.mode || id == "mode";
     plan.power = plan.power || id == "power_source" || id == "battery_percent";
-    plan.transducers = plan.transducers || id.starts_with("correction.transducer");
-    plan.gps = plan.gps || id.starts_with("gps.") || id.starts_with("position.");
+    if (mode == "network_analyzer") {
+      // The ids the plugin's copy answers (`is_spectrum_id` is false for them) need no query; the rest share the settings query.
+      plan.nan_settings = plan.nan_settings || is_spectrum_id(id);
+    } else {
+      plan.settings = plan.settings || is_spectrum_id(id);
+      plan.transducers = plan.transducers || id.starts_with("correction.transducer");
+      plan.gps = plan.gps || id.starts_with("gps.") || id.starts_with("position.");
+    }
   }
   return plan;
+}
+
+// The mode read of §2c: the `INST?` reply; a third mode ends the read, and a mode that differs from the copy updates
+// it, rebuilds the schema and re-plans the read for the new mode's values. The change goes unreported — the next
+// acquire's mode check reports it (§2d) — so the read does not raise the sequence for it.
+Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
+  auto const reply = read_mode();
+  if (!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const found = mode_of(*reply);
+  if (!found.has_value()) {
+    return std::unexpected(device_error(mode_message(*reply), "mode"));
+  }
+  if (*found == mode) {
+    return false;
+  }
+  mode = *found;
+  mode_unreported = true;
+  wanted.clear();
+  for (auto const id : readable_ids()) {
+    wanted.emplace_back(id);
+  }
+  auto replanned = plan_read(wanted);
+  if (!replanned.has_value()) {
+    return std::unexpected(replanned.error());
+  }
+  plan = *replanned; // a trivially copyable struct: the move would be no move
+  return true;
+}
+
+// The queries a read plan asks the device for (§2c): the mode's settings, the power, and in the analyzer mode the
+// transducers — the catalog on the read of every id, the state on a targeted read — and the GPS state line.
+Result<void> FshDevice::query_values(ReadPlan const &plan, bool full) {
+  if (plan.nan_settings) {
+    if (auto const ok = read_nan_settings(); !ok.has_value()) {
+      return ok;
+    }
+  }
+  if (plan.settings) {
+    if (auto const ok = read_settings(); !ok.has_value()) {
+      return ok;
+    }
+  }
+  if (plan.power) {
+    if (auto const ok = read_power(); !ok.has_value()) {
+      return ok;
+    }
+  }
+  if (plan.transducers) {
+    if (auto const ok = full ? read_transducers() : read_transducer_state(); !ok.has_value()) {
+      return ok;
+    }
+  }
+  if (plan.gps) {
+    if (auto const ok = read_gps(); !ok.has_value()) {
+      return ok;
+    }
+  }
+  return {};
 }
 
 Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
@@ -170,7 +236,7 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   }
   std::vector<Id> wanted{ids.begin(), ids.end()};
   if (wanted.empty()) {
-    for (auto const id : readable) {
+    for (auto const id : readable_ids()) {
       wanted.emplace_back(id);
     }
   }
@@ -178,40 +244,23 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   if (!plan.has_value()) {
     return std::unexpected(plan.error());
   }
+  ReadPlan active = *plan;
   Values const before = shapes_now();
-  if (plan->mode) {
-    auto const reply = read_mode();
-    if (!reply.has_value()) {
-      return std::unexpected(reply.error());
+  bool synced = false;
+  if (active.mode) {
+    auto const did_sync = sync_mode(wanted, active);
+    if (!did_sync.has_value()) {
+      return std::unexpected(did_sync.error());
     }
-    if (*reply != "SAN") {
-      return std::unexpected(device_error(mode_message(*reply), "mode"));
-    }
-    mode = "analyzer";
+    synced = *did_sync;
   }
-  if (plan->settings) {
-    if (auto const ok = read_settings(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+  if (auto const ok = query_values(active, ids.empty() || synced); !ok.has_value()) { // a synced read is the read of every id: the full transducer path (§2c)
+    return std::unexpected(ok.error());
   }
-  if (plan->power) {
-    if (auto const ok = read_power(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
+  if (synced) {
+    built_schema = build_schema(); // the schema is mode-dependent; it follows the values the new mode's read holds (§2c)
   }
-  if (plan->transducers) {
-    // The read of every id re-reads the catalog and the state; a targeted read queries the state against the
-    // catalog the open or the last refresh read (§2c).
-    if (auto const ok = ids.empty() ? read_transducers() : read_transducer_state(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-  }
-  if (plan->gps) {
-    if (auto const ok = read_gps(); !ok.has_value()) {
-      return std::unexpected(ok.error());
-    }
-  }
-  if (!std::ranges::equal(before, shapes_now(),
+  if (!synced && !std::ranges::equal(before, shapes_now(),
                           [](auto const &first, auto const &second) { return value_equals(first.second, second.second); })) {
     ++sequence; // a shaping value changed on the device (§6.1); the position values are no shapes_data
   }
@@ -232,6 +281,19 @@ Result<void> FshDevice::read_settings() {
     return std::unexpected(parsed.error());
   }
   settings = *parsed;
+  return {};
+}
+
+Result<void> FshDevice::read_nan_settings() {
+  auto const reply = ask(nan_settings_query);
+  if (!reply.has_value()) {
+    return std::unexpected(reply.error());
+  }
+  auto const parsed = parse_fsh_nan_settings(*reply);
+  if (!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  nan_settings = *parsed;
   return {};
 }
 
@@ -391,15 +453,16 @@ void FshDevice::apply_gps_state(FshGpsState const &state) {
   }
 }
 
-// The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN, so INST? is repeated until it answers SAN.
-Result<void> FshDevice::mode_switch(Progress &progress) {
+// The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the
+// target mode answers.
+Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
-  progress.busy_until(end, "switching to the spectrum analyzer");
+  progress.busy_until(end, target == "SAN" ? "switching to the spectrum analyzer" : "switching to the network analyzer");
   auto const leave = [&](Error error) -> Result<void> {
     progress.not_busy();
     return std::unexpected{std::move(error)};
   };
-  if (auto const sent = scpi.write("INST SAN"); !sent.has_value()) {
+  if (auto const sent = scpi.write("INST " + std::string{target}); !sent.has_value()) {
     return leave(lift(sent.error()));
   }
   for (;;) {
@@ -408,14 +471,14 @@ Result<void> FshDevice::mode_switch(Progress &progress) {
     }
     auto const left = end - std::chrono::steady_clock::now();
     if (left <= std::chrono::steady_clock::duration::zero()) {
-      return leave(Error{.code = Code::timeout, .message = "fsh: the FSH did not enter the mode SAN in time", .id = ""});
+      return leave(Error{.code = Code::timeout, .message = "fsh: the FSH did not enter the mode " + std::string{target} + " in time", .id = ""});
     }
     if (auto const sent = scpi.write("INST?"); !sent.has_value()) {
       return leave(lift(sent.error()));
     }
     auto const reply =
         scpi.read_reply(std::min<std::chrono::milliseconds>(1000ms, std::chrono::ceil<std::chrono::milliseconds>(left)));
-    if (reply.has_value() && *reply == "SAN") {
+    if (reply.has_value() && *reply == target) {
       break;
     }
     if (reply.has_value()) { // the old mode still answers
@@ -433,12 +496,15 @@ Result<void> FshDevice::mode_switch(Progress &progress) {
     return leave(cleared.error());
   }
   progress.not_busy();
-  mode = "analyzer";
+  mode = target == "SAN" ? "analyzer" : "network_analyzer";
   return {};
 }
 
 Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   Current const current{*this, progress};
+  if (mode == "network_analyzer" && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
+    return std::unexpected(invalid("the device marker results need the analyzer mode")); // §2c: the actions are the spectrum analyzer's
+  }
   if (trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
     if (auto const ok = hold_trace(progress); !ok.has_value()) {
       return std::unexpected(ok.error());

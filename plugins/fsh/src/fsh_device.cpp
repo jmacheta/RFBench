@@ -87,7 +87,7 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
     return std::unexpected(mode.error());
   }
   if (*mode != "SAN") {
-    if (auto const switched = opened->mode_switch(progress); !switched.has_value()) {
+    if (auto const switched = opened->mode_switch(progress, "SAN"); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
   }

@@ -78,6 +78,22 @@ constexpr std::size_t status_number_count = 2;
 constexpr double seconds_per_minute = 60;
 constexpr double seconds_per_hour = 3600;
 
+// The fields of the network analyzer settings query's reply (fsh.md §2): eleven values, nine of them numbers —
+// fields 1–6, 9, 10 and 11 — and the poll holds the two status numbers before them.
+constexpr std::size_t nan_field_count = 11;
+constexpr std::size_t nan_poll_field_count = 13;
+constexpr std::array<std::size_t, 9> nan_number_fields{0, 1, 2, 3, 4, 5, 8, 9, 10};
+// The reply's fields by name: the trace mode (field 7) and the S-parameter (field 8).
+constexpr std::size_t nan_trace_mode_field = 6;
+constexpr std::size_t nan_s_parameter_field = 7;
+// The numbers array's indices of the sweep count (field 6), the tracking generator's level (field 9) and the user
+// calibration (field 10).
+constexpr std::size_t nan_sweep_count_number = 5;
+constexpr std::size_t nan_tg_level_number = 6;
+constexpr std::size_t nan_user_calibration_number = 7;
+// The four S-parameter names field 8 answers on an instrument whose port allows them (fsh.md §2, M35).
+constexpr std::array<std::string_view, 4> nan_s_parameters{"S11", "S21", "S12", "S22"};
+
 // The fields of the position line's reply (fsh.md §2b step 7).
 constexpr std::size_t gps_position_field_count = 6;
 
@@ -371,6 +387,91 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
                  .trigger_slope = std::string{parts[poll_trigger_slope_field]},
                  .impedance_ohm = numbers[poll_impedance_number],
                  .reference = std::string{parts[poll_reference_field]}};
+}
+
+namespace {
+
+// The eleven settings fields of a reply's parts, with the refusals of fsh.md §2; the status poll feeds them the parts
+// after its two status numbers, so the messages name the settings' fields.
+Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::string_view const> parts) {
+  auto const bad = [&](std::string const &why) {
+    return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")};
+  };
+  if (parts.size() != nan_field_count) {
+    return bad("the network analyzer settings reply has " + std::to_string(parts.size()) + " fields, not 11");
+  }
+  std::array<double, nan_number_fields.size()> numbers{};
+  for (std::size_t const index : iota(std::size_t{0}, numbers.size())) {
+    auto const field = nan_number_fields[index];
+    auto const value = parse_number(parts[field]);
+    if (!value.has_value()) {
+      return bad("field " + std::to_string(field + 1) + " of the network analyzer settings reply is no number");
+    }
+    numbers[index] = *value;
+  }
+  if (!find_name(trace_modes, parts[nan_trace_mode_field]).has_value()) {
+    return bad("field 7 of the network analyzer settings reply is no trace mode");
+  }
+  if (std::ranges::find(nan_s_parameters, parts[nan_s_parameter_field]) == nan_s_parameters.end()) {
+    return bad("field 8 of the network analyzer settings reply is no S-parameter");
+  }
+  if (numbers[nan_user_calibration_number] != 0 && numbers[nan_user_calibration_number] != 1) { // field 10
+    return bad("field 10 of the network analyzer settings reply is not 0 or 1");
+  }
+  if (numbers[8] != 0 && numbers[8] != 1) { // field 11, the continuous sweep
+    return bad("field 11 of the network analyzer settings reply is not 0 or 1");
+  }
+  FshNanSettings parsed;
+  parsed.center_hz = numbers[0];
+  parsed.span_hz = numbers[1];
+  parsed.if_bandwidth_hz = numbers[2];
+  parsed.sweep_time_s = numbers[3];
+  parsed.sweep_time_auto = numbers[4] != 0;
+  parsed.sweep_count = std::llround(numbers[nan_sweep_count_number]);
+  parsed.trace_mode = std::string{parts[nan_trace_mode_field]};
+  parsed.s_parameter = std::string{parts[nan_s_parameter_field]};
+  parsed.tg_level_dbm = numbers[nan_tg_level_number];
+  parsed.user_calibration = numbers[nan_user_calibration_number] != 0;
+  parsed.continuous = numbers[8] != 0;
+  return parsed;
+}
+
+} // namespace
+
+Result<FshNanSettings> parse_fsh_nan_settings(std::string_view reply) {
+  auto const parts = split(reply, ';');
+  if (parts.size() != nan_field_count) {
+    return std::unexpected(device_error("the network analyzer settings reply has " + std::to_string(parts.size()) +
+                                        " fields, not 11: '" + std::string{reply} + "'"));
+  }
+  return nan_settings_from(reply, std::span<std::string_view const>{parts});
+}
+
+Result<FshNanPoll> parse_fsh_nan_poll(std::string_view reply) {
+  auto const bad = [&](std::string const &why) {
+    return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")};
+  };
+  auto const parts = split(reply, ';');
+  if (parts.size() != nan_poll_field_count) {
+    return bad("the network analyzer status poll reply has " + std::to_string(parts.size()) + " fields, not 13");
+  }
+  std::array<double, 2> status{};
+  for (std::size_t const field : iota(std::size_t{0}, status.size())) {
+    auto const value = parse_number(parts[field]);
+    if (!value.has_value() || *value < 0) {
+      return bad("the network analyzer status poll reply's status is not two numbers");
+    }
+    status[field] = *value;
+  }
+  auto const flags = flags_of(status[0], status[1]);
+  if (!flags.has_value()) {
+    return std::unexpected(flags.error());
+  }
+  auto const settings = nan_settings_from(reply, std::span<std::string_view const>{parts}.subspan(2));
+  if (!settings.has_value()) {
+    return std::unexpected(settings.error());
+  }
+  return FshNanPoll{.flags = *flags, .settings = *settings};
 }
 
 Result<FshGpsState> parse_fsh_gps_state(std::string_view reply) {

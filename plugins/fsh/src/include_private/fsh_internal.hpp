@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -72,6 +73,10 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 2> trigger_s
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> reference_sources{{{"INT", "internal"}, {"EXT", "external"}}};
 // The Y scale as the manual spells it, with the id the schema shows (fsh.md §4).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> display_scales{{{"LOG", "log"}, {"LIN", "linear"}}};
+// The measured S-parameter as the manual spells it, with the choice id the schema shows (fsh.md §4); the settings
+// query's field 8 also answers S11 and S21 on an instrument whose port allows them.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 2> nan_selects{
+    {{"S12", "transmission"}, {"S22", "reflection"}}};
 // The units of UNIT:POW as the manual spells them, with the symbol the instrument shows (fsh.md §3). Which of them the
 // schema offers follows the axis unit (unit_names, fsh.md §3).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
@@ -90,6 +95,18 @@ constexpr std::array<std::string_view, 48> readable{
     "options",       "power_source",        "battery_percent",
     "gps.receiver",  "position.latitude",   "position.longitude", "position.altitude",
     "position.fix",  "position.satellites", "gps.correction"};
+// The ids of the network analyzer mode's schema, in schema order (fsh.md §4); the analyzer mode carries `readable`.
+constexpr std::array<std::string_view, 12> nan_readable{
+    "mode",               "sweep.start",        "sweep.stop",   "sweep.points",   "if_bandwidth",
+    "s_parameters.select", "generator.level",   "calibration.active", "continuous",
+    "options",            "power_source",       "battery_percent"};
+
+// The network analyzer settings query and the status poll of §2d's network analyzer flow: the poll holds the two
+// status numbers before the eleven fields, one round trip. Every query in them answers in `NAN` (fsh.md §3, M32).
+inline constexpr std::string_view nan_settings_query =
+    "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
+inline constexpr std::string_view nan_status_poll =
+    "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
 
 // Whether a trigger source waits for a signal trigger the FSH may never see: the external input or the video
 // trigger (fsh.md §2d, §3); the immediate and the internal source start their sweep on their own.
@@ -209,9 +226,45 @@ inline bool value_equals(device::Value const &left, device::Value const &right) 
       left);
 }
 
-// The message of a mode that is not the analyzer's (fsh.md §2b).
+// The message of a mode that is neither the analyzer's nor the network analyzer's (fsh.md §2b, §2d).
 inline std::string mode_message(std::string_view reply) {
   return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return";
+}
+
+// The mode copy an `INST?` reply names, nullopt for a third mode (fsh.md §2b).
+inline std::optional<std::string> mode_of(std::string_view reply) {
+  if (reply == "SAN") {
+    return "analyzer";
+  }
+  if (reply == "NAN") {
+    return "network_analyzer";
+  }
+  return std::nullopt;
+}
+
+// The stream's channel id from the selection's SCPI name: `S12` is the channel `s12` (device model §5).
+inline std::string nan_channel_id(std::string_view scpi) {
+  std::string out{scpi};
+  std::ranges::transform(out, out.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+  return out;
+}
+
+// The `calibration.active` value of §4 from the two queries: `approximated` when CAL:STAT? answers an approximation
+// of the manual's names, else `user` with a user calibration, else `factory`. The reply matches a name case-
+// insensitively as a prefix of at least three letters, as the GPS quality does (fsh.md §2, §3).
+inline std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
+  auto const prefix = [](std::string_view reply, std::string_view name) {
+    if (reply.size() < 3 || reply.size() > name.size()) {
+      return false;
+    }
+    return std::ranges::equal(reply, name, [](char given, char manual) {
+      return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
+    });
+  };
+  if (prefix(trim(cal_stat), "APPROXIMATED")) {
+    return "approximated";
+  }
+  return user_calibration ? "user" : "factory";
 }
 
 // The identity of an *IDN? reply when it is an FSH (fsh.md §1).
@@ -245,6 +298,9 @@ struct Pending {
   bool lost = false;
   SteadyTime last_report;
   FshFlags flags;
+  std::vector<float> magnitudes; // the network analyzer measurement's TRACE1 reply, waiting for TRACE2 (§2d)
+  bool nan = false;              // the measurement started in the network analyzer mode: its replies and frame follow it, not the live copy (§2d)
+  std::string channel;           // the network analyzer measurement's stream channel, captured at the start (§2d)
 };
 
 // A trace read in progress in continuous mode (§2d): the query written, the bytes of its block read so far, and the
@@ -279,8 +335,21 @@ struct MarkerState {
   double ndb_distance_db = 0;
 };
 
-// The query whose reply the acquire loop awaits (§2d).
-enum class Await : std::uint8_t { none, esr, flags, trace };
+// The query whose reply the acquire loop awaits (§2d); the network analyzer flow adds its calibration state and the
+// second trace's stages.
+enum class Await : std::uint8_t { none, esr, flags, cal, trace, phase };
+
+// What a network analyzer frame carries when its two traces are read (§2d): the window, sequence and provenance at
+// the query and the flags of the last poll.
+struct NanTrace {
+  double center_hz = 0;
+  double span_hz = 0;
+  double sweep_time_s = 0;
+  std::uint64_t sequence = 1;
+  device::Values provenance;
+  FshFlags flags;
+  std::string channel; // the stream's channel, the selection's (§2d)
+};
 
 // The window a write ends with: its window entries applied in request order on the center and span of the last settings
 // query (§2c). coerced: an edge collapsed onto the written one; rejected: a negative sweep.span, there is no edge to keep.
@@ -311,9 +380,11 @@ struct WriteState {
   bool gps_sent = false;                        // the accepted receiver switch command went (write.cpp)
 };
 
-// What a read must re-query on the device for the ids it was asked for (read.cpp).
+// What a read must re-query on the device for the ids it was asked for (read.cpp); the two settings flags belong to
+// the two modes and never hold at once.
 struct ReadPlan {
   bool settings = false;
+  bool nan_settings = false;
   bool mode = false;
   bool power = false;
   bool transducers = false;
@@ -410,6 +481,7 @@ private:
 
   // The reads and the mode switch (read.cpp).
   device::Result<void> read_settings();
+  device::Result<void> read_nan_settings();
   device::Result<void> read_power();
   device::Result<std::string> read_mode();
   device::Result<void> read_transducer_state();
@@ -417,40 +489,49 @@ private:
   device::Result<void> read_gps();
   device::Result<void> read_gps_position();
   void apply_gps_state(FshGpsState const &state);
-  device::Result<void> mode_switch(device::Progress &progress);
-  [[nodiscard]] static device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted);
+  device::Result<void> mode_switch(device::Progress &progress, std::string_view target);
+  [[nodiscard]] device::Result<ReadPlan> plan_read(std::vector<device::Id> const &wanted) const;
+  device::Result<bool> sync_mode(std::vector<device::Id> &wanted, ReadPlan &plan);
+  device::Result<void> query_values(ReadPlan const &plan, bool full);
 
   // The schema and the values (schema.cpp).
   [[nodiscard]] std::string match_selection(std::string_view label) const;
   [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const;
   [[nodiscard]] bool holds_factor(std::size_t slot, std::string_view name) const;
   [[nodiscard]] std::vector<std::string_view> unit_names() const;
+  [[nodiscard]] std::span<std::string_view const> readable_ids() const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_nan(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_transducer(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_gps(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_window(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_minor(device::Id const &id) const;
+  [[nodiscard]] device::Value value_of_spectrum(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] device::Schema build_schema() const;
+  [[nodiscard]] device::Schema build_nan_schema() const;
 
   // The write (write.cpp): the validation, the window plan, the commands, their sending and their read-back.
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, bool write_selects = false,
-                                        bool state_write = false) const;
+                                        bool state_write = false, bool nan = false) const;
+  [[nodiscard]] static std::string check_nan_entry(device::Id const &id, device::Value const &value);
   [[nodiscard]] std::string check_transducer_entry(device::Id const &id, device::Value const &value,
                                                    bool write_selects) const;
   [[nodiscard]] std::string check_choice_entry(device::Id const &id, device::Value const &value, bool state_write) const;
-  void validate_entries(device::Values const &changes, WriteState &state, bool state_write) const;
-  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state) const;
+  void validate_entries(device::Values const &changes, WriteState &state, bool state_write, bool nan) const;
+  [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, bool nan) const;
   static void add_transducer_commands(device::Values const &changes, WriteState const &state,
                                       std::vector<WriteCommand> &commands);
-  [[nodiscard]] static std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state,
-                                                                WindowPlan const &window);
+  [[nodiscard]] std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state,
+                                                        WindowPlan const &window, bool nan) const;
+  [[nodiscard]] std::vector<WriteCommand> plan_nan_commands(device::Values const &changes, WriteState const &state,
+                                                            WindowPlan const &window) const;
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);
-  device::Result<bool> apply_mode_write(device::Progress &progress);
+  device::Result<bool> apply_mode_write(device::Progress &progress, std::string_view target);
   device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands,
                                      WriteState &state);
   device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
@@ -468,12 +549,13 @@ private:
   device::Result<void> step_measurement(device::Sink &sink);
   device::Result<void> step_lost(device::Sink &sink);
   device::Result<void> process_reply(device::Sink &sink);
+  device::Result<void> process_esr_reply(Pending &measurement, std::string const &reply_text);
   [[nodiscard]] static device::Result<void> fail_acquire(device::Error error, device::Sink &sink);
   void report_progress(device::Progress &progress);
   [[nodiscard]] double limit_s() const;
   device::Result<void> acquire_continuous(device::Sink &sink);
   std::optional<device::Result<void>> prepare_watch_pass(device::Sink &sink, bool &mode_checked);
-  std::optional<device::Result<void>> wait_sweep_window(device::Sink &sink);
+  std::optional<device::Result<void>> wait_sweep_window(device::Sink &sink, double sweep_time_s);
   std::optional<device::Result<void>> wait_for_trigger(device::Sink &sink);
   device::Result<void> acquire_single(device::Sink &sink);
   std::optional<device::Result<void>> continuous_stop(device::Sink &sink);
@@ -483,6 +565,18 @@ private:
   device::Result<void> hold_trace(device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_trace(std::function<std::optional<device::Result<void>>()> const &stop);
   [[nodiscard]] device::Frame frame_of_trace(TraceRead const &trace_read, std::vector<float> levels, WallTime when) const;
+
+  // The network analyzer flow (acquire.cpp, fsh.md §2d): the watch and the measurement with the mode's commands.
+  device::Result<void> acquire_nan_continuous(device::Sink &sink);
+  device::Result<void> acquire_nan_single(device::Sink &sink);
+  device::Result<bool> start_next_nan_measurement(device::Sink &sink, bool mode_checked);
+  device::Result<void> start_nan_measurement(device::Sink &sink);
+  device::Result<void> poll_nan_continuous(device::Sink &sink);
+  device::Result<void> poll_nan_status(device::Sink &sink);
+  std::optional<device::Result<std::string>> ask_nan_trace(device::Sink &sink, char const *query);
+  device::Result<void> finish_nan_measurement(device::Sink &sink, Pending &measurement, std::string const &reply_text);
+  [[nodiscard]] static device::Result<device::Frame> nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes,
+                                                                  std::vector<float> phases, WallTime start, WallTime end);
 
   FshOptions options;
   transport::Stream *raw_stream; // the stream scpi owns, for the block reads of §2d; declared before scpi so it is set first
@@ -494,9 +588,14 @@ private:
   std::string options_text;
   double max_frequency_hz = fsh20_max_frequency_hz;
   FshSettings settings;
+  FshNanSettings nan_settings; // the plugin's copy of the network analyzer settings query (fsh.md §2, P7b)
+  std::string cal_status;      // the reply of CAL:STAT? after the last measurement; empty until one ran (§2d, M38)
   std::vector<FshTransducerFile> transducer_catalog; // the `MMEM:CAT?` files of §2b step 6 (fsh.md §3)
   std::array<TransducerState, 2> transducers;        // the plugin's copy of the two transducers (fsh.md §2c)
   std::string mode = "analyzer";
+  bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check (§2c)
+  bool mode_check_done = false; // the mode check of §2d ran in this acquire call
+  bool mode_changed = false;    // check_mode reported a mode change: the call runs the flow of the new mode (§2d)
   std::string power_source = "mains";
   std::optional<double> battery_percent;
   bool continuous = true;

@@ -4,6 +4,7 @@
 #include "fsh_internal.hpp"
 
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <set>
@@ -40,6 +41,16 @@ constexpr double max_longitude_deg = 180;
 // The two input impedances of fsh.md §4: the 75 ohm one assumes the RAZ matching pad and corrects the levels (§3).
 constexpr double impedance_direct_ohm = 50;
 constexpr double impedance_matching_ohm = 75;
+
+// The network analyzer's window and IF bandwidth ranges of fsh.md §4 (v1's vna_min_hz, vna_max_hz): the bench refuses
+// a 50 kHz start with -222 (M36), and the plugin enforces none of it.
+constexpr double nan_min_frequency_hz = 1e5;
+constexpr double nan_max_frequency_hz = 8e9;
+constexpr double nan_min_if_bandwidth_hz = 1;
+constexpr double nan_max_if_bandwidth_hz = 3e6;
+// The tracking generator's level range of fsh.md §4: whole dB steps between -40 and 0 dBm.
+constexpr double nan_min_level_dbm = -40;
+constexpr double nan_max_level_dbm = 0;
 
 // The conversions of a level in dBm to the units of fsh.md §3: 0 dBm is 223.6 mV at 50 Ω.
 constexpr double dbuv_offset_db = 106.99;
@@ -238,31 +249,9 @@ Value FshDevice::value_of_minor(Id const &id) const {
   return Value{};
 }
 
-// The value of one id as the settings and the plugin's own state hold it now (§4.2).
-Value FshDevice::value_of(Id const &id) const {
-  // The ids the two helpers below take (fsh.md §4.2); a set keeps the dispatch chain under its complexity limit,
-  // and the helpers check their own ids again.
-  static std::set<std::string_view> const minor_ids{"freq.offset", "sweep.center_step", "display.scale",
-                                                    "display.ref_position", "trigger.level"};
-  static std::set<std::string_view> const state_ids{"options", "power_source", "battery_percent"};
-  if (id.starts_with("correction.transducer")) {
-    return value_of_transducer(id);
-  }
-  if (id.starts_with("gps.") || id.starts_with("position.")) {
-    return value_of_gps(id);
-  }
-  if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
-    return value_of_window(id);
-  }
-  if (id == "mode") {
-    return Value{mode};
-  }
-  if (id == "sweep.points") {
-    return Value{trace_points};
-  }
-  if (minor_ids.contains(id)) {
-    return value_of_minor(id);
-  }
+// The spectrum analyzer mode's measurement settings (§4.2): the bandwidths, the detector, the trace, the levels, the
+// sweep and the trigger; an id it does not hold answers no value.
+Value FshDevice::value_of_spectrum(Id const &id) const {
   if (id == "rbw") {
     return Value{settings.rbw_hz};
   }
@@ -326,16 +315,87 @@ Value FshDevice::value_of(Id const &id) const {
   if (id == "clock.source") {
     return Value{std::string{find_name(reference_sources, settings.reference).value_or("")}};
   }
+  return Value{};
+}
+
+// The value of one of the network analyzer mode's ids (§4, P7b).
+Value FshDevice::value_of_nan(Id const &id) const {
+  if (id == "mode") {
+    return Value{mode};
+  }
+  if (id == "sweep.start") {
+    return Value{nan_settings.center_hz - (nan_settings.span_hz / 2)};
+  }
+  if (id == "sweep.stop") {
+    return Value{nan_settings.center_hz + (nan_settings.span_hz / 2)};
+  }
+  if (id == "sweep.points") {
+    return Value{trace_points};
+  }
+  if (id == "if_bandwidth") {
+    return Value{nan_settings.if_bandwidth_hz};
+  }
+  if (id == "s_parameters.select") {
+    // The choice the table holds for the SCPI name, or the name as the device answered it (fsh.md §4).
+    auto const choice = find_name(nan_selects, nan_settings.s_parameter);
+    return Value{choice.has_value() ? std::string{*choice} : nan_settings.s_parameter};
+  }
+  if (id == "generator.level") {
+    return Value{nan_settings.tg_level_dbm};
+  }
+  if (id == "calibration.active") {
+    return Value{calibration_state(cal_status, nan_settings.user_calibration)};
+  }
+  if (id == "continuous") {
+    return Value{continuous};
+  }
+  return Value{};
+}
+
+// The value of one id as the settings and the plugin's own state hold it now (§4.2).
+Value FshDevice::value_of(Id const &id) const {
+  // The ids the two helpers below take (fsh.md §4.2); a set keeps the dispatch chain under its complexity limit,
+  // and the helpers check their own ids again.
+  static std::set<std::string_view> const minor_ids{"freq.offset", "sweep.center_step", "display.scale",
+                                                    "display.ref_position", "trigger.level"};
+  static std::set<std::string_view> const state_ids{"options", "power_source", "battery_percent"};
+  if (mode == "network_analyzer") {
+    return state_ids.contains(id) ? value_of_state(id) : value_of_nan(id);
+  }
+  if (id.starts_with("correction.transducer")) {
+    return value_of_transducer(id);
+  }
+  if (id.starts_with("gps.") || id.starts_with("position.")) {
+    return value_of_gps(id);
+  }
+  if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
+    return value_of_window(id);
+  }
+  if (id == "mode") {
+    return Value{mode};
+  }
+  if (id == "sweep.points") {
+    return Value{trace_points};
+  }
+  if (minor_ids.contains(id)) {
+    return value_of_minor(id);
+  }
   if (state_ids.contains(id)) {
     return value_of_state(id);
   }
-  return Value{};
+  return value_of_spectrum(id);
+}
+
+// The ids of the mode's schema, in schema order (fsh.md §4): the network analyzer mode carries its own list.
+std::span<std::string_view const> FshDevice::readable_ids() const {
+  return mode == "network_analyzer" ? std::span<std::string_view const>{nan_readable}
+                                    : std::span<std::string_view const>{readable};
 }
 
 // Every readable value, in schema order (§4.2).
 Values FshDevice::snapshot() const {
   Values out;
-  for (auto const id : readable) {
+  for (auto const id : readable_ids()) {
     out.emplace_back(Id{id}, value_of(Id{id}));
   }
   return out;
@@ -365,14 +425,18 @@ Values FshDevice::provenance_now() const {
   return out;
 }
 
-// The schema of the FSH in the analyzer mode (fsh.md §3, §4); the choices of unit.power and ref_level follow the
-// selected unit, so a unit change rebuilds it.
+// The schema of the FSH in the mode the plugin's copy holds (fsh.md §3, §4); the analyzer schema's choices of
+// unit.power and ref_level follow the selected unit, so a unit change rebuilds it.
 Schema FshDevice::build_schema() const {
+  if (mode == "network_analyzer") {
+    return build_nan_schema();
+  }
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
 
-  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer mode can be entered.", "device.mode",
+  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.",
+                               "device.mode",
                                {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
                                 Choice{.id = "network_analyzer", .label = "Network analyzer", .tag_value = ""},
                                 Choice{.id = "other", .label = "Other", .tag_value = ""}});
@@ -654,6 +718,102 @@ Schema FshDevice::build_schema() const {
   spectrum.kind = StreamKind::trace;
   spectrum.channels = {Id{"trace[1]"}};
   schema.streams.push_back(std::move(spectrum));
+  return schema;
+}
+
+// The schema of the FSH in the network analyzer mode (fsh.md §4, P7b): the shared rows and the mode's own — the
+// window derived from the settings query's fields 1–2, the IF bandwidth, the S-parameter selection, the tracking
+// generator's level and the calibration state; no transducer, GPS, trigger or marker rows.
+Schema FshDevice::build_nan_schema() const {
+  Schema schema;
+  schema.device_label = "R&S " + model + " (" + firmware + ")";
+  auto &out = schema.parameters;
+
+  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.",
+                               "device.mode",
+                               {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
+                                Choice{.id = "network_analyzer", .label = "Network analyzer", .tag_value = ""},
+                                Choice{.id = "other", .label = "Other", .tag_value = ""}});
+  out.push_back(std::move(mode));
+
+  auto window = [&](Id id, char const *label, char const *description) {
+    std::string tag = id == "sweep.start" ? "spectrum.start" : "spectrum.stop";
+    auto parameter = real_parameter(std::move(id), label, description, "Hz", std::move(tag), true);
+    parameter.ranges = {Range{.min = nan_min_frequency_hz, .max = std::min(max_frequency_hz, nan_max_frequency_hz), .step = 0}};
+    out.push_back(std::move(parameter));
+  };
+  window("sweep.start", "Start", "the low edge of the sweep window.");
+  window("sweep.stop", "Stop", "the high edge of the sweep window.");
+
+  Parameter points;
+  points.id = "sweep.points";
+  points.label = "Points";
+  points.description = "the points per trace; the FSH always sweeps 631.";
+  points.type = Type::integer;
+  points.allowed = {static_cast<double>(trace_points)};
+  points.shapes_data = true;
+  points.tag = "spectrum.points";
+  out.push_back(std::move(points));
+
+  auto if_bandwidth = real_parameter("if_bandwidth", "IF bandwidth", "the IF bandwidth the sweep runs at; the bench accepts the manual's range and more (M39).",
+                                     "Hz", "vna.if_bandwidth", true);
+  if_bandwidth.log_scale = true;
+  if_bandwidth.ranges = {Range{.min = nan_min_if_bandwidth_hz, .max = nan_max_if_bandwidth_hz, .step = 0}};
+  out.push_back(std::move(if_bandwidth));
+
+  out.push_back(choice_parameter("s_parameters.select", "S-parameters",
+                                 "the measured S-parameter; the stream's channel and the frame's data follow it.", "vna.parameters",
+                                 {Choice{.id = "transmission", .label = "S12", .tag_value = "s12"},
+                                  Choice{.id = "reflection", .label = "S22", .tag_value = "s22"}}));
+
+  auto level = real_parameter("generator.level", "Level",
+                              "the tracking generator's output level; the stimulus is on while the sweep runs.", "dBm",
+                              "generator.level", true);
+  level.ranges = {Range{.min = nan_min_level_dbm, .max = nan_max_level_dbm, .step = 1}};
+  out.push_back(std::move(level));
+
+  auto calibration = real_parameter("calibration.active", "Calibration",
+                                    "the calibration the FSH applies to its S-parameters; the plugin runs none of its own.", "",
+                                    "vna.calibration", true);
+  calibration.type = Type::text;
+  calibration.access = Access::read;
+  out.push_back(std::move(calibration));
+
+  out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.",
+                               "spectrum.continuous", false));
+
+  Parameter options;
+  options.id = "options";
+  options.label = "Options";
+  options.description = "the options the FSH reports.";
+  options.type = Type::text;
+  options.access = Access::read;
+  out.push_back(std::move(options));
+  auto source = choice_parameter("power_source", "Power source", "where the FSH gets its power.", "",
+                                 {Choice{.id = "mains", .label = "Mains", .tag_value = ""},
+                                  Choice{.id = "battery", .label = "Battery", .tag_value = ""}});
+  source.access = Access::read;
+  source.shapes_data = false;
+  out.push_back(std::move(source));
+  auto charge = real_parameter("battery_percent", "Battery", "the battery charge; no value without a battery.", "%", "", false);
+  charge.access = Access::read;
+  charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+  out.push_back(std::move(charge));
+
+  Action single;
+  single.id = "single_sweep";
+  single.label = "Single sweep";
+  single.description = "arms one measurement; its frame comes from acquire.";
+  single.tag = "spectrum.single_sweep";
+  schema.actions.push_back(std::move(single));
+
+  // The stream's one channel is the selection's, lowercase as device model §5 spells the S-parameter ids.
+  device::Stream s_parameters;
+  s_parameters.id = "s_parameters";
+  s_parameters.label = "S-parameters";
+  s_parameters.kind = StreamKind::trace;
+  s_parameters.channels = {Id{nan_channel_id(nan_settings.s_parameter)}};
+  schema.streams.push_back(std::move(s_parameters));
   return schema;
 }
 

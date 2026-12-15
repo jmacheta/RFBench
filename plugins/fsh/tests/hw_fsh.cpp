@@ -1,14 +1,17 @@
 // The hardware tests of doc/plugins/fsh.md §5 and doc/development/hardware_bench.md: the FSH20 on this bench at RFBENCH_FSH_HOST, with
 // recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not
 // answer *IDN? within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
-// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; no test switches the generator on. The advanced test
-// AFshSweepsOnceSeesTheNoiseFloor (label hardware_rf) skips unless RFBENCH_RF_SETUP names the setup fsh_input_10db.
+// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; the P7b network analyzer tests run the tracking generator at the
+// bench rule's level (-20 dBm, rule 3) while a sweep runs, and the fixture's reopen switches the instrument back to SAN, where the
+// generator is off. The advanced tests AFshSweepsOnceSeesTheNoiseFloor and AFshMeasuresTheThruOfTheTrackingGenerator (label
+// hardware_rf) skip unless RFBENCH_RF_SETUP names the setup fsh_input_10db.
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +20,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -291,6 +295,15 @@ Values standard_write() {
           {Id{"attenuation"}, Value{10.0}},
           {Id{"preamp"}, Value{false}},
           {Id{"sweep_time.auto"}, Value{true}}};
+}
+
+// The one NAN write of fsh.md §5 after the mode switch: the tracking generator at the bench rule's level (rule 3).
+Values standard_nan_write() {
+  return {{Id{"sweep.start"}, Value{950e6}},
+          {Id{"sweep.stop"}, Value{1.05e9}},
+          {Id{"if_bandwidth"}, Value{10e3}},
+          {Id{"s_parameters.select"}, Value{std::string{"transmission"}}},
+          {Id{"generator.level"}, Value{-20.0}}};
 }
 
 // The bench FSH: opened over a recorded TCP socket, and reopened after every test so that it ends in spectrum mode with no output.
@@ -1807,6 +1820,231 @@ TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
   EXPECT_NE(refused.error().message.find("the marker actions need a frequency window"), std::string::npos)
       << refused.error().message;
   write_ok({{Id{"sweep.span"}, Value{2e6}}}, "the span back");
+}
+
+// fsh.md §5 (P7b): the mode switch both ways — into the network analyzer with one write, a read({}) that holds every
+// readable id and no spectrum id, and back to the spectrum schema. The switch is logged within the mode_switch_limit
+// (M31); the teardown reopens (the open switches to SAN, the generator off).
+TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
+  open();
+  auto const start = std::chrono::steady_clock::now();
+  auto const into = write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
+  double const into_took = seconds_since(start);
+  std::println("[M31] the switch to NAN took {:.1f} s", into_took);
+  ASSERT_EQ(into.results.size(), 1U);
+  EXPECT_EQ(into.results[0].outcome, Outcome::applied) << into.results[0].message;
+  EXPECT_TRUE(into.schema_changed) << "the schema is mode-dependent (§2c)";
+  EXPECT_LT(into_took, 18.0) << "the switch took longer than the mode_switch_limit (M31: 3.7-6.0 s)";
+
+  auto const values = device->read({}, progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_EQ(show(*find(*values, "mode")), "network_analyzer");
+  for (Parameter const &parameter : device->schema().parameters) {
+    if (parameter.access != Access::write) {
+      EXPECT_NE(find(*values, parameter.id), nullptr) << "no value of " << parameter.id;
+    }
+  }
+  for (char const *id : {"rbw", "ref_level", "unit.power", "detector", "trigger.source", "sweep.center", "sweep.span",
+                         "freq.offset", "correction.transducer[1].select", "gps.receiver", "position.fix"}) {
+    EXPECT_EQ(find(*values, id), nullptr) << "the NAN schema carries no " << id;
+  }
+
+  auto const back_start = std::chrono::steady_clock::now();
+  auto const back = write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
+  std::println("[M31] the switch back to SAN took {:.1f} s", seconds_since(back_start));
+  ASSERT_EQ(back.results.size(), 1U);
+  EXPECT_EQ(back.results[0].outcome, Outcome::applied) << back.results[0].message;
+  EXPECT_TRUE(back.schema_changed);
+  auto const read_back = device->read({Id{"mode"}}, progress);
+  ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
+  EXPECT_EQ(show((*read_back)[0].second), "analyzer");
+}
+
+// fsh.md §5 (P7b): the standard NAN write with every entry applied or coerced with the read-back, the 50 kHz start
+// rejected with the queue message (M36), -23.5 dBm coerced to -24 (M33) and the reflection selection a schema change
+// with the stream's channels following (M35). The found values go back and read back; the teardown reopens.
+TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
+  open();
+  write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
+  auto const found = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"if_bandwidth"},
+                                   Id{"s_parameters.select"}, Id{"generator.level"}},
+                                  progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  double const start0 = std::get<double>(*find(*found, "sweep.start"));
+  double const stop0 = std::get<double>(*find(*found, "sweep.stop"));
+  double const bandwidth0 = std::get<double>(*find(*found, "if_bandwidth"));
+  std::string const select0 = std::get<std::string>(*find(*found, "s_parameters.select"));
+  double const level0 = std::get<double>(*find(*found, "generator.level"));
+  std::println("[M] NAN settings as found: window {} to {} Hz, IF bandwidth {} Hz, select {}, level {} dBm", start0, stop0,
+               bandwidth0, select0, level0);
+  // TearDown writes these back, also when one of the test's asserts fails before the found values go back.
+  restore_lines = {"FREQ:STAR " + scpi_number(start0),
+                   "FREQ:STOP " + scpi_number(stop0),
+                   "MEAS:FUNC:SEL " + std::string{select0 == "reflection" ? "S22" : "S12"},
+                   "SOUR:TG:POW " + scpi_number(level0)};
+
+  auto const report = write(standard_nan_write(), "standard NAN");
+  ASSERT_EQ(report.results.size(), 5U);
+  for (auto const &result : report.results) {
+    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+  }
+  auto const after = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"if_bandwidth"}, Id{"generator.level"}}, progress);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "sweep.start")), 950e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "sweep.stop")), 1.05e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "if_bandwidth")), 10e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "generator.level")), -20.0);
+
+  // The 100 kHz floor of §2c: the 50 kHz start is refused with the queue's message (M36).
+  auto const refused = write({{Id{"sweep.start"}, Value{50e3}}}, "start 50 kHz");
+  ASSERT_EQ(refused.results.size(), 1U);
+  EXPECT_EQ(refused.results[0].outcome, Outcome::rejected);
+  std::println("[M36] the 50 kHz start: {}", refused.results[0].message);
+  EXPECT_NE(refused.results[0].message.find("-222"), std::string::npos) << refused.results[0].message;
+
+  // The level rounds to whole dB (M33): -23.5 is coerced to -24.
+  auto const level = write({{Id{"generator.level"}, Value{-23.5}}}, "level -23.5");
+  ASSERT_EQ(level.results.size(), 1U);
+  EXPECT_EQ(level.results[0].outcome, Outcome::coerced) << level.results[0].message;
+  EXPECT_DOUBLE_EQ(std::get<double>(level.results[0].value), -24.0);
+  std::println("[M33] -23.5 dBm reads back {}", show(level.results[0].value));
+
+  // The selection: the schema's channels follow (a schema change, M35) and the read-back holds it.
+  auto const select = write({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}}, "select reflection");
+  ASSERT_EQ(select.results.size(), 1U);
+  EXPECT_NE(select.results[0].outcome, Outcome::rejected) << select.results[0].message;
+  EXPECT_TRUE(select.schema_changed);
+  EXPECT_EQ(device->schema().streams.front().channels, (std::vector<std::string>{"s22"}));
+  EXPECT_EQ(show(select.results[0].value), "reflection");
+  std::println("[M35] the selection reads back {}", show(select.results[0].value));
+
+  // The found values go back and read back, then the mode; the teardown reopens (SAN, the generator off).
+  write_ok({{Id{"sweep.start"}, Value{start0}},
+            {Id{"sweep.stop"}, Value{stop0}},
+            {Id{"if_bandwidth"}, Value{bandwidth0}},
+            {Id{"s_parameters.select"}, Value{select0}},
+            {Id{"generator.level"}, Value{level0}}},
+           "restore the found");
+  auto const restored = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"if_bandwidth"},
+                                      Id{"s_parameters.select"}, Id{"generator.level"}},
+                                     progress);
+  ASSERT_TRUE(restored.has_value()) << restored.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "sweep.start")), start0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "sweep.stop")), stop0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "if_bandwidth")), bandwidth0);
+  EXPECT_EQ(show(*find(*restored, "s_parameters.select")), select0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "generator.level")), level0);
+  write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
+}
+
+// fsh.md §5 (P7b): the network analyzer's frames — the single measurement's s12 and s22 frames with the setup writes,
+// the *ESR? polls, the flags line, CAL:STAT? and the two trace queries (§2d), and the continuous watch's frame with
+// the 13-value poll due at once (M40). The teardown reopens.
+TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
+  open(300ms);
+  write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
+  write_ok(standard_nan_write(), "standard NAN");
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
+  auto const armed = device->run("single_sweep", {}, progress);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
+  auto const start = std::chrono::steady_clock::now();
+  auto const frames = measure(1, 15s);
+  std::println("[M34] the single measurement took {:.2f} s", seconds_since(start));
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &frame = *frames[0];
+  EXPECT_EQ(frame.stream, "s_parameters");
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, Id{"s12"});
+  EXPECT_EQ(frame.channels[0].unit, "");
+  auto const &data = std::get<std::vector<std::complex<float>>>(frame.channels[0].data);
+  ASSERT_EQ(data.size(), 631U);
+  EXPECT_TRUE(std::ranges::all_of(data, [](std::complex<float> value) {
+    return std::isfinite(value.real()) && std::isfinite(value.imag());
+  }));
+  auto const &grid = std::get<Grid>(frame.x.points);
+  EXPECT_EQ(frame.x.unit, "Hz");
+  EXPECT_DOUBLE_EQ(grid.start, 950e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
+  EXPECT_EQ(grid.count, 631U);
+  for (char const *id : {"sweep.start", "sweep.stop", "if_bandwidth", "s_parameters.select", "generator.level",
+                         "calibration.active"}) {
+    EXPECT_NE(find(frame.provenance, id), nullptr) << "provenance lacks " << id;
+  }
+  std::println("[M38] the flags hold uncalibrated {} overload {}", frame.uncalibrated, frame.overload);
+
+  // The reflection selection: the next frame's channel is s22.
+  write_ok({{Id{"s_parameters.select"}, Value{std::string{"reflection"}}}}, "select reflection");
+  auto const armed_second = device->run("single_sweep", {}, progress);
+  ASSERT_TRUE(armed_second.has_value());
+  auto const second = measure(1, 15s);
+  ASSERT_EQ(second.size(), 1U);
+  EXPECT_EQ(second[0]->stream, "s_parameters");
+  EXPECT_EQ(second[0]->channels[0].id, Id{"s22"});
+
+  // The continuous watch: the 13-value poll due at once (M40), the frame read while the sweep runs, then idle.
+  write_ok({{Id{"continuous"}, Value{true}}}, "continuous on");
+  auto const watched = measure(1, 20s);
+  ASSERT_EQ(watched.size(), 1U);
+  EXPECT_EQ(watched[0]->stream, "s_parameters");
+  EXPECT_EQ(watched[0]->channels[0].id, Id{"s22"});
+  std::println("[M40] the continuous frame's sequence {}", watched[0]->settings_sequence);
+  write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
+}
+
+// P7b advanced tier: the tracking generator through the 10 dB attenuator into port 1 — the thru's S12 reads back at
+// the attenuator's loss, flat over the window (M37: median -9.92 dB, spread 0.27 dB). The task's "reads its level
+// minus ~10 dB in SAN" is not runnable as written: the tracking generator is NAN-only (M28) and the FSH reports the
+// factory-corrected ratio, level-independent (M33, M37) — this test asserts the corrected ratio instead. It runs only
+// when RFBENCH_RF_SETUP names the setup fsh_input_10db.
+TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
+  if (!test_support::rf_setup("fsh_input_10db")) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set (port 2 through the 10 dB attenuator into port 1)";
+  }
+  open();
+  write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
+  auto const found = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"generator.level"}}, progress);
+  ASSERT_TRUE(found.has_value()) << found.error().message;
+  double const start0 = std::get<double>(*find(*found, "sweep.start"));
+  double const stop0 = std::get<double>(*find(*found, "sweep.stop"));
+  double const level0 = std::get<double>(*find(*found, "generator.level"));
+  std::println("[M] NAN level and window as found: {} dBm, {} to {} Hz", level0, start0, stop0);
+  write_ok({{Id{"sweep.start"}, Value{950e6}},
+            {Id{"sweep.stop"}, Value{1.05e9}},
+            {Id{"if_bandwidth"}, Value{10e3}},
+            {Id{"s_parameters.select"}, Value{std::string{"transmission"}}},
+            {Id{"generator.level"}, Value{-20.0}}},
+           "the thru's window and level"); // the generator at the bench rule's level (rule 3)
+  write_ok({{Id{"continuous"}, Value{false}}}, "continuous off");
+  auto const armed = device->run("single_sweep", {}, progress);
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;
+  auto const frames = measure(1, 15s);
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &frame = *frames[0];
+  ASSERT_EQ(frame.channels.size(), 1U);
+  EXPECT_EQ(frame.channels[0].id, Id{"s12"});
+  auto const &data = std::get<std::vector<std::complex<float>>>(frame.channels[0].data);
+  ASSERT_EQ(data.size(), 631U);
+  std::vector<double> magnitudes;
+  magnitudes.reserve(data.size());
+  for (auto const &value : data) {
+    magnitudes.push_back(20.0 * std::log10(std::abs(value)));
+  }
+  auto sorted = magnitudes;
+  std::ranges::sort(sorted);
+  std::println("[M37] the thru's S12: median {:.3f} dB, min {:.3f} dB, max {:.3f} dB, spread {:.3f} dB", sorted[315],
+               sorted.front(), sorted.back(), sorted.back() - sorted.front());
+  EXPECT_NEAR(sorted[315], -10.0, 1.5) << "the thru's median is not at the 10 dB attenuator's loss (M37: -9.92 dB)";
+  EXPECT_LT(sorted.back() - sorted.front(), 1.5) << "the thru is not flat over the window (M37: spread 0.27 dB)";
+  auto const phase_at = [&](std::size_t index) {
+    return std::atan2(data[index].imag(), data[index].real()) * 180.0 / std::numbers::pi;
+  };
+  std::println("[M37] the phases: {:.1f}°, {:.1f}°, {:.1f}° at the first, middle and last point", phase_at(0), phase_at(315),
+               phase_at(630));
+
+  // The level and window found go back, then the mode; the teardown reopens (SAN, the generator off).
+  write_ok({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}, {Id{"generator.level"}, Value{level0}}},
+           "restore the found level and window");
+  write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
 } // namespace

@@ -6,12 +6,14 @@ in `~/Dokumenty/strata/v2/manuals/txt/`; **FS** = [doc/plugins/fsh.md](../plugin
 **SCH** = `plugins/fsh/src/schema.cpp`. AF §1-§10 cover the spectrum analyzer functions one by one with the manual commands; this file only classifies them against
 today's schema and adds the groups AF lists only in §11 or not at all. Bench rule: no `MMEM:*`, no preset or self test (FS §2 "Never send").
 
-Schema today (SCH, after P5p1-P5p4; the rows marked Q7k state what Q7k delivers, [fsh.md](../plugins/fsh.md) §4): `mode` (read-only choice analyzer/network_analyzer/other), `sweep.start/stop/center/span/points` (631 fixed),
+Schema today (SCH, after P5p1-P5p4, Q7k and P7b; the rows marked Q7k or P7b state what the step delivers, [fsh.md](../plugins/fsh.md) §4): `mode` (choice analyzer/network_analyzer/other, writable since P7b), `sweep.start/stop/center/span/points` (631 fixed),
 `rbw(.auto)`, `vbw(.auto)`, `detector` (auto peak, peak, neg peak, sample, rms), `trace[1].mode` (clear/write, max hold, min hold, average),
 `trace[1].average_count`, `unit.power`, `ref_level`, `ref_level.offset`, `display.range`, `attenuation(.auto)`, `preamp`, `sweep_time(.auto)`, `continuous`,
 `single_sweep`, `trigger.source/slope`, `input_impedance`, `clock.source`, `correction.transducer[1|2].state/select/unit`, `gps.receiver`, `gps.correction`,
-`position.*`, `options`, `power_source`, `battery_percent`, stream `spectrum`. FS §4 also lists the P7b rows (`generator.*`, network analyzer stream, markers,
-native measurements) with step "P7b": none of them is in SCH (checked: `generator`, `s_parameters`, `marker` do not occur in `schema.cpp`).
+`position.*`, `options`, `power_source`, `battery_percent`, stream `spectrum`. P7b added the network analyzer mode's schema to SCH: `sweep.start/stop/points`,
+`if_bandwidth`, `s_parameters.select` (transmission S12 → channel `s12`, reflection S22 → `s22`), `generator.level`, `calibration.active` (read-only), `mode`,
+`continuous`, the three readings and the stream `s_parameters`. FS §4's marker and native-measurement rows are no device functions here — markers reach the NAN
+stream through the server's layer 2 (Q6/Q7m) and the native measurements stay Q9.
 
 ## Spectrum analyzer: gaps in AF §1-§10 relative to SCH
 
@@ -39,9 +41,9 @@ native measurements) with step "P7b": none of them is in SCH (checked: `generato
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| Tracking generator on/off, level, attenuation, frequency | `SOUR:TG[:STAT]`, `SOUR:TG:POW`, `:FREQ`, `:ATT` (AF §10, K40) | none (FS row P7b) | TG output in spectrum mode | P7b |
-| Mode switch spectrum/network analyzer | `INST NAN`, `INST SAN`; `mode` writable only to analyzer (FS §4) | read-only | switch mode and use a second schema | P7b |
-| Transmission and reflection, scalar and vector, formats, calibration (OSL, THRU), trace mathematics, markers, limit lines | OM §6 (6.1 calibration, 6.2 scalar, 6.3 vector, 6.4 evaluation), AF §11 | none; the P7b row names `if_bandwidth`, `s_parameters` | VNA stream and FSH calibration | P7b, Q8 (after P7b) |
+| Tracking generator on/off, level, attenuation, frequency | `SOUR:TG[:STAT]`, `SOUR:TG:POW`, `:FREQ`, `:ATT` (AF §10, K40) | `generator.level` in the NAN schema; the plugin sends `SOUR:TG:POW` and `SOUR:TG:AUTO ON` only (FS §2) | closed by P7b (bench 2026-12-14/15, FS §3 M28, M30, M33): the TG is a network-analyzer subsystem — the `SOUR:TG` commands answer −113 and the queries get no reply in `SAN`, `AUTO ON` turns it on and tracking in `NAN`, where the swept measurement's stimulus is its output; a TG output in spectrum mode is not offered by the instrument | P7b [x] |
+| Mode switch spectrum/network analyzer | `INST NAN`, `INST SAN`; `mode` writable only to analyzer (FS §4) | `mode` writable to analyzer and network_analyzer; the write switches with the §2b polls and the busy report, and the mode carries its own schema | closed by P7b (bench 2026-12-15, FS §3 M31): the switch takes 3.7–13.3 s and the instrument answers the old mode for a short while, then is deaf until the new mode answers; the NAN schema and stream follow the mode | P7b [x] |
+| Transmission and reflection, scalar and vector, formats, calibration (OSL, THRU), trace mathematics, markers, limit lines | OM §6 (6.1 calibration, 6.2 scalar, 6.3 vector, 6.4 evaluation), AF §11 | the `s_parameters` stream: `s12`/`s22` as complex magnitude+phase (`MEAS:FORM MPH`, M34), with `if_bandwidth` and `s_parameters.select` (P7b); the web UI's VNA views take the stream | closed for the stream by P7b (bench 2026-12-15, FS §3 M33–M42): the FSH's calibration is never run or written and its factory correction is real and usable as a ratio — the thru reads a median −9.93 dB over the 10 dB attenuator (M37, M38); scalar-only formats, trace mathematics, markers and limit lines stay out, markers in NAN coming from the server's layer 2 (Q6/Q7m); the server's error correction is Q8 | P7b [x], Q8 |
 | Cable and antenna measurement, distance to fault | `CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*` (AF §11); OM §7 | none | a mode; cable model list | Q7l |
 
 ## Other modes (options on the bench unit: K40, K42, K43, K15, K16 per FS §1)
@@ -57,10 +59,13 @@ native measurements) with step "P7b": none of them is in SCH (checked: `generato
 ## Summary
 
 Complete: the spectrum analyzer's measurement settings (frequency, bandwidths, level, trigger — source, slope and the Q7k
-level, units, transducers, GPS) and, with Q7k, the minor settings (frequency offset, center step, reference position, Y scale) and the
-device's own marker results (counter, noise, N dB down as actions). Partial: modes (analyzer only). Missing: the remaining
-marker functions (peak search, delta markers, channel power at the marker — P7b), the native measurements (Q9), limit lines, TG
-and the whole network analyzer (P7b, plan; the TG is undefined in `SAN`, FS §3 M28), cable/antenna, receiver and interference
-modes. Surprise: AF's survey is current (its "Ours today" column predates P5p1-P5p4, per its own status line), but FS §4 mixes
-rows that exist with rows marked P7b: `generator.output/level` are documented as a P7b row and are absent from SCH, as it
-should be.
+level, units, transducers, GPS), with Q7k the minor settings (frequency offset, center step, reference position, Y scale) and
+the device's own marker results (counter, noise, N dB down as actions), and with P7b the network analyzer mode's basic
+settings and its S-parameter stream (`s12`/`s22` as complex magnitude+phase) with the tracking generator's level in `NAN`
+(the TG is undefined in `SAN`, FS §3 M28, M30). Partial: the network analyzer mode — no calibration is run or written
+(M38), no native measurements and no markers beyond the server's layer 2. Missing: the remaining
+marker functions (peak search, delta markers, channel power at the marker — layer 2), the native measurements (Q9), limit
+lines, the FSH's calibration and the server's error correction (Q8), cable/antenna, receiver and interference
+modes. Surprise: AF's survey is current (its "Ours today" column predates P5p1-P5p4, per its own status line), but FS §4's
+P7b rows split: `generator.level` and the `s_parameters` stream are in SCH since P7b, while `generator.output` stays absent
+by design — in `NAN` the stimulus is on while the sweep runs, so the mode has no separate output switch.

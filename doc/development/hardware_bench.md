@@ -36,6 +36,9 @@ coefficients stored in it. Ports that must **never be opened**: the PlutoSDR con
 7. **Processes** started by a test are stopped by PID, never by a name pattern.
 8. **Queries** (a documented command that only reads, `…?`) are allowed on every SCPI instrument (owner, 2026-12-11);
    the never-send lists of the plugin documents name the commands that change state.
+9. **The FSH's calibration is never run or written** (owner, P7b task, 2026-12-15): no calibration commands —
+   `CALCulate:CALKit*` and `CALibration:*` or the like (K40 §7.3.8) — the queries `CAL:MODE?` and `CAL:STAT?` only read
+   and are allowed (rule 8); `MMEM` file writes are forbidden likewise (fsh.md §2 "Never send").
 
 These rules belong to the bench, not to the product: RFBench itself applies no limits.
 
@@ -72,7 +75,7 @@ and cables it means:
 | Setup name | Cabling | Tests that need it |
 | --- | --- | --- |
 | `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand`, `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak`, `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` |
-| `fsh_input_10db` | FSH port 2 through a 10 dB attenuator into port 1, tracking generator off | `AFshSweepsOnceSeesTheNoiseFloor` |
+| `fsh_input_10db` | FSH port 2 (the tracking generator's output) through a 10 dB attenuator into port 1 | `AFshSweepsOnceSeesTheNoiseFloor` (the generator off), `AFshMeasuresTheThruOfTheTrackingGenerator` (P7b; the generator on at −20 dBm, rule 3) |
 | `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached`, `ARsaUnitsTracesAndVbwMatchTheDevice` (the last four switch the generator on) |
 | `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
@@ -80,7 +83,7 @@ and cables it means:
 
 On this bench the fitted cabling is the antennas on the tinySA, the LimeSDR's `LNAW` and the LibreSDR's RX1A, and the
 LibreVNA's port 1 through 3 dB to port 2 (owner, 2026-12-13 21:50):
-`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_thru`. The RSA (2026-12-14) is attached with `rsa_loopback_30db`.
+`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_thru`. The RSA (2026-12-14) is attached with `rsa_loopback_30db`. The FSH (P7b, measured 2026-12-15) carries the thru on `fsh_input_10db`. An advanced test runs with its instrument's setup names added to the value — `rsa_loopback_30db` for the RSA's, `fsh_input_10db` for the FSH's.
 
 Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices
 on USB are found by discovery.
