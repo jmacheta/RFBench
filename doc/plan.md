@@ -863,7 +863,9 @@ Extensions:
   Backlog (owner 2026-12-15, not now): an "internal distortion check" action that steps the input attenuation by
   10 dB and flags spectrum lines that move (products of a strong signal outside the span).
 - QR: everything that needs the RSA507A before it is detached (owner 2026-12-15): baseline, frame rate (F2/F3),
-  the unverified trigger and events, zero span from IQ, the `iq` stream, IQ and DPX recordings for Q10/Q9. [ ]
+  the unverified trigger and events, zero span from IQ, the `iq` stream, IQ and DPX recordings for Q10/Q9. [x]
+  2b437bc..9a32e2c (2026-12-15); RSA hardware 21/21 before the RSA was detached; the review fixes' two hardware-test
+  deadlines are not yet run on the device.
 - P7b: FSH network analyzer mode and tracking generator. [x] 9518e8c 2e693fe (2026-12-15)
   Per the owner's goals (fsh.md §2–§5): `mode` becomes writable to `network_analyzer` (`INST NAN`; the mode switch of
   fsh.md §2b, 12–16 s in the recordings, 3.7–11.6 s on the 2026-12-15 bench, M31; the limit stays 18 s); the NAN schema
