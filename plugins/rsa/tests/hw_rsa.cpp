@@ -12,9 +12,9 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <format>
-#include <map>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -109,38 +109,6 @@ v::ReturnStatus guarded_disconnect() {
   return guard().real.DEVICE_Disconnect();
 }
 
-// Total time and count of the vendor calls of one frame (the frame-rate measurement, rsa.md §5).
-struct CallTimes {
-  std::map<std::string, std::pair<double, std::size_t>> totals; // name -> total ms, calls
-};
-CallTimes &call_times() {
-  static CallTimes instance;
-  return instance;
-}
-template <class Function> auto timed(char const *name, Function call) {
-  auto const start = std::chrono::steady_clock::now();
-  auto const status = call();
-  auto &entry = call_times().totals[name];
-  entry.first += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-  ++entry.second;
-  return status;
-}
-v::ReturnStatus timed_acquire() {
-  return timed("acquire", [] { return guard().real.SPECTRUM_AcquireTrace(); });
-}
-v::ReturnStatus timed_wait(int timeout_ms, bool *ready) {
-  return timed("wait", [&] { return guard().real.SPECTRUM_WaitForTraceReady(timeout_ms, ready); });
-}
-v::ReturnStatus timed_trace(v::SpectrumTraces trace, int max_points, float *data, int *out) {
-  return timed("trace", [&] { return guard().real.SPECTRUM_GetTrace(trace, max_points, data, out); });
-}
-v::ReturnStatus timed_info(v::Spectrum_TraceInfo *info) {
-  return timed("info", [&] { return guard().real.SPECTRUM_GetTraceInfo(info); });
-}
-v::ReturnStatus timed_event(int event, bool *occurred, std::uint64_t *timestamp) {
-  return timed("event", [&] { return guard().real.DEVICE_GetEventStatus(event, occurred, timestamp); });
-}
-
 Api guarded(Api real) {
   guard().real = real;
   {
@@ -154,11 +122,6 @@ Api guarded(Api real) {
   real.GNSS_SetAntennaPower = &guarded_gnss;
   real.DEVICE_Stop = &guarded_stop;
   real.DEVICE_Disconnect = &guarded_disconnect;
-  real.SPECTRUM_AcquireTrace = &timed_acquire;
-  real.SPECTRUM_WaitForTraceReady = &timed_wait;
-  real.SPECTRUM_GetTrace = &timed_trace;
-  real.SPECTRUM_GetTraceInfo = &timed_info;
-  real.DEVICE_GetEventStatus = &timed_event;
   return real;
 }
 
@@ -1040,9 +1003,9 @@ TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
   EXPECT_EQ(source_after(), "internal");
 }
 
-// The frame-rate matrix of rsa.md §5 (Q-RSA phase B): for each row the settings are written, the frames of up to
-// `window` seconds are timed, and the vendor calls of the pipeline are totalled per frame. RFBENCH_RSA_RATE names the
-// group of rows (span, trigger, preamp, traces, points); the generator runs at -20 dBm through the loopback.
+// The frame-rate rows of rsa.md §5 "Frame rate": the settings of each row are written, the acquisition time of the frames of
+// up to 8 s is averaged (arm to trace read, `time - time_start`) and printed with the frames per second; spans up to 40 MHz must
+// keep 50 frames per second. The generator runs at -20 dBm through the loopback.
 struct RateRow {
   std::string label;
   Values settings;
@@ -1050,115 +1013,28 @@ struct RateRow {
 };
 
 TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
-  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
-  if (!loopback.has_value()) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
-  char const *const group_env = std::getenv("RFBENCH_RSA_RATE");
-  std::string const group = group_env != nullptr ? group_env : "span"; // the other groups are bench probes, run by hand
-  auto const base = [](double center, double span, double rbw) {
-    return Values{{Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"rbw"}, Value{rbw}}};
-  };
-  auto const with = [](Values values, Values more) {
-    values.insert(values.end(), more.begin(), more.end());
-    return values;
-  };
   // The sweep entries come first: SPECTRUM_SetSettings is sent at the position of the first entry that shares it (rsa.md §2e), and a
   // span wider than twice the old center would fail with 1104 before the center write.
   std::vector<RateRow> rows;
   Values const clean{{Id{"trigger.mode"}, Value{"auto"}}, {Id{"preamp"}, Value{false}}, {Id{"trace[2].enabled"}, Value{false}},
                      {Id{"trace[3].enabled"}, Value{false}}, {Id{"sweep.points"}, Value{std::int64_t{801}}},
                      {Id{"ref_level"}, Value{-30.0}}};
-  if (group == "span") {
-    for (auto const &[span, center, rbws] : std::vector<std::tuple<double, double, std::vector<double>>>{
-             {1e6, 1e9, {1e3, 10e3}}, {40e6, 1e9, {10e3, 100e3, 1e6}}, {1e9, 1.5e9, {100e3, 1e6}},
-             {1.5e9, 1.5e9, {100e3, 1e6}}, {6e9, 3.2e9, {1e6}}}) {
-      for (double const rbw : rbws) {
-        rows.push_back({std::format("span {:g} Hz rbw {:g} Hz", span, rbw), with(base(center, span, rbw), clean), span <= 40e6 ? 50.0 : 0.0});
-      }
-    }
-  } else if (group == "trigger") {
-    for (double const span : {10e6, 1e9}) {
-      auto const b = with(clean, base(1e9, span, 100e3));
-      rows.push_back({std::format("span {:g} free run", span), b});
-      rows.push_back({std::format("span {:g} normal video -60 dBm", span),
-                      with(b, {{Id{"trigger.source"}, Value{"video"}}, {Id{"trigger.slope"}, Value{"rising"}},
-                               {Id{"trigger.level"}, Value{-60.0}}, {Id{"trigger.mode"}, Value{"normal"}}})});
-    }
-  } else if (group == "preamp") {
-    for (double const span : {10e6, 1e9}) {
-      for (bool const preamp : {false, true}) {
-        rows.push_back({std::format("span {:g} preamp {}", span, preamp), with(with(clean, base(1e9, span, 100e3)), {{Id{"preamp"}, Value{preamp}}})});
-      }
-    }
-  } else if (group == "traces") {
-    for (double const span : {10e6, 1e9}) {
-      auto const b = with(clean, base(1e9, span, 100e3));
-      rows.push_back({std::format("span {:g} trace 1", span), b});
-      rows.push_back({std::format("span {:g} traces 1+2", span), with(b, {{Id{"trace[2].enabled"}, Value{true}}})});
-      rows.push_back({std::format("span {:g} traces 1+2+3", span),
-                      with(b, {{Id{"trace[2].enabled"}, Value{true}}, {Id{"trace[3].enabled"}, Value{true}}})});
-    }
-  } else if (group == "levels") {
-    auto const b = with(clean, base(1.5e9, 1.5e9, 100e3));
-    for (bool const preamp : {false, true}) {
-      for (double const level : {0.0, -30.0, -50.0}) {
-        rows.push_back({std::format("1.5 GHz preamp {} ref {:g} dBm", preamp, level),
-                        with(b, {{Id{"preamp"}, Value{preamp}}, {Id{"ref_level"}, Value{level}}})});
-      }
-    }
-  } else if (group == "points") {
-    for (std::int64_t const points : {801, 4001, 64001}) {
-      rows.push_back({std::format("span 10e6 points {}", points), with(with(clean, base(1e9, 10e6, 100e3)), {{Id{"sweep.points"}, Value{points}}})});
+  for (auto const &[span, center, rbws] : std::vector<std::tuple<double, double, std::vector<double>>>{
+           {1e6, 1e9, {1e3, 10e3}}, {40e6, 1e9, {10e3, 100e3, 1e6}}, {1e9, 1.5e9, {100e3, 1e6}}, {1.5e9, 1.5e9, {100e3, 1e6}},
+           {6e9, 3.2e9, {1e6}}}) {
+    for (double const rbw : rbws) {
+      Values settings{{Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"rbw"}, Value{rbw}}};
+      settings.insert(settings.end(), clean.begin(), clean.end());
+      rows.push_back({std::format("span {:g} Hz rbw {:g} Hz", span, rbw), std::move(settings), span <= 40e6 ? 50.0 : 0.0});
     }
   }
   open();
   GeneratorOff const off{*device};
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
-  if (group == "trigger2") { // frames in 1.5 s per slope, level and tone state
-    ASSERT_TRUE(write_ok(with(base(1e9, 10e6, 100e3), clean), "base").has_value());
-    for (bool const tone : {true, false}) {
-      ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{tone}}}, "generator").has_value());
-      for (char const *const slope : {"rising", "falling", "either"}) {
-        std::string line;
-        for (double const level : {-80.0, -70.0, -60.0, -55.0, -52.0, -50.0, -48.0, -45.0, -40.0, -30.0}) {
-          ASSERT_TRUE(write_ok({{Id{"trigger.source"}, Value{"video"}}, {Id{"trigger.slope"}, Value{slope}}, {Id{"trigger.level"}, Value{level}},
-                                {Id{"trigger.mode"}, Value{"normal"}}}, "trigger").has_value());
-          auto const have = sink.frames().size();
-          auto const began = std::chrono::steady_clock::now();
-          sink.script([&] { return std::chrono::steady_clock::now() - began > 1500ms ? StopReason::pause : StopReason::none; });
-          EXPECT_TRUE(device->acquire(sink).has_value());
-          auto const values = current_values(*device, {"status.event_trigger"});
-          line += std::format(" {:.0f}:{}{}", level, sink.frames().size() - have, std::get<bool>(*find(values, "status.event_trigger")) ? "T" : "");
-        }
-        std::println("[trig] tone {} {:<8}{}", tone, slope, line);
-      }
-    }
-    write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "auto");
-    return;
-  }
-  if (group == "rawwait") { // one long SPECTRUM_WaitForTraceReady against the plugin's 40 ms slices
-    for (double const span : {1e9, 1.5e9}) {
-      ASSERT_TRUE(write_ok(with(clean, base(1e9, span, 100e3)), "raw").has_value());
-      auto &real = guard().real;
-      ASSERT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
-      ASSERT_EQ(real.DEVICE_Run(), v::noError);
-      for (int const slice : {5000, 40, 5000, 40}) {
-        auto const began = std::chrono::steady_clock::now();
-        ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
-        bool ready = false;
-        while (!ready) {
-          ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(slice, &ready), v::noError);
-        }
-        std::println("[rate] span {:g} wait slice {} ms: {:.0f} ms", span, slice,
-                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
-      }
-      ASSERT_EQ(real.DEVICE_Stop(), v::noError);
-    }
-    return;
-  }
-  std::println("[rate] {:<42} {:>6} {:>10} {:>8} | per frame ms: {:>8} {:>8} {:>8} {:>7} {:>7}", "row", "frames", "frame ms", "fps",
-               "acquire", "wait", "trace", "info", "events");
+  std::println("[rate] {:<42} {:>6} {:>12} {:>9} {:>14}", "row", "frames", "acquisition", "frames/s", "first acq");
   for (auto const &row : rows) {
     auto const report = write_ok(row.settings, row.label.c_str());
     if (!report.has_value()) {
@@ -1168,30 +1044,26 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
     if (!first.has_value()) {
       continue;
     }
-    call_times().totals.clear();
     auto const have = sink.frames().size();
     auto const began = std::chrono::steady_clock::now();
     sink.script([&] {
       return (sink.frames().size() >= have + 20 || std::chrono::steady_clock::now() - began > 8s) ? StopReason::pause : StopReason::none;
     });
-    auto const result = device->acquire(sink);
+    EXPECT_TRUE(device->acquire(sink).has_value());
     auto const elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-    EXPECT_TRUE(result.has_value());
     auto const count = std::max<std::size_t>(1, sink.frames().size() - have);
-    double started_to_ready_ms = 0; // the plugin's own acquisition time of each frame: arm to trace read
     auto const frames = sink.frames();
-    for (std::size_t index = have; index < frames.size(); ++index) {
-      started_to_ready_ms += std::chrono::duration<double, std::milli>(frames[index].time - frames[index].time_start).count();
+    double acquisition_ms = 0;
+    for (auto const index : std::views::iota(have, frames.size())) {
+      acquisition_ms += std::chrono::duration<double, std::milli>(frames[index].time - frames[index].time_start).count();
     }
-    started_to_ready_ms /= static_cast<double>(count);
-    auto const per_frame = [&](char const *name) { return call_times().totals[name].first / static_cast<double>(count); };
+    acquisition_ms /= static_cast<double>(count);
+    double const rate = 1000.0 * static_cast<double>(count) / elapsed;
     if (row.min_fps > 0) {
-      EXPECT_GE(1000.0 * static_cast<double>(count) / elapsed, row.min_fps) << row.label;
+      EXPECT_GE(rate, row.min_fps) << row.label;
     }
-    std::println("[rate] {:<42} {:>6} {:>10.1f} {:>8.2f} acq {:>8.1f} first {:>8.0f} | {:>8.1f} {:>8.1f} {:>8.1f} {:>7.2f} {:>7.2f}", row.label, sink.frames().size() - have,
-                 elapsed / static_cast<double>(count), 1000.0 * static_cast<double>(count) / elapsed, started_to_ready_ms,
-                 std::chrono::duration<double, std::milli>(first->time - first->time_start).count(), per_frame("acquire"), per_frame("wait"),
-                 per_frame("trace"), per_frame("info"), per_frame("event"));
+    std::println("[rate] {:<42} {:>6} {:>10.1f}ms {:>9.2f} {:>12.0f}ms", row.label, sink.frames().size() - have, acquisition_ms, rate,
+                 std::chrono::duration<double, std::milli>(first->time - first->time_start).count());
   }
 }
 
@@ -1232,7 +1104,7 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   auto frame = next_frame(report->settings_sequence);
   ASSERT_TRUE(frame.has_value());
   EXPECT_FALSE(frame->overload);
-  EXPECT_EQ(acq_status(*frame) & 1, 0);
+  EXPECT_EQ(acq_status(*frame) % 2, 0);
   EXPECT_EQ(flags(), (std::pair{false, false}));
 
   report = write_ok(settings(true, -70.0), "reference level -70 dBm");
@@ -1242,7 +1114,7 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   std::println("[overload] overload:  {}, acq_status {}, status.adc_overrange / event_overrange {} / {}", frame->overload,
                acq_status(*frame), flags().first, flags().second);
   EXPECT_TRUE(frame->overload);
-  EXPECT_EQ(acq_status(*frame) & 1, 1);
+  EXPECT_EQ(acq_status(*frame) % 2, 1);
   EXPECT_EQ(flags(), (std::pair{true, true}));
   frame = next_frame(report->settings_sequence);
   ASSERT_TRUE(frame.has_value());
@@ -1363,6 +1235,71 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
   std::println("[trigger] DEVEVENT_TRIGGER after three acquisitions: free run {}, triggered {}", free_run, triggered);
   EXPECT_TRUE(triggered);
   EXPECT_TRUE(free_run) << "a free-run acquisition reports the trigger event as well: it does not tell the two modes apart";
+}
+
+// Zero span from the IQ block on the bench (rsa.md §4): the tracking generator's tone at the center reads as a flat line in
+// time at its level, the sweep time sets the window, and the level follows the generator.
+TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  open();
+  GeneratorOff const off{*device};
+  RestoreOnExit const restore{*device, {{Id{"sweep.span"}, Value{40e6}}}};
+  auto report = write_ok({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{10e6}}, {Id{"rbw"}, Value{100e3}},
+                          {Id{"sweep.points"}, Value{std::int64_t{801}}}, {Id{"ref_level"}, Value{-30.0}}, {Id{"preamp"}, Value{false}},
+                          {Id{"trace[2].enabled"}, Value{false}}, {Id{"trigger.mode"}, Value{"auto"}},
+                          {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}},
+                         "spectrum");
+  ASSERT_TRUE(report.has_value());
+  auto const spectrum = next_frame(report->settings_sequence);
+  ASSERT_TRUE(spectrum.has_value());
+  double const spectrum_peak = channel_max(*spectrum, 0);
+
+  report = write_ok({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.05}}}, "zero span");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"sweep.span"}), "sweep.span"), 0.0);
+  auto const zero = next_frame(report->settings_sequence);
+  ASSERT_TRUE(zero.has_value());
+  EXPECT_EQ(zero->x.unit, "s");
+  auto const &grid = std::get<Grid>(zero->x.points);
+  EXPECT_DOUBLE_EQ(grid.start, 0.0);
+  EXPECT_NEAR(grid.stop, 0.05, 1e-3) << "the sweep time sets the window (to the sample)";
+  EXPECT_EQ(grid.count, 801U);
+  auto const &line = std::get<std::vector<float>>(zero->channels.at(0).data);
+  double const high = *std::ranges::max_element(line);
+  double const low = *std::ranges::min_element(line);
+  double const mean = std::ranges::fold_left(line, 0.0, std::plus<>{}) / static_cast<double>(line.size());
+  std::println("[zero span] spectrum peak {:.2f} dBm; line min {:.2f} mean {:.2f} max {:.2f} dBm, x 0..{:.4f} s, {} points, overload {}", spectrum_peak, low,
+               mean, high, grid.stop, grid.count, zero->overload);
+  EXPECT_NEAR(mean, spectrum_peak, 1.0) << "the IQ level agrees with the spectrum peak of the same tone (bench: +0.2 to +0.3 dB)";
+  EXPECT_LT(high - low, 1.0) << "a steady tone is a flat line (bench: 0.5 dB)";
+  EXPECT_FALSE(zero->overload);
+
+  // The level follows the generator (the spectrum step of the same tone is 9.7 dB, rsa.md §5), then the sweep time sets the window.
+  report = write_ok({{Id{"generator.level"}, Value{-30.0}}}, "level");
+  ASSERT_TRUE(report.has_value());
+  auto const lower = next_frame(report->settings_sequence);
+  ASSERT_TRUE(lower.has_value());
+  auto const &lower_line = std::get<std::vector<float>>(lower->channels.at(0).data);
+  double const lower_mean = std::ranges::fold_left(lower_line, 0.0, std::plus<>{}) / static_cast<double>(lower_line.size());
+  std::println("[zero span] generator -30 dBm: mean {:.2f} dBm ({:.2f} dB lower)", lower_mean, mean - lower_mean);
+  EXPECT_NEAR(mean - lower_mean, 10.0, 1.5);
+  report = write_ok({{Id{"sweep_time"}, Value{0.2}}}, "sweep time");
+  ASSERT_TRUE(report.has_value());
+  auto const longer = next_frame(report->settings_sequence);
+  ASSERT_TRUE(longer.has_value());
+  EXPECT_NEAR(std::get<Grid>(longer->x.points).stop, 0.2, 1e-3);
+
+  // The generator off leaves the noise, far below the tone.
+  report = write_ok({{Id{"generator.output"}, Value{false}}}, "generator off");
+  ASSERT_TRUE(report.has_value());
+  auto const noise = next_frame(report->settings_sequence);
+  ASSERT_TRUE(noise.has_value());
+  auto const &noise_line = std::get<std::vector<float>>(noise->channels.at(0).data);
+  double const noise_mean = std::ranges::fold_left(noise_line, 0.0, std::plus<>{}) / static_cast<double>(noise_line.size());
+  std::println("[zero span] generator off: mean {:.2f} dBm", noise_mean);
+  EXPECT_LT(noise_mean, mean - 20.0);
 }
 
 } // namespace

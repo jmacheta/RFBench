@@ -37,7 +37,7 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   commands.push_back({"SPECTRUM_GetTraceType(2)", "rsa.md §2e"});
   for (char const *name : {"DEVICE_Disconnect", "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_GetErrorString",
                            "DEVICE_GetEventStatus", "DEVICE_GetInfo", "DEVICE_GetOverTemperatureStatus", "POWER_GetStatus",
-                           "REFTIME_GetReferenceTimeSource", "SPECTRUM_GetLimits", "SPECTRUM_GetSettings", "SPECTRUM_GetTraceInfo", "ALIGN_GetAlignmentNeeded", "ALIGN_GetWarmupStatus", "CONFIG_GetAutoAttenuationEnable",
+                           "REFTIME_GetReferenceTimeSource", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "SPECTRUM_GetSettings", "SPECTRUM_GetTraceInfo", "ALIGN_GetAlignmentNeeded", "ALIGN_GetWarmupStatus", "CONFIG_GetAutoAttenuationEnable",
                            "CONFIG_GetCenterFreq", "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetExternalRefFrequency",
                            "CONFIG_GetFrequencyReferenceSource", "CONFIG_GetMaxCenterFreq", "CONFIG_GetMinCenterFreq",
                            "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetReferenceLevel", "CONFIG_GetRFAttenuator",

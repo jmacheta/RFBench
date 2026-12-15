@@ -115,6 +115,12 @@ Result<void> RsaDevice::initialize() {
   if (auto const checked = check("SPECTRUM_GetLimits", api.SPECTRUM_GetLimits(&limits)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
+  if (auto const checked = check("IQBLK_GetMinIQBandwidth", api.IQBLK_GetMinIQBandwidth(&read_back.iq_min_bandwidth_hz)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked = check("IQBLK_GetMaxIQBandwidth", api.IQBLK_GetMaxIQBandwidth(&read_back.iq_max_bandwidth_hz)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
   if (auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }

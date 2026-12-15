@@ -46,7 +46,12 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
   }
   bool const frequency = id.starts_with("sweep.");
   bool const bandwidth = id == "rbw" || id == "vbw";
-  double const relative = bandwidth ? bandwidth_tolerance : frequency ? frequency_tolerance : real_tolerance;
+  double relative = real_tolerance;
+  if (bandwidth) {
+    relative = bandwidth_tolerance;
+  } else if (frequency) {
+    relative = frequency_tolerance;
+  }
   return std::abs(requested_real.value() - actual_real.value()) <=
              (relative * std::max(std::abs(requested_real.value()), std::abs(actual_real.value()))) +
                  (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
@@ -115,6 +120,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       if (!problem.empty()) {
         state.sweep_problem = problem;
       }
+    } else if (id == "sweep_time") {
+      problem = check_sweep_time_entry(value, index, state);
     } else if (id == "sweep.points" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power") {
       problem = check_settings_entry(id, value, index, state);
     } else if (id == "ref_level" || id == "display.range" || id == "attenuation.auto" || id == "attenuation" || id == "preamp" ||
@@ -159,10 +166,13 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
     low = min_center_hz;
     high = max_center_hz;
   } else if (id == "sweep.span") {
-    low = limits.minSpan;
+    low = 0; // zero span (rsa.md §4); a span between 0 and minSpan is coerced up to minSpan below
     high = limits.maxSpan;
   }
-  double const wanted = std::clamp(number.value(), low, high); // device model §4.2: coerced to the nearest limit
+  double wanted = std::clamp(number.value(), low, high); // device model §4.2: coerced to the nearest limit
+  if (id == "sweep.span" && wanted > 0 && wanted < limits.minSpan) {
+    wanted = limits.minSpan;
+  }
   if (id == "sweep.start") {
     state.start_hz = wanted;
     if (state.start_hz > state.stop_hz) { // the written edge wins; the other moves toward it, minSpan the smallest span (§2e)
@@ -197,6 +207,17 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
   return "";
 }
 
+// The zero-span sweep time of rsa.md §4: coerced into its range, kept by the plugin (the library has none).
+std::string RsaDevice::check_sweep_time_entry(Value const &value, std::size_t index, WriteState &state) {
+  auto const number = real_of(value);
+  if (!number.has_value() || !std::isfinite(number.value())) {
+    return "a number is expected";
+  }
+  state.sweep_time_s = std::clamp(number.value(), min_sweep_time_s, max_sweep_time_s); // device model §4.2
+  state.calls.push_back(WriteCall{.kind = WriteCallKind::no_call, .number = state.sweep_time_s, .flag = false, .entries = {index}});
+  return "";
+}
+
 std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   if (id == "sweep.points") {
     auto const *const integer = std::get_if<std::int64_t>(&value);
@@ -205,7 +226,8 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     }
     // device model §4.2: coerced to the nearest limit, and an even count up to the next odd one (the library takes odd
     // counts only, RSA_API.h; both limits are odd) (rsa.md §4).
-    state.points = std::clamp<std::int64_t>(*integer, limits.minTraceLength, limits.maxTraceLength) | 1;
+    std::int64_t const clamped = std::clamp<std::int64_t>(*integer, limits.minTraceLength, limits.maxTraceLength);
+    state.points = clamped + (1 - (clamped % 2));
     add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
     return "";
   }
@@ -452,11 +474,12 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
 // sweep call; the working center and span go back to what the write started with.
 void RsaDevice::reject_sweep_entries(WriteState &state) const {
   if (!state.sweep_entries.empty() && state.sweep_problem.empty()) {
-    if (!(state.start_hz < state.stop_hz)) {
+    bool const zero = state.span_hz == 0 && state.start_hz == state.stop_hz; // zero span: the window is the center
+    if (!(state.start_hz < state.stop_hz) && !zero) {
       state.sweep_problem = "start must be below stop";
     } else if (!in_range(state.center_hz, min_center_hz, max_center_hz)) {
       state.sweep_problem = "the center is outside the center frequency range";
-    } else if (!in_range(state.span_hz, limits.minSpan, limits.maxSpan)) {
+    } else if (!zero && !in_range(state.span_hz, limits.minSpan, limits.maxSpan)) {
       state.sweep_problem = "the span is outside the span range";
     }
   }
@@ -473,6 +496,70 @@ void RsaDevice::reject_sweep_entries(WriteState &state) const {
   }
 }
 
+// The IQ block of the zero span (rsa.md §4): the spectrum measurement is disabled first (the library aborts an IQ block
+// with it enabled), the bandwidth is the RBW clamped to the library's range, and the record holds the sweep time at the
+// rate that bandwidth gives, up to the longest record. Returns the first failing status and its function.
+int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
+  if (spectrum_enabled) {
+    function = "SPECTRUM_SetEnable";
+    if (int const status = api.SPECTRUM_SetEnable(false); status != v::noError) {
+      return status;
+    }
+    spectrum_enabled = false;
+  }
+  function = "IQBLK_SetIQBandwidth";
+  read_back.iq_bandwidth_hz = std::clamp(state.rbw_hz, read_back.iq_min_bandwidth_hz, read_back.iq_max_bandwidth_hz);
+  if (int const status = api.IQBLK_SetIQBandwidth(read_back.iq_bandwidth_hz); status != v::noError) {
+    return status;
+  }
+  function = "IQBLK_GetIQSampleRate";
+  if (int const status = api.IQBLK_GetIQSampleRate(&read_back.iq_rate_hz); status != v::noError) {
+    return status;
+  }
+  function = "IQBLK_GetMaxIQRecordLength";
+  int longest = 0;
+  if (int const status = api.IQBLK_GetMaxIQRecordLength(&longest); status != v::noError) {
+    return status;
+  }
+  auto const wanted = static_cast<std::int64_t>(std::llround(state.sweep_time_s * read_back.iq_rate_hz));
+  read_back.iq_length = static_cast<int>(std::clamp<std::int64_t>(wanted, min_iq_length, longest));
+  function = "IQBLK_SetIQRecordLength";
+  return api.IQBLK_SetIQRecordLength(read_back.iq_length);
+}
+
+namespace {
+
+// SPECTRUM_SetSettings from the working values; a zero span keeps the spectrum setting valid at the narrowest span the RBW allows.
+int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState const &state, double min_span, bool sweep_given) {
+  if (state.zero_span) {
+    settings.span = std::max(min_span, state.rbw_hz);
+  } else if (sweep_given) {
+    settings.span = state.span_hz;
+  }
+  settings.rbw = state.rbw_hz;
+  settings.traceLength = static_cast<int>(state.points);
+  settings.window = state.window;
+  settings.enableVBW = state.vbw_enabled;
+  settings.vbw = state.vbw_hz;
+  settings.verticalUnit = state.unit;
+  return api.SPECTRUM_SetSettings(settings);
+}
+
+// The output goes on, then its level is set; a failed level switches the output off again (§2e step 4) and names its function.
+int switch_generator_on(Api const &api, double level_dbm, char const *&function) {
+  int status = api.TRKGEN_SetEnable(true);
+  if (status == v::noError) {
+    function = "TRKGEN_SetOutputLevel";
+    status = api.TRKGEN_SetOutputLevel(level_dbm);
+    if (status != v::noError) {
+      api.TRKGEN_SetEnable(false); // the cleanup call is always made
+    }
+  }
+  return status;
+}
+
+} // namespace
+
 // Steps 2 to 4 of §2e: the device stops before the first call that needs it, then every call goes out in request
 // order; a status of the disconnected, unsupported, transfer or timeout set ends the write with its Error.
 Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
@@ -485,21 +572,10 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       function = "CONFIG_SetCenterFreq";
       status = api.CONFIG_SetCenterFreq(state.center_hz);
       break;
-    case WriteCallKind::settings: {
+    case WriteCallKind::settings:
       function = "SPECTRUM_SetSettings";
-      v::Spectrum_Settings settings = read_back.settings;
-      if (sweep_given) {
-        settings.span = state.span_hz;
-      }
-      settings.rbw = state.rbw_hz;
-      settings.traceLength = static_cast<int>(state.points);
-      settings.window = state.window;
-      settings.enableVBW = state.vbw_enabled;
-      settings.vbw = state.vbw_hz;
-      settings.verticalUnit = state.unit;
-      status = api.SPECTRUM_SetSettings(settings);
+      status = send_settings(api, read_back.settings, state, limits.minSpan, sweep_given);
       break;
-    }
     case WriteCallKind::reference:
       function = "CONFIG_SetReferenceLevel";
       status = api.CONFIG_SetReferenceLevel(call.number);
@@ -548,14 +624,7 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       break;
     case WriteCallKind::generator_on:
       function = "TRKGEN_SetEnable";
-      status = api.TRKGEN_SetEnable(true);
-      if (status == v::noError) {
-        function = "TRKGEN_SetOutputLevel";
-        status = api.TRKGEN_SetOutputLevel(call.number);
-        if (status != v::noError) {
-          api.TRKGEN_SetEnable(false); // the cleanup call is always made (§2e step 4)
-        }
-      }
+      status = switch_generator_on(api, call.number, function);
       break;
     case WriteCallKind::generator_off:
       function = "TRKGEN_SetEnable";
@@ -592,6 +661,9 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       function = "CONFIG_SetEnableGnssTimeRefAlign";
       status = api.CONFIG_SetEnableGnssTimeRefAlign(call.flag);
       break;
+    case WriteCallKind::iq_config:
+      status = configure_iq(state, function);
+      break;
     case WriteCallKind::no_call: {
       // The call is dispatched by its entry's id: a generator.output entry while the output is on changes nothing (rsa.md §4).
       std::string_view const entry = changes[call.entries.front()].first;
@@ -599,6 +671,8 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
         continuous = call.flag;
       } else if (entry == "display.range") {
         display_range_db = call.number; // the plugin-side display range (rsa.md §4)
+      } else if (entry == "sweep_time") {
+        sweep_time_s = call.number;
       }
       break;
     }
@@ -692,6 +766,33 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
   return report;
 }
 
+namespace {
+
+// The IQ block is configured last when the write ends in zero span and touched the sweep, the RBW or the sweep time.
+void add_iq_config_call(Values const &changes, WriteState &state) {
+  if (!state.zero_span) {
+    return;
+  }
+  for (auto const [position, entry] : enumerate(changes)) {
+    auto const index = static_cast<std::size_t>(position);
+    if ((is_sweep_id(entry.first) || entry.first == "rbw" || entry.first == "sweep_time") && !state.rejected[index].has_value()) {
+      state.calls.push_back(WriteCall{.kind = WriteCallKind::iq_config, .number = 0, .flag = false, .entries = {index}});
+      return;
+    }
+  }
+}
+
+// True when the library took none of the sweep entries or of the IQ configuration.
+bool span_mode_rejected(WriteState const &state) {
+  auto const rejected = [&](std::size_t index) { return state.rejected[index].has_value(); };
+  return std::ranges::any_of(state.sweep_entries, rejected) ||
+         std::ranges::any_of(state.calls, [&](WriteCall const &call) {
+           return call.kind == WriteCallKind::iq_config && std::ranges::any_of(call.entries, rejected);
+         });
+}
+
+} // namespace
+
 Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Values const before = snapshot();
   auto const traces_before = enabled_traces();
@@ -716,10 +817,20 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   state.auto_attenuation = read_back.auto_attenuation;
   state.generator_on = read_back.generator_on;
   state.level_dbm = generator_level_copy;
+  state.sweep_time_s = sweep_time_s;
+  state.zero_span = zero_span;
+  if (zero_span) { // the window of a zero span is the center
+    state.start_hz = state.stop_hz = state.center_hz;
+    state.span_hz = 0;
+  }
   state.initial_center_hz = state.center_hz;
   state.initial_span_hz = state.span_hz;
   validate_entries(changes, state);
   reject_sweep_entries(state);
+  if (!state.sweep_entries.empty() && state.sweep_problem.empty()) {
+    state.zero_span = state.span_hz == 0;
+  }
+  add_iq_config_call(changes, state);
 
   // The calls with entries left are sent.
   std::erase_if(state.calls, [](WriteCall const &call) { return call.entries.empty(); });
@@ -740,6 +851,11 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
   if (state.generator_failed) {
     fail_generator_entries(state, changes, level_before);
+  }
+  // The span mode follows the write unless the library took none of its sweep entries or its IQ configuration.
+  bool const sweep_rejected = span_mode_rejected(state);
+  if (!sweep_rejected) {
+    zero_span = state.zero_span;
   }
 
   // Step 5; a write that made no call reads nothing back, so a pending acquisition sees no Get.

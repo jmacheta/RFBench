@@ -47,13 +47,16 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{read_back.center_hz};
   }
   if (id == "sweep.start") {
-    return Value{settings.actualStartFreq};
+    return Value{zero_span ? read_back.center_hz : settings.actualStartFreq}; // zero span: the window is the center
   }
   if (id == "sweep.stop") {
-    return Value{settings.actualStopFreq};
+    return Value{zero_span ? read_back.center_hz : settings.actualStopFreq};
   }
   if (id == "sweep.span") {
-    return Value{settings.actualStopFreq - settings.actualStartFreq};
+    return Value{zero_span ? 0.0 : settings.actualStopFreq - settings.actualStartFreq};
+  }
+  if (id == "sweep_time") {
+    return Value{sweep_time_s};
   }
   if (id == "sweep.points") {
     return Value{static_cast<std::int64_t>(settings.traceLength)};
@@ -384,9 +387,14 @@ Schema RsaDevice::build_schema() const {
                    Access::read_write, "Hz", true, "spectrum.stop");
   stop.ranges = {Range{.min = edge_low, .max = edge_high, .step = 0}};
   list.push_back(std::move(stop));
-  auto span = make("sweep.span", "Span", "the width of the sweep window.", Type::real, Access::read_write, "Hz", true, "spectrum.span");
-  span.ranges = {Range{.min = limits.minSpan, .max = limits.maxSpan, .step = 0}};
+  auto span = make("sweep.span", "Span", "the width of the sweep window; 0 is zero span, the level at the center against time.", Type::real,
+                   Access::read_write, "Hz", true, "spectrum.span");
+  span.ranges = {Range{.min = 0.0, .max = limits.maxSpan, .step = 0}}; // 0, or minSpan and more (a span between is coerced up)
   list.push_back(std::move(span));
+  auto sweep_time = make("sweep_time", "Sweep time", "the length of one zero-span sweep; the level over it is the frame.", Type::real,
+                         Access::read_write, "s", true, "spectrum.sweep_time");
+  sweep_time.ranges = {Range{.min = min_sweep_time_s, .max = max_sweep_time_s, .step = 0}};
+  list.push_back(std::move(sweep_time));
   auto points = make("sweep.points", "Points", "points per trace; the library accepts odd counts only.", Type::integer, Access::read_write,
                      "", true, "spectrum.points");
   points.ranges = {Range{.min = static_cast<double>(limits.minTraceLength), .max = static_cast<double>(limits.maxTraceLength), .step = 2}}; // odd counts only

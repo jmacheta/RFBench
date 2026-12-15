@@ -64,6 +64,10 @@ public:
   v::POWER_INFO power_info{};
   std::string nav_bytes;                // returned by the next GNSS_GetNavMessageData, then cleared
   bool events[3] = {false, false, false}; // DEVICE_GetEventStatus
+  double iq_min_bandwidth = 100;          // IQBLK_GetMinIQBandwidth, the bench's 100 Hz
+  double iq_max_bandwidth = 40e6;
+  std::vector<double> iq_levels_dbm;      // the power of the IQ samples, repeated; empty: -50 dBm flat
+  std::uint32_t iq_status = 0;            // IQBLK_ACQINFO.acqStatus
 
   // ---- state ----
   bool connected = false;
@@ -90,6 +94,10 @@ public:
   int acquisitions = 0;
   bool pending = false;
   int waits = 0;
+  double iq_bandwidth = 40e6;
+  int iq_length = 1024;
+  bool iq_pending = false;
+  int iq_acquisitions = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
   bool gnss_enabled = false;
@@ -158,6 +166,14 @@ public:
     acquisitions = 0;
     pending = false;
     waits = 0;
+    iq_min_bandwidth = 100;
+    iq_max_bandwidth = 40e6;
+    iq_levels_dbm.clear();
+    iq_status = 0;
+    iq_bandwidth = 40e6;
+    iq_length = 1024;
+    iq_pending = false;
+    iq_acquisitions = 0;
     preset();
     set_default();
   }
@@ -556,6 +572,123 @@ struct Calls {
       return static_cast<v::ReturnStatus>(fake().power_status);
     }
     *out = fake().power_info;
+    return v::noError;
+  }
+  // The IQ block (bench 2026-12-15): the rate is 56 MS/s / 2^N, the smallest rate at or above 1.4 x the bandwidth's N, and the longest
+  // record 2.25 s; the library aborts an IQ block with the spectrum measurement enabled, the fake fails it with status 3004.
+  static double iq_rate_of(double bandwidth) {
+    double rate = 56e6;
+    while (rate / 2 >= bandwidth * 1.4 - 1e-6) {
+      rate /= 2;
+    }
+    return rate;
+  }
+  static v::ReturnStatus IQBLK_GetMinIQBandwidth(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMinIQBandwidth"); s) {
+      return s;
+    }
+    *out = fake().iq_min_bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetMaxIQBandwidth(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQBandwidth"); s) {
+      return s;
+    }
+    *out = fake().iq_max_bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_SetIQBandwidth(double bandwidth) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_SetIQBandwidth", Fake::num(bandwidth)); s) {
+      return s;
+    }
+    fake().iq_bandwidth = bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetIQBandwidth(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQBandwidth"); s) {
+      return s;
+    }
+    *out = fake().iq_bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetIQSampleRate(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQSampleRate"); s) {
+      return s;
+    }
+    *out = iq_rate_of(fake().iq_bandwidth);
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetMaxIQRecordLength(int *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQRecordLength"); s) {
+      return s;
+    }
+    *out = static_cast<int>(2.25 * iq_rate_of(fake().iq_bandwidth));
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_SetIQRecordLength(int length) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_SetIQRecordLength", std::to_string(length)); s) {
+      return s;
+    }
+    fake().iq_length = length;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetIQRecordLength(int *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQRecordLength"); s) {
+      return s;
+    }
+    *out = fake().iq_length;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_AcquireIQData() {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_AcquireIQData"); s) {
+      return s;
+    }
+    if (fake().spectrum_enabled) {
+      return v::errorFailed;
+    }
+    ++fake().iq_acquisitions;
+    fake().iq_pending = true;
+    fake().waits = 0;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_WaitForIQDataReady(int timeout_ms, bool *ready) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
+      return s;
+    }
+    *ready = fake().waits++ >= fake().ready_after;
+    if (!*ready && fake().clock != nullptr) {
+      fake().clock->advance(std::chrono::milliseconds(timeout_ms));
+    }
+    return v::noError;
+  }
+  // Interleaved I and Q: sample k has the power of iq_levels_dbm[k % size] across 50 ohm as I, Q = 0.
+  static v::ReturnStatus IQBLK_GetIQData(float *data, int *out, int requested) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQData", std::to_string(requested)); s) {
+      return s;
+    }
+    int const length = std::min(requested, fake().iq_length);
+    for (auto const sample : iota(0, length)) {
+      auto const index = static_cast<std::size_t>(sample);
+      double const dbm = fake().iq_levels_dbm.empty() ? -50.0 : fake().iq_levels_dbm[index % fake().iq_levels_dbm.size()];
+      data[2 * index] = static_cast<float>(std::sqrt(100.0 * std::pow(10.0, (dbm - 30.0) / 10.0)));
+      data[(2 * index) + 1] = 0.0F;
+    }
+    *out = length;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_FinishedIQData() {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_FinishedIQData"); s) {
+      return s;
+    }
+    fake().iq_pending = false;
+    return v::noError;
+  }
+  static v::ReturnStatus IQBLK_GetIQAcqInfo(v::IQBLK_ACQINFO *out) {
+    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQAcqInfo"); s) {
+      return s;
+    }
+    *out = {};
+    out->acqStatus = fake().iq_status;
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_SetEnable(bool x) {

@@ -139,6 +139,19 @@ enum {
   AcqDataStatus_ADC_DATA_LOST = 0x20,
 };
 
+// The IQ block of the zero span (rsa.md §4): the acquisition's status word bits and info.
+constexpr std::uint32_t IQBLK_STATUS_INPUT_OVERRANGE = 1U << 0U;
+constexpr std::uint32_t IQBLK_STATUS_FREQREF_UNLOCKED = 1U << 1U;
+constexpr std::uint32_t IQBLK_STATUS_ACQ_SYS_ERROR = 1U << 2U;
+constexpr std::uint32_t IQBLK_STATUS_DATA_XFER_ERROR = 1U << 3U;
+struct IQBLK_ACQINFO {
+  std::uint64_t sample0Timestamp;
+  std::uint64_t triggerSampleIndex;
+  std::uint64_t triggerTimestamp;
+  std::uint32_t acqStatus;
+};
+
+static_assert(sizeof(IQBLK_ACQINFO) == 32);
 static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 &&
               sizeof(DEVICE_INFO) == 600 && sizeof(POWER_INFO) == 24);
 static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
@@ -193,6 +206,19 @@ ReturnStatus SPECTRUM_AcquireTrace();
 ReturnStatus SPECTRUM_WaitForTraceReady(int, bool *);
 ReturnStatus SPECTRUM_GetTrace(SpectrumTraces, int, float *, int *);
 ReturnStatus SPECTRUM_GetTraceInfo(Spectrum_TraceInfo *);
+ReturnStatus IQBLK_GetMaxIQBandwidth(double *);
+ReturnStatus IQBLK_GetMinIQBandwidth(double *);
+ReturnStatus IQBLK_SetIQBandwidth(double);
+ReturnStatus IQBLK_GetIQBandwidth(double *);
+ReturnStatus IQBLK_GetIQSampleRate(double *);
+ReturnStatus IQBLK_GetMaxIQRecordLength(int *);
+ReturnStatus IQBLK_SetIQRecordLength(int);
+ReturnStatus IQBLK_GetIQRecordLength(int *);
+ReturnStatus IQBLK_AcquireIQData();
+ReturnStatus IQBLK_WaitForIQDataReady(int, bool *);
+ReturnStatus IQBLK_GetIQData(float *, int *, int);
+ReturnStatus IQBLK_FinishedIQData();
+ReturnStatus IQBLK_GetIQAcqInfo(IQBLK_ACQINFO *);
 ReturnStatus TRIG_SetTriggerMode(TriggerMode);
 ReturnStatus TRIG_GetTriggerMode(TriggerMode *);
 ReturnStatus TRIG_SetTriggerSource(TriggerSource);
@@ -269,6 +295,19 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(SPECTRUM_WaitForTraceReady)                                                                                                                      \
   X(SPECTRUM_GetTrace)                                                                                                                               \
   X(SPECTRUM_GetTraceInfo)                                                                                                                           \
+  X(IQBLK_GetMaxIQBandwidth)                                                                                                                         \
+  X(IQBLK_GetMinIQBandwidth)                                                                                                                         \
+  X(IQBLK_SetIQBandwidth)                                                                                                                            \
+  X(IQBLK_GetIQBandwidth)                                                                                                                            \
+  X(IQBLK_GetIQSampleRate)                                                                                                                           \
+  X(IQBLK_GetMaxIQRecordLength)                                                                                                                      \
+  X(IQBLK_SetIQRecordLength)                                                                                                                         \
+  X(IQBLK_GetIQRecordLength)                                                                                                                         \
+  X(IQBLK_AcquireIQData)                                                                                                                             \
+  X(IQBLK_WaitForIQDataReady)                                                                                                                        \
+  X(IQBLK_GetIQData)                                                                                                                                 \
+  X(IQBLK_FinishedIQData)                                                                                                                            \
+  X(IQBLK_GetIQAcqInfo)                                                                                                                              \
   X(TRIG_SetTriggerMode)                                                                                                                             \
   X(TRIG_GetTriggerMode)                                                                                                                             \
   X(TRIG_SetTriggerSource)                                                                                                                           \

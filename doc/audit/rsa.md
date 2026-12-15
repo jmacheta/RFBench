@@ -22,8 +22,8 @@ Q7i (2026-12-14) added `clock.source`, `clock.reference_rate`, `gps.receiver`, `
 | Reference level, attenuation, preamp | `CONFIG_*` (HDR) | yes | none | - |
 | Vertical unit | `Spectrum_Settings.verticalUnit`: dBm, Watt, Volt, Amp, dBmV (HDR `SpectrumVerticalUnits`) | `unit.power` (tag `spectrum.level_unit`); `ref_level` and the frame channels follow it, the plugin converts the dBm API level at 50 Ω | closed: Q7h (2026-12-14) | Q7h (done 2026-12-14) |
 | External reference gain/level offset | none in HDR | n/a | - | - |
-| Zero span | not in the spectrum call (span 0 not accepted: `minSpan`); IQ block gives it | none | level vs time | Q3 (from IQ) |
-| Sweep time | none (HDR) | n/a | not offered by the API | - |
+| Zero span | not in the spectrum call (span 0 not accepted: `minSpan`); IQ block gives it | `sweep.span` 0 and `sweep_time` (from `IQBLK_*`, rsa.md §4) | closed: bench 2026-12-15 | done 2026-12-15 |
+| Sweep time | none (HDR) | `sweep_time`, plugin-side, effective in zero span | the library has none: the plugin's setting is the IQ block's length | zero span, 2026-12-15 |
 
 ## Sweep, trigger, traces
 
@@ -40,7 +40,7 @@ Q7i (2026-12-14) added `clock.source`, `clock.reference_rate`, `gps.receiver`, `
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
 | DPX spectrum (persistence bitmap), DPX spectrogram | `DPX_Configure`, `DPX_SetParameters`, `DPX_GetFrameBuffer`, `DPX_GetSogramHiResLine*`, `DPX_SetSpectrumTraceType`, `DPX_SetSogramTraceType` (HDR) | none (RS "later") | real-time analysis: the RSA's key feature (probability of intercept, 100 percent over its realtime bandwidth: unverified numbers) | Q7j |
-| IQ block capture | `IQBLK_SetIQBandwidth`, `...RecordLength`, `IQBLK_AcquireIQData`, `IQBLK_GetIQData*`, `IQBLK_GetIQAcqInfo` (HDR) | none | IQ views, zero span, demod | Q10 |
+| IQ block capture | `IQBLK_SetIQBandwidth`, `...RecordLength`, `IQBLK_AcquireIQData`, `IQBLK_GetIQData*`, `IQBLK_GetIQAcqInfo` (HDR) | only for the zero span (rsa.md §4: bandwidth, record length, one block per sweep, 2026-12-15) | IQ views and demod from the block | Q10 |
 | IQ streaming (to host or disk) | `IQSTREAM_*` incl. disk output and file info (HDR); excludes the spectrum (RS) | none | continuous IQ (rate 56 MS/s / 2^N: RS) | Q10 |
 | IF stream | `IFSTREAM_*` (HDR) | none | rare | later |
 | Audio demodulation | `AUDIO_SetMode`, `...FrequencyOffset`, `...Volume`, `AUDIO_Start`, `AUDIO_GetData` (HDR `AudioDemodMode`) | none | AM/FM listen: needs audio out in the browser | Q10 |
@@ -68,6 +68,6 @@ Q7i (2026-12-14) added `clock.source`, `clock.reference_rate`, `gps.receiver`, `
 
 ## Summary
 
-Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (gating and level verified on the bench 2026-12-15). Reference, GNSS, time, power, flags, events and alignment are complete after Q7i (2026-12-14), the GNSS position and corrections and the power rows without measurement on the bench. Missing: DPX and spectrogram, IQ block/stream and everything built on it (Q10), audio demodulation. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 listed `reference.source`
+Complete: the swept spectrum with its settings and the tracking generator; the trigger parameters after Q7h (gating and level verified on the bench 2026-12-15). Reference, GNSS, time, power, flags, events and alignment are complete after Q7i (2026-12-14), the GNSS position and corrections and the power rows without measurement on the bench. Missing: DPX and spectrogram, IQ block views, IQ stream and everything built on it (Q10; the zero span uses the IQ block since 2026-12-15), audio demodulation. Surprises: (1) HDR exports 186 functions with these prefixes and the seam has 54 since Q7h (44 before); (2) RS §4 listed `reference.source`
 (`CONFIG_SetFrequencyReferenceSource`) as a "later" row although `SetFrequencyReferenceSource` was already a seam member (the open never called it; Q7i made it `clock.source`); (3) the doc listed
 `trace[2/3]`, `vbw`, `trigger.*`, `iq.*` as "later" rows; Q7h delivered `trigger.*`, `trace[2/3]` and `vbw`, and `iq.*` stays a later row.

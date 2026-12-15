@@ -197,6 +197,14 @@ inline std::string_view text_of(char const *field) {
   return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)};
 }
 
+// The zero span (rsa.md §4): the sweep time's range and default; the longest IQ block is 2.25 s at every bandwidth (bench).
+constexpr double min_sweep_time_s = 0.001;
+constexpr double max_sweep_time_s = 2.2;
+constexpr double default_sweep_time_s = 0.1;
+// The IQ samples are volts across 50 ohm: the power of a sample is (I² + Q²) / (2 · 50) W (bench 2026-12-15, rsa.md §4).
+constexpr double iq_load_ohm = 50.0;
+constexpr int min_iq_length = 2; // the shortest record the library took on the bench
+
 // The vendor status sets of rsa.md §2g (library.cpp).
 enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, rejecting, unavailable, other };
 
@@ -375,6 +383,13 @@ struct ReadBack {
   bool time_aligned = false;
   v::REFTIME_SRC reference_time = v::RTSRC_NONE;
   v::POWER_INFO power{};
+  // The IQ block's settings for the zero span (rsa.md §4): the bandwidth range read at open, and the bandwidth, rate and
+  // record length the last zero-span write set.
+  double iq_min_bandwidth_hz = 0;
+  double iq_max_bandwidth_hz = 0;
+  double iq_bandwidth_hz = 0;
+  double iq_rate_hz = 0;
+  int iq_length = 0;
   // The flags of the last frame's acqDataStatus and the event status polled after it (rsa.md §2f).
   bool adc_overrange = false;
   bool ref_osc_unlock = false;
@@ -401,6 +416,11 @@ struct Pending {
   device::Values provenance;
   std::vector<v::SpectrumTraces> traces; // the enabled traces, trace 1 first, and the unit of their channels
   std::string unit;
+  // A zero-span acquisition (rsa.md §4) is one IQ block of iq_length samples; the frame holds the grid's count of points.
+  bool zero_span = false;
+  int iq_length = 0;
+  std::array<v::SpectrumDetectors, 3> detectors{}; // the detector of each trace, for the reduction of the block
+  v::SpectrumVerticalUnits vertical_unit = v::SpectrumVerticalUnit_dBm;
 };
 
 // What a ready wait ended with (acquire.cpp).
@@ -431,6 +451,7 @@ enum class WriteCallKind : std::uint8_t {
   gnss_antenna,
   gnss_freq_correction,
   gnss_time_align,
+  iq_config,
   no_call
 };
 
@@ -456,6 +477,7 @@ struct WriteState {
   double span_hz = 0;
   double initial_center_hz = 0;
   double initial_span_hz = 0;
+  double sweep_time_s = 0;
   double rbw_hz = 0;
   std::int64_t points = 0;
   v::SpectrumWindows window = v::SpectrumWindow_Kaiser;
@@ -476,6 +498,7 @@ struct WriteState {
   // Set when the derived window fails a range check; it rejects every sweep entry and sends no sweep call.
   std::string sweep_problem;
   bool window_coerced = false; // an edge entry collapsed the window onto the written edge (§2e)
+  bool zero_span = false;      // the working span is 0 (rsa.md §4)
   bool generator_failed = false;
   // The two shared calls of §2e step 3, created at their first entry; the indices address calls that validation does
   // not erase.
@@ -565,6 +588,7 @@ private:
   [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                  WriteState &state) const;
+  [[nodiscard]] static std::string check_sweep_time_entry(device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
   [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index,
@@ -586,6 +610,9 @@ private:
   device::Result<Wait> wait_ready(device::Progress &progress, bool acquiring);
   device::Result<void> start_measurement();
   device::Result<void> arm_acquisition();
+  device::Result<std::vector<device::Channel>> read_spectrum_channels(Pending const &acquisition, std::uint16_t &status);
+  device::Result<std::vector<device::Channel>> read_iq_channels(Pending const &acquisition, std::uint16_t &status);
+  int configure_iq(WriteState const &state, char const *&function);
   device::Result<device::Frame> take_trace(Pending acquisition);
   [[nodiscard]] std::vector<v::SpectrumTraces> enabled_traces() const;
   device::Result<void> finish_pending(device::Progress &progress);
@@ -614,6 +641,8 @@ private:
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
   double display_range_db = 100;              // the plugin-side display range; the library has none (rsa.md §4)
   bool continuous = true;
+  bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks (rsa.md §4)
+  double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;
   bool spectrum_enabled = false;
   bool running = false;
