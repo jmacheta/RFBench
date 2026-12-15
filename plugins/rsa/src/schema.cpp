@@ -41,7 +41,16 @@ void add_named_choices(Parameter &parameter, auto const &table) {
 Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
   v::Spectrum_Settings const &settings = read_back.settings;
   if (id == "mode") {
-    return Value{std::string{"analyzer"}};
+    return Value{std::string{iq_mode ? "iq" : "analyzer"}};
+  }
+  if (id == "iq.center") {
+    return Value{read_back.center_hz};
+  }
+  if (id == "iq.sample_rate") {
+    return Value{read_back.stream_rate_hz};
+  }
+  if (id == "iq.bandwidth") {
+    return Value{read_back.stream_bandwidth_hz};
   }
   if (id == "sweep.center") {
     return Value{read_back.center_hz};
@@ -360,6 +369,41 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   }
 }
 
+// The IQ mode's schema (rsa.md §4 IQ mode): the spectrum parameters and stream give way to the center, the sample rate and
+// the bandwidth of the IQ stream; the shared receiver, trigger, generator, reference and status parameters stay.
+Schema RsaDevice::build_iq_schema(Schema schema) const {
+  std::erase_if(schema.parameters, [](Parameter const &parameter) {
+    Id const &id = parameter.id;
+    return id.starts_with("sweep.") || id.starts_with("trace[") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" ||
+           id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
+  });
+  std::vector<Parameter> stream_parameters;
+  auto center = make_parameter("iq.center", "Center", "the center frequency of the IQ stream.", Type::real, Access::read_write, "Hz", true, "");
+  center.ranges = {Range{.min = min_center_hz, .max = max_center_hz, .step = 0}};
+  stream_parameters.push_back(std::move(center));
+  auto rate = make_parameter("iq.sample_rate", "Sample rate", "the sample rate, 56 MS/s / 2^N; a write sets the widest bandwidth of the rate.",
+                             Type::real, Access::read_write, "Hz", true, "");
+  for (int step = stream_rate_steps - 1; step >= 0; --step) { // ascending
+    rate.allowed.push_back(stream_max_rate_hz / static_cast<double>(1U << static_cast<unsigned>(step)));
+  }
+  stream_parameters.push_back(std::move(rate));
+  auto bandwidth = make_parameter("iq.bandwidth", "Bandwidth", "the IQ bandwidth; the library picks the lowest rate that holds it.", Type::real,
+                                  Access::read_write, "Hz", true, "");
+  bandwidth.ranges = {Range{.min = read_back.stream_min_bandwidth_hz, .max = read_back.stream_max_bandwidth_hz, .step = 0}};
+  bandwidth.log_scale = true;
+  stream_parameters.push_back(std::move(bandwidth));
+  schema.parameters.insert(schema.parameters.begin() + 1, std::make_move_iterator(stream_parameters.begin()), std::make_move_iterator(stream_parameters.end()));
+  std::erase_if(schema.actions, [](Action const &action) { return action.id == "single_sweep"; });
+  schema.streams.clear();
+  Stream receiver;
+  receiver.id = "rx";
+  receiver.label = "IQ";
+  receiver.kind = StreamKind::iq;
+  receiver.channels = {"rx[1]"};
+  schema.streams.push_back(std::move(receiver));
+  return schema;
+}
+
 Schema RsaDevice::build_schema() const {
   Schema schema;
   schema.device_label = "Tektronix " + std::string{text_of(info.nomenclature)} + " " + serial + " (firmware " +
@@ -371,9 +415,9 @@ Schema RsaDevice::build_schema() const {
   auto const make = make_parameter;
   auto &list = schema.parameters;
 
-  auto mode = make("mode", "Mode", "the analyzer measures spectrum; IQ and DPX are not offered yet.", Type::choice, Access::read, "", true,
-                   "device.mode");
-  mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}};
+  auto mode = make("mode", "Mode", "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered yet.", Type::choice,
+                   Access::read_write, "", true, "device.mode");
+  mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
   list.push_back(std::move(mode));
 
   auto center = make("sweep.center", "Center", "the middle of the sweep window.", Type::real, Access::read_write, "Hz", true, "spectrum.center");
@@ -536,7 +580,7 @@ Schema RsaDevice::build_schema() const {
     spectrum.channels.emplace_back("trace[3]");
   }
   schema.streams.push_back(std::move(spectrum));
-  return schema;
+  return iq_mode ? build_iq_schema(std::move(schema)) : schema;
 }
 
 } // namespace rfbench::plugins::rsa

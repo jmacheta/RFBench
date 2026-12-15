@@ -68,6 +68,10 @@ public:
   double iq_max_bandwidth = 40e6;
   std::vector<double> iq_levels_dbm;      // the power of the IQ samples, repeated; empty: -50 dBm flat
   std::uint32_t iq_status = 0;            // IQBLK_ACQINFO.acqStatus
+  double stream_min_bandwidth = 9765.625; // IQSTREAM_GetMinAcqBandwidth, the bench's value
+  double stream_max_bandwidth = 40e6;
+  int stream_block = 4096;                // IQSTREAM_GetIQDataBufferSize: the samples of a block
+  std::uint32_t stream_status = 0;        // IQSTRMIQINFO.acqStatus of every block
 
   // ---- state ----
   bool connected = false;
@@ -98,6 +102,10 @@ public:
   int iq_length = 1024;
   bool iq_pending = false;
   int iq_acquisitions = 0;
+  double stream_bandwidth = 40e6;
+  bool streaming = false;
+  std::uint64_t stream_ticks = 1000;      // the timestamp of the next block
+  int stream_blocks = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
   bool gnss_enabled = false;
@@ -174,6 +182,14 @@ public:
     iq_length = 1024;
     iq_pending = false;
     iq_acquisitions = 0;
+    stream_min_bandwidth = 9765.625;
+    stream_max_bandwidth = 40e6;
+    stream_block = 4096;
+    stream_status = 0;
+    stream_bandwidth = 40e6;
+    streaming = false;
+    stream_ticks = 1000;
+    stream_blocks = 0;
     preset();
     set_default();
   }
@@ -691,6 +707,114 @@ struct Calls {
     out->acqStatus = fake().iq_status;
     return v::noError;
   }
+  // The IQ stream (bench 2026-12-15): the rate is 56 MS/s / 2^N with the widest bandwidth of a rate 5/7 of it, the timestamp counts
+  // ticks of a 112 MHz clock, and a block's samples have the power of iq_levels_dbm like the IQ block's.
+  static double stream_rate_of(double bandwidth) {
+    double rate = 56e6;
+    while (rate / 2 * 5.0 / 7.0 >= bandwidth - 1e-6 && rate > 56e6 / 4096) {
+      rate /= 2;
+    }
+    return rate;
+  }
+  static v::ReturnStatus IQSTREAM_GetMinAcqBandwidth(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetMinAcqBandwidth"); s) {
+      return s;
+    }
+    *out = fake().stream_min_bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_GetMaxAcqBandwidth(double *out) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetMaxAcqBandwidth"); s) {
+      return s;
+    }
+    *out = fake().stream_max_bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_SetAcqBandwidth(double bandwidth) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_SetAcqBandwidth", Fake::num(bandwidth)); s) {
+      return s;
+    }
+    if (fake().streaming) {
+      return v::errorFailed;
+    }
+    fake().stream_bandwidth = bandwidth;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_GetAcqParameters(double *bandwidth, double *rate) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetAcqParameters"); s) {
+      return s;
+    }
+    *bandwidth = fake().stream_bandwidth;
+    *rate = stream_rate_of(fake().stream_bandwidth);
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_SetOutputConfiguration(v::IQSOUTDEST dest, v::IQSOUTDTYPE type) {
+    return fake().enter("IQSTREAM_SetOutputConfiguration", std::to_string(static_cast<int>(dest)) + "," + std::to_string(static_cast<int>(type)));
+  }
+  static v::ReturnStatus IQSTREAM_SetIQDataBufferSize(int size) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_SetIQDataBufferSize", std::to_string(size)); s) {
+      return s;
+    }
+    fake().stream_block = size;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_GetIQDataBufferSize(int *out) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQDataBufferSize"); s) {
+      return s;
+    }
+    *out = fake().stream_block;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_Start() {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_Start"); s) {
+      return s;
+    }
+    if (fake().spectrum_enabled || !fake().running) {
+      return v::errorFailed;
+    }
+    fake().streaming = true;
+    fake().waits = 0;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_Stop() {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_Stop"); s) {
+      return s;
+    }
+    fake().streaming = false;
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_WaitForIQDataReady(int timeout_ms, bool *ready) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
+      return s;
+    }
+    *ready = fake().waits++ >= fake().ready_after;
+    if (!*ready && fake().clock != nullptr) {
+      fake().clock->advance(std::chrono::milliseconds(timeout_ms));
+    }
+    return v::noError;
+  }
+  static v::ReturnStatus IQSTREAM_GetIQData(void *data, int *out, v::IQSTRMIQINFO *info) {
+    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQData"); s) {
+      return s;
+    }
+    auto *const floats = static_cast<float *>(data);
+    int const length = fake().stream_block;
+    for (auto const sample : iota(0, length)) {
+      auto const index = static_cast<std::size_t>(sample);
+      double const dbm = fake().iq_levels_dbm.empty() ? -50.0 : fake().iq_levels_dbm[index % fake().iq_levels_dbm.size()];
+      floats[2 * index] = static_cast<float>(std::sqrt(100.0 * std::pow(10.0, (dbm - 30.0) / 10.0)));
+      floats[(2 * index) + 1] = 0.0F;
+    }
+    *out = length;
+    *info = {};
+    info->timestamp = fake().stream_ticks;
+    info->acqStatus = fake().stream_status;
+    fake().stream_ticks += static_cast<std::uint64_t>(std::llround(length * 112e6 / stream_rate_of(fake().stream_bandwidth)));
+    ++fake().stream_blocks;
+    fake().waits = 0;
+    return v::noError;
+  }
+  static void IQSTREAM_ClearAcqStatus() { (void)fake().enter("IQSTREAM_ClearAcqStatus"); }
   static v::ReturnStatus SPECTRUM_SetEnable(bool x) {
     if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetEnable", std::to_string(x)); s) {
       return s;

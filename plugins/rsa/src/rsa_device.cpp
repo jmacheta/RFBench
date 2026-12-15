@@ -74,7 +74,10 @@ RsaDevice::RsaDevice(Api api, std::string serial, Host &host, Clock const &clock
 
 RsaDevice::~RsaDevice() {
   set_phase(Phase::disconnecting);
-  auto const close_sequence = [api = api, running = running] {
+  auto const close_sequence = [api = api, running = running, streaming = streaming] {
+    if (streaming) {
+      api.IQSTREAM_Stop();
+    }
     if (running) {
       api.DEVICE_Stop();
     }
@@ -119,6 +122,12 @@ Result<void> RsaDevice::initialize() {
     return std::unexpected{checked.error()};
   }
   if (auto const checked = check("IQBLK_GetMaxIQBandwidth", api.IQBLK_GetMaxIQBandwidth(&read_back.iq_max_bandwidth_hz)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked = check("IQSTREAM_GetMinAcqBandwidth", api.IQSTREAM_GetMinAcqBandwidth(&read_back.stream_min_bandwidth_hz)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  if (auto const checked = check("IQSTREAM_GetMaxAcqBandwidth", api.IQSTREAM_GetMaxAcqBandwidth(&read_back.stream_max_bandwidth_hz)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
   if (auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {

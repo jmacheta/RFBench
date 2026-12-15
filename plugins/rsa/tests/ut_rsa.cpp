@@ -5,7 +5,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
+#include <cstring>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <ranges>
@@ -414,7 +418,7 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   // no default, no output switched off, no stop of a running measurement.
   std::vector<std::string> const expected = {
       "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
-      "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth",
+      "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "IQSTREAM_GetMinAcqBandwidth", "IQSTREAM_GetMaxAcqBandwidth",
       "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings", "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
       "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
       "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerPositionPercent", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
@@ -1207,14 +1211,13 @@ TEST_F(Rsa, ARsaWriteReportsSideEffectsAndRaisesTheSettingsSequenceOncePerChangi
 TEST_F(Rsa, ARsaWritesToReadOnlyParametersAreRejected) {
   open();
   fake().clear_calls();
-  auto const report = written({{Id{"mode"}, Value{std::string{"analyzer"}}},
-                               {Id{"info.model"}, Value{std::string{"x"}}},
+  auto const report = written({{Id{"info.model"}, Value{std::string{"x"}}},
                                {Id{"status.warmed_up"}, Value{false}},
                                {Id{"status.adc_overrange"}, Value{false}},
                                {Id{"clock.reference_rate"}, Value{10e6}},
                                {Id{"position.latitude"}, Value{1.0}},
                                {Id{"position.fix"}, Value{std::string{"gps"}}}});
-  EXPECT_EQ(report.results.size(), 7U);
+  EXPECT_EQ(report.results.size(), 6U);
   for (auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_EQ(result.message, "read-only") << result.id;
@@ -2206,4 +2209,252 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
   EXPECT_FALSE(contains(calls, "IQBLK_AcquireIQData"));
 }
 
+
+// ---- the IQ mode (rsa.md §4 IQ mode) ----
+
+TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
+  open();
+  auto const *const mode = parameter_of(dev().schema(), "mode");
+  ASSERT_NE(mode, nullptr);
+  EXPECT_EQ(mode->access, Access::read_write);
+  EXPECT_EQ(mode->choices.size(), 2U);
+  EXPECT_EQ(parameter_of(dev().schema(), "iq.center"), nullptr);
+
+  ASSERT_TRUE(acquire_until(1).has_value()); // the spectrum is running
+  fake().clear_calls();
+  auto const bad = written({{Id{"mode"}, Value{std::string{"dpx"}}}});
+  EXPECT_EQ(result_for(bad, "mode").outcome, Outcome::rejected);
+  EXPECT_FALSE(bad.schema_changed);
+  EXPECT_TRUE(fake().running) << "a rejected mode changes nothing";
+
+  auto const report = written({{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.center"}, Value{2e9}}});
+  EXPECT_EQ(result_for(report, "mode").outcome, Outcome::applied);
+  EXPECT_EQ(result_for(report, "iq.center").outcome, Outcome::applied) << "the other entries are validated in the target mode";
+  EXPECT_TRUE(report.schema_changed);
+  EXPECT_FALSE(fake().running) << "the mode change stops the device";
+  EXPECT_EQ(std::get<std::string>(*find(values({"mode"}), "mode")), "iq");
+  auto const &schema = dev().schema();
+  for (char const *id : {"iq.center", "iq.sample_rate", "iq.bandwidth", "ref_level", "preamp", "trigger.mode", "generator.level", "status.adc_overrange"}) {
+    EXPECT_NE(parameter_of(schema, id), nullptr) << id;
+  }
+  for (char const *id : {"sweep.span", "sweep.points", "rbw", "window", "vbw", "unit.power", "detector", "trace[2].enabled", "sweep_time", "continuous"}) {
+    EXPECT_EQ(parameter_of(schema, id), nullptr) << id;
+  }
+  ASSERT_EQ(schema.streams.size(), 1U);
+  EXPECT_EQ(schema.streams[0].id, "rx");
+  EXPECT_EQ(schema.streams[0].kind, StreamKind::iq);
+  EXPECT_EQ(schema.streams[0].channels, std::vector<Id>{"rx[1]"});
+  EXPECT_EQ(parameter_of(schema, "iq.sample_rate")->allowed.size(), 13U);
+  EXPECT_DOUBLE_EQ(parameter_of(schema, "iq.sample_rate")->allowed.front(), 56e6 / 4096);
+  EXPECT_DOUBLE_EQ(parameter_of(schema, "iq.sample_rate")->allowed.back(), 56e6);
+  EXPECT_DOUBLE_EQ(parameter_of(schema, "iq.bandwidth")->ranges.at(0).min, 9765.625);
+  EXPECT_DOUBLE_EQ(parameter_of(schema, "iq.bandwidth")->ranges.at(0).max, 40e6);
+  EXPECT_DOUBLE_EQ(real(values({"iq.center"}), "iq.center"), 2e9);
+  EXPECT_DOUBLE_EQ(real(values({"iq.sample_rate"}), "iq.sample_rate"), 56e6);
+  EXPECT_NE(dev().read({{Id{"sweep.span"}}}, probe).has_value(), true) << "a spectrum id is no parameter of the IQ mode";
+  EXPECT_EQ(result_for(written({{Id{"sweep.span"}, Value{1e6}}}), "sweep.span").outcome, Outcome::rejected);
+  EXPECT_FALSE(dev().run("single_sweep", {}, probe).has_value());
+
+  fake().clear_calls();
+  auto const back = written({{Id{"mode"}, Value{std::string{"analyzer"}}}});
+  EXPECT_TRUE(back.schema_changed);
+  EXPECT_NE(parameter_of(dev().schema(), "sweep.span"), nullptr);
+  EXPECT_EQ(parameter_of(dev().schema(), "iq.center"), nullptr);
+  EXPECT_EQ(dev().schema().streams.at(0).id, "spectrum");
+  EXPECT_FALSE(written({{Id{"mode"}, Value{std::string{"analyzer"}}}}).schema_changed) << "no change";
+}
+
+TEST_F(Rsa, ARsaIqStreamDeliversCf32BlocksWithXFromTheTimestampsAndStopsTheStreamOnPause) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  fake().clear_calls();
+  fake().stream_block = 2048;
+  fake().iq_levels_dbm = {-50.0};
+  ASSERT_TRUE(acquire_until(3).has_value());
+  auto const frames = probe.frames();
+  ASSERT_EQ(frames.size(), 3U);
+  auto const calls = fake().calls();
+  EXPECT_LT(position(calls, "DEVICE_Run"), position(calls, "IQSTREAM_Start")) << "the device runs before the stream starts";
+  EXPECT_GE(position(calls, "IQSTREAM_SetOutputConfiguration(0,0)"), 0) << "to the client, as float32";
+  EXPECT_FALSE(contains(calls, "SPECTRUM_AcquireTrace"));
+  EXPECT_EQ(calls.back(), "IQSTREAM_Stop") << "a pause ends the stream";
+  EXPECT_FALSE(fake().streaming);
+  double const rate = 56e6;
+  for (auto const [position_in_run, frame] : enumerate(frames)) {
+    EXPECT_EQ(frame.stream, "rx");
+    EXPECT_EQ(frame.x.unit, "s");
+    auto const &grid = std::get<Grid>(frame.x.points);
+    EXPECT_EQ(grid.count, 2048U);
+    EXPECT_NEAR(grid.start, static_cast<double>(position_in_run) * 2048 / rate, 1e-12) << "x counts from the first block";
+    EXPECT_NEAR(grid.stop - grid.start, 2048 / rate, 1e-12);
+    ASSERT_EQ(frame.channels.size(), 1U);
+    EXPECT_EQ(frame.channels[0].id, "rx[1]");
+    EXPECT_EQ(frame.channels[0].unit, "V");
+    auto const &samples = std::get<std::vector<std::complex<float>>>(frame.channels[0].data);
+    ASSERT_EQ(samples.size(), 2048U);
+    double const watts = std::norm(samples[7]) / 100.0;
+    EXPECT_NEAR((10.0 * std::log10(watts)) + 30.0, -50.0, 1e-3) << "(I2 + Q2) / (2 x 50 ohm)";
+    EXPECT_FALSE(frame.gap);
+    EXPECT_FALSE(frame.overload);
+    EXPECT_DOUBLE_EQ(real(frame.provenance, "iq.sample_rate"), rate);
+  }
+  EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop")) << "a pause stops only the stream";
+}
+
+TEST_F(Rsa, ARsaIqStreamEntriesSetTheBandwidthAndTheRateThroughOneCall) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value());
+  ASSERT_TRUE(fake().running);
+  fake().clear_calls();
+  auto report = written({{Id{"iq.sample_rate"}, Value{7e6}}});
+  EXPECT_EQ(result_for(report, "iq.sample_rate").outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(real(values({"iq.bandwidth"}), "iq.bandwidth"), 5e6) << "the widest bandwidth of the rate, 5/7 of it";
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"DEVICE_Stop", "IQSTREAM_SetAcqBandwidth(5000000)"}));
+  EXPECT_TRUE(report.schema_changed == false);
+  EXPECT_NE(report.settings_sequence, 0U);
+
+  report = written({{Id{"iq.sample_rate"}, Value{5e6}}});
+  EXPECT_EQ(result_for(report, "iq.sample_rate").outcome, Outcome::coerced) << "the nearest rate of 56 MS/s / 2^N";
+  EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "iq.sample_rate").value), 7e6);
+
+  fake().clear_calls();
+  report = written({{Id{"iq.bandwidth"}, Value{1e6}}, {Id{"iq.sample_rate"}, Value{3.5e6}}, {Id{"iq.center"}, Value{3e9}}});
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"IQSTREAM_SetAcqBandwidth(2500000)", "CONFIG_SetCenterFreq(3000000000)"}))
+      << "one bandwidth call, at the first of its entries, the later of the two winning";
+  EXPECT_EQ(result_for(report, "iq.bandwidth").outcome, Outcome::coerced) << "the bandwidth the rate's entry left is not the one asked for";
+  EXPECT_DOUBLE_EQ(real(values({"iq.sample_rate"}), "iq.sample_rate"), 3.5e6);
+
+  report = written({{Id{"iq.bandwidth"}, Value{1.0}}});
+  EXPECT_EQ(result_for(report, "iq.bandwidth").outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real(values({"iq.bandwidth"}), "iq.bandwidth"), 9765.625) << "coerced to the library's lowest";
+  EXPECT_DOUBLE_EQ(real(values({"iq.sample_rate"}), "iq.sample_rate"), 56e6 / 4096);
+  report = written({{Id{"iq.bandwidth"}, Value{std::string{"wide"}}}});
+  EXPECT_EQ(result_for(report, "iq.bandwidth").outcome, Outcome::rejected);
+}
+
+TEST_F(Rsa, ARsaIqStreamFlagsFollowTheNonStickyStatusBitsAndASettingsChangeRestartsX) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  struct Case {
+    std::uint32_t status;
+    bool gap, overload;
+  };
+  std::size_t total = 0;
+  for (Case const status_case : {Case{.status = v::IQSTRM_STATUS_OVERRANGE, .gap = false, .overload = true},
+                                 Case{.status = v::IQSTRM_STATUS_XFER_DISCONTINUITY, .gap = true, .overload = false},
+                                 Case{.status = v::IQSTRM_STATUS_IBUFFOVFLOW, .gap = true, .overload = false},
+                                 Case{.status = v::IQSTRM_STATUS_OBUFFOVFLOW, .gap = true, .overload = false},
+                                 Case{.status = v::IQSTRM_STATUS_IBUFF75PCT | v::IQSTRM_STATUS_OBUFF75PCT, .gap = false, .overload = false},
+                                 Case{.status = 0x40020000U, .gap = false, .overload = false}}) { // the sticky bits are the run's, not the block's
+    fake().stream_status = status_case.status;
+    ASSERT_TRUE(acquire_until(++total).has_value());
+    auto const frame = probe.frames().back();
+    EXPECT_EQ(frame.gap, status_case.gap) << status_case.status;
+    EXPECT_EQ(frame.overload, status_case.overload) << status_case.status;
+  }
+  fake().stream_status = v::IQSTRM_STATUS_OVERRANGE;
+  ASSERT_TRUE(acquire_until(++total).has_value());
+  EXPECT_TRUE(std::get<bool>(*find(values({"status.adc_overrange"}), "status.adc_overrange"))) << "the block's overrange is a status value";
+
+  auto const before = probe.frames().back();
+  EXPECT_GT(std::get<Grid>(before.x.points).start, 0.0);
+  auto const report = written({{Id{"iq.center"}, Value{2e9}}});
+  ASSERT_TRUE(acquire_until(++total).has_value());
+  auto const after = probe.frames().back();
+  EXPECT_NE(after.settings_sequence, before.settings_sequence);
+  EXPECT_EQ(after.settings_sequence, report.settings_sequence);
+  EXPECT_DOUBLE_EQ(std::get<Grid>(after.x.points).start, 0.0) << "the stream restarts and x starts again at 0";
+}
+
+TEST_F(Rsa, ARsaIqStreamSeesTheMissingBlocksOfAGapInX) {
+  open();
+  written({{Id{"mode"}, Value{std::string{"iq"}}}});
+  ASSERT_TRUE(acquire_until(1).has_value());
+  fake().stream_ticks += 112000000; // one second of ticks lost between two blocks
+  ASSERT_TRUE(acquire_until(2).has_value());
+  auto const frames = probe.frames();
+  double const first_end = std::get<Grid>(frames[0].x.points).stop;
+  EXPECT_NEAR(std::get<Grid>(frames[1].x.points).start - first_end, 1.0, 1e-6) << "x follows the timestamp, so a lost second shows";
+}
+
 } // namespace
+
+// ---- the recordings of tests/data (doc/plugins/rsa.md §5): each states its settings and level in a JSON beside it ----
+
+namespace {
+
+std::string slurp(std::string const &name) {
+  std::ifstream file{std::string{RFBENCH_RSA_TEST_DATA} + "/" + name, std::ios::binary};
+  return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+}
+
+// The number after "key": in a flat JSON object, NaN when the key is absent or null.
+double json_number(std::string const &text, std::string const &key) {
+  auto const found = text.find("\"" + key + "\":");
+  if (found == std::string::npos) {
+    return std::nan("");
+  }
+  auto const start = text.find_first_not_of(' ', found + key.size() + 3);
+  return std::strtod(text.c_str() + start, nullptr);
+}
+
+} // namespace
+
+TEST(RsaRecordings, EveryIqCaptureHasItsStatedSettingsAndLevel) {
+  for (char const *name : {"iq_tone_n4", "iq_noise_n4", "iq_tone_n9", "iq_noise_n9"}) {
+    std::string const json = slurp(std::string{name} + ".json");
+    ASSERT_FALSE(json.empty()) << name;
+    std::string const data = slurp(std::string{name} + ".cf32");
+    auto const count = static_cast<std::size_t>(json_number(json, "samples"));
+    ASSERT_EQ(data.size(), count * sizeof(std::complex<float>)) << name << ": the file holds the stated samples";
+    double const rate = json_number(json, "sample_rate_hz");
+    EXPECT_DOUBLE_EQ(rate, std::string{name}.ends_with("n4") ? 56e6 / 16 : 56e6 / 512) << name;
+    EXPECT_NEAR(json_number(json, "bandwidth_hz") * 7.0 / 5.0, rate, 1e-3) << name << ": the widest bandwidth of the rate";
+    EXPECT_DOUBLE_EQ(json_number(json, "center_hz"), 1e9) << name;
+    EXPECT_DOUBLE_EQ(json_number(json, "block_status_flags"), 0.0) << name << ": no flagged block in the capture";
+    std::vector<std::complex<float>> samples(count);
+    std::memcpy(samples.data(), data.data(), data.size());
+    double watts = 0;
+    std::complex<double> sum = 0;
+    for (auto const &sample : samples) {
+      watts += std::norm(sample) / 100.0;
+      sum += std::complex<double>{sample};
+    }
+    double const mean_dbm = (10.0 * std::log10(watts / static_cast<double>(count))) + 30.0;
+    double const dc_dbm = (10.0 * std::log10(std::norm(sum / static_cast<double>(count)) / 100.0)) + 30.0;
+    EXPECT_NEAR(mean_dbm, json_number(json, "measured_mean_power_dbm"), 0.01) << name;
+    EXPECT_NEAR(dc_dbm, json_number(json, "measured_dc_power_dbm"), 0.01) << name;
+    if (json.find("\"generator_on\": true") != std::string::npos) {
+      EXPECT_LE(json_number(json, "generator_level_dbm"), -20.0) << name;
+      EXPECT_NEAR(mean_dbm, json_number(json, "expected_tone_dbm"), json_number(json, "tone_tolerance_db")) << name << ": the tone at the loopback's level";
+      EXPECT_NEAR(dc_dbm, mean_dbm, 0.5) << name << ": the tone is at the center, all of the power is DC";
+    } else {
+      EXPECT_LT(mean_dbm, -65.0) << name << ": the generator off leaves the noise";
+      EXPECT_LT(dc_dbm, mean_dbm - 20.0) << name << ": noise has no DC line";
+    }
+  }
+}
+
+TEST(RsaRecordings, TheDpxCaptureHasItsStatedShapeAndTheToneAtItsLevel) {
+  std::string const json = slurp("dpx_cw_span10M_rbw100k_w801.json");
+  std::string const data = slurp("dpx_cw_span10M_rbw100k_w801.traces.f32");
+  ASSERT_FALSE(json.empty());
+  auto const length = static_cast<std::size_t>(json_number(json, "trace_length"));
+  auto const traces = static_cast<std::size_t>(json_number(json, "num_traces"));
+  EXPECT_EQ(length, 801U);
+  EXPECT_EQ(traces, 3U);
+  EXPECT_DOUBLE_EQ(json_number(json, "bitmap_size"), json_number(json, "bitmap_width") * json_number(json, "bitmap_height"));
+  EXPECT_DOUBLE_EQ(json_number(json, "bitmap_height"), 201.0);
+  ASSERT_EQ(data.size(), length * traces * sizeof(float));
+  std::vector<float> values(length * traces);
+  std::memcpy(values.data(), data.data(), data.size());
+  auto const peak = static_cast<std::size_t>(json_number(json, "tone_index"));
+  for (std::size_t trace = 0; trace < traces; ++trace) {
+    auto const first = values.begin() + static_cast<std::ptrdiff_t>(trace * length);
+    EXPECT_EQ(static_cast<std::size_t>(std::ranges::max_element(first, first + static_cast<std::ptrdiff_t>(length)) - first), peak) << "trace " << trace << " peaks at the center";
+  }
+  double const peak_dbm = (10.0 * std::log10(static_cast<double>(values[peak]))) + 30.0; // the max hold trace is in W
+  EXPECT_NEAR(peak_dbm, json_number(json, "expected_tone_dbm"), json_number(json, "tone_tolerance_db"));
+  EXPECT_LT((10.0 * std::log10(static_cast<double>(values[length + 100]))) + 30.0, peak_dbm - 30.0) << "the min trace away from the tone is the noise floor";
+}

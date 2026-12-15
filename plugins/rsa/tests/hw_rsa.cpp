@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <condition_variable>
 #include <cstdlib>
 #include <format>
@@ -325,7 +326,7 @@ private:
   Device &device;
 };
 
-class RunnerRecorder final : public RunnerEvents {
+class RunnerRecorder : public RunnerEvents {
 public:
   void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {}
   void values([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t settings_sequence) override {}
@@ -1300,6 +1301,192 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   double const noise_mean = std::ranges::fold_left(noise_line, 0.0, std::plus<>{}) / static_cast<double>(noise_line.size());
   std::println("[zero span] generator off: mean {:.2f} dBm", noise_mean);
   EXPECT_LT(noise_mean, mean - 20.0);
+}
+
+
+// ---- the IQ stream (rsa.md §4 IQ mode) ----
+
+// Counts the blocks an acquire delivers: the samples, the flagged blocks and where x ended; ends the acquire after a time.
+class CountSink final : public Sink {
+public:
+  explicit CountSink(std::chrono::milliseconds duration) : end(std::chrono::steady_clock::now() + duration) {}
+  void report([[maybe_unused]] double fraction, [[maybe_unused]] std::string_view note) override {}
+  void busy_until([[maybe_unused]] SteadyTime until, [[maybe_unused]] std::string_view note) override {}
+  void not_busy() override {}
+  [[nodiscard]] StopReason stop_requested() const override { return std::chrono::steady_clock::now() >= end ? StopReason::pause : StopReason::none; }
+  void frame(Frame frame) override { add(frame); }
+  void changed([[maybe_unused]] Values values, [[maybe_unused]] std::uint64_t sequence) override {}
+  void schema_changed() override {}
+
+  void add(Frame const &frame) {
+    auto const &grid = std::get<Grid>(frame.x.points);
+    if (blocks == 0) {
+      first_start = grid.start;
+      first_time = std::chrono::steady_clock::now();
+    }
+    ++blocks;
+    samples += grid.count;
+    gaps += frame.gap ? 1 : 0;
+    overloads += frame.overload ? 1 : 0;
+    last_stop = grid.stop;
+    last_time = std::chrono::steady_clock::now();
+    first_block_gap = blocks == 1 ? frame.gap : first_block_gap;
+  }
+  // The samples a second between the first and the last block, as the consumer got them.
+  [[nodiscard]] double rate() const {
+    double const seconds = std::chrono::duration<double>(last_time - first_time).count();
+    return seconds > 0 ? static_cast<double>(samples - first_samples()) / seconds : 0.0;
+  }
+
+  std::uint64_t blocks = 0;
+  std::uint64_t samples = 0;
+  std::uint64_t gaps = 0;
+  std::uint64_t overloads = 0;
+  bool first_block_gap = false;
+  double first_start = 0;
+  double last_stop = 0;
+
+private:
+  [[nodiscard]] std::uint64_t first_samples() const { return blocks > 0 ? samples / blocks : 0; } // the first block's, all alike
+  std::chrono::steady_clock::time_point end;
+  std::chrono::steady_clock::time_point first_time;
+  std::chrono::steady_clock::time_point last_time;
+};
+
+// The runner's events for the IQ stream: blocks, samples, flagged blocks.
+class IqRecorder final : public RunnerRecorder {
+public:
+  void frame(std::shared_ptr<Frame const> frame) override {
+    {
+      std::scoped_lock const lock{mutex};
+      counts.add(*frame);
+    }
+    RunnerRecorder::frame(std::move(frame));
+  }
+  CountSink snapshot() {
+    std::scoped_lock const lock{mutex};
+    return counts;
+  }
+  CountSink counts{0ms};
+};
+
+TEST_F(RsaHardware, ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  open();
+  GeneratorOff const off{*device};
+  auto report = write_ok({{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.center"}, Value{1e9}}, {Id{"iq.sample_rate"}, Value{56e6 / 512}},
+                          {Id{"ref_level"}, Value{-30.0}}, {Id{"preamp"}, Value{false}}, {Id{"trigger.mode"}, Value{"auto"}},
+                          {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}},
+                         "iq mode");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"iq.sample_rate"}), "iq.sample_rate"), 56e6 / 512);
+  auto const mean_dbm = [](Frame const &frame) {
+    auto const &samples = std::get<std::vector<std::complex<float>>>(frame.channels.at(0).data);
+    double watts = 0;
+    for (auto const &sample : samples) {
+      watts += std::norm(sample) / 100.0;
+    }
+    return (10.0 * std::log10(watts / static_cast<double>(samples.size()))) + 30.0;
+  };
+  auto const tone = next_frame(report->settings_sequence);
+  ASSERT_TRUE(tone.has_value());
+  EXPECT_EQ(tone->stream, "rx");
+  EXPECT_EQ(tone->x.unit, "s");
+  EXPECT_DOUBLE_EQ(std::get<Grid>(tone->x.points).start, 0.0);
+  auto const &samples = std::get<std::vector<std::complex<float>>>(tone->channels.at(0).data);
+  ASSERT_EQ(samples.size(), std::get<Grid>(tone->x.points).count);
+  std::complex<double> sum = 0;
+  for (auto const &sample : samples) {
+    sum += std::complex<double>{sample};
+  }
+  double const dc_dbm = (10.0 * std::log10(std::norm(sum / static_cast<double>(samples.size())) / 100.0)) + 30.0;
+  double const level = mean_dbm(*tone);
+  std::println("[iq] tone: block {} samples, mean power {:.2f} dBm, DC component {:.2f} dBm, overload {}", samples.size(), level, dc_dbm, tone->overload);
+  EXPECT_NEAR(level, -50.0, 1.5) << "-20 dBm through the loopback's 30 dB (bench: -50.7)";
+  EXPECT_NEAR(dc_dbm, level, 0.5) << "the tone is at the center: all of the power is DC";
+  EXPECT_FALSE(tone->overload);
+
+  report = write_ok({{Id{"generator.output"}, Value{false}}}, "generator off");
+  ASSERT_TRUE(report.has_value());
+  auto const noise = next_frame(report->settings_sequence);
+  ASSERT_TRUE(noise.has_value());
+  double const noise_dbm = mean_dbm(*noise);
+  std::println("[iq] generator off: mean power {:.2f} dBm", noise_dbm);
+  EXPECT_LT(noise_dbm, level - 15.0);
+}
+
+TEST_F(RsaHardware, ARsaModeSwitchesBetweenTheSpectrumAndTheIqStream) {
+  open();
+  auto report = write_ok({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{10e6}}}, "analyzer");
+  ASSERT_TRUE(report.has_value());
+  auto const spectrum = next_frame(report->settings_sequence);
+  ASSERT_TRUE(spectrum.has_value());
+  EXPECT_EQ(spectrum->stream, "spectrum");
+  report = write_ok({{Id{"mode"}, Value{std::string{"iq"}}}}, "iq");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  auto const first_rx = next_frame(report->settings_sequence);
+  ASSERT_TRUE(first_rx.has_value());
+  EXPECT_EQ(first_rx->stream, "rx");
+  report = write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "back");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  auto const again = next_frame(report->settings_sequence);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(again->stream, "spectrum");
+  EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"sweep.span"}), "sweep.span"), 10e6);
+}
+
+TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
+  open();
+  EXPECT_TRUE(write_ok({{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.center"}, Value{1e9}}, {Id{"trigger.mode"}, Value{"auto"}}}).has_value());
+  struct Row {
+    double rate;
+    CountSink own;
+    CountSink through;
+  };
+  std::vector<Row> rows;
+  for (int step = 0; step < 13; ++step) {
+    double const rate = 56e6 / static_cast<double>(1U << static_cast<unsigned>(step));
+    auto const report = write_ok({{Id{"iq.sample_rate"}, Value{rate}}}, "rate");
+    ASSERT_TRUE(report.has_value());
+    EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"iq.sample_rate"}), "iq.sample_rate"), rate);
+    // the plugin's own consumer: acquire into a sink that only counts
+    CountSink own{3s};
+    ASSERT_TRUE(device->acquire(own).has_value());
+    rows.push_back(Row{.rate = rate, .own = own, .through = CountSink{0ms}});
+  }
+  // through a DeviceRunner, which owns the device and delivers every frame to its events
+  IqRecorder recorder;
+  runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
+  runner->watch();
+  for (auto &row : rows) {
+    ASSERT_TRUE(runner_write(*runner, recorder, {{Id{"iq.sample_rate"}, Value{row.rate}}}).has_value());
+    auto const before = recorder.snapshot();
+    std::this_thread::sleep_for(3s);
+    auto const after = recorder.snapshot();
+    row.through = after;
+    row.through.samples -= before.samples;
+    row.through.blocks -= before.blocks;
+    row.through.gaps -= before.gaps;
+    row.through.overloads -= before.overloads;
+  }
+  std::println("[iq rate] rate(S/s) | own: blocks samples/s gaps first-gap | runner: blocks samples/s gaps");
+  for (auto const &row : rows) {
+    double const through_rate = static_cast<double>(row.through.samples) / 3.0;
+    std::println("[iq rate] {:.0f} | {} {:.0f} ({:.4f}) {} {} | {} {:.0f} ({:.4f}) {}", row.rate, row.own.blocks, row.own.rate(), row.own.rate() / row.rate,
+                 row.own.gaps, row.own.first_block_gap, row.through.blocks, through_rate, through_rate / row.rate, row.through.gaps);
+    EXPECT_GT(row.own.rate(), 0.99 * row.rate) << row.rate;
+    EXPECT_LE(row.own.gaps, 1U) << row.rate << ": only the first block of a run may carry a gap";
+    EXPECT_GT(through_rate, 0.95 * row.rate) << row.rate;
+    EXPECT_LE(row.through.gaps, 1U) << row.rate;
+    EXPECT_NEAR(row.own.last_stop - row.own.first_start, static_cast<double>(row.own.samples) / row.rate, 0.01 * static_cast<double>(row.own.samples) / row.rate)
+        << row.rate << ": x follows the samples";
+  }
+  runner->close();
 }
 
 } // namespace

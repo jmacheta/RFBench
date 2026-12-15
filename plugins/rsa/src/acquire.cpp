@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
+#include <cstring>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -41,6 +43,8 @@ constexpr double max_report_fraction = 0.99;
 // A triggered acquisition still not ready this long after acquire entered and after its estimate is waiting for its
 // trigger: acquire returns without a frame and the next call keeps waiting (device model §4.5, rsa.md §2f).
 constexpr auto trigger_wait_slice = 1s;
+// The status bits of an IQ block the frame reports (rsa.md §4 IQ mode): the six non-sticky bits, 0x3F.
+constexpr std::uint32_t stream_status_mask = 0x3F;
 
 // The first estimate of a zero-span block: its length plus the filter's settling and the transfer (bench: 10 to 130 ms).
 constexpr double zero_span_overhead_s = 0.5;
@@ -416,7 +420,136 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   return {};
 }
 
+// Ends what the device is doing before a vendor call that needs it idle: the IQ stream, then the run and its pending acquisition.
+Result<void> RsaDevice::stop_run() {
+  if (streaming) {
+    if (auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    streaming = false;
+  }
+  if (pending.has_value() || running) {
+    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    running = false;
+    pending.reset();
+  }
+  return {};
+}
+
+// The IQ mode's start (rsa.md §4 IQ mode): the spectrum measurement is off, the device runs, and the library delivers blocks of
+// CF32 samples to the client until IQSTREAM_Stop.
+Result<void> RsaDevice::start_stream() {
+  if (spectrum_enabled) {
+    if (auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    spectrum_enabled = false;
+  }
+  if (!running) {
+    if (auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    running = true;
+  }
+  if (!streaming) {
+    if (auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
+        !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    api.IQSTREAM_ClearAcqStatus();
+    if (auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    streaming = true;
+  }
+  return {};
+}
+
+Result<void> RsaDevice::stop_stream() {
+  if (!streaming) {
+    return {};
+  }
+  if (auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  streaming = false;
+  return {};
+}
+
+// The IQ mode's acquire (rsa.md §4 IQ mode): one frame per block the library delivers, `x` in s from the first block of the
+// settings sequence by the blocks' timestamps, until a stop request ends the stream.
+Result<void> RsaDevice::acquire_stream(Sink &sink) {
+  if (sink.stop_requested() != StopReason::none) {
+    return {};
+  }
+  if (auto const started = start_stream(); !started.has_value()) {
+    return std::unexpected{started.error()};
+  }
+  int block = 0;
+  if (auto const checked = check("IQSTREAM_GetIQDataBufferSize", api.IQSTREAM_GetIQDataBufferSize(&block)); !checked.has_value()) {
+    return std::unexpected{checked.error()};
+  }
+  std::vector<float> samples(2 * static_cast<std::size_t>(block));
+  auto const sequence = settings_sequence;
+  Values const provenance = provenance_now();
+  double const rate = read_back.stream_rate_hz;
+  auto last_block = clock.now();
+  for (;;) {
+    if (sink.stop_requested() != StopReason::none) {
+      return stop_stream();
+    }
+    bool ready = false;
+    if (auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    if (!ready) {
+      if (clock.now() - last_block >= acquire_timeout) {
+        return std::unexpected{Error{.code = Code::timeout, .message = "the IQ stream delivered no block within 10 minutes", .id = {}}};
+      }
+      continue;
+    }
+    last_block = clock.now();
+    int length = 0;
+    v::IQSTRMIQINFO info{};
+    if (auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    if (!stream_origin_set || stream_origin_sequence != sequence) {
+      stream_origin_ticks = info.timestamp;
+      stream_origin_sequence = sequence;
+      stream_origin_set = true;
+    }
+    auto const count = static_cast<std::size_t>(std::clamp(length, 0, block));
+    std::uint32_t const status = info.acqStatus & stream_status_mask;
+    Frame frame;
+    frame.stream = "rx";
+    frame.settings_sequence = sequence;
+    double const start = static_cast<double>(info.timestamp - stream_origin_ticks) / stream_tick_hz;
+    double const duration = static_cast<double>(count) / rate;
+    frame.x = Axis{.points = Grid{.start = start, .stop = start + duration, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
+    frame.time = std::chrono::system_clock::now();
+    frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(duration));
+    std::vector<std::complex<float>> data(count);
+    std::memcpy(data.data(), samples.data(), count * sizeof(std::complex<float>));
+    frame.channels.push_back(Channel{.id = "rx[1]", .unit = "V", .data = std::move(data)});
+    frame.provenance = provenance;
+    frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
+    frame.complete = true;
+    frame.gap = (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
+    frame.overload = (status & v::IQSTRM_STATUS_OVERRANGE) != 0;
+    read_back.adc_overrange = frame.overload;
+    read_back.data_lost = frame.gap;
+    sink.frame(std::move(frame));
+    report_acquisition_flags(sink);
+  }
+}
+
 Result<void> RsaDevice::acquire(Sink &sink) {
+  if (iq_mode) {
+    return acquire_stream(sink);
+  }
   for (;;) {
     if (held_frame.has_value()) {
       sink.frame(std::move(held_frame.value()));
@@ -485,7 +618,7 @@ Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &a
   if (action == "align") {
     return align(progress);
   }
-  if (action != "single_sweep") {
+  if (action != "single_sweep" || iq_mode) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};
   }
   if (continuous) {

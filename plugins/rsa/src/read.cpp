@@ -20,6 +20,9 @@ Result<void> RsaDevice::refresh(GroupFlags groups) {
   if (auto const settings = refresh_settings(groups); !settings.has_value()) {
     return std::unexpected{settings.error()};
   }
+  if (auto const stream = refresh_stream(groups); !stream.has_value()) {
+    return std::unexpected{stream.error()};
+  }
   if (auto const trigger = refresh_trigger(groups); !trigger.has_value()) {
     return std::unexpected{trigger.error()};
   }
@@ -36,6 +39,14 @@ Result<void> RsaDevice::refresh(GroupFlags groups) {
     return std::unexpected{gnss.error()};
   }
   return refresh_platform(groups);
+}
+
+// The IQ stream's bandwidth and rate (rsa.md §4 IQ mode); read only in the mode that has them.
+Result<void> RsaDevice::refresh_stream(GroupFlags groups) {
+  if ((groups & stream_group) == 0 || !iq_mode) {
+    return {};
+  }
+  return check("IQSTREAM_GetAcqParameters", api.IQSTREAM_GetAcqParameters(&read_back.stream_bandwidth_hz, &read_back.stream_rate_hz));
 }
 
 Result<void> RsaDevice::refresh_settings(GroupFlags groups) {

@@ -39,9 +39,9 @@ Q7i (2026-12-14) added `clock.source`, `clock.reference_rate`, `gps.receiver`, `
 
 | Function | Offers (source) | Plugin has | Gap | Step |
 | --- | --- | --- | --- | --- |
-| DPX spectrum (persistence bitmap), DPX spectrogram | `DPX_Configure`, `DPX_SetParameters`, `DPX_GetFrameBuffer`, `DPX_GetSogramHiResLine*`, `DPX_SetSpectrumTraceType`, `DPX_SetSogramTraceType` (HDR) | none (RS "later") | real-time analysis: the RSA's key feature (probability of intercept, 100 percent over its realtime bandwidth: unverified numbers) | Q7j |
+| DPX spectrum (persistence bitmap), DPX spectrogram | `DPX_Configure`, `DPX_SetParameters`, `DPX_GetFrameBuffer`, `DPX_GetSogramHiResLine*`, `DPX_SetSpectrumTraceType`, `DPX_SetSogramTraceType` (HDR) | none; the frame buffer, traces, spectrogram and timing are probed and recorded (rsa.md §5 "DPX", 2026-12-15) | real-time analysis: the RSA's key feature (probability of intercept, 100 percent over its realtime bandwidth: unverified numbers) | Q7j |
 | IQ block capture | `IQBLK_SetIQBandwidth`, `...RecordLength`, `IQBLK_AcquireIQData`, `IQBLK_GetIQData*`, `IQBLK_GetIQAcqInfo` (HDR) | only for the zero span (rsa.md §4: bandwidth, record length, one block per sweep, 2026-12-15) | IQ views and demod from the block | Q10 |
-| IQ streaming (to host or disk) | `IQSTREAM_*` incl. disk output and file info (HDR); excludes the spectrum (RS) | none | continuous IQ (rate 56 MS/s / 2^N: RS) | Q10 |
+| IQ streaming (to host or disk) | `IQSTREAM_*` incl. disk output and file info (HDR); excludes the spectrum (RS) | the client output: mode `iq`, `iq.center`, `iq.sample_rate`, `iq.bandwidth`, stream `rx` (rsa.md §4 IQ mode, bench 2026-12-15: every rate 56 MS/s / 2^N sustained, the first block of a run may be flagged) | disk output (TIQ, SIQ, MIDAS), IQ triggering, the block size; IQ views and demod | Q10 |
 | IF stream | `IFSTREAM_*` (HDR) | none | rare | later |
 | Audio demodulation | `AUDIO_SetMode`, `...FrequencyOffset`, `...Volume`, `AUDIO_Start`, `AUDIO_GetData` (HDR `AudioDemodMode`) | none | AM/FM listen: needs audio out in the browser | Q10 |
 | Playback of recorded files | `PLAYBACK_OpenDiskFile`, `PLAYBACK_GetReplayComplete` (HDR) | none | replay recordings through the device API: not needed | - |

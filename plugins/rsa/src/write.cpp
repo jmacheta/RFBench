@@ -62,9 +62,15 @@ bool is_sweep_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
 }
 
+// The ids no write changes.
+bool is_read_only_id(std::string_view id) {
+  return id.starts_with("info.") || id.starts_with("status.") || id.starts_with("position.") || id == "clock.reference_rate" ||
+         id == "generator.frequency";
+}
+
 // The entries that share the CONFIG_SetCenterFreq call (§2e step 3).
 bool is_center_id(std::string_view id) {
-  return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center";
+  return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "iq.center";
 }
 
 // The entries that share the SPECTRUM_SetSettings call with sweep.start, sweep.stop and sweep.span (§2e step 3).
@@ -108,8 +114,10 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       state.rejected[index] = "unknown parameter";
       continue;
     }
-    if (id == "mode" || id.starts_with("info.") || id.starts_with("status.") || id.starts_with("position.") ||
-        id == "clock.reference_rate" || id == "generator.frequency") {
+    if (id == "mode") {
+      continue; // settled before the validation (apply_mode)
+    }
+    if (is_read_only_id(id)) {
       state.rejected[index] = "read-only";
       continue;
     }
@@ -122,6 +130,8 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       }
     } else if (id == "sweep_time") {
       problem = check_sweep_time_entry(value, index, state);
+    } else if (id.starts_with("iq.")) {
+      problem = check_stream_entry(id, value, index, state);
     } else if (id == "sweep.points" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power") {
       problem = check_settings_entry(id, value, index, state);
     } else if (id == "ref_level" || id == "display.range" || id == "attenuation.auto" || id == "attenuation" || id == "preamp" ||
@@ -204,6 +214,33 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
     state.start_hz = state.center_hz - (state.span_hz / 2);
     state.stop_hz = state.center_hz + (state.span_hz / 2);
   }
+  return "";
+}
+
+// The IQ stream's entries (rsa.md §4 IQ mode): the center joins the shared center call, the sample rate and the bandwidth
+// set one working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
+std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
+  auto const number = real_of(value);
+  if (!number.has_value() || !std::isfinite(number.value())) {
+    return "a number is expected";
+  }
+  if (id == "iq.center") {
+    state.center_hz = std::clamp(number.value(), min_center_hz, max_center_hz); // device model §4.2
+    return "";
+  }
+  double bandwidth = number.value();
+  if (id == "iq.sample_rate") { // the nearest rate of 56 MS/s / 2^N, on a log scale; the widest bandwidth of that rate
+    double best = stream_max_rate_hz;
+    for (int step = 1; step < stream_rate_steps; ++step) {
+      double const rate = stream_max_rate_hz / static_cast<double>(1U << static_cast<unsigned>(step));
+      if (std::abs(std::log(std::max(number.value(), 1.0) / rate)) < std::abs(std::log(std::max(number.value(), 1.0) / best))) {
+        best = rate;
+      }
+    }
+    bandwidth = best * stream_bandwidth_ratio;
+  }
+  state.stream_bandwidth_hz = std::clamp(bandwidth, read_back.stream_min_bandwidth_hz, read_back.stream_max_bandwidth_hz);
+  add_to_shared_call(state, state.stream_call, state.stream_call_index, WriteCallKind::iq_stream, index);
   return "";
 }
 
@@ -664,6 +701,10 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
     case WriteCallKind::iq_config:
       status = configure_iq(state, function);
       break;
+    case WriteCallKind::iq_stream:
+      function = "IQSTREAM_SetAcqBandwidth";
+      status = api.IQSTREAM_SetAcqBandwidth(state.stream_bandwidth_hz);
+      break;
     case WriteCallKind::no_call: {
       // The call is dispatched by its entry's id: a generator.output entry while the output is on changes nothing (rsa.md §4).
       std::string_view const entry = changes[call.entries.front()].first;
@@ -752,7 +793,11 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
   bool shaped = false;
   for (auto const [position, value] : enumerate(after)) {
     auto const index = static_cast<std::size_t>(position);
-    if (values_equal(before[index].second, value.second)) {
+    // A mode change gives the schema other parameters: the value before is found by id.
+    auto const old = index < before.size() && before[index].first == value.first
+                         ? before.begin() + position
+                         : std::ranges::find(before, value.first, &Values::value_type::first);
+    if (old != before.end() && values_equal(old->second, value.second)) {
       continue;
     }
     report.changed.push_back(value);
@@ -793,6 +838,33 @@ bool span_mode_rejected(WriteState const &state) {
 
 } // namespace
 
+// The mode entry is settled before the validation: the other entries are validated against the schema of the mode it asks
+// for. A change stops the device and rebuilds the schema; returns whether the mode changed.
+Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
+  bool mode_changed = false;
+  for (auto const [position, entry] : enumerate(changes)) {
+    if (entry.first != "mode") {
+      continue;
+    }
+    auto const *const text = std::get_if<std::string>(&entry.second);
+    if (text == nullptr || (*text != "analyzer" && *text != "iq")) {
+      state.rejected[static_cast<std::size_t>(position)] = "not one of analyzer, iq";
+    } else if ((*text == "iq") != iq_mode) {
+      if (auto const stopped = stop_run(); !stopped.has_value()) {
+        return std::unexpected{stopped.error()};
+      }
+      held_frame.reset(); // a frame of the other mode is no longer wanted
+      iq_mode = *text == "iq";
+      mode_changed = true;
+      built_schema = build_schema();
+      if (auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
+        return std::unexpected{refreshed.error()};
+      }
+    }
+  }
+  return mode_changed;
+}
+
 Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Values const before = snapshot();
   auto const traces_before = enabled_traces();
@@ -801,6 +873,12 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   // Step 1: validate in order against the working values.
   WriteState state;
   state.rejected.assign(changes.size(), std::nullopt);
+  auto const mode_switched = apply_mode(changes, state);
+  if (!mode_switched.has_value()) {
+    return std::unexpected{mode_switched.error()};
+  }
+  bool const mode_changed = *mode_switched;
+  state.stream_bandwidth_hz = read_back.stream_bandwidth_hz;
   v::Spectrum_Settings const &settings = read_back.settings;
   state.start_hz = settings.actualStartFreq;
   state.stop_hz = settings.actualStopFreq;
@@ -843,12 +921,10 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   bool const needs_call = std::ranges::any_of(state.calls, [](WriteCall const &call) { return has_call(call.kind); });
 
   // Step 2.
-  if (needs_call && (pending.has_value() || running)) {
-    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
+  if (needs_call) {
+    if (auto const stopped = stop_run(); !stopped.has_value()) {
+      return std::unexpected{stopped.error()};
     }
-    running = false;
-    pending.reset();
   }
 
   // Steps 3 and 4.
@@ -866,7 +942,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
 
   // Step 5; a write that made no call reads nothing back, so a pending acquisition sees no Get.
   if (needs_call) {
-    GroupFlags groups = write_groups;
+    GroupFlags groups = iq_mode ? (write_groups | stream_group) : write_groups;
     for (auto const &entry : changes) {
       if ((groups_of(entry.first) & family_groups) != 0) {
         groups |= family_groups; // a clock, GNSS or GPS entry reads the whole family back (§2e)
@@ -878,7 +954,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
   // A change of the enabled traces or of the unit is a schema change (device model §5 Units): the stream's channels
   // and the unit strings follow; the parameters keep their order.
-  bool const schema_changed = enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before;
+  bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before;
   if (schema_changed) {
     built_schema = build_schema();
   }

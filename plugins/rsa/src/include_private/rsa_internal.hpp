@@ -204,6 +204,12 @@ constexpr double default_sweep_time_s = 0.1;
 // The IQ samples are volts across 50 ohm: the power of a sample is (I² + Q²) / (2 · 50) W (bench 2026-12-15, rsa.md §4).
 constexpr double iq_load_ohm = 50.0;
 constexpr int min_iq_length = 2; // the shortest record the library took on the bench
+// The IQ stream (rsa.md §4 IQ mode): the rate is 56 MS/s / 2^N, N 0 to 12, and the widest bandwidth of a rate is 5/7 of it; a
+// block's timestamp counts ticks of the 112 MHz sample clock.
+constexpr double stream_max_rate_hz = 56e6;
+constexpr int stream_rate_steps = 13;
+constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
+constexpr double stream_tick_hz = 112e6;
 
 // The vendor status sets of rsa.md §2g (library.cpp).
 enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, rejecting, unavailable, other };
@@ -237,6 +243,7 @@ constexpr GroupFlags position_group = 1U << 15;
 constexpr GroupFlags correction_group = 1U << 16;
 constexpr GroupFlags reference_time_group = 1U << 17;
 constexpr GroupFlags power_group = 1U << 18;
+constexpr GroupFlags stream_group = 1U << 19; // the IQ stream's bandwidth and rate (IQ mode only)
 // The groups a write reads back (the entries a write can affect), the status Gets of a poll and everything an open and a
 // full read read. A write that names a clock, GNSS or GPS id reads the whole GNSS family back as well (family_groups).
 constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group |
@@ -269,6 +276,9 @@ inline GroupFlags groups_of(std::string_view id) {
       {"vbw.enabled", settings_group},
       {"unit.power", settings_group},
       {"generator.frequency", center_group},
+      {"iq.center", center_group},
+      {"iq.sample_rate", stream_group},
+      {"iq.bandwidth", stream_group},
       {"trigger.mode", trigger_group},
       {"trigger.source", trigger_group},
       {"trigger.slope", trigger_group},
@@ -390,6 +400,11 @@ struct ReadBack {
   double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
+  // The IQ stream of the IQ mode (rsa.md §4): the bandwidth range read at open, and the bandwidth and rate the library holds.
+  double stream_min_bandwidth_hz = 0;
+  double stream_max_bandwidth_hz = 0;
+  double stream_bandwidth_hz = 0;
+  double stream_rate_hz = 0;
   // The flags of the last frame's acqDataStatus and the event status polled after it (rsa.md §2f).
   bool adc_overrange = false;
   bool ref_osc_unlock = false;
@@ -452,6 +467,7 @@ enum class WriteCallKind : std::uint8_t {
   gnss_freq_correction,
   gnss_time_align,
   iq_config,
+  iq_stream,
   no_call
 };
 
@@ -506,6 +522,10 @@ struct WriteState {
   std::size_t center_call_index = 0;
   bool settings_call = false;
   std::size_t settings_call_index = 0;
+  // The IQ stream's working bandwidth of an IQ-mode write and its one IQSTREAM_SetAcqBandwidth call.
+  double stream_bandwidth_hz = 0;
+  bool stream_call = false;
+  std::size_t stream_call_index = 0;
 };
 
 // One open analyzer. Every method runs on the runner's one thread; the only thread besides it is the detached close of
@@ -563,6 +583,7 @@ private:
    */
   device::Result<void> refresh(GroupFlags groups);
   device::Result<void> refresh_settings(GroupFlags groups);
+  device::Result<void> refresh_stream(GroupFlags groups);
   device::Result<void> refresh_trigger(GroupFlags groups);
   device::Result<void> refresh_outputs(GroupFlags groups);
   device::Result<void> refresh_status(GroupFlags groups);
@@ -582,6 +603,7 @@ private:
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] device::Schema build_schema() const;
+  [[nodiscard]] device::Schema build_iq_schema(device::Schema schema) const;
 
   // The write (write.cpp): the validation, the calls and their read-back.
   void validate_entries(device::Values const &changes, WriteState &state) const;
@@ -595,6 +617,7 @@ private:
                                                      WriteState &state);
   [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                        WriteState &state);
+  [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] static std::string check_reference_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                           WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
@@ -609,6 +632,11 @@ private:
   // The acquire loop and the frames (acquire.cpp).
   device::Result<Wait> wait_ready(device::Progress &progress, bool acquiring);
   device::Result<void> start_measurement();
+  device::Result<void> start_stream();
+  device::Result<void> stop_stream();
+  device::Result<void> acquire_stream(device::Sink &sink);
+    device::Result<void> stop_run();
+  device::Result<bool> apply_mode(device::Values const &changes, WriteState &state);
   device::Result<void> arm_acquisition();
   device::Result<std::vector<device::Channel>> read_spectrum_channels(Pending const &acquisition, std::uint16_t &status);
   device::Result<std::vector<device::Channel>> read_iq_channels(Pending const &acquisition, std::uint16_t &status);
@@ -641,6 +669,11 @@ private:
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
   double display_range_db = 100;              // the plugin-side display range; the library has none (rsa.md §4)
   bool continuous = true;
+  bool iq_mode = false;                       // the mode is iq: the IQ stream, no spectrum (rsa.md §4)
+  bool streaming = false;                     // IQSTREAM_Start is in effect
+  bool stream_origin_set = false;             // the timestamp of the settings sequence's first block
+  std::uint64_t stream_origin_ticks = 0;
+  std::uint64_t stream_origin_sequence = 0;
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks (rsa.md §4)
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;
