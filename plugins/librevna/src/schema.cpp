@@ -119,7 +119,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   add(read_only(param("temperature.source", "Source temperature", Type::real, "°C", "", false), "The temperature of the source PLL."));
   add(read_only(param("temperature.lo", "LO temperature", Type::real, "°C", "", false), "The temperature of LO1."));
   add(read_only(param("temperature.cpu", "CPU temperature", Type::real, "°C", "", false), "The temperature of the MCU."));
-  Parameter clock_source = described(param("clock.source", "Reference source", Type::choice, "", "", true),
+  Parameter clock_source = described(param("clock.source", "Clock source", Type::choice, "", "", true),
                                      "The frequency reference the LibreVNA runs on.");
   clock_source.choices = {Choice{.id = "internal", .label = "Internal", .tag_value = ""},
                           Choice{.id = "external", .label = "External", .tag_value = ""},
