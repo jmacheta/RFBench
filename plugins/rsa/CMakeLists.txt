@@ -22,6 +22,10 @@ target_link_libraries(rfbench_rsa PUBLIC rfbench_device rfbench_transport ${CMAK
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_rsa PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
+if (UNIX)
+  rfbench_add_fuzzer(nmea LIBRARY rfbench_rsa INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/src/include_private")
+endif ()
+
 rfbench_add_plugin(rsa SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 

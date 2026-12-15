@@ -72,7 +72,24 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_ut_http rfbench_plugin_sim)
   gtest_discover_tests(rfbench_ut_http)
 
-  # The layer-2 hardware tests: the LibreVNA's thru division through the manager, over the librevna module
+
+  # The protocol fuzz targets send requests to a manager that loads the sim module alone: a fuzzed device.open must
+  # never reach a real instrument, so the module is copied to a directory of its own (doc/development/building_and_testing.md#fuzzing).
+  if (UNIX)
+    set(fuzz_plugins "${CMAKE_BINARY_DIR}/$<CONFIG>/fuzz_plugins")
+    add_custom_target(
+      rfbench_fuzz_sim_module
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${fuzz_plugins}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rfbench_plugin_sim>" "${fuzz_plugins}"
+      DEPENDS rfbench_plugin_sim
+      VERBATIM
+    )
+    rfbench_add_fuzzer(request LIBRARY rfbench_server DEPENDS rfbench_fuzz_sim_module DEFINITIONS "RFBENCH_FUZZ_PLUGINS=\"${fuzz_plugins}\"")
+    rfbench_add_fuzzer(request_method LIBRARY rfbench_server DEPENDS rfbench_fuzz_sim_module
+                       DEFINITIONS "RFBENCH_FUZZ_PLUGINS=\"${fuzz_plugins}\"")
+  endif ()
+
+# The layer-2 hardware tests: the LibreVNA's thru division through the manager, over the librevna module
   # (doc/server.md#tests; the advanced tier skips unless RFBENCH_RF_SETUP names librevna_thru), and the Q7k
   # noise-marker comparison over the fsh module (doc/plugins/fsh.md §5; skips unless RFBENCH_RF_SETUP names
   # fsh_input_10db and RFBENCH_FSH_HOST is set). All plugin modules share the output directory, so the manager loads

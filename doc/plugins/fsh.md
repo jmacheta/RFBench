@@ -68,7 +68,7 @@ tests and M19–M28 by the Q7k raw-SCPI probes and hardware tests, written into 
 | `*CLS;:INIT;*OPC` | starts one measurement; no reply, not checked; `*ESR?` bit 0 is set at its end |
 | `INIT:CONT ON` | the FSH sweeps by itself; sent by `acquire` at the start of a continuous watch; the watch's sweep state ends at the front panel's normal state — `INIT:CONT ON` at idle and close (§2d) |
 | `*ESR?` | integer: bit 0 operation complete; `0x3C` query, device, execution or command error |
-| `STAT:QUES?;:STAT:QUES:POW?` | two integers, e.g. `0;0` |
+| `STAT:QUES?;:STAT:QUES:POW?` | two integers, e.g. `0;0`; a number outside 0..4294967295 is a device error |
 | `STAT:QUES?;:STAT:QUES:POW?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y?;:UNIT:POW?;:SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?` | twelve values in one line, e.g. `0;0;-30;100.000000;DBM;0;0;1;IMM;POS;50.000000;INT`: the two flags, the reference level in the level unit, the display range in dB, the level unit, the three GPS state values, and the trigger source, slope, impedance and reference source; sent by the continuous status poll (§2d) |
 | `TRAC:DATA? TRACE1` | 631 comma-separated levels in the selected level unit (§4) in `FORM ASC` (the single measurement); an IEEE block `#4` + 4 digits + 631 float32 little endian + `\n` in `FORM REAL,32` (the continuous watch, §2d) |
 | `FORM REAL,32` | the trace format the continuous watch holds across its frames (§2d): written once when the watch starts reading traces and the instrument is not already in it; `FORM ASC` is written when the watch ends (idle, close) or a read is abandoned |

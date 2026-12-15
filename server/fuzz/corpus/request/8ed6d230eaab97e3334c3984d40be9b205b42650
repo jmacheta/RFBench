@@ -1,0 +1,1 @@
+{"id":10,"method":"device.write","params":{"device":"d0","changes":[["sweep.centersenter",433920000.0],["rbw.a",433920000.0],[0.0],["rbw.a",433920000.0],["rbw.aweep.center",433920000.0],[20000.0],["rbw.aweep.center",433920000.0],["rbw.a",4339200020000.0],["rbw.a",433920000.0],["rbw.aut.",false]]}}

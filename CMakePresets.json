@@ -73,6 +73,23 @@
                 "CMAKE_MODULE_LINKER_FLAGS": "--coverage",
                 "RFBENCH_WEBUI": "OFF"
             }
+        },
+        {
+            "name": "native-linux-fuzz",
+            "displayName": "[Fuzz] Linux native (clang, libFuzzer, ASan+UBSan)",
+            "description": "clang 21: the fuzz targets (fuzz/) as libFuzzer executables, the libraries with AddressSanitizer and UndefinedBehaviorSanitizer (doc/development/building_and_testing.md#fuzzing)",
+            "inherits": "native-linux",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "clang++-21",
+                "CMAKE_C_COMPILER": "clang-21",
+                "CMAKE_CXX_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -g -O1",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -g -O1",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined",
+                "RFBENCH_WEBUI": "OFF",
+                "RFBENCH_FUZZ": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -104,6 +121,12 @@
             "name": "native-linux-coverage-debug",
             "displayName": "all [Debug]",
             "configurePreset": "native-linux-coverage",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-linux-fuzz-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-linux-fuzz",
             "configuration": "Debug"
         }
     ],

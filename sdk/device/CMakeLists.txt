@@ -42,3 +42,7 @@ set_target_properties(
 if (RFBENCH_TESTS AND UNIX)
   add_subdirectory(tests)
 endif ()
+if (UNIX)
+  rfbench_add_fuzzer(address LIBRARY rfbench_device)
+  rfbench_add_fuzzer(frame LIBRARY rfbench_device)
+endif ()

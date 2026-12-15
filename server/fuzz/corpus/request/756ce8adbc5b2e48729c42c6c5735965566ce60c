@@ -1,0 +1,1 @@
+{"id":5,"method":"device.open","params":{"address":"sim:analyzer?speed=0500&seed=1"}}

@@ -1,0 +1,1 @@
+{"id":10,"method":"devic&.write","params":{"device":"d1","ces":[{"number":2,"mode":"average"},["r",false]]}}

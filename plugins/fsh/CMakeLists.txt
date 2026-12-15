@@ -21,6 +21,11 @@ target_link_libraries(rfbench_fsh PUBLIC rfbench_device rfbench_transport)
 # the module links this library and still exports only its entry point
 set_target_properties(rfbench_fsh PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
+if (UNIX)
+  rfbench_add_fuzzer(fsh_reply LIBRARY rfbench_fsh)
+  rfbench_add_fuzzer(fsh_state LIBRARY rfbench_fsh INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
+endif ()
+
 rfbench_add_plugin(fsh SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_fsh PRIVATE rfbench_fsh)
 

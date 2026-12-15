@@ -32,6 +32,11 @@ target_link_libraries(rfbench_librevna PUBLIC rfbench_device rfbench_transport P
 # the module links this library and still exports only its entry points
 set_target_properties(rfbench_librevna PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
+if (UNIX)
+  rfbench_add_fuzzer(librevna_packet LIBRARY rfbench_librevna)
+  rfbench_add_fuzzer(librevna_locator LIBRARY rfbench_librevna)
+endif ()
+
 rfbench_add_plugin(librevna SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_librevna PRIVATE rfbench_librevna)
 

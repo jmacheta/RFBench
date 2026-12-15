@@ -141,9 +141,15 @@ std::optional<double> parse_coordinate(std::string_view field) {
   return sign * (*degrees_value + (*minutes / seconds_per_minute) + (*seconds / seconds_per_hour));
 }
 
-// The flags of two questionable-status numbers (§2d); the status poll and the single measurement share it.
+// The flags of two questionable-status numbers (§2d); the status poll and the single measurement share it. A number
+// outside the 32-bit register range is a device error, not a value to convert.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the two numbers are the questionable and the power status; their names say which is which at both calls
-FshFlags flags_of(double questionable_number, double power_number) {
+Result<FshFlags> flags_of(double questionable_number, double power_number) {
+  constexpr double register_limit = 4294967295.0;
+  auto const in_range = [](double number) { return number >= 0 && number <= register_limit; }; // false for NaN
+  if (!in_range(questionable_number) || !in_range(power_number)) {
+    return std::unexpected(device_error("a status number is outside the 32-bit register range"));
+  }
   auto const questionable = static_cast<std::uint32_t>(questionable_number);
   auto const power = static_cast<std::uint32_t>(power_number);
   return FshFlags{.uncalibrated = (questionable & ((1U << 10U) | (1U << 4U))) != 0,
@@ -353,7 +359,11 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
                                           std::string{reply} + "'"));
     }
   }
-  return FshPoll{.flags = flags_of(numbers[0], numbers[1]), .ref_level = numbers[2], .display_range_db = numbers[3],
+  auto const flags = flags_of(numbers[0], numbers[1]);
+  if (!flags.has_value()) {
+    return std::unexpected(flags.error());
+  }
+  return FshPoll{.flags = *flags, .ref_level = numbers[2], .display_range_db = numbers[3],
                  .unit = std::string{parts[poll_unit_field]}, .gps_receiver = numbers[poll_gps_receiver_number] != 0,
                  .gps_connected = numbers[poll_gps_connected_number] != 0,
                  .gps_correction = numbers[poll_gps_correction_number],

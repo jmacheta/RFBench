@@ -598,6 +598,16 @@ std::vector<std::string> ids_of(std::vector<FshTransducerFile> const &files, std
   return out;
 }
 
+// Fuzzing found status numbers beyond the 32-bit register range (plugins/fsh/fuzz/regressions/fsh_reply): the
+// conversion of them was undefined behaviour; they are device errors.
+TEST(Fsh, AStatusNumberOutsideTheRegisterRangeIsADeviceError) {
+  for (std::string_view const reply : {"22222222222;2", "3;9999999999", "8888848888;4", "3;33333333333"}) {
+    auto const flags = fsh_flags(reply);
+    ASSERT_FALSE(flags.has_value()) << reply;
+    EXPECT_EQ(flags.error().code, Code::device_error) << reply;
+  }
+}
+
 TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   std::string const example =
       "1000000000.000000;10000000.000000;100000.000000;0;1000.000000;0;RMS;WRIT;1;-40;0.000000;10.000000;0;0;0.250000;1;IMM;NEG;50."

@@ -41,6 +41,10 @@ set_target_properties(
   rfbench_transport PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
 )
 
+if (UNIX)
+  rfbench_add_fuzzer(scpi LIBRARY rfbench_transport INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
+endif ()
+
 if (RFBENCH_TESTS AND UNIX)
   add_executable(rfbench_ut_transport tests/ut_transport.cpp)
   target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)

@@ -9,6 +9,8 @@ endif ()
 include(cmake/requirements.cmake)
 include(cmake/static_analysis.cmake)
 include(cmake/rfbench_plugin.cmake)
+include(cmake/fuzz.cmake)
+option(RFBENCH_FUZZ "Build the libFuzzer targets of the fuzz/ directories (clang only)" OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
 # One directory per component; each one builds its own tests (doc/development/building_and_testing.md).
 add_subdirectory(sdk)

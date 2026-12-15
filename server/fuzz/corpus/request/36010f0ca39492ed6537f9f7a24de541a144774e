@@ -1,0 +1,1 @@
+{"id":-13,"method":"measure.set","params":{"device":"d1","stream":"sweeP","tracegcount":4,"excursion":1.0,"mWrkers":[{"number":1,"x":1000000.0}],"memory_math":"none"}}

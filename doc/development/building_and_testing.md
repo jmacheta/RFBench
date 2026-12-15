@@ -41,3 +41,21 @@ The preset `native-linux-coverage` (gcc, Debug, `--coverage -fprofile-update=ato
 Build and run the offline tests with `cmake --build --preset native-linux-coverage-debug` and `ctest --preset native-linux-coverage -LE "hardware|hardware_rf|hw_long" -j8`,
 then `gcovr -r . --object-directory build/native-linux-coverage --exclude 'build/.*' --exclude '\.cpm-cache/.*' --exclude '.*/tests/.*' --exclude '.*/fuzz/.*' --exclude 'webui/.*' --html-details build/coverage/index.html --print-summary`.
 The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.all=true --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
+
+## Fuzzing
+
+The preset `native-linux-fuzz` (clang 21, Debug, AddressSanitizer and UndefinedBehaviorSanitizer) builds the libFuzzer
+targets: `cmake --preset native-linux-fuzz && cmake --build --preset native-linux-fuzz-debug`. Each target is
+`<dir>/fuzz/fuzz_<name>.cpp`, built as `build/native-linux-fuzz/Debug/rfbench_fuzzer_<name>`. One target runs for five
+minutes (parsers) or fifteen (protocol and state machines):
+`build/native-linux-fuzz/Debug/rfbench_fuzzer_fsh_reply build/native-linux-fuzz/fuzzing/fsh_reply/corpus plugins/fsh/fuzz/corpus/fsh_reply -max_total_time=300 -workers=4 -jobs=4`.
+The first directory receives the grown corpus (under `build/`, not in git); the second is the committed seed corpus.
+
+Seeds are `<dir>/fuzz/corpus/<name>/`, small files minimised with `-merge=1`. Every finding is stored as
+`<dir>/fuzz/regressions/<name>/<short-name>`. Every preset builds `rfbench_fuzz_replay_<name>`, which runs both
+directories through the target without libFuzzer; the ctest label `fuzz_replay` runs them in `ctest --preset native-linux`.
+
+A finding becomes a test: minimise it (`-minimize_crash=1 -exact_artifact_path=<file>`), store it in regressions, add a
+gtest in the unit tests of the library that feeds exactly those bytes and asserts the documented result, check that it
+fails on the unfixed code, then fix the function where the bug is. The protocol targets load only the sim module, from
+`build/<config>/fuzz_plugins`, so a fuzzed `device.open` cannot reach an instrument.

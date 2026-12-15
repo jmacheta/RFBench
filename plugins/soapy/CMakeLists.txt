@@ -27,6 +27,10 @@ set_target_properties(rfbench_soapy PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_
 rfbench_add_plugin(soapy SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_soapy PRIVATE rfbench_soapy)
 
+if (UNIX)
+  rfbench_add_fuzzer(soapy_strings LIBRARY rfbench_soapy INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/src/include_private")
+endif ()
+
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_soapy tests/ut_soapy.cpp)
   target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy GTest::gtest_main)
