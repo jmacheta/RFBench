@@ -152,6 +152,24 @@ struct IQBLK_ACQINFO {
 };
 
 static_assert(sizeof(IQBLK_ACQINFO) == 32);
+
+// The IQ stream of the IQ mode (rsa.md §4 IQ mode): the output destination and type, the block info and the status bits.
+enum IQSOUTDEST { IQSOD_CLIENT = 0 };
+enum IQSOUTDTYPE { IQSODT_SINGLE = 0 };
+constexpr std::uint32_t IQSTRM_STATUS_OVERRANGE = 1U << 0U;
+constexpr std::uint32_t IQSTRM_STATUS_XFER_DISCONTINUITY = 1U << 1U;
+constexpr std::uint32_t IQSTRM_STATUS_IBUFF75PCT = 1U << 2U;
+constexpr std::uint32_t IQSTRM_STATUS_IBUFFOVFLOW = 1U << 3U;
+constexpr std::uint32_t IQSTRM_STATUS_OBUFF75PCT = 1U << 4U;
+constexpr std::uint32_t IQSTRM_STATUS_OBUFFOVFLOW = 1U << 5U;
+struct IQSTRMIQINFO {
+  std::uint64_t timestamp;
+  int triggerCount;
+  int *triggerIndices;
+  double scaleFactor;
+  std::uint32_t acqStatus;
+};
+static_assert(sizeof(IQSTRMIQINFO) == 40);
 static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 &&
               sizeof(DEVICE_INFO) == 600 && sizeof(POWER_INFO) == 24);
 static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
@@ -219,6 +237,18 @@ ReturnStatus IQBLK_WaitForIQDataReady(int, bool *);
 ReturnStatus IQBLK_GetIQData(float *, int *, int);
 ReturnStatus IQBLK_FinishedIQData();
 ReturnStatus IQBLK_GetIQAcqInfo(IQBLK_ACQINFO *);
+ReturnStatus IQSTREAM_GetMaxAcqBandwidth(double *);
+ReturnStatus IQSTREAM_GetMinAcqBandwidth(double *);
+ReturnStatus IQSTREAM_SetAcqBandwidth(double);
+ReturnStatus IQSTREAM_GetAcqParameters(double *, double *);
+ReturnStatus IQSTREAM_SetOutputConfiguration(IQSOUTDEST, IQSOUTDTYPE);
+ReturnStatus IQSTREAM_SetIQDataBufferSize(int);
+ReturnStatus IQSTREAM_GetIQDataBufferSize(int *);
+ReturnStatus IQSTREAM_Start();
+ReturnStatus IQSTREAM_Stop();
+ReturnStatus IQSTREAM_WaitForIQDataReady(int, bool *);
+ReturnStatus IQSTREAM_GetIQData(void *, int *, IQSTRMIQINFO *);
+void IQSTREAM_ClearAcqStatus();
 ReturnStatus TRIG_SetTriggerMode(TriggerMode);
 ReturnStatus TRIG_GetTriggerMode(TriggerMode *);
 ReturnStatus TRIG_SetTriggerSource(TriggerSource);
@@ -308,6 +338,18 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(IQBLK_GetIQData)                                                                                                                                 \
   X(IQBLK_FinishedIQData)                                                                                                                            \
   X(IQBLK_GetIQAcqInfo)                                                                                                                              \
+  X(IQSTREAM_GetMaxAcqBandwidth)                                                                                                                     \
+  X(IQSTREAM_GetMinAcqBandwidth)                                                                                                                     \
+  X(IQSTREAM_SetAcqBandwidth)                                                                                                                        \
+  X(IQSTREAM_GetAcqParameters)                                                                                                                       \
+  X(IQSTREAM_SetOutputConfiguration)                                                                                                                 \
+  X(IQSTREAM_SetIQDataBufferSize)                                                                                                                    \
+  X(IQSTREAM_GetIQDataBufferSize)                                                                                                                    \
+  X(IQSTREAM_Start)                                                                                                                                  \
+  X(IQSTREAM_Stop)                                                                                                                                   \
+  X(IQSTREAM_WaitForIQDataReady)                                                                                                                     \
+  X(IQSTREAM_GetIQData)                                                                                                                              \
+  X(IQSTREAM_ClearAcqStatus)                                                                                                                         \
   X(TRIG_SetTriggerMode)                                                                                                                             \
   X(TRIG_GetTriggerMode)                                                                                                                             \
   X(TRIG_SetTriggerSource)                                                                                                                           \

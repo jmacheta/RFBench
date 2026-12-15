@@ -1102,6 +1102,18 @@ TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWri
   EXPECT_DOUBLE_EQ(fake().attenuator, -10.0);
 }
 
+TEST_F(Rsa, ARsaWriteSendsSetSettingsAfterSetCenterFreqWhateverTheEntryOrder) {
+  open();
+  fake().clear_calls();
+  written({{Id{"sweep.points"}, Value{std::int64_t{1001}}}, {Id{"sweep.span"}, Value{1e6}}, {Id{"sweep.center"}, Value{3e9}}});
+  auto const &calls = fake().calls();
+  auto const center = position(calls, "CONFIG_SetCenterFreq");
+  auto const settings = position(calls, "SPECTRUM_SetSettings");
+  ASSERT_GE(center, 0);
+  ASSERT_GE(settings, 0);
+  EXPECT_LT(center, settings);
+}
+
 TEST_F(Rsa, ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings) {
   open();
   ASSERT_TRUE(acquire_until(1).has_value()); // spectrum enabled, device running

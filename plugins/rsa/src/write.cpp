@@ -834,6 +834,12 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
 
   // The calls with entries left are sent.
   std::erase_if(state.calls, [](WriteCall const &call) { return call.entries.empty(); });
+  // SPECTRUM_SetSettings goes after CONFIG_SetCenterFreq, whatever the entry order: a wide span is valid only at the new center.
+  auto const center_at = std::ranges::find(state.calls, WriteCallKind::center, &WriteCall::kind);
+  auto const settings_at = std::ranges::find(state.calls, WriteCallKind::settings, &WriteCall::kind);
+  if (center_at != state.calls.end() && settings_at < center_at) {
+    std::rotate(settings_at, settings_at + 1, center_at + 1);
+  }
   bool const needs_call = std::ranges::any_of(state.calls, [](WriteCall const &call) { return has_call(call.kind); });
 
   // Step 2.
