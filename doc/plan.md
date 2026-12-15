@@ -838,6 +838,7 @@ Extensions:
   settings and their refusals, the legacy migration, the per-trace header, the store's trace), Vitest for the panel
   models and Playwright e2e (`traces.spec.ts`: the Traces tab, overlay vs split, a marker on trace 2); each new test
   break-checked once.
+- Q12: fuzzing of the parsers of untrusted input; every finding a regression test. [x] a6a4adb (2026-12-15)
 - Q13: code coverage measurement and the report of the real gaps. [x] ea768b9 (2026-12-15)
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
