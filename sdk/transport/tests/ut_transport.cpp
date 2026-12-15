@@ -55,9 +55,10 @@ public:
     EXPECT_TRUE(reply.ends_with(delimiter));
     return reply;
   }
-  void discard_input() override {}
+  void discard_input() override { ++discarded; }
 
   std::vector<std::string> replies;
+  int discarded = 0;
 };
 
 /**
@@ -105,6 +106,34 @@ TEST(Recording, ReplaysWhatWasRecorded) {
   EXPECT_EQ((*replayed)->read_until("ch> ", 1s).value(), "version\r\ntinySA4_v1.4\r\nch> ");
   ASSERT_TRUE((*replayed)->write("\r").has_value());
   EXPECT_EQ((*replayed)->read_until("ch> ", 1s).value(), std::string("\xFF\x00garbage\r\nch> ", 15)); // bytes that are no UTF-8
+}
+
+TEST(Recording, DiscardInputReachesTheStreamAndWritesNoLine) {
+  // stream.hpp: discard_input drops the bytes that arrived; the recording passes it on and writes no line for it.
+  auto const file = temporary("discard.jsonl");
+  auto inner = std::make_unique<ScriptedStream>();
+  ScriptedStream const *const wrapped = inner.get();
+  {
+    auto recorder = rfbench::transport::record(std::move(inner), file);
+    ASSERT_TRUE(recorder.has_value());
+    (*recorder)->discard_input();
+    EXPECT_EQ(wrapped->discarded, 1);
+  }
+  std::ifstream input{file};
+  std::string line;
+  int lines = 0;
+  while (std::getline(input, line)) {
+    ++lines;
+  }
+  EXPECT_EQ(lines, 1); // the header only
+}
+
+TEST(Recording, ARecordingRefusesAFileItCannotCreate) {
+  // stream.hpp: record returns why the file cannot be written.
+  auto const file = temporary("no_such_folder/round.jsonl");
+  auto const refused = rfbench::transport::record(std::make_unique<ScriptedStream>(), file);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().message, "cannot write the recording " + file.string());
 }
 
 TEST(Recording, ReplayRefusesWhatTheRecordingLacks) {

@@ -569,4 +569,104 @@ TEST(DeviceRunner, AnAcquireCancelledByCloseIsNotLogged) {
   EXPECT_EQ(harness.rec->last("closed")->text, "requested");
 }
 
+TEST(DeviceRunner, ABusyUntilIsTheExpectedEndTheCallIsJudgedBy) {
+  // device model §8: a heartbeat moves the expected end to the later of now + 30 s and the last busy_until.
+  Harness harness;
+  std::atomic<bool> release{false};
+  harness.dev->acquire_fn = [&release](Sink &sink) -> Result<void> {
+    sink.busy_until(SteadyTime{} + 100s, "scanning");
+    while (!release && sink.stop_requested() == StopReason::none) {
+      std::this_thread::sleep_for(2ms);
+    }
+    return {};
+  };
+
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("busy") >= 1; }));
+  harness.clock.advance(105s); // past now + 30 s, but inside the 10 s grace after the busy end
+  std::this_thread::sleep_for(150ms); // several watchdog passes
+  EXPECT_EQ(harness.rec->count("unresponsive"), 0U);
+  harness.clock.advance(10s); // 115 s: past the busy end + 10 s
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("unresponsive") >= 1; }));
+  auto const first = harness.rec->last("unresponsive");
+  ASSERT_TRUE(first->time.has_value());
+  EXPECT_EQ(*first->time, SteadyTime{} + 100s); // since: the busy end the plugin reported (§8)
+  release = true;
+}
+
+TEST(DeviceRunner, AnAcquireReportIsSweepProgressAndAHeartbeat) {
+  // device model §4.5: report during acquire is sweep progress; §8: it is a heartbeat.
+  Harness harness;
+  std::atomic<bool> report_now{false};
+  std::atomic<bool> release{false};
+  harness.dev->acquire_fn = [&report_now, &release](Sink &sink) -> Result<void> {
+    while (!release && sink.stop_requested() == StopReason::none) {
+      if (report_now.exchange(false)) {
+        sink.report(0.5, "sweeping");
+      }
+      std::this_thread::sleep_for(2ms);
+    }
+    return {};
+  };
+
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
+  harness.clock.advance(25s);
+  report_now = true;
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("progress") >= 1; }));
+  auto const progress = harness.rec->last("progress");
+  ASSERT_TRUE(progress.has_value());
+  EXPECT_EQ(progress->number, 0U); // acquire's progress is operation 0 (§8)
+  EXPECT_EQ(progress->text, "sweeping");
+  ASSERT_EQ(progress->values.size(), 1U);
+  EXPECT_EQ(std::get<double>(progress->values[0].second), 0.5);
+  // The report moved the expected end to 25 s + 30 s = 55 s: silent at 45 s, unresponsive past 65 s.
+  harness.clock.advance(20s);
+  std::this_thread::sleep_for(150ms); // several watchdog passes
+  EXPECT_EQ(harness.rec->count("unresponsive"), 0U);
+  harness.clock.advance(20s);
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("unresponsive") >= 1; }));
+  auto const first = harness.rec->last("unresponsive");
+  ASSERT_TRUE(first->time.has_value());
+  EXPECT_EQ(*first->time, SteadyTime{} + 55s);
+  release = true;
+}
+
+TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
+  // device model §4.5 and §8: changed emits its values with the sequence it carries; the runner keeps that sequence for
+  // the values it emits with none of their own, such as the read when a watch starts.
+  Harness harness;
+  harness.dev->read_fn = [](std::span<const Id>, Progress &) -> Result<Values> {
+    return Values{{Id{"x"}, Value{1.0}}};
+  };
+  std::atomic<bool> changed_once{false};
+  harness.dev->acquire_fn = [&changed_once, rec = harness.rec](Sink &sink) -> Result<void> {
+    if (!changed_once.exchange(true)) {
+      sink.changed(Values{{Id{"x"}, Value{2.0}}}, 7);
+    }
+    StopReason reason = StopReason::none;
+    while ((reason = sink.stop_requested()) == StopReason::none) {
+      std::this_thread::sleep_for(1ms);
+    }
+    rec->add(Entry{.kind = "stop", .text = stop_name(reason)});
+    return {};
+  };
+
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("values") >= 2; }));
+  EXPECT_EQ(harness.rec->of("values")[1].number, 7U);
+
+  harness.runner->unwatch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("stop") >= 1; }));
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("values") >= 3; }));
+  auto const reread = harness.rec->of("values")[2];
+  EXPECT_EQ(reread.number, 7U); // the read of the new watch carries the device's last sequence (§8)
+  ASSERT_EQ(reread.values.size(), 1U);
+  EXPECT_EQ(std::get<double>(reread.values[0].second), 1.0);
+}
+
 } // namespace

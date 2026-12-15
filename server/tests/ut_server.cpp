@@ -619,6 +619,15 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
   EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
 }
 
+TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
+  // doc/protocol.md#delivery: a stream set to none gets no frames, not even one already waiting.
+  SendQueue queue;
+  queue.set_streams("d1", {{"spectrum", "latest"}});
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("held"));
+  queue.set_streams("d1", {{"spectrum", "none"}});
+  EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
+}
+
 TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -916,6 +925,35 @@ TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
   ASSERT_TRUE(done.has_value());
   EXPECT_EQ((*done)["operation"], operation);
   ASSERT_TRUE(done->contains("error")) << done->dump();
+  EXPECT_EQ((*done)["error"]["code"], "cancelled");
+}
+
+TEST_F(Server, ACancelByAClientThatIsNotTheControllerIsRefused) {
+  // doc/protocol.md#methods: operation.cancel needs control.
+  ClientId const controller = hello();
+  ClientId const watcher = hello();
+  std::string const device = open_device(controller, "sim:analyzer?speed=1"); // the self test takes 5 s
+  ASSERT_FALSE(device.empty());
+  take_control(controller, device);
+  manager->request(controller, request(6, "device.run", {{"device", device}, {"action", "self_test"}}));
+  auto const started = wait_answer(*manager, controller, 6);
+  ASSERT_TRUE(started.has_value());
+  ASSERT_TRUE(started->contains("result")) << started->dump();
+  std::string const operation = (*started)["result"]["operation"];
+
+  manager->request(watcher, request(6, "operation.cancel", {{"operation", operation}}));
+  auto const refused = wait_answer(*manager, watcher, 6);
+  ASSERT_TRUE(refused.has_value());
+  ASSERT_TRUE(refused->contains("error")) << refused->dump();
+  EXPECT_EQ((*refused)["error"]["code"], "not_controller");
+
+  // The controller's cancel still ends the operation.
+  manager->request(controller, request(7, "operation.cancel", {{"operation", operation}}));
+  auto const cancelled = wait_answer(*manager, controller, 7);
+  ASSERT_TRUE(cancelled.has_value());
+  ASSERT_TRUE(cancelled->contains("result")) << cancelled->dump();
+  auto const done = wait_event(*manager, controller, "operation.done");
+  ASSERT_TRUE(done.has_value());
   EXPECT_EQ((*done)["error"]["code"], "cancelled");
 }
 
@@ -1639,6 +1677,106 @@ TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
   ASSERT_TRUE(excursion.has_value());
   ASSERT_TRUE(excursion->contains("error")) << excursion->dump();
   EXPECT_EQ((*excursion)["error"]["message"], "excursion is not a number of at least 0");
+}
+
+TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
+  // doc/protocol.md#layer-2: device_trace_mode is present when the device's trace mode is not clear_write and a trace processes.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  watch(client, device);
+  manager->request(client, request(120, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 120).has_value());
+  auto const clear = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["count"].get<int>() >= 2;
+  });
+  ASSERT_TRUE(clear.has_value());
+  EXPECT_FALSE((*clear)["measure"].contains("device_trace_mode"));
+
+  manager->request(client, request(121, "device.write",
+                                   {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"trace[1].mode", "average"})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 121).has_value());
+  auto const averaged = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("device_trace_mode");
+  });
+  ASSERT_TRUE(averaged.has_value());
+  EXPECT_EQ((*averaged)["measure"]["device_trace_mode"], "average");
+}
+
+TEST_F(Server, ASecondMeasureSetReplacesTheSettingsOfTheSameStream) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  manager->request(client, request(130, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 4}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 130).has_value());
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["average_count"] == 4;
+  }).has_value());
+
+  manager->request(client, request(131, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "average"}, {"average_count", 2}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 131).has_value());
+  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["average_count"] == 2;
+  }).has_value());
+}
+
+TEST_F(Server, MeasureLoadWithoutAFileIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(140, "measure.load", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}}));
+  auto const answer = wait_answer(*manager, client, 140);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "file is missing");
+}
+
+TEST_F(Server, MeasureLoadChecksUnitsOnlyAgainstAFrameTheDeviceHas) {
+  // doc/protocol.md#memory-slots: the unit is checked against the device's last frame on the stream, and none is checked
+  // while the device has no frame yet.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(141, "measure.load",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"slot", "MEM1"},
+                                    {"file", frame_file(load_test_frame("spectrum", "trace[1]", "dBµV"))}}));
+  auto const answer = wait_answer(*manager, client, 141);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+}
+
+TEST_F(Server, MeasureLoadFitsAChannelTheDevicesLastFrameLacks) {
+  // doc/protocol.md#memory-slots: a channel the device's last frame does not carry is not checked against it.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  manager->request(client, request(150, "device.unwatch", {{"device", device}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 150).has_value());
+  // Trace 2 comes on after the last frame was taken: the frame has trace[1] only.
+  manager->request(client, request(151, "device.write",
+                                   {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"trace[2].enabled", true})})}}));
+  auto const written = wait_answer(*manager, client, 151);
+  ASSERT_TRUE(written.has_value());
+  ASSERT_TRUE(written->contains("result")) << written->dump();
+  manager->request(client, request(152, "measure.load",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"slot", "MEM1"},
+                                    {"file", frame_file(load_test_frame("spectrum", "trace[2]", "dBµV"))}}));
+  auto const answer = wait_answer(*manager, client, 152);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
 }
 
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {

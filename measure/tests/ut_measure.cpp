@@ -1147,4 +1147,112 @@ TEST(Measure, AnXMarkerWithANonFiniteXIsRefused) {
   EXPECT_EQ(rfbench::measure::check(infinite, channels).value_or(""), "marker m1: x is not a finite number");
 }
 
+TEST(Measure, APeakRightOfTheHighestPeakAndPeakLeftOfTheLowestEdgeAreNotFound) {
+  // doc/measurement.md#markers: peak_right and peak_left are not found when no peak is left on their side.
+  auto const falling = markers(frame({-10, -20, -30}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_right, "m1")});
+  EXPECT_TRUE(falling[0].found);
+  EXPECT_FALSE(falling[1].found);
+  auto const rising = markers(frame({-30, -20, -10}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_left, "m1")});
+  EXPECT_TRUE(rising[0].found);
+  EXPECT_FALSE(rising[1].found);
+}
+
+TEST(Measure, AMarkerOfAMarkerThatIsNotFoundIsNotFound) {
+  // doc/measurement.md#markers: a marker whose of is not found is not found either.
+  MarkerSpec outside = marker("m1", MarkerKind::x);
+  outside.x = 1e9; // beyond the frame's x range of 0..2 Hz
+  // The frame rises to the right, so a search from x = 0 would find its peak at x = 2.
+  auto const readouts = markers(frame({-30, -20, -10}), {outside, marker("m2", MarkerKind::peak_right, "m1")});
+  EXPECT_FALSE(readouts[0].found);
+  EXPECT_FALSE(readouts[1].found);
+}
+
+TEST(Measure, AMarkerOfAnotherChannelIsNotFound) {
+  // doc/measurement.md#markers: an of that resolves to another channel is not found.
+  auto both = std::make_shared<Frame>(*frame({-10, -20, -30}));
+  both->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm", .data = std::vector<float>{-30, -20, -10}});
+  MarkerSpec first = marker("m1", MarkerKind::peak);
+  first.channel = "trace[1]";
+  MarkerSpec second = marker("m2", MarkerKind::peak_right, "m1");
+  second.channel = "trace[2]";
+  auto const readouts = markers(both, {first, second});
+  EXPECT_TRUE(readouts[0].found);
+  EXPECT_FALSE(readouts[1].found);
+}
+
+TEST(Measure, AVoltChannelSearchesInDecibels) {
+  // doc/measurement.md#markers: a V unit compares as 20·log10; a drop of 6 dB from 0.45 V is 0.1 V, below 0.25 V.
+  auto const readouts = markers(frame({0.5F, 0.1F, 0.45F}, "V"),
+                                {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")}, std::nullopt, 6);
+  ASSERT_TRUE(readouts[0].found);
+  ASSERT_TRUE(readouts[0].y.has_value());
+  EXPECT_NEAR(*readouts[0].y, 0.5, 1e-6); // read in the unit
+  EXPECT_TRUE(readouts[1].found);
+  EXPECT_EQ(readouts[1].x, 2.0);
+}
+
+TEST(Measure, AnIntegerProvenanceValueIsANumber) {
+  // doc/measurement.md#markers: the RBW of the provenance is read as a number whether the device sent it as an integer or a real.
+  auto input = std::make_shared<Frame>(*frame({-10, -20, -30}));
+  device::Schema tags;
+  device::Parameter rbw;
+  rbw.id = "rbw";
+  rbw.tag = "spectrum.rbw";
+  rbw.type = device::Type::real;
+  tags.parameters = {rbw};
+  input->provenance = {{"rbw", std::int64_t{1}}}; // a point spacing of 1 Hz is above RBW / 2
+  auto const specs = std::vector<MarkerSpec>{marker("m1", MarkerKind::peak)};
+  auto const readouts = rfbench::measure::evaluate_markers(*input, tags, specs, places_of(specs, *input, TraceMode::clear_write), 0);
+  ASSERT_EQ(readouts.size(), 1U);
+  EXPECT_EQ(readouts[0].warnings, std::vector<std::string>{"point spacing above RBW / 2"});
+}
+
+TEST(Measure, ANextPeakOfAMarkerOffAPeakSearchesBelowItsLevel) {
+  // doc/measurement.md#markers: when of is not a peak, next_peak takes the first peak below its level.
+  MarkerSpec at_one = marker("m1", MarkerKind::x);
+  at_one.x = 1;
+  auto const readouts = markers(frame({-5, -20, -10, -30, -25}), {at_one, marker("m2", MarkerKind::next_peak, "m1")});
+  ASSERT_TRUE(readouts[1].found);
+  EXPECT_EQ(readouts[1].x, 4.0); // the peak at -25, the first of the peaks below -20 (-5 and -10 are above it)
+}
+
+TEST(Measure, ANextPeakDoesNotCountAPeakThatRisesAboveItBeforeItFalls) {
+  // doc/measurement.md#markers: a side counts only when the level falls E below the peak before it rises above the peak.
+  auto const readouts = markers(frame({-40, -5, -12, -10, -30}),
+                                {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")}, std::nullopt, 6);
+  ASSERT_TRUE(readouts[0].found);
+  EXPECT_FALSE(readouts[1].found); // the peak at -10 has -5 above it on its left, before the -40 that would fall 6 dB
+}
+
+TEST(Measure, APeakRightIsTheNearestPeakThatStandsOut) {
+  // doc/measurement.md#markers: peak_right is the local maximum nearest to the right of of's x that stands out.
+  MarkerSpec at_zero = marker("m1", MarkerKind::x);
+  at_zero.x = 0;
+  auto const readouts = markers(frame({-30, -10, -30, -5, -30}), {at_zero, marker("m2", MarkerKind::peak_right, "m1")}, std::nullopt, 6);
+  ASSERT_TRUE(readouts[1].found);
+  EXPECT_EQ(readouts[1].x, 1.0); // the peak at -5 lies farther, at x = 3
+}
+
+TEST(Measure, AMarkerNamingAChannelReadsTheFirstDeliveredChannelWithThatId) {
+  // doc/measurement.md#markers: a channel given on a marker selects the first delivered channel with that id.
+  Settings settings;
+  settings.traces[1].mode = TraceMode::average;
+  settings.traces[1].count = 2;
+  MarkerSpec named = marker("m1", MarkerKind::peak);
+  named.channel = "trace[1]";
+  named.trace_no = 2;
+  MarkerSpec by_trace = marker("m2", MarkerKind::peak);
+  by_trace.trace_no = 2;
+  settings.markers = {named, by_trace};
+  Processor processor{settings};
+  std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
+  auto const result = processor.process(frame({-30}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 2U);
+  ASSERT_TRUE(result->markers[0].y.has_value());
+  EXPECT_NEAR(*result->markers[0].y, -30.0, 1e-3); // trace 1's own channel, the last frame as delivered
+  ASSERT_TRUE(result->markers[1].y.has_value());
+  EXPECT_NEAR(*result->markers[1].y, 10.0 * std::log10(0.0505), 0.01); // trace 2's power average of -10 and -30 dBm
+}
+
 } // namespace
