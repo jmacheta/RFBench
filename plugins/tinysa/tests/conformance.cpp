@@ -104,7 +104,7 @@ std::vector<Fixture> fixtures() {
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open (tinysa.md §5)"},
       {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes (tinysa.md §5)"},
       {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one scan (tinysa.md §5)"},
-      {Check::stop, "cancel", "the tinySA has no action: its scan is acquire (tinysa.md §2b)"},
+      {Check::stop, "cancel", "its only action, single_sweep, arms one scan and returns; it has no long-running, cancellable action (tinysa.md §4)"},
   };
   return {fixture};
 }

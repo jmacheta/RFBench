@@ -117,7 +117,7 @@ std::vector<Fixture> fixtures() {
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open (fsh.md §5)"},
       {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes (fsh.md §5)"},
       {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one sweep (fsh.md §5)"},
-      {Check::stop, "cancel", "the FSH's marker actions run a sweep and are not cancellable here (fsh.md §4)"},
+      {Check::stop, "cancel", "the marker actions are long-running and cancellable (fsh.md §4); no recording holds one cancelled (fsh.md §5)"},
   };
   return {fixture};
 }

@@ -13,6 +13,15 @@
 
 namespace {
 
+// A closed device's disconnect runs on a thread of its own, which calls the fake until it ends (rsa_device.cpp); the suite
+// waits for it before the fake is reset or read, and when the test binary ends.
+void settle() { (void)rfbench::plugins::rsa::wait_until_released(std::chrono::seconds{5}); }
+
+class Settle final : public testing::Environment {
+public:
+  void TearDown() override { settle(); }
+};
+
 using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 using rfbench::device::Value;
@@ -43,20 +52,27 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
 
 std::vector<Fixture> fixtures() {
   static rfbench::device::SteadyClock const clock;
+  [[maybe_unused]] static bool const settled = [] {
+    testing::AddGlobalTestEnvironment(new Settle);
+    return true;
+  }();
 
   Fixture fixture;
   fixture.label = "rsa";
   fixture.name = "rsa";
   fixture.module = RFBENCH_UT_MODULE_RSA;
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    settle();
     fake().reset();
     fake().settings.vbw = 1000.0; // the fake starts with VBW 0, outside the range the library reports (rsa.md §4)
     return rfbench::plugins::rsa::open_rsa(make_api(), "B010676", host, progress, clock);
   };
-  fixture.sent = [] { return fake().calls(); };
+  fixture.sent = [] {
+    settle();
+    return fake().calls();
+  };
   fixture.read_only = read_only_commands();
   fixture.x_units = {{"spectrum", "Hz"}};
-  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md §4 (ref_level)"};
   fixture.shapes_data_deviations = {{"ref_level", true, "rsa.md §4: ref_level sets the input range"}};
   fixture.safe_writes = {
       {"attenuation.auto", Value{false}, std::nullopt, "rsa.md §4"},

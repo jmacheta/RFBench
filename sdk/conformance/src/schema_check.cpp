@@ -1,6 +1,7 @@
 // Check 1: the schema of the device against device model §3, §5 and §7, and the call that reads its level unit.
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -19,51 +20,77 @@ using device::Parameter;
 using device::Schema;
 using device::Type;
 
-// One row of device model §5: the tag, the ids it may carry (trace and transducer indices are written [n]), its unit ("*"
-// when it varies), and its shapes_data (1 yes, 0 no, -1 set by the fixture, as ref_level is).
+// One id of a tag and its unit (device model §5): "*" when the unit varies, "" when the id has none.
+struct IdRow {
+  std::string_view id;
+  std::string_view unit;
+};
+
+// One row of device model §5: the tag, the ids it may carry (indices are written [n], except the fixed trace[1]), and its
+// shapes_data (1 yes, 0 no, -1 set by the fixture, as ref_level is).
 struct TagRow {
   std::string_view tag;
-  std::vector<std::string_view> ids;
-  std::string_view unit;
+  std::vector<IdRow> ids;
   int shapes;
 };
 
+/**
+ * The rows of device model §5, one per tag.
+ *
+ * @return the table, built once
+ */
 std::vector<TagRow> const &tag_table() {
   static std::vector<TagRow> const table{
-      {"spectrum.start", {"sweep.start"}, "Hz", 1},
-      {"spectrum.stop", {"sweep.stop"}, "Hz", 1},
-      {"spectrum.center", {"sweep.center"}, "Hz", 1},
-      {"spectrum.span", {"sweep.span"}, "Hz", 1},
-      {"spectrum.points", {"sweep.points"}, "", 1},
-      {"spectrum.rbw", {"rbw"}, "Hz", 1},
-      {"spectrum.vbw", {"vbw"}, "Hz", 1},
-      {"spectrum.enbw_ratio", {"enbw_ratio"}, "", 0},
-      {"spectrum.detector", {"detector", "trace[n].detector"}, "", 1},
-      {"spectrum.trace_mode", {"trace[n].mode"}, "", 1},
-      {"spectrum.average_count", {"trace[n].average_count"}, "", 1},
-      {"spectrum.trace_enabled", {"trace[n].enabled"}, "", 1},
-      {"spectrum.sweep_time", {"sweep_time"}, "s", 1},
-      {"spectrum.level_unit", {"unit.power"}, "", 1},
-      {"spectrum.ref_level", {"ref_level"}, "*", -1},
-      {"spectrum.display_range", {"display.range"}, "dB", 0},
-      {"spectrum.attenuation", {"attenuation"}, "dB", 1},
-      {"spectrum.preamp", {"preamp"}, "", 1},
-      {"spectrum.continuous", {"continuous"}, "", 0},
-      {"spectrum.trigger", {"trigger.mode", "trigger.source", "trigger.level", "trigger.slope", "trigger.position"}, "*", 1},
-      {"correction.transducer", {"correction.transducer[n].state", "correction.transducer[n].select", "correction.transducer[n].unit"}, "", 1},
-      {"device.position", {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}, "*", 0},
-      {"device.mode", {"mode"}, "", 1},
-      {"generator.frequency", {"generator.frequency"}, "Hz", 1},
-      {"generator.level", {"generator.level"}, "dBm", 1},
-      {"generator.output", {"generator.output"}, "", 1},
-      {"vna.if_bandwidth", {"if_bandwidth"}, "Hz", 1},
-      {"vna.parameters", {"s_parameters.select"}, "", 1},
-      {"vna.calibration", {"calibration.active"}, "", 1},
+      {"spectrum.start", {{"sweep.start", "Hz"}}, 1},
+      {"spectrum.stop", {{"sweep.stop", "Hz"}}, 1},
+      {"spectrum.center", {{"sweep.center", "Hz"}}, 1},
+      {"spectrum.span", {{"sweep.span", "Hz"}}, 1},
+      {"spectrum.points", {{"sweep.points", ""}}, 1},
+      {"spectrum.rbw", {{"rbw", "Hz"}}, 1},
+      {"spectrum.vbw", {{"vbw", "Hz"}}, 1},
+      {"spectrum.enbw_ratio", {{"enbw_ratio", ""}}, 0},
+      {"spectrum.detector", {{"detector", ""}, {"trace[n].detector", ""}}, 1},
+      {"spectrum.trace_mode", {{"trace[1].mode", ""}}, 1},
+      {"spectrum.average_domain", {}, 0},
+      {"spectrum.average_count", {{"trace[1].average_count", ""}}, 1},
+      {"spectrum.trace_enabled", {{"trace[n].enabled", ""}}, 1},
+      {"spectrum.sweep_time", {{"sweep_time", "s"}}, 1},
+      {"spectrum.level_unit", {{"unit.power", ""}}, 1},
+      {"spectrum.ref_level", {{"ref_level", "*"}}, -1},
+      {"spectrum.display_range", {{"display.range", "dB"}}, 0},
+      {"spectrum.attenuation", {{"attenuation", "dB"}}, 1},
+      {"spectrum.preamp", {{"preamp", ""}}, 1},
+      {"spectrum.continuous", {{"continuous", ""}}, 0},
+      {"spectrum.single_sweep", {{"single_sweep", ""}}, 0},
+      {"spectrum.trigger",
+       {{"trigger.mode", ""}, {"trigger.source", ""}, {"trigger.level", "*"}, {"trigger.slope", ""}, {"trigger.position", "%"}},
+       1},
+      {"correction.transducer",
+       {{"correction.transducer[n].state", ""}, {"correction.transducer[n].select", ""}, {"correction.transducer[n].unit", ""}},
+       1},
+      {"device.position",
+       {{"position.latitude", "°"}, {"position.longitude", "°"}, {"position.altitude", "m"}, {"position.fix", ""},
+        {"position.satellites", ""}},
+       0},
+      {"device.mode", {{"mode", ""}}, 1},
+      {"generator.frequency", {{"generator.frequency", "Hz"}}, 1},
+      {"generator.level", {{"generator.level", "dBm"}}, 1},
+      {"generator.output", {{"generator.output", ""}}, 1},
+      {"vna.if_bandwidth", {{"if_bandwidth", "Hz"}}, 1},
+      {"vna.parameters", {{"s_parameters.select", ""}}, 1},
+      {"vna.calibration", {{"calibration.active", ""}}, 1},
   };
   return table;
 }
 
-// The id with every [digits] written as [n], so that trace[2].mode matches trace[n].mode.
+/**
+ * The id with each index written as [n], so that trace[2].mode matches trace[n].mode. The index of trace[1] stays, because
+ * device model §5 fixes that channel's ids.
+ *
+ * @param id the parameter's or action's id
+ *
+ * @return the id with its indices normalized
+ */
 std::string normalized(std::string_view id) {
   std::string out;
   while (!id.empty()) {
@@ -74,7 +101,8 @@ std::string normalized(std::string_view id) {
     }
     auto const close = id.find(']', open);
     out += id.substr(0, open);
-    out += "[n]";
+    bool const fixed_channel = out.ends_with("trace") && id.substr(open, 3) == "[1]";
+    out += fixed_channel ? "[1]" : "[n]";
     if (close == std::string_view::npos) {
       break;
     }
@@ -83,7 +111,11 @@ std::string normalized(std::string_view id) {
   return out;
 }
 
-// Whether a parameter's range or allowed values, choices and columns fit its type.
+/**
+ * Checks the ranges, choices and columns of a parameter against its type (device model §3).
+ *
+ * @param parameter the parameter to check
+ */
 void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-function-cognitive-complexity): one check per field and type rule of device model §3, read top to bottom
   bool const numeric = parameter.type == Type::integer || parameter.type == Type::real;
   if (!numeric) {
@@ -109,7 +141,14 @@ void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-f
   }
 }
 
-// The unit of ref_level: the tag_value of the choice the device reports for unit.power, else the fixture's level unit.
+/**
+ * The unit of ref_level: the tag_value of the choice the device reports for unit.power, else the fixture's level unit.
+ *
+ * @param session the session of the check, which reads unit.power
+ * @param schema the schema of the device
+ *
+ * @return the unit, or nothing when neither the schema nor the fixture gives one
+ */
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   bool const has_unit_power = std::ranges::any_of(schema.parameters, [](Parameter const &entry) { return entry.id == "unit.power"; });
   if (!has_unit_power) {
@@ -168,7 +207,7 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
   }
 
   auto const &table = tag_table();
-  std::optional<std::optional<std::string>> ref_unit;   // computed on first use: nullopt-of-optional means none
+  std::optional<std::optional<std::string>> ref_unit; // computed on first use: nullopt-of-optional means none
   for (auto const &parameter : schema.parameters) {
     if (parameter.tag.empty()) {
       continue;
@@ -179,7 +218,11 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
       continue;
     }
     auto const id = normalized(parameter.id);
-    EXPECT_TRUE(std::ranges::contains(row->ids, id)) << parameter.id << " carries tag " << parameter.tag << " but its id is not one §5 names";
+    auto const entry = std::ranges::find(row->ids, id, &IdRow::id);
+    if (entry == row->ids.end()) {
+      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << " but its id is not one §5 names";
+      continue;
+    }
     if (parameter.tag == "spectrum.ref_level") {
       if (!ref_unit.has_value()) {
         ref_unit = level_unit(session, schema);
@@ -188,8 +231,8 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
       if (ref_unit->has_value()) {
         EXPECT_EQ(parameter.unit, **ref_unit) << parameter.id << " has the wrong unit";
       }
-    } else if (row->unit != "*") {
-      EXPECT_EQ(parameter.unit, row->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
+    } else if (entry->unit != "*") {
+      EXPECT_EQ(parameter.unit, entry->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
     }
     auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
     bool expected = row->shapes == 1;
@@ -200,6 +243,19 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
       continue;
     }
     EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
+  }
+
+  for (auto const &action : schema.actions) {
+    if (action.tag.empty()) {
+      continue;
+    }
+    auto const row = std::ranges::find(table, action.tag, &TagRow::tag);
+    if (row == table.end()) {
+      ADD_FAILURE() << action.id << " carries tag " << action.tag << ", which device model §5 does not define";
+      continue;
+    }
+    bool const named = std::ranges::any_of(row->ids, [&](IdRow const &entry) { return entry.id == action.id; });
+    EXPECT_TRUE(named) << action.id << " carries tag " << action.tag << " but its id is not one §5 names";
   }
 
   std::set<std::string> action_ids;

@@ -9,10 +9,16 @@
 namespace rfbench::conformance {
 
 void run(Fixture const &fixture, Check check) {
+  bool const takes_no_opt_out = check == Check::errors || check == Check::module_abi;
   for (auto const &opt_out : fixture.opt_outs) {
-    if (opt_out.check == check && opt_out.part.empty()) {
-      GTEST_SKIP() << "opted out: " << opt_out.reason;
+    if (opt_out.check != check || !opt_out.part.empty()) {
+      continue;
     }
+    if (takes_no_opt_out) {
+      ADD_FAILURE() << "checks 7 and 8 take no opt-out, but the fixture opts out: " << opt_out.reason;
+      continue;
+    }
+    GTEST_SKIP() << "opted out: " << opt_out.reason;
   }
   switch (check) {
   case Check::schema:

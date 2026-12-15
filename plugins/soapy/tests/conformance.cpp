@@ -44,6 +44,7 @@ std::vector<Fixture> fixtures() {
   fixture.name = "soapy";
   fixture.module = RFBENCH_UT_MODULE_SOAPY;
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    fake().reset();
     return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
   };
   fixture.sent = [] {
@@ -62,7 +63,7 @@ std::vector<Fixture> fixtures() {
       {"display.range", Value{80.0}, std::nullopt, "soapy.md §3"},
       {"ref_level", Value{-25.0}, std::nullopt, "soapy.md §3"},
   };
-  fixture.opt_outs = {{Check::stop, "cancel", "the soapy plugin has no long-running action (soapy.md §3)"}};
+  fixture.opt_outs = {{Check::stop, "cancel", "calibrate_rx is not cancellable and returns no values (soapy.md §4)"}};
   return {fixture};
 }
 

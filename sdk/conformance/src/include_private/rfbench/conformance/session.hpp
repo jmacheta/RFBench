@@ -60,9 +60,9 @@ public:
   void begin(std::chrono::milliseconds first_limit, bool first_is_report, std::optional<Arm> arm = std::nullopt);
 
   /** @return true when the first frame or report was overdue and the probe asked the device to close */
-  [[nodiscard]] bool timed_out() const { return timed_out_; }
+  [[nodiscard]] bool timed_out() const { return overdue; }
   /** @return the time the stop was requested, empty when none was */
-  [[nodiscard]] std::optional<SteadyTime> requested_at() const { return requested_at_; }
+  [[nodiscard]] std::optional<SteadyTime> requested_at() const { return stop_at; }
 
   std::vector<device::Frame> frames;                             ///< the frames of the call
   std::size_t reports = 0;                                       ///< the progress reports of the call
@@ -71,13 +71,13 @@ public:
 private:
   void fire(device::StopReason reason);
 
-  device::StopReason fired_ = device::StopReason::none;
-  std::optional<Arm> armed_;
-  bool first_is_report_ = false;
-  std::chrono::milliseconds first_limit_{0};
-  SteadyTime started_{};
-  mutable bool timed_out_ = false;
-  std::optional<SteadyTime> requested_at_;
+  device::StopReason fired = device::StopReason::none;
+  std::optional<Arm> armed;
+  bool wait_for_report = false;
+  std::chrono::milliseconds first_wait{0};
+  SteadyTime started_at{};
+  mutable bool overdue = false;
+  std::optional<SteadyTime> stop_at;
 };
 
 /**
@@ -95,16 +95,16 @@ public:
   Session(Fixture const &fixture, Check check);
 
   /** @return true when the device opened */
-  [[nodiscard]] bool opened() const { return device_ != nullptr; }
+  [[nodiscard]] bool opened() const { return instance != nullptr; }
   /** Ends the session now: the device closes, as its destructor does. */
-  void close() { device_.reset(); }
+  void close() { instance.reset(); }
 
   /** @return the fixture's command log, empty when the fixture has none */
   [[nodiscard]] std::vector<std::string> sent() const;
   /** @return true when the fixture has a command log */
-  [[nodiscard]] bool has_log() const { return static_cast<bool>(fixture_->sent); }
+  [[nodiscard]] bool has_log() const { return static_cast<bool>(target->sent); }
   /** @return the fixture the session drives */
-  [[nodiscard]] Fixture const &fixture() const { return *fixture_; }
+  [[nodiscard]] Fixture const &fixture() const { return *target; }
 
   /** @return the schema of the device, or an empty one when it is not open */
   device::Schema schema();
@@ -137,9 +137,9 @@ public:
   std::uint64_t latest_sequence = 1; ///< the settings sequence the session has seen (device model §6.1)
 
 private:
-  Fixture const *fixture_;
-  test_support::FuzzHost host_;
-  std::unique_ptr<device::Device> device_;
+  Fixture const *target;
+  test_support::FuzzHost host;
+  std::unique_ptr<device::Device> instance;
 };
 
 } // namespace rfbench::conformance

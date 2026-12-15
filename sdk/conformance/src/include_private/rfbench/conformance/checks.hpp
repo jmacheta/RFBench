@@ -14,21 +14,53 @@
 
 namespace rfbench::conformance {
 
-/** Check 1: the schema of the device, without any call that changes it. */
+/**
+ * Check 1: the schema of the device against device model §3, §5 and §7; schema() sends no command.
+ *
+ * @param fixture the offline device
+ */
 void check_schema(Fixture const &fixture);
-/** Check 2: open and close send only the fixture's read-only commands. */
+/**
+ * Check 2: open and close send only the fixture's read-only commands.
+ *
+ * @param fixture the offline device
+ */
 void check_open_close(Fixture const &fixture);
-/** Check 3: every readable id reads a value of its type inside its range or choices. */
+/**
+ * Check 3: every readable id reads a value of its type inside its ranges, allowed values or choices.
+ *
+ * @param fixture the offline device
+ */
 void check_read(Fixture const &fixture);
-/** Check 4: the safe writes read back, the settings sequence follows them, and the refused writes change nothing. */
+/**
+ * Check 4: the safe writes read back, the settings sequence follows them, and the refused writes change nothing.
+ *
+ * @param fixture the offline device
+ */
 void check_write(Fixture const &fixture);
-/** Check 5: the frames of a running device carry the stream's channels, counts, units and settings sequence. */
+/**
+ * Check 5: the frames of a running device carry the stream's channels, counts, units and settings sequence.
+ *
+ * @param fixture the offline device
+ */
 void check_acquire(Fixture const &fixture);
-/** Check 6: idle, pause, close and cancel end their calls within the stop limit. */
+/**
+ * Check 6: idle, pause, close and cancel end their calls within the stop limit.
+ *
+ * @param fixture the offline device
+ */
 void check_stop(Fixture const &fixture);
-/** Check 7: no exception leaves a device call. */
+/**
+ * Check 7: no exception leaves schema, read, write or run, and an unknown action is refused.
+ *
+ * @param fixture the offline device
+ */
 void check_errors(Fixture const &fixture);
-/** Check 8: the module loads, reports the plugin's name, and discovery returns without opening a device. */
+/**
+ * Check 8: the module loads, its driver reports the plugin's name, and discover with a passed deadline returns within 100 ms.
+ *
+ * @param fixture the offline device
+ */
 void check_module_abi(Fixture const &fixture);
 
 /**
@@ -64,8 +96,8 @@ inline std::optional<double> as_number(device::Value const &value) {
 /**
  * Whether two values of the same type are equal; numbers within the tolerance.
  *
- * @param a the first value
- * @param b the second value
+ * @param left the first value
+ * @param right the second value
  * @param tolerance the tolerance of the fixture
  *
  * @return true when they are equal

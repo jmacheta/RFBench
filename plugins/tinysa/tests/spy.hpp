@@ -26,7 +26,7 @@ public:
 
   transport::Result<void> write(std::string_view data) override {
     writes.emplace_back(data);
-    if (shared) {
+    if (shared != nullptr) {
       shared->emplace_back(data);
     }
     return inner->write(data);

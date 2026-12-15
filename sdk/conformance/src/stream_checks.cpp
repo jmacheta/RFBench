@@ -26,7 +26,13 @@ using device::StopReason;
 
 using Clock = std::chrono::steady_clock;
 
-// The number of points an axis holds.
+/**
+ * The number of points an axis holds, for a grid or a list of points.
+ *
+ * @param axis the axis
+ *
+ * @return the number of points
+ */
 std::size_t axis_count(Axis const &axis) {
   if (std::holds_alternative<Grid>(axis.points)) {
     return std::get<Grid>(axis.points).count;
@@ -34,7 +40,14 @@ std::size_t axis_count(Axis const &axis) {
   return std::get<std::vector<double>>(axis.points).size();
 }
 
-// Writes the running values of the fixture and runs its action (device model §4.5); false when either fails.
+/**
+ * Writes the running values of the fixture and runs its action (device model §4.5).
+ *
+ * @param session the session of the check
+ * @param fixture the offline device with its running state
+ *
+ * @return false when the write or the action fails, true otherwise
+ */
 bool start_running(Session &session, Fixture const &fixture) {
   if (!fixture.running.has_value()) {
     return true;
@@ -59,8 +72,16 @@ bool start_running(Session &session, Fixture const &fixture) {
   return true;
 }
 
-// Calls acquire with the arm until the stop fires, as the runner does: a call that returns without a stop is called again,
-// until the first-frame limit is spent. @return the time from the stop request to the return, nullopt when it did not fire.
+/**
+ * Calls acquire with the arm until the stop fires, as the runner does: a call that returns without a stop is called again
+ * until the first-frame limit is spent.
+ *
+ * @param session the session of the check
+ * @param fixture the offline device, with its first-frame limit
+ * @param arm the stop the calls fire
+ *
+ * @return the time from the stop request to the return, nothing when the stop did not fire
+ */
 std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture const &fixture, Probe::Arm arm) {
   auto const started = Clock::now();
   while (true) {
@@ -81,7 +102,14 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
   }
 }
 
-// One frame against the schema: its stream, channels, counts, x unit and settings sequence.
+/**
+ * Checks one frame against the schema: its stream, channels, value counts, x unit and settings sequence.
+ *
+ * @param frame the frame delivered by acquire
+ * @param schema the schema of the device
+ * @param fixture the offline device, with the x units of its streams
+ * @param latest_sequence the settings sequence the session has seen
+ */
 void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixture, std::uint64_t latest_sequence) {
   auto const stream = std::ranges::find(schema.streams, frame.stream, &device::Stream::id);
   if (stream == schema.streams.end()) {
@@ -111,13 +139,28 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
   EXPECT_LE(frame.settings_sequence, latest_sequence) << frame.stream << ": the frame is newer than the device's settings";
 }
 
-// Whether the fixture opts out of the cancel part of check 6.
+/**
+ * Whether the fixture opts out of the cancel part of check 6.
+ *
+ * @param fixture the offline device
+ *
+ * @return true when the fixture's opt_outs holds the cancel part of check 6
+ */
 bool cancel_opted_out(Fixture const &fixture) {
   return std::ranges::any_of(fixture.opt_outs,
                              [](OptOut const &opt_out) { return opt_out.check == Check::stop && opt_out.part == "cancel"; });
 }
 
-// Stop after the first frame with reason: the call returns within the stop limit of the request.
+/**
+ * Stops acquire after its first frame with the reason: the call returns within the stop limit of the request.
+ *
+ * @param session the session of the check
+ * @param fixture the offline device, with its stop limit
+ * @param reason the stop reason to request
+ * @param name the reason's name, for the failure message
+ *
+ * @return false when no stop fired, true otherwise
+ */
 bool stop_within(Session &session, Fixture const &fixture, StopReason reason, char const *name) {
   auto const elapsed = acquire_until_stop(session, fixture, Probe::Arm{.reason = reason, .frame_count = 1, .on_report = false});
   if (!elapsed.has_value()) {
@@ -127,7 +170,13 @@ bool stop_within(Session &session, Fixture const &fixture, StopReason reason, ch
   return true;
 }
 
-// Cancel of the cancellable action after its first progress report: it returns cancelled within the stop limit.
+/**
+ * Cancels the cancellable action after its first progress report: it returns cancelled within the stop limit.
+ *
+ * @param session the session of the check
+ * @param fixture the offline device, with its cancel_action and stop limit
+ * @param schema the schema of the device, which names the action's flags
+ */
 void check_cancel(Session &session, Fixture const &fixture, Schema const &schema) {
   if (!fixture.cancel_action.has_value()) {
     if (!cancel_opted_out(fixture)) {
