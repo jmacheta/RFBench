@@ -1115,6 +1115,28 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
   open();
   GeneratorOff const off{*device};
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
+  if (group == "trigger2") { // frames in 1.5 s per slope, level and tone state
+    ASSERT_TRUE(write_ok(with(base(1e9, 10e6, 100e3), clean), "base").has_value());
+    for (bool const tone : {true, false}) {
+      ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{tone}}}, "generator").has_value());
+      for (char const *const slope : {"rising", "falling", "either"}) {
+        std::string line;
+        for (double const level : {-80.0, -70.0, -60.0, -55.0, -52.0, -50.0, -48.0, -45.0, -40.0, -30.0}) {
+          ASSERT_TRUE(write_ok({{Id{"trigger.source"}, Value{"video"}}, {Id{"trigger.slope"}, Value{slope}}, {Id{"trigger.level"}, Value{level}},
+                                {Id{"trigger.mode"}, Value{"normal"}}}, "trigger").has_value());
+          auto const have = sink.frames().size();
+          auto const began = std::chrono::steady_clock::now();
+          sink.script([&] { return std::chrono::steady_clock::now() - began > 1500ms ? StopReason::pause : StopReason::none; });
+          EXPECT_TRUE(device->acquire(sink).has_value());
+          auto const values = current_values(*device, {"status.event_trigger"});
+          line += std::format(" {:.0f}:{}{}", level, sink.frames().size() - have, std::get<bool>(*find(values, "status.event_trigger")) ? "T" : "");
+        }
+        std::println("[trig] tone {} {:<8}{}", tone, slope, line);
+      }
+    }
+    write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "auto");
+    return;
+  }
   if (group == "rawwait") { // one long SPECTRUM_WaitForTraceReady against the plugin's 40 ms slices
     for (double const span : {1e9, 1.5e9}) {
       ASSERT_TRUE(write_ok(with(clean, base(1e9, span, 100e3)), "raw").has_value());
@@ -1171,6 +1193,176 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
                  std::chrono::duration<double, std::milli>(first->time - first->time_start).count(), per_frame("acquire"), per_frame("wait"),
                  per_frame("trace"), per_frame("info"), per_frame("event"));
   }
+}
+
+// Overload on the bench (rsa.md §5 "Overload"): the tone at -50 dBm (generator -20 dBm through 30 dB, within the -10 dBm
+// rule) overranges the ADC with the preamp on, the attenuator at 0 dB and the reference level at or below -65 dBm. The
+// frame's overload flag, the acquisition status bit and the event follow it; the event clears on a read and is set again
+// only by an overloaded acquisition.
+TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
+  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
+  if (!loopback.has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  open();
+  GeneratorOff const off{*device};
+  RestoreOnExit const restore{*device, {{Id{"preamp"}, Value{false}}, {Id{"attenuation.auto"}, Value{true}}, {Id{"ref_level"}, Value{-30.0}}}};
+  auto const settings = [&](bool preamp, double ref_level_dbm) {
+    return Values{{Id{"sweep.center"}, Value{1e9}},   {Id{"sweep.span"}, Value{10e6}},
+                  {Id{"rbw"}, Value{100e3}},          {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                  {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{0.0}},
+                  {Id{"preamp"}, Value{preamp}},      {Id{"ref_level"}, Value{ref_level_dbm}}};
+  };
+  ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
+  auto const flags = [&] {
+    auto const values = current_values(*device, {"status.adc_overrange", "status.event_overrange"});
+    return std::pair{std::get<bool>(*find(values, "status.adc_overrange")), std::get<bool>(*find(values, "status.event_overrange"))};
+  };
+  auto const acq_status = [](Frame const &frame) {
+    for (auto const &[id, value] : frame.info) {
+      if (id == "acq_status") {
+        return std::get<std::int64_t>(value);
+      }
+    }
+    return std::int64_t{-1};
+  };
+
+  auto report = write_ok(settings(true, -30.0), "reference level -30 dBm");
+  ASSERT_TRUE(report.has_value());
+  auto frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_FALSE(frame->overload);
+  EXPECT_EQ(acq_status(*frame) & 1, 0);
+  EXPECT_EQ(flags(), (std::pair{false, false}));
+
+  report = write_ok(settings(true, -70.0), "reference level -70 dBm");
+  ASSERT_TRUE(report.has_value());
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  std::println("[overload] overload:  {}, acq_status {}, status.adc_overrange / event_overrange {} / {}", frame->overload,
+               acq_status(*frame), flags().first, flags().second);
+  EXPECT_TRUE(frame->overload);
+  EXPECT_EQ(acq_status(*frame) & 1, 1);
+  EXPECT_EQ(flags(), (std::pair{true, true}));
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_TRUE(frame->overload) << "every frame of an overloaded input carries the flag";
+
+  report = write_ok(settings(true, -30.0), "reference level -30 dBm again");
+  ASSERT_TRUE(report.has_value());
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_FALSE(frame->overload) << "the flag follows the frame, it is not sticky";
+  EXPECT_FALSE(flags().first);
+  std::println("[overload] first clean frame after the overload: event_overrange {}", flags().second); // the event may still carry the switch itself
+  frame = next_frame(report->settings_sequence);
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(flags(), (std::pair{false, false}));
+
+  // The raw event: a read returns it once and clears it; it is set again by the next overloaded acquisition.
+  report = write_ok(settings(true, -70.0), "reference level -70 dBm for the raw event");
+  ASSERT_TRUE(report.has_value());
+  auto &real = guard().real;
+  ASSERT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
+  ASSERT_EQ(real.DEVICE_Run(), v::noError);
+  auto const acquire_raw = [&](int count) {
+    for (int index = 0; index < count; ++index) {
+      ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
+      bool ready = false;
+      while (!ready) {
+        ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
+      }
+      std::vector<float> data(801);
+      int out = 0;
+      ASSERT_EQ(real.SPECTRUM_GetTrace(v::SpectrumTrace1, 801, data.data(), &out), v::noError);
+    }
+  };
+  auto const event = [&] {
+    bool occurred = false;
+    std::uint64_t stamp = 0;
+    EXPECT_EQ(real.DEVICE_GetEventStatus(v::DEVEVENT_OVERRANGE, &occurred, &stamp), v::noError);
+    return occurred;
+  };
+  auto const status_of_last = [&] {
+    v::Spectrum_TraceInfo info{};
+    EXPECT_EQ(real.SPECTRUM_GetTraceInfo(&info), v::noError);
+    return static_cast<unsigned>(info.acqDataStatus);
+  };
+  acquire_raw(3); // three overloaded acquisitions with no read in between
+  EXPECT_EQ(status_of_last() & 1U, 1U);
+  EXPECT_TRUE(event());
+  EXPECT_FALSE(event()) << "a read clears the event";
+  acquire_raw(1);
+  EXPECT_TRUE(event()) << "the next overloaded acquisition sets it again";
+  acquire_raw(3);
+  ASSERT_EQ(real.TRKGEN_SetEnable(false), v::noError); // the tone goes away while the settings stay as they are
+  acquire_raw(2);
+  EXPECT_EQ(status_of_last() & 1U, 0U) << "the acquisition status is per acquisition";
+  bool const sticky = event();
+  std::println("[overload] event after two clean acquisitions that follow overloaded ones: {}", sticky);
+  EXPECT_FALSE(sticky) << "an acquisition without overload does not report the event of the ones before it";
+  acquire_raw(2);
+  EXPECT_FALSE(event());
+  ASSERT_EQ(real.DEVICE_Stop(), v::noError);
+}
+
+// The IF power trigger on the bench (rsa.md §4 Trigger, §5): in `normal` mode it gates the swept SPECTRUM_AcquireTrace by its
+// level, the position reads back, and DEVEVENT_TRIGGER is set by an acquisition in either mode. The tone is -50 dBm at the input.
+TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent) {
+  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
+  }
+  open();
+  GeneratorOff const off{*device};
+  RestoreOnExit const restore{*device, {{Id{"trigger.mode"}, Value{"auto"}}}};
+  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{10e6}}, {Id{"rbw"}, Value{100e3}},
+                        {Id{"sweep.points"}, Value{std::int64_t{801}}}, {Id{"ref_level"}, Value{-30.0}},
+                        {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}, {Id{"trigger.source"}, Value{"video"}},
+                        {Id{"trigger.slope"}, Value{"rising"}}, {Id{"trigger.position"}, Value{25.0}}},
+                       "setup")
+                  .has_value());
+  EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"trigger.position"}), "trigger.position"), 25.0);
+  auto const frames_in_window = [&](double level_dbm) {
+    EXPECT_TRUE(write_ok({{Id{"trigger.level"}, Value{level_dbm}}, {Id{"trigger.mode"}, Value{"normal"}}}, "level").has_value());
+    auto const have = sink.frames().size();
+    auto const began = std::chrono::steady_clock::now();
+    sink.script([&] { return std::chrono::steady_clock::now() - began > 1500ms ? StopReason::pause : StopReason::none; });
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    return sink.frames().size() - have;
+  };
+  auto const below = frames_in_window(-70.0);
+  auto const above = frames_in_window(-30.0);
+  std::println("[trigger] tone -50 dBm, normal, rising: {} frames in 1.5 s at level -70 dBm, {} at -30 dBm", below, above);
+  EXPECT_GE(below, 100U) << "a level below the signal lets the sweeps through";
+  EXPECT_EQ(above, 0U) << "a level above the signal holds the sweep";
+
+  // The event: set by a triggered acquisition and by a free-run one.
+  auto &real = guard().real;
+  auto const raw_event = [&](bool triggered) {
+    EXPECT_TRUE(write_ok({{Id{"trigger.level"}, Value{-70.0}}, {Id{"trigger.mode"}, Value{triggered ? "normal" : "auto"}}}, "event").has_value());
+    EXPECT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
+    EXPECT_EQ(real.DEVICE_Run(), v::noError);
+    bool occurred = false;
+    for (int index = 0; index < 3; ++index) {
+      EXPECT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
+      bool ready = false;
+      while (!ready) {
+        EXPECT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
+      }
+      std::vector<float> data(801);
+      int out = 0;
+      EXPECT_EQ(real.SPECTRUM_GetTrace(v::SpectrumTrace1, 801, data.data(), &out), v::noError);
+      std::uint64_t stamp = 0;
+      EXPECT_EQ(real.DEVICE_GetEventStatus(v::DEVEVENT_TRIGGER, &occurred, &stamp), v::noError);
+    }
+    EXPECT_EQ(real.DEVICE_Stop(), v::noError);
+    return occurred;
+  };
+  bool const free_run = raw_event(false);
+  bool const triggered = raw_event(true);
+  std::println("[trigger] DEVEVENT_TRIGGER after three acquisitions: free run {}, triggered {}", free_run, triggered);
+  EXPECT_TRUE(triggered);
+  EXPECT_TRUE(free_run) << "a free-run acquisition reports the trigger event as well: it does not tell the two modes apart";
 }
 
 } // namespace
