@@ -1,0 +1,83 @@
+<script lang="ts">
+  import type { CornerRow } from "./lib/measure";
+
+  // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
+  // Δ of a delta marker — in aligned columns; the active marker's line stands out.
+  let { rows }: { rows: CornerRow[] } = $props();
+</script>
+
+<!-- A group, not a live region: it updates with every frame and a live region would announce each one. -->
+<div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
+  {#if rows.length === 0}
+    <div class="r"><span class="nm">no marker</span></div>
+  {:else}
+    {#each rows as row (row.id)}
+      <div class="r" class:act={row.active} data-marker={row.id}>
+        <span class="nm">{row.id}</span>
+        {#if row.found}
+          <span class="num x">{row.x}</span>
+          <span class="u">{row.xu}</span>
+          <span class="num y">{row.y}</span>
+          <span class="u">{row.yu}</span>
+          <span class="num d">{row.delta}</span>
+          <span class="extra">{row.extra}</span>
+          {#if row.warn !== ""}
+            <span class="warn">⚠ {row.warn}</span>
+          {/if}
+        {:else}
+          <span class="nf">{row.note}</span>
+        {/if}
+      </div>
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .rocorner {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.5rem;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: auto auto auto auto auto auto auto auto;
+    column-gap: 0.5rem;
+    row-gap: 0.1rem;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.2rem 0.5rem;
+    font-family: var(--font-readout);
+    font-size: 0.78em;
+    pointer-events: none;
+  }
+  /* One line per marker: the cells of every line share the container's columns, so name, x and y align. */
+  .r {
+    display: contents;
+  }
+  .nm {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .num {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .u,
+  .extra {
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .warn {
+    color: #b28600;
+    white-space: nowrap;
+  }
+  .r.act .nm,
+  .r.act .num {
+    font-weight: 700;
+  }
+  .nf {
+    grid-column: 2 / -1;
+    color: #b28600;
+    white-space: nowrap;
+  }
+</style>

@@ -2,8 +2,9 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
+  import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
-  import { frameX, type MarkerSetting } from "./lib/measure";
+  import { cornerRows, frameX, type MarkerSetting } from "./lib/measure";
   import { formatQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import type { PlotUnit } from "./lib/plot";
@@ -18,6 +19,7 @@
     label,
     markers,
     activeId,
+    frameXUnit,
     onDown,
     onMove,
     onUp,
@@ -32,6 +34,7 @@
     label: string;
     markers: MarkerSetting[];
     activeId: string;
+    frameXUnit: string;
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onUp: (id: string, x: number | null, dragged: boolean) => void;
@@ -39,6 +42,9 @@
     onScale?: (plot: uPlot) => void;
     register?: (plot: uPlot | null) => void;
   } = $props();
+
+  // The readout corner: every marker of the stream, one aligned line each (doc/webui.md#layer-2).
+  const corner = $derived(cornerRows(unit.readouts, frameXUnit, activeId));
 
   let container = $state<HTMLDivElement | null>(null);
   // The uPlot instance and the key it was built with (units, level axis and colour scheme): any change rebuilds it.
@@ -349,24 +355,33 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<div
-  bind:this={container}
-  class="plot-canvas"
-  data-stream={streamId}
-  data-stale={stale ? "true" : "false"}
-  role="application"
-  aria-label={`${label} plot; the arrow keys move the marker`}
-  tabindex="0"
-  title={key_help}
-  onpointerdown={onPointerDown}
-  onpointermove={onPointerMove}
-  onpointerup={onPointerUp}
-  onpointerleave={() => (dragId = "")}
-  onkeydown={onKeyDown}
-></div>
+<div class="plot-wrap">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    bind:this={container}
+    class="plot-canvas"
+    data-stream={streamId}
+    data-stale={stale ? "true" : "false"}
+    role="application"
+    aria-label={`${label} plot; the arrow keys move the marker`}
+    tabindex="0"
+    title={key_help}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointerleave={() => (dragId = "")}
+    onkeydown={onKeyDown}
+  ></div>
+  <ReadoutCorner rows={corner} />
+</div>
 
 <style>
+  .plot-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
   .plot-canvas {
     width: 100%;
     /* The spectrum plot is the centre of the device view (doc/plan.md#p5l): it fills the space the layout leaves it. */

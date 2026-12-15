@@ -38,14 +38,19 @@ async function waitServer(seconds: number): Promise<void> {
 }
 
 /**
- * Opens a softkey group if it is not open (a group that is open stays open; pressing its key again would close it).
+ * Opens a chip if it is not open (a chip that is open stays open; pressing its key again would close it). The rail is
+ * hidden by default; the one ☰ brings it as an overlay (doc/webui.md#workspace).
  *
  * @param page the page to drive
- * @param name the key's label, e.g. "Frequency" or "Bandwidth"
+ * @param name the chip's label, e.g. "Frequency" or "Bandwidth"
  */
 async function openGroup(page: Page, name: string): Promise<void> {
+  const rail = page.getByRole("button", { name: "Show the device rail" });
+  if (await rail.isVisible()) {
+    await rail.click();
+  }
   const key = page.getByRole("button", { name, exact: true });
-  if ((await key.getAttribute("aria-pressed")) !== "true") {
+  if ((await key.getAttribute("aria-expanded")) !== "true") {
     await key.click();
   }
 }
@@ -107,8 +112,8 @@ try {
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
+  await openGroup(page, "Setup"); // shows the rail: the control button lives in the device card
   await page.getByRole("button", { name: "Take control" }).click();
-  await openGroup(page, "More");
   await page.getByLabel("Antenna", { exact: true }).selectOption({ label: "LNAW" });
   await openGroup(page, "Frequency");
   await write(page, "Center", "98M");
@@ -118,11 +123,14 @@ try {
   await write(page, "Stop", "108M");
   await openGroup(page, "Bandwidth");
   await write(page, "RBW", "10k");
-  // The trace mode through the panel's Trace mode select (tag spectrum.trace_mode, doc/plugins/soapy.md §4): the
+  // The trace mode through the Traces chip's select (tag spectrum.trace_mode, doc/plugins/soapy.md §4): the
   // screenshot shows the max hold, which keeps the FM stations' peaks across frames while the floor averages down.
+  await openGroup(page, "Traces");
   await page.getByLabel("Trace mode", { exact: true }).selectOption({ label: "Max hold" });
   // The 20 MHz window scales the x axis to MHz (doc/webui.md#screens), so the plot shows 88…108.
   await waitFixedAxis(page, "trace", "88", "108", "-100");
+  await page.keyboard.press("Escape"); // the open chip closes first…
+  await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}lime-max-hold.png`, fullPage: true });
   const limeAxis = await page
     .locator('[data-stream="trace"]')

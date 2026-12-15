@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext, onDestroy, onMount } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import type { TileOps } from "./tile_ops";
@@ -73,6 +73,34 @@
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
+  // The device list of the header: a button with the readable name (ellipsized, the full name on hover) whose popup
+  // lists the open devices; a press outside it or Escape closes the popup, and Escape returns the focus to the button.
+  let devPop = $state(false);
+  let devBtn = $state<HTMLButtonElement | undefined>(undefined);
+  const deviceName = $derived(ops.devices.find((candidate) => candidate.address === tile.device)?.name ?? session.deviceName);
+  function onDocMousedown(event: MouseEvent): void {
+    if (devPop && (!(event.target instanceof Element) || event.target.closest(".devlist") === null)) {
+      devPop = false;
+    }
+  }
+  // Escape closes the popup from anywhere and returns the focus to the button; it stops there, so a rail open behind
+  // the popup does not hide as well.
+  function onDocKeydown(event: KeyboardEvent): void {
+    if (devPop && event.key === "Escape") {
+      devPop = false;
+      devBtn?.focus();
+      event.stopImmediatePropagation();
+    }
+  }
+  onMount(() => {
+    window.addEventListener("mousedown", onDocMousedown);
+    window.addEventListener("keydown", onDocKeydown);
+  });
+  onDestroy(() => {
+    window.removeEventListener("mousedown", onDocMousedown);
+    window.removeEventListener("keydown", onDocKeydown);
+  });
+
   /** Moves the focus to this tile when it is pressed or when focus enters it. */
   const focus = (): void => {
     if (!ops.focused) {
@@ -85,19 +113,44 @@
   <header class="thead">
     <span class="index">{ops.index}</span>
     <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
-    <select
-      aria-label="Device of tile {ops.index}"
-      value={tile.device}
-      onfocus={ops.onDevices}
-      onchange={(event) => ops.onPatch({ device: event.currentTarget.value, stream: "" })}
-    >
-      {#each ops.devices as device (device.id)}
-        <option value={device.address}>{device.name}</option>
-      {/each}
-      {#if !ops.devices.some((device) => device.address === tile.device)}
-        <option value={tile.device}>{session.deviceName}</option>
+    <span class="devlist">
+      <button
+        class="devbtn"
+        bind:this={devBtn}
+        title={deviceName}
+        data-address={tile.device}
+        aria-label="Device of tile {ops.index}"
+        aria-haspopup="listbox"
+        aria-expanded={devPop}
+        onfocus={ops.onDevices}
+        onclick={() => (devPop = !devPop)}>
+        <span class="devname">{deviceName}</span>
+        <span class="devarrow" aria-hidden="true">▾</span>
+      </button>
+      {#if devPop}
+        <span class="devpop" role="listbox" aria-label="Devices of tile {ops.index}">
+          {#each ops.devices as device (device.id)}
+            <button
+              role="option"
+              data-address={device.address}
+              aria-selected={device.address === tile.device}
+              title={device.name}
+              onclick={() => {
+                devPop = false;
+                ops.onPatch({ device: device.address, stream: "" });
+              }}>
+              {device.name}
+            </button>
+          {/each}
+          {#if !ops.devices.some((device) => device.address === tile.device)}
+            <!-- The tile's own device when the list does not name it (a not-yet-listed open device). -->
+            <button role="option" aria-selected="true" title={session.deviceName} onclick={() => (devPop = false)}>
+              {session.deviceName}
+            </button>
+          {/if}
+        </span>
       {/if}
-    </select>
+    </span>
     <select
       aria-label="View of tile {ops.index}"
       value={`${tile.stream}|${tile.view}`}
@@ -196,6 +249,63 @@
     font-size: 0.9em;
     min-width: 0;
     max-width: 11rem;
+  }
+  /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
+     hover; the arrow makes it read as a list (doc/webui.md#workspace). */
+  .devlist {
+    position: relative;
+    min-width: 0;
+    display: flex;
+  }
+  .devbtn {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    max-width: 13rem;
+    min-width: 0;
+    padding: 0.05rem 0.3rem;
+    font-size: 0.9em;
+  }
+  .devname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .devarrow {
+    flex: none;
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .devpop {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 2px 4px 10px rgb(0 0 0 / 0.3);
+    min-width: 12rem;
+    max-width: 16rem;
+  }
+  .devpop button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-radius: 0;
+    padding: 0.15rem 0.4rem;
+    font-size: 0.9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .devpop button[aria-selected="true"] {
+    color: var(--accent);
+    font-weight: 600;
   }
   .thead button {
     padding: 0 0.4rem;

@@ -1,26 +1,50 @@
 import { expect, test } from "@playwright/test";
-import { card, openAndTakeControl, openGroup } from "./helpers";
+import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
 
-// Step P5l (doc/plan.md#p5l) on the device rail of doc/webui.md#workspace: a card's key opens its group's fields
-// inside the card, one group at a time, and the card scrolls instead of the page. The viewport is the
-// 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
+// The device rail and the chips of doc/webui.md#workspace: the rail is hidden by default and the one ☰ brings it as
+// an overlay over the plots; a chip's fields open inside its card, one chip at a time, and the card scrolls instead of
+// the page. The viewport is the 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test("a key opens its group's fields and another key replaces them with its own", async ({ page }) => {
+test("the rail is hidden by default and the ☰ brings it as an overlay", async ({ page }) => {
+  await openAndTakeControl(page);
+  // Hidden by default: the workspace uses the full width and only the ☰ shows.
+  await expect(page.locator(".rail")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show the device rail" })).toBeVisible();
+  const zone = await page.locator(".plot-zone").boundingBox();
+  expect(zone!.width).toBeGreaterThan(1200); // the plots keep the width the rail would have taken
+  await page.getByRole("button", { name: "Show the device rail" }).click();
+  await expect(page.locator(".rail")).toBeVisible();
+  // An overlay over the plots: the grid still spans the zone.
+  const grid = await page.locator(".grid-scroll").boundingBox();
+  expect(grid!.width).toBeGreaterThan(1200);
+});
+
+test("an outside click and Escape hide the rail again", async ({ page }) => {
+  await openAndTakeControl(page);
+  await showRail(page);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".rail")).toHaveCount(0);
+  await showRail(page);
+  await page.locator(".plot-canvas").first().click({ position: { x: 300, y: 100 } });
+  await expect(page.locator(".rail")).toHaveCount(0);
+});
+
+test("a chip opens its fields and another chip replaces them with its own", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
-  // The fields of the closed groups are not rendered (doc/plan.md#p5l).
+  // The fields of the closed chips are not rendered (doc/plan.md#p5l).
   await expect(page.getByLabel("RBW", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await expect(page.getByLabel("RBW", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Frequency", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Frequency", exact: true })).toHaveAttribute("aria-expanded", "false");
 });
 
-test("the same key again and Escape close the open groups", async ({ page }) => {
+test("the same chip again and Escape close the open fields", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
@@ -31,29 +55,33 @@ test("the same key again and Escape close the open groups", async ({ page }) => 
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+  // Escape closed the chip first; the rail still stands over the plots.
+  await expect(page.locator(".rail")).toBeVisible();
 });
 
-test("one key of a card is open at a time: groups, Measure, Traces and Details replace each other", async ({ page }) => {
+test("one chip of a card is open at a time: schema chips, Measure and Traces replace each other", async ({ page }) => {
   await openAndTakeControl(page);
   const key = (name: string) => card(page, "sim:analyzer").getByRole("button", { name, exact: true });
   await openGroup(page, "Frequency");
   await key("Measure").click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
-  await expect(key("Frequency")).toHaveAttribute("aria-pressed", "false");
+  await expect(key("Frequency")).toHaveAttribute("aria-expanded", "false");
   await key("Traces").click();
   await expect(page.getByRole("group", { name: "Traces" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Measure" })).toHaveCount(0);
-  await expect(key("Measure")).toHaveAttribute("aria-pressed", "false");
-  await key("Details").click();
-  await expect(page.getByRole("group", { name: "Traces" })).toHaveCount(0);
-  await expect(key("Traces")).toHaveAttribute("aria-pressed", "false");
-  await expect(key("Details")).toHaveAttribute("aria-pressed", "true");
+  await expect(key("Measure")).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("Escape");
-  await expect(key("Details")).toHaveAttribute("aria-pressed", "false");
+  await expect(key("Traces")).toHaveAttribute("aria-expanded", "false");
   await key("Traces").click();
   await key("Traces").click();
   await expect(page.getByRole("group", { name: "Traces" })).toHaveCount(0);
+});
+
+test("the Details chip is gone", async ({ page }) => {
+  await openAndTakeControl(page);
+  await showRail(page);
+  await expect(page.getByRole("button", { name: "Details" })).toHaveCount(0);
 });
 
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
@@ -79,12 +107,12 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
   }
 });
 
-test("the status strip shows a running operation with every group closed", async ({ page }) => {
+test("the status strip shows a running operation with every chip closed", async ({ page }) => {
   await openAndTakeControl(page);
-  // Self test carries no tag, so it is a key of the More group (doc/plan.md#p5l).
-  await openGroup(page, "More");
+  // Self test carries no tag, so the Setup chip holds it (doc/webui.md#screens).
+  await openGroup(page, "Setup");
   await page.getByRole("button", { name: "Self test" }).click();
-  // The group closes again, and the strip in the card keeps showing the operation (doc/plan.md#p5l).
+  // The chip closes again, and the strip in the card keeps showing the operation (doc/plan.md#p5l).
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Self test", exact: true })).toHaveCount(0);
   const strip = page.getByRole("status", { name: "Operation status" });
@@ -94,11 +122,11 @@ test("the status strip shows a running operation with every group closed", async
   await strip.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("a group with more fields than fit scrolls in the rail, not on the page", async ({ page }) => {
-  // A viewport too short for the open group's fields: the rail's card column is the scroller.
+test("a chip with more fields than fit scrolls in the rail, not on the page", async ({ page }) => {
+  // A viewport too short for the open chip's fields: the rail's card column is the scroller.
   await page.setViewportSize({ width: 1280, height: 300 });
   await openAndTakeControl(page);
-  await openGroup(page, "More");
+  await openGroup(page, "Setup");
   const rail = page.locator(".rail-cards");
   expect(await rail.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);

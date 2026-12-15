@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openAndTakeControl } from "./helpers";
+import { applyPreset as preset, openAndTakeControl, openGroup, pickTileDevice, showRail } from "./helpers";
 
 // The workspace of doc/webui.md#workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus,
-// persistence and the layout file. Every wait stays within 10 s (playwright.config.ts).
+// persistence and the layout file. The presets and the layout actions live in the General card of the rail, which the
+// specs show first. Every wait stays within 10 s (playwright.config.ts).
 
 const tiles = (page: Page) => page.locator("section.tile");
-const preset = (page: Page, name: string) => page.getByRole("button", { name: `Preset ${name}`, exact: true }).click();
 
 /** The width of tile `index` (0-based) in CSS pixels. */
 async function widthOf(page: Page, index: number): Promise<number> {
@@ -163,6 +163,7 @@ test("a reload keeps the layout, its sizes and the tabs", async ({ page }) => {
     await page.keyboard.press("ArrowLeft");
   }
   const width = await widthOf(page, 0);
+  await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the tabs' left end
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
   await preset(page, "2×2");
@@ -181,9 +182,9 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
     await page.getByRole("button", { name: "New tab" }).click();
     await preset(page, "2 side by side");
     await expect(tiles(page)).toHaveCount(2);
-    // Tile 2 shows the second device; the tab then mixes two devices side by side.
-    await page.getByLabel("Device of tile 2").focus();
-    await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
+    // Tile 2 shows the second device; the tab then mixes two devices side by side. The second device has no discovery
+    // label, so its list entry shows the address.
+    await pickTileDevice(page, 2, "sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
     // The tile keeps its view and draws the second device's frames.
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
@@ -203,12 +204,13 @@ test("the focused tile rings its card", async ({ page }) => {
   const second = await openSecondDevice(page);
   try {
     await preset(page, "2 side by side");
-    await page.getByLabel("Device of tile 2").focus();
-    await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
+    await pickTileDevice(page, 2, "sim:analyzer?seed=2");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
-    // Two devices in the tab, two cards; the ring sits on the card of the focused tile.
-    await expect(page.locator(".card")).toHaveCount(2);
-    // Using the select of tile 2 focused it; Alt+1 returns to tile 1.
+    // Two devices in the tab, two cards; the ring sits on the card of the focused tile. The rail shows first: the cards
+    // live in it.
+    await showRail(page);
+    await expect(page.locator(".card")).toHaveCount(3); // the General card and the two device cards
+    // Using the device list of tile 2 focused it; Alt+1 returns to tile 1.
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
     const ring = page.locator(".card.rung");
@@ -217,9 +219,10 @@ test("the focused tile rings its card", async ({ page }) => {
     await tiles(page).nth(1).click({ position: { x: 40, y: 150 } });
     await expect(tiles(page).nth(1)).toHaveAttribute("data-focused", "true");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "false");
+    await showRail(page); // the tile press hid the rail; the ring sits on its cards
     await expect(ring).toHaveAttribute("data-device", second);
-    // The ringed card is the second device's: a group opens its fields there and only there.
-    await page.locator(`.card[data-device="${second}"]`).getByRole("button", { name: "Frequency", exact: true }).click();
+    // The ringed card is the second device's: a chip opens its fields there and only there.
+    await openGroup(page, "Frequency", page.locator(`.card[data-device="${second}"]`));
     await expect(page.getByLabel("Center", { exact: true })).toHaveCount(1);
     await expect(page.locator(`.card[data-device="${second}"]`).getByLabel("Center", { exact: true })).toBeVisible();
     await page.keyboard.press("Alt+1");
@@ -233,11 +236,15 @@ test("the focused tile rings its card", async ({ page }) => {
 test("the default of a kind starts new tabs and Reset returns to it", async ({ page }) => {
   await openAndTakeControl(page);
   await preset(page, "1+2");
+  await showRail(page);
   await page.getByRole("button", { name: "Save as default for this kind" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved as the default" })).toBeVisible();
+  await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the tabs' left end
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(tiles(page)).toHaveCount(3);
   await preset(page, "1");
   await expect(tiles(page)).toHaveCount(1);
+  await showRail(page);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(tiles(page)).toHaveCount(3);
 });
@@ -245,6 +252,7 @@ test("the default of a kind starts new tabs and Reset returns to it", async ({ p
 test("a layout file exports and imports, and a wrong file is refused", async ({ page }) => {
   await openAndTakeControl(page);
   await preset(page, "2×2");
+  await showRail(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export" }).click();
   const file = await download;
@@ -266,6 +274,7 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
 test("a tile whose view its stream does not offer takes a view that does", async ({ page }) => {
   await openAndTakeControl(page);
   await preset(page, "2×2");
+  await showRail(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export" }).click();
   const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
@@ -303,9 +312,8 @@ for (const [width, height] of [
     const second = await openSecondDevice(page);
     try {
       await preset(page, "2×2");
-      await page.getByLabel("Device of tile 2").focus();
-      await page.getByLabel("Device of tile 2").selectOption("sim:analyzer?seed=2");
-      await page.getByLabel("Device of tile 4").selectOption("sim:analyzer?seed=2");
+      await pickTileDevice(page, 2, "sim:analyzer?seed=2");
+      await pickTileDevice(page, 4, "sim:analyzer?seed=2");
       await expect(page.getByLabel("View of tile 4")).toHaveValue("spectrum|waterfall", { timeout: 10_000 });
       const canvases = page.locator('canvas[data-waterfall="spectrum"]');
       for (const index of [0, 1]) {

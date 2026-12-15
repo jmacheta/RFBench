@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, markerRows, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
+  import ReadoutCorner from "./ReadoutCorner.svelte";
+  import { cornerRows, mayWrite, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { formatQuantity } from "./lib/format";
@@ -53,10 +54,12 @@
   const readout = $derived(readoutAt(cursor));
 
   // The layer-2 markers of this stream (doc/webui.md#vna-views): a dot at each marker's point on the Γ plane and the
-  // marker table beside the cursor readout; a click places the active marker at the nearest trace point.
+  // stream's markers in the chart's corner; a click places the active marker at the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.of(streamId).markers));
+  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId)));
+  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
+  let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
 
   // The space left around the chart for the labels at its rim, in CSS pixels.
@@ -444,6 +447,9 @@
       {/each}
     </select>
     {#if smith}<span class="note">Z0 50 Ω</span>{/if}
+    <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
+      Provenance
+    </button>
   </figcaption>
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
     <!-- The chart is an interactive widget: the click places a marker, the label says so. -->
@@ -466,27 +472,11 @@
       }}
       onkeydown={onKeyDown}
     ></canvas>
+    <ReadoutCorner rows={corner} />
   </div>
-  <!-- The cursor readout, and the marker table of the measurement layer beside it (doc/webui.md#vna-views). -->
+  <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->
   <p class="readout" data-readout>{readout}</p>
-  {#if markerTable.length > 0}
-    <table class="marker-table" aria-label="Marker readouts">
-      <tbody>
-        {#each markerTable as row (row.id)}
-          <tr data-marker={row.id}>
-            <th>{row.id}</th>
-            <td class="trace">{row.trace}</td>
-            <td class="x">{row.x}</td>
-            <td class="y">{row.y}</td>
-            <td class="delta">{row.delta}</td>
-            <td class="extra">{row.extra}</td>
-            <td class="warnings">{row.warnings}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  {/if}
-  {#if session.detailsOpen}
+  {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}
 </figure>
@@ -533,21 +523,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .marker-table {
-    width: auto;
-    align-self: flex-start;
-    font-family: var(--font-readout);
-    font-size: 0.8em;
-    border-collapse: collapse;
+  .provenance-toggle {
+    padding: 0.05rem 0.4rem;
+    font-size: 0.9em;
   }
-  .marker-table th,
-  .marker-table td {
-    padding: 0 0.6em 0 0;
-    text-align: left;
-    white-space: nowrap;
-  }
-  .warnings {
-    color: var(--text-dim);
+  .provenance-toggle[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
   }
   .provenance {
     font-size: 0.85em;

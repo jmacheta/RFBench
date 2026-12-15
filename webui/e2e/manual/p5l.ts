@@ -81,7 +81,12 @@ try {
       await page.mouse.move(2, 2);
       await page.screenshot({ path: `${shots}final-${scheme}-panel${viewport.suffix}.png` });
 
-      // The panel with the Frequency group open: the sidebar shows the group's fields under its key (doc/plan.md#p5l).
+      // The rail with the Frequency chip open: the card shows the chip's fields under its key (doc/webui.md#workspace).
+      // The rail is hidden by default; the one ☰ brings it as an overlay.
+      const rail = page.getByRole("button", { name: "Show the device rail" });
+      if (await rail.isVisible()) {
+        await rail.click();
+      }
       await page.getByRole("button", { name: "Frequency", exact: true }).click();
       await page.getByLabel("Center", { exact: true }).first().waitFor({ timeout: 5_000 });
       await page.mouse.move(2, 2);

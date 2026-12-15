@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { convertText, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel } from "./lib/panel";
-  import { errorMessage, formatQuantity, formatReadonly, field_digits, outcomeText } from "./lib/format";
+  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel } from "./lib/panel";
+  import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
+  // One parameter row of a chip (doc/webui.md#screens): the grid `label | value box | unit column`, the auto switch
+  // under its label, and the message under the box.
   let {
     client,
     deviceId,
@@ -54,8 +56,13 @@
 
   const auto = $derived(parameter.auto);
   const autoOn = $derived(autoValue === true);
-  // The main control is read-only without control, for `read` access, and while its auto switch is on.
+  // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
+  // stays focusable and copyable, read-only instead (doc/webui.md#screens).
   const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
+  // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the
+  // prefix rule of doc/webui.md#screens. Either way the mantissa sits in the box and the unit in its column.
+  const si = $derived(siUnit(parameter.unit));
+  const digits = $derived(parameter.readOnly ? display_digits : field_digits);
 
   const sources = $derived.by((): [string, JsonValue | null][] => {
     const entries: [string, JsonValue | null][] = [
@@ -80,16 +87,20 @@
     return mirrors[id] ?? null;
   }
 
-  /** The text of one id's field: what is typed, else the value with its SI prefix at most {@link field_digits} digits (doc/webui.md#screens). */
+  /** The parts of a number value: the mantissa of the box and the unit of the unit column. */
+  function parts(current: JsonValue | undefined): { mantissa: string; unit: string } {
+    if (typeof current !== "number") {
+      return { mantissa: typeof current === "string" ? current : "", unit: parameter.unit };
+    }
+    return si ? formatSI(current, parameter.unit, digits) : formatParts(current, parameter.unit, digits);
+  }
+
+  /** The text of one id's field: what is typed, else the value's mantissa (doc/webui.md#screens). */
   function fieldText(id: string): string {
     if (drafts[id] !== undefined) {
       return drafts[id];
     }
-    const current = value;
-    if (typeof current === "number") {
-      return formatQuantity(current, parameter.unit, field_digits);
-    }
-    return typeof current === "string" ? current : "";
+    return parts(value).mantissa;
   }
 
   /**
@@ -121,8 +132,8 @@
   }
 
   /**
-   * Commits the typed text of a field: converts it for the parameter's type, or shows the reason beside the field and
-   * sends nothing when the text is no value of the type.
+   * Commits the typed text of a field: converts it for the parameter's type — snapping it to the nearest allowed
+   * value — or shows the reason beside the field and sends nothing when the text is no value of the type.
    *
    * @param id the parameter id
    * @param target the parameter whose type converts the text
@@ -179,36 +190,76 @@
   // The id names the field of one device's card: two cards of two devices draw the same parameter ids, and a label
   // associates with the first element of its id in the document.
   const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
+
+  // The select's value and whether the catalog names it: a device value outside its choices gets an extra option, for
+  // the select would otherwise render blank (doc/webui.md#screens).
+  const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
+  const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
 
-<div class="parameter">
-  <label for={fieldId} title={parameter.description}>{parameter.label}</label>
+<div class="prow">
+  <div class="lab">
+    <label for={parameter.kind === "switch" ? undefined : fieldId} title={parameter.description}>{parameter.label}</label>
+    {#if auto !== null}
+      <!-- The auto caption sits under its label, indented, above the switch (the owner's layout). -->
+      <span class="autocap">
+        <span class="caption">auto</span>
+        <input
+          type="checkbox"
+          class="switch"
+          aria-label={auto.label}
+          checked={mirror(auto.id) === true}
+          disabled={!writable || pending[auto.id] === true}
+          onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
+        />
+        {#if pending[auto.id] === true}
+          <span class="pending">pending</span>
+        {/if}
+        {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
+          <span class="outcome-{outcomes[auto.id].outcome}">
+            {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit)}
+          </span>
+        {/if}
+      </span>
+    {/if}
+  </div>
   {#if parameter.kind === "readonly"}
-    <span class="readonly-value">{formatReadonly(value, parameter.unit)}</span>
+    <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
+    <span class="box roval">{typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
   {:else if parameter.kind === "switch"}
     <input
       type="checkbox"
+      class="switch"
       id={fieldId}
+      aria-label={parameter.label}
       checked={mirror(parameter.id) === true}
       disabled={!mainWritable}
       onchange={(event) => onControl(parameter.id, event.currentTarget.checked)}
     />
   {:else if parameter.kind === "select"}
     <select
+      class="box wide"
       id={fieldId}
-      value={String(mirror(parameter.id) ?? "")}
+      aria-label={parameter.label}
+      value={choiceValue}
       disabled={!mainWritable}
       onchange={(event) => onControl(parameter.id, event.currentTarget.value)}
     >
+      {#if !choiceKnown && choiceValue !== ""}
+        <!-- The device's value is not in the catalog: an extra option carries it. -->
+        <option value={choiceValue}>{choiceValue}</option>
+      {/if}
       {#each parameter.options as option (String(option.value))}
         <option value={String(option.value)}>{option.label}</option>
       {/each}
     </select>
   {:else if parameter.kind === "text"}
     <input
+      class="box wide"
       type="text"
       id={fieldId}
       value={fieldText(parameter.id)}
+      aria-label={parameter.label}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
       class:invalid={invalid[parameter.id] === true}
       disabled={!mainWritable}
@@ -221,15 +272,18 @@
       onblur={() => commitText(parameter.id, parameter)}
     />
   {:else}
-    <!-- The field takes SI-prefixed text (`100 MHz`), which a number input would not accept. -->
+    <!-- The field takes SI-prefixed text (`100 MHz`, `450M`), which a number input would not accept. -->
     <input
+      class="box"
       type="text"
       inputmode="decimal"
       id={fieldId}
+      aria-label={parameter.label}
       value={fieldText(parameter.id)}
+      readonly={auto !== null && autoOn}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
       class:invalid={invalid[parameter.id] === true}
-      disabled={!mainWritable}
+      disabled={!writable || parameter.readOnly}
       oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
       onkeydown={(event) => {
         if (event.key === "Enter") {
@@ -238,10 +292,14 @@
       }}
       onblur={() => commitText(parameter.id, parameter)}
     />
-    {#if parameter.slider !== null}
-      {@const slider = parameter.slider}
+  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? parts(value).unit : parameter.unit}</span>
+  {#if parameter.slider !== null && !si}
+    <!-- The unit column sits before the slider in the DOM: a slider spans the box and unit columns of its own row, and
+         auto-placement would put the unit column under the label without this order. -->
+    {@const slider = parameter.slider}
       {@const domain = sliderInput(slider)}
       <input
+        class="slider"
         type="range"
         aria-label={`${parameter.label} slider`}
         min={domain.min}
@@ -252,9 +310,10 @@
         onchange={(event) => onControl(parameter.id, sliderValue(slider, Number(event.currentTarget.value)))}
       />
     {/if}
-    {#if parameter.options.length > 0}
+    {#if parameter.options.length > 0 && !si}
       <!-- The allowed values as a select beside the field; the field stays typeable so the device can coerce. -->
       <select
+        class="slider"
         aria-label={`${parameter.label} allowed values`}
         value={String(mirror(parameter.id) ?? "")}
         disabled={!mainWritable}
@@ -264,29 +323,6 @@
           <option value={String(option.value)}>{option.label}</option>
         {/each}
       </select>
-    {/if}
-  {/if}
-  <!-- The number field carries its unit in its text (`100 MHz`), so only the other controls get the unit beside them. -->
-  {#if parameter.unit !== "" && parameter.kind !== "number"}
-    <span class="unit">{parameter.unit}</span>
-  {/if}
-  {#if auto !== null}
-    <label class="auto-switch">
-      <input
-        type="checkbox"
-        checked={mirror(auto.id) === true}
-        disabled={!writable || pending[auto.id] === true}
-        onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
-      />
-      {auto.label}
-    </label>
-    {#if pending[auto.id] === true}
-      <span class="pending">pending</span>
-    {/if}
-    {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
-      <span class="outcome-{outcomes[auto.id].outcome}">
-        {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit)}
-      </span>
     {/if}
   {/if}
   {#if messages[parameter.id] !== undefined}
@@ -303,45 +339,93 @@
 </div>
 
 <style>
-  .parameter {
-    display: flex;
+  /* The chip grid: label | value box | unit column; every box in a chip shares one left edge and width, and the unit
+     column has a fixed width so a `%`, a `dBm` or a changed SI unit never shifts a box (doc/webui.md#screens). */
+  .prow {
+    display: grid;
+    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
+    column-gap: 0.4rem;
+    row-gap: 0.15rem;
     align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    padding: 0.2rem 0;
+    padding: 0.15rem 0;
   }
-  .parameter label {
-    /* The rail's card is narrow: wide field labels would push the controls out of it. */
-    min-width: 5.5rem;
+  .lab {
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+    min-width: 0;
+    color: var(--text-dim);
     font-size: 0.9em;
   }
-  /* The card's field column is narrow: each field control takes a line of its own; min-width: 0 lets it shrink below
-     its intrinsic one, which flex alone does not do. A switch keeps its own size. */
-  .parameter input[type="text"],
-  .parameter input[type="range"],
-  .parameter select {
-    min-width: 0;
-    width: 100%;
+  .lab label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .readonly-value,
-  .unit,
-  .pending {
+  .autocap {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-left: 0.6rem; /* indented so it visibly belongs to the label above it */
+    font-size: 0.8em;
     color: var(--text-dim);
+  }
+  .box {
+    width: 100%;
+    min-width: 0;
+    font-family: var(--font-readout);
     font-size: 0.85em;
+    padding: 0.1rem 0.3rem;
+    text-align: right;
+  }
+  /* A choice is never truncated: its box spans the box and the unit columns and sizes to its longest label. */
+  .box.wide {
+    grid-column: 2 / 4;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+  }
+  .roval {
+    font-family: var(--font-readout);
+    font-size: 0.85em;
+    text-align: right;
+    color: var(--text-dim);
+  }
+  input[readonly].box {
+    color: var(--text-dim);
+    background: var(--surface-2);
+  }
+  .switch {
+    justify-self: start;
+    margin: 0;
+  }
+  .unitcol {
+    font-size: 0.8em;
+    color: var(--text-dim);
+    font-family: var(--font-readout);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+  }
+  .slider {
+    grid-column: 2 / 4;
+    width: 100%;
+    min-width: 0;
+  }
+  .field-message,
+  .outcome-rejected {
+    grid-column: 2 / 4;
+    color: #d13c1e;
+    font-size: 0.8em;
   }
   .outcome-coerced {
+    grid-column: 2 / 4;
     color: #9a6700;
     font-size: 0.8em;
   }
-  .outcome-rejected {
-    color: #d13c1e;
+  .pending {
+    grid-column: 2 / 4;
+    color: var(--text-dim);
     font-size: 0.8em;
-  }
-  .field-message {
-    color: #d13c1e;
-    font-size: 0.8em;
-  }
-  input[aria-invalid="true"] {
-    border-color: #d13c1e;
   }
 </style>

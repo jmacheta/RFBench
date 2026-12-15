@@ -52,10 +52,11 @@ const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 export type QuantityResult = { ok: true; value: number } | { ok: false; reason: string };
 
 /**
- * Parses the text of a number field into the value it stands for (doc/webui.md#screens): a number, optional spaces,
- * an optional SI prefix, and an optional unit equal to the parameter's unit, case-insensitive. The prefixes are
- * case-insensitive where that is unambiguous (`k`/`K`, `g`/`G`, `t`/`T`); `M` is mega and `m` is mega in a field whose
- * unit is `Hz` but milli in any other unit; `u`/`µ` are micro. A unit with `dB` in it takes no prefix.
+ * Parses the text of a number field into the value it stands for (doc/webui.md#screens): a number with a decimal comma
+ * or point, optional spaces, an optional SI prefix, and an optional unit equal to the parameter's unit,
+ * case-insensitive. The prefixes are case-insensitive where that is unambiguous (`k`/`K`, `g`/`G`, `t`/`T`); `M` is
+ * mega and `m` is mega in a field whose unit is `Hz` but milli in any other unit; `u`/`µ` are micro. A unit with `dB`
+ * in it takes no prefix.
  *
  * @param text the text of the field
  * @param unit the parameter's unit
@@ -63,7 +64,7 @@ export type QuantityResult = { ok: true; value: number } | { ok: false; reason: 
  * @return the value, or the reason the text is no quantity of this unit
  */
 export function parseQuantity(text: string, unit: string): QuantityResult {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replaceAll(",", ".");
   const match = quantity_number.exec(trimmed);
   if (match === null) {
     return { ok: false, reason: "not a number" };
@@ -151,6 +152,96 @@ export function formatQuantity(value: number, unit: string, digits = 9): string 
  */
 export function formatReadonly(value: unknown, unit: string): string {
   return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
+}
+
+/** A number as the chip grid shows it: the mantissa in the value box, the unit in the unit column. */
+export interface ValueParts {
+  mantissa: string;
+  unit: string;
+}
+
+/**
+ * The text of a number with a decimal comma and U+2212 for a minus sign, as the chip grid and the readout corner show
+ * it (the owner's review); an already-formatted text passes through the same two replacements.
+ *
+ * @param value the number, or its text
+ *
+ * @return its text with the comma decimal
+ */
+export function commaNumber(value: number | string): string {
+  return String(value).replace(".", ",").replace("-", "−");
+}
+
+// The SI tables of the Hz and s fields: the unit and its factor, largest last.
+const si_hz: { unit: string; factor: number }[] = [
+  { unit: "Hz", factor: 1 },
+  { unit: "kHz", factor: 1e3 },
+  { unit: "MHz", factor: 1e6 },
+  { unit: "GHz", factor: 1e9 },
+  { unit: "THz", factor: 1e12 },
+];
+const si_s: { unit: string; factor: number }[] = [
+  { unit: "ns", factor: 1e-9 },
+  { unit: "µs", factor: 1e-6 },
+  { unit: "ms", factor: 1e-3 },
+  { unit: "s", factor: 1 },
+];
+
+/**
+ * Shows a value of an `Hz` or `s` field as doc/webui.md#screens fixes for them: the unit with the shortest exact
+ * representation, a mantissa of at least 1 preferred, the larger unit on a tie, and a decimal comma
+ * (`868` Hz, `8,68` kHz, `1101` MHz, `1,1` GHz, `120` ms). A value no unit represents exactly stays plain.
+ *
+ * @param value the value in the parameter's unit
+ * @param unit the parameter's unit, `Hz` or `s`
+ * @param digits the significant digits of the plain fallback
+ *
+ * @return the mantissa and the unit as separate texts
+ */
+export function formatSI(value: number, unit: string, digits = field_digits): ValueParts {
+  const table = unit === "s" ? si_s : si_hz;
+  if (!Number.isFinite(value) || value === 0) {
+    return { mantissa: commaNumber(value), unit };
+  }
+  let best: ValueParts | null = null;
+  let bestGe1: ValueParts | null = null;
+  for (const { unit: name, factor } of table) {
+    const mantissa = value / factor;
+    const rounded = Math.round(mantissa * 1e9);
+    if (Math.abs(mantissa * 1e9 - rounded) > 1e-2 || !Number.isFinite(rounded)) {
+      continue; // not an exact decimal of this unit
+    }
+    const parts = { mantissa: commaNumber(significant(mantissa, digits)), unit: name };
+    if (mantissa >= 1 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
+      bestGe1 = parts; // `<=` sends a tie to the larger unit, the table's order
+    }
+    if (best === null || parts.mantissa.length <= best.mantissa.length) {
+      best = parts;
+    }
+  }
+  const chosen = bestGe1 ?? best;
+  return chosen ?? { mantissa: commaNumber(significant(value, digits)), unit };
+}
+
+/**
+ * Shows a value of any other numeric field as {@link formatQuantity} does — the prefix that keeps the mantissa in
+ * 1..999 — but with the mantissa and the unit split for the chip grid's columns, and the decimal comma of
+ * {@link formatSI}.
+ *
+ * @param value the value in the parameter's unit
+ * @param unit the parameter's unit
+ * @param digits the significant digits after the prefix choice
+ *
+ * @return the mantissa and the unit as separate texts
+ */
+export function formatParts(value: number, unit: string, digits = field_digits): ValueParts {
+  const text = formatQuantity(value, unit, digits);
+  const split = text.lastIndexOf(" ");
+  if (split > 0) {
+    // The scaled unit sits after the space (`300 mV`, `1 kHz`, `1.5005 k` for an empty unit).
+    return { mantissa: commaNumber(text.slice(0, split)), unit: text.slice(split + 1) };
+  }
+  return { mantissa: commaNumber(text), unit };
 }
 
 /**

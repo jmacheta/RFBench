@@ -11,7 +11,6 @@
     makeTile,
     minSize,
     parseWorkspace,
-    presets,
     retarget,
     serialiseWorkspace,
     setSizes,
@@ -30,12 +29,30 @@
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset } from "./lib/views";
   import { loadWorkspace, saveWorkspace } from "./lib/workspace_store";
+  import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
 
-  // The workspace of doc/webui.md#workspace: tabs of split-tree layouts beside the device rail; the tiles are views
-  // and the focused tile's device is the one its card rings.
-  let { client, pool, deviceId, scheme }: { client: ProtocolClient; pool: SessionPool; deviceId: string; scheme: "light" | "dark" } = $props();
+  // The workspace of doc/webui.md#workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep
+  // the full width beside, and the focused tile's device the one its card rings.
+  let {
+    client,
+    pool,
+    deviceId,
+    scheme,
+    schemeChoice,
+    onScheme,
+  }: {
+    client: ProtocolClient;
+    pool: SessionPool;
+    deviceId: string;
+    scheme: "light" | "dark";
+    schemeChoice: SchemeChoice;
+    onScheme: (choice: SchemeChoice) => void;
+  } = $props();
+
+  // The rail is hidden by default; one ☰ brings it as an overlay over the plots (doc/webui.md#workspace).
+  let railOpen = $state(false);
 
   // The tiles find the pool in the context.
   // svelte-ignore state_referenced_locally
@@ -51,7 +68,6 @@
   // The address of the device the page was opened for, known once `devices.list` has it.
   let routeKey = $state<string | null>(null);
   let routeSession = $state<DeviceSession | null>(null);
-  let importInput = $state<HTMLInputElement | null>(null);
 
   // The tab of the device the page was opened for is shown once, when the page comes up.
   let entered = false;
@@ -340,12 +356,7 @@
   }
 
   /** Reads a layout file the user chose and replaces the workspace by it. */
-  async function importLayout(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (file === undefined) {
-      return;
-    }
+  async function importLayout(file: File): Promise<void> {
     try {
       const imported = parseWorkspace(await file.text());
       if (imported === null || imported.tabs.length === 0) {
@@ -358,6 +369,17 @@
       notice = `Imported ${imported.tabs.length} tab${imported.tabs.length === 1 ? "" : "s"}.`;
     } catch (reason) {
       notice = errorMessage(reason);
+    }
+  }
+
+  /** A press outside the open rail hides it, as an overlay does; a press on the rail acts on its controls. */
+  function onZoneMousedown(event: MouseEvent): void {
+    if (!railOpen) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(".rail-overlay") === null) {
+      railOpen = false;
     }
   }
 
@@ -405,8 +427,9 @@
 {:else}
 <div class="device-screen">
   <div class="work-area">
-    <Rail {tiles} {devices} focusedAddress={focused?.device ?? null} {client} onOpened={() => void listDevices()} />
-    <div class="plot-zone">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="plot-zone" onmousedown={onZoneMousedown}>
+      <button class="rail-btn" aria-label="Show the device rail" title="Show the device rail" hidden={railOpen} onclick={() => (railOpen = true)}>☰</button>
       <div class="tabs" role="tablist" aria-label="Layouts">
         {#each workspace.tabs as _, index (index)}
           <span class="tab" class:active={index === workspace.active}>
@@ -417,21 +440,6 @@
           </span>
         {/each}
         <button class="tab-add" aria-label="New tab" title="New tab with this device's layout" onclick={newTab} disabled={focusSchema === null}>+</button>
-      </div>
-      <div class="layout-bar" role="toolbar" aria-label="Layout">
-        <span class="layout-label" title={kind ?? ""}>Layout</span>
-        {#each presets as preset (preset.id)}
-          <button aria-label="Preset {preset.label}" title="Preset {preset.label}" onclick={() => usePreset(preset.id)} disabled={focusSchema === null}>{preset.label}</button>
-        {/each}
-        <span class="spacer"></span>
-        {#if notice !== null}
-          <span class="notice" role="status">{notice}</span>
-        {/if}
-        <button onclick={saveDefault} disabled={kind === null} title="Keep this layout for devices of kind {kind ?? ''}">Save as default for this kind</button>
-        <button onclick={reset} disabled={kind === null} title="Back to the default of this kind">Reset</button>
-        <button onclick={exportLayout}>Export</button>
-        <button onclick={() => importInput?.click()}>Import</button>
-        <input bind:this={importInput} type="file" accept="application/json,.json" hidden aria-label="Layout file" onchange={importLayout} />
       </div>
       <div class="grid-scroll">
         {#if tab === undefined}
@@ -448,6 +456,28 @@
           </div>
         {/if}
       </div>
+      {#if railOpen}
+        <div class="rail-overlay">
+          <Rail
+            {tiles}
+            {devices}
+            focusedAddress={focused?.device ?? null}
+            {client}
+            onOpened={() => void listDevices()}
+            {schemeChoice}
+            {onScheme}
+            onPreset={usePreset}
+            onSaveDefault={saveDefault}
+            onReset={reset}
+            onExport={exportLayout}
+            onImport={importLayout}
+            {notice}
+            {kind}
+            layoutReady={focusSchema !== null}
+            onClose={() => (railOpen = false)}
+          />
+        </div>
+      {/if}
     </div>
   </div>
 </div>
@@ -465,11 +495,12 @@
   .work-area {
     flex: 1;
     min-height: 0;
-    display: grid;
+    display: flex;
     gap: var(--gap);
-    grid-template-columns: auto minmax(0, 1fr);
   }
   .plot-zone {
+    position: relative;
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: var(--gap);
@@ -482,6 +513,24 @@
     box-shadow: var(--shadow);
     padding: var(--pad);
   }
+  /* The one ☰ at the top left; the tabs leave it room, so it covers no plot's content. */
+  .rail-btn {
+    position: absolute;
+    top: 0.35rem;
+    left: 0.45rem;
+    z-index: 20;
+    padding: 0.1rem 0.45rem;
+    background: var(--surface-2);
+  }
+  .rail-overlay {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    display: flex;
+    min-height: 0;
+  }
   .tabs {
     display: flex;
     gap: 2px;
@@ -489,6 +538,7 @@
     flex: none;
     overflow-x: auto;
     border-bottom: var(--border-w) solid var(--border);
+    padding-left: 2.4rem;
   }
   .tab {
     display: flex;
@@ -514,26 +564,6 @@
   .tab .tab-close {
     padding: 0.2rem 0.4rem 0.2rem 0;
     opacity: 0.6;
-  }
-  .layout-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
-    flex: none;
-    font-size: 0.85em;
-  }
-  .layout-bar button {
-    padding: 0.1rem 0.5rem;
-  }
-  .layout-label {
-    color: var(--text-dim);
-  }
-  .spacer {
-    margin-left: auto;
-  }
-  .notice {
-    color: var(--text-dim);
   }
   /* The grid scrolls when its tiles' minimum sizes need more room than the area has. */
   .grid-scroll {

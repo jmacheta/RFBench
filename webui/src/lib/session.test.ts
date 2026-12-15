@@ -166,20 +166,18 @@ describe("SessionPool", () => {
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p", unit: "Hz" }], streams: [{ id: "s" }] } });
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(1); // only the start's watch
   });
-  it("opens one key of the card at a time, a group or Measure, Traces or Details, and a second press closes it", () => {
+  it("opens one key of the card at a time, a chip or Measure or Traces, and a second press closes it", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client, "me").acquire("d1");
     session.toggleKey("frequency");
     expect(session.openGroups).toEqual(["frequency"]);
     session.toggleKey("measure");
     expect(session.openGroups).toEqual([]);
-    expect([session.measureOpen, session.tracesOpen, session.detailsOpen]).toEqual([true, false, false]);
+    expect([session.measureOpen, session.tracesOpen]).toEqual([true, false]);
     session.toggleKey("traces");
-    expect([session.measureOpen, session.tracesOpen, session.detailsOpen]).toEqual([false, true, false]);
-    session.toggleKey("details");
-    expect([session.measureOpen, session.tracesOpen, session.detailsOpen]).toEqual([false, false, true]);
+    expect([session.measureOpen, session.tracesOpen]).toEqual([false, true]);
     session.toggleKey("sweep");
-    expect([session.detailsOpen, session.openGroups]).toEqual([false, ["sweep"]]);
+    expect(session.openGroups).toEqual(["sweep"]);
     session.toggleKey("sweep");
     expect(session.openKey).toBeNull();
     session.toggleKey("traces");

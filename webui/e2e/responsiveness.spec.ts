@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openAndTakeControl, openGroup } from "./helpers";
+import { boxOf, openAndTakeControl, openGroup } from "./helpers";
 
 // Step P5j: the UI stays responsive while a fast stream runs (doc/webui.md#screens). The sim's sweeps reach their
 // 10 ms floor at sweep time 0.01, so the spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
@@ -26,7 +26,10 @@ async function makeStreamFast(page: Page): Promise<void> {
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("0.01");
   await sweepTime.press("Enter");
-  await expect(sweepTime).toHaveValue("10 ms", { timeout: 10_000 });
+  // The field splits into mantissa and unit column: 0.01 s reads back as 10 ms (doc/webui.md#screens).
+  await expect
+    .poll(async () => boxOf(page, "Sweep time"), { timeout: 10_000 })
+    .toEqual({ value: "10", unit: "ms" });
 }
 
 /**
@@ -63,13 +66,16 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("98M");
   await center.press("Enter");
-  await expect(center).toHaveValue("98 MHz", { timeout: 10_000 });
+  await expect
+    .poll(async () => boxOf(page, "Center"), { timeout: 10_000 })
+    .toEqual({ value: "98", unit: "MHz" });
   await center.fill("101M");
   const begin = Date.now();
   await center.press("Enter");
   let shownMs = -1;
   while (Date.now() - begin < 5_000) {
-    if ((await center.inputValue()) === "101 MHz") {
+    // The read-back shows in the box: the mantissa "101", the unit column "MHz" (doc/webui.md#screens).
+    if ((await center.inputValue()) === "101" && (await boxOf(page, "Center")).unit === "MHz") {
       shownMs = Date.now() - begin;
       break;
     }

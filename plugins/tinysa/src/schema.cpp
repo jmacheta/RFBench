@@ -133,6 +133,10 @@ Schema TinySaDevice::build_schema() const {
   ModelInfo const model = info();
   Schema schema;
   schema.device_label = device_label;
+  // The groups the untagged parameters name, so the web UI places them in their chips (doc/webui.md#screens).
+  schema.groups = {Group{.id = "sweep", .label = "Sweep", .parent = ""},
+                   Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                   Group{.id = "setup", .label = "Setup", .parent = ""}};
 
   auto real = [&](Id id, std::string label, std::string description, std::string unit, std::string tag, bool shapes) {
     Parameter parameter;
@@ -192,6 +196,7 @@ Schema TinySaDevice::build_schema() const {
   points.ranges = {Range{.min = 2, .max = static_cast<double>(model.max_points), .step = 1}};
   points.shapes_data = true;
   points.tag = "spectrum.points";
+  points.group = "sweep"; // the device keeps its sweep settings together (tinysa.md §2, the DISPLAY menu)
   schema.parameters.push_back(std::move(points));
 
   auto rbw =
@@ -240,6 +245,7 @@ Schema TinySaDevice::build_schema() const {
   spur.description = "spurious signals are removed off, on or by the device; the device does not report its state.";
   spur.type = Type::choice;
   spur.shapes_data = true;
+  spur.group = "setup"; // the CONFIG menu's item (tinysa.md §2)
   spur.choices = {Choice{.id = "off", .label = "Off", .tag_value = ""},
                   Choice{.id = "on", .label = "On", .tag_value = ""},
                   Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
@@ -283,6 +289,7 @@ Schema TinySaDevice::build_schema() const {
 
   auto battery = real("battery", "Battery", "the battery voltage.", "V", "", false);
   battery.access = Access::read;
+  battery.group = "setup"; // a status line of the Setup chip (tinysa.md §2)
   schema.parameters.push_back(std::move(battery));
 
   Parameter status;
@@ -291,6 +298,7 @@ Schema TinySaDevice::build_schema() const {
   status.description = "the device's status line.";
   status.type = Type::text;
   status.access = Access::read;
+  status.group = "setup";
   schema.parameters.push_back(std::move(status));
 
   Parameter continuous;
@@ -305,6 +313,7 @@ Schema TinySaDevice::build_schema() const {
                        "the gain an external preamplifier or attenuator adds; the device applies it to the measured levels.",
                        "dB", "", true);
   ext_gain.ranges = {Range{.min = min_ext_gain_db, .max = max_ext_gain_db, .step = 0}};
+  ext_gain.group = "amplitude"; // the LEVEL menu's item (tinysa.md §2)
   schema.parameters.push_back(std::move(ext_gain));
 
   auto choice_parameter = [](Id id, std::string label, std::string description, std::vector<Choice> choices) {
@@ -329,16 +338,18 @@ Schema TinySaDevice::build_schema() const {
                                Choice{.id = "on", .label = "On", .tag_value = ""},
                                Choice{.id = "auto", .label = "Auto", .tag_value = ""}};
   };
-  schema.parameters.push_back(choice_parameter(
-      "lna2", "LNA2", "the second low-noise amplifier; the device does not report its state.", gain_ladder()));
-  schema.parameters.push_back(choice_parameter(
-      "agc", "AGC", "the automatic gain control step; the device does not report its state.", gain_ladder()));
-  schema.parameters.push_back(choice_parameter("avoid", "Spur avoidance",
-                                               "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
-                                               on_off_auto()));
-  schema.parameters.push_back(
-      choice_parameter("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.",
-                       on_off_auto()));
+  auto lna2 = choice_parameter("lna2", "LNA2", "the second low-noise amplifier; the device does not report its state.", gain_ladder());
+  lna2.group = "amplitude"; // the receiver gain steps of the LEVEL menu (tinysa.md §2)
+  auto agc = choice_parameter("agc", "AGC", "the automatic gain control step; the device does not report its state.", gain_ladder());
+  agc.group = "amplitude";
+  auto avoid = choice_parameter("avoid", "Spur avoidance",
+                                "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
+                                on_off_auto());
+  avoid.group = "setup"; // the CONFIG menu's items (tinysa.md §2)
+  auto ultra = choice_parameter("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.",
+                                on_off_auto());
+  ultra.group = "setup";
+  schema.parameters.insert(schema.parameters.end(), {std::move(lna2), std::move(agc), std::move(avoid), std::move(ultra)});
 
   auto trigger_mode = choice_parameter(
       "trigger.mode", "Trigger mode",

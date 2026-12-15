@@ -4,7 +4,8 @@
   import "uplot/dist/uPlot.min.css";
   import { axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { frameX, mayWrite, markerRows, measureOfFrame, placeMarker, plotX, sameAxis, writableParameter, type MeasureHeader } from "./lib/measure";
+  import ReadoutCorner from "./ReadoutCorner.svelte";
+  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sameAxis, writableParameter, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
@@ -71,10 +72,12 @@
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
   // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2, #vna-views): a click places the
-  // active marker, the keyboard moves it; the marker table beside the cursor readout lists the complex readouts.
+  // active marker, the keyboard moves it; the plot's corner lists the stream's markers beside the cursor readout.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const markerTable = $derived(markerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.of(streamId).markers));
+  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId)));
+  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
+  let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
   let dragId = "";
   let downClientX = 0;
@@ -491,45 +494,34 @@
         Unwrap
       </label>
     {/if}
+    <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
+      Provenance
+    </button>
   </figcaption>
-  <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    bind:this={container}
-    class="plot-canvas"
-    data-vna-view={view}
-    data-stream={stream.id}
-    data-stale={stale ? "true" : "false"}
-    role="application"
-    aria-label={`${view} plot; the arrow keys move the marker`}
-    tabindex="0"
-    title={key_help}
-    onpointerdown={onPointerDown}
-    onpointermove={onPointerMove}
-    onpointerup={onPointerUp}
-    onpointerleave={() => (dragId = "")}
-    onkeydown={onKeyDown}
-  ></div>
-  <!-- The cursor readout, and the marker table of the measurement layer beside it (doc/webui.md#vna-views). -->
+  <div class="canvas-wrap">
+    <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      bind:this={container}
+      class="plot-canvas"
+      data-vna-view={view}
+      data-stream={stream.id}
+      data-stale={stale ? "true" : "false"}
+      role="application"
+      aria-label={`${view} plot; the arrow keys move the marker`}
+      tabindex="0"
+      title={key_help}
+      onpointerdown={onPointerDown}
+      onpointermove={onPointerMove}
+      onpointerup={onPointerUp}
+      onpointerleave={() => (dragId = "")}
+      onkeydown={onKeyDown}
+    ></div>
+    <ReadoutCorner rows={corner} />
+  </div>
+  <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->
   <p class="readout" data-readout>{readout}</p>
-  {#if markerTable.length > 0}
-    <table class="marker-table" aria-label="Marker readouts">
-      <tbody>
-        {#each markerTable as row (row.id)}
-          <tr data-marker={row.id}>
-            <th>{row.id}</th>
-            <td class="trace">{row.trace}</td>
-            <td class="x">{row.x}</td>
-            <td class="y">{row.y}</td>
-            <td class="delta">{row.delta}</td>
-            <td class="extra">{row.extra}</td>
-            <td class="warnings">{row.warnings}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  {/if}
-  {#if session.detailsOpen}
+  {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}
 </figure>
@@ -554,6 +546,12 @@
   .option {
     font-weight: normal;
   }
+  .canvas-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
   .plot-canvas {
     width: 100%;
     flex: 1;
@@ -571,21 +569,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .marker-table {
-    width: auto;
-    align-self: flex-start;
-    font-family: var(--font-readout);
-    font-size: 0.8em;
-    border-collapse: collapse;
+  .provenance-toggle {
+    padding: 0.05rem 0.4rem;
+    font-size: 0.9em;
   }
-  .marker-table th,
-  .marker-table td {
-    padding: 0 0.6em 0 0;
-    text-align: left;
-    white-space: nowrap;
-  }
-  .warnings {
-    color: var(--text-dim);
+  .provenance-toggle[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
   }
   .provenance {
     font-size: 0.85em;

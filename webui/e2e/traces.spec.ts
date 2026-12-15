@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import * as fs from "node:fs";
-import { card, controlWrite, openGroup, OwnServer } from "./helpers";
+import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
 // Q7m: several layer-2 traces per stream in the web UI (doc/webui.md#layer-2, #tests): the Traces tab's rows, the
 // device row's write of `trace[2].enabled`, trace 2 on `trace[2]` with Max hold — the overlay's held line beside the
@@ -43,7 +43,22 @@ const traces = (page: Page): Locator => page.getByRole("group", { name: "Traces"
 const tile = (page: Page): Locator => page.locator("section.tile").first();
 const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker readouts" }).first().locator(`tr[data-marker="${id}"]`);
+/** One marker's line in the plot's readout corner (doc/webui.md#layer-2). */
+const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
+
+/** The SI scale of a corner's unit column, for the numbers the spec reads back. */
+const si_units: Record<string, number> = { "": 1, ns: 1e-9, µs: 1e-6, ms: 1e-3, s: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9, THz: 1e12 };
+
+/** The number a corner cell stands for: the x cell splits into mantissa and unit (base units), the others carry the whole number. */
+const numberIn = async (page: Page, id: string, cell: string): Promise<number> => {
+  const target = row(page, id);
+  const text = (((await target.locator(cell).textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-")).trim();
+  if (cell !== ".x") {
+    return Number.parseFloat(text);
+  }
+  const unit = ((await target.locator(".u").first().textContent()) ?? "").trim();
+  return Number.parseFloat(text) * (si_units[unit] ?? 1);
+};
 const sourceOfTrace2 = (page: Page): Locator => page.getByLabel("Source of trace 2");
 const enableSwitch = (page: Page): Locator => page.getByLabel("Trace 2", { exact: true });
 
@@ -119,32 +134,35 @@ test("the device row writes the enable switch, the overlay shows the held line b
   await expect.poll(async () => second.getAttribute("data-x-min")).toBe(await first.getAttribute("data-x-min"));
   expect(await first.getAttribute("data-x-min")).not.toBe(before);
   await page.screenshot({ path: "test-results/traces-split.png" });
-  // Hiding trace 2 leaves its plot.
+  // Hiding trace 2 leaves its plot. The drag above hid the rail; the Traces chip lives in it.
+  await showRail(page);
   await page.getByLabel("Show trace 2").uncheck();
   await expect(plot(page)).toHaveCount(1);
 });
 
-test("a marker set to T2 reads the held trace and the marker table names T2", async ({ page }) => {
+test("a marker set to T2 reads the held trace and keeps its trace when a marker joins it", async ({ page }) => {
   const device = await openTraces(page);
   await trace2HeldOnSecond(page, device);
   await openGroup(page, "Measure", card(page, address));
   await page.getByRole("button", { name: "Peak", exact: true }).click();
-  await expect(row(page, "M1").locator(".trace")).toHaveText("T1");
-  await expect(row(page, "M1").locator(".x")).toContainText("MHz");
-  // The marker's trace select moves it to trace 2's delivered channel; the table's column joins the setting.
+  await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
+  // The marker's trace select moves it to trace 2's delivered channel; the corner lists it wherever it sits.
   await page.getByLabel("Trace of M1").selectOption("T2");
-  await expect(row(page, "M1").locator(".trace")).toHaveText("T2");
-  // The held trace[2] line: the peak sits on the sim's tone, well above the floor.
-  await expect(row(page, "M1").locator(".x")).toContainText("MHz");
-  expect(Math.abs(Number.parseFloat((await row(page, "M1").locator(".x").textContent()) ?? "") - 100)).toBeLessThan(0.05);
-  expect(Number.parseFloat((await row(page, "M1").locator(".y").textContent()) ?? "")).toBeLessThan(-35);
+  await expect(page.getByLabel("Trace of M1")).toHaveValue("T2");
+  // The held trace[2] line: the peak sits on the sim's tone, well above the floor. The poll covers the frames between
+  // the trace move and the readout of the held trace.
+  await expect.poll(async () => Math.abs((await numberIn(page, "M1", ".x")) - 100e6)).toBeLessThan(0.05e6);
+  await expect.poll(async () => await numberIn(page, "M1", ".y")).toBeLessThan(-35);
   // A relative addition inherits the trace, so its `of` resolves on the same channel; at excursion 0 the next noise
   // peak is found (doc/webui.md#layer-2).
   await page.getByLabel("Peak excursion").fill("0");
   await page.getByLabel("Peak excursion").press("Tab");
   await page.getByRole("button", { name: "Next peak", exact: true }).click();
-  await expect(row(page, "M2").locator(".trace")).toHaveText("T2");
-  await expect(row(page, "M2").locator(".x")).toContainText("MHz");
+  await expect(page.getByLabel("Trace of M2")).toHaveValue("T2");
+  // The noise peak sits between the bins, so its x carries whatever SI unit is shortest for it; the line says it was
+  // found.
+  await expect(row(page, "M2").locator(".nf")).toHaveCount(0);
+  await expect.poll(async () => numberIn(page, "M2", ".x")).toBeGreaterThan(1e6);
 });
 
 test("a memory stored from T2 keeps its mode and a blank trace is refused", async ({ page }) => {

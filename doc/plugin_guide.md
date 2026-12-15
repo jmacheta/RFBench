@@ -38,6 +38,9 @@ pass `transport::replay(file)`.
    `SYST:HELP:HEAD?`); never send commands from the document's "never send" list.
 2. **Schema.** List every function of the device in the schema table of the document: id, type, unit, range, access,
    `shapes_data`, tag, the command that reads it and the one that sets it. Mark what is not implemented yet with `—`.
+   A parameter without a tag that should sit in one of the web UI's chips (doc/webui.md#screens) names that chip's id
+   — `frequency`, `bandwidth`, `amplitude`, `sweep`, `trigger`, `position`, `setup`, `traces`, `markers`, `measure`,
+   `generator` — as its group, and the group must be declared in `schema.groups`; everything else lands in Setup.
 3. **Driver.** `discover` from the `DiscoveryContext` without opening anything that does not match; `open` parses the address
    with `parse_address`, wraps the stream with `record` when the `record` option is given, brings the device into a known
    state and reads all values. When `host.log_level()` is `Level::trace` it wraps the stream with `traced`, outside the

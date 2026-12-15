@@ -170,8 +170,14 @@ export interface ParameterModel {
   kind: ControlKind;
   slider: SliderModel | null;
   options: OptionModel[];
+  allowed: number[]; // the parameter's own `allowed` list; a committed value snaps to its nearest entry
   auto: ParameterModel | null;
   readOnly: boolean;
+}
+
+/** Whether a unit is an SI one whose field shows the value in its shortest exact unit (doc/webui.md#screens). */
+export function siUnit(unit: string): boolean {
+  return unit === "Hz" || unit === "s";
 }
 
 /** One action of the panel. */
@@ -274,6 +280,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     kind,
     slider: null,
     options: [],
+    allowed: [...(parameter.allowed ?? [])],
     auto: null,
     readOnly: parameter.access === "read",
   };
@@ -398,6 +405,26 @@ export function buildPanel(schema: SchemaJson): PanelModel {
 export type TextResult = { ok: true; value: JsonValue } | { ok: false; reason: string };
 
 /**
+ * The entry of a list a value is nearest to; a tie goes to the smaller entry.
+ *
+ * @param allowed the list
+ * @param value the value
+ *
+ * @return the nearest entry
+ */
+function nearest(allowed: number[], value: number): number {
+  let best = allowed[0];
+  for (const entry of allowed) {
+    const distance = Math.abs(entry - value);
+    // A tie goes to the smaller entry whatever the list's order.
+    if (distance < Math.abs(best - value) || (distance === Math.abs(best - value) && entry < best)) {
+      best = entry;
+    }
+  }
+  return best;
+}
+
+/**
  * Converts the text of an edited field to the value the protocol sends for the parameter's type. A number field takes
  * an SI prefix and an optional unit (doc/webui.md#screens) through {@link parseQuantity}.
  *
@@ -419,11 +446,13 @@ export function convertText(parameter: ParameterModel, text: string): TextResult
       if (!parsed.ok) {
         return parsed;
       }
+      // A value of an `allowed` list snaps to its nearest entry (doc/webui.md#screens); the device's own rule stays.
+      const value = parameter.allowed.length >= 2 ? nearest(parameter.allowed, parsed.value) : parsed.value;
       if (parameter.type === "integer") {
         // The protocol sends an integer as a JSON integer; a fraction, even after the prefix, is invalid text.
-        return Number.isSafeInteger(parsed.value) ? { ok: true, value: parsed.value } : { ok: false, reason: "not a whole number" };
+        return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false, reason: "not a whole number" };
       }
-      return { ok: true, value: parsed.value };
+      return { ok: true, value };
     }
     case "select":
     case "text":

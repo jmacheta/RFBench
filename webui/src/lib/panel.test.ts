@@ -730,13 +730,28 @@ describe("convertText", () => {
   });
 
   it("converts real text and marks text that is not a finite number", () => {
-    expect(conv("rbw", "4000")).toBe(4000);
     expect(conv("rbw", "1e3")).toBe(1000);
-    expect(conv("rbw", "0.01")).toBe(0.01);
     expect(conv("rbw", "abc")).toBeNull();
     expect(conv("rbw", "")).toBeNull();
     expect(conv("rbw", "nan")).toBeNull();
     expect(conv("rbw", "Infinity")).toBeNull();
+  });
+
+  it("snaps a value of an allowed list to its nearest entry; a tie goes to the smaller one", () => {
+    // The RBW ladder of doc/plugins/sim.md: 4 kHz lands on 3 kHz, 20 kHz is between 10 and 30 (doc/webui.md#screens).
+    expect(conv("rbw", "4000")).toBe(3000);
+    expect(conv("rbw", "20 kHz")).toBe(10000);
+    expect(conv("rbw", "0.01")).toBe(10);
+    // A parameter without an allowed list keeps the typed value; the device's own rule stays.
+    expect(conv("sweep.center", "100123457")).toBe(100123457);
+  });
+
+  it("snaps a tie to the smaller entry whatever the allowed list's order", () => {
+    // The RBW ladder declared descending: 20 kHz is equidistant from 30 kHz and 10 kHz.
+    const rbw = findParameter(model, "rbw");
+    expect(rbw).toBeDefined();
+    const descending: ParameterModel = { ...(rbw as ParameterModel), allowed: [30000, 10000, 3000, 1000] };
+    expect(convertText(descending, "20 kHz")).toEqual({ ok: true, value: 10000 });
   });
 
   it("converts prefixed and unit-carrying number text (doc/webui.md#screens)", () => {

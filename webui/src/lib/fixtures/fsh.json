@@ -1,0 +1,1834 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "arms one measurement; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the position the counter counts at.",
+          "group": "",
+          "id": "frequency",
+          "label": "Frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        }
+      ],
+      "cancellable": true,
+      "description": "the FSH's frequency counter at the marker position.",
+      "group": "markers",
+      "id": "frequency_counter",
+      "label": "Frequency counter",
+      "long_running": true,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the counted frequency; no value when the FSH counts nothing.",
+          "group": "",
+          "id": "frequency",
+          "label": "Frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        }
+      ],
+      "tag": ""
+    },
+    {
+      "arguments": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the position the noise marker reads at.",
+          "group": "",
+          "id": "frequency",
+          "label": "Frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        }
+      ],
+      "cancellable": true,
+      "description": "the FSH's noise marker at a frequency: the noise power density per Hz.",
+      "group": "markers",
+      "id": "noise_marker",
+      "label": "Noise marker",
+      "long_running": true,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the noise power density in the level unit per Hz; no value when the FSH finds none.",
+          "group": "",
+          "id": "noise",
+          "label": "Noise",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": ""
+        }
+      ],
+      "tag": ""
+    },
+    {
+      "arguments": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the position the measurement centres on.",
+          "group": "",
+          "id": "frequency",
+          "label": "Frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        },
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the distance below the marker; negative for an N dB up measurement.",
+          "group": "",
+          "id": "db",
+          "label": "Distance",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "dB"
+        }
+      ],
+      "cancellable": true,
+      "description": "the FSH's N dB down measurement around the marker: the two crossings and their spacing.",
+      "group": "markers",
+      "id": "ndb_down",
+      "label": "N dB down",
+      "long_running": true,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the lower crossing; no value when the FSH finds none.",
+          "group": "",
+          "id": "left_frequency",
+          "label": "Left frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        },
+        {
+          "access": "read",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the upper crossing; no value when the FSH finds none.",
+          "group": "",
+          "id": "right_frequency",
+          "label": "Right frequency",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        },
+        {
+          "access": "read",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "the spacing of the two crossings; no value when the FSH finds none.",
+          "group": "",
+          "id": "bandwidth",
+          "label": "Bandwidth",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "real",
+          "unit": "Hz"
+        }
+      ],
+      "tag": ""
+    }
+  ],
+  "device_label": "R&S FSH20 (V3.50)",
+  "groups": [
+    {
+      "id": "frequency",
+      "label": "Frequency",
+      "parent": ""
+    },
+    {
+      "id": "amplitude",
+      "label": "Amplitude",
+      "parent": ""
+    },
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    },
+    {
+      "id": "position",
+      "label": "Position",
+      "parent": ""
+    },
+    {
+      "id": "markers",
+      "label": "Markers",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "network_analyzer",
+          "label": "Network analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "other",
+          "label": "Other",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the instrument mode; only the analyzer and the network analyzer modes can be entered.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the middle of the window; the span stays.",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 20000000000.0,
+          "min": 9000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the step the front panel's tuning moves the center by; tuning state, it shapes no data.",
+      "group": "frequency",
+      "id": "sweep.center_step",
+      "label": "Center step",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 20000000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the frequency offset an external converter shifts the measurement window by; the window values and the frames' x axis follow the read-back center.",
+      "group": "frequency",
+      "id": "freq.offset",
+      "label": "Frequency offset",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100000000000.0,
+          "min": -100000000000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the low edge of the sweep window.",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 20000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the high edge of the sweep window.",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 20000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the width of the window; the center stays; 0 is zero span.",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.0,
+          "min": 0.0,
+          "step": 0.0
+        },
+        {
+          "max": 20000000000.0,
+          "min": 10.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        631.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the points per trace; the FSH always sweeps 631.",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        1.0,
+        3.0,
+        10.0,
+        30.0,
+        100.0,
+        300.0,
+        1000.0,
+        3000.0,
+        10000.0,
+        30000.0,
+        100000.0,
+        200000.0,
+        300000.0,
+        1000000.0,
+        3000000.0,
+        5000000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the resolution bandwidth; the FSH rounds other values.",
+      "group": "",
+      "id": "rbw",
+      "label": "RBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.rbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "rbw",
+      "choices": [],
+      "columns": [],
+      "description": "the FSH picks the RBW from the span.",
+      "group": "",
+      "id": "rbw.auto",
+      "label": "RBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        1.0,
+        3.0,
+        10.0,
+        30.0,
+        100.0,
+        300.0,
+        1000.0,
+        3000.0,
+        10000.0,
+        30000.0,
+        100000.0,
+        300000.0,
+        1000000.0,
+        3000000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the video bandwidth; the FSH rounds other values.",
+      "group": "",
+      "id": "vbw",
+      "label": "VBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.vbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "vbw",
+      "choices": [],
+      "columns": [],
+      "description": "the FSH couples the VBW to the RBW.",
+      "group": "",
+      "id": "vbw.auto",
+      "label": "VBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto_peak",
+          "label": "Auto peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "peak",
+          "label": "Positive peak",
+          "tag_value": "peak"
+        },
+        {
+          "id": "neg_peak",
+          "label": "Negative peak",
+          "tag_value": "neg_peak"
+        },
+        {
+          "id": "sample",
+          "label": "Sample",
+          "tag_value": "sample"
+        },
+        {
+          "id": "rms",
+          "label": "RMS",
+          "tag_value": "rms"
+        }
+      ],
+      "columns": [],
+      "description": "the detector; the trace mode may couple it.",
+      "group": "",
+      "id": "detector",
+      "label": "Detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "clear_write",
+          "label": "Clear/write",
+          "tag_value": "clear_write"
+        },
+        {
+          "id": "max_hold",
+          "label": "Max hold",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min_hold",
+          "label": "Min hold",
+          "tag_value": "min_hold"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
+        }
+      ],
+      "columns": [],
+      "description": "what the trace does over the sweeps.",
+      "group": "",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the sweeps one measurement runs for the hold and average modes.",
+      "group": "",
+      "id": "trace[1].average_count",
+      "label": "Sweep count",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 999.0,
+          "min": 1.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.average_count",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the top of the display; with automatic attenuation it sets the attenuation.",
+      "group": "",
+      "id": "ref_level",
+      "label": "Reference level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 30.0,
+          "min": -120.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.ref_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the level span from the reference level down.",
+      "group": "",
+      "id": "display.range",
+      "label": "Display range",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 150.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "spectrum.display_range",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the reference position of the trace on the display; display only, the device rounds it to whole numbers.",
+      "group": "amplitude",
+      "id": "display.ref_position",
+      "label": "Reference position",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "log",
+          "label": "Log",
+          "tag_value": ""
+        },
+        {
+          "id": "linear",
+          "label": "Linear",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the level axis scale; display only — the trace data keeps the level unit.",
+      "group": "amplitude",
+      "id": "display.scale",
+      "label": "Y scale",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "DBM",
+          "label": "dBm",
+          "tag_value": "dBm"
+        },
+        {
+          "id": "DBUV",
+          "label": "dBµV",
+          "tag_value": "dBµV"
+        },
+        {
+          "id": "DBMV",
+          "label": "dBmV",
+          "tag_value": "dBmV"
+        },
+        {
+          "id": "V",
+          "label": "V",
+          "tag_value": "V"
+        },
+        {
+          "id": "W",
+          "label": "W",
+          "tag_value": "W"
+        }
+      ],
+      "columns": [],
+      "description": "the unit of the level axis; the reference level and the frames follow it.",
+      "group": "",
+      "id": "unit.power",
+      "label": "Unit",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.level_unit",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "a gain or loss in front of the input that the levels include.",
+      "group": "amplitude",
+      "id": "ref_level.offset",
+      "label": "Level offset",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 200.0,
+          "min": -200.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the input attenuation.",
+      "group": "",
+      "id": "attenuation",
+      "label": "Attenuation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 40.0,
+          "min": 0.0,
+          "step": 5.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.attenuation",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "attenuation",
+      "choices": [],
+      "columns": [],
+      "description": "the FSH picks the attenuation from the reference level.",
+      "group": "",
+      "id": "attenuation.auto",
+      "label": "Attenuation auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the preamplifier at the input.",
+      "group": "",
+      "id": "preamp",
+      "label": "Preamp",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.preamp",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        50.0,
+        75.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",
+      "group": "amplitude",
+      "id": "input_impedance",
+      "label": "Impedance",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Ω"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the primary transducer factor is applied.",
+      "group": "",
+      "id": "correction.transducer[1].state",
+      "label": "Primary on",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "BBHA9120.pritrd",
+          "label": "BBHA9120",
+          "tag_value": ""
+        },
+        {
+          "id": "BBHA9170.pritrd",
+          "label": "BBHA9170",
+          "tag_value": ""
+        },
+        {
+          "id": "CBL6111.pritrd",
+          "label": "CBL6111",
+          "tag_value": ""
+        },
+        {
+          "id": "CBL6112.pritrd",
+          "label": "CBL6112",
+          "tag_value": ""
+        },
+        {
+          "id": "HA-Z1900.pritrd",
+          "label": "HA-Z1900",
+          "tag_value": ""
+        },
+        {
+          "id": "HA-Z350 700-4000.pritrd",
+          "label": "HA-Z350 700-4000",
+          "tag_value": ""
+        },
+        {
+          "id": "HA-Z901.pritrd",
+          "label": "HA-Z901",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200A-200-500.pritrd",
+          "label": "HE200A-200-500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200A-20-200.pritrd",
+          "label": "HE200A-20-200",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200A-500-3000.pritrd",
+          "label": "HE200A-500-3000",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200A-HF.pritrd",
+          "label": "HE200A-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200P-200-500.pritrd",
+          "label": "HE200P-200-500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200P-20-200.pritrd",
+          "label": "HE200P-20-200",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200P-500-3000.pritrd",
+          "label": "HE200P-500-3000",
+          "tag_value": ""
+        },
+        {
+          "id": "HE200P-HF.pritrd",
+          "label": "HE200P-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300A-200-500.pritrd",
+          "label": "HE300A-200-500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300A-20-200.pritrd",
+          "label": "HE300A-20-200",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300A-500-7500.pritrd",
+          "label": "HE300A-500-7500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300A-HF.pritrd",
+          "label": "HE300A-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300P-200-500.pritrd",
+          "label": "HE300P-200-500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300P-20-200.pritrd",
+          "label": "HE300P-20-200",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300P-500-7500.pritrd",
+          "label": "HE300P-500-7500",
+          "tag_value": ""
+        },
+        {
+          "id": "HE300P-HF.pritrd",
+          "label": "HE300P-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-CEL.pritrd",
+          "label": "HE400A-CEL",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-HF.pritrd",
+          "label": "HE400A-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-LP.pritrd",
+          "label": "HE400A-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-SCB.pritrd",
+          "label": "HE400A-SCB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-SHF.pritrd",
+          "label": "HE400A-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-UWB.pritrd",
+          "label": "HE400A-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400A-VHF.pritrd",
+          "label": "HE400A-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-A-HF.pritrd",
+          "label": "HE400BC-A-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-A-LP.pritrd",
+          "label": "HE400BC-A-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-A-SHF.pritrd",
+          "label": "HE400BC-A-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-A-UWB.pritrd",
+          "label": "HE400BC-A-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-A-VHF.pritrd",
+          "label": "HE400BC-A-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-P-HF.pritrd",
+          "label": "HE400BC-P-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-P-LP.pritrd",
+          "label": "HE400BC-P-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-P-SHF.pritrd",
+          "label": "HE400BC-P-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-P-UWB.pritrd",
+          "label": "HE400BC-P-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400BC-P-VHF.pritrd",
+          "label": "HE400BC-P-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-CEL.pritrd",
+          "label": "HE400MW-A-CEL",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-LP.pritrd",
+          "label": "HE400MW-A-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-SCB.pritrd",
+          "label": "HE400MW-A-SCB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-SHF.pritrd",
+          "label": "HE400MW-A-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-UWB.pritrd",
+          "label": "HE400MW-A-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-A-VHF.pritrd",
+          "label": "HE400MW-A-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-CEL.pritrd",
+          "label": "HE400MW-P-CEL",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-LP.pritrd",
+          "label": "HE400MW-P-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-SCB.pritrd",
+          "label": "HE400MW-P-SCB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-SHF.pritrd",
+          "label": "HE400MW-P-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-UWB.pritrd",
+          "label": "HE400MW-P-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400MW-P-VHF.pritrd",
+          "label": "HE400MW-P-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-CEL.pritrd",
+          "label": "HE400P-CEL",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-HF.pritrd",
+          "label": "HE400P-HF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-LP.pritrd",
+          "label": "HE400P-LP",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-SCB.pritrd",
+          "label": "HE400P-SCB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-SHF.pritrd",
+          "label": "HE400P-SHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-UWB.pritrd",
+          "label": "HE400P-UWB",
+          "tag_value": ""
+        },
+        {
+          "id": "HE400P-VHF.pritrd",
+          "label": "HE400P-VHF",
+          "tag_value": ""
+        },
+        {
+          "id": "HF907.pritrd",
+          "label": "HF907",
+          "tag_value": ""
+        },
+        {
+          "id": "HFH2-Z1.pritrd",
+          "label": "HFH2-Z1",
+          "tag_value": ""
+        },
+        {
+          "id": "HFH2-Z2.pritrd",
+          "label": "HFH2-Z2",
+          "tag_value": ""
+        },
+        {
+          "id": "HFH2-Z2E.pritrd",
+          "label": "HFH2-Z2E",
+          "tag_value": ""
+        },
+        {
+          "id": "HFH2-Z6.pritrd",
+          "label": "HFH2-Z6",
+          "tag_value": ""
+        },
+        {
+          "id": "HFH2-Z6E.pritrd",
+          "label": "HFH2-Z6E",
+          "tag_value": ""
+        },
+        {
+          "id": "HK116.pritrd",
+          "label": "HK116",
+          "tag_value": ""
+        },
+        {
+          "id": "HK116E.pritrd",
+          "label": "HK116E",
+          "tag_value": ""
+        },
+        {
+          "id": "HL024.pritrd",
+          "label": "HL024",
+          "tag_value": ""
+        },
+        {
+          "id": "HL050.pritrd",
+          "label": "HL050",
+          "tag_value": ""
+        },
+        {
+          "id": "HL050E.pritrd",
+          "label": "HL050E",
+          "tag_value": ""
+        },
+        {
+          "id": "HL223.pritrd",
+          "label": "HL223",
+          "tag_value": ""
+        },
+        {
+          "id": "HL300 450-8000.pritrd",
+          "label": "HL300 450-8000",
+          "tag_value": ""
+        },
+        {
+          "id": "HL562.pritrd",
+          "label": "HL562",
+          "tag_value": ""
+        },
+        {
+          "id": "HL562E.pritrd",
+          "label": "HL562E",
+          "tag_value": ""
+        },
+        {
+          "id": "HUF-Z2.pritrd",
+          "label": "HUF-Z2",
+          "tag_value": ""
+        },
+        {
+          "id": "HUF-Z3.pritrd",
+          "label": "HUF-Z3",
+          "tag_value": ""
+        },
+        {
+          "id": "HUF-Z4.pritrd",
+          "label": "HUF-Z4",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-11.pritrd",
+          "label": "HZ-11",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-12.pritrd",
+          "label": "HZ-12",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-13.pritrd",
+          "label": "HZ-13",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-14_E.pritrd",
+          "label": "HZ-14_E",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-14_H_high.pritrd",
+          "label": "HZ-14_H_high",
+          "tag_value": ""
+        },
+        {
+          "id": "HZ-14_H_low.pritrd",
+          "label": "HZ-14_H_low",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+      "group": "",
+      "id": "correction.transducer[1].select",
+      "label": "Primary factor",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the unit of the selected factor; nothing while no factor is selected.",
+      "group": "",
+      "id": "correction.transducer[1].unit",
+      "label": "Primary unit",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the secondary transducer factor is applied.",
+      "group": "",
+      "id": "correction.transducer[2].state",
+      "label": "Secondary on",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "FSH-Z38.sectrd",
+          "label": "FSH-Z38",
+          "tag_value": ""
+        },
+        {
+          "id": "PreAmp.sectrd",
+          "label": "PreAmp",
+          "tag_value": ""
+        },
+        {
+          "id": "RAM.sectrd",
+          "label": "RAM",
+          "tag_value": ""
+        },
+        {
+          "id": "TSEMFZ2 example.sectrd",
+          "label": "TSEMFZ2 example",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+      "group": "",
+      "id": "correction.transducer[2].select",
+      "label": "Secondary factor",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the unit of the selected factor; nothing while no factor is selected.",
+      "group": "",
+      "id": "correction.transducer[2].unit",
+      "label": "Secondary unit",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "correction.transducer",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the time of one sweep.",
+      "group": "",
+      "id": "sweep_time",
+      "label": "Sweep time",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.sweep_time",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "sweep_time",
+      "choices": [],
+      "columns": [],
+      "description": "the FSH picks the sweep time.",
+      "group": "",
+      "id": "sweep_time.auto",
+      "label": "Sweep time auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "measures while watched; off: only when armed.",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "free_run",
+          "label": "Free run",
+          "tag_value": "free_run"
+        },
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": "external"
+        },
+        {
+          "id": "internal",
+          "label": "Internal",
+          "tag_value": "vendor:internal"
+        },
+        {
+          "id": "video",
+          "label": "Video",
+          "tag_value": "video"
+        }
+      ],
+      "columns": [],
+      "description": "the trigger that starts a sweep; external and video wait for their signal trigger.",
+      "group": "",
+      "id": "trigger.source",
+      "label": "Trigger source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the video trigger threshold as a percentage of the reference level; it acts under the video source in zero span.",
+      "group": "",
+      "id": "trigger.level",
+      "label": "Trigger level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "rising",
+          "label": "Rising",
+          "tag_value": "rising"
+        },
+        {
+          "id": "falling",
+          "label": "Falling",
+          "tag_value": "falling"
+        }
+      ],
+      "columns": [],
+      "description": "the edge of the trigger signal a sweep starts on.",
+      "group": "",
+      "id": "trigger.slope",
+      "label": "Trigger slope",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "internal",
+          "label": "Internal",
+          "tag_value": ""
+        },
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the frequency reference: the internal oscillator or an external 10 MHz signal.",
+      "group": "setup",
+      "id": "clock.source",
+      "label": "Clock source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the options the FSH reports.",
+      "group": "setup",
+      "id": "options",
+      "label": "Options",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "mains",
+          "label": "Mains",
+          "tag_value": ""
+        },
+        {
+          "id": "battery",
+          "label": "Battery",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "where the FSH gets its power.",
+      "group": "setup",
+      "id": "power_source",
+      "label": "Power source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the battery charge; no value without a battery.",
+      "group": "setup",
+      "id": "battery_percent",
+      "label": "Battery",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the GPS receiver is on; the position needs it.",
+      "group": "position",
+      "id": "gps.receiver",
+      "label": "GPS receiver",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the latitude the GPS reports; no value while no fix is valid.",
+      "group": "",
+      "id": "position.latitude",
+      "label": "Latitude",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 90.0,
+          "min": -90.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "°"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the longitude the GPS reports; no value while no fix is valid.",
+      "group": "",
+      "id": "position.longitude",
+      "label": "Longitude",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 180.0,
+          "min": -180.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "°"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the altitude in m above sea level; no value while no fix is valid.",
+      "group": "",
+      "id": "position.altitude",
+      "label": "Altitude",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "m"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "No fix",
+          "tag_value": "none"
+        },
+        {
+          "id": "insufficient",
+          "label": "Insufficient",
+          "tag_value": "vendor:insufficient"
+        },
+        {
+          "id": "low",
+          "label": "Low",
+          "tag_value": "vendor:low"
+        },
+        {
+          "id": "medium",
+          "label": "Medium",
+          "tag_value": "vendor:medium"
+        },
+        {
+          "id": "high",
+          "label": "High",
+          "tag_value": "vendor:high"
+        },
+        {
+          "id": "excellent",
+          "label": "Excellent",
+          "tag_value": "vendor:excellent"
+        }
+      ],
+      "columns": [],
+      "description": "the fix state: `none` while no fix is valid, else the signal quality.",
+      "group": "",
+      "id": "position.fix",
+      "label": "Fix",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the satellites the receiver tracks; no value while no fix is valid.",
+      "group": "",
+      "id": "position.satellites",
+      "label": "Satellites",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the frequency correction factor the FSH derives from the GPS reference; 1 while the receiver is inactive.",
+      "group": "position",
+      "id": "gps.correction",
+      "label": "Frequency correction",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "trace[1]"
+      ],
+      "group": "",
+      "id": "spectrum",
+      "kind": "trace",
+      "label": "Spectrum"
+    }
+  ]
+}

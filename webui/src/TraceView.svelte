@@ -31,10 +31,12 @@
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
   const lastWriteSequence = $derived(session.lastWriteSequence);
-  const showProvenance = $derived(session.detailsOpen);
+  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#layer-2).
+  let showProvenance = $state(false);
 
   /** The last frame of this stream; the plot shows it until the next one arrives. */
   let frame = $state<DecodedFrame | null>(null);
+  const frameXUnit = $derived(frame?.header.x.unit ?? "");
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
@@ -317,6 +319,9 @@
         <input type="checkbox" checked={autoscale} onchange={(event) => onSettings({ autoscale: event.currentTarget.checked })} />
         Autoscale
       </label>
+      <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
+        Provenance
+      </button>
     </span>
   </figcaption>
   <div class="plots">
@@ -329,6 +334,7 @@
         label={unit.trace === undefined ? streamLabel : `${streamLabel} T${unit.trace}`}
         markers={traceSettings.markers}
         activeId={measure.active(streamId)}
+        {frameXUnit}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={placeAt(unit.trace)}
@@ -338,8 +344,8 @@
       />
     {/each}
   </div>
-  <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} markers={traceSettings.markers} />
-  <!-- The provenance line lives behind the Details key, closed by default (doc/plan.md#p5l). -->
+  <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
+  <!-- The full provenance line lives behind the caption's toggle, closed by default (doc/webui.md#layer-2). -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}
@@ -376,5 +382,13 @@
     display: flex;
     gap: 0.2rem;
     align-items: center;
+  }
+  .provenance-toggle {
+    padding: 0.05rem 0.4rem;
+    font-size: 0.9em;
+  }
+  .provenance-toggle[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
   }
 </style>

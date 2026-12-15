@@ -66,6 +66,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
     await openAndTakeControl(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await showWaterfall(page);
+    await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots
     const canvas = page.locator('canvas[data-waterfall="spectrum"]');
     await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(100);
     await page.screenshot({ path: `test-results/waterfall-${scheme}.png` });
@@ -76,6 +77,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
 test("the Display popup of a waterfall tile sets its rows, palette and scale, and a reload keeps them", async ({ page }) => {
   await openAndTakeControl(page);
   await showWaterfall(page);
+  await page.keyboard.press("Escape"); // the rail stands aside: its overlay would cover the tile's Display button
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
   await expect(canvas).toBeVisible();
   expect(await canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(300);
@@ -92,7 +94,7 @@ test("the Display popup of a waterfall tile sets its rows, palette and scale, an
   await popup.getByLabel("Rows").fill("80");
   await popup.getByLabel("Rows").press("Tab");
   await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(80);
-  await expect(page.locator(".bar").first()).toContainText("-90");
+  await expect(page.locator("section.tile .bar").first()).toContainText("-90");
   // Gray rows: every pixel has equal red, green and blue.
   await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
   const gray = await canvas.evaluate((el: HTMLCanvasElement) => {

@@ -80,8 +80,25 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in
+  // the device card (doc/webui.md#workspace).
+  const rail = page.getByRole("button", { name: "Show the device rail" });
+  if (await rail.isVisible()) {
+    await rail.click();
+  }
   await page.getByRole("button", { name: "Take control" }).click();
   await page.getByRole("button", { name: "Release control" }).waitFor();
+  /** Opens the Frequency chip, which holds the Center and Span fields; the rail shows first. */
+  const openFrequency = async (): Promise<void> => {
+    if (await rail.isVisible()) {
+      await rail.click();
+    }
+    const frequency = page.getByRole("button", { name: "Frequency", exact: true });
+    if ((await frequency.getAttribute("aria-expanded")) !== "true") {
+      await frequency.click();
+    }
+  };
+  await openFrequency();
 
   /**
    * Waits until the count of spectrum frames reaches `count` or the deadline passes.
@@ -105,14 +122,22 @@ try {
   await page.getByLabel("Span", { exact: true }).fill("20000000");
   await page.getByLabel("Span", { exact: true }).press("Enter");
   await waitFrames(2, 30);
+  await page.keyboard.press("Escape"); // the open chip closes first…
+  await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}tinysa-fm.png`, fullPage: true });
 
   // Span 10 MHz: one more frame, then the second screenshot.
+  await openFrequency();
   await page.getByLabel("Span", { exact: true }).fill("10000000");
   await page.getByLabel("Span", { exact: true }).press("Enter");
   await waitFrames(3, 30);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: `${shots}tinysa-10mhz.png`, fullPage: true });
 
+  if (await rail.isVisible()) {
+    await rail.click();
+  }
   await page.getByRole("button", { name: "Release control" }).click();
   await browser.close();
   console.log(`screenshots in ${shots}`);

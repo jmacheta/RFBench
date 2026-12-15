@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openAndTakeControl, openGroup } from "./helpers";
+import { boxOf, openAndTakeControl, openGroup } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 15 s.
@@ -45,8 +45,8 @@ test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) 
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("8");
   await sweepTime.press("Enter");
-  // A sweep over 2 s makes the sim report busy until its end (doc/plugins/sim.md).
-  const status = page.getByRole("status");
+  // A sweep over 2 s makes the sim report busy until its end (doc/plugins/sim.md); the card's status strip shows it.
+  const status = page.getByRole("status", { name: "Operation status" });
   await expect(status).toContainText(/busy until \d{2}:\d{2}:\d{2} \(\d+ s\)/, { timeout: 10_000 });
   // The countdown decreases: the seconds left drop within a couple of ticks.
   const left = async (): Promise<number> => Number(/\((\d+) s\)/.exec((await status.textContent()) ?? "")?.[1] ?? NaN);
@@ -90,13 +90,18 @@ test("a unit write moves the reference level unit and the y axis label with it",
   // The sim keeps its state across the specs of one server run; the test sets its own reference level.
   await refLevel.fill("-20");
   await refLevel.press("Enter");
-  await expect(refLevel).toHaveValue("-20 dBm");
+  // The field splits into the value box and the unit column, with the readouts' minus sign (doc/webui.md#screens).
+  expect(await boxOf(page, "Reference level")).toEqual({ value: "−20", unit: "dBm" });
   await unit.selectOption("dBµV");
   // The write is a schema change: the device.schema event re-renders the field's unit and the converted reference
   // level, and the next frame carries dBµV on the y axis (device model §5 Units).
-  await expect(refLevel).toHaveValue("86.99 dBµV", { timeout: 10_000 });
+  await expect
+    .poll(async () => boxOf(page, "Reference level"), { timeout: 10_000 })
+    .toEqual({ value: "86,99", unit: "dBµV" });
   await expect(plot).toHaveAttribute("data-y-unit", "dBµV", { timeout: 10_000 });
   await unit.selectOption("dBm");
-  await expect(refLevel).toHaveValue("-20 dBm", { timeout: 10_000 });
+  await expect
+    .poll(async () => boxOf(page, "Reference level"), { timeout: 10_000 })
+    .toEqual({ value: "−20", unit: "dBm" });
   await expect(plot).toHaveAttribute("data-y-unit", "dBm", { timeout: 10_000 });
 });

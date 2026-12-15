@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, calibrationText, defaultSettings, deleteMarker, mayWrite, markerPlace, markerRows, measureSegments, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, calibrationText, cornerRows, defaultSettings, deleteMarker, mayWrite, markerPlace, measureSegments, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -231,26 +231,36 @@ describe("measure header texts", () => {
     expect(plotLevel({ re: 0.1, im: 0 })).toBeCloseTo(-20);
     expect(plotLevel(undefined)).toBeNull();
   });
-  it("formats the marker table: level, complex value, delta, N dB down and not found", () => {
-    const rows = markerRows(
+  it("formats the readout corner lines: level, complex value, delta, active and not found", () => {
+    const rows = cornerRows(
       [
-        { id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40.04, warnings: [] },
+        { id: "M1", channel: "t", found: true, unit: "dBm", x: 870.2e6, y: -24.04, warnings: [] },
         { id: "M2", channel: "t", found: true, unit: "dBm", x: 97.5e6, y: -112, dx: -2.5e6, dy: -71.96, warnings: ["point spacing above RBW / 2"] },
-        { id: "M3", channel: "t", found: true, unit: "dBm", x: 100e6, y: -43, left: 99.985e6, right: 100.015e6, bandwidth: 30e3, warnings: [] },
-        { id: "M4", channel: "s21", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] },
+        { id: "M3", channel: "s21", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] },
+        { id: "M4", channel: "t", found: false, unit: "dBm", warnings: ["out of window"] },
         { id: "M5", channel: "t", found: false, unit: "dBm", warnings: [] },
-        { id: "M6", channel: "t", found: true, unit: "dBm", x: 100e6, y: -102.3, noise: -163.7, warnings: [] },
       ],
       "Hz",
-      [],
+      "M2",
     );
-    expect(rows[0]).toMatchObject({ x: "100 MHz", y: "-40.04 dBm", delta: "" });
-    expect(rows[1].delta).toBe("Δ -2.5 MHz, -71.96 dB");
-    expect(rows[1].warnings).toBe("point spacing above RBW / 2");
-    expect(rows[2].extra).toBe("99.985 MHz – 100.015 MHz, BW 30 kHz");
-    expect(rows[3].y).toBe("-6.02 dB ∠ 90.0°");
-    expect(rows[4]).toMatchObject({ x: "not found", y: "" });
-    expect(rows[5].extra).toBe("-163.7 dBm/Hz");
+    expect(rows[0]).toMatchObject({ id: "M1", active: false, found: true, x: "870,2", xu: "MHz", y: "−24,0", yu: "dBm", delta: "", note: "" });
+    expect(rows[1]).toMatchObject({ id: "M2", active: true, x: "97,5", xu: "MHz", y: "−112,0" });
+    expect(rows[1].delta).toBe("Δ −2,5 MHz / −72,0 dB");
+    expect(rows[2]).toMatchObject({ y: "−6,0", yu: "dB ∠ 90,0°" });
+    expect(rows[3]).toMatchObject({ found: false, note: "not found — out of window" });
+    expect(rows[4]).toMatchObject({ found: false, note: "not found" });
+  });
+  it("formats the corner's x in the frame's unit: seconds keep their SI form", () => {
+    const rows = cornerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 0.012, y: -30, warnings: [] }], "s", "");
+    expect(rows[0]).toMatchObject({ x: "12", xu: "ms" });
+  });
+  it("carries a noise marker's density and a found marker's warnings", () => {
+    const rows = cornerRows(
+      [{ id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -163.7, noise: -163.7, warnings: ["ENBW correction"] }],
+      "Hz",
+      "M1",
+    );
+    expect(rows[0]).toMatchObject({ extra: "−163,7 dBm/Hz", warn: "ENBW correction", note: "" });
   });
 });
 
@@ -410,20 +420,6 @@ describe("memory traces", () => {
     expect(sameAxis({ points: [1, 2], unit: "Hz" }, { points: [1, 2], unit: "Hz" })).toBe(true);
     expect(sameAxis({ points: [1, 2], unit: "Hz" }, { points: [1, 3], unit: "Hz" })).toBe(false);
     expect(sameAxis({ points: [], unit: "Hz" }, { start: 0, stop: 1, count: 0, unit: "Hz" })).toBe(false); // a grid never equals a points axis
-  });
-  it("lists the trace a marker is on: its layer-2 trace or the slot, joined from the setting", () => {
-    const rows = markerRows(
-      [
-        { id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40, warnings: [] },
-        { id: "M2", channel: "t", found: true, unit: "dBm", x: 100e6, y: 0.2, warnings: [] },
-      ],
-      "Hz",
-      [{ id: "M1", kind: "peak", trace_no: 3 }, { id: "M2", kind: "peak", trace: "MEM1" }],
-    );
-    expect(rows[0].trace).toBe("T3");
-    expect(rows[1].trace).toBe("MEM1");
-    // A marker without a setting sits on the stream's default trace.
-    expect(markerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 100e6, y: -40, warnings: [] }], "Hz", [])[0].trace).toBe("T1");
   });
   it("names each shown memory with its time in the provenance line", () => {
     const line = provenanceLine(frame(), {} as SchemaJson, "Sim", [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);

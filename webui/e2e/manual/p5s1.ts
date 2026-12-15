@@ -38,14 +38,27 @@ async function waitServer(seconds: number): Promise<void> {
 }
 
 /**
- * Opens a softkey group if it is not open (a group that is open stays open; pressing its key again would close it).
+ * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay (doc/webui.md#workspace).
  *
  * @param page the page to drive
- * @param name the key's label, e.g. "Frequency" or "More"
+ */
+async function showRail(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: "Show the device rail" });
+  if (await button.isVisible()) {
+    await button.click();
+  }
+}
+
+/**
+ * Opens a chip if it is not open (a chip that is open stays open; pressing its key again would close it).
+ *
+ * @param page the page to drive
+ * @param name the chip's label, e.g. "Frequency" or "Setup"
  */
 async function openGroup(page: Page, name: string): Promise<void> {
+  await showRail(page);
   const key = page.getByRole("button", { name, exact: true });
-  if ((await key.getAttribute("aria-pressed")) !== "true") {
+  if ((await key.getAttribute("aria-expanded")) !== "true") {
     await key.click();
   }
 }
@@ -64,7 +77,8 @@ async function write(page: Page, label: string, value: string): Promise<void> {
 }
 
 /**
- * Waits until a field shows the value the device read back (the write's response arrived).
+ * Waits until a field shows the value the device read back (the write's response arrived). The field splits into the
+ * mantissa in its box and the unit in its column (doc/webui.md#screens).
  *
  * @param page the page to drive
  * @param label the field's label
@@ -72,9 +86,11 @@ async function write(page: Page, label: string, value: string): Promise<void> {
  */
 async function waitFieldValue(page: Page, label: string, value: string): Promise<void> {
   const field = page.getByLabel(label, { exact: true });
+  const [mantissa, unit] = value.split(" ");
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if ((await field.inputValue()) === value) {
+    const shownUnit = await field.evaluate((el) => el.closest(".prow")?.querySelector(".unitcol")?.textContent ?? "");
+    if ((await field.inputValue()) === mantissa && shownUnit.trim() === unit) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -127,8 +143,9 @@ try {
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
+  await showRail(page); // the control button lives in the device card
   await page.getByRole("button", { name: "Take control" }).click();
-  await openGroup(page, "More");
+  await openGroup(page, "Setup");
   await page.getByLabel("Antenna", { exact: true }).selectOption({ label: "LNAW" });
   await openGroup(page, "Frequency");
   await write(page, "Center", "100M");
@@ -138,6 +155,8 @@ try {
   await write(page, "Stop", "104M");
   await waitFieldValue(page, "Stop", "104 MHz");
   await waitFixedAxis(page, "trace", "96", "104", "-100");
+  await page.keyboard.press("Escape"); // the open chip closes first…
+  await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}lime-fm-band.png`, fullPage: true });
   const limeAxis = await page
     .locator('[data-stream="trace"]')
@@ -156,6 +175,7 @@ try {
   const pluto = page.getByRole("row").filter({ hasText: "plutosdr" }).first();
   await pluto.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
+  await showRail(page); // the control button lives in the device card
   await page.getByRole("button", { name: "Take control" }).click();
   await openGroup(page, "Frequency");
   await write(page, "Center", "100M");
@@ -164,6 +184,8 @@ try {
   await write(page, "Span", "2M");
   await waitFieldValue(page, "Span", "2 MHz");
   await waitFixedAxis(page, "trace", "99", "101", "-100");
+  await page.keyboard.press("Escape"); // the open chip closes first…
+  await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}libresdr-2mhz-window.png`, fullPage: true });
   console.log(`LibreSDR 2 MHz window: screenshot in ${shots}libresdr-2mhz-window.png`);
 

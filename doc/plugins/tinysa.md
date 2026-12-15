@@ -256,6 +256,12 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
 ## 4. Schema
 
 MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage is visible. Commands are shown as sent.
+Since W4 the schema declares the groups `sweep`, `amplitude` and `setup` — group ids in the web UI's chip vocabulary
+(doc/webui.md#screens): `sweep.points` names the device's sweep settings, `ext_gain`, `lna2` and `agc` the LEVEL menu's
+gain controls (Amplitude), and `spur`, `battery`, `status`, `avoid` and `ultra` the CONFIG menu's items (Setup). The
+parameter order stays as it is: `read({})` issues the device's commands in schema order and the replay recordings
+(`tests/data/`) encode that order, so a reorder would break them; the chips' contents follow the schema order within a
+chip.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
 | --- | --- | --- | --- | --- | --- | --- | --- |

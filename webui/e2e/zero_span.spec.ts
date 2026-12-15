@@ -64,9 +64,8 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   await card(page, address).getByRole("button", { name: "Measure", exact: true }).click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
   await page.getByRole("button", { name: "Peak", exact: true }).click();
-  const xCell = page
-    .getByRole("table", { name: "Marker readouts" })
-    .first()
-    .locator('tr[data-marker="M1"] .x');
-  await expect(xCell).toHaveText(/^(0|[1-9]\d*(\.\d+)?) (ms|µs|ns|s)$/);
+  // The corner's line splits the value: the mantissa in its cell, the SI unit in the column beside it.
+  const corner = page.getByTestId("readout-corner").first();
+  await expect(corner.locator('[data-marker="M1"] .x')).toHaveText(/^(0|[1-9]\d*(,\d+)?)$/);
+  await expect(corner.locator('[data-marker="M1"] .u').first()).toHaveText(/^(ms|µs|ns|s)$/);
 });

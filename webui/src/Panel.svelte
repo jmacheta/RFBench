@@ -1,9 +1,11 @@
 <script lang="ts">
   import Parameter from "./Parameter.svelte";
-  import { softkeyGroups } from "./lib/groups";
+  import { chips } from "./lib/groups";
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
+  // The fields of one open chip of a device card (doc/webui.md#screens): its parameters in the chip grid and its
+  // actions as buttons; the Transducers parameters of the Amplitude chip carry their own sub-heading.
   let {
     client,
     deviceId,
@@ -26,10 +28,10 @@
 
   const model = $derived(schema === null ? null : buildPanel(schema));
 
-  // The open softkey group and the id → model lookups of the panel model; a closed group renders nothing, so the DOM
+  // The open chip and the id → model lookups of the panel model; a closed chip renders nothing, so the DOM
   // holds one set of controls (doc/plan.md#p5l).
-  const groups = $derived(schema === null ? [] : softkeyGroups(schema));
-  const open = $derived(openGroup === null ? null : (groups.find((group) => group.id === openGroup) ?? null));
+  const chipList = $derived(schema === null ? [] : chips(schema));
+  const open = $derived(openGroup === null ? null : (chipList.find((chip) => chip.id === openGroup) ?? null));
 
   const models = $derived.by(() => {
     const parameters = new Map<string, ParameterModel>();
@@ -53,6 +55,13 @@
     return { parameters, actions };
   });
 
+  // The schema parameter of one id, for the transducer sub-heading.
+  const schemaParams = $derived(new Map((schema?.parameters ?? []).map((parameter) => [parameter.id, parameter])));
+  // The Transducers parameters sit in the Amplitude chip under their own sub-heading (doc/webui.md#screens).
+  const transducerSubhead = $derived(
+    open?.parameterIds.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
+  );
+
   let dialogEl = $state<HTMLDialogElement | null>(null);
   let pendingAction = $state<ActionModel | null>(null);
 
@@ -72,12 +81,14 @@
 </script>
 
 {#if open !== null}
-  <div class="group-panel">
-    <h3>{open.label}</h3>
+  <div class="chip-panel">
     {#each open.parameterIds as id (id)}
       <!-- An auto switch has no model of its own: its target draws it (doc/webui.md#screens). -->
       {@const parameter = models.parameters.get(id)}
       {#if parameter !== undefined}
+        {#if id === transducerSubhead}
+          <div class="subhead">Transducers</div>
+        {/if}
         <Parameter
           {client}
           deviceId={deviceId}
@@ -118,12 +129,17 @@
 </dialog>
 
 <style>
-  .group-panel h3 {
-    margin: 0 0 0.3rem;
+  .chip-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .subhead {
+    font-size: 0.76em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: 0.8em;
     color: var(--text-dim);
+    margin: 0.3rem 0 0;
   }
   .action-key {
     margin-top: 0.3rem;

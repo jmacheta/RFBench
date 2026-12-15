@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { controlWrite, OwnServer } from "./helpers";
+import { controlWrite, OwnServer, showRail } from "./helpers";
 
 // Q6: memory traces and trace math in the web UI (doc/webui.md#layer-2, #vna-views): a stored memory drawn beside the
 // live trace, data − memory ≈ 0 dB on the sim analyzer, the sim VNA's S21 data / memory ≈ 0 dB / 0°, a memory saved and
@@ -38,14 +38,23 @@ test.afterEach(async ({ page }) => {
 });
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
-const row = (page: Page, id: string) => page.getByRole("table", { name: "Marker readouts" }).first().locator(`tr[data-marker="${id}"]`);
+/** One marker's line in the plot's readout corner (doc/webui.md#layer-2). */
+const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 const plot = (page: Page): Locator => page.locator(".plot-canvas").first();
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
+
+/** The readout corner of one tile. */
+const cornerOf = (page: Page, index: number): Locator => tile(page, index).getByTestId("readout-corner");
+
+/** A corner cell's number: the UI's decimal comma and minus sign go first. */
+const readNumber = async (target: Locator, cell: string): Promise<number> =>
+  Number.parseFloat((((await target.locator(cell).textContent()) ?? "").replaceAll(",", ".")).replaceAll("−", "-"));
 
 /** Opens the sim and the page on it, with the Measure and Traces keys of its card pressed; the memory rows live in the Traces tab since Q7m. */
 async function openMeasure(page: Page, where: string): Promise<string> {
   const [device] = await server.open(where);
   await page.goto(`/#/device/${device}`);
+  await showRail(page);
   const cardEl = page.locator(`.card[data-device="${device}"]`);
   await cardEl.getByRole("button", { name: "Measure", exact: true }).click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
@@ -70,12 +79,12 @@ async function storeMemory(page: Page, slot: string, drawn: Locator): Promise<vo
   await expect(page.getByRole("button", { name: `Clear ${slot}` })).toBeEnabled();
 }
 
-/** The magnitude and the phase of a marker's complex readout: `0.00 dB ∠ 0.0°`. */
+/** The magnitude and the phase of a marker's complex readout: the level cell and the `dB ∠ 0,0°` unit cell. */
 async function complexOf(page: Page, id: string, tileIndex?: number): Promise<[number, number]> {
-  const table = tileIndex === undefined ? page.getByRole("table", { name: "Marker readouts" }).first() : tile(page, tileIndex).getByRole("table", { name: "Marker readouts" });
-  const text = (await table.locator(`tr[data-marker="${id}"] .y`).textContent()) ?? "";
-  const [magnitude, phase] = text.split("∠");
-  return [Number.parseFloat(magnitude), Number.parseFloat(phase)];
+  const target = tileIndex === undefined ? row(page, id) : cornerOf(page, tileIndex).locator(`[data-marker="${id}"]`);
+  const magnitude = await readNumber(target, ".y");
+  const phase = ((await target.locator(".u").nth(1).textContent()) ?? "").split("∠")[1] ?? "";
+  return [magnitude, Number.parseFloat(phase.replaceAll(",", "."))];
 }
 
 test("a stored memory is drawn beside the live trace", async ({ page }) => {
@@ -108,10 +117,10 @@ test("data − memory reads ≈ 0 dB on an unchanged signal", async ({ page }) =
   await page.getByRole("button", { name: "Measure", exact: true }).click(); // the Traces key is open: Measure has the marker keys
   await page.getByLabel("Marker frequency").fill("100M");
   await page.getByRole("button", { name: "Add at" }).click();
-  await expect(row(page, "M1").locator(".x")).toContainText("100 MHz");
+  await expect(row(page, "M1").locator(".x")).toHaveText("100");
+  await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
   // The tone at 100 MHz dominates the noise floor, so the difference of the two traces reads about 0 dB there.
-  const level = Number.parseFloat((await row(page, "M1").locator(".y").textContent()) ?? "");
-  expect(Math.abs(level)).toBeLessThan(0.5);
+  expect(Math.abs(await readNumber(row(page, "M1"), ".y"))).toBeLessThan(0.5);
 });
 
 test("the VNA S21 data / memory reads ≈ 0 dB / 0°", async ({ page }) => {
@@ -119,7 +128,7 @@ test("the VNA S21 data / memory reads ≈ 0 dB / 0°", async ({ page }) => {
   await storeMemory(page, "MEM1", tile(page, 3).locator(".plot-canvas"));
   await page.getByLabel("Trace math").selectOption("MEM1");
   await clickPlot(page, tile(page, 3).locator(".plot-canvas"), 0.5); // the S21 mag + phase tile
-  await expect(tile(page, 3).getByRole("table", { name: "Marker readouts" }).locator('tr[data-marker="M1"] .y')).toContainText("∠");
+  await expect(cornerOf(page, 3).locator('[data-marker="M1"] .u').nth(1)).toContainText("∠");
   const [magnitude, phase] = await complexOf(page, "M1", 3);
   expect(Math.abs(magnitude)).toBeLessThan(0.1);
   expect(Math.abs(phase)).toBeLessThan(1);
@@ -130,7 +139,8 @@ test("a memory saved and loaded back still reads ≈ 0 dB / 0°", async ({ page 
   await storeMemory(page, "MEM1", tile(page, 3).locator(".plot-canvas"));
   await page.getByLabel("Trace math").selectOption("MEM1");
   await clickPlot(page, tile(page, 3).locator(".plot-canvas"), 0.5);
-  await expect(tile(page, 3).getByRole("table", { name: "Marker readouts" }).locator('tr[data-marker="M1"] .y')).toContainText("∠");
+  await expect(cornerOf(page, 3).locator('[data-marker="M1"] .u').nth(1)).toContainText("∠");
+  await showRail(page); // the plot click hid the rail; the memory rows live in the Traces chip
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save MEM1" }).click()]);
   const path = await download.path();
   expect(path).not.toBeNull();

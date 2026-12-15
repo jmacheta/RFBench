@@ -80,8 +80,8 @@ function formatResult(result: Record<string, JsonValue>): string {
   return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
 }
 
-/** The keys of a card that are not softkey groups. */
-const layerKeys = ["measure", "traces", "details"];
+/** The keys of a card that are not schema chips. */
+const layerKeys = ["measure", "traces"];
 
 /** One open device as the screen sees it. */
 export class DeviceSession {
@@ -103,13 +103,11 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The one open key of the device's card, closed by default: a softkey group's id, or measure, traces or details
-  // (doc/webui.md#workspace).
+  // The one open key of the device's card, closed by default: a chip's id, or measure or traces (doc/webui.md#workspace).
   openKey = $state<string | null>(null);
   readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
   readonly measureOpen = $derived(this.openKey === "measure");
   readonly tracesOpen = $derived(this.openKey === "traces");
-  readonly detailsOpen = $derived(this.openKey === "details");
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
 

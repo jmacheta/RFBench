@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openGroup } from "./helpers";
+import { showRail } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do).
@@ -17,16 +17,13 @@ test("discovers the sim analyzer without a click, opens it and sees its values",
   await expect(row.getByRole("cell").first()).toContainText("Simulated analyzer · sim-1");
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
   await expect(page).toHaveURL(/#\/device\//);
-  // The panel names the device by its display name too (label + short serial), the session id only as a detail.
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText("Simulated analyzer · sim-1");
-  await expect(page.getByRole("heading", { level: 2 })).toHaveAttribute("title", /d\d+/);
-  // The raw values list lives behind the Details key, closed by default (doc/plan.md#p5l).
-  await openGroup(page, "Details");
-  const values = page.getByRole("list", { name: "Device values" });
-  await expect(values).toContainText(/sweep\.center = -?\d/);
+  // The card names the device by its display name too, the session id only as a detail (doc/webui.md#screens).
+  await showRail(page);
+  const heading = page.locator('.card[data-address="sim:analyzer"] h2');
+  await expect(heading).toHaveText("Simulated analyzer · sim-1");
+  await expect(heading).toHaveAttribute("title", /d\d+/);
+  // Every schema parameter lives in a chip now; Refresh reads them all again (doc/webui.md#screens).
   await page.getByRole("button", { name: "Refresh" }).click();
-  await expect(values).toContainText(/sweep\.center = -?\d/);
-  // Refresh reads every value from the device (doc/webui.md#screens): the request must carry ids [] and refresh true.
   await expect
     .poll(() => sentFrames.some((frame) => frame.includes('"device.read"') && frame.includes('"refresh":true')))
     .toBe(true);
@@ -38,6 +35,7 @@ test("Close on the list releases the device", async ({ page }) => {
   await page.goto("/");
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
   await expect(page).toHaveURL(/#\/device\//);
+  await showRail(page);
   await page.getByRole("button", { name: "All devices" }).click();
   const open = page.getByRole("table").filter({ hasText: "Open devices" });
   const openRow = open.getByRole("row").filter({ hasText: "Simulated analyzer" });

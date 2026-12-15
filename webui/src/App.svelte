@@ -53,22 +53,18 @@
   );
 
   /**
-   * Cycles the colour scheme: the system preference, light, dark; the choice is kept in localStorage.
+   * Sets the colour scheme from the General card of the rail: the choice is kept in localStorage.
+   *
+   * @param choice the scheme the user picked
    */
-  function cycleScheme(): void {
-    schemeChoice = schemeChoice === "auto" ? "light" : schemeChoice === "light" ? "dark" : "auto";
-    scheme = effectiveScheme(schemeChoice);
-    applyTheme(schemeChoice);
-    storeScheme(schemeChoice);
+  function setScheme(choice: SchemeChoice): void {
+    schemeChoice = choice;
+    scheme = effectiveScheme(choice);
+    applyTheme(choice);
+    storeScheme(choice);
   }
 </script>
 
-<header class="app-header">
-  <h1>RFBench</h1>
-  <button class="scheme-switch" onclick={cycleScheme} aria-label={`Colour scheme: ${schemeChoice}`}>
-    {schemeChoice === "auto" ? `Scheme: ${scheme} (auto)` : `Scheme: ${schemeChoice}`}
-  </button>
-</header>
 <main class="app-main">
   {#if error !== null}
     <p role="alert">Could not connect to the server: {error}</p>
@@ -76,7 +72,7 @@
     <p>Connecting to the server…</p>
   {:else if deviceId !== null && pool !== null}
     {#key deviceId}
-      <Workspace {client} {pool} {deviceId} {scheme} />
+      <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />
     {/key}
   {:else}
     <Devices {client} />
@@ -84,21 +80,7 @@
 </main>
 
 <style>
-  .app-header {
-    display: flex;
-    align-items: baseline;
-    gap: var(--gap);
-    flex-wrap: wrap;
-    flex: none;
-  }
-  .app-header h1 {
-    margin-right: auto;
-  }
-  .scheme-switch {
-    font-size: 0.8em;
-    padding: 0.15rem 0.55rem;
-  }
-  /* The screen fills the rest of the page: the device view fits one screen with no page scroll (doc/plan.md#p5l);
+  /* The screen fills the page: the device view fits one screen with no page scroll (doc/plan.md#p5l);
      the device list scrolls inside when it is longer than the screen. */
   .app-main {
     flex: 1;

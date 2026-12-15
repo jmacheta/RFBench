@@ -1,0 +1,214 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": true,
+      "description": "Runs for five seconds and reports pass.",
+      "group": "",
+      "id": "self_test",
+      "label": "Self test",
+      "long_running": true,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "",
+          "group": "",
+          "id": "result",
+          "label": "Result",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "text",
+          "unit": ""
+        }
+      ],
+      "tag": ""
+    }
+  ],
+  "device_label": "Simulated analyzer (sim)",
+  "groups": [
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
+    },
+    {
+      "id": "tone",
+      "label": "Tone",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "generator",
+          "label": "Generator",
+          "tag_value": ""
+        },
+        {
+          "id": "iq",
+          "label": "IQ",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "What the device does; changing it changes the schema.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The generated signal.",
+      "group": "generator",
+      "id": "generator.frequency",
+      "label": "Frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.frequency",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The generated signal.",
+      "group": "generator",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Switches the generator output on.",
+      "group": "generator",
+      "id": "generator.output",
+      "label": "Output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.output",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Frequency of the simulated tone.",
+      "group": "tone",
+      "id": "tone.frequency",
+      "label": "Tone frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Level of the simulated tone.",
+      "group": "tone",
+      "id": "tone.level",
+      "label": "Tone level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.",
+      "group": "",
+      "id": "noise_floor",
+      "label": "Noise floor",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Equivalent noise bandwidth divided by RBW.",
+      "group": "",
+      "id": "enbw_ratio",
+      "label": "ENBW ratio",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.enbw_ratio",
+      "type": "real",
+      "unit": ""
+    }
+  ],
+  "streams": []
+}

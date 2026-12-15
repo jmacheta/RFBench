@@ -434,6 +434,12 @@ Schema FshDevice::build_schema() const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
+  // The groups the untagged parameters name, so the web UI places them in their chips (doc/webui.md#screens).
+  schema.groups = {Group{.id = "frequency", .label = "Frequency", .parent = ""},
+                   Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                   Group{.id = "setup", .label = "Setup", .parent = ""},
+                   Group{.id = "position", .label = "Position", .parent = ""},
+                   Group{.id = "markers", .label = "Markers", .parent = ""}};
 
   auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.",
                                "device.mode",
@@ -447,9 +453,25 @@ Schema FshDevice::build_schema() const {
     parameter.ranges = {Range{.min = low, .max = max_frequency_hz, .step = 0}};
     out.push_back(std::move(parameter));
   };
+  // The FREQ and SPAN menus in their order (fsh.md §3): the center with its step and the converter offset first, then
+  // the window's edges, the span and the points.
+  window("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", min_center_hz);
+  auto center_step = real_parameter("sweep.center_step", "Center step",
+                                    "the step the front panel's tuning moves the center by; tuning state, it shapes no "
+                                    "data.",
+                                    "Hz", "", false);
+  center_step.ranges = {Range{.min = 1, .max = max_frequency_hz, .step = 0}};
+  center_step.group = "frequency";
+  out.push_back(std::move(center_step));
+  auto freq_offset = real_parameter("freq.offset", "Frequency offset",
+                                    "the frequency offset an external converter shifts the measurement window by; the "
+                                    "window values and the frames' x axis follow the read-back center.",
+                                    "Hz", "", true);
+  freq_offset.ranges = {Range{.min = -max_frequency_offset_hz, .max = max_frequency_offset_hz, .step = 0}};
+  freq_offset.group = "frequency";
+  out.push_back(std::move(freq_offset));
   window("sweep.start", "Start", "the low edge of the sweep window.", "spectrum.start", 0);
   window("sweep.stop", "Stop", "the high edge of the sweep window.", "spectrum.stop", 0);
-  window("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", min_center_hz);
   auto span = real_parameter("sweep.span", "Span", "the width of the window; the center stays; 0 is zero span.", "Hz",
                              "spectrum.span", true);
   span.ranges = {Range{.min = 0, .max = 0, .step = 0}, Range{.min = 10, .max = max_frequency_hz, .step = 0}};
@@ -464,19 +486,6 @@ Schema FshDevice::build_schema() const {
   points.shapes_data = true;
   points.tag = "spectrum.points";
   out.push_back(std::move(points));
-
-  auto freq_offset = real_parameter("freq.offset", "Frequency offset",
-                                    "the frequency offset an external converter shifts the measurement window by; the "
-                                    "window values and the frames' x axis follow the read-back center.",
-                                    "Hz", "", true);
-  freq_offset.ranges = {Range{.min = -max_frequency_offset_hz, .max = max_frequency_offset_hz, .step = 0}};
-  out.push_back(std::move(freq_offset));
-  auto center_step = real_parameter("sweep.center_step", "Center step",
-                                    "the step the front panel's tuning moves the center by; tuning state, it shapes no "
-                                    "data.",
-                                    "Hz", "", false);
-  center_step.ranges = {Range{.min = 1, .max = max_frequency_hz, .step = 0}};
-  out.push_back(std::move(center_step));
 
   auto rbw = real_parameter("rbw", "RBW", "the resolution bandwidth; the FSH rounds other values.", "Hz", "spectrum.rbw",
                             true);
@@ -510,12 +519,8 @@ Schema FshDevice::build_schema() const {
   count.ranges = {Range{.min = 1, .max = max_sweep_count, .step = 1}};
   out.push_back(std::move(count));
 
-  std::vector<Choice> unit_choices;
-  for (auto const name : unit_names()) { // the choices follow the axis unit, and with it the transducer state (fsh.md §3)
-    unit_choices.push_back(Choice{.id = std::string{name}, .label = std::string{unit_label(name)}, .tag_value = std::string{unit_label(name)}});
-  }
-  out.push_back(choice_parameter("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.",
-                                 "spectrum.level_unit", std::move(unit_choices)));
+  // The AMPT menu in its order (fsh.md §3): the reference level, the display, the unit, the offset, the attenuation
+  // with its auto, the preamp and the impedance; the transducers sit under the AMPT key and follow it.
   auto level = real_parameter("ref_level", "Reference level", "the top of the display; with automatic attenuation it sets the attenuation.",
                               std::string{unit_label(settings.unit)}, "spectrum.ref_level", true);
   if (settings.unit != "DUVM" && settings.unit != "V_M" && settings.unit != "W_M2" && settings.unit != "DUAM") {
@@ -525,32 +530,65 @@ Schema FshDevice::build_schema() const {
                           .max = from_dbm(ref_level_range_max_dbm, settings.unit), .step = 0}};
   }
   out.push_back(std::move(level));
-  auto offset = real_parameter("ref_level.offset", "Level offset",
-                               "a gain or loss in front of the input that the levels include.", "dB", "", true);
-  offset.ranges = {Range{.min = -max_level_offset_db, .max = max_level_offset_db, .step = 0}};
-  out.push_back(std::move(offset));
   auto display_range = real_parameter("display.range", "Display range", "the level span from the reference level down.", "dB",
                                       "spectrum.display_range", false);
   display_range.ranges = {Range{.min = 1, .max = max_display_range_db, .step = 0}};
   out.push_back(std::move(display_range));
-  auto y_scale = choice_parameter("display.scale", "Y scale",
-                                  "the level axis scale; display only — the trace data keeps the level unit.", "",
-                                  {Choice{.id = "log", .label = "Log", .tag_value = ""},
-                                   Choice{.id = "linear", .label = "Linear", .tag_value = ""}});
-  y_scale.shapes_data = false; // the choice helper marks it shaping; the scale shapes no data (§4)
-  out.push_back(std::move(y_scale));
   auto ref_position = real_parameter("display.ref_position", "Reference position",
                                      "the reference position of the trace on the display; display only, the device "
                                      "rounds it to whole numbers.",
                                      "%", "", false);
   ref_position.ranges = {Range{.min = 0, .max = 10, .step = 0}};
+  ref_position.group = "amplitude";
   out.push_back(std::move(ref_position));
+  auto y_scale = choice_parameter("display.scale", "Y scale",
+                                  "the level axis scale; display only — the trace data keeps the level unit.", "",
+                                  {Choice{.id = "log", .label = "Log", .tag_value = ""},
+                                   Choice{.id = "linear", .label = "Linear", .tag_value = ""}});
+  y_scale.shapes_data = false; // the choice helper marks it shaping; the scale shapes no data (§4)
+  y_scale.group = "amplitude";
+  out.push_back(std::move(y_scale));
+  std::vector<Choice> unit_choices;
+  for (auto const name : unit_names()) { // the choices follow the axis unit, and with it the transducer state (fsh.md §3)
+    unit_choices.push_back(Choice{.id = std::string{name}, .label = std::string{unit_label(name)}, .tag_value = std::string{unit_label(name)}});
+  }
+  out.push_back(choice_parameter("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.",
+                                 "spectrum.level_unit", std::move(unit_choices)));
+  auto offset = real_parameter("ref_level.offset", "Level offset",
+                               "a gain or loss in front of the input that the levels include.", "dB", "", true);
+  offset.ranges = {Range{.min = -max_level_offset_db, .max = max_level_offset_db, .step = 0}};
+  offset.group = "amplitude";
+  out.push_back(std::move(offset));
   auto attenuation = real_parameter("attenuation", "Attenuation", "the input attenuation.", "dB", "spectrum.attenuation", true);
   attenuation.ranges = {Range{.min = 0, .max = max_attenuation_db, .step = attenuation_step_db}};
   out.push_back(std::move(attenuation));
   out.push_back(flag_parameter("attenuation.auto", "Attenuation auto", "the FSH picks the attenuation from the reference level.",
                                "", true, "attenuation"));
   out.push_back(flag_parameter("preamp", "Preamp", "the preamplifier at the input.", "spectrum.preamp", true));
+  auto impedance = real_parameter("input_impedance", "Impedance",
+                                  "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",
+                                  "Ω", "", true);
+  impedance.allowed = {impedance_direct_ohm, impedance_matching_ohm};
+  impedance.group = "amplitude";
+  out.push_back(std::move(impedance));
+
+  for (std::size_t const slot : iota(std::size_t{0}, transducer_count)) { // the two transducers of fsh.md §4, in schema order state, select, unit
+    auto const number = std::to_string(slot + 1);
+    auto const which = std::string{slot == 0 ? "Primary" : "Secondary"};
+    out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on",
+                                 "the " + std::string{slot == 0 ? "primary" : "secondary"} + " transducer factor is applied.",
+                                 "correction.transducer", true));
+    out.push_back(choice_parameter("correction.transducer[" + number + "].select", which + " factor",
+                                   "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+                                   "correction.transducer", factor_choices(slot)));
+    auto unit = real_parameter("correction.transducer[" + number + "].unit", which + " unit",
+                               "the unit of the selected factor; nothing while no factor is selected.", "",
+                               "correction.transducer", true);
+    unit.type = Type::text;
+    unit.access = Access::read;
+    out.push_back(std::move(unit));
+  }
+
   auto sweep_time = real_parameter("sweep_time", "Sweep time", "the time of one sweep.", "s", "spectrum.sweep_time", true);
   sweep_time.ranges = {Range{.min = 0, .max = 1000, .step = 0}};
   out.push_back(std::move(sweep_time));
@@ -574,53 +612,40 @@ Schema FshDevice::build_schema() const {
   out.push_back(choice_parameter("trigger.slope", "Trigger slope", "the edge of the trigger signal a sweep starts on.",
                                  "spectrum.trigger", {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"},
                                                       Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}}));
-  auto impedance = real_parameter("input_impedance", "Impedance",
-                                  "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",
-                                  "Ω", "", true);
-  impedance.allowed = {impedance_direct_ohm, impedance_matching_ohm};
-  out.push_back(std::move(impedance));
-  out.push_back(choice_parameter("clock.source", "Clock source",
-                                 "the frequency reference: the internal oscillator or an external 10 MHz signal.", "",
-                                 {Choice{.id = "internal", .label = "Internal", .tag_value = ""},
-                                  Choice{.id = "external", .label = "External", .tag_value = ""}}));
 
-  for (std::size_t const slot : iota(std::size_t{0}, transducer_count)) { // the two transducers of fsh.md §4, in schema order state, select, unit
-    auto const number = std::to_string(slot + 1);
-    auto const which = std::string{slot == 0 ? "Primary" : "Secondary"};
-    out.push_back(flag_parameter("correction.transducer[" + number + "].state", which + " on",
-                                 "the " + std::string{slot == 0 ? "primary" : "secondary"} + " transducer factor is applied.",
-                                 "correction.transducer", true));
-    out.push_back(choice_parameter("correction.transducer[" + number + "].select", which + " factor",
-                                   "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
-                                   "correction.transducer", factor_choices(slot)));
-    auto unit = real_parameter("correction.transducer[" + number + "].unit", which + " unit",
-                               "the unit of the selected factor; nothing while no factor is selected.", "",
-                               "correction.transducer", true);
-    unit.type = Type::text;
-    unit.access = Access::read;
-    out.push_back(std::move(unit));
-  }
-
+  // The SETUP key's general settings (fsh.md §3): the clock source, the options, the power source and the battery.
+  auto clock = choice_parameter("clock.source", "Clock source",
+                                "the frequency reference: the internal oscillator or an external 10 MHz signal.", "",
+                                {Choice{.id = "internal", .label = "Internal", .tag_value = ""},
+                                 Choice{.id = "external", .label = "External", .tag_value = ""}});
+  clock.group = "setup";
+  out.push_back(std::move(clock));
   Parameter options;
   options.id = "options";
   options.label = "Options";
   options.description = "the options the FSH reports.";
   options.type = Type::text;
   options.access = Access::read;
+  options.group = "setup";
   out.push_back(std::move(options));
   auto source = choice_parameter("power_source", "Power source", "where the FSH gets its power.", "",
                                  {Choice{.id = "mains", .label = "Mains", .tag_value = ""},
                                   Choice{.id = "battery", .label = "Battery", .tag_value = ""}});
   source.access = Access::read;
   source.shapes_data = false;
+  source.group = "setup";
   out.push_back(std::move(source));
   auto charge = real_parameter("battery_percent", "Battery", "the battery charge; no value without a battery.", "%", "", false);
   charge.access = Access::read;
   charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+  charge.group = "setup";
   out.push_back(std::move(charge));
 
-  out.push_back(flag_parameter("gps.receiver", "GPS receiver", "the GPS receiver is on; the position needs it.", "",
-                               false));
+  // The GPS: the receiver switch first — the position values need it — and the coordinates right under it.
+  auto receiver = flag_parameter("gps.receiver", "GPS receiver", "the GPS receiver is on; the position needs it.", "",
+                                 false);
+  receiver.group = "position";
+  out.push_back(std::move(receiver));
   auto latitude = real_parameter("position.latitude", "Latitude",
                                  "the latitude the GPS reports; no value while no fix is valid.", "°",
                                  "device.position", false);
@@ -659,6 +684,7 @@ Schema FshDevice::build_schema() const {
                                    "the frequency correction factor the FSH derives from the GPS reference; 1 while the receiver is inactive.",
                                    "", "", false);
   correction.access = Access::read;
+  correction.group = "position";
   out.push_back(std::move(correction));
 
   Action single;
@@ -669,11 +695,12 @@ Schema FshDevice::build_schema() const {
   schema.actions.push_back(std::move(single));
 
   // The three marker result actions of device model §5: one synchronised sweep under marker 1, the device back as
-  // found after it (fsh.md §2c); no tag — no layer-2 consumer keys on them yet.
+  // found after it (fsh.md §2c); no tag — no layer-2 consumer keys on them yet. Their group is the Markers chip.
   Action counter;
   counter.id = "frequency_counter";
   counter.label = "Frequency counter";
   counter.description = "the FSH's frequency counter at the marker position.";
+  counter.group = "markers";
   counter.arguments = {action_parameter("frequency", "Frequency", "the position the counter counts at.", "Hz",
                                         Access::read_write)};
   counter.results = {action_parameter("frequency", "Frequency", "the counted frequency; no value when the FSH counts nothing.",
@@ -686,6 +713,7 @@ Schema FshDevice::build_schema() const {
   noise.id = "noise_marker";
   noise.label = "Noise marker";
   noise.description = "the FSH's noise marker at a frequency: the noise power density per Hz.";
+  noise.group = "markers";
   noise.arguments = {action_parameter("frequency", "Frequency", "the position the noise marker reads at.", "Hz",
                                       Access::read_write)};
   noise.results = {action_parameter("noise", "Noise", "the noise power density in the level unit per Hz; no value when the FSH finds none.",
@@ -698,6 +726,7 @@ Schema FshDevice::build_schema() const {
   ndb.id = "ndb_down";
   ndb.label = "N dB down";
   ndb.description = "the FSH's N dB down measurement around the marker: the two crossings and their spacing.";
+  ndb.group = "markers";
   ndb.arguments = {action_parameter("frequency", "Frequency", "the position the measurement centres on.", "Hz",
                                     Access::read_write),
                    action_parameter("db", "Distance", "the distance below the marker; negative for an N dB up measurement.",

@@ -1,0 +1,853 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "arms one scan; its frame arrives from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)",
+  "groups": [
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    },
+    {
+      "id": "amplitude",
+      "label": "Amplitude",
+      "parent": ""
+    },
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "generator",
+          "label": "Signal generator",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the analyzer measures on the low input; the generator outputs on the low output.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the generator's output frequency.",
+      "group": "",
+      "id": "generator.frequency",
+      "label": "Frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 900000000.0,
+          "min": 100000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.frequency",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the generator's output level.",
+      "group": "",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": -19.0,
+          "min": -115.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the generator's RF output; the device prints no state, so the plugin answers what it wrote.",
+      "group": "",
+      "id": "generator.output",
+      "label": "Output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.output",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the low edge of the sweep window.",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the high edge of the sweep window.",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the middle of the window; a write moves start and stop.",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the width of the window; a write moves start and stop.",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the points per scan; every scan sends it to the device.",
+      "group": "sweep",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 450.0,
+          "min": 2.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        200.0,
+        1000.0,
+        3000.0,
+        10000.0,
+        30000.0,
+        100000.0,
+        300000.0,
+        600000.0,
+        850000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the resolution bandwidth; the device rounds other values to this ladder.",
+      "group": "",
+      "id": "rbw",
+      "label": "RBW",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.rbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "rbw",
+      "choices": [],
+      "columns": [],
+      "description": "the device picks the RBW from the span.",
+      "group": "",
+      "id": "rbw.auto",
+      "label": "RBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the input attenuation.",
+      "group": "",
+      "id": "attenuation",
+      "label": "Attenuation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 31.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.attenuation",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "attenuation",
+      "choices": [],
+      "columns": [],
+      "description": "the device picks the attenuation.",
+      "group": "",
+      "id": "attenuation.auto",
+      "label": "Attenuation auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the time of one sweep.",
+      "group": "",
+      "id": "sweep_time",
+      "label": "Sweep time",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 60.0,
+          "min": 0.003,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.sweep_time",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the low-noise amplifier at the input; the device does not report its state.",
+      "group": "",
+      "id": "preamp",
+      "label": "Preamp",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.preamp",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "on",
+          "label": "On",
+          "tag_value": ""
+        },
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "spurious signals are removed off, on or by the device; the device does not report its state.",
+      "group": "setup",
+      "id": "spur_removal",
+      "label": "Spur removal",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the top of the display's level axis.",
+      "group": "",
+      "id": "ref_level",
+      "label": "Reference level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.ref_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the level span from the reference level down.",
+      "group": "",
+      "id": "display.range",
+      "label": "Display range",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 200.0,
+          "min": 5.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "spectrum.display_range",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": "clear_write"
+        },
+        {
+          "id": "minh",
+          "label": "Min hold",
+          "tag_value": "min_hold"
+        },
+        {
+          "id": "maxh",
+          "label": "Max hold",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "maxd",
+          "label": "Max deviation",
+          "tag_value": "vendor:maxd"
+        },
+        {
+          "id": "aver4",
+          "label": "Average 4",
+          "tag_value": "average"
+        },
+        {
+          "id": "aver16",
+          "label": "Average 16",
+          "tag_value": "average"
+        },
+        {
+          "id": "aver",
+          "label": "Average",
+          "tag_value": "average"
+        },
+        {
+          "id": "quasi",
+          "label": "Quasi peak",
+          "tag_value": "vendor:quasi"
+        },
+        {
+          "id": "log",
+          "label": "Log",
+          "tag_value": "vendor:log"
+        },
+        {
+          "id": "lin",
+          "label": "Lin",
+          "tag_value": "vendor:lin"
+        }
+      ],
+      "columns": [],
+      "description": "the device's display and sweep engine mode; the scanraw output is unaffected.",
+      "group": "",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [
+        1.065
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "equivalent noise bandwidth divided by RBW; the Gaussian 1.065 is assumed.",
+      "group": "",
+      "id": "enbw_ratio",
+      "label": "ENBW ratio",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.enbw_ratio",
+      "type": "real",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the battery voltage.",
+      "group": "setup",
+      "id": "battery",
+      "label": "Battery",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "V"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the device's status line.",
+      "group": "setup",
+      "id": "status",
+      "label": "Status",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "scans run while watched; off: acquire scans only when armed.",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the gain an external preamplifier or attenuator adds; the device applies it to the measured levels.",
+      "group": "amplitude",
+      "id": "ext_gain",
+      "label": "External gain",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": -100.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        },
+        {
+          "id": "0",
+          "label": "0",
+          "tag_value": ""
+        },
+        {
+          "id": "1",
+          "label": "1",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "2",
+          "tag_value": ""
+        },
+        {
+          "id": "3",
+          "label": "3",
+          "tag_value": ""
+        },
+        {
+          "id": "4",
+          "label": "4",
+          "tag_value": ""
+        },
+        {
+          "id": "5",
+          "label": "5",
+          "tag_value": ""
+        },
+        {
+          "id": "6",
+          "label": "6",
+          "tag_value": ""
+        },
+        {
+          "id": "7",
+          "label": "7",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the second low-noise amplifier; the device does not report its state.",
+      "group": "amplitude",
+      "id": "lna2",
+      "label": "LNA2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        },
+        {
+          "id": "0",
+          "label": "0",
+          "tag_value": ""
+        },
+        {
+          "id": "1",
+          "label": "1",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "2",
+          "tag_value": ""
+        },
+        {
+          "id": "3",
+          "label": "3",
+          "tag_value": ""
+        },
+        {
+          "id": "4",
+          "label": "4",
+          "tag_value": ""
+        },
+        {
+          "id": "5",
+          "label": "5",
+          "tag_value": ""
+        },
+        {
+          "id": "6",
+          "label": "6",
+          "tag_value": ""
+        },
+        {
+          "id": "7",
+          "label": "7",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the automatic gain control step; the device does not report its state.",
+      "group": "amplitude",
+      "id": "agc",
+      "label": "AGC",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "on",
+          "label": "On",
+          "tag_value": ""
+        },
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
+      "group": "setup",
+      "id": "avoid",
+      "label": "Spur avoidance",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "on",
+          "label": "On",
+          "tag_value": ""
+        },
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the Ultra's ultra mode, off, on or automatically; the device does not report its state.",
+      "group": "setup",
+      "id": "ultra",
+      "label": "Ultra mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": "auto"
+        },
+        {
+          "id": "normal",
+          "label": "Normal",
+          "tag_value": "normal"
+        },
+        {
+          "id": "single",
+          "label": "Single",
+          "tag_value": "single"
+        }
+      ],
+      "columns": [],
+      "description": "how the sweep runs against the trigger: auto sweeps freely, normal holds every sweep until the trigger condition, single waits for one; the zero-span scan waits, the span scan ignores it.",
+      "group": "",
+      "id": "trigger.mode",
+      "label": "Trigger mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the threshold the zero-span trigger waits for.",
+      "group": "",
+      "id": "trigger.level",
+      "label": "Trigger level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "real",
+      "unit": "dBm"
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "trace[1]"
+      ],
+      "group": "",
+      "id": "spectrum",
+      "kind": "trace",
+      "label": "Spectrum"
+    }
+  ]
+}

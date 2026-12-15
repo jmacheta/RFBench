@@ -3,8 +3,8 @@
  * the texts of the `measure` header of a processed frame (doc/protocol.md#layer-2). Pure functions, no Svelte.
  */
 
-import { formatQuantity, formatValue } from "./format";
-import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
+import { commaNumber, formatParts, formatQuantity, formatSI, formatValue } from "./format";
+import { siUnit, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
@@ -592,72 +592,77 @@ export function plotLevel(y: Readout["y"]): number | null {
   return 10 * Math.log10(y.re * y.re + y.im * y.im);
 }
 
-/** One row of the marker table. */
-export interface MarkerRow {
+/** One line of the plot's readout corner: the marker's name, its x and y, its Δ and its note. */
+export interface CornerRow {
   id: string;
-  trace: string;
-  x: string;
-  y: string;
-  delta: string;
-  extra: string;
-  warnings: string;
+  active: boolean;
+  found: boolean;
+  x: string; // the mantissa of the x in its unit
+  xu: string; // the x unit
+  y: string; // the level, one decimal
+  yu: string; // the channel unit, or `dB ∠ phase°` for a complex value
+  delta: string; // `Δ 1,6 MHz / −3,5 dB` for a delta marker, "" for none
+  extra: string; // the crossings and BW of an N dB down marker or the density of a noise marker, "" for none
+  warn: string; // the warnings of a found marker joined with "; ", "" for none
+  note: string; // `not found — the warnings`, "" for a found marker
 }
 
 /**
- * A level for the table: in its unit, or a complex value as magnitude in dB and phase in degrees.
+ * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
+ * marker with its Δ values and a marker the frame did not find with its warnings (doc/webui.md#layer-2). The numbers
+ * carry the decimal comma of the UI's readouts.
  *
- * @param y the readout's y
- * @param unit the channel unit
+ * @param readouts the frame's marker readouts to list
+ * @param xUnit the frame's x unit, `Hz` or `s`
+ * @param activeId the active marker's id
+ *
+ * @return one row per readout, in the readouts' order
+ */
+export function cornerRows(readouts: Readout[], xUnit: string, activeId: string): CornerRow[] {
+  return readouts.map((readout) => {
+    const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
+    if (!readout.found) {
+      const warnings = readout.warnings.join("; ");
+      return { ...base, x: "", xu: "", y: "", yu: "", delta: "", extra: "", warn: "", note: warnings === "" ? "not found" : `not found — ${warnings}` };
+    }
+    const x = siUnit(xUnit) ? formatSI(readout.x ?? 0, xUnit) : formatParts(readout.x ?? 0, xUnit);
+    let y = "";
+    let yu = readout.unit;
+    if (typeof readout.y === "number") {
+      y = commaNumber(readout.y.toFixed(1));
+    } else if (readout.y !== undefined) {
+      const magnitude = 10 * Math.log10(readout.y.re * readout.y.re + readout.y.im * readout.y.im);
+      const phase = (Math.atan2(readout.y.im, readout.y.re) * 180) / Math.PI;
+      y = commaNumber(magnitude.toFixed(1));
+      yu = `dB ∠ ${commaNumber(phase.toFixed(1))}°`;
+    }
+    const delta =
+      readout.dx !== undefined && readout.dy !== undefined
+        ? `Δ ${partsText(siUnit(xUnit) ? formatSI(readout.dx, xUnit) : formatParts(readout.dx, xUnit))} / ${commaNumber(readout.dy.toFixed(1))} dB`
+        : "";
+    const si = (value: number): string => {
+      const parts = siUnit(xUnit) ? formatSI(value, xUnit) : formatParts(value, xUnit);
+      return partsText(parts);
+    };
+    const extra =
+      readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
+        ? `${si(readout.left)} – ${si(readout.right)}, BW ${si(readout.bandwidth)}`
+        : readout.noise !== undefined
+          ? commaNumber(formatQuantity(readout.noise, `${readout.unit}/Hz`, 6))
+          : "";
+    return { ...base, x: x.mantissa, xu: x.unit, y, yu, delta, extra, warn: readout.warnings.join("; "), note: "" };
+  });
+}
+
+/**
+ * A mantissa and its unit as one text: `1,6 MHz`, or the mantissa alone for an empty unit.
+ *
+ * @param parts the value's parts
  *
  * @return the text
  */
-function levelText(y: Readout["y"], unit: string): string {
-  if (y === undefined) {
-    return "";
-  }
-  if (typeof y === "number") {
-    return formatQuantity(y, unit, 6);
-  }
-  const magnitude = 10 * Math.log10(y.re * y.re + y.im * y.im);
-  const phase = (Math.atan2(y.im, y.re) * 180) / Math.PI;
-  return `${magnitude.toFixed(2)} dB ∠ ${phase.toFixed(1)}°`;
-}
-
-/**
- * The marker table of a frame's readouts. The trace column joins the marker's setting by its id: the memory slot it
- * sits on, or the layer-2 trace `T1`–`T6` it sits on — the readout carries no trace number.
- *
- * @param readouts the readouts
- * @param xUnit the frame's x unit
- * @param markers the marker settings, by id
- *
- * @return one row per marker
- */
-export function markerRows(readouts: Readout[], xUnit: string, markers: MarkerSetting[]): MarkerRow[] {
-  return readouts.map((readout) => {
-    const setting = markers.find((marker) => marker.id === readout.id);
-    const trace = setting?.trace ?? `T${setting?.trace_no ?? 1}`;
-    if (!readout.found) {
-      return { id: readout.id, trace, x: "not found", y: "", delta: "", extra: "", warnings: readout.warnings.join("; ") };
-    }
-    const delta =
-      readout.dx !== undefined && readout.dy !== undefined ? `Δ ${formatQuantity(readout.dx, xUnit, 6)}, ${readout.dy >= 0 ? "+" : ""}${readout.dy.toFixed(2)} dB` : "";
-    const extra =
-      readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
-        ? `${formatQuantity(readout.left, xUnit, 6)} – ${formatQuantity(readout.right, xUnit, 6)}, BW ${formatQuantity(readout.bandwidth, xUnit, 6)}`
-        : readout.noise !== undefined
-          ? formatQuantity(readout.noise, `${readout.unit}/Hz`, 6)
-          : "";
-    return {
-      id: readout.id,
-      trace,
-      x: formatQuantity(readout.x ?? 0, xUnit, 6),
-      y: levelText(readout.y, readout.unit),
-      delta,
-      extra,
-      warnings: readout.warnings.join("; "),
-    };
-  });
+function partsText(parts: { mantissa: string; unit: string }): string {
+  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
 }
 
 /**

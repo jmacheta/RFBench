@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { display_digits, field_digits, formatQuantity, formatReadonly, outcomeText, parseQuantity } from "./format";
+import { commaNumber, display_digits, field_digits, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
 
 // The prefix rules and the display examples of doc/webui.md#screens.
 
@@ -139,6 +139,56 @@ describe("formatQuantity", () => {
     expect(formatReadonly(9863.28125, "Hz")).toBe("9.863 kHz");
     expect(formatReadonly("LNAW", "")).toBe("LNAW");
     expect(formatReadonly(null, "Hz")).toBe("—");
+  });
+});
+
+describe("the SI input rule of the owner's review", () => {
+  it("parses a decimal comma and the prefix examples of doc/webui.md#screens", () => {
+    expect(parsed("1,1g", "Hz")).toBe(1.1e9);
+    expect(parsed("868,5M", "Hz")).toBe(868.5e6);
+    expect(parsed("450MHz", "Hz")).toBe(450e6);
+    expect(parsed("450 M", "Hz")).toBe(450e6);
+    expect(parsed("0,12", "s")).toBe(0.12);
+    expect(parsed("120ms", "s")).toBe(0.12);
+    expect(parsed("23.31", "s")).toBe(23.31);
+  });
+
+  it("keeps the old value on text that is no quantity: the parser refuses and the value stays", () => {
+    // An invalid input sends nothing, so the field keeps showing the value it had (doc/webui.md#screens).
+    expect(refused("1,1x", "Hz")).toBe("unknown unit `x`");
+    expect(refused("", "s")).toBe("not a number");
+    expect(parsed("100M", "Hz")).toBe(100e6); // the value of the field itself never changes in the parser
+  });
+
+  it("shows an Hz value in the unit with the shortest exact representation", () => {
+    expect(formatSI(868, "Hz")).toEqual({ mantissa: "868", unit: "Hz" });
+    expect(formatSI(8680, "Hz")).toEqual({ mantissa: "8,68", unit: "kHz" }); // the tie goes to the larger unit
+    expect(formatSI(450e6, "Hz")).toEqual({ mantissa: "450", unit: "MHz" });
+    expect(formatSI(1101e6, "Hz")).toEqual({ mantissa: "1101", unit: "MHz" });
+    expect(formatSI(1100e6, "Hz")).toEqual({ mantissa: "1,1", unit: "GHz" });
+    expect(formatSI(868.5e6, "Hz")).toEqual({ mantissa: "868,5", unit: "MHz" });
+    expect(formatSI(100e3, "Hz")).toEqual({ mantissa: "100", unit: "kHz" });
+    expect(formatSI(0, "Hz")).toEqual({ mantissa: "0", unit: "Hz" });
+  });
+
+  it("shows a time value the same way", () => {
+    expect(formatSI(0.12, "s")).toEqual({ mantissa: "120", unit: "ms" });
+    expect(formatSI(23.31, "s")).toEqual({ mantissa: "23,31", unit: "s" });
+    expect(formatSI(0.01, "s")).toEqual({ mantissa: "10", unit: "ms" });
+    expect(formatSI(1e-9, "s")).toEqual({ mantissa: "1", unit: "ns" });
+  });
+
+  it("splits the other units into a mantissa and the scaled unit", () => {
+    expect(formatParts(-20, "dBm")).toEqual({ mantissa: "−20", unit: "dBm" });
+    expect(formatParts(0.3, "V")).toEqual({ mantissa: "300", unit: "mV" });
+    expect(formatParts(50, "%")).toEqual({ mantissa: "50", unit: "%" });
+    expect(formatParts(450, "")).toEqual({ mantissa: "450", unit: "" });
+    expect(formatParts(9863.28125, "Hz", display_digits)).toEqual({ mantissa: "9,863", unit: "kHz" });
+  });
+
+  it("writes the decimal comma and the minus sign of the readouts", () => {
+    expect(commaNumber(-24.04)).toBe("−24,04");
+    expect(commaNumber("23.31")).toBe("23,31");
   });
 });
 

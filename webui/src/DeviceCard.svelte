@@ -3,15 +3,14 @@
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
   import TracesControls from "./TracesControls.svelte";
-  import { formatQuantity, formatValue } from "./lib/format";
-  import { softkeyGroups } from "./lib/groups";
+  import { chip_order, chips, type Chip } from "./lib/groups";
   import { deviceColor } from "./lib/name";
   import { stateChips } from "./lib/rail";
   import type { SessionPool } from "./lib/session.svelte";
 
   // One card of the device rail (doc/webui.md#workspace): the device's name and colour, its control, Run/Stop and
-  // Single, its state chips, and the schema's groups as keys that open their fields inside the card. It holds a share
-  // of its device's session for as long as it lives.
+  // Single, its state chips, and the schema's chips — the groups the mapping fills plus the layer-2 Traces and
+  // Measure — as keys that open their fields inside the card. It holds a share of its device's session while it lives.
   let {
     deviceId,
     address,
@@ -30,11 +29,24 @@
   onDestroy(() => pool.release(heldId));
 
   let cardEl = $state<HTMLElement | null>(null);
-  // The Measure and Traces keys of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
+  // The Traces and Measure chips of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
-  const groups = $derived(session.schema === null ? [] : softkeyGroups(session.schema));
-  const chips = $derived(stateChips(session.schema, session.values));
+  // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
+  const chipRow = $derived.by(() => {
+    const list: Chip[] = session.schema === null ? [] : chips(session.schema);
+    for (const [id, label] of [["traces", "Traces"], ["measure", "Measure"]] as const) {
+      if (hasTrace && !list.some((chip) => chip.id === id)) {
+        list.push({ id, label, parameterIds: [], actionIds: [] });
+      }
+    }
+    const rank = (id: string): number => {
+      const at = chip_order.findIndex((entry) => entry.id === id);
+      return at < 0 ? chip_order.length : at;
+    };
+    return list.sort((a, b) => rank(a.id) - rank(b.id));
+  });
+  const status = $derived(stateChips(session.schema, session.values));
   // The colour of the device: its edge and its ring, the same colour as its tiles' dots.
   const color = $derived(deviceColor(session.deviceId));
 
@@ -45,15 +57,21 @@
     }
   });
 
-  /** Closes the open key on Escape, as an analyzer's menu does. */
+  /**
+   * Closes the open chip on Escape, as an analyzer's menu does; the rail keeps its own Escape then. The capture phase
+   * runs it before the rail's window handler, so stopImmediatePropagation keeps the rail standing.
+   */
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && session.openKey !== null) {
       session.closeAllKeys();
+      event.stopImmediatePropagation();
     }
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<!-- The capture phase (the `capture` suffix, no underscore: the `_capture` form registers a "keydown_" event that
+     never fires): the card takes Escape before the rail's window handler, so stopping it keeps the rail standing. -->
+<svelte:window onkeydowncapture={onKeydown} />
 
 <section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
@@ -69,7 +87,7 @@
     {/if}
   </header>
   <div class="cardcontrols">
-    {#each chips as chip (chip.id)}
+    {#each status as chip (chip.id)}
       <span class="chip" class:cal={chip.cal}>{chip.label}</span>
     {/each}
     <span class="spacer"></span>
@@ -92,7 +110,7 @@
     <p role="alert">{session.takeError}</p>
   {/if}
   <!-- The status strip of the device: the busy countdown, the running operations with their Cancel buttons and the
-       outcome of the last one, visible whichever group is open or closed (doc/plan.md#p5l). -->
+       outcome of the last one, visible whichever chip is open or closed (doc/plan.md#p5l). -->
   {#if session.stripVisible}
     <div class="status-strip" role="status" aria-label="Operation status">
       {#if session.busy !== null}
@@ -121,18 +139,12 @@
       {/if}
     </div>
   {/if}
-  <div class="keys" role="toolbar" aria-label="Softkeys">
-    {#each groups as group (group.id)}
-      <button aria-pressed={session.openKey === group.id} onclick={() => session.toggleKey(group.id)}>
-        {group.label}
+  <div class="keys" role="toolbar" aria-label="Chips">
+    {#each chipRow as chip (chip.id)}
+      <button class="chipbtn" aria-expanded={session.openKey === chip.id} onclick={() => session.toggleKey(chip.id)}>
+        {chip.label}
       </button>
     {/each}
-    {#if hasTrace}
-      <button aria-pressed={session.measureOpen} onclick={() => session.toggleKey("measure")}>Measure</button>
-      <button aria-pressed={session.tracesOpen} onclick={() => session.toggleKey("traces")}>Traces</button>
-    {/if}
-    <!-- The raw values list lives behind this key, closed by default (doc/plan.md#p5l). -->
-    <button aria-pressed={session.detailsOpen} onclick={() => session.toggleKey("details")}>Details</button>
   </div>
   {#if session.schema !== null}
     <div class="fields">
@@ -155,19 +167,6 @@
   {/if}
   {#if session.tracesOpen && hasTrace}
     <TracesControls {session} />
-  {/if}
-  {#if session.detailsOpen}
-    {#if session.valueIds.length === 0}
-      <p>No values yet.</p>
-    {:else}
-      <ul class="values-list" aria-label="Device values">
-        {#each session.valueIds as id (id)}
-          <li>
-            {id} = {typeof session.values[id] === "number" ? formatQuantity(session.values[id], session.units[id] ?? "") : formatValue(session.values[id])}
-          </li>
-        {/each}
-      </ul>
-    {/if}
   {/if}
 </section>
 
@@ -238,15 +237,20 @@
   .keys {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem;
+    gap: 0.25rem;
   }
-  .keys button {
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: 0.72em;
-    padding: 0.15rem 0.45rem;
+  .chipbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background: var(--surface-2);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.12rem 0.5rem;
+    font-size: 0.82em;
+    white-space: nowrap;
   }
-  .keys button[aria-pressed="true"] {
+  .chipbtn[aria-expanded="true"] {
     background: var(--key-active-bg);
     color: var(--key-active-text);
     border-color: var(--key-active-bg);
@@ -283,17 +287,5 @@
   }
   .busy {
     color: var(--text-dim);
-  }
-  .values-list {
-    font-family: var(--font-readout);
-    font-size: 0.75em;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    max-height: 10rem;
-  }
-  .values-list li {
-    overflow-wrap: anywhere;
   }
 </style>

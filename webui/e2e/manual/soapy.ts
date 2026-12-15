@@ -65,11 +65,21 @@ try {
   const row = page.getByRole("row").filter({ hasText: "soapy:" });
   await row.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20000 });
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button lives in the device card
+  // (doc/webui.md#workspace).
+  const rail = page.getByRole("button", { name: "Show the device rail" });
+  if (await rail.isVisible()) {
+    await rail.click();
+  }
   await page.getByRole("button", { name: "Take control" }).click();
   await page.getByRole("button", { name: "Release control" }).waitFor();
 
   // Centre 100 MHz so the trace shows a band around it; the write is best-effort (the screenshot works at any centre).
   try {
+    const frequency = page.getByRole("button", { name: "Frequency", exact: true }); // the field lives in the Frequency chip
+    if ((await frequency.getAttribute("aria-expanded")) !== "true") {
+      await frequency.click();
+    }
     await page.getByLabel("Center frequency", { exact: true }).fill("100000000");
     await page.getByLabel("Center frequency", { exact: true }).press("Enter");
   } catch {
@@ -83,7 +93,12 @@ try {
   if (traceFrames < 2) {
     throw new Error(`only ${traceFrames} trace frames arrived`);
   }
+  await page.keyboard.press("Escape"); // the open chip closes first…
+  await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}lime.png`, fullPage: true });
+  if (await rail.isVisible()) {
+    await rail.click();
+  }
   await page.getByRole("button", { name: "Release control" }).click();
   await browser.close();
   console.log(`screenshot in ${shots}lime.png`);

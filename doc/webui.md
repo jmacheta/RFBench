@@ -26,8 +26,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Screens
 
-- The app header holds the title and the colour scheme switch: auto, light, dark. Auto follows the system's
-  `prefers-color-scheme` and is the default; a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
+- The page has no title bar and no header controls: the colour scheme switch (auto, light, dark) sits in the General
+  card of the device rail (Workspace below). Auto follows the system's `prefers-color-scheme` and is the default;
+  a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
 - **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
@@ -44,17 +45,18 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the workspace of doc/plan.md#p5l: the device rail left, one card per device of the active tab, and the
-  tile grid right; the tiles are views only and carry no device chrome (Workspace below).
+- **Device**: the workspace of doc/plan.md#p5l: the tile grid fills the page and the device rail stands hidden beside
+  it — one ☰ at the top left brings it as an overlay over the plots (Workspace below); the tiles are views only and
+  carry no device chrome.
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
     the state chips — the correction or calibration state (`vna.calibration`, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
-    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the
-    schema's groups as keys that open their fields inside the card, one group at a time per card, the card scrolling when they need
-    more room than the rail has; then, behind the Details key, the device's values as a plain list;
+    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the schema's chips as keys that open
+    their fields inside the card, one chip at a time, the card scrolling when they need more room than the rail has.
+    There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
     parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control.
@@ -63,38 +65,59 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot;
-  - the card is built from the schema: the keys are the groups of the parameters' tags (Frequency, Bandwidth,
-    Amplitude, Sweep, Trigger — the `spectrum.trigger` parameters (device model §5), shown through their tags only, no
-    device code —, Transducers, Position — the five `device.position` values, read-only —, and More for everything
-    a tag does not name — the FSH's `gps.receiver` and `gps.correction` among them), as on an analyzer's menu; a key toggles
-    its group's fields inside the card and closes the open key, Escape closes it. The card also holds the Details
-    key and, for a schema with a trace stream, the Measure and Traces keys of layer 2 (Layer 2 below); only one key of
-    a card is open at a time, Measure, Traces and Details sharing that slot with the groups.
-    A key appears only for a group the schema fills: a group with no parameter and no action has no key, so an SDR —
-    which carries no `correction.transducer` — has no Transducers key.
-  - Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
+  - the card is built from the schema (`lib/groups.ts`): the keys are the common chips of the owner's review —
+    Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
+    order, and a chip appears only for a schema that fills it. A parameter's place is decided by its schema group when
+    the group's id names a chip (the plugin declares the groups; the FSH's `frequency`, `amplitude`, `setup`, `position`
+    and `markers` and the tinySA's `sweep`, `amplitude` and `setup` among them), else by its tag (`spectrum.center` and friends in Frequency,
+    `spectrum.rbw`/`vbw`/`vna.if_bandwidth` in Bandwidth, `spectrum.ref_level`/`attenuation`/`preamp`/
+    `level_unit`/`display_range` and `correction.transducer` in Amplitude, `spectrum.sweep_time`/`continuous`/
+    `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
+    `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
+    Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
+    into Setup — the More group is dissolved. A chip toggles its fields inside the card and closes the open chip;
+    Escape closes the open chip first and only then hides the rail. For a schema with a trace stream the card adds the
+    layer-2 Traces and Measure chips of Layer 2 below into that order; only one chip of a card is open at a time.
+    The Traces and Measure chips render their controls (`TracesControls`, `MeasureControls`); the Markers chip shows
+    the parameters and actions a plugin groups as `markers` — the FSH's marker actions today — as buttons.
+    The Transducers parameters (`correction.transducer`) sit in the Amplitude chip under their own sub-heading, so an
+    SDR — which carries no `correction.transducer` — shows no sub-heading.
+  - Every field sits in the chip grid `label | value box | unit column` (`src/Parameter.svelte`): the boxes of one chip
+    share one left edge and width, the unit column has a fixed width, so a `%`, a `dBm` or a changed SI unit never
+    shifts a box; a choice box spans the box and the unit columns and sizes to its longest label, never truncated.
+    Control per parameter type: `boolean` switch; `integer`/`real` number field with unit and, when `ranges` has one entry, a slider
     (logarithmic when `log_scale`; a continuous `log_scale` range steps through 1-3-10 with its ends, as an
     analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
-    `integer` slider sends whole numbers; the field still takes any value, which the device may coerce; `choice` select; `text` field; `table`, arrays and bytes
-    read-only views (editors come after M1). A parameter with `auto_of` is drawn as an "auto" switch beside its value, which is
-    read-only while auto is on. `read` access: read-only display.
-  - Number fields take an SI prefix and an optional unit equal to the parameter's unit, case-insensitive:
-    `100M`, `100 MHz`, `100mhz`, `2.4G`, `1.5k`, `433.92 M`, `1e6` and `-30` all parse. The prefixes are
+    `integer` slider sends whole numbers; the field still takes any value, which the device may coerce — and a value
+    committed into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
+    staying; `choice` select; `text` field; `table`, arrays and bytes
+    read-only views (editors come after M1). An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
+    no allowed-list select, SI-prefixed text only. A parameter with `auto_of` draws its label on its own line with an
+    indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
+    and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
+  - Number fields take an SI prefix, a decimal comma or point, and an optional unit equal to the parameter's unit,
+    case-insensitive: `100M`, `450MHz`, `450 M`, `100 MHz`, `100mhz`, `2.4G`, `1,1g`, `868,5M`, `1.5k`, `433.92 M`,
+    `1e6` and `-30` all parse. The prefixes are
     case-insensitive where that is unambiguous: `k`/`K` kilo, `g`/`G` giga, `t`/`T` tera; `M` is mega, and `m` is mega in
     a field whose unit is `Hz` but milli in any other unit; `u`/`µ` micro, `n`, `p`. So `1g`, `1G`, `1 GHz` and `1ghz`
     all give 1e9 in a `Hz` field. A unit with `dB` in it (`dB`, `dBm`) takes no prefix. Text that is no quantity of the
-    field shows a message beside it — `not a number` or `unknown unit `x`` — keeps the typed text and sends nothing.
-    The field shows its value with a prefix chosen so 1 ≤ |mantissa| < 1000, at most 6 significant digits and trailing
-    zeros dropped, then the unit: `100 MHz`, `433.92 MHz`, `2.4 GHz`, `999 Hz`, `200 ms`; `dB` units stay plain
-    (`-30 dBm`). A value of an empty unit stays plain when it is an integer (`450`); a non-integer of an empty unit
-    takes the prefix rule with no unit appended; 0 shows plain whatever the unit. Integer parameters still reject
-    fractions after the prefix is applied. A read-only display — the read-only value fields —
-    shows at most 4 significant digits after the prefix choice (`9.863 kHz`, `100 MHz`, `2.5 MS/s`).
+    field shows a message beside it — `not a number` or `unknown unit `x`` — keeps the typed text and sends nothing,
+    so the field keeps the value it had.
+    An `Hz` or `s` field shows its value in the unit with the shortest exact representation — a mantissa of at least 1
+    preferred, the larger unit on a tie, the mantissa at the field's 6 significant digits — with the decimal comma and
+    the readouts' minus sign (U+2212): `868` Hz,
+    `8,68` kHz, `450` MHz, `1101` MHz, `1,1` GHz, `868,5` MHz, `120` ms.
+    Every other numeric field keeps the prefix rule — the prefix that holds the mantissa in 1..999, at most 6
+    significant digits and trailing zeros dropped — and shows the same split: the mantissa in the box, the scaled unit
+    in the unit column (`300` mV, `2,4` GHz). A value of an empty unit stays plain when it is an integer (`450`);
+    a non-integer of an empty unit takes the prefix rule with no unit appended; 0 shows plain whatever the unit.
+    Integer parameters still reject fractions after the prefix is applied. A read-only display — the read-only value
+    fields — shows at most 4 significant digits (`9,863` kHz, `100` MHz, `2.5` MS/s).
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
     event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
     shows the value the device applied (`coerced to 12.35 kHz`, the read-only form), a `rejected` outcome
     shows the plugin's message.
-  - Actions are buttons inside their group; `prompt` is shown in a confirmation dialog first; a long action shows its
+  - Actions are buttons inside their chip; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; while it waits for an external event
     (`device.busy` with `until` null, the device model §4.5 trigger wait) it shows the event's note — `waiting for
@@ -103,9 +126,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
   [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not
-  plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the provenance line of
-  Layer 2 under the plot and — when the Details key is pressed — the full provenance of the shown frame (RBW,
-  detector, trace mode, …). Frames whose settings sequence is older than
+  plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
+  Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
+  "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
@@ -128,12 +151,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
-- **Transducers**: the parameters tagged `correction.transducer` (device model §5) sit in the Transducers group — the
+- **Transducers**: the parameters tagged `correction.transducer` (device model §5) sit in the Amplitude chip under
+  their own "Transducers" sub-heading — the
   factor selection as a select of the device's factor names, the state as a switch, the unit as read-only text. Nothing
-  is device-specific: the Transducers key appears for a device whose schema carries the tag, and a device without it (the
-  SDRs) has no key; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
-  factor label the device reports but its catalog does not name (fsh.md §3) — shows as an empty select; the value stays
-  visible in the Details pane.
+  is device-specific: the sub-heading appears for a device whose schema carries the tag, and a device without it (the
+  SDRs) shows none; the factor list arrives as the choices of `.select` with the schema. A choice value outside its choices — a
+  factor label the device reports but its catalog does not name (fsh.md §3) — shows as an extra option carrying the raw
+  value, for the select would otherwise render blank.
 
 ## Layer 2
 
@@ -146,7 +170,7 @@ Nothing is device-specific: it works on every trace stream.
   browser and sent whole with `measure.set` on every change. Which traces and which memory slots are drawn is
   browser-side per session (the Traces tab's Show checkboxes); the slots' files arrive with the answer of their store or
   load. A new session (the device watched again) starts with none.
-- **Measure key** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
+- **Measure chip** of the card (`src/MeasureControls.svelte`): a stream select when the device has more than one trace
   stream; the trace mode, the average count and Reset are in the Traces tab below; a **Marker →**
   menu that acts on the active marker — **Center** and **Reference level** write its x and y to the device (ordinary
   parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`; they show when the schema
@@ -173,8 +197,8 @@ Nothing is device-specific: it works on every trace stream.
   button. Markers are named `M1`, `M2`, … in the order they were added; a delete keeps the others' names, drops the
   markers placed relative to it and clears the deltas to it. Layer 2 needs no control: a watcher sets its own, except the
   Marker → Center and Reference level writes, which need it.
-- **Traces key** of the card, next to Measure (`src/TracesControls.svelte`), for a schema with a trace stream: the
-  same stream select — the Measure key's chosen stream, shared per session — then the **Traces tab**. Trace rows, one per trace 1–6 (doc/measurement.md#traces): its number in
+- **Traces chip** of the card, next to Measure (`src/TracesControls.svelte`), for a schema with a trace stream: the
+  same stream select — the Measure chip's chosen stream, shared per session — then the **Traces tab**. Trace rows, one per trace 1–6 (doc/measurement.md#traces): its number in
   its colour (the n-th of six `--uplot-trace-n` colours), a source select (the stream's channels), the source channel's
   device detector as a device control — the parameter tagged `spectrum.detector` whose id is `detector` for `trace[1]`
   and `trace[n].detector` for `trace[n]` (device model §5 Device traces), read-only without control — the mode select
@@ -198,8 +222,8 @@ Nothing is device-specific: it works on every trace stream.
   Math select. The
   slot's file arrives with the answer of its store or load and is kept per session and stream — a page reload keeps no
   files, the user loads them again. The tab carries no trigger control: the trigger is per acquisition, not per trace
-  (device model §5 Trigger). `spectrum.trace_enabled` has no key of its own: the tag names no group, so its parameters
-  stay in More.
+  (device model §5 Trigger). The `spectrum.trace_enabled` tag maps to the Traces chip, so its parameters stay device
+  controls of that tab.
 - **Trace layout** (tile setting `trace_layout`): a tile of the trace view has a layout switch in the plot's caption —
   **overlay** (every shown trace on one plot, the default) or **split** (one plot per shown trace, stacked, the same x
   axis and x zoom: the plots share the x scale, so zooming one moves the others). A horizontal drag that starts away
@@ -220,7 +244,7 @@ Nothing is device-specific: it works on every trace stream.
   it (its x follows the pointer, still fixed). The click and drag work on every trace view, the VNA views included: a
   trace view's click keeps the marker's channel and trace number, and a new marker sits on the stream's default trace —
   in the split layout, on the plot's own trace — while a click on a VNA tile places on the tile's channel — the stream's first when the tile shows none — and sets a
-  new marker's channel to it; a VNA tile draws the markers of its channel while the marker table lists all of the
+  new marker's channel to it; a VNA tile draws the markers of its channel while the readout corner lists all of the
   stream's.
 - **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
   point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
@@ -244,20 +268,22 @@ Nothing is device-specific: it works on every trace stream.
   otherwise; the plot container carries `data-memory` listing the shown slots and `data-series` counting the series it
   draws; under an applied math (`memory_math` with an empty reason) no memory is drawn and the plot's level axis
   scales to the result (a difference around 0 dB, not a level) instead of the device's fixed axis. A marker on a memory
-  is drawn on that memory's line when the memory is drawn; the marker table lists every marker either way, with the
-  trace it is on. Under the plot
-  (`src/TraceReadout.svelte`, which other views may reuse) a marker table lists
-  each marker: name, the trace it is on (the layer-2 trace `T1`–`T6` it sits on, or the memory slot MEM1–MEM4 — the
-  column joins the marker's setting `trace_no` or `trace` by its id, the readout carrying no trace number), x, level (a complex value as
-  magnitude in dB and phase in degrees), Δx and Δy for a delta, left,
-  right and bandwidth for N dB down, the noise density for a noise marker, `not found`, and the warnings.
+  is drawn on that memory's line when the memory is drawn; the readout corner lists every marker either way. The
+  readout corner (`src/ReadoutCorner.svelte`, in the plot's top-right corner on the trace view and on every VNA view)
+  lists each marker of the stream, one aligned line each in a grid of columns — the name (bold on the active marker),
+  its x in the frame's unit with the SI rule of the fields (`870,2` MHz), its level with one decimal (a complex value
+  as magnitude in dB, the unit column then reading `dB ∠ 90,0°`), and then, per marker: the Δ of a delta marker
+  (`Δ −2,5 MHz / −72,0 dB`), the two crossings and the bandwidth of an N dB down marker (`99,985 MHz – 100,015 MHz,
+  BW 30 kHz`), the density of a noise marker (`−163,7 dBm/Hz`), and `⚠` with the warnings of a found marker; a marker
+  the frame did not find reads `not found — <warnings>`, and a stream without markers reads `no marker`. The corner is
+  pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
   `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view` (a view segment carries no count — its frozen count stays
   in the header entry), and a separate trailing segment `on device average`
   where the frame's `device_trace_mode` names one — each shown memory with its time (`MEM1 · 12:03:44`) and the calibration where present (the value of
   the parameter tagged `vna.calibration` in the provenance, `uncalibrated` when the frame says so, and each transducer
-  that is on). The Details key adds the full provenance under it.
+  that is on). A "Provenance" toggle button in the plot's caption adds the full provenance under it.
 - The waterfall and every other view of the stream draw the processed frames, the frames the session receives.
 
 ## Workspace
@@ -288,13 +314,19 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
   ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
   JSON, is refused, and a tab whose tree is invalid is dropped.
-- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): the column left of the grid holds one card per device the active
+- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): hidden by default; the one ☰ button — always visible at the top
+  left of the plot area — brings the rail as an overlay over the plots, and a press outside it or Escape hides it again.
+  The rail keeps no state: a reload leaves it hidden. It holds the General card first — the colour scheme segment
+  (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
+  "Import", the notice of one) — then one card per device the active
   tab shows, in the server's list order, and a card with only its name and an Open button for an address the tab names
-  that is not open; a device no tile names has no card. Nothing is device-specific: the groups, the chips and the buttons
-  come from the schema and its tags. A button at its top collapses the rail to a strip of colour dots and names, kept
-  under the `localStorage` key `rfb:rail`, apart from the layout and its version. The card column scrolls on its own
+  that is not open; a device no tile names has no card. Nothing is device-specific: the chips and the buttons
+  come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
-- **Tiles**: every tile is a view only. It has a header: device select, view select, split side by side, split stacked,
+- **Tiles**: every tile is a view only. It has a header: the device list — a button showing the readable display name
+  (ellipsized when long, the full name on hover) with a ▾ arrow; pressing it opens a popup that lists the open devices
+  by their display names and points the tile at the chosen one, and a press outside it or Escape closes the popup again,
+  Escape returning the focus to the button — then the view select, split side by side, split stacked,
   maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
   Alt+1 … 9 focuses a tile; the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
   its card rings — the ring, with a scroll into view, is the only mark of the active device. Pointing a tile at another
@@ -307,7 +339,7 @@ with it, the page says "Device <id> is not open" with an "All devices" button.
   along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
   need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a
   2×2 grid still fits, a row of six tiles scrolls.
-- **Presets**: 1, 2 side by side, 2 stacked, 1+2, 2×2, built for the focused tile's device from its offers (repeated when
+- **Presets**: the General card of the rail holds 1, 2 side by side, 2 stacked, 1+2 and 2×2, built for the focused tile's device from its offers (repeated when
   a preset has more tiles than offers) and replacing the whole tab. "Save as default for this kind" keeps the active tab's
   tree under the kind; a new tab or Reset (the active tab) starts from the kind's saved tree pointed at the focused device, or
   from preset 2×2 when the schema has an S-parameter stream ([VNA views](#vna-views)) and preset 1 otherwise. A tab's title is the display names of its devices; a tab may mix devices.
@@ -343,13 +375,13 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
   markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
   in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
-  the marker table (`src/TraceReadout.svelte`) lists them beside the cursor readout — a marker on S11 reads its complex
+  the readout corner lists them beside the cursor readout — a marker on S11 reads its complex
   value as magnitude in dB and phase in degrees. A marker on a memory is drawn on that memory's line when the memory is
-  drawn; the marker table lists every marker either way, with the trace it is on. A shown memory is drawn beside the
+  drawn; the readout corner lists every marker either way. A shown memory is drawn beside the
   live trace in every view — a dashed line on the cartesian views at the tile's channel's format, a second trace on the
   Smith and polar views, in its own colour with its name — when its x axis equals the shown frame's, and is not drawn
   otherwise or under an applied math; the cartesian views draw the result (data / memory) like any complex channel.
-- The card's Bandwidth key holds `vna.if_bandwidth` with the analyzers' RBW.
+- The card's Bandwidth chip holds `vna.if_bandwidth` with the analyzers' RBW.
 - Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
 - Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
@@ -365,12 +397,14 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   case-insensitive prefixes `1g`, `1G`, `1 GHz`, `1ghz`; `m` as mega in a `Hz` unit and as milli in another; the
   message of text that is no quantity — `not a number` or `unknown unit `x``; a prefix on a `dB` unit is invalid),
   `formatQuantity` (every example above; at most 4 significant digits when a read-only display asks for them, at most
-  6 for the field's own text), `formatReadonly` and `outcomeText` (a `coerced` outcome shows the applied value in the
+  6 for the field's own text), the decimal comma of the parse (`1,1g`, `868,5M`, `0,12`), `formatSI` (every example of
+  the SI rule above, the tie to the larger unit, the mantissa of at least 1 preferred), `formatParts` (the other units
+  split into mantissa and scaled unit) and `commaNumber` (the comma and the U+2212 minus), `formatReadonly` and
+  `outcomeText` (a `coerced` outcome shows the applied value in the
   read-only form, a `rejected` one the plugin's message),
   `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
-  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries and the rail's
-  collapsed state, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
+  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
   not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
   the fix value with the satellite count, the label alone while no fix is valid, nothing for a schema without the
   tag), `session.test.ts` the
@@ -382,10 +416,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, the new kinds min, peak
   left, peak right and noise added relative to the active marker, the Marker → Center and Reference level writes only
   with the tag and control, the click and drag placement of a fixed `x` marker, the keyboard moves, the layer-2 label —
-  one numbered segment per processing trace —, the provenance line with calibration and transducer, the marker table
-  with complex, delta, N dB down, the noise
-  density and not found, the trace settings — the six default traces, a trace's mode, source and count edits, the
-  shown traces toggled per session, the marker's trace number and trace select, the marker table's trace column —, the
+  one numbered segment per processing trace —, the provenance line with calibration and transducer, the readout corner
+  lines — the SI x and level with the comma and the minus, the complex value as `dB ∠ phase°`, the Δ of a delta, the
+  crossings and BW of N dB down, the noise density, the warnings and not found —, the trace settings — the six default
+  traces, a trace's mode, source and count edits, the
+  shown traces toggled per session, the marker's trace number and trace select —, the
   memory settings — the shown slots toggled per session, the file of a stored slot kept per
   session and stream, the marker's trace select, the provenance line's memory part
   — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
@@ -393,19 +428,22 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
-  tag-to-softkey-group mapping (including the Trigger key of the `spectrum.trigger` tag, the Transducers key of the
-  `correction.transducer` tag and the Position key
-  of the `device.position` tag, and a schema without them leaving the keys out), `name.test.ts` the display name (label with the
+  chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
+  Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
+  `lib/fixtures/`, that every parameter and action lands in exactly one chip; `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in
   schema order, groups nested by parent, a control per type, choices as select options, auto
-  switches, sliders (allowed and 1-3-10 stops, whole numbers for an integer), an action's prompt and flags, text conversion) and `protocol.test.ts` the protocol client (hello
+  switches, sliders (allowed and 1-3-10 stops, whole numbers for an integer), an action's prompt and flags, text
+  conversion with the snapping of a value into its `allowed` list) and `protocol.test.ts` the protocol client (hello
   first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
   of their name even when one handler throws, binary frames, the perf counters behind the flag).
-- Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100 MHz` in the
-  field and sends 100000000; typing `1g` into Stop sets the window's stop to 1 GHz; typing `abc` shows the message
-  beside the field and sends nothing; an RBW outside the ladder shows `coerced to 3 kHz`; a span write with RBW auto on
+- Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100` MHz in the
+  field's box and unit column and sends 100000000; typing `1,1g` reads back `1,1` GHz; typing `1g` into Stop sets the
+  window's stop to 1 GHz; typing `abc` shows the message
+  beside the field and sends nothing; an RBW outside the ladder snaps to its nearest step and the auto switch makes the
+  box read-only; a span write with RBW auto on
   shows the recomputed RBW in the field; `self_test` runs with its
   progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes, is
   read-only and cannot take control; the control survives leaving and re-entering the device screen. `plot.spec.ts` —
@@ -420,32 +458,36 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
   the last frame kept (waterfall rows stop growing while the other device's go on), the disabled buttons without control
-  and their absence in the sim's iq mode; the rail's collapse over a reload; maximize, close and reload; closing a device
+  and their absence in the sim's iq mode; the rail hidden over a reload with the ☰ bringing it back; maximize, close and reload; closing a device
   under its tiles and Open; a server restart that swaps the ids of the stored layout's devices, a restart with no device
   open and a version 1 layout in storage; the order of the discovery and open lists over reloads and discovery rounds;
-  the "All devices" button; and the whole focus, control and Run/Stop scenario three times in a row. Every test fails
+  the device popup that closes on Escape with the focus back on its button; the "All devices" button; and the whole
+  focus, control and Run/Stop scenario three times in a row. Every test fails
   on a console error, a page error or an error banner. `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
   and stops at the minimum; a focused divider moves with the arrow keys; maximize and restore; close (the last tile stays);
   split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
-  the spec); the focused tile rings its card and a group opens its fields there and only there; the saved default of a kind starts new tabs and Reset returns to it;
+  the spec); the focused tile rings its card and a chip opens its fields there and only there; the saved default of a kind starts new tabs and Reset returns to it;
   export and import of the layout file and refusal of a wrong one; at 1366×768 six tiles keep their minimum width and the
   grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
-  animation frame with the newest frame only; `softkeys.spec.ts` checks the rail's cards: a key opens its group's fields
-  and another key opens its own too, the same key and Escape close them, the page has no vertical scroll at 1280×800,
-  the card's status strip shows a running operation with every group closed, and a group with more fields than fit
+  animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
+  default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, a chip opens its
+  fields and another chip replaces them with its own, the same chip and Escape close them (Escape closing the chip
+  first and leaving the rail standing), the Details chip is gone, the page has no vertical scroll at 1280×800,
+  the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
   scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the card's Peak finds the tone at 100 MHz and −40 dBm, Next peak a
-  noise peak, a delta, N dB down its bandwidth, a window change restarts the hold, the 2×2 preset shows the markers in
-  both trace tiles, and the screenshots `test-results/measure-average.png` and `-max-hold.png` are made;
+  noise peak, a delta, N dB down its bandwidth, a window change restarts the hold, the 2×2 preset shows the readout
+  corner in both trace tiles, and the screenshots `test-results/measure-average.png` and `-max-hold.png` are made;
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — a click places the active marker and
   a drag moves it (fixed, out of window in a narrower window), the Marker → Center write moves the sim's centre, the
-  keyboard moves the marker one point and `p` places it at the peak, the noise marker (detector `sample`) reads about
+  keyboard moves the marker one point and `p` places it at the peak, the readout corner lists every marker one aligned
+  line each, the noise marker (detector `sample`) reads about
   −164 dBm/Hz, and a marker on the sim VNA's S11 reads its complex value;
-  `traces.spec.ts`, on its own server (port 18850, `sim:analyzer`) — the Traces key opens the tab with the six trace
+  `traces.spec.ts`, on its own server (port 18850, `sim:analyzer`) — the Traces chip opens the tab with the six trace
   rows; the device rows write `trace[2].enabled` and trace 2 on `trace[2]` with Max hold: the overlay shows the held
   line beside the plain one and the split layout one plot per shown trace, stacked with the same x window; a marker set
-  to T2 reads the held trace and the marker table names T2; a memory stored from T2 keeps its mode; and the screenshot
+  to T2 reads the held trace and keeps its trace; a memory stored from T2 keeps its mode; and the screenshot
   `test-results/traces-split.png` is made;
   `memory.spec.ts`, on its own server (port 18750, `sim:analyzer` and `sim:vna`) — the memory rows of the Traces tab:
   a stored memory is drawn beside the
@@ -456,9 +498,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
   tab: the ring follows the focused tile and control stays on its card; `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
-  `scheme.spec.ts` cycles the colour scheme switch (auto, light, dark) and checks the choice
+  `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
-  the panel title is the display name with the session id as a tooltip, and Close on an open device takes its row out.
+  the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.
 - `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not
   part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);

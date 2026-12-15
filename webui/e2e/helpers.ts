@@ -21,29 +21,82 @@ export async function openSim(page: Page): Promise<void> {
 }
 
 /**
- * Opens the sim analyzer and takes control of it.
+ * Opens the sim analyzer and takes control of it. The control button lives in the device card, so the rail shows for
+ * the press; afterwards Escape puts it aside again, and the page stands at its default: the rail hidden.
  *
  * @param page the page to drive
  */
 export async function openAndTakeControl(page: Page): Promise<void> {
   await openSim(page);
+  await showRail(page);
   await page.getByRole("button", { name: "Take control" }).click();
   await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".rail")).toHaveCount(0);
 }
 
 /**
- * Opens a softkey group (or the Details pane) of a device card, so that a spec can touch its fields; a group that is
- * already open stays open, because pressing its key again would close it.
+ * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay over the plots. The wait
+ * covers the moment the device screen is still reading the open devices and shows no ☰ yet.
  *
  * @param page the page to drive
- * @param name the key's label, e.g. "Frequency", "Sweep" or "Details"
- * @param scope the card the keys belong to; the page's when every device of the tab has one card
+ */
+export async function showRail(page: Page): Promise<void> {
+  if ((await page.locator(".rail").count()) > 0) {
+    return; // already open
+  }
+  const button = page.getByRole("button", { name: "Show the device rail" });
+  await button.waitFor({ state: "visible", timeout: 10_000 });
+  await button.click();
+}
+
+/**
+ * Opens a chip of a device card, so that a spec can touch its fields; a chip that is already open stays open, because
+ * pressing its key again would close it. The rail shows first: it is hidden by default.
+ *
+ * @param page the page to drive
+ * @param name the chip's label, e.g. "Frequency" or "Sweep"
+ * @param scope the card the chips belong to; the page's when every device of the tab has one card
  */
 export async function openGroup(page: Page, name: string, scope?: Locator): Promise<void> {
+  await showRail(page);
   const key = (scope ?? page).getByRole("button", { name, exact: true });
-  if ((await key.getAttribute("aria-pressed")) !== "true") {
+  if ((await key.getAttribute("aria-expanded")) !== "true") {
     await key.click();
   }
+}
+
+/**
+ * The value box and the unit column of one chip field: the box holds the mantissa, the unit column the unit.
+ *
+ * @param page the page to drive
+ * @param name the field's accessible name, e.g. "Center"
+ * @param scope the card the field belongs to
+ *
+ * @return the box's text and the unit column's text
+ */
+export async function boxOf(page: Page, name: string, scope?: Locator): Promise<{ value: string; unit: string }> {
+  const row = (scope ?? page).locator(".prow").filter({ has: page.getByLabel(name, { exact: true }) }).first();
+  // The value control is the row's `.box`: an input or a select carries its value, a read-only span its text.
+  const value = await row
+    .locator(".box")
+    .first()
+    .evaluate((el) => (el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? el.value : (el.textContent ?? "")));
+  return { value, unit: (await row.locator(".unitcol").first().textContent()) ?? "" };
+}
+
+/**
+ * Picks the device of a tile from its device list: the button opens the popup, the option names the device. The option
+ * is found by its address: devices of one plugin can share a display name (doc/webui.md#workspace).
+ *
+ * @param page the page to drive
+ * @param index the tile's 1-based number
+ * @param address the device's address in the popup
+ */
+export async function pickTileDevice(page: Page, index: number, address: string): Promise<void> {
+  await page.keyboard.press("Escape"); // an open rail would cover the left tiles' buttons
+  await page.getByRole("button", { name: `Device of tile ${index}`, exact: true }).click();
+  await page.locator(`.devpop [role="option"][data-address="${address}"]`).click();
 }
 
 /** The card of the device rail that names an address. */
@@ -53,12 +106,23 @@ export const card = (page: Page, address: string): Locator => page.locator(`.car
 export const ring = (page: Page): Locator => page.locator(".card.rung");
 
 /**
+ * Applies a layout preset from the General card of the rail, which it shows first.
+ *
+ * @param page the page to drive
+ * @param name the preset's label, e.g. "1" or "2 stacked"
+ */
+export async function applyPreset(page: Page, name: string): Promise<void> {
+  await showRail(page);
+  await page.getByRole("button", { name: `Preset ${name}`, exact: true }).click();
+}
+
+/**
  * Shows the waterfall: the "2 stacked" preset puts the trace over its waterfall.
  *
  * @param page the page to drive
  */
 export async function showWaterfall(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Preset 2 stacked" }).click();
+  await applyPreset(page, "2 stacked");
 }
 
 /**
@@ -67,7 +131,7 @@ export async function showWaterfall(page: Page): Promise<void> {
  * @param page the page to drive
  */
 export async function hideWaterfall(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Preset 1", exact: true }).click();
+  await applyPreset(page, "1");
 }
 
 /** Calls a protocol method through a fresh WebSocket of the page and returns its result. */

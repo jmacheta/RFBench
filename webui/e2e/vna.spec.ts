@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, openGroup, OwnServer } from "./helpers";
+import { card, openGroup, OwnServer, showRail } from "./helpers";
 
 // The S-parameter views of doc/webui.md#vna-views on the simulated network analyzer: the 2×2 preset, every view
 // drawing, a channel and a view per tile, a window write reaching every tile, the calibration chips and the Smith
@@ -100,6 +100,7 @@ test("each tile picks its own channel and view", async ({ page }) => {
 
 test("a window write reaches every tile", async ({ page }) => {
   await openVna(page);
+  await showRail(page); // the rail is hidden by default; the control button lives in the card
   const vna = card(page, "sim:vna?speed=5");
   await vna.getByRole("button", { name: "Take control" }).click();
   await openGroup(page, "Frequency", vna);
@@ -118,10 +119,12 @@ test("a window write reaches every tile", async ({ page }) => {
 
 test("the calibration state shows on the card and on every tile of an uncalibrated device", async ({ page }) => {
   await openVna(page);
+  await showRail(page); // the rail is hidden by default; the chips live in the card
   await expect(card(page, "sim:vna?speed=5").locator(".chip").first()).toHaveText("no correction");
   await expect(page.locator(".tile .uncal")).toHaveCount(4);
   await page.goto("about:blank");
   await openVna(page, "sim:vna?speed=5&calibrated=1");
+  await showRail(page);
   await expect(card(page, "sim:vna?speed=5&calibrated=1").locator(".chip").first()).toHaveText("cal SOLT");
   await expect(tile(page, 1).locator("[data-vna-view]")).toHaveAttribute("data-x-min", /./);
   await expect(page.locator(".tile .uncal")).toHaveCount(0);

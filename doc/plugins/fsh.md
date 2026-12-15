@@ -811,7 +811,12 @@ and `TRAC:DATA? TRACE2`. Per write: the entries' commands and one network analyz
 ## 4. Schema
 
 P7a implements the rows marked P7a. Commands are as sent (§2); "field n" is a field of the settings query. Ranges are for display; the plugin enforces none. The schema
-follows the mode since P7b: a mode change, also from the front panel, is a `changed` value of `mode` and a schema change with it (device model §5 `device.mode`). No groups. `trigger.source` and
+follows the mode since P7b: a mode change, also from the front panel, is a `changed` value of `mode` and a schema change with it (device model §5 `device.mode`).
+Since W4 the schema declares the groups `frequency`, `amplitude`, `setup`, `position` and `markers` — group ids in the
+web UI's chip vocabulary (doc/webui.md#screens) — and lists its parameters in the front panel's menu order: `mode`
+first, then Frequency, Bandwidth, the detector and trace rows, Amplitude, Sweep, Trigger, Setup and Position; the
+ungrouped parameters keep their place through their tags, and the three marker result actions sit in `markers`. The
+order is display only: the reads are the fixed SCPI strings of §2c whatever the schema order is. `trigger.source` and
 `trigger.slope` carry the tag `spectrum.trigger` since Q7a (the tinySA and the RSA gained the same function; device model §5 Trigger fixes the ids, labels and
 `tag_value`s once, and the FSH's ids were the starting point, so they did not change — its choices map onto the shared `tag_value`s, `internal` with `vendor:internal`);
 `trigger.level` carries it since Q7k — the FSH's video trigger level is a percentage of the reference level, and the
