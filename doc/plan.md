@@ -856,12 +856,12 @@ Extensions:
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. after Q11 (owner 2026-12-15). [ ]
 - Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). [ ]
 - Q16: markers placed and dragged by hand must be intuitive; two Peak markers with Track must not sit on the same
-  peak (owner 2026-12-15). With the W1 layout step. [ ]
+  peak (owner 2026-12-15). With the W1 layout step. Done in W4b (5eb12ba). [x]
 - W4: the web UI menus after the owner's prototype review (2026-12-15; prototype build/w3ux approved with corrections;
   research doc/research/webui_layout.md). W4a: page shell (General card, no title bar or preset row), rail hidden by
   default as an overlay, tile device names, readout corner with every marker, common chips in the device's menu order,
   aligned grid, auto+value lines, SI text inputs. dc0061d (2026-12-15). [x] W4b: Traces (device traces, "+ Add trace" server traces with
-  math, memories), Markers chip (sections, Clear all, chain rule), Measure only measurements, FSH schema gaps. [ ]
+  math, memories), Markers chip (sections, Clear all, chain rule), Measure only measurements, FSH schema gaps. b262f78 5eb12ba (2026-12-16); the FSH has one trace in the plugin, so View and trace[2].detector wait for P5p5. [x]
   Open: stable device ids (plugin/serial) proposed in build/w2ux/variants.md, owner undecided.
 - Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
   it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
