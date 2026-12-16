@@ -854,7 +854,7 @@ Extensions:
 - Q8: VNA calibration in the server with the LibreCAL: a LibreCAL plugin (USB serial: its stored coefficients, the
   standard switch), SOLT one- and two-port from raw data; LibreVNA first (after Q4), the FSH VNA mode after P7b if the
   FSH gives uncorrected data. Checked against LibreVNA-GUI's and the FSH's own calibration. after Q11 (owner 2026-12-15). [ ]
-- Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). [ ]
+- Q15: every server message in protocol.md, then a test for each (owner 2026-12-15). b8540e5 (2026-12-16); the events device.opening, unresponsive, log and progress are tested only in the SDK runner (the sim cannot raise them): with Q18. [x]
 - Q16: markers placed and dragged by hand must be intuitive; two Peak markers with Track must not sit on the same
   peak (owner 2026-12-15). With the W1 layout step. Done in W4b (5eb12ba). [x]
 - W4: the web UI menus after the owner's prototype review (2026-12-15; prototype build/w3ux approved with corrections;
