@@ -3,8 +3,8 @@
  * the texts of the `measure` header of a processed frame (doc/protocol.md#layer-2). Pure functions, no Svelte.
  */
 
-import { commaNumber, formatParts, formatQuantity, formatSI, formatValue } from "./format";
-import { siUnit, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
+import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
+import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
@@ -919,7 +919,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string)
       const warnings = readout.warnings.join("; ");
       return { ...base, x: "", xu: "", y: "", yu: "", delta: "", extra: "", warn: "", note: warnings === "" ? "not found" : `not found — ${warnings}` };
     }
-    const x = siUnit(xUnit) ? formatSI(readout.x ?? 0, xUnit) : formatParts(readout.x ?? 0, xUnit);
+    const x = readoutParts(readout.x ?? 0, xUnit);
     let y = "";
     let yu = readout.unit;
     if (typeof readout.y === "number") {
@@ -932,11 +932,10 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string)
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined
-        ? `Δ ${partsText(siUnit(xUnit) ? formatSI(readout.dx, xUnit) : formatParts(readout.dx, xUnit))} / ${commaNumber(readout.dy.toFixed(1))} dB`
+        ? `Δ ${partsText(readoutParts(readout.dx, xUnit))} / ${commaNumber(readout.dy.toFixed(1))} dB`
         : "";
     const si = (value: number): string => {
-      const parts = siUnit(xUnit) ? formatSI(value, xUnit) : formatParts(value, xUnit);
-      return partsText(parts);
+      return partsText(readoutParts(value, xUnit));
     };
     const extra =
       readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
@@ -946,6 +945,23 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string)
           : "";
     return { ...base, x: x.mantissa, xu: x.unit, y, yu, delta, extra, warn: readout.warnings.join("; "), note: "" };
   });
+}
+
+/**
+ * A readout's x value in the prefix unit that keeps the mantissa in 1..999, with four decimals of it (`100,6783 MHz`),
+ * so interpolated positions show a sensible resolution and the lines of the corner stay aligned.
+ *
+ * @param value the value in the base unit
+ * @param unit the base unit, `Hz` or `s`
+ *
+ * @return the mantissa and the unit as separate texts
+ */
+function readoutParts(value: number, unit: string): { mantissa: string; unit: string } {
+  if (!Number.isFinite(value) || value === 0) {
+    return formatParts(value, unit);
+  }
+  const integerDigits = (((Math.floor(Math.log10(Math.abs(value))) % 3) + 3) % 3) + 1;
+  return formatParts(value, unit, integerDigits + 4);
 }
 
 /**

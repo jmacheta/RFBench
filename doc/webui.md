@@ -174,7 +174,8 @@ Nothing is device-specific: it works on every trace stream.
   Traces chip's Show switches); the slots' files arrive with the answer of their store or load. A new session (the
   device watched again) starts with none.
 - **Traces chip** of the card (`src/TracesControls.svelte`), for a schema with a trace stream: the same stream select —
-  shared per session — then one collapsible section per trace, the device's own first and the server's after, in trace
+  shared per session — then a **Reset** button (`measure.reset`: restarts the average and the hold of every trace), then
+  one collapsible section per trace, the device's own first and the server's after, in trace
   order. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
   readable labels — `T1 · Clear/write · Auto peak`, never a raw id — with a master switch (which traces the tile draws,
   browser-side per session; every non-blank trace is shown by default) and, on a server trace only, a trash that removes
@@ -182,12 +183,14 @@ Nothing is device-specific: it works on every trace stream.
   trace mode (`trace[n].mode`), detector (`spectrum.detector` per channel — the stream's `detector` for `trace[1]`),
   sweep count (`trace[n].average_count`) and enable switch (`spectrum.trace_enabled`, the channels but `trace[1]`,
   which is always delivered). A server section carries the layer-2 settings: the mode (Clear/write, Average + count,
-  Max hold, Min hold, View), the source (the stream's channels) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
+  Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
   `Ta − MEMn` with its slot — and a **→ MEM** button that stores the trace into the first memory slot that holds none.
   **+ Add trace** adds a server trace at the lowest free number, up to T6 in total; with none added the chip shows the
   device's sections and the button only. The chip applies to every trace stream, S-parameter streams included: their
   channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and a server trace sources them
-  like any channel. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
+  like any channel. A stream of complex channels (the VNA's) also gets a **Data** section above the traces: a **Math**
+  select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply, and
+  a **→ MEM** button that stores the stream's data into the first free slot. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
   it came from (`MEM1 · 12:07:10 · from T1`), or `empty` — with a show switch (drawn beside the live trace), a trash
   that clears it (`measure.clear`), and Save (downloads the slot's file, `measure.save`) and Load (uploads a file,
   `measure.load`) inside. A refusal (a store with no frame yet or from a blank trace, a load whose file does not fit
@@ -197,7 +200,8 @@ Nothing is device-specific: it works on every trace stream.
   not per trace (device model §5 Trigger). The `spectrum.trace_enabled` tag maps to the Traces chip, so its parameters
   stay device controls of that chip.
 - **Markers chip** of the card (`src/MarkersControls.svelte`): the same stream select, then **+ Add marker**, **Clear
-  all**, and — when the schema carries a writable `spectrum.center` and the shown frame's x axis is in Hz — **→
+  all**, the **Excursion** field (dB, default 6: the peak excursion of the server's peak searches, `excursion` of
+  `measure.set`), and — when the schema carries a writable `spectrum.center` and the shown frame's x axis is in Hz — **→
   Center**, and **→ Ref level** for a marker on a real channel; the two writes act on the active marker (ordinary
   parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`, needing control) and are
   disabled without it. Center writes the marker's x, so it shows only when the x axis is in Hz: in a zero span the x is
@@ -273,10 +277,10 @@ Nothing is device-specific: it works on every trace stream.
   is drawn on that memory's line when the memory is drawn; the readout corner lists every marker either way. The
   readout corner (`src/ReadoutCorner.svelte`, in the plot's top-right corner on the trace view and on every VNA view)
   lists each marker of the stream, one aligned line each in a grid of columns — the name (bold on the active marker),
-  its x in the frame's unit with the SI rule of the fields (`870,2` MHz), its level with one decimal (a complex value
+  its x in the frame's unit with the prefix that keeps the mantissa in 1..999 and four decimals of it, trailing zeros dropped (`870,2` MHz, `100,6783` MHz; the input boxes keep the exact-decimal rule of `formatSI`), its level with one decimal (a complex value
   as magnitude in dB, the unit column then reading `dB ∠ 90,0°`), and then, per marker: the Δ of a delta marker
   (`Δ −2,5 MHz / −72,0 dB`), the two crossings and the bandwidth of an N dB down marker (`99,985 MHz – 100,015 MHz,
-  BW 30 kHz`), the density of a noise marker (`−163,7 dBm/Hz`), and `⚠` with the warnings of a found marker; a marker
+  BW 30 kHz`), the density of a noise marker (`−163,7 dBm/Hz`), and `⚠` with the warnings of a found marker — one line under the markers when every found marker carries the same warning, else on each line; a marker
   the frame did not find reads `not found — <warnings>`, and a stream without a marker on shows nothing at all — no
   `no marker` box. The corner is
   pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.

@@ -19,6 +19,7 @@
     type MarkerSetting,
     type MeasureHeader,
   } from "./lib/measure";
+  import { commaNumber } from "./lib/format";
   import { measureOf } from "./lib/measure.svelte";
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -94,6 +95,14 @@
     void measure.update(stream, { markers });
   }
 
+  /** Sets the peak excursion of the peak searches, dB; a text that is no number of at least 0 keeps the current one. */
+  function setExcursion(text: string): void {
+    const parsed = Number.parseFloat(text.replace(",", "."));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      void measure.update(stream, { excursion: parsed });
+    }
+  }
+
   /** Adds a marker of the chain: the server places it at the next free peak of the trace (doc/measurement.md#markers). */
   function add(): void {
     const markers = settings.markers;
@@ -163,6 +172,19 @@
     <button aria-label="Clear all markers" title="Removes every marker of the stream" disabled={settings.markers.length === 0} onclick={() => void measure.update(stream, { markers: [] })}>
       Clear all
     </button>
+    <label class="exc">
+      Excursion
+      <input
+        class="box"
+        type="text"
+        inputmode="decimal"
+        aria-label="Peak excursion"
+        value={commaNumber(settings.excursion)}
+        onkeydown={(event) => event.key === "Enter" && setExcursion(event.currentTarget.value)}
+        onchange={(event) => setExcursion(event.currentTarget.value)}
+      />
+      dB
+    </label>
     {#if centerParameter !== undefined && frameXUnit === "Hz"}
       <button
         aria-label="Write the marker to the centre"
@@ -346,6 +368,17 @@
     align-items: center;
     gap: 0.3rem;
     flex-wrap: wrap;
+  }
+  .exc {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--text-dim);
+  }
+  .exc .box {
+    width: 3.4rem;
+    text-align: right;
+    font-family: var(--font-readout);
   }
   .sect {
     display: flex;

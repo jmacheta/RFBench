@@ -273,7 +273,7 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   await page.getByLabel("Trace of M1").selectOption("T2");
   await page.getByLabel("Kind of M1").selectOption("noise");
   await expect(row(page, "M1").locator(".extra")).toContainText("dBm/Hz");
-  await expect(row(page, "M1").locator(".warn")).toContainText("ENBW"); // the frame's provenance lacks the ratio
+  await expect(page.getByTestId("readout-corner").first().locator(".warn", { hasText: "ENBW" })).toHaveCount(1); // the frame's provenance lacks the ratio
   // The marker sits 2 MHz off the tone, on the noise: the density cancels the RBW and the sample correction, and the
   // sim's floor is −174 dBm/Hz + a 10 dB noise figure, so it reads about −163.7 dBm/Hz.
   // The extra cell carries the readouts' comma and minus sign.
@@ -318,4 +318,13 @@ test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survi
   await page.waitForTimeout(600); // the streaming sim keeps sending frames over the zoomed window
   await expect(plot).toHaveAttribute("data-x-min", zoomed);
   await expect(plot).toHaveAttribute("data-x-max", zoomedMax);
+});
+test("the Markers chip carries the peak excursion, sent with the settings", async ({ page }) => {
+  await openMarkers(page);
+  const excursion = markers(page).getByLabel("Peak excursion");
+  await expect(excursion).toHaveValue("6");
+  await excursion.fill("2,5");
+  await excursion.press("Enter");
+  await markers(page).getByRole("button", { name: "Add marker" }).click(); // a later send carries the new value
+  await expect(excursion).toHaveValue("2,5");
 });

@@ -4,6 +4,10 @@
   // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
   // Δ of a delta marker — in aligned columns; the active marker's line stands out.
   let { rows }: { rows: CornerRow[] } = $props();
+
+  // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
+  const found = $derived(rows.filter((row) => row.found));
+  const common = $derived(found.length > 0 && found[0].warn !== "" && found.every((row) => row.warn === found[0].warn) ? found[0].warn : "");
 </script>
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
@@ -20,14 +24,15 @@
           <span class="u">{row.yu}</span>
           <span class="num d">{row.delta}</span>
           <span class="extra">{row.extra}</span>
-          {#if row.warn !== ""}
-            <span class="warn">⚠ {row.warn}</span>
-          {/if}
+          <span class="warn">{row.warn !== "" && common === "" ? `⚠ ${row.warn}` : ""}</span>
         {:else}
           <span class="nf">{row.note}</span>
         {/if}
       </div>
     {/each}
+    {#if common !== ""}
+      <span class="warn all">⚠ {common}</span>
+    {/if}
   </div>
 {/if}
 
@@ -73,6 +78,9 @@
   .r.act .nm,
   .r.act .num {
     font-weight: 700;
+  }
+  .warn.all {
+    grid-column: 1 / -1;
   }
   .nf {
     grid-column: 2 / -1;

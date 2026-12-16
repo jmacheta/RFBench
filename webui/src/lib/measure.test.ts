@@ -250,6 +250,15 @@ describe("measure header texts", () => {
     expect(rows[3]).toMatchObject({ found: false, note: "not found — out of window" });
     expect(rows[4]).toMatchObject({ found: false, note: "not found" });
   });
+  it("shows interpolated marker positions in the prefix unit, not raw Hz", () => {
+    const rows = cornerRows(
+      [{ id: "M2", channel: "t", found: true, unit: "dBm", x: 100678300, y: -50, dx: -3260650, dy: -1, warnings: [] }],
+      "Hz",
+      "",
+    );
+    expect(rows[0]).toMatchObject({ x: "100,6783", xu: "MHz" });
+    expect(rows[0].delta).toBe("Δ −3,2607 MHz / −1,0 dB");
+  });
   it("formats the corner's x in the frame's unit: seconds keep their SI form", () => {
     const rows = cornerRows([{ id: "M1", channel: "t", found: true, unit: "dBm", x: 0.012, y: -30, warnings: [] }], "s", "");
     expect(rows[0]).toMatchObject({ x: "12", xu: "ms" });

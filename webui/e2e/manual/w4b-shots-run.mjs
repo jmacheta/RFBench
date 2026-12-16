@@ -5,7 +5,7 @@ import { chromium } from "@playwright/test";
 
 const rfb = process.env.RFBENCH_RFB ?? new URL("../../../build/native-linux/Debug/rfb", import.meta.url).pathname;
 const webui = process.env.RFBENCH_WEBUI_DIR ?? new URL("../../../build/native-linux/Debug/webui", import.meta.url).pathname;
-const port = 18950;
+const port = Number(process.env.SHOTS_PORT ?? 18950);
 const out = "/home/jmacheta/Dokumenty/strata/agents/w4b/shots";
 const base = `http://127.0.0.1:${port}`;
 

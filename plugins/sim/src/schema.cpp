@@ -14,9 +14,12 @@ using namespace rfbench::device;
 
 namespace {
 
-// A choice option whose label and tag_value are its id, as sim.md spells the detector and trace-mode options.
-Choice option(std::string_view id) {
-  return Choice{.id = std::string{id}, .label = std::string{id}, .tag_value = std::string{id}};
+/// A choice option whose tag_value is its id.
+/// @param id the option id.
+/// @param label the text the user reads; the id when empty.
+/// @return the option.
+Choice option(std::string_view id, std::string_view label = {}) {
+  return Choice{.id = std::string{id}, .label = std::string{label.empty() ? id : label}, .tag_value = std::string{id}};
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) id/label and unit/group are literals at every call; a wrapper type would add noise there
@@ -87,13 +90,13 @@ Schema SimDevice::schema_for(Mode mode) const {
     detector.description = "What each point of the trace holds.";
     detector.tag = "spectrum.detector";
     detector.shapes_data = true;
-    detector.choices = {option("peak"), option("sample"), option("rms")};
+    detector.choices = {option("peak", "Peak"), option("sample", "Sample"), option("rms", "RMS")};
     add(detector);
     Parameter trace_mode = param("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
     trace_mode.description = "Device-side trace processing; frames arrive already held.";
     trace_mode.tag = "spectrum.trace_mode";
     trace_mode.shapes_data = true;
-    trace_mode.choices = {option("clear_write"), option("max_hold"), option("average")};
+    trace_mode.choices = {option("clear_write", "Clear/write"), option("max_hold", "Max hold"), option("average", "Average")};
     add(trace_mode);
     Parameter sweep_time = param("sweep_time", "Sweep time", Type::real, "s", "spectrum");
     sweep_time.description = "Duration of one sweep.";

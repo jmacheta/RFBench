@@ -70,7 +70,7 @@ test("the Traces key opens the chip: the device's trace section, the add button,
   // The sim's schema gives trace[1] a trace mode and a detector: one device trace section, badge dev, a readable summary.
   await expect(sect(page, 1)).toHaveAttribute("data-kind", "dev");
   await expect(sect(page, 1).locator(".badge")).toHaveText("dev");
-  await expect(sect(page, 1).locator(".st")).toContainText("clear_write");
+  await expect(sect(page, 1).locator(".st")).toContainText("Clear/write");
   await expect(traces(page).getByRole("button", { name: "Add trace" })).toBeVisible();
   // Two server traces: T2 and T3, badge srv, a trash on them and none on the device's trace.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
@@ -178,4 +178,14 @@ test("the device's second trace joins as a device section, its enable switch wri
   await showRail(page);
   await page.getByLabel("Show trace 3").uncheck();
   await expect(plot(page)).toHaveCount(2);
+});
+
+test("a server trace's Source select shows the stream's first channel and Reset restarts the traces without an error", async ({ page }) => {
+  await openTraces(page);
+  await traces(page).getByRole("button", { name: "Add trace" }).click();
+  await sect(page, 2).locator(".shexpand").click();
+  await expect(page.getByLabel("Source of trace 2")).toHaveValue("trace[1]");
+  await expect(sect(page, 1).locator(".st")).toContainText("Peak");
+  await traces(page).getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByLabel("Source of trace 2")).toHaveValue("trace[1]");
 });

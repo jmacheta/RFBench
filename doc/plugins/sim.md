@@ -32,8 +32,8 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `sweep.points` | integer | 11–10001 | rw | yes | `spectrum.points` |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` |
 | `rbw`, `rbw.auto` | real, Hz (allowed 1-3-10 steps 10 Hz–3 MHz); boolean | | rw | yes | `spectrum.rbw` |
-| `detector` | choice | `peak`, `sample`, `rms` (tag_value the same) | rw | yes | `spectrum.detector` |
-| `trace[1].mode` | choice | `clear_write`, `max_hold`, `average` (tag_value the same) | rw | yes | `spectrum.trace_mode` |
+| `detector` | choice | `peak`, `sample`, `rms` (labels Peak, Sample, RMS; tag_value the id) | rw | yes | `spectrum.detector` |
+| `trace[1].mode` | choice | `clear_write`, `max_hold`, `average` (labels Clear/write, Max hold, Average; tag_value the id) | rw | yes | `spectrum.trace_mode` |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | 0.01–600 | rw | yes | `spectrum.sweep_time` |
 | `unit.power` | choice | `dBm`, `dBµV`, `dBmV`, `V`, `W` (id, label and `tag_value` the symbol) | rw | yes | `spectrum.level_unit` |
 | `ref_level` | real, the level unit | | rw | no | `spectrum.ref_level` |

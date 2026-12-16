@@ -102,14 +102,20 @@
 
   /** The math reasons of the newest frame's header, by trace number, shown under their Math selects. */
   let reasons = $state<Record<number, string>>({});
+  // A stream of complex channels (the VNA's) takes the stream's data / memory math instead of the per-trace math; its
+  // reason comes from the same header.
+  let complex = $state(false);
+  let memoryReason = $state("");
   $effect(() => {
     const current = stream;
     if (current === "") {
       reasons = {};
+      complex = false;
+      memoryReason = "";
       return;
     }
     return session.onFrame(current, (frame) => {
-      const header = (frame.header as { measure?: { traces?: { id: number; math_reason?: string }[] } }).measure;
+      const header = (frame.header as { measure?: { traces?: { id: number; math_reason?: string }[]; memory_math?: { reason: string } } }).measure;
       const next: Record<number, string> = {};
       for (const entry of header?.traces ?? []) {
         if (entry.math_reason !== undefined && entry.math_reason !== "") {
@@ -117,6 +123,8 @@
         }
       }
       reasons = next;
+      complex = frame.channels.some((channel) => channel.complex);
+      memoryReason = header?.memory_math?.reason ?? "";
     });
   });
 </script>
@@ -130,6 +138,46 @@
         {/each}
       </select>
     </label>
+  {/if}
+  <div class="bar">
+    <button aria-label="Reset" title="Restarts the average and the hold of every trace" onclick={() => void measure.reset(stream)}>Reset</button>
+  </div>
+  {#if complex}
+    {@const math = settings.memory_math ?? ""}
+    {@const open = openSects["data"] === true}
+    <div class="sect" data-trace-data>
+      <div class="shead">
+        <button class="shexpand" aria-expanded={open} onclick={() => (openSects["data"] = !open)}>
+          <span class="nm">Data</span>
+          <span class="st">{math === "" ? "no math" : `data / ${math}`}</span>
+        </button>
+      </div>
+      {#if open}
+        <div class="sbody">
+          <div class="pgrid">
+            <div class="lab"><label for={`${session.deviceId}-data-math`}>Math</label></div>
+            <select
+              class="box wide"
+              id={`${session.deviceId}-data-math`}
+              aria-label="Trace math"
+              value={math}
+              onchange={(event) => void measure.update(stream, { memory_math: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
+            >
+              <option value="">None</option>
+              {#each memories as slot (slot)}
+                <option value={slot}>Data / {slot}</option>
+              {/each}
+            </select>
+          </div>
+          {#if memoryReason !== ""}
+            <p class="message">{memoryReason}</p>
+          {/if}
+          <div class="bar">
+            <button aria-label="Store the data into a memory" title="Store the stream's data into a memory slot" onclick={() => void measure.storeFrom(stream, 1)}>→ MEM</button>
+          </div>
+        </div>
+      {/if}
+    </div>
   {/if}
   {#each sections as section (`${section.kind}-${section.trace.id}`)}
     {@const trace = section.trace}
@@ -177,7 +225,7 @@
                 </select>
                 <span class="unitcol"></span>
               {/if}
-              {@const detector = detectorParameter(schema, trace.source ?? channels[0] ?? "")}
+              {@const detector = detectorParameter(schema, trace.source || (channels[0] ?? ""))}
               {#if detector !== undefined}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-det`}>{detector.label || detector.id}</label></div>
                 <select
@@ -266,7 +314,7 @@
                 class="box wide"
                 id={`${session.deviceId}-trace-${trace.id}-source`}
                 aria-label={`Source of trace ${trace.id}`}
-                value={trace.source ?? ""}
+                value={trace.source || (channels[0] ?? "")}
                 onchange={(event) => void measure.updateTrace(stream, trace.id, { source: event.currentTarget.value })}
               >
                 {#each channels as channel (channel)}

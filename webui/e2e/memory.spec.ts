@@ -120,3 +120,64 @@ test("a trace math whose memory does not match the frame shows its reason under 
   await controlWrite(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
   await expect(sect(page, 2)).toContainText("the memory's x axis does not match the frame's");
 });
+
+const tileOf = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
+/** The VNA's Data section of the Traces chip, opened. */
+const dataSect = (page: Page): Locator => traces(page).locator(".sect[data-trace-data]");
+
+/** Opens the sim VNA and its Traces chip, with the Data section open. */
+async function openVnaTraces(page: Page): Promise<void> {
+  const [device] = await server.open("sim:vna?speed=5");
+  await page.goto(`/#/device/${device}`);
+  await expect(page.locator("section.tile")).toHaveCount(4);
+  await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
+  await dataSect(page).locator(".shexpand").click();
+}
+
+/** The magnitude (dB) and phase (°) of marker M1 in the third tile's corner, both cells read in one evaluate. */
+async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
+  const row = tileOf(page, 3).getByTestId("readout-corner").locator('[data-marker="M1"]');
+  await expect(row.locator(".u").nth(1)).toContainText("∠");
+  const { y, unit } = await row.evaluate((el) => ({ y: el.querySelector(".y")?.textContent ?? "", unit: el.querySelectorAll(".u")[1]?.textContent ?? "" }));
+  const number = (text: string): number => Number.parseFloat(text.replaceAll(",", ".").replaceAll("−", "-"));
+  return [number(y), number(unit.split("∠")[1] ?? "")];
+}
+
+/** Stores the VNA data into a memory once the tiles drew a frame, and sets the stream's math to data / MEM1. */
+async function storeAndDivide(page: Page): Promise<void> {
+  await expect(tileOf(page, 3).locator(".plot-canvas")).toHaveAttribute("data-x-min", /\d/);
+  await dataSect(page).getByRole("button", { name: "Store the data into a memory" }).click();
+  await expect(mem(page, "MEM1").locator(".st")).toContainText("MEM1 ·");
+  await page.getByLabel("Trace math").selectOption("MEM1");
+  await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
+  await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();
+}
+
+test("the VNA data / memory reads about 0 dB / 0°", async ({ page }) => {
+  await openVnaTraces(page);
+  await storeAndDivide(page);
+  const [magnitude, phase] = await vnaMarkerComplex(page);
+  expect(Math.abs(magnitude)).toBeLessThan(0.1);
+  expect(Math.abs(phase)).toBeLessThan(1);
+});
+
+test("a VNA memory saved and loaded back still reads about 0 dB / 0°", async ({ page }) => {
+  await openVnaTraces(page);
+  await storeAndDivide(page);
+  await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
+  if ((await dataSect(page).locator(".shexpand").getAttribute("aria-expanded")) !== "true") {
+    await dataSect(page).locator(".shexpand").click();
+  }
+  await mem(page, "MEM1").locator(".shexpand").click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save MEM1" }).click()]);
+  const path = await download.path();
+  expect(path).not.toBeNull();
+  // The slot empties: the math reports it until the saved file is loaded back.
+  await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
+  await expect(dataSect(page)).toContainText("memory MEM1 holds no trace");
+  await page.getByLabel("Load MEM1").setInputFiles(path as string);
+  await expect(dataSect(page)).not.toContainText("memory MEM1 holds no trace");
+  const [magnitude, phase] = await vnaMarkerComplex(page);
+  expect(Math.abs(magnitude)).toBeLessThan(0.1);
+  expect(Math.abs(phase)).toBeLessThan(1);
+});
