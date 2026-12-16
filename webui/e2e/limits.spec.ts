@@ -120,3 +120,14 @@ test("stop on fail stops the continuous run when a frame fails", async ({ page }
   await page.waitForTimeout(1000);
   expect(await sweepOf(page)).toBe(frozen);
 });
+
+test("a limit point's x shows in SI units and reads back what was typed", async ({ page }) => {
+  await openLimits(page);
+  await page.getByTestId("add-limit").click();
+  await sect(page, "L1").locator(".shexpand").click();
+  const x = page.getByLabel("L1 point 1 x");
+  await expect(x).not.toHaveValue(/^\d{6,}$/); // not raw Hz
+  await setPoint(page, "L1", 1, "x", "95M");
+  await expect(x).toHaveValue("95");
+  await expect(x.locator("xpath=following-sibling::span[1]")).toHaveText("MHz");
+});

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatQuantity, parseQuantity } from "./lib/format";
+  import { formatParts, formatQuantity, formatSI, parseQuantity } from "./lib/format";
   import { limitSummary, measurements, measureOfFrame, type LimitSetting, type MeasurementReadout, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues } from "./lib/plot";
@@ -19,6 +19,7 @@
   // The unit of the measurement's edges: the schema's start parameter's unit, Hz when it carries none.
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
   let fieldError = $state("");
+  let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
   // The newest frame of the chosen stream, for the measurement's result and the new line's window.
   let frame = $state<DecodedFrame | null>(null);
@@ -90,19 +91,25 @@
     measure.addLimitLine(stream, from, to, unit);
   }
 
-  /** Commits one point field: x as an SI-prefixed text in the edge unit, y as a plain number, sent on Enter. */
-  function commitPoint(line: LimitSetting, index: number, which: "x" | "y", text: string): void {
+  /** A limit point's x as the chip grid shows it: the SI mantissa in the box, the unit in the unit column. */
+  function xParts(value: number): { mantissa: string; unit: string } {
+    return pointUnit === "Hz" || pointUnit === "s" ? formatSI(value, pointUnit) : formatParts(value, pointUnit);
+  }
+
+  /** Commits one point field on Enter: x as an SI-prefixed text in the point unit, y as a plain number; an x box shows the value back. */
+  function commitPoint(line: LimitSetting, index: number, which: "x" | "y", input: HTMLInputElement): void {
     fieldError = "";
     let value: number;
     if (which === "x") {
-      const parsed = parseQuantity(text, pointUnit);
+      const parsed = parseQuantity(input.value, pointUnit);
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
       }
       value = parsed.value;
+      input.value = xParts(value).mantissa;
     } else {
-      value = Number(text);
+      value = Number(input.value);
       if (!Number.isFinite(value)) {
         fieldError = `${line.id}: y is not a number`;
         return;
@@ -136,7 +143,6 @@
         <option value={descriptor.id}>{descriptor.label}</option>
       {/each}
     </select>
-    <span class="unitcol"></span>
     {#if chosen !== null}
       {#each chosen.fields as field (field.id)}
         <div class="lab"><label for={`${session.deviceId}-measure-${field.id}`}>{field.label}</label></div>
@@ -214,7 +220,6 @@
                     value={line.name ?? ""}
                     onchange={(event) => measure.patchLimitLine(stream, line.id, { name: event.currentTarget.value })}
                   />
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-kind`}>Kind</label></div>
                   <select
                     class="box wide"
@@ -226,7 +231,6 @@
                     <option value="upper">Upper</option>
                     <option value="lower">Lower</option>
                   </select>
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-trace`}>Trace</label></div>
                   <select
                     class="box wide"
@@ -239,7 +243,6 @@
                       <option value={String(number)}>T{number}</option>
                     {/each}
                   </select>
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-interp`}>Interp</label></div>
                   <select
                     class="box wide"
@@ -251,7 +254,6 @@
                     <option value="lin">Linear</option>
                     <option value="log">Log</option>
                   </select>
-                  <span class="unitcol"></span>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-unit`}>Unit</label></div>
                   <input
                     class="box"
@@ -281,67 +283,55 @@
                       <option value={marker.id}>{marker.id}</option>
                     {/each}
                   </select>
-                  <span class="unitcol"></span>
                 </div>
-                <table class="pts">
-                  <thead>
-                    <tr>
-                      <th>x</th>
-                      <th>{pointUnit}</th>
-                      <th>y</th>
-                      <th>{line.unit}</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each line.points as point, index (index)}
-                      <tr>
-                        <td>
-                          <input
-                            class="box"
-                            type="text"
-                            inputmode="decimal"
-                            aria-label={`${line.id} point ${index + 1} x`}
-                            value={String(point.x)}
-                            onkeydown={(event) => {
-                              if (event.key === "Enter") {
-                                commitPoint(line, index, "x", event.currentTarget.value);
-                              }
-                            }}
-                          />
-                        </td>
-                        <td></td>
-                        <td>
-                          <input
-                            class="box"
-                            type="text"
-                            inputmode="decimal"
-                            aria-label={`${line.id} point ${index + 1} y`}
-                            value={String(point.y)}
-                            onkeydown={(event) => {
-                              if (event.key === "Enter") {
-                                commitPoint(line, index, "y", event.currentTarget.value);
-                              }
-                            }}
-                          />
-                        </td>
-                        <td></td>
-                        <td>
-                          <button
-                            class="trash"
-                            aria-label={`Remove point ${index + 1} of ${line.id}`}
-                            disabled={line.points.length <= 2}
-                            onclick={() => measure.patchLimitLine(stream, line.id, { points: line.points.filter((_point, at) => at !== index) })}
-                          >
-                            ✕
-                          </button>
-                        </td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
+                <div class="pgrid">
+                  {#each line.points as point, index (index)}
+                    {@const xs = xParts(point.x)}
+                    <div class="lab"><label for={`${session.deviceId}-${line.id}-x${index}`}>x{index + 1}</label></div>
+                    <input
+                      class="box"
+                      type="text"
+                      inputmode="decimal"
+                      id={`${session.deviceId}-${line.id}-x${index}`}
+                      aria-label={`${line.id} point ${index + 1} x`}
+                      value={xs.mantissa}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          commitPoint(line, index, "x", event.currentTarget);
+                        }
+                      }}
+                    />
+                    <span class="unitcol">{xs.unit}</span>
+                    <div class="lab ptlab">
+                      <label for={`${session.deviceId}-${line.id}-y${index}`}>y{index + 1}</label>
+                      <button
+                        class="trash"
+                        aria-label={`Remove point ${index + 1} of ${line.id}`}
+                        disabled={line.points.length <= 2}
+                        onclick={() => measure.patchLimitLine(stream, line.id, { points: line.points.filter((_point, at) => at !== index) })}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <input
+                      class="box"
+                      type="text"
+                      inputmode="decimal"
+                      id={`${session.deviceId}-${line.id}-y${index}`}
+                      aria-label={`${line.id} point ${index + 1} y`}
+                      value={String(point.y)}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          commitPoint(line, index, "y", event.currentTarget);
+                        }
+                      }}
+                    />
+                    <span class="unitcol">{line.unit}</span>
+                  {/each}
+                </div>
                 <div class="bar">
                   <button
+                    class="full"
                     aria-label={`Add a point to ${line.id}`}
                     onclick={() => {
                       const last = line.points[line.points.length - 1];
@@ -359,22 +349,22 @@
         {/each}
         <div class="bar">
           <button data-testid="add-limit" title="Adds an upper line at 0 across the shown window" onclick={addLine}>+ Add line</button>
-          <label class="load">
-            Import
-            <input
-              type="file"
-              data-testid="import-limits"
-              aria-label="Import limit lines"
-              accept=".json,.csv,application/json,text/csv"
-              onchange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = "";
-                if (file !== undefined) {
-                  void measure.importLimits(stream, file);
-                }
-              }}
-            />
-          </label>
+          <button data-testid="import-button" onclick={() => fileInput?.click()}>Import…</button>
+          <input
+            hidden
+            bind:this={fileInput}
+            type="file"
+            data-testid="import-limits"
+            aria-label="Import limit lines"
+            accept=".json,.csv,application/json,text/csv"
+            onchange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file !== undefined) {
+                void measure.importLimits(stream, file);
+              }
+            }}
+          />
         </div>
       </div>
     {/if}
@@ -400,6 +390,7 @@
     column-gap: 0.4rem;
     row-gap: 0.15rem;
     align-items: center;
+    min-width: 0;
   }
   .lab {
     display: flex;
@@ -431,6 +422,8 @@
     color: var(--text-dim);
   }
   .unitcol {
+    white-space: nowrap;
+    overflow: hidden;
     font-size: 0.8em;
     color: var(--text-dim);
   }
@@ -503,19 +496,12 @@
     padding: 0.3rem 0.4rem;
   }
   .bar {
-    display: flex;
-    align-items: center;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 0.3rem;
-    flex-wrap: wrap;
   }
-  .load {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-  }
-  .load input {
-    max-width: 8em;
-    font-size: 0.8em;
+  .bar .full {
+    grid-column: 1 / 3;
   }
   .trash {
     padding: 0 0.3rem;
@@ -524,18 +510,9 @@
   .switch {
     margin: 0;
   }
-  .pts {
-    border-collapse: collapse;
-    width: 100%;
-  }
-  .pts th {
-    text-align: left;
-    color: var(--text-dim);
-    font-size: 0.8em;
-    font-weight: normal;
-    padding: 0 0.2rem;
-  }
-  .pts td {
-    padding: 0.05rem 0.2rem 0.05rem 0;
+  .ptlab {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.3rem;
   }
 </style>
