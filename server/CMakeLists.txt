@@ -45,6 +45,9 @@ target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
 
 if (RFBENCH_TESTS)
+  # The test-only plugin of the event and id tests (doc/server.md#tests): it stays in this directory, so `rfb` never
+  # loads it and no normal discovery finds it.
+  rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(rfbench_ut_server tests/ut_server.cpp tests/ut_rfb.cpp)
   target_link_libraries(rfbench_ut_server PRIVATE rfbench_server GTest::gtest_main civetweb-c-library)
   # The tests reach the sim plugin the way the server does: a module in a plugin directory, never a linked device. The
@@ -53,13 +56,14 @@ if (RFBENCH_TESTS)
     rfbench_ut_server
     PRIVATE
       RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>"
+      RFBENCH_UT_EVTEST="$<TARGET_FILE_DIR:rfbench_plugin_evtest>"
       RFBENCH_RFB="$<TARGET_FILE:rfb>"
       RFBENCH_VERSION="${RFBench_VERSION}"
       # The drift check compares the names the sources dispatch and emit to doc/protocol.md (server/tests/ut_server.cpp).
       RFBENCH_SERVER_SRC="${CMAKE_CURRENT_SOURCE_DIR}/src"
       RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
   )
-  add_dependencies(rfbench_ut_server rfbench_plugin_sim rfb)
+  add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_evtest rfb)
   # The frame statistics are logged every 10 s, so their test watches a device for 11 s and carries the slow label.
   gtest_discover_tests(rfbench_ut_server TEST_FILTER "-ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice:Rfb.*")
   # The Rfb serve tests share port 18081, so CTest runs them one at a time.

@@ -421,7 +421,7 @@
 {:else if routeKey === null}
   <div class="not-open">
     <h2>Device {deviceId} is not open</h2>
-    <p role="status">The server has no open device with this id; the ids are valid for one server run only.</p>
+    <p role="status">The server has no open device with this id.</p>
     <button onclick={() => (window.location.hash = "#/")}>All devices</button>
   </div>
 {:else}

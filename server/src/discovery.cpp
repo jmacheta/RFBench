@@ -114,7 +114,7 @@ void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::js
                                                                                   : nlohmann::json{}}});
     }
   }
-  // Sorted like the discovery list (doc/protocol.md), so the order does not follow the ids' text order (d10 before d2).
+  // Sorted like the discovery list (doc/protocol.md), so the order does not follow the ids' text order.
   // NOLINTNEXTLINE(modernize-use-ranges,boost-use-ranges): nlohmann::json is not a std::ranges random-access range
   std::sort(listed.begin(), listed.end(), [](nlohmann::json const &left, nlohmann::json const &right) {
     return listing_key(left["address"].get<std::string>(), left["label"].get<std::string>()) <

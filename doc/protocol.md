@@ -49,8 +49,11 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; the slot's frame as one binary frame message, with its trace mode and trace number in `measure` |
 | `measure.load` | `{"device", "stream", "slot", "file": "<base64>"}` | `{"file": "<base64>"}`; parses the file, checks it fits the stream, stores it into the slot and answers with the stored frame's file; refused with the reason when the file is malformed or does not fit |
 
-A device id is a short string assigned by the server (`d1`, `d2`, ...). A client id is assigned at `hello` and appears in
-`device.control` events.
+A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
+every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
+discovery gave no serial gets `<plugin>_<n>` from a per-plugin counter from 1, and an id another open device holds gets
+`_2`, `_3`. Closing and reopening a device that has a serial gives its id back; the counter never repeats a number.
+A client id is assigned at `hello` (`c1`, `c2`, ...) and appears in `device.control` events.
 
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
   `disconnected` error, or server exit; a device without a controller may be closed by any client.

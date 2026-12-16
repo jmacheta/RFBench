@@ -17,8 +17,10 @@
 
 namespace rfbench::server {
 
-DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured)
-  : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), configured(std::move(configured)) {
+DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
+                          device::WatchdogTiming watchdog)
+  : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog),
+    configured(std::move(configured)) {
   std::vector<std::filesystem::path> dirs = std::move(plugin_dirs);
   std::ranges::sort(dirs);
   for (std::filesystem::path const &dir : dirs) {
@@ -312,8 +314,9 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
   self->queue->close(); // the sender of P4b ends with it
 }
 
-DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured)
-  : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured))) {}
+DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
+                             device::WatchdogTiming watchdog)
+  : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog)) {}
 
 DeviceManager::~DeviceManager() = default;
 

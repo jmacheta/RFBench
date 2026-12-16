@@ -222,7 +222,7 @@ public:
 
   // One open device: its runner, its events, its watchers, its controller and its cache.
   struct DeviceEntry {
-    std::string id;     // d1, d2, ...
+    std::string id;     // <plugin>_<serial> or <plugin>_<n> (doc/protocol.md)
     std::string address;
     std::string plugin;
     std::string label;
@@ -288,6 +288,8 @@ public:
   // The pairing the steady times of the plugins are converted with when they are encoded.
   steady_time steady_base;
   std::chrono::system_clock::time_point system_base;
+  // The watchdog spans of every runner (doc/device_model.md §8); the tests lower them.
+  device::WatchdogTiming watchdog;
 
   std::vector<std::string> configured;
   std::map<std::string, std::shared_ptr<device::PluginLibrary>> loaded_plugins; // plugin name -> the loaded module
@@ -301,7 +303,7 @@ public:
   // Keyed by the operation's protocol id (oN), set before run(), so the done callback can always find and erase it.
   std::map<std::string, std::shared_ptr<Operation>> operations;
   std::uint64_t next_client = 1;
-  std::uint64_t next_device = 1;
+  std::map<std::string, std::uint64_t> device_counters; // plugin name -> the last id number a serial-less device got
   std::uint64_t next_operation = 1;
   std::atomic<bool> shutting_down{false}; // read without the mutex by the Progress of a running open
 
@@ -324,7 +326,7 @@ public:
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
 
-  Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured);
+  Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog);
   ~Impl();
 
   // The clients and the request dispatch (device_manager.cpp).
@@ -372,6 +374,7 @@ public:
   void send_log(std::string const &device_id, std::string level, std::string message,
                 std::optional<std::weak_ptr<Client>> const &opening);
   [[nodiscard]] std::shared_ptr<std::mutex> open_mutex(std::string const &plugin);
+  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial);
   [[nodiscard]] static QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                                 DeviceEntry &entry, RequestLog const &log);
   std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,

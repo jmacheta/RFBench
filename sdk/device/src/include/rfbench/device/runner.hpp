@@ -20,6 +20,14 @@ namespace rfbench::device {
 // Names a queued or running call for cancel() and the progress event; 0 means "the acquire loop".
 using OperationId = std::uint64_t;
 
+// The watchdog's two spans (doc/device_model.md §8): a heartbeat moves the expected end to at least now +
+// heartbeat_span, and a call past expected_end + unresponsive_after is reported unresponsive. The defaults are the
+// document's; a test lowers both so that a call that runs long reports within milliseconds of real time.
+struct WatchdogTiming {
+  std::chrono::milliseconds heartbeat_span{30'000};
+  std::chrono::milliseconds unresponsive_after{10'000};
+};
+
 // What the runner reports to its owner. Called on the runner thread, except unresponsive (the watchdog thread); must not
 // block. Log messages go through Host::log, which the server implements.
 class RunnerEvents {
@@ -98,12 +106,14 @@ public:
    * @param host where to log; the runner owns it and it outlives the device
    * @param events where to report; must outlive the runner
    * @param clock the time source for waits, busy states and the watchdog; must outlive the runner
+   * @param watchdog the watchdog's two spans; the default is doc/device_model.md §8's
    */
   DeviceRunner(std::shared_ptr<PluginLibrary> library,
                std::unique_ptr<Device> device,
                std::unique_ptr<Host> host,
                RunnerEvents &events,
-               Clock const &clock);
+               Clock const &clock,
+               WatchdogTiming const &watchdog = {});
 
   /** Closes the runner (close()). */
   ~DeviceRunner();

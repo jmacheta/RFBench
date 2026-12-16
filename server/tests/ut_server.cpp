@@ -156,14 +156,9 @@ std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const 
   }
 }
 
-// A manager over the plugin directory the build puts the modules in.
-class Server : public ::testing::Test {
+// The client helpers every fixture shares (doc/server.md#tests); each fixture builds its own manager.
+class ManagerTest : public ::testing::Test {
 protected:
-  void SetUp() override {
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
-                                               std::vector<std::string>{});
-  }
-
   void TearDown() override { manager.reset(); }
 
   [[nodiscard]] static nlohmann::json request(int id, std::string const &method,
@@ -208,6 +203,15 @@ protected:
 
   std::unique_ptr<DeviceManager> manager;
   int next_id = 0;
+};
+
+// A manager over the plugin directory the build puts the modules in.
+class Server : public ManagerTest {
+protected:
+  void SetUp() override {
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
+                                               std::vector<std::string>{});
+  }
 };
 
 TEST_F(Server, HelloMustComeFirst) {
@@ -303,7 +307,8 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
   ClientId const client = hello();
   std::string const first = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(first.empty());
-  EXPECT_EQ(first, "d1");
+  // Opened before any discovery, the device has no serial and takes the sim plugin's counter id (doc/protocol.md).
+  EXPECT_EQ(first, "sim_1");
 
   manager->request(client, request(3, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const again = wait_answer(*manager, client, 3);
@@ -2193,6 +2198,202 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
     EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
   }
+}
+
+// The device id rule and the events the sim cannot raise (doc/plan.md Q15, Q18): a manager over the evtest module
+// alone, whose discovery lists the devices these tests open, with the watchdog's spans lowered so that a call past its
+// expected end reports within milliseconds of real time.
+class EvTest : public ManagerTest {
+protected:
+  void SetUp() override {
+    manager = std::make_unique<DeviceManager>(
+        std::vector<std::filesystem::path>{RFBENCH_UT_EVTEST}, std::vector<std::string>{},
+        device::WatchdogTiming{.heartbeat_span = std::chrono::milliseconds(200), .unresponsive_after = std::chrono::milliseconds(200)});
+  }
+
+  // Runs one discovery round and waits for its answer.
+  void discover(ClientId const &client) {
+    int const id = ++next_id;
+    manager->request(client, request(id, "devices.discover"));
+    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
+  }
+
+  // Closes a device and waits for its answer.
+  void close_device(ClientId const &client, std::string const &device) {
+    int const id = ++next_id;
+    manager->request(client, request(id, "device.close", {{"device", device}}));
+    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
+  }
+};
+
+TEST_F(EvTest, AnOpenTakesThePluginAndSerialAsItsId) {
+  ClientId const client = hello();
+  discover(client);
+  EXPECT_EQ(open_device(client, "evtest:plain"), "evtest_55030");
+}
+
+TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {
+  ClientId const client = hello();
+  discover(client);
+  // The serial "a/b c:d" keeps only [A-Za-z0-9_-]; the rest becomes '-', so the id stays safe in links (doc/protocol.md).
+  EXPECT_EQ(open_device(client, "evtest:dirty"), "evtest_a-b-c-d");
+}
+
+TEST_F(EvTest, AnOpenWithoutASerialTakesThePluginCounter) {
+  ClientId const client = hello();
+  discover(client);
+  EXPECT_EQ(open_device(client, "evtest:blank"), "evtest_1");
+  // An address discovery never listed has no serial either, and the plugin's counter moves on.
+  EXPECT_EQ(open_device(client, "evtest:other"), "evtest_2");
+}
+
+TEST_F(EvTest, TwoDevicesWhoseSerialsCleanAlikeGetASuffix) {
+  ClientId const client = hello();
+  discover(client);
+  EXPECT_EQ(open_device(client, "evtest:dup1"), "evtest_x-y");
+  EXPECT_EQ(open_device(client, "evtest:dup2"), "evtest_x-y_2");
+}
+
+TEST_F(EvTest, ACloseAndReopenGivesTheIdBack) {
+  ClientId const client = hello();
+  discover(client);
+  std::string const device = open_device(client, "evtest:plain");
+  ASSERT_EQ(device, "evtest_55030");
+  close_device(client, device);
+  EXPECT_EQ(open_device(client, "evtest:plain"), "evtest_55030");
+}
+
+TEST_F(EvTest, AnOpenReportsItsProgressToTheClientThatAsked) {
+  ClientId const client = hello();
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.open", {{"address", "evtest:plain?opening=1"}}));
+  auto const texts = texts_until(*manager, client, id);
+  ASSERT_FALSE(texts.empty());
+  auto const &answer = texts.back();
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  std::vector<nlohmann::json> openings;
+  for (auto const &text : texts) {
+    if (text.value("event", std::string{}) == "device.opening") {
+      openings.push_back(text["params"]);
+    }
+  }
+  ASSERT_EQ(openings.size(), 2U) << answer.dump();
+  EXPECT_EQ(openings[0]["address"], "evtest:plain?opening=1");
+  EXPECT_TRUE(openings[0]["until"].is_null());
+  EXPECT_DOUBLE_EQ(openings[0]["fraction"].get<double>(), 0.25);
+  EXPECT_EQ(openings[0]["note"], "opening");
+  EXPECT_DOUBLE_EQ(openings[1]["fraction"].get<double>(), 0.75);
+  EXPECT_EQ(openings[1]["note"], "almost open");
+}
+
+TEST_F(EvTest, AnOpenLogsToTheClientThatAsked) {
+  ClientId const client = hello();
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.open", {{"address", "evtest:plain?log=1"}}));
+  auto const texts = texts_until(*manager, client, id);
+  ASSERT_FALSE(texts.empty());
+  auto const &answer = texts.back();
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  std::string const device = answer["result"].value("device", std::string{});
+  std::vector<nlohmann::json> logs;
+  for (auto const &text : texts) {
+    if (text.value("event", std::string{}) == "device.log") {
+      logs.push_back(text["params"]);
+    }
+  }
+  // The warning reaches the client; the trace line the plugin logged stays in the server log (doc/protocol.md).
+  ASSERT_EQ(logs.size(), 1U) << answer.dump();
+  EXPECT_EQ(logs[0]["device"], device);
+  EXPECT_EQ(logs[0]["level"], "warning");
+  EXPECT_EQ(logs[0]["message"], "the device warns while it opens");
+}
+
+TEST_F(EvTest, AWatchedCallPastItsExpectedEndIsReportedUnresponsive) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:plain");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  take_control(client, device);
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.run", {{"device", device}, {"action", "slow"}}));
+  auto const started = wait_answer(*manager, client, id);
+  ASSERT_TRUE(started.has_value());
+  ASSERT_TRUE(started->contains("result")) << started->dump();
+  // The watchdog's spans are lowered in this fixture: the running action passes its expected end within the test.
+  auto const since = wait_event(*manager, client, "device.unresponsive");
+  ASSERT_TRUE(since.has_value());
+  EXPECT_EQ((*since)["device"], device);
+  EXPECT_TRUE((*since)["since"].is_string()) << since->dump();
+  // The call returns: the device is responsive again, with a null since (doc/protocol.md).
+  auto const again = wait_event(*manager, client, "device.unresponsive");
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ((*again)["device"], device);
+  EXPECT_TRUE((*again)["since"].is_null());
+}
+
+TEST_F(EvTest, AnAcquireReportsSweepProgressToWatchers) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:plain?progress=1");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const progress = wait_event(*manager, client, "device.progress");
+  ASSERT_TRUE(progress.has_value());
+  EXPECT_EQ((*progress)["device"], device);
+  EXPECT_DOUBLE_EQ((*progress)["fraction"].get<double>(), 0.5);
+  EXPECT_EQ((*progress)["note"], "sweeping");
+}
+
+TEST_F(EvTest, AReadThatReachesTheDeviceAnswersWithItsError) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:plain");
+  ASSERT_FALSE(device.empty());
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.read",
+                                    {{"device", device}, {"ids", nlohmann::json::array({"broken"})}, {"refresh", true}}));
+  auto const answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "device_error");
+  EXPECT_EQ((*answer)["error"]["message"], "the device refused the read");
+  EXPECT_EQ((*answer)["error"]["target"], "broken");
+}
+
+TEST_F(EvTest, AWriteThatReachesTheDeviceAnswersWithItsError) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:plain");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.write",
+                                    {{"device", device},
+                                     {"changes", nlohmann::json::array({nlohmann::json::array({"broken", 1.0})})}}));
+  auto const answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "device_error");
+  EXPECT_EQ((*answer)["error"]["message"], "the device refused the write");
+  EXPECT_EQ((*answer)["error"]["target"], "broken");
+}
+
+TEST_F(EvTest, AnActionThatFailsAnswersDoneWithTheError) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:plain");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  int const id = ++next_id;
+  manager->request(client, request(id, "device.run", {{"device", device}, {"action", "fail"}}));
+  auto const started = wait_answer(*manager, client, id);
+  ASSERT_TRUE(started.has_value());
+  ASSERT_TRUE(started->contains("result")) << started->dump();
+  std::string const operation = (*started)["result"].value("operation", std::string{});
+  ASSERT_FALSE(operation.empty());
+  auto const done = wait_event(*manager, client, "operation.done");
+  ASSERT_TRUE(done.has_value());
+  EXPECT_EQ((*done)["operation"], operation);
+  ASSERT_TRUE(done->contains("error")) << done->dump();
+  EXPECT_EQ((*done)["error"]["code"], "device_error");
+  EXPECT_EQ((*done)["error"]["message"], "the action failed");
+  EXPECT_EQ((*done)["error"]["target"], "fail");
 }
 
 /**

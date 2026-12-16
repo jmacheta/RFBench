@@ -1,5 +1,12 @@
-import { expect, test } from "@playwright/test";
-import { showRail } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { rpc, showRail } from "./helpers";
+
+/** The id the server gave `sim:analyzer` in this run, whatever its shape (doc/protocol.md). */
+async function simId(page: Page): Promise<string> {
+  const listed = await rpc(page, "devices.list", {});
+  const entry = (listed.devices as { address: string; device: string }[]).find((d) => d.address === "sim:analyzer");
+  return entry?.device ?? "";
+}
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do).
@@ -17,11 +24,11 @@ test("discovers the sim analyzer without a click, opens it and sees its values",
   await expect(row.getByRole("cell").first()).toContainText("Simulated analyzer · sim-1");
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
   await expect(page).toHaveURL(/#\/device\//);
-  // The card names the device by its display name too, the session id only as a detail (doc/webui.md#screens).
+  // The card names the device by its display name too, the session id only as a tooltip (doc/webui.md#screens).
   await showRail(page);
   const heading = page.locator('.card[data-address="sim:analyzer"] h2');
   await expect(heading).toHaveText("Simulated analyzer · sim-1");
-  await expect(heading).toHaveAttribute("title", /d\d+/);
+  await expect(heading).toHaveAttribute("title", await simId(page));
   // Every schema parameter lives in a chip now; Refresh reads them all again (doc/webui.md#screens).
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect
@@ -40,6 +47,8 @@ test("Close on the list releases the device", async ({ page }) => {
   const open = page.getByRole("table").filter({ hasText: "Open devices" });
   const openRow = open.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(openRow).toBeVisible();
+  // The row's tooltip is the id the server gave the device (doc/protocol.md).
+  await expect(openRow.locator("td").first()).toHaveAttribute("title", await simId(page));
   await openRow.getByRole("button", { name: "Close Simulated analyzer · sim-1" }).click();
   // The device is gone from the list once the close answered (doc/protocol.md#device-close).
   await expect(openRow).toHaveCount(0);

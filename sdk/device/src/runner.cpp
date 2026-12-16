@@ -22,10 +22,6 @@ namespace {
 
 // Every timed wait of the runner advances at most this much real time per pass, so that a command or close wakes it (§8).
 constexpr auto wait_pass = std::chrono::milliseconds(10);
-// A heartbeat moves the expected end to at least now + this.
-constexpr auto heartbeat_span = std::chrono::seconds(30);
-// The watchdog reports unresponsive this long after the expected end.
-constexpr auto unresponsive_after = std::chrono::seconds(10);
 // An acquire that returned without a stop is called again after this, doubling on repeated errors.
 constexpr auto retry_first = std::chrono::seconds(1);
 constexpr auto retry_max = std::chrono::seconds(10);
@@ -48,8 +44,9 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
 class DeviceRunner::Impl {
 public:
   Impl(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host,
-       RunnerEvents &events, Clock const &clock)
-    : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock) {}
+       RunnerEvents &events, Clock const &clock, WatchdogTiming const &watchdog)
+    : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock),
+      watchdog_timing(watchdog) {}
 
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
@@ -279,7 +276,7 @@ private:
 
   void heartbeat_locked() {
     if (call_active) {
-      auto expected = clock.now() + heartbeat_span;
+      auto expected = clock.now() + watchdog_timing.heartbeat_span;
       if (busy_floor.has_value() && *busy_floor > expected) {
         expected = *busy_floor;
       }
@@ -656,7 +653,7 @@ private:
         continue;
       }
       if (call_active && !unresponsive_reported && expected_end != SteadyTime::max()) {
-        if (clock.now() >= expected_end + unresponsive_after) {
+        if (clock.now() >= expected_end + watchdog_timing.unresponsive_after) {
           unresponsive_reported = true;
           reported_heartbeat_sequence = heartbeat_sequence;
           auto const since = expected_end;
@@ -674,6 +671,7 @@ private:
   RunnerEvents &events;
   Clock const &clock;
   // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+  WatchdogTiming watchdog_timing;
 
   std::mutex mutex;
   std::condition_variable condition;
@@ -708,8 +706,8 @@ private:
 };
 
 DeviceRunner::DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host,
-                           RunnerEvents &events, Clock const &clock)
-  : impl(std::make_unique<Impl>(std::move(library), std::move(device), std::move(host), events, clock)) {
+                           RunnerEvents &events, Clock const &clock, WatchdogTiming const &watchdog)
+  : impl(std::make_unique<Impl>(std::move(library), std::move(device), std::move(host), events, clock, watchdog)) {
   impl->start();
 }
 

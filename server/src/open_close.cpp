@@ -75,12 +75,52 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
   return {};
 }
 
+/**
+ * The id a device that opens gets (doc/protocol.md): the plugin and the discovery entry's serial, every character
+ * outside [A-Za-z0-9_-] of the serial as '-', or a per-plugin counter from 1 when the serial is empty; an id another
+ * device of the table holds gets _2, _3. The manager mutex must be held.
+ *
+ * @param plugin the driver's name
+ * @param serial the discovery entry's serial, empty when discovery gave none
+ *
+ * @return the id, free in the table of open devices
+ */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): plugin and serial are the two parts of the id; a wrapper type adds noise
+std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::string const &serial) {
+  auto const taken = [this](std::string const &id) { return devices.contains(id); };
+  if (serial.empty()) {
+    std::uint64_t &counter = device_counters[plugin];
+    std::string id = plugin + "_" + std::to_string(++counter);
+    while (taken(id)) {
+      id = plugin + "_" + std::to_string(++counter);
+    }
+    return id;
+  }
+  std::string cleaned;
+  cleaned.reserve(serial.size());
+  for (char const character : serial) {
+    cleaned += ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+                    (character >= '0' && character <= '9') || character == '_' || character == '-')
+                   ? character
+                   : '-';
+  }
+  std::string base = plugin;
+  base += '_';
+  base += cleaned;
+  std::string id = base;
+  for (std::uint64_t suffix = 2; taken(id); ++suffix) {
+    id = base;
+    id += '_';
+    id += std::to_string(suffix);
+  }
+  return id;
+}
+
 // The entry of an open that begins: the table takes it, and the request waits for its result.
 std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_open(
     std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
     std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin, RequestLog const &log) {
   auto entry = std::make_shared<DeviceEntry>();
-  entry->id = "d" + std::to_string(next_device++);
   entry->address = address;
   entry->plugin = plugin;
   entry->library = library;
@@ -88,6 +128,7 @@ std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_ope
     entry->label = found->label;
     entry->serial = found->serial;
   }
+  entry->id = next_device_id(plugin, entry->serial);
   entry->events = std::make_shared<DeviceEvents>(*this, *entry);
   devices.emplace(entry->id, entry);
   by_address.emplace(address, entry);
@@ -182,7 +223,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
   {
     std::scoped_lock const lock{mutex};
     entry->runner = std::make_shared<device::DeviceRunner>(entry->library, std::move(*device), std::move(host),
-                                                           *entry->events, clock);
+                                                           *entry->events, clock, watchdog);
   }
 }
 

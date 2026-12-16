@@ -189,8 +189,9 @@ test("a second context sees the first's changes, is read-only and cannot take co
 
   const contextB = await browser.newContext();
   const pageB = await contextB.newPage();
-  // The device id is the first one the server assigned; both contexts land on the same open device.
-  await pageB.goto("/#/device/d1");
+  // The device id is the one page A landed on; both contexts land on the same open device.
+  const deviceId = pageA.url().split("#/device/")[1];
+  await pageB.goto(`/#/device/${deviceId}`);
   // The tone parameters carry no tag, so the Setup chip holds them (doc/webui.md#screens).
   await openGroup(pageB, "Setup");
   // The tone frequency exists in every mode, so this test does not depend on the mode another test left behind.

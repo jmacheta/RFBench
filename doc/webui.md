@@ -296,8 +296,9 @@ Nothing is device-specific: it works on every trace stream.
 ## Workspace
 
 The device screen is a workspace (`webui/src/Workspace.svelte`); the route `#/device/<id>` opens it on the tab that shows
-that device, or adds a tab for it. The id is the session id of the current server run; when the server has no open device
-with it, the page says "Device <id> is not open" with an "All devices" button.
+that device, or adds a tab for it. The id is the session id of the current server run, `<plugin>_<serial>`
+([protocol](protocol.md)); when the server has no open device with it, the page says "Device <id> is not open" with an
+"All devices" button.
 
 - **Device keys** (`lib/devices.ts`): a layout names a device by its address, which outlives a server run, and the
   workspace looks the session id up in `devices.list` (read at load and after every `device.closed`). A tile whose

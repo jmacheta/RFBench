@@ -445,8 +445,8 @@ function readNode(raw: unknown): LayoutNode | null {
 }
 
 /**
- * The steps that bring an older stored form to the next version. Version 1 named a tile's device by the session id
- * (`d1`), which is valid for one server run only: its tabs cannot be resolved and are dropped; the saved defaults are
+ * The steps that bring an older stored form to the next version. Version 1 named a tile's device by a session id, and
+ * a stored id cannot be trusted to name the same device in a later run: its tabs are dropped; the saved defaults are
  * retargeted when used and stay.
  */
 const migrations: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {

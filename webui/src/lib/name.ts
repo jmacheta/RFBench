@@ -33,7 +33,7 @@ const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007
 /**
  * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card.
  *
- * @param deviceId the device id (`d1`, `d2`, ...)
+ * @param deviceId the device id the server assigns (doc/protocol.md)
  *
  * @return a CSS colour
  */

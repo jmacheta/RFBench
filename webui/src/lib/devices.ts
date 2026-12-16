@@ -1,6 +1,6 @@
 /**
  * The open devices as the screens know them (doc/webui.md#workspace): a layout names a device by its address, which
- * outlives a server run, and the session id (`d1`) of the current run is looked up here. Pure functions, no Svelte.
+ * outlives a server run, and the session id of the current run is looked up here. Pure functions, no Svelte.
  */
 
 import { displayName } from "./name";

@@ -608,10 +608,15 @@ public:
   void advance(std::chrono::nanoseconds step);
 };
 
+struct WatchdogTiming {              // the watchdog's two spans (§8); the defaults are §8's, a test lowers both so that
+  std::chrono::milliseconds heartbeat_span{30'000};   // a call past its expected end reports within milliseconds
+  std::chrono::milliseconds unresponsive_after{10'000};
+};
 class DeviceRunner {
 public:
   DeviceRunner(std::shared_ptr<PluginLibrary> library,   // may be null: devices compiled into the caller (tests)
-               std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events, Clock const &clock);
+               std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events, Clock const &clock,
+               WatchdogTiming const &watchdog = {});
   ~DeviceRunner();        // close()
 
   void read(std::vector<Id> ids, std::move_only_function<void(Result<Values>)> done);
@@ -657,7 +662,9 @@ Rules:
   the later of now + 30 s and the last `busy_until` value since the last `not_busy` (across calls); call start counts as the
   first heartbeat. Only the watchdog thread emits `unresponsive`: `since` (the expected end) once when the call passes its expected end
   + 10 s, and `nullopt` at its first pass after the call returned or sent a heartbeat. A call whose last `busy_until` was
-  `time_point::max()` is never reported. The runner does not kill threads.
+  `time_point::max()` is never reported. The runner does not kill threads. The two spans are the runner's
+  `WatchdogTiming`: its defaults are the 30 s and 10 s above, and a test lowers both so that an unresponsive call
+  reports within milliseconds of real time.
 - `acquire` returning without a stop: on success it is called again after 1 s (timed wait); on `disconnected` the runner closes the device and emits
   `closed(error)`; on another error it logs it with `Host::log` (except an error returned after `close()` was requested) and calls again after
   1 s, doubling to at most 10 s while errors repeat.

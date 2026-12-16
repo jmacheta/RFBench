@@ -63,7 +63,7 @@ model's `Level` maps 1:1 (`warning` is spdlog's `warn`), and `Host::log_level()`
 **Frame statistics.** Every 10 s, one line per open device that has watchers, at `info`:
 
 ```
-d1 tinysa:/dev/ttyACM1: 1.5 frames/s, interval mean 670 ms max 690 ms, acquire mean 655 ms
+tinysa_55030 tinysa:/dev/ttyACM1: 1.5 frames/s, interval mean 670 ms max 690 ms, acquire mean 655 ms
 ```
 
 The rate counts the frames of the window since the first watcher; the interval is the time between two frames; the acquire
@@ -138,7 +138,8 @@ public:
 
 class DeviceManager {
 public:
-  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured);   // runners get a SteadyClock
+  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
+                device::WatchdogTiming watchdog = {});   // runners get a SteadyClock and these watchdog spans
   ~DeviceManager();                                 // closes every device
   std::vector<std::string> plugins() const;
   ClientId connect();
@@ -251,3 +252,9 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 - P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
   a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
   for 11 s (label `slow`), and `traced` on a scripted stream.
+- Q18: the device id rule (doc/protocol.md) and the events the sim cannot raise — `device.opening`, `device.log`,
+  `device.unresponsive`, `device.progress`, `operation.done` with a non-cancel error and the `device.read`/`device.write`
+  device errors — through the `evtest` module: built for the tests only (`server/tests/evtest_plugin.cpp`, output to the
+  server's build directory, so `rfb` never loads it), its `EvTest` suite runs a `DeviceManager` over that module alone,
+  whose discovery lists the id-rule devices, with the watchdog spans lowered to 200 ms so that a call past its expected
+  end reports within milliseconds of real time.

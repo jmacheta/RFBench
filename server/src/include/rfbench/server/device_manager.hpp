@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/runner.hpp"
 
 // The server core (doc/server.md#core-api-p4a2): plugin loading, discovery, open and close on a worker pool, one
 // DeviceRunner per device, control holders, watcher sets, the per-device cache and the send queue of every client. It
@@ -111,8 +112,11 @@ public:
    *
    * @param plugin_dirs the directories to search for rfbench_plugin_*.so
    * @param configured the addresses discovery is given (DiscoveryContext::configured)
+   * @param watchdog the watchdog spans of every device's runner; the default is doc/device_model.md §8's, and a test
+   * lowers them so that an unresponsive device reports within milliseconds
    */
-  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured);
+  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
+                device::WatchdogTiming watchdog = {});
 
   /** Stops the worker pool, then closes and drops every device. */
   ~DeviceManager();

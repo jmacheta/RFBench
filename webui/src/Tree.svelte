@@ -98,7 +98,7 @@
 
 {#if node.t === "tile"}
   {@const ops = opsFor(node.id)}
-  <!-- The key is the session id: a tile moves between "not open" and its device when the id appears or goes. -->
+  <!-- The key is the tile's address and its session id: a tile moves between "not open" and its device when the id appears or goes. -->
   {#key `${node.device}|${ops.sessionId}`}
     {#if ops.sessionId === null}
       <TileClosed tile={node} {ops} />

@@ -70,9 +70,10 @@ void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &value
   }
 }
 
-// A fraction the plugin does not know is null in the protocol.
+// A fraction the plugin does not know is null in the protocol. The number is constructed directly: braces would
+// build a one-element array.
 nlohmann::json DeviceManager::Impl::fraction_json(double fraction) {
-  return std::isnan(fraction) ? nlohmann::json{} : nlohmann::json{fraction};
+  return std::isnan(fraction) ? nlohmann::json{} : nlohmann::json(fraction);
 }
 
 // A steady time of a plugin as the protocol's UTC, null for time_point::max() and for no end at all.
