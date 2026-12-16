@@ -3,7 +3,7 @@
   import uPlot from "uplot";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, readoutChannelIndex, shownTraces, sameAxis, writableParameter, type MarkerSetting, type MemoryNote, type Readout } from "./lib/measure";
+  import { mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import TracePlot from "./TracePlot.svelte";
@@ -39,6 +39,8 @@
   const frameXUnit = $derived(frame?.header.x.unit ?? "");
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
+  // The limit lines' smallest worst margin for the readout corner (doc/measurement.md#limit-lines).
+  const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
   // The shown memories named in the provenance line.
@@ -145,6 +147,44 @@
         return [series];
       });
 
+    /**
+     * A relative line's reference offsets: the reference level's value, or the marker's x and level; null when the
+     * reference is missing, and the line is not drawn then (doc/measurement.md#limit-lines).
+     */
+    const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
+      if (line.relative !== true) {
+        return { x: 0, y: 0 };
+      }
+      if (line.reference === "ref_level") {
+        const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
+        const value = parameter === undefined ? undefined : values[parameter.id];
+        return typeof value === "number" ? { x: 0, y: value } : null;
+      }
+      // The server skips a marker on another channel than the line's target; the drawn line follows that rule.
+      const target = line.channel ?? entries[Number(line.trace_no ?? 1) - 1]?.source ?? "";
+      const readout = readouts.find((candidate) => candidate.id === line.reference && candidate.found && candidate.channel === target);
+      const level = readout === undefined || readout.x === undefined ? null : plotLevel(readout.y);
+      return level === null ? null : { x: readout?.x ?? 0, y: level };
+    };
+
+    /**
+     * The drawn limit lines as dashed series whose stroke is the verdict's colour; the browser draws the geometry,
+     * the verdict is the server's (doc/webui.md#layer-2).
+     */
+    const limitSeries = (keeps: (line: LimitSetting) => boolean): PlotSeries[] =>
+      (traceSettings.limits ?? []).flatMap((line) => {
+        if (!measure.lineShown(streamId, line.id) || !keeps(line)) {
+          return [];
+        }
+        const shift = referenceShift(line);
+        if (shift === null) {
+          return [];
+        }
+        const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
+        const stroke = entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068";
+        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dashed: true, stroke }];
+      });
+
     /** The drawn memories' names at their line's last point of a unit's data; a memory without a line has none. */
     const names = (unitData: PlotData): { slot: string; x: number; y: number }[] =>
       drawn.flatMap((memory) => {
@@ -195,6 +235,7 @@
         }
       }
       series.push(...memorySeries(cursor)); // drawn without a processed frame too: the memories need no measure header
+      series.push(...limitSeries(() => true)); // the overlay draws every shown line
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
       return {
         key: "overlay",
@@ -232,6 +273,9 @@
           cursor.next = ((cursor.next - 1 + raw.length) % 6) + 1; // the memories keep their overlay colour on every plot
         }
         series.push(...memorySeries(cursor));
+        // A split plot draws the lines aimed at its trace: by trace number, or by the channel when the line names one.
+        const source = entries.find((entry) => entry.id === id)?.source ?? "";
+        series.push(...limitSeries((line) => (line.channel === undefined || line.channel === "" ? (line.trace_no ?? 1) === id : line.channel === source)));
         const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
         return {
           key: `split-${id}`,
@@ -348,6 +392,7 @@
         markers={traceSettings.markers}
         activeId={measure.active(streamId)}
         {frameXUnit}
+        limits={limitCorner}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={placeAt(unit.trace)}

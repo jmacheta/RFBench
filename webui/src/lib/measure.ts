@@ -60,6 +60,29 @@ export const measurements: MeasurementDescriptor[] = [
   },
 ];
 
+export type LimitKind = "upper" | "lower";
+export type LimitInterp = "lin" | "log";
+
+/** One point of a limit line: x in the frame's x unit, y in the line's unit (doc/measurement.md#limit-lines). */
+export interface LimitPoint {
+  x: number;
+  y: number;
+}
+
+/** One limit line as `measure.set` takes it (doc/protocol.md#layer-2). */
+export interface LimitSetting {
+  id: string;
+  name?: string; // the display name
+  kind: LimitKind;
+  points: LimitPoint[]; // at least 2, the x strictly ascending
+  interp?: LimitInterp; // linear in x or in log x, `lin` when unset
+  unit: string; // the unit of y: the channel's unit (absolute), `dB` (relative)
+  channel?: string; // the channel the line applies to; the trace's channel when unset
+  trace_no?: number; // the layer-2 trace the line applies to, 1–6; trace 1 when unset
+  relative?: boolean; // the y values are offsets from the reference
+  reference?: string; // "ref_level" or a marker's id; a relative line needs one
+}
+
 /** The settings of one stream. */
 export interface StreamSettings {
   traces: TraceSetting[]; // the layer-2 traces 1–6
@@ -67,6 +90,8 @@ export interface StreamSettings {
   markers: MarkerSetting[];
   memory_math?: string; // the memory slot the live trace is divided by; none when unset
   measurement?: MeasurementSetting; // the measurement of the stream; none when unset
+  limits?: LimitSetting[]; // the stream's limit lines; none when unset
+  stop_on_fail?: boolean; // a failing frame stops the device's continuous run
 }
 
 /** One marker readout of the `measure` header. */
@@ -106,6 +131,24 @@ export interface MeasurementReadout {
   warnings: string[];
 }
 
+/** One limit line's entry in the `measure` header's `limits` (doc/protocol.md#layer-2). */
+export interface LimitEntry {
+  id: string;
+  name: string;
+  passed?: boolean; // absent when the line was skipped, carrying the reason
+  worst_margin?: number;
+  worst_x?: number;
+  ranges?: [number, number][];
+  unit?: string; // the unit the margins are in
+  reason: string; // why the line was skipped, "" when it was evaluated
+}
+
+/** The limit lines' result in the `measure` header (doc/measurement.md#limit-lines). */
+export interface LimitsReport {
+  passed: boolean; // every evaluated line passed
+  lines: LimitEntry[];
+}
+
 /** The `measure` field of a processed frame's header. */
 export interface MeasureHeader {
   traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
@@ -117,6 +160,7 @@ export interface MeasureHeader {
   markers: Readout[];
   memory_math?: { slot: string; reason: string } | null;
   measurement?: MeasurementReadout | null;
+  limits?: LimitsReport | null;
 }
 
 /** The memory slots, in their order (doc/measurement.md#memory-traces). */
@@ -317,6 +361,147 @@ export function setMarkerTraceNo(markers: MarkerSetting[], id: string, traceNo: 
  */
 export function markerPlace(marker: MarkerSetting): string {
   return marker.trace ?? `T${marker.trace_no ?? 1}`;
+}
+
+/**
+ * The name of the next limit line: L and one more than the highest number in use.
+ *
+ * @param lines the limit lines
+ *
+ * @return the id
+ */
+export function nextLimitId(lines: LimitSetting[]): string {
+  let highest = 0;
+  for (const line of lines) {
+    const number = Number.parseInt(line.id.slice(1), 10);
+    if (Number.isFinite(number)) {
+      highest = Math.max(highest, number);
+    }
+  }
+  return `L${highest + 1}`;
+}
+
+/**
+ * A new upper limit line at 0 across `from`…`to` (the window's ends), in `unit` (doc/webui.md#layer-2).
+ *
+ * @param lines the stream's lines, for the id
+ * @param from the window's first x, in the frame's x unit
+ * @param to the window's last x, in the frame's x unit
+ * @param unit the line's unit
+ *
+ * @return the new line
+ */
+export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string): LimitSetting {
+  return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: 0 }, { x: to, y: 0 }], interp: "lin", unit };
+}
+
+/**
+ * The summary line of a limit line's section: its kind, trace, unit and point count — `Upper · T1 · dBm · 2
+ * points` — with its reference when it is relative (doc/webui.md#layer-2).
+ *
+ * @param line the limit line
+ *
+ * @return the summary text
+ */
+export function limitSummary(line: LimitSetting): string {
+  const parts = [line.kind === "lower" ? "Lower" : "Upper", `T${line.trace_no ?? 1}`, line.unit, `${line.points.length} points`];
+  if (line.relative === true) {
+    parts.push(line.reference === "ref_level" ? "rel. ref level" : `rel. ${line.reference ?? ""}`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The line's y at each frame x, in the plot's x unit: NaN where the line does not reach. The relative line's
+ * reference offsets — shiftX in the frame's x unit, shiftY in its levels — move the line with its reference; the
+ * browser draws the geometry, the verdict is the server's (doc/webui.md#layer-2).
+ *
+ * @param line the limit line
+ * @param xs the frame's x values, in the plot's x unit
+ * @param unit the plot's x unit (`MHz` for a Hz axis scaled to MHz)
+ * @param shiftX the reference's x, in the frame's x unit, 0 for none
+ * @param shiftY the reference's level, 0 for none
+ *
+ * @return one y per frame x
+ */
+export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit: string, shiftX = 0, shiftY = 0): number[] {
+  const points = line.points.map((point) => ({ x: plotX(point.x, unit), y: point.y }));
+  const shift = plotX(shiftX, unit);
+  const log = line.interp === "log";
+  return Array.from(xs, (x) => {
+    const relative = x - shift;
+    const last = points[points.length - 1];
+    if (relative < points[0].x || relative > last.x) {
+      return NaN; // outside the line's x range: no extrapolation
+    }
+    let index = 0;
+    while (index + 2 < points.length && points[index + 1].x <= relative) {
+      ++index;
+    }
+    const left = points[index];
+    const right = points[index + 1];
+    const span = log ? Math.log(right.x) - Math.log(left.x) : right.x - left.x;
+    if (log && (relative <= 0 || left.x <= 0)) {
+      return NaN;
+    }
+    if (span === 0) {
+      return left.y + shiftY;
+    }
+    const offset = log ? Math.log(relative) - Math.log(left.x) : relative - left.x;
+    return left.y + ((right.y - left.y) * offset) / span + shiftY;
+  });
+}
+
+/** The readout corner's limit line: the smallest worst margin of the evaluated lines (doc/webui.md#layer-2). */
+export interface LimitCorner {
+  passed: boolean;
+  worst: number;
+  unit: string;
+}
+
+/**
+ * The readout corner's limit line of a `limits` report: the smallest worst margin with its unit, or null when the
+ * report carries no evaluated line.
+ *
+ * @param report the frame's limit results
+ *
+ * @return the corner's line, or null
+ */
+export function worstLimit(report: LimitsReport | null | undefined): LimitCorner | null {
+  if (report === null || report === undefined) {
+    return null;
+  }
+  let worst: LimitCorner | null = null;
+  for (const line of report.lines) {
+    if (line.worst_margin === undefined) {
+      continue;
+    }
+    if (worst === null || line.worst_margin < worst.worst) {
+      worst = { passed: report.passed, worst: line.worst_margin, unit: line.unit ?? "" };
+    }
+  }
+  return worst;
+}
+
+/**
+ * The tooltip of the plot's PASS/FAIL badge: the failing lines with their worst margins (doc/webui.md#layer-2).
+ *
+ * @param report the frame's limit results
+ *
+ * @return the tooltip text
+ */
+export function limitTooltip(report: LimitsReport): string {
+  const failed = report.lines.filter((line) => line.passed === false);
+  if (failed.length === 0) {
+    return "limit lines pass";
+  }
+  return failed
+    .map((line) => {
+      const name = line.name === "" ? line.id : line.name;
+      const margin = line.worst_margin === undefined ? "" : ` ${commaNumber(line.worst_margin.toFixed(1))} ${line.unit ?? ""}`;
+      return `${name} fails${margin}`;
+    })
+    .join("; ");
 }
 
 /** One device trace of a stream: its layer-2 number and its channel (doc/webui.md#layer-2). */

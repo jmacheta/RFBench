@@ -6,6 +6,7 @@ project(measure LANGUAGES CXX)
 add_library(rfbench_measure STATIC
   src/processor.cpp
   src/markers.cpp
+  src/limits.cpp
   src/input_warning.cpp
 )
 target_include_directories(

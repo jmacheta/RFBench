@@ -2,6 +2,8 @@
   import { onMount } from "svelte";
   import { BadgeHold, no_badges, type BadgeState } from "./lib/badges";
   import { formatQuantity } from "./lib/format";
+  import { limitTooltip } from "./lib/measure";
+  import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The plot's top-left corner badges of doc/webui.md#screens: `OVLD` while the stream's newest frame carries
@@ -18,6 +20,10 @@
   } = $props();
 
   let badges = $state<BadgeState>(no_badges);
+  // The verdict badge belongs to the stream's limit lines: with none set, a stale verdict from before the deletion is
+  // not shown (doc/webui.md#screens).
+  const measure = $derived(measureOf(session));
+  const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
 
   onMount(() => {
     const hold = new BadgeHold((next) => (badges = next));
@@ -29,7 +35,7 @@
   });
 </script>
 
-{#if badges.overload || badges.input !== null}
+{#if badges.overload || badges.input !== null || (badges.limits !== null && hasLines)}
   <div class="badges" style:left={left} data-testid="plot-badges">
     {#if badges.overload}
       <span class="badge ovld" data-testid="ovld-badge" title={`${session.deviceName} reports an overloaded input`}>
@@ -45,6 +51,17 @@
         title={`Input ${formatQuantity(badges.input.level, "dBm", 4)}, maximum ${formatQuantity(badges.input.max, "dBm", 4)}`}
       >
         {badges.input.state === "over" ? "INPUT MAX" : "INPUT"}
+      </span>
+    {/if}
+    {#if badges.limits !== null}
+      <span
+        class="badge limits"
+        class:pass={badges.limits.passed}
+        data-testid="limit-badge"
+        data-passed={badges.limits.passed ? "true" : "false"}
+        title={limitTooltip(badges.limits)}
+      >
+        {badges.limits.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
   </div>
@@ -74,5 +91,11 @@
   }
   .input.over {
     background: #b3261e;
+  }
+  .limits {
+    background: #b3261e;
+  }
+  .limits.pass {
+    background: #2f9e44;
   }
 </style>

@@ -42,12 +42,14 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
 | `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}`; the slot's frame as one binary frame message, with its trace mode and trace number in `measure` |
 | `measure.load` | `{"device", "stream", "slot", "file": "<base64>"}` | `{"file": "<base64>"}`; parses the file, checks it fits the stream, stores it into the slot and answers with the stored frame's file; refused with the reason when the file is malformed or does not fit |
+| `measure.limit.import` | `{"device", "stream", "file": "<base64>"}` | `{"limits": [...]}`; parses the file — JSON (one line object or an array of them) or CSV, sniffed by the first non-blank byte (`{` or `[` is JSON, any other CSV) — merges its lines into the client's settings of the stream (a line whose id is held replaces it, the rest append), checks them and answers with the effective list ([Limit files](#limit-files)) |
+| `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the line `id` as JSON (its `measure.set` limit object) or CSV (`format`, `json` the default, or `csv`) ([Limit files](#limit-files)) |
 
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
 every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
@@ -87,6 +89,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
 | `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
 | `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
+| `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 
 ### Events
 
@@ -171,6 +174,8 @@ without a `measure` header.
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
 | `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
 | `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": "channel_power", "start": <Hz>, "stop": <Hz>}` — the channel's two edges in the frame's x unit; any other `id`, a `start` or `stop` that is no number, or a `start` above the `stop` is refused with `bad_request`; a missing `start` or `stop` reads as 0 ([measurement](measurement.md#measurements)) |
+| `limits` | array, default empty: the stream's [limit lines](measurement.md#limit-lines), up to 8; each `{"id", "name", "kind", "points", "interp", "unit", "channel", "trace_no", "relative", "reference"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `kind` `upper` or `lower`; `points` at least 2 `{"x", "y"}` numbers, the x strictly ascending and all finite; `interp` `lin` or `log` (linear in x, or in log x — `log` needs every x above 0), default `lin`; `unit` the unit of the y values: the channel's unit for an absolute line, `dB` for a relative one; `channel` (a channel of the stream; absent, the line applies to trace `trace_no`'s channel); `trace_no` (integer 1–6, default 1); `relative` (boolean, default false); `reference` (`ref_level` or the id of a marker of the stream, needed by a relative line) |
+| `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
@@ -204,15 +209,41 @@ MEM1–MEM4`, `trace N: the math names its own trace` and `marker M1: trace_no i
 trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
 for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power`,
 `measurement: start is not a number`, `measurement: stop is not a number` and `measurement: the channel's start is
-above its stop`. The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
+above its stop`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
+`a limit is not an object of the fields of doc/protocol.md#layer-2`, `limit L1: kind is not upper or lower`,
+`limit L1: interp is not lin or log`, `limit L1: a line needs at least 2 points`, `limit L1: a line holds more than
+256 points`, `limit L1: points are not {x, y} numbers`, `limit L1: the points are not ascending in x`, `limit L1: log interpolation needs points above 0`,
+`limit L1: trace_no is not within 1-6`, `limit L1: the stream has no channel X` (X the channel id), `limit L1: a
+relative line's unit is dB`, `limit L1: a relative line needs a reference`, `limit L1: reference names no marker`,
+`limit L1: an absolute line carries no reference` and `stop_on_fail is not a boolean` (L1 the line's id); a `trace_no` that is no integer or a `points` entry that is no
+object carries its line's refusal too. The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
 names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
-instead. Settings whose traces are all `clear_write` or `blank`, without markers and without `memory_math`, end
+instead. Settings whose traces are all `clear_write` or `blank`, without markers, without limit lines, without a
+measurement and without `memory_math`, end
 the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`,
 `next_peak`, `ndb`) still loads, one saved before Q6 (no `trace`, no `memory_math`) still loads, and one saved before
 Q7m (no `traces`, no `trace_no`) still loads — its `trace_mode` and `average_count` set trace 1.
+
+### Limit files
+
+`measure.limit.import` and `measure.limit.export` carry a limit line as a file — the JSON text of its `measure.set`
+limit object, or a CSV of its points — base64-encoded in `file`, as the memory files do. A file above 65536 bytes is
+refused with `the file is too large`, and a line above 256 points with `limit L1: a line holds more than 256 points`
+(L1 the line's id); the import refuses a malformed file with `the file is not JSON`, `the CSV needs a header row`,
+`the CSV row is not x,y`, `the CSV header's interp is not lin or log` or `the CSV header's kind is not upper or
+lower`, and a line that breaks a rule with that rule's refusal.
+
+The JSON file is one line object or an array of them, each with the fields of the `measure.set` `limits` entries; an
+imported object without an `id` takes the lowest free one (`L1`, `L2`, …). The CSV file is one line: a first row
+`# unit=<unit> interp=<lin|log> kind=<upper|lower>` — `unit` and `interp` required, `kind` reading as `upper` when
+absent — a second row `x,y`, and then one `x,y` row per point, numbers plain (`9e6` reads as 9000000). The imported
+CSV line is absolute, with the file's unit, interpolation and kind, the lowest free id and no name. The export writes
+the line's own fields: JSON as its `measure.set` object, CSV with its unit, interpolation and kind. The import merges
+into the client's settings of the stream — a line whose id is held replaces it, the rest append — and answers with the
+effective list, `{"limits": [...]}`, one entry per line with the fields the line carries.
 
 ### Memory slots
 
@@ -265,7 +296,11 @@ The header field `measure` of a processed frame:
              {"id": "m3", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -43.1, "unit": "dBm",
               "left": 99985000.0, "right": 100015000.0, "bandwidth": 30000.0, "warnings": []},
              {"id": "m4", "channel": "trace[1]", "trace": "MEM1", "found": true, "x": 95000000.0, "y": -119.0, "unit": "dBm",
-              "noise": -164.0, "warnings": []}]}
+              "noise": -164.0, "warnings": []}],
+ "limits": {"passed": false, "lines": [{"id": "L1", "name": "CISPR B QP", "passed": false, "worst_margin": -2.3,
+                                        "worst_x": 100000000.0, "ranges": [[99800000.0, 100200000.0]], "unit": "dBm",
+                                        "reason": ""},
+                                       {"id": "L2", "name": "", "reason": "the line's unit is not the trace's unit"}]}}
 ```
 
 - `traces`: one entry per non-blank trace, in trace-number order — the order of the frame's per-trace channels
@@ -286,6 +321,12 @@ The header field `measure` of a processed frame:
   applied to this frame, and otherwise names why it did not: `the memory's x axis does not match the frame's`,
   `the memory's channels do not match the frame's`, or `memory MEM1 holds no trace` (the slot's name in place of MEM1)
   — [measurement](measurement.md#trace-math).
+- `limits`: present only when the settings carry [limit lines](measurement.md#limit-lines); `passed` the overall
+  verdict — true when every evaluated line passes — and `lines` one entry per line in order: `id`, `name`, and for an
+  evaluated line `passed`, `worst_margin` and `worst_x` (the smallest margin and its x), `ranges` the merged failing x
+  ranges `[[start, end], ...]`, capped at 32, and `unit`, the unit the margins are in — the line's unit for an absolute
+  line, the channel's for a relative one, `dB` on a complex channel. A line skipped for a unit or reference it does not
+  hold, or whose x range holds no trace point, carries `id`, `name` and `reason` and no verdict.
 - A readout that is not found has `found` false and no `x`, `y`, `dx`, `dy`, `left`, `right`, `bandwidth`, `noise`. On a
   complex channel `y` is `{"re", "im"}`, and an `ndb` readout there has no `y`. `trace` is present only when the marker
   sits on a memory slot (the example's m4 sits on MEM1, a clear/write memory, so its density is computed; a marker on a

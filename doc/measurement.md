@@ -33,8 +33,8 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 
 Each client keeps its own layer-2 settings and state per (device, trace stream): the [traces](#traces) with their modes,
 sources, average counts and math, the peak excursion, the markers, the places of markers that do not track, the running
-average or hold of every trace, the memory slots ([Memory traces](#memory-traces)) and the
-[measurement](#measurements). Two browser tabs on one device
+average or hold of every trace, the memory slots ([Memory traces](#memory-traces)), the
+[measurement](#measurements) and the [limit lines](#limit-lines). Two browser tabs on one device
 are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
 does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
 sends its settings again after a new watch.
@@ -264,6 +264,58 @@ settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes one:
   result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web UI shows it in
   its Measure chip.
 
+## Limit lines
+
+A limit line is a rule evaluated on every used frame beside the markers, with a pass/fail verdict, a margin and the x
+ranges where the trace fails it — the analyzers' limit lines and limit test (the FSH's `CALC:LIM<k>` lines with their
+limit-check message, Operating Manual §3.2.8, [audit/fsh.md](audit/fsh.md); the survey's rows "Limit lines", "Relative
+limit lines" and "Limit lines on S-parameters", [research/measurements.md](research/measurements.md)). Up to **8 lines
+per stream**; a request with more is refused. Each line has:
+
+- an **id** — a non-empty string, unique in the list — and a **name** for the display;
+- a **kind**: `upper` (fails where the level is above the line) or `lower` (fails where it is below);
+- **points**: at least 2 `(x, y)` pairs, the x strictly ascending and all finite; the line covers the x range from its
+  first to its last point;
+- an **interpolation** in x: `lin` (the level between two points is linear in x) or `log` (linear in log x, which needs
+  every x above 0);
+- a **unit** for the y values: the unit an absolute line is compared in, `dB` for a relative one;
+- its **target**: a channel of the stream (`channel`), or a layer-2 trace (`trace_no`, 1–6, default 1) — the delivered
+  channel of that trace, or, when the trace delivers none, the first delivered channel with its source id, as a marker's
+  does ([Markers](#markers));
+- for a **relative line** a **reference**: the **reference level** (`ref_level`) or a **marker** (its id).
+
+**The comparison.** The line is interpolated at every trace point whose x lies inside the line's x range — no
+extrapolation; a point outside is not evaluated. The margin is `line − level` (upper) or `level − line` (lower), and the
+line fails where the margin is negative. A non-finite level takes no part. Per line the result carries: pass/fail, the
+worst — smallest — margin and its x, and the failing x ranges: the runs of consecutive failing points merged into
+`[start, end]` pairs, capped at 32 ranges. The overall verdict passes when every evaluated line passes; a line that is
+skipped — its unit or reference it does not hold, its trace delivering no channel, or its x range holding no trace
+point — carries a reason and no verdict, and takes no part in it.
+
+**Units.** An absolute line is compared only when its unit equals the target channel's unit; a trace in another unit
+skips the line with a reason, never comparing silently. A complex channel (an S-parameter) is compared at its magnitude
+in dB, `10·log10(re² + im²)` (= 20·log10|S|, the log-mag format of the VNA views), and needs the line's unit `dB`; the
+other formats (phase, delay, …) are Q9d, and a line whose unit is no `dB` is skipped there with a reason.
+
+**Relative lines.** The y values of a relative line are offsets in `dB` from its reference. To the reference level the
+line is `ref_level + y` at every x, the reference level read from the frame's provenance through the `spectrum.ref_level`
+tag; a provenance without it skips the line with a reason. To a marker the points are offsets from the marker's point:
+`x + marker_x` and `y + marker_y`, so the line shifts with the marker — its x and y move as the marker tracks. The
+marker's level is read from the frame's marker readout (the magnitude in dB on a complex channel); a reference marker
+that is not found, or that sits on another channel than the line's target, skips the line with a reason. A relative
+line on a channel in a linear unit — any unit that is no dB scale and no complex channel's magnitude — is skipped with
+a reason too, never comparing dB offsets against linear levels.
+
+**Stop on fail.** A stream option (`stop_on_fail`): when a frame's verdict fails, the server stops the device's
+continuous run — it writes `false` to the parameter tagged `spectrum.continuous` through the device's runner, the write
+the Stop button sends — when the schema carries it, it is writable and its value is true; otherwise the fail is only
+reported. This is layer 2's one action that changes a device setting, and it happens whoever holds control, like the
+rest of layer 2; the UI says why from the failing frame's `limits` results.
+
+The results travel in the frame's `measure` header as `limits` (doc/protocol.md#layer-2) and the web UI shows them: the
+lines drawn on the plot, the `PASS`/`FAIL` badge, the worst margin in the readout corner and the Limit lines section of
+the Measure chip (doc/webui.md#layer-2).
+
 ## Input warning
 
 The server warns when a frame's level nears or passes the device's maximum safe input, and the frame's header carries
@@ -417,8 +469,8 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 
 ## Results
 
-A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker or a
-trace math on a stream receives, for every used frame, its own frame in place of the device's: the
+A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a
+trace math or a [limit line](#limit-lines) on a stream receives, for every used frame, its own frame in place of the device's: the
 [processed frame](#traces) and a `measure` field in the header with one entry per non-blank trace — its number, source,
 mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math and the marker readouts
 (protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
@@ -431,8 +483,8 @@ its file travels with the answer of its store or load.
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, and
-one frame encoding. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
+of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, one
+per [limit line](#limit-lines) and one frame encoding. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
 device that carries a maximum, computed once for all clients. At 10001 points, one processing trace, average, three markers and the trace math stay within the
 10 ms per frame the unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate` allows; every further processing trace adds
 its own pass over its source channel. A client without settings costs nothing beyond the shared

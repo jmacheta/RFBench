@@ -139,6 +139,29 @@ std::optional<std::size_t> first_channel(device::Frame const &frame, device::Id 
 }
 
 /**
+ * The frame channel a rule reads: its channel by id, else its trace's delivered channel, else the first delivered
+ * channel with the trace's source id (doc/measurement.md#markers).
+ *
+ * @param frame the frame
+ * @param channel the rule's channel id, "" for none
+ * @param delivered the trace's delivered channel index, nullopt when it delivers none
+ * @param source the trace's source channel id
+ *
+ * @return the index, or nullopt
+ */
+std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id const &channel,
+                                        std::optional<std::size_t> delivered, device::Id const &source) {
+  if (!channel.empty()) {
+    return first_channel(frame, channel);
+  }
+  if (delivered.has_value()) {
+    return delivered;
+  }
+  device::Id const origin = source.empty() && !frame.channels.empty() ? frame.channels.front().id : source;
+  return origin.empty() ? std::nullopt : first_channel(frame, origin);
+}
+
+/**
  * The sweeps between two used frames: the rise of the device's sweep counter when both carry it, else of the sequence.
  *
  * @param frame the new frame
@@ -548,6 +571,9 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
       return why;
     }
   }
+  if (auto why = check_limits(settings.limits, settings.markers, channels); why.has_value()) {
+    return why;
+  }
   return std::nullopt;
 }
 
@@ -575,7 +601,8 @@ bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
     return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty();
   });
-  return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value();
+  return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
+         !settings.limits.empty();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -831,20 +858,21 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     std::size_t const trace = rule.trace_no - 1; // check() refuses a trace_no outside 1-6
     MarkerPlace place;
     place.mode = current.traces[trace].mode;
-    if (!rule.channel.empty()) {
-      place.channel = first_channel(*result.frame, rule.channel);
-    } else if (positions[trace].has_value()) {
-      place.channel = positions[trace];
-    } else {
-      device::Id source = current.traces[trace].source;
-      if (source.empty() && !frame->channels.empty()) {
-        source = frame->channels.front().id;
-      }
-      place.channel = source.empty() ? std::nullopt : first_channel(*result.frame, source);
-    }
+    place.channel = read_channel(*result.frame, rule.channel, positions[trace], current.traces[trace].source);
     places[static_cast<std::size_t>(index)] = place;
   }
   result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places);
+  // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame
+  // (doc/measurement.md#limit-lines).
+  if (!current.limits.empty()) {
+    std::vector<std::optional<std::size_t>> limit_places(current.limits.size());
+    for (auto [index, line] : enumerate(current.limits)) {
+      std::size_t const trace = line.trace_no - 1; // check() refuses a trace_no outside 1-6
+      limit_places[static_cast<std::size_t>(index)] =
+          read_channel(*result.frame, line.channel, positions[trace], current.traces[trace].source);
+    }
+    result.limits = evaluate_limits(*result.frame, schema, current.limits, limit_places, result.markers);
+  }
   for (auto [index, rule] : enumerate(rules)) {
     auto const position = static_cast<std::size_t>(index);
     bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::min || rule.kind == MarkerKind::next_peak ||

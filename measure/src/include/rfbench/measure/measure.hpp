@@ -100,6 +100,102 @@ struct MeasurementResult {
   std::vector<std::string> warnings;
 };
 
+// How a limit line fails (doc/measurement.md#limit-lines).
+enum class LimitKind : std::uint8_t { upper, lower };
+
+// How a limit line interpolates between its points, in x.
+enum class LimitInterp : std::uint8_t { lin, log };
+
+// One point of a limit line: x in the frame's x unit, y in the line's unit.
+struct LimitPoint {
+  double x = 0;
+  double y = 0;
+
+  /**
+   * Whether two points are the same.
+   *
+   * @param other the other point
+   *
+   * @return true when x and y are equal
+   */
+  bool operator==(LimitPoint const &other) const = default;
+};
+
+// One limit line (doc/measurement.md#limit-lines).
+struct LimitSpec {
+  std::string id;
+  std::string name;                       // the display name
+  LimitKind kind = LimitKind::upper;
+  LimitInterp interp = LimitInterp::lin;
+  std::string unit;                      // the unit of y: the channel's unit (absolute), "dB" (relative)
+  device::Id channel;                    // "" = the trace's channel
+  std::uint8_t trace_no = 1;             // the layer-2 trace the line applies to, 1–6
+  bool relative = false;                 // the y values are offsets from the reference
+  std::string reference;                 // "" none, "ref_level" or the id of a marker of the stream
+  std::vector<LimitPoint> points;
+
+  /**
+   * Whether two lines are the same rule.
+   *
+   * @param other the other line
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(LimitSpec const &other) const = default;
+};
+
+// One failing x range of a limit line.
+struct LimitRange {
+  double start = 0;
+  double end = 0;
+
+  /**
+   * Whether two ranges are the same.
+   *
+   * @param other the other range
+   *
+   * @return true when start and end are equal
+   */
+  bool operator==(LimitRange const &other) const = default;
+};
+
+// One limit line's result on one frame.
+struct LimitResult {
+  std::string id;
+  std::string name;
+  bool evaluated = false;                // false: skipped, carries the reason and no verdict
+  std::string reason;                    // why the line was skipped or holds no trace point, "" when evaluated
+  bool passed = true;
+  std::optional<double> worst_margin;   // the smallest margin of the evaluated points
+  double worst_x = 0;                   // the x of the worst margin
+  std::vector<LimitRange> ranges;       // the failing x ranges, merged, capped
+  std::string unit;                     // the unit the margins are in
+
+  /**
+   * Whether two results are the same.
+   *
+   * @param other the other result
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(LimitResult const &other) const = default;
+};
+
+// The limit lines' result of one frame (doc/measurement.md#limit-lines).
+struct LimitsReport {
+  bool passed = true;                    // every evaluated line passed
+  std::vector<LimitResult> lines;
+
+  /**
+   * Whether two reports are the same.
+   *
+   * @param other the other report
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(LimitsReport const &other) const = default;
+};
+
 // What one client asked for on one stream.
 struct Settings {
   std::array<TraceSpec, 6> traces = default_traces(); // the layer-2 traces 1–6
@@ -107,6 +203,8 @@ struct Settings {
   double excursion = 6;                   // next_peak: dB a peak rises above the lowest points beside it
   std::string memory_math;                // "" = none, or a memory slot MEM1–MEM4: the trace math
   std::optional<MeasurementSpec> measurement; // the measurement of the stream, none when absent
+  std::vector<LimitSpec> limits;          // the stream's limit lines, up to 8
+  bool stop_on_fail = false;              // a failing frame stops the device's continuous run
 };
 
 // One marker's result on one frame.
@@ -190,6 +288,7 @@ struct Result {
   std::string memory_math_reason;             // why the math did not apply to this frame, "" when it did or is off
   std::optional<MeasurementResult> measurement; // the measurement's result, when the settings name one
   std::vector<Readout> markers;
+  std::optional<LimitsReport> limits;         // the limit lines' result, when the settings carry lines
 };
 
 // The state of an input level warning (doc/measurement.md#input-warning).
@@ -237,7 +336,8 @@ struct InputWarning {
 void chain_markers(Settings &settings);
 
 /**
- * Whether settings ask layer 2 for anything: a trace that processes, a marker or a trace math.
+ * Whether settings ask layer 2 for anything: a trace that processes, a marker, a trace math, a measurement, a memory
+ * math or a limit line.
  *
  * @param settings the settings
  *
@@ -259,6 +359,22 @@ void chain_markers(Settings &settings);
 [[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
                                                     std::vector<MarkerSpec> const &markers,
                                                     std::vector<MarkerPlace> const &places, double excursion);
+
+/**
+ * The limit lines' results of one frame (doc/measurement.md#limit-lines).
+ *
+ * @param frame the (processed) frame
+ * @param schema the device's schema, for the reference level's tag
+ * @param lines the limit lines, already checked
+ * @param places where each line evaluates: the frame's channel index, one per line in order
+ * @param markers the frame's marker readouts, for a line referenced to a marker
+ *
+ * @return the report, or nullopt when there are no lines
+ */
+[[nodiscard]] std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema,
+                                                          std::vector<LimitSpec> const &lines,
+                                                          std::vector<std::optional<std::size_t>> const &places,
+                                                          std::vector<Readout> const &markers);
 
 // The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
 class Processor {

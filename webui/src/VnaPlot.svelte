@@ -6,7 +6,7 @@
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sameAxis, writableParameter, type MeasureHeader } from "./lib/measure";
+  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sameAxis, worstLimit, writableParameter, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
@@ -77,6 +77,8 @@
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
   const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId)));
+  // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers (doc/webui.md#vna-views).
+  const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
@@ -538,7 +540,7 @@
     ></div>
     <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
     <PlotBadges {session} streamId={stream.id} left="84px" />
-    <ReadoutCorner rows={corner} />
+    <ReadoutCorner rows={corner} limits={limitCorner} />
   </div>
   <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->
   <p class="readout" data-readout>{readout}</p>

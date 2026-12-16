@@ -1,9 +1,11 @@
 <script lang="ts">
-  import type { CornerRow } from "./lib/measure";
+  import { commaNumber } from "./lib/format";
+  import type { CornerRow, LimitCorner } from "./lib/measure";
 
   // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
-  // Δ of a delta marker — in aligned columns; the active marker's line stands out.
-  let { rows }: { rows: CornerRow[] } = $props();
+  // Δ of a delta marker — in aligned columns; the active marker's line stands out. The limit lines' smallest worst
+  // margin sits under them, in red while any line fails (doc/measurement.md#limit-lines).
+  let { rows, limits = null }: { rows: CornerRow[]; limits?: LimitCorner | null } = $props();
 
   // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
   const found = $derived(rows.filter((row) => row.found));
@@ -12,7 +14,7 @@
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
      shows nothing while no marker is on (doc/webui.md#layer-2). -->
-{#if rows.length > 0}
+{#if rows.length > 0 || limits !== null}
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id}>
@@ -32,6 +34,13 @@
     {/each}
     {#if common !== ""}
       <span class="warn all">⚠ {common}</span>
+    {/if}
+    {#if limits !== null}
+      <div class="r" data-testid="limits-corner">
+        <span class="nm">Limits</span>
+        <span class="num" class:fail={!limits.passed}>{commaNumber(limits.worst.toFixed(1))}</span>
+        <span class="u">{limits.unit}</span>
+      </div>
     {/if}
   </div>
 {/if}
@@ -74,6 +83,10 @@
   .warn {
     color: #b28600;
     white-space: nowrap;
+  }
+  .num.fail {
+    color: #e03131;
+    font-weight: 700;
   }
   .r.act .nm,
   .r.act .num {

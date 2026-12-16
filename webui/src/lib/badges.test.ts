@@ -68,6 +68,24 @@ describe("BadgeHold", () => {
     hold.dispose();
   });
 
+  it("shows the limit verdict without a hold and emits only when its numbers change", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    const failing = { passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 0, ranges: [], unit: "dBm" }] };
+    hold.note({ ...header(false), measure: { limits: failing } } as FrameHeader);
+    expect(hold.state().limits).toEqual(failing);
+    expect(states).toHaveLength(1);
+    hold.note({ ...header(false), measure: { limits: { ...failing, lines: [{ ...failing.lines[0], worst_margin: -11 }] } } } as FrameHeader); // the margin moves: the tooltip follows
+    expect(states).toHaveLength(2);
+    hold.note(header(false)); // a frame without verdicts keeps the newest one on screen
+    expect(hold.state().limits?.lines[0].worst_margin).toBe(-11);
+    expect(states).toHaveLength(2);
+    hold.note({ ...header(false), measure: { limits: { passed: true, lines: [] } } } as FrameHeader);
+    expect(states).toHaveLength(3);
+    expect(hold.state().limits?.passed).toBe(true);
+    hold.dispose();
+  });
+
   it("stays silent without flags and stops emitting once disposed", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();

@@ -285,6 +285,19 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
                     .average_domain = tag_value_of(frame, schema, "spectrum.average_domain")};
 }
 
+/**
+ * Checks the limit lines against the rules of doc/measurement.md#limit-lines.
+ *
+ * @param limits the lines
+ * @param markers the stream's markers, for a line referenced to one
+ * @param channels the stream's channel ids
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
+[[nodiscard]] std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits,
+                                                      std::vector<MarkerSpec> const &markers,
+                                                      std::vector<device::Id> const &channels);
+
 } // namespace rfbench::measure
 
 #endif

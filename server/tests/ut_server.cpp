@@ -1228,6 +1228,274 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
 }
 
+// The limit lines of doc/measurement.md#limit-lines in the server: measure.set carries them and the frame header
+// returns their verdicts, the import parses untrusted files, the export returns a line, and stop on fail stops the
+// device's continuous run.
+
+// The params' file of a limit file's text, as the protocol's base64 Bytes object.
+nlohmann::json limit_file(std::string const &text) {
+  device::Bytes raw(text.size());
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    raw[index] = static_cast<std::byte>(text[index]);
+  }
+  return device::to_json(device::Value{std::move(raw)});
+}
+
+// The text of a limit file's base64 Bytes object, or the empty string when it is no bytes.
+std::string limit_file_text(nlohmann::json const &file) {
+  auto const decoded = device::value_from_json(file, device::Type::bytes);
+  if (!decoded.has_value()) {
+    return {};
+  }
+  auto const &raw = std::get<device::Bytes>(decoded.value());
+  std::string out(raw.size(), '\0');
+  for (std::size_t index = 0; index < raw.size(); ++index) {
+    out[index] = static_cast<char>(raw[index]);
+  }
+  return out;
+}
+
+// The `limits` params of a flat upper line at `level` dBm spanning the whole frequency range.
+nlohmann::json limit_params(double level) {
+  nlohmann::json points = nlohmann::json::array();
+  points.push_back(nlohmann::json{{"x", 0}, {"y", level}});
+  points.push_back(nlohmann::json{{"x", 2e9}, {"y", level}});
+  return nlohmann::json{{"id", "L1"}, {"name", "test line"}, {"kind", "upper"}, {"unit", "dBm"}, {"points", points}};
+}
+
+TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // The sim's −40 dBm tone (sim.md) fails the −50 line and passes the −30 one.
+  manager->request(client, request(50, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits");
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &limits = (*header)["measure"]["limits"];
+  EXPECT_FALSE(limits["passed"].get<bool>());
+  auto const &failing = limits["lines"][0];
+  EXPECT_EQ(failing["id"], "L1");
+  EXPECT_EQ(failing["name"], "test line");
+  EXPECT_FALSE(failing["passed"].get<bool>());
+  EXPECT_NEAR(failing["worst_margin"].get<double>(), -10.0, 3.0); // the tone stands 10 dB above the line
+  EXPECT_GT(failing["ranges"].size(), 0U);
+  EXPECT_EQ(failing["unit"], "dBm");
+  EXPECT_TRUE(failing["worst_x"].get<double>() > 0);
+  manager->request(client, request(51, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"limits", nlohmann::json::array({limit_params(-30.0)})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
+  auto const passing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           head["measure"]["limits"]["passed"].get<bool>();
+  });
+  ASSERT_TRUE(passing.has_value());
+  EXPECT_NEAR((*passing)["measure"]["limits"]["lines"][0]["worst_margin"].get<double>(), 10.0, 3.0);
+}
+
+TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 60;
+  // A CSV import: the absolute line with the file's unit, interpolation and kind, and the lowest free id.
+  manager->request(client, request(++id, "measure.limit.import",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"file", limit_file("# unit=dBm interp=lin kind=upper\nx,y\n9e6,-10\n1.1e8,-30\n")}}));
+  auto const answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const &lines = (*answer)["result"]["limits"];
+  ASSERT_EQ(lines.size(), 1U);
+  EXPECT_EQ(lines[0]["id"], "L1");
+  EXPECT_EQ(lines[0]["kind"], "upper");
+  EXPECT_EQ(lines[0]["unit"], "dBm");
+  EXPECT_EQ(lines[0]["interp"], "lin");
+  ASSERT_EQ(lines[0]["points"].size(), 2U);
+  EXPECT_DOUBLE_EQ(lines[0]["points"][0]["x"].get<double>(), 9e6);
+  EXPECT_DOUBLE_EQ(lines[0]["points"][1]["y"].get<double>(), -30.0);
+  // The imported line reaches the frames of the stream.
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits");
+  });
+  ASSERT_TRUE(header.has_value());
+  ASSERT_EQ((*header)["measure"]["limits"]["lines"].size(), 1U);
+  EXPECT_EQ((*header)["measure"]["limits"]["lines"][0]["id"], "L1");
+  // The JSON export returns the line as its measure.set object; the CSV export its points with the header row.
+  manager->request(client, request(++id, "measure.limit.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "L1"}}));
+  auto const json_answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(json_answer.has_value());
+  auto const exported = nlohmann::json::parse(limit_file_text((*json_answer)["result"]["file"]));
+  EXPECT_EQ(exported["id"], "L1");
+  EXPECT_EQ(exported["unit"], "dBm");
+  ASSERT_EQ(exported["points"].size(), 2U);
+  EXPECT_DOUBLE_EQ(exported["points"][0]["y"].get<double>(), -10.0);
+  manager->request(client, request(++id, "measure.limit.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "L1"}, {"format", "csv"}}));
+  auto const csv_answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(csv_answer.has_value());
+  EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]),
+            "# unit=dBm interp=lin kind=upper\nx,y\n9e+06,-10\n1.1e+08,-30\n");
+  // An unknown id is refused with its reason.
+  manager->request(client, request(++id, "measure.limit.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "L9"}}));
+  auto const missing = wait_answer(*manager, client, id);
+  ASSERT_TRUE(missing.has_value());
+  EXPECT_EQ((*missing)["error"]["code"], "bad_request");
+  EXPECT_EQ((*missing)["error"]["message"], "the stream has no limit line L9");
+}
+
+TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 70;
+  // A line of measure.set stands first; the JSON import replaces it by id and appends a second.
+  manager->request(client, request(++id, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  auto const flat = [](std::string const &id, std::string const &kind, double level) {
+    nlohmann::json points = nlohmann::json::array();
+    points.push_back(nlohmann::json{{"x", 0}, {"y", level}});
+    points.push_back(nlohmann::json{{"x", 2e9}, {"y", level}});
+    return nlohmann::json{{"id", id}, {"kind", kind}, {"unit", "dBm"}, {"points", points}};
+  };
+  auto const replaced = nlohmann::json::array({flat("L1", "lower", -60.0), flat("L2", "upper", -20.0)});
+  manager->request(client, request(++id, "measure.limit.import",
+                                   {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(replaced.dump())}}));
+  auto const answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const &lines = (*answer)["result"]["limits"];
+  ASSERT_EQ(lines.size(), 2U);
+  EXPECT_EQ(lines[0]["id"], "L1");
+  EXPECT_EQ(lines[0]["kind"], "lower"); // the imported L1 replaced the set one
+  EXPECT_EQ(lines[1]["id"], "L2");
+  // A line that breaks a rule is refused with the rule's reason, and the settings stay as they were.
+  manager->request(client, request(++id, "measure.limit.import",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"file", limit_file(R"({"id": "L3", "kind": "upper", "unit": "dB", "relative": true, "reference": "m9", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})")}}));
+  auto const refused = wait_answer(*manager, client, id);
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ((*refused)["error"]["code"], "bad_request");
+  EXPECT_EQ((*refused)["error"]["message"], "limit L3: reference names no marker");
+}
+
+// The parser of the untrusted limit files refuses every shape it cannot parse, with a clear reason
+// (doc/protocol.md#limit-files); the shapes are the fuzz targets' feed, kept as regression cases.
+TEST_F(Server, LimitImportRefusesMalformedFiles) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  std::string many_points = "# unit=dBm interp=lin\nx,y\n";
+  for (int index = 0; index < 257; ++index) {
+    many_points += std::format("{},0\n", index);
+  }
+  std::string too_large = "# unit=dBm interp=lin\nx,y\n";
+  while (too_large.size() <= 65536) {
+    too_large += "1e6,-1\n";
+  }
+  std::string nine_lines = "[";
+  for (int index = 0; index < 9; ++index) {
+    nine_lines += std::format(R"({{"id": "L{}", "kind": "upper", "unit": "dBm", "points": [{{"x": 0, "y": 0}}, {{"x": 1, "y": 0}}]}}{})",
+                              index, index == 8 ? "" : ",");
+  }
+  nine_lines += "]";
+  std::vector<std::pair<std::string, std::string>> const refused = {
+      {"", "the CSV needs a header row"},
+      {"not a limit file", "the CSV needs a header row"},
+      {"{ broken", "the file is not JSON"},
+      {"[1, 2]", "a limit is not an object of the fields of doc/protocol.md#layer-2"},
+      {R"({"id": "L1", "kind": "sometimes", "unit": "dBm", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})",
+       "limit L1: kind is not upper or lower"},
+      {R"({"id": "L1", "kind": "upper", "interp": "cubic", "unit": "dBm", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})",
+       "limit L1: interp is not lin or log"},
+      {"# unit=dBm interp=cubic\nx,y\n1,2\n3,4\n", "the CSV header's interp is not lin or log"},
+      {"# unit=dBm interp=lin kind=sideways\nx,y\n1,2\n3,4\n", "the CSV header's kind is not upper or lower"},
+      {"# interp=lin\nx,y\n1,2\n3,4\n", "the CSV needs a header row"},
+      {"# unit=dBm interp=lin\n1,2\n3,4\n", "the CSV row is not x,y"},
+      {"# unit=dBm interp=lin\nx,y\n1,2,3\n", "the CSV row is not x,y"},
+      {"# unit=dBm interp=lin\nx,y\na,b\n", "the CSV row is not x,y"},
+      {R"({"id": "L1", "kind": "upper", "unit": "dBm", "points": [{"x": 1}, {"y": 2}]})",
+       "limit L1: points are not {x, y} numbers"},
+      {R"({"id": "L1", "kind": "upper", "unit": "dBm", "points": [{"x": 0, "y": 0}]})",
+       "limit L1: a line needs at least 2 points"},
+      {R"({"id": "L1", "kind": "upper", "unit": "dBm", "points": [{"x": 1, "y": 0}, {"x": 0, "y": 0}]})",
+       "limit L1: the points are not ascending in x"},
+      {many_points, "limit L1: a line holds more than 256 points"},
+      {too_large, "the file is too large"},
+      {nine_lines, "more than 8 limit lines"},
+  };
+  int id = 80;
+  for (auto const &[file, reason] : refused) {
+    manager->request(client, request(++id, "measure.limit.import",
+                                     {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(file)}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value()) << file;
+    ASSERT_TRUE(answer->contains("error")) << file << " " << answer->dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file;
+    EXPECT_EQ((*answer)["error"]["message"], reason) << file;
+  }
+}
+
+TEST_F(Server, ASettingsFieldOfTheWrongTypeIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(90, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"stop_on_fail", "yes"}}));
+  auto const answer = wait_answer(*manager, client, 90);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "stop_on_fail is not a boolean");
+}
+
+TEST_F(Server, StopOnFailStopsTheContinuousRun) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // The failing line with stop on fail: the frame carries the failing verdict and the device's continuous run stops
+  // — the server writes the continuous parameter false, the way the Stop button does.
+  manager->request(client, request(90, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"limits", nlohmann::json::array({limit_params(-50.0)})},
+                                    {"stop_on_fail", true}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 90).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           !head["measure"]["limits"]["passed"].get<bool>();
+  });
+  ASSERT_TRUE(header.has_value());
+  // The stop shows in the server's cache: the value event may queue ahead of the failing frame, which a frame
+  // wait skips, so the read answers from the cache until the value says false.
+  auto const end = std::chrono::steady_clock::now() + limit;
+  bool stopped = false;
+  while (!stopped && std::chrono::steady_clock::now() < end) {
+    int const id = ++next_id;
+    manager->request(client, request(id, "device.read", {{"device", device}, {"ids", nlohmann::json::array()}}));
+    auto const answer = wait_answer(*manager, client, id, std::chrono::milliseconds(500));
+    if (answer.has_value() && (*answer)["result"].contains("values")) {
+      auto const &values = (*answer)["result"]["values"];
+      stopped = values.contains("continuous") && !values["continuous"].get<bool>();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  EXPECT_TRUE(stopped);
+}
+
 TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   ClientId const first = hello();
   ClientId const second = hello();

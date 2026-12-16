@@ -15,9 +15,11 @@ import {
   devTraces,
   encodeFile,
   memory_slots,
+  newLimit,
   shownTraces,
   type AnswerMarker,
   type DevTrace,
+  type LimitSetting,
   type StreamSettings,
   type TraceSetting,
 } from "./measure";
@@ -53,6 +55,7 @@ export class MeasureState {
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
   chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
+  hiddenLines = $state<Record<string, string[]>>({}); // the limit lines the plots do not draw, per stream
 
   /**
    * @param session the device session
@@ -263,6 +266,96 @@ export class MeasureState {
   toggleShow(stream: string, slot: string): void {
     const shown = this.shown[stream] ?? [];
     this.shown[stream] = shown.includes(slot) ? shown.filter((other) => other !== slot) : [...shown, slot];
+  }
+
+  /**
+   * Whether a limit line is drawn on the stream's plots; the hidden ones are not.
+   *
+   * @param stream the stream id
+   * @param id the line's id
+   *
+   * @return true while the line is shown
+   */
+  lineShown(stream: string, id: string): boolean {
+    return !(this.hiddenLines[stream] ?? []).includes(id);
+  }
+
+  /**
+   * Switches a limit line's draw switch.
+   *
+   * @param stream the stream id
+   * @param id the line's id
+   */
+  toggleLimitShown(stream: string, id: string): void {
+    const hidden = this.hiddenLines[stream] ?? [];
+    this.hiddenLines[stream] = hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id];
+  }
+
+  /**
+   * Adds an upper limit line across `from`…`to` (the window's ends, in the frame's x unit) in `unit`
+   * (doc/webui.md#layer-2); the server refuses more than eight lines and the refusal shows on the card.
+   *
+   * @param stream the stream id
+   * @param from the window's first x
+   * @param to the window's last x
+   * @param unit the line's unit, the channel's unit
+   */
+  addLimitLine(stream: string, from: number, to: number, unit: string): void {
+    const lines = this.of(stream).limits ?? [];
+    void this.update(stream, { limits: [...lines, newLimit(lines, from, to, unit)] });
+  }
+
+  /**
+   * Removes a limit line and sends the settings.
+   *
+   * @param stream the stream id
+   * @param id the line's id
+   */
+  removeLimitLine(stream: string, id: string): void {
+    void this.update(stream, { limits: (this.of(stream).limits ?? []).filter((line) => line.id !== id) });
+  }
+
+  /**
+   * Changes one limit line's fields and sends the settings.
+   *
+   * @param stream the stream id
+   * @param id the line's id
+   * @param patch the line's fields that change
+   */
+  patchLimitLine(stream: string, id: string, patch: Partial<LimitSetting>): void {
+    void this.update(stream, { limits: (this.of(stream).limits ?? []).map((line) => (line.id === id ? { ...line, ...patch } : line)) });
+  }
+
+  /**
+   * Imports a limit line file (doc/protocol.md#limit-files); the answer's effective line list replaces the stored ones.
+   *
+   * @param stream the stream id
+   * @param file the file the Import input gave
+   *
+   * @return the request's promise
+   */
+  async importLimits(stream: string, file: File): Promise<void> {
+    const answer = await this.ask<{ limits?: LimitSetting[] }>("measure.limit.import", { stream, file: { base64: await encodeFile(file) } });
+    if (answer?.limits !== undefined) {
+      const held = this.streams[stream] ?? emptySettings();
+      this.streams[stream] = { ...held, limits: answer.limits };
+    }
+  }
+
+  /**
+   * Exports one limit line: the answer's bytes download under the line's name and the format's extension.
+   *
+   * @param stream the stream id
+   * @param id the line's id
+   * @param format the file format, `json` or `csv`
+   *
+   * @return the request's promise
+   */
+  async exportLimit(stream: string, id: string, format: "json" | "csv"): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.limit.export", { stream, id, format });
+    if (answer?.file !== undefined) {
+      download(answer.file.base64, `${id}.${format}`);
+    }
   }
 
   /**

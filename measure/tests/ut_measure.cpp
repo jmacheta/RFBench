@@ -1560,4 +1560,373 @@ TEST(Measure, TheInputWarningIsNoneWithoutAMaximumOrADbmChannel) {
   EXPECT_DOUBLE_EQ(warning->level, 15.0);
 }
 
+// The limit lines of doc/measurement.md#limit-lines: the evaluation runs on the processor's frames.
+
+rfbench::measure::LimitSpec limit_line(std::string id, std::vector<rfbench::measure::LimitPoint> points,
+                                       std::string unit = "dBm") {
+  return rfbench::measure::LimitSpec{.id = std::move(id),
+                                     .name = "",
+                                     .kind = rfbench::measure::LimitKind::upper,
+                                     .interp = rfbench::measure::LimitInterp::lin,
+                                     .unit = std::move(unit),
+                                     .channel = "",
+                                     .trace_no = 1,
+                                     .relative = false,
+                                     .reference = "",
+                                     .points = std::move(points)};
+}
+
+Settings with_limits(std::vector<rfbench::measure::LimitSpec> limits) {
+  Settings settings;
+  settings.limits = std::move(limits);
+  return settings;
+}
+
+// The single line's result of a one-line report, or nullptr when the frame carries no such result.
+rfbench::measure::LimitResult const *only_line(rfbench::measure::Result const &result) {
+  if (!result.limits.has_value() || result.limits->lines.size() != 1U) {
+    return nullptr;
+  }
+  return result.limits->lines.data();
+}
+
+TEST(Measure, AnUpperLineFailsWhereTheLevelIsAboveIt) {
+  // The flat −50 line under the −40 trace: every point fails by 10 dB, and the worst margin is the first one.
+  Processor processor{with_limits({limit_line("L1", {{0, -50}, {4, -50}})})};
+  auto const result = processor.process(frame({-40, -40, -40, -40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -10.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 0.0);
+  EXPECT_EQ(line->unit, "dBm");
+  ASSERT_EQ(line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 4.0);
+  EXPECT_FALSE(result->limits->passed);
+}
+
+TEST(Measure, ALowerLineFailsWhereTheLevelIsBelowIt) {
+  // The −50 lower line over the −40 trace passes with a 10 dB margin; the −30 line fails every point.
+  Settings lower = with_limits({limit_line("L1", {{0, -50}, {4, -50}})});
+  lower.limits[0].kind = rfbench::measure::LimitKind::lower;
+  Processor processor{std::move(lower)};
+  auto const result = processor.process(frame({-40, -40, -40, -40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, 10.0);
+  EXPECT_TRUE(line->ranges.empty());
+  EXPECT_TRUE(result->limits->passed);
+  Settings above = with_limits({limit_line("L1", {{0, -30}, {4, -30}})});
+  above.limits[0].kind = rfbench::measure::LimitKind::lower;
+  processor.configure(std::move(above));
+  auto const failed = processor.process(frame({-40, -40, -40, -40, -40}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(failed.has_value());
+  auto const *const second = only_line(*failed);
+  ASSERT_TRUE(second != nullptr);
+  EXPECT_FALSE(second->passed);
+  ASSERT_TRUE(second->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*second->worst_margin, -10.0);
+}
+
+TEST(Measure, TheWorstMarginIsTheSmallestOneWithItsX) {
+  // The line falls from −30 to −50 over the flat −40 trace: the margin falls from 10 to −10, and the failures are
+  // where the margin goes negative — x 3 and 4, one range.
+  Processor processor{with_limits({limit_line("L1", {{0, -30}, {4, -50}})})};
+  auto const result = processor.process(frame({-40, -40, -40, -40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -10.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 4.0);
+  ASSERT_EQ(line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 3.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 4.0);
+}
+
+TEST(Measure, LogInterpolationFollowsTheLogOfX) {
+  // The grid 1…1001 with the line (1, −40)…(1001, −60): at x 251 the log line stands at
+  // −40 − 20·log(251)/log(1001) ≈ −56 and the linear one at −45; the trace's −45 fails the log line by 11 dB and
+  // passes the linear one, so the worst margin tells the two interpolations apart.
+  std::vector<float> const values{-100, -45, -59, -50, -100};
+  Settings log_settings = with_limits({limit_line("L1", {{1, -40}, {1001, -60}})});
+  log_settings.limits[0].interp = rfbench::measure::LimitInterp::log;
+  Processor log_processor{std::move(log_settings)};
+  auto const log_result = log_processor.process(frame(values, "dBm", 1, 1, 1001), schema(), 1);
+  ASSERT_TRUE(log_result.has_value());
+  auto const *const log_line = only_line(*log_result);
+  ASSERT_TRUE(log_line != nullptr);
+  double const expected = -40.0 - (20.0 * (std::log(251.0) / std::log(1001.0))) + 45.0;
+  ASSERT_TRUE(log_line->worst_margin.has_value());
+  EXPECT_NEAR(*log_line->worst_margin, expected, 1e-9);
+  EXPECT_DOUBLE_EQ(log_line->worst_x, 251.0);
+  Processor lin_processor{with_limits({limit_line("L1", {{1, -40}, {1001, -60}})})};
+  auto const lin_result = lin_processor.process(frame(values, "dBm", 1, 1, 1001), schema(), 1);
+  ASSERT_TRUE(lin_result.has_value());
+  auto const *const lin = only_line(*lin_result);
+  ASSERT_TRUE(lin != nullptr);
+  ASSERT_TRUE(lin->worst_margin.has_value());
+  EXPECT_NEAR(*lin->worst_margin, -5.0, 1e-9); // the linear line at x 751: −55 over the −50
+}
+
+TEST(Measure, FailingRangesMergeAndCapAt32) {
+  // The failures at x 2–4 and 7 merge into two ranges; 100 points failing on two of every three cap the list at 32.
+  Processor processor{with_limits({limit_line("L1", {{0, 0}, {9, 0}})})};
+  auto const result = processor.process(frame({-1, -1, 1, 1, 1, -1, -1, 1, -1, -1}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  ASSERT_EQ(line->ranges.size(), 2U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 2.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 4.0);
+  EXPECT_DOUBLE_EQ(line->ranges[1].start, 7.0);
+  EXPECT_DOUBLE_EQ(line->ranges[1].end, 7.0);
+  std::vector<float> many(100, -1.0F);
+  for (std::size_t index = 0; index < many.size(); ++index) {
+    many[index] = index % 3 == 0 ? -1.0F : 1.0F;
+  }
+  Processor wide{with_limits({limit_line("L1", {{0, 0}, {99, 0}})})};
+  auto const capped = wide.process(frame(many), schema(), 1);
+  ASSERT_TRUE(capped.has_value());
+  auto const *const capped_line = only_line(*capped);
+  ASSERT_TRUE(capped_line != nullptr);
+  EXPECT_EQ(capped_line->ranges.size(), 32U);
+}
+
+TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
+  // The −10 dB relative line over the −30 reference level stands at −40: the −35 point fails by 5 dB, the −45 and
+  // −55 ones pass. Without the reference level in the provenance the line is skipped with a reason and the verdict
+  // stays pass.
+  device::Schema tags;
+  device::Parameter ref;
+  ref.id = "ref_level";
+  ref.type = device::Type::real;
+  ref.tag = "spectrum.ref_level";
+  tags.parameters = {ref};
+  auto const provenance = device::Values{{"ref_level", device::Value{-30.0}}};
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "ref_level";
+    return line;
+  }(limit_line("L1", {{0, -10}, {2, -10}}))});
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(frame({-35, -45, -55}, "dBm", 1, 0, 2, provenance), tags, 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -5.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 0.0);
+  EXPECT_EQ(line->unit, "dBm");
+  Processor without{processor.settings()};
+  auto const skipped = without.process(frame({-35, -45, -55}), tags, 1);
+  ASSERT_TRUE(skipped.has_value());
+  auto const *const second = only_line(*skipped);
+  ASSERT_TRUE(second != nullptr);
+  EXPECT_FALSE(second->evaluated);
+  EXPECT_EQ(second->reason, "no reference level in the provenance");
+  EXPECT_TRUE(skipped->limits->passed);
+}
+
+TEST(Measure, ARelativeLineOnALinearUnitChannelIsSkipped) {
+  // The relative line offsets dB from its reference; a channel in watts carries no dB scale, so the line is skipped
+  // with a reason and the verdict stays pass.
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "ref_level";
+    return line;
+  }(limit_line("L1", {{0, -10}, {2, -10}}))});
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(frame({0.001F, 0.002F, 0.003F}, "W", 1, 0, 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_FALSE(line->evaluated);
+  EXPECT_EQ(line->reason, "a relative line needs a dB-scale channel");
+  EXPECT_TRUE(result->limits->passed);
+}
+
+TEST(Measure, ARelativeLineFollowsAMarkerAndShiftsWithIt) {
+  // The −10 dB relative upper line referenced to marker m1: its points are offsets from the marker's point, so the
+  // line stands at the marker's x + 0…2 and 10 dB below it. When the tone moves to x 3 the marker and the line move.
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "m1";
+    return line;
+  }(limit_line("L1", {{0, -10}, {2, -10}}))});
+  settings.markers = {marker("m1", MarkerKind::peak)};
+  Processor processor{std::move(settings)};
+  auto const first = processor.process(frame({-60, -60, -40, -60, -60}), schema(), 1);
+  ASSERT_TRUE(first.has_value());
+  auto const *const first_line = only_line(*first);
+  ASSERT_TRUE(first_line != nullptr);
+  EXPECT_TRUE(first_line->evaluated);
+  ASSERT_TRUE(first_line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*first_line->worst_margin, -10.0); // the tone's point, 10 dB above the line
+  EXPECT_DOUBLE_EQ(first_line->worst_x, 2.0);
+  ASSERT_EQ(first_line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(first_line->ranges[0].start, 2.0);
+  EXPECT_DOUBLE_EQ(first_line->ranges[0].end, 2.0);
+  auto const second = processor.process(frame({-60, -60, -60, -40, -60}, "dBm", 2), schema(), 1);
+  ASSERT_TRUE(second.has_value());
+  auto const *const second_line = only_line(*second);
+  ASSERT_TRUE(second_line != nullptr);
+  EXPECT_DOUBLE_EQ(second_line->worst_x, 3.0); // the line shifted with the marker
+  ASSERT_EQ(second_line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(second_line->ranges[0].start, 3.0);
+}
+
+TEST(Measure, ARelativeLineSkipsAMarkerOnAnotherChannel) {
+  // The marker sits on trace[2]; the line's target is trace[1], so the marker's point is no reference for it and the
+  // line is skipped with a reason.
+  auto both = std::make_shared<Frame>(*frame({-60, -60, -40, -60, -60}));
+  both->channels.push_back(device::Channel{.id = "trace[2]", .unit = "V", .data = std::vector<float>{0.1F, 0.2F, 0.3F, 0.4F, 0.5F}});
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "m1";
+    return line;
+  }(limit_line("L1", {{0, -10}, {2, -10}}))});
+  settings.markers = {[](rfbench::measure::MarkerSpec one) {
+    one.channel = "trace[2]";
+    return one;
+  }(marker("m1", MarkerKind::peak))};
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(both, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_FALSE(line->evaluated);
+  EXPECT_EQ(line->reason, "the reference marker is on another channel");
+  EXPECT_TRUE(result->limits->passed);
+}
+
+TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
+  // The line's unit is not the trace's unit: skipped with a reason, never compared (doc/measurement.md#limit-lines).
+  Processor processor{with_limits({limit_line("L1", {{0, -50}, {4, -50}}, "dBµV")})};
+  auto const result = processor.process(frame({-40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_FALSE(line->evaluated);
+  EXPECT_EQ(line->reason, "the line's unit is not the trace's unit");
+  EXPECT_TRUE(result->limits->passed);
+}
+
+TEST(Measure, AComplexChannelIsComparedAtItsDbMagnitude) {
+  // The S-parameter's magnitude in dB (10·log10(re² + im²)) against the −10 dB line: the 0 dB point fails, the
+  // −20 and −40 ones pass; a line in another unit is skipped there with a reason.
+  auto const input = complex_frame({{0.1F, 0}, {1, 0}, {0.01F, 0}});
+  Processor processor{with_limits({limit_line("L1", {{0, -10}, {2, -10}}, "dB")})};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -10.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 1.0);
+  EXPECT_EQ(line->unit, "dB");
+  Processor other{with_limits({limit_line("L1", {{0, -10}, {2, -10}}, "dBm")})};
+  auto const skipped = other.process(input, schema(), 1);
+  ASSERT_TRUE(skipped.has_value());
+  auto const *const second = only_line(*skipped);
+  ASSERT_TRUE(second != nullptr);
+  EXPECT_FALSE(second->evaluated);
+  EXPECT_EQ(second->reason, "the line's unit is not dB on a complex channel");
+}
+
+TEST(Measure, PointsOutsideTheLineAreNotEvaluatedAndALineOutsideTheTraceCarriesNoVerdict) {
+  // The line covers x 0…1 of the 0…4 trace: only those two points count — extrapolating it to x 4 would fail them;
+  // a line beyond the trace's x range evaluates nothing and carries the reason.
+  Processor processor{with_limits({limit_line("L1", {{0, -30}, {1, -50}}),
+                                   limit_line("L2", {{100, -10}, {101, -10}})})};
+  auto const result = processor.process(frame({-40, -40, -40, -40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->limits.has_value());
+  ASSERT_EQ(result->limits->lines.size(), 2U);
+  auto const &line = result->limits->lines[0];
+  EXPECT_TRUE(line.evaluated);
+  ASSERT_TRUE(line.worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line.worst_margin, -10.0);
+  EXPECT_DOUBLE_EQ(line.worst_x, 1.0);
+  ASSERT_EQ(line.ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line.ranges[0].end, 1.0);
+  auto const &outside = result->limits->lines[1];
+  EXPECT_FALSE(outside.evaluated);
+  EXPECT_EQ(outside.reason, "the line's x range holds no trace point");
+  EXPECT_FALSE(result->limits->passed); // the first line fails, the second takes no part
+}
+
+TEST(Measure, TheLimitLinesAreChecked) {
+  // doc/protocol.md#layer-2: the limit lines' own rules are refused with their reasons.
+  std::vector<device::Id> const channels{"trace[1]"};
+  EXPECT_FALSE(rfbench::measure::check(with_limits({limit_line("L1", {{0, 0}, {1, 0}})}), channels).has_value());
+  Settings many = with_limits({});
+  for (std::size_t index = 0; index < 9; ++index) {
+    many.limits.push_back(limit_line("L" + std::to_string(index), {{0, 0}, {1, 0}}));
+  }
+  EXPECT_EQ(rfbench::measure::check(many, channels).value_or(""), "more than 8 limit lines");
+  Settings const twice = with_limits({limit_line("L1", {{0, 0}, {1, 0}}), limit_line("L1", {{0, 0}, {1, 0}})});
+  EXPECT_EQ(rfbench::measure::check(twice, channels).value_or(""), "a limit id is empty or used twice");
+  Settings const few = with_limits({limit_line("L1", {{0, 0}})});
+  EXPECT_EQ(rfbench::measure::check(few, channels).value_or(""), "limit L1: a line needs at least 2 points");
+  Settings const backward = with_limits({limit_line("L1", {{1, 0}, {0, 0}})});
+  EXPECT_EQ(rfbench::measure::check(backward, channels).value_or(""), "limit L1: the points are not ascending in x");
+  Settings const not_finite =
+      with_limits({limit_line("L1", {{0, 0}, {1, std::numeric_limits<double>::quiet_NaN()}})});
+  EXPECT_EQ(rfbench::measure::check(not_finite, channels).value_or(""), "limit L1: points are not {x, y} numbers");
+  Settings const log_zero = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.interp = rfbench::measure::LimitInterp::log;
+    return line;
+  }(limit_line("L1", {{0, 0}, {1, 0}}))});
+  EXPECT_EQ(rfbench::measure::check(log_zero, channels).value_or(""), "limit L1: log interpolation needs points above 0");
+  Settings const bad_trace = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.trace_no = 7;
+    return line;
+  }(limit_line("L1", {{0, 0}, {1, 0}}))});
+  EXPECT_EQ(rfbench::measure::check(bad_trace, channels).value_or(""), "limit L1: trace_no is not within 1-6");
+  Settings const bad_channel = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.channel = "trace[9]";
+    return line;
+  }(limit_line("L1", {{0, 0}, {1, 0}}))});
+  EXPECT_EQ(rfbench::measure::check(bad_channel, channels).value_or(""), "limit L1: the stream has no channel trace[9]");
+  Settings relative = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    return line;
+  }(limit_line("L1", {{0, 0}, {1, 0}}))});
+  EXPECT_EQ(rfbench::measure::check(relative, channels).value_or(""), "limit L1: a relative line's unit is dB");
+  relative.limits[0].unit = "dB";
+  EXPECT_EQ(rfbench::measure::check(relative, channels).value_or(""), "limit L1: a relative line needs a reference");
+  relative.limits[0].reference = "m9";
+  EXPECT_EQ(rfbench::measure::check(relative, channels).value_or(""), "limit L1: reference names no marker");
+  relative.limits[0].reference = "m1";
+  relative.markers = {marker("m1", MarkerKind::peak)};
+  EXPECT_FALSE(rfbench::measure::check(relative, channels).has_value());
+  relative.limits[0].reference = "ref_level"; // the reference level is a reference too, without a marker
+  EXPECT_FALSE(rfbench::measure::check(relative, channels).has_value());
+  Settings const absolute_reference = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.reference = "ref_level";
+    return line;
+  }(limit_line("L1", {{0, 0}, {1, 0}}))});
+  EXPECT_EQ(rfbench::measure::check(absolute_reference, channels).value_or(""),
+            "limit L1: an absolute line carries no reference");
+  // A limit line alone asks layer 2 for work.
+  EXPECT_TRUE(rfbench::measure::active(with_limits({limit_line("L1", {{0, 0}, {1, 0}})})));
+}
+
 } // namespace

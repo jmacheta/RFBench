@@ -16,6 +16,7 @@ export interface PlotSeries {
   values: Float64Array;
   dashed?: boolean;
   color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
+  stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
 }
 
 /** The plot data of one frame: the x values with their unit, and one series per channel. */

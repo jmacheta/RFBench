@@ -1,9 +1,11 @@
 /**
  * The badge state machine of doc/webui.md#screens: one stream's frames feed it, and it shows the `OVLD` badge while
  * the newest frame carries `overload` and for 1 s after, and the `input_warning` badge the same way, so a flickering
- * flag is still seen. The state is emitted only when it changes.
+ * flag is still seen. The state is emitted only when it changes. The `limits` verdict of the newest frame's `measure`
+ * header shows without a hold (doc/measurement.md#limit-lines).
  */
 
+import type { LimitsReport } from "./measure";
 import type { FrameHeader } from "./protocol";
 
 /** The input badge of one plot: the frame's `input_warning` with its level and the device's maximum, in dBm. */
@@ -17,10 +19,11 @@ export interface InputBadge {
 export interface BadgeState {
   overload: boolean;
   input: InputBadge | null;
+  limits: LimitsReport | null; // the newest frame's limit verdict, null when no frame carried one
 }
 
 /** No badges at all. */
-export const no_badges: BadgeState = { overload: false, input: null };
+export const no_badges: BadgeState = { overload: false, input: null, limits: null };
 
 /** The hold of doc/webui.md#screens: a badge stays this long after the last frame that carried its flag. */
 export const badge_hold_ms = 1000;
@@ -28,6 +31,22 @@ export const badge_hold_ms = 1000;
 // Two input badges are the same when their state, level and max are equal.
 function sameInput(a: InputBadge | null, b: InputBadge | null): boolean {
   return a === b || (a !== null && b !== null && a.state === b.state && a.level === b.level && a.max === b.max);
+}
+
+// Two limit verdicts are the same when their verdict and the numbers the badge's tooltip shows match, so a changing
+// margin reaches the screen but an unchanged report does not re-emit.
+function sameLimits(a: LimitsReport | null, b: LimitsReport | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  if (a.passed !== b.passed || a.lines.length !== b.lines.length) {
+    return false;
+  }
+  return a.lines.every((line, index) => {
+    const other = b.lines[index];
+    return other !== undefined && other.id === line.id && other.name === line.name && other.reason === line.reason &&
+      other.passed === line.passed && other.worst_margin === line.worst_margin && other.unit === line.unit;
+  });
 }
 
 /**
@@ -38,6 +57,7 @@ export class BadgeHold {
   #overloadUntil = 0;
   #inputUntil = 0;
   #input: InputBadge | null = null;
+  #limits: LimitsReport | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #emitted: BadgeState = no_badges;
   #emit: (state: BadgeState) => void;
@@ -64,6 +84,10 @@ export class BadgeHold {
       this.#input = { state: warning.state, level: warning.level, max: warning.max };
       this.#inputUntil = now + badge_hold_ms;
     }
+    const limits = (header as { measure?: { limits?: LimitsReport | null } }).measure?.limits ?? null;
+    if (limits !== null) {
+      this.#limits = limits; // the newest frame's verdict, shown without a hold
+    }
     this.refresh();
   }
 
@@ -78,13 +102,18 @@ export class BadgeHold {
     return {
       overload: now < this.#overloadUntil,
       input: now < this.#inputUntil ? this.#input : null,
+      limits: this.#limits,
     };
   }
 
   /** Emits the state when it changed and schedules the re-check of the earliest deadline still ahead. */
   refresh(): void {
     const next = this.state();
-    if (next.overload !== this.#emitted.overload || !sameInput(next.input, this.#emitted.input)) {
+    if (
+      next.overload !== this.#emitted.overload ||
+      !sameInput(next.input, this.#emitted.input) ||
+      !sameLimits(next.limits, this.#emitted.limits)
+    ) {
       this.#emitted = next;
       this.#emit(next);
     }

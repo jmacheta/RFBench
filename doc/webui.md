@@ -137,7 +137,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   corner while the newest frame of its stream carries `overload` and for 1 s after, so a flickering flag is still seen;
   its tooltip names the device. A frame's `input_warning` (doc/protocol.md#binary-frames,
   [measurement](measurement.md#input-warning)) shows an amber `INPUT` badge (`near`) or a red `INPUT MAX` badge (`over`)
-  beside `OVLD` with the same 1 s hold, its tooltip carrying the level and the maximum. The badges belong to the plot's
+  beside `OVLD` with the same 1 s hold, its tooltip carrying the level and the maximum. Beside them a `PASS` (green) or
+  `FAIL` (red) badge while the newest frame's `measure` header carries `limits` (doc/protocol.md#layer-2), its tooltip
+  naming the failing lines and their worst margins; the badge shows the newest frame's verdict, without a hold, and is
+  hidden while the stream holds no limit line. The
+  badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
   (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). Its canvas has one canvas pixel per device pixel across and as many
@@ -230,7 +234,16 @@ Nothing is device-specific: it works on every trace stream.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
   them (`lib/measure.ts`, `measurements`; today channel power, doc/measurement.md#measurements) plus their settings
   fields, and the newest frame's result of the chosen one with its unit. A measurement the server does not compute is
-  not listed; nothing is mock.
+  not listed; nothing is mock. Below it the **Limit lines** section (doc/measurement.md#limit-lines): **+ Add line**,
+  an **Import** button (a JSON or CSV file, `measure.limit.import`), and one collapsible section per line — its name,
+  a summary of readable labels (`Upper · T1 · dBm · 2 points`), a show switch (which lines the plots draw, browser-side
+  per session, like the traces' Show switches) and a trash — and inside: the kind (Upper, Lower), the trace
+  (`T1`–`T6`), the interpolation (Linear, Log), the unit, the reference (None, Reference level, or a marker of the
+  stream — relative lines, `dB` offsets), a point table (one row per point: the x in an SI text field of the frame's x
+  unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
+  (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
+  `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
+  corner). A refusal shows as the chip's error; the computations stay in the server.
 - **Trace layout** (tile setting `trace_layout`): a tile of the trace view has a layout switch in the plot's caption —
   **overlay** (every shown trace on one plot, the default) or **split** (one plot per shown trace, stacked, the same x
   axis and x zoom: the plots share the x scale, so zooming one moves the others). A horizontal drag that starts away
@@ -277,7 +290,13 @@ Nothing is device-specific: it works on every trace stream.
   A shown memory is drawn beside the live trace as a dashed line in its own colour with its name
   (MEM1–MEM4) when its x axis equals the shown frame's — the same check as the trace math's axis rule — and is not drawn
   otherwise; the plot container carries `data-memory` listing the shown slots, `data-series` counting the series it
-  draws and `data-marker-pos` giving every marker's drawn point in canvas pixels (the specs drag a marker to it); under
+  draws and `data-marker-pos` giving every marker's drawn point in canvas pixels (the specs drag a marker to it);
+  a shown limit line (doc/measurement.md#limit-lines) is drawn as a dashed line in its verdict's colour — green while
+  the newest frame's `limits` result passes it, red while it fails, grey while the frame carries no verdict for it —
+  interpolated on the frame's x grid; the overlay
+  draws every shown line of the stream and the split layout the lines whose trace is the plot's; a relative line is
+  drawn at its offsets from its reference (the browser draws the geometry — the verdict, the margins and the ranges are
+  the server's), and a line whose reference the frame does not resolve is not drawn; under
   an applied math (`memory_math` with an empty reason) no memory is drawn and the plot's level axis
   scales to the result (a difference around 0 dB, not a level) instead of the device's fixed axis. A device trace whose
   master switch is off is not drawn raw either, on a frame the processor did not process. A marker on a memory
@@ -289,7 +308,8 @@ Nothing is device-specific: it works on every trace stream.
   (`Δ −2,5 MHz / −72,0 dB`), the two crossings and the bandwidth of an N dB down marker (`99,985 MHz – 100,015 MHz,
   BW 30 kHz`), the density of a noise marker (`−163,7 dBm/Hz`), and `⚠` with the warnings of a found marker — one line under the markers when every found marker carries the same warning, else on each line; a marker
   the frame did not find reads `not found — <warnings>`, and a stream without a marker on shows nothing at all — no
-  `no marker` box. The corner is
+  `no marker` box. When the frame carries `limits`, one `Limits` line stands under the markers: the smallest worst
+  margin of the evaluated lines with its unit (`−2,3 dB`), red while the verdict fails. The corner is
   pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
@@ -442,10 +462,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   shown traces toggled per session, the marker's trace number and trace select —, the
   memory settings — the shown slots toggled per session, the file of a stored slot kept per
   session and stream, the marker's trace select, the provenance line's memory part
-  — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
+  —, the limit lines — the new line's id and defaults, the summary, the point sampling with its lin and log
+  interpolation and the relative offsets — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
-  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
+  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change, the `limits` verdict shows without a hold), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
   Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
@@ -523,6 +544,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   when clean again, and the input warning shows the amber `INPUT` and the red `INPUT MAX` badges with the level and
   the maximum in their tooltips, with the screenshots `test-results/q17-ovld.png`, `q17-input-near.png` and
   `q17-input-over.png`;
+  `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
+  line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
+  imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.

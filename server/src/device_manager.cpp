@@ -246,7 +246,8 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
     return;
   }
   if (method == "measure.set" || method == "measure.reset" || method == "measure.store" || method == "measure.clear" ||
-      method == "measure.save" || method == "measure.load") {
+      method == "measure.save" || method == "measure.load" || method == "measure.limit.import" ||
+      method == "measure.limit.export") {
     do_measure(client, who, id, method, device_id, params, log);
     return;
   }

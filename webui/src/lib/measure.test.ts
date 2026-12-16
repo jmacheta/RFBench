@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, deleteMarker, detectorParameter, devTraces, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurements, measureSegments, memorySummary, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurements, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -545,5 +545,58 @@ describe("measure header", () => {
   it("lists the measurements layer 2 computes, with their settings fields", () => {
     expect(measurements.map((descriptor) => descriptor.id)).toEqual(["channel_power"]);
     expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
+  });
+});
+
+// A limit line across 1–2 MHz from −40 to −20 dBm, upper and linear by default.
+function limit(over: Partial<LimitSetting> = {}): LimitSetting {
+  return { id: "L1", kind: "upper", points: [{ x: 1e6, y: -40 }, { x: 2e6, y: -20 }], interp: "lin", unit: "dBm", ...over };
+}
+
+describe("limit lines", () => {
+  it("names the next line after the highest number in use", () => {
+    expect(nextLimitId([])).toBe("L1");
+    expect(nextLimitId([limit(), { ...limit(), id: "L3" }])).toBe("L4");
+    expect(nextLimitId([{ ...limit(), id: "span" }])).toBe("L1");
+  });
+  it("makes a new upper line at 0 across the window", () => {
+    expect(newLimit([limit()], 9e6, 1e7, "dBm")).toEqual({ id: "L2", kind: "upper", interp: "lin", unit: "dBm", points: [{ x: 9e6, y: 0 }, { x: 1e7, y: 0 }] });
+  });
+  it("summarises a line by kind, trace, unit and point count", () => {
+    expect(limitSummary(limit())).toBe("Upper · T1 · dBm · 2 points");
+    expect(limitSummary(limit({ kind: "lower", trace_no: 3, points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }] }))).toBe("Lower · T3 · dBm · 3 points");
+    expect(limitSummary(limit({ relative: true, reference: "ref_level" }))).toBe("Upper · T1 · dBm · 2 points · rel. ref level");
+    expect(limitSummary(limit({ relative: true, reference: "M2" }))).toBe("Upper · T1 · dBm · 2 points · rel. M2");
+  });
+  it("samples a linear line at the frame x and stops at its range", () => {
+    expect(sampleLimitLine(limit(), [1, 1.5, 2, 2.5], "MHz")).toEqual([-40, -30, -20, NaN]);
+  });
+  it("samples a log line in the log of x and refuses x at or below 0", () => {
+    const log = limit({ points: [{ x: 1e6, y: -40 }, { x: 1e7, y: -20 }], interp: "log" });
+    expect(sampleLimitLine(log, [1, 10], "MHz")).toEqual([-40, -20]);
+    expect(sampleLimitLine(log, [1e5, 10], "MHz")).toEqual([NaN, -20]); // outside the line's range
+    expect(sampleLimitLine(limit({ points: [{ x: 0, y: -40 }, { x: 1e7, y: -20 }], interp: "log" }), [1], "MHz")).toEqual([NaN]); // a log line cannot start at 0
+  });
+  it("moves a relative line with its reference", () => {
+    const line = limit({ points: [{ x: 0, y: 0 }, { x: 1e6, y: 0 }], relative: true, reference: "M1" });
+    expect(sampleLimitLine(line, [1, 2, 0.5], "MHz", 1e6, -10)).toEqual([-10, -10, NaN]);
+  });
+  it("takes the readout corner's worst margin from the evaluated lines", () => {
+    expect(worstLimit(null)).toBe(null);
+    const report = {
+      passed: false,
+      lines: [
+        { id: "L1", name: "", reason: "the line's unit is not the trace's unit" },
+        { id: "L2", name: "", reason: "", passed: true, worst_margin: -3, worst_x: 1e6, ranges: [], unit: "dBm" },
+        { id: "L3", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 2e6, ranges: [[2e6, 2e6] as [number, number]], unit: "dBm" },
+      ],
+    };
+    expect(worstLimit(report)).toEqual({ passed: false, worst: -10, unit: "dBm" });
+    expect(worstLimit({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toBe(null);
+  });
+  it("names the failing lines in the badge's tooltip", () => {
+    expect(limitTooltip({ passed: true, lines: [] })).toBe("limit lines pass");
+    expect(limitTooltip({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 0, ranges: [], unit: "dBm" }] })).toBe("L1 fails −10,0 dBm");
+    expect(limitTooltip({ passed: false, lines: [{ id: "L2", name: "mask", reason: "", passed: false, worst_x: 0, ranges: [], unit: "" }] })).toBe("mask fails");
   });
 });

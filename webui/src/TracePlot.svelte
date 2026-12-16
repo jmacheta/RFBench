@@ -5,7 +5,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
-  import { cornerRows, frameX, type MarkerSetting } from "./lib/measure";
+  import { cornerRows, frameX, type LimitCorner, type MarkerSetting } from "./lib/measure";
   import { formatQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import type { PlotUnit } from "./lib/plot";
@@ -23,6 +23,7 @@
     markers,
     activeId,
     frameXUnit,
+    limits,
     onDown,
     onMove,
     onUp,
@@ -39,6 +40,7 @@
     markers: MarkerSetting[];
     activeId: string;
     frameXUnit: string;
+    limits?: LimitCorner | null; // the drawn frame's worst limit margin for the readout corner, null when none
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onUp: (id: string, x: number | null, dragged: boolean) => void;
@@ -92,7 +94,7 @@
     const key = [
       current.key,
       current.data.xUnit,
-      ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}`),
+      ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}:${series.stroke ?? ""}`),
       current.axis === null ? "auto" : `${current.axis.min},${current.axis.max}`,
       scheme,
     ].join("|");
@@ -193,7 +195,7 @@
         {},
         ...data.series.map((series, index) => ({
           label: series.id,
-          stroke: plotColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8"),
+          stroke: series.stroke ?? plotColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8"),
           width: 1,
           ...(series.dashed === true ? { dash: [4, 4] } : {}),
         })),
@@ -407,7 +409,7 @@
   ></div>
   <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
   <PlotBadges {session} streamId={streamId} left="84px" />
-  <ReadoutCorner rows={corner} />
+  <ReadoutCorner rows={corner} limits={limits} />
 </div>
 
 <style>

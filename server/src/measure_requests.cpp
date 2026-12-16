@@ -1,10 +1,14 @@
 // Layer 2 in the server (doc/measurement.md, doc/protocol.md#layer-2): measure.set and measure.reset keep one
 // measure::Processor per client and stream, and the frame fan-out sends a client with settings its own processed frame.
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <complex>
+#include <format>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -50,6 +54,16 @@ constexpr std::array<std::pair<std::string_view, measure::MarkerKind>, 8> marker
     {"ndb", measure::MarkerKind::ndb},
     {"noise", measure::MarkerKind::noise},
 }};
+// The protocol names of the limit line kinds and interpolations, and the largest limit file (doc/protocol.md#limit-files).
+constexpr std::array<std::pair<std::string_view, measure::LimitKind>, 2> limit_kinds{{
+    {"upper", measure::LimitKind::upper},
+    {"lower", measure::LimitKind::lower},
+}};
+constexpr std::array<std::pair<std::string_view, measure::LimitInterp>, 2> limit_interps{{
+    {"lin", measure::LimitInterp::lin},
+    {"log", measure::LimitInterp::log},
+}};
+constexpr std::size_t max_limit_file_bytes = 65536;
 
 /**
  * Looks a protocol name up in a table.
@@ -193,6 +207,281 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
 }
 
 /**
+ * One limit line of a measure.set `limits` list or a limit file's JSON.
+ *
+ * @param json the line object
+ * @param why the reason when it is refused
+ *
+ * @return the line, or nullopt with why set
+ */
+std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::string &why) {
+  measure::LimitSpec line;
+  std::string kind;
+  std::string interp = "lin"; // the absent field reads as its default
+  if (!json.is_object() || !read_string(json, "id", line.id) || !read_string(json, "kind", kind) ||
+      !read_string(json, "interp", interp) || !read_string(json, "name", line.name) ||
+      !read_string(json, "unit", line.unit) || !read_string(json, "channel", line.channel) ||
+      !read_string(json, "reference", line.reference) || !read_bool(json, "relative", line.relative)) {
+    why = "a limit is not an object of the fields of doc/protocol.md#layer-2";
+    return std::nullopt;
+  }
+  auto const kind_found = lookup(limit_kinds, kind);
+  if (!kind_found.has_value()) {
+    why = "limit " + line.id + ": kind is not upper or lower";
+    return std::nullopt;
+  }
+  line.kind = kind_found.value();
+  auto const interp_found = lookup(limit_interps, interp);
+  if (!interp_found.has_value()) {
+    why = "limit " + line.id + ": interp is not lin or log";
+    return std::nullopt;
+  }
+  line.interp = interp_found.value();
+  if (auto const points = json.find("points"); points != json.end()) {
+    if (!points->is_array()) {
+      why = "limit " + line.id + ": points are not {x, y} numbers";
+      return std::nullopt;
+    }
+    for (auto const &point : *points) {
+      double point_x = 0;
+      double point_y = 0;
+      if (!point.is_object() || !point.contains("x") || !point.contains("y") || !read_number(point, "x", point_x) ||
+          !read_number(point, "y", point_y)) {
+        why = "limit " + line.id + ": points are not {x, y} numbers";
+        return std::nullopt;
+      }
+      line.points.push_back(measure::LimitPoint{.x = point_x, .y = point_y});
+    }
+  }
+  if (auto const trace_no = json.find("trace_no"); trace_no != json.end()) {
+    std::int64_t const number = trace_no->is_number_integer() ? trace_no->get<std::int64_t>() : 0;
+    if (number < 1 || number > last_trace) {
+      why = "limit " + line.id + ": trace_no is not within 1-6";
+      return std::nullopt;
+    }
+    line.trace_no = static_cast<std::uint8_t>(number);
+  }
+  return line;
+}
+
+/**
+ * One CSV limit line (doc/protocol.md#limit-files): a `#` header row with the unit and the interpolation, the `x,y`
+ * row and one `x,y` row per point.
+ *
+ * @param text the file
+ * @param why the reason when it is refused
+ *
+ * @return the line without an id, or nullopt with why set
+ */
+std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::string &why) {
+  measure::LimitSpec line;
+  std::vector<std::string> rows;
+  std::istringstream stream{text};
+  std::string row;
+  while (std::getline(stream, row)) {
+    if (!row.empty() && row.back() == '\r') {
+      row.pop_back();
+    }
+    if (std::ranges::all_of(row, [](char character) { return character == ' ' || character == '\t'; })) {
+      continue; // blank rows carry nothing
+    }
+    rows.push_back(row);
+  }
+  if (rows.empty() || !rows.front().starts_with("#")) {
+    why = "the CSV needs a header row";
+    return std::nullopt;
+  }
+  std::string kind = "upper";
+  std::string interp;
+  {
+    // The header's tokens are space-separated `key=value` pairs.
+    std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
+    std::string token;
+    while (header >> token) {
+      auto const separator = token.find('=');
+      if (separator == std::string::npos) {
+        continue;
+      }
+      auto const key = token.substr(0, separator);
+      auto const value = token.substr(separator + 1);
+      if (key == "unit") {
+        line.unit = value;
+      } else if (key == "interp") {
+        interp = value;
+      } else if (key == "kind") {
+        kind = value;
+      }
+    }
+  }
+  if (line.unit.empty() || interp.empty()) {
+    why = "the CSV needs a header row";
+    return std::nullopt;
+  }
+  auto const interp_found = lookup(limit_interps, interp);
+  if (!interp_found.has_value()) {
+    why = "the CSV header's interp is not lin or log";
+    return std::nullopt;
+  }
+  line.interp = interp_found.value();
+  auto const kind_found = lookup(limit_kinds, kind);
+  if (!kind_found.has_value()) {
+    why = "the CSV header's kind is not upper or lower";
+    return std::nullopt;
+  }
+  line.kind = kind_found.value();
+  if (rows.size() < 2 || rows[1] != "x,y") {
+    why = "the CSV row is not x,y";
+    return std::nullopt;
+  }
+  for (auto it = rows.begin() + 2; it != rows.end(); ++it) {
+    auto const comma = it->find(',');
+    if (comma == std::string::npos) {
+      why = "the CSV row is not x,y";
+      return std::nullopt;
+    }
+    double point_x = 0;
+    double point_y = 0;
+    auto const x_text = std::string_view{*it}.substr(0, comma);
+    auto const y_text = std::string_view{*it}.substr(comma + 1);
+    const auto *const x_end = std::from_chars(x_text.data(), x_text.data() + x_text.size(), point_x).ptr;
+    const auto *const y_end = std::from_chars(y_text.data(), y_text.data() + y_text.size(), point_y).ptr;
+    if (x_end != x_text.data() + x_text.size() || y_end != y_text.data() + y_text.size()) {
+      why = "the CSV row is not x,y";
+      return std::nullopt;
+    }
+    line.points.push_back(measure::LimitPoint{.x = point_x, .y = point_y});
+  }
+  return line;
+}
+
+/**
+ * Gives every imported line that carries no id the lowest free one among the stream's lines and the other imported
+ * ones (doc/protocol.md#limit-files).
+ *
+ * @param imported the imported lines, given their ids in place
+ * @param existing the stream's lines the ids must stay free of
+ */
+void fill_free_ids(std::vector<measure::LimitSpec> &imported, std::vector<measure::LimitSpec> const &existing) {
+  auto const used = [&existing, &imported](std::string const &id) {
+    return std::ranges::any_of(existing, [&id](measure::LimitSpec const &line) { return line.id == id; }) ||
+           std::ranges::any_of(imported, [&id](measure::LimitSpec const &line) { return line.id == id; });
+  };
+  for (auto &line : imported) {
+    if (!line.id.empty()) {
+      continue;
+    }
+    for (std::size_t number = 1;; ++number) {
+      std::string const id = "L" + std::to_string(number);
+      if (!used(id)) {
+        line.id = id;
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * The lines of a limit file, JSON or CSV by its first non-blank byte; a line without an id takes the lowest free
+ * one among the stream's lines and the imported ones (doc/protocol.md#limit-files).
+ *
+ * @param text the file
+ * @param existing the stream's lines, for the free ids
+ * @param why the reason when the file is refused
+ *
+ * @return the imported lines, or nullopt with why set
+ */
+std::optional<std::vector<measure::LimitSpec>> parse_limit_file(std::string const &text,
+                                                                 std::vector<measure::LimitSpec> const &existing,
+                                                                 std::string &why) {
+  std::vector<measure::LimitSpec> imported;
+  std::size_t first = 0;
+  while (first < text.size() && (text[first] == ' ' || text[first] == '\t' || text[first] == '\n' || text[first] == '\r')) {
+    ++first;
+  }
+  if (first < text.size() && (text[first] == '{' || text[first] == '[')) {
+    auto const json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_discarded()) {
+      why = "the file is not JSON";
+      return std::nullopt;
+    }
+    if (json.is_object()) {
+      auto line = parse_limit(json, why);
+      if (!line.has_value()) {
+        return std::nullopt;
+      }
+      imported.push_back(std::move(line.value()));
+    } else if (json.is_array()) {
+      for (auto const &entry : json) {
+        auto line = parse_limit(entry, why);
+        if (!line.has_value()) {
+          return std::nullopt;
+        }
+        imported.push_back(std::move(line.value()));
+      }
+    }
+  } else {
+    auto line = parse_limit_csv(text, why);
+    if (!line.has_value()) {
+      return std::nullopt;
+    }
+    imported.push_back(std::move(line.value()));
+  }
+  fill_free_ids(imported, existing);
+  return imported;
+}
+
+/**
+ * The JSON of one limit line: its `measure.set` fields, as the `measure.limit.import` answer and the JSON export
+ * carry it (doc/protocol.md#limit-files).
+ *
+ * @param line the line
+ *
+ * @return the object
+ */
+nlohmann::json limit_answer_json(measure::LimitSpec const &line) {
+  nlohmann::json points = nlohmann::json::array();
+  for (auto const &point : line.points) {
+    points.push_back(nlohmann::json{{"x", point.x}, {"y", point.y}});
+  }
+  nlohmann::json out{{"id", line.id},
+                     {"kind", line.kind == measure::LimitKind::upper ? "upper" : "lower"},
+                     {"points", std::move(points)},
+                     {"interp", line.interp == measure::LimitInterp::lin ? "lin" : "log"},
+                     {"unit", line.unit}};
+  if (!line.name.empty()) {
+    out["name"] = line.name;
+  }
+  if (!line.channel.empty()) {
+    out["channel"] = line.channel;
+  }
+  if (line.trace_no != 1) {
+    out["trace_no"] = line.trace_no;
+  }
+  if (line.relative) {
+    out["relative"] = true;
+    out["reference"] = line.reference;
+  }
+  return out;
+}
+
+/**
+ * The CSV export of one limit line (doc/protocol.md#limit-files).
+ *
+ * @param line the line
+ *
+ * @return the file text
+ */
+std::string limit_csv(measure::LimitSpec const &line) {
+  std::string out = std::format("# unit={} interp={} kind={}\nx,y\n", line.unit,
+                                line.interp == measure::LimitInterp::lin ? "lin" : "log",
+                                line.kind == measure::LimitKind::upper ? "upper" : "lower");
+  for (auto const &point : line.points) {
+    out += std::format("{},{}\n", point.x, point.y);
+  }
+  return out;
+}
+
+/**
  * One entry of a measure.set `traces` list.
  *
  * @param json the entry object
@@ -244,7 +533,7 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the settings parser keeps every field's check in one place, so a refusal names its field
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
   measure::Settings settings{.traces = measure::default_traces(), .markers = {}, .excursion = default_excursion,
-                             .memory_math = {}, .measurement = std::nullopt};
+                             .memory_math = {}, .measurement = std::nullopt, .limits = {}, .stop_on_fail = false};
   if (auto const traces = params.find("traces"); traces != params.end()) {
     if (!traces->is_array()) {
       why = "traces is not an array";
@@ -316,6 +605,24 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     settings.measurement = spec;
+  }
+  if (auto const limits = params.find("limits"); limits != params.end()) {
+    // The stream's limit lines (doc/measurement.md#limit-lines); check() refuses the lines' own rules.
+    if (!limits->is_array()) {
+      why = "limits is not an array";
+      return std::nullopt;
+    }
+    for (auto const &entry : *limits) {
+      auto line = parse_limit(entry, why);
+      if (!line.has_value()) {
+        return std::nullopt;
+      }
+      settings.limits.push_back(std::move(line.value()));
+    }
+  }
+  if (!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
+    why = "stop_on_fail is not a boolean";
+    return std::nullopt;
   }
   auto const markers = params.find("markers");
   if (markers == params.end()) {
@@ -453,6 +760,27 @@ nlohmann::json measure_header(measure::Result const &result) {
   }
   if (!result.memory_math.empty()) {
     body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
+  }
+  if (result.limits.has_value()) {
+    nlohmann::json lines = nlohmann::json::array();
+    for (auto const &line : result.limits->lines) {
+      nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
+      if (line.evaluated) {
+        entry["passed"] = line.passed;
+        if (line.worst_margin.has_value()) {
+          entry["worst_margin"] = line.worst_margin.value();
+        }
+        entry["worst_x"] = line.worst_x;
+        nlohmann::json ranges = nlohmann::json::array();
+        for (auto const &range : line.ranges) {
+          ranges.push_back(nlohmann::json{range.start, range.end});
+        }
+        entry["ranges"] = std::move(ranges);
+        entry["unit"] = line.unit;
+      }
+      lines.push_back(std::move(entry));
+    }
+    body["limits"] = nlohmann::json{{"passed", result.limits->passed}, {"lines", std::move(lines)}};
   }
   return nlohmann::json{{"measure", std::move(body)}};
 }
@@ -762,6 +1090,62 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
             }
           }
         }
+      } else if (method == "measure.limit.import" || method == "measure.limit.export") {
+        // The limit lines of the client's settings of the stream, or the defaults when it has no processor yet.
+        auto const held = entry.measures.find(key);
+        measure::Settings settings = held != entry.measures.end() ? held->second.settings() : measure::Settings{};
+        if (method == "measure.limit.import") {
+          auto const bytes = file_bytes(params, why);
+          if (bytes.has_value() && bytes->size() > max_limit_file_bytes) {
+            why = "the file is too large";
+          } else if (bytes.has_value()) {
+            auto const parsed = parse_limit_file(to_string(bytes.value()), settings.limits, why);
+            if (parsed.has_value()) {
+              for (auto const &line : parsed.value()) {
+                auto const same = std::ranges::find(settings.limits, line.id, &measure::LimitSpec::id);
+                if (same != settings.limits.end()) {
+                  *same = line; // a line whose id is held replaces it
+                } else {
+                  settings.limits.push_back(line);
+                }
+              }
+            }
+          }
+          if (why.empty()) {
+            if (auto refused = measure::check(settings, stream->channels); refused.has_value()) {
+              why = std::move(refused.value());
+            } else {
+              nlohmann::json lines = nlohmann::json::array();
+              for (auto const &line : settings.limits) {
+                lines.push_back(limit_answer_json(line));
+              }
+              result = nlohmann::json{{"limits", std::move(lines)}};
+              if (held != entry.measures.end()) {
+                held->second.configure(std::move(settings));
+              } else {
+                entry.measures.emplace(key, measure::Processor{std::move(settings)});
+              }
+            }
+          }
+        } else {
+          std::string id;
+          auto const asked = params.find("id");
+          if (asked == params.end() || !asked->is_string()) {
+            why = "id is not a string";
+          } else {
+            id = asked->get<std::string>();
+            auto const found = std::ranges::find_if(settings.limits, [&id](measure::LimitSpec const &line) { return line.id == id; });
+            std::string format = "json";
+            if (found == settings.limits.end()) {
+              why = "the stream has no limit line " + id;
+            } else if (!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+              why = "format is not json or csv";
+            } else {
+              std::string const file = format == "json" ? limit_answer_json(*found).dump() : limit_csv(*found);
+              result = nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}};
+            }
+          }
+        }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule of doc/measurement.md#markers
         if (auto refused = measure::check(settings.value(), stream->channels); refused.has_value()) {
@@ -794,6 +1178,25 @@ void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &clie
   std::erase_if(entry.memories, [&client](auto const &held) { return held.first.first == client; });
 }
 
+namespace {
+/**
+ * The reason of a failing limit report: the first failing line with its worst margin (doc/measurement.md#limit-lines).
+ *
+ * @param report the frame's limit results
+ *
+ * @return the reason text
+ */
+std::string fail_reason(measure::LimitsReport const &report) {
+  for (auto const &line : report.lines) {
+    if (line.evaluated && !line.passed) {
+      return "limit line " + line.id + (line.name.empty() ? "" : " (" + line.name + ")") + " failed, worst margin " +
+             std::format("{:.1f}", line.worst_margin.value_or(0.0)) + " " + line.unit;
+    }
+  }
+  return "a limit line failed";
+}
+} // namespace
+
 // The client's own processed frame, or null when it has no processor on the stream or the frame is not used; the
 // client's memory records the last frame layer 2 processed for it, before the trace math. `input_extra` carries the
 // frame's `input_warning` header field (doc/measurement.md#input-warning), merged into the `measure` header.
@@ -813,12 +1216,44 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     memory.last = measure::Memory::Slot{.frame = frame};
     return nullptr;
   }
+  // The stop on fail: a failing frame of a stream that asks for it stops the device's continuous run
+  // (doc/measurement.md#limit-lines).
+  if (auto const &limits = result->limits; limits.has_value() && !limits->passed &&
+                                         held->second.settings().stop_on_fail) {
+    stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
+  }
   memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = true};
   auto header = measure_header(result.value());
   if (input_extra.is_object()) {
     header.update(input_extra);
   }
   return std::make_shared<std::string const>(device::encode_frame(*result->frame, entry.id, header));
+}
+
+// The stop on fail of one stream: writes `false` to the parameter tagged `spectrum.continuous`, the way the Stop
+// button does, and does nothing when the device carries no writable boolean parameter of it or its value is false.
+void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
+  auto const parameter = std::ranges::find_if(entry.cache.schema.parameters, [](device::Parameter const &one) {
+    return one.tag == "spectrum.continuous";
+  });
+  if (parameter == entry.cache.schema.parameters.end() || parameter->access == device::Access::read ||
+      parameter->type != device::Type::boolean) {
+    return;
+  }
+  auto const value = std::ranges::find_if(entry.cache.values,
+                                          [&](auto const &one) { return one.first == parameter->id; });
+  if (value == entry.cache.values.end() || !std::holds_alternative<bool>(value->second) ||
+      !std::get<bool>(value->second)) {
+    return;
+  }
+  std::string const id = entry.id;
+  device::Values changes;
+  changes.emplace_back(parameter->id, device::Value{false});
+  entry.runner->write(std::move(changes),
+                      [id, stream, reason](device::Result<device::WriteReport> const &result) {
+                        logging::server_log(result ? device::Level::info : device::Level::warning,
+                                            (result ? "" : "the write failed: ") + id + " " + stream + ": " + reason);
+                      });
 }
 
 } // namespace rfbench::server

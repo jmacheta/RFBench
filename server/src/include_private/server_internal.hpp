@@ -432,6 +432,8 @@ public:
   [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
                                                    std::shared_ptr<device::Frame const> const &frame,
                                                    measure::Memory &memory, nlohmann::json const &input_extra);
+  // The stop on fail of one stream (doc/measurement.md#limit-lines): the write of the continuous parameter.
+  static void stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
