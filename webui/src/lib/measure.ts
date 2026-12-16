@@ -285,8 +285,18 @@ export interface MeasurementRow {
   value: string;
 }
 
-/** A number as the result table shows it: the prefix that keeps the mantissa in 1..999, then the unit. */
+/**
+ * A number as the result table shows it, with the decimal comma and U+2212 of the readout corner: a dB unit keeps 2
+ * decimals, `%` 3 significant digits and neither takes an SI prefix; any other unit takes the prefix that keeps the
+ * mantissa in 1..999.
+ */
 function quantity(value: number, unit: string): string {
+  if (unit.toLowerCase().includes("db")) {
+    return `${commaNumber(value.toFixed(2))} ${unit}`;
+  }
+  if (unit === "%") {
+    return `${commaNumber(Number(value.toPrecision(3)))} %`;
+  }
   const parts = formatParts(value, unit);
   return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
 }
@@ -295,6 +305,21 @@ function quantity(value: number, unit: string): string {
 function siText(value: number, unit: string): string {
   const parts = formatSI(value, unit);
   return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+}
+
+/**
+ * The headline value of the Measure chip's result table: an x-unit value (the OBW) in the SI form of the table's
+ * rows, a level in the table's level form.
+ *
+ * @param readout the frame's measurement result, or null when the frame carries none
+ *
+ * @return the text, an em dash when there is no value
+ */
+export function measurementValue(readout: MeasurementReadout | null): string {
+  if (readout === null || readout.value === undefined) {
+    return "—";
+  }
+  return readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit) : quantity(readout.value, readout.unit);
 }
 
 /**
@@ -326,10 +351,10 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
           ["lower", band.lower_power, band.lower_ratio],
           ["upper", band.upper_power, band.upper_ratio],
         ] as const) {
-          rows.push({
-            label: `${name} ${side}`,
-            value: power === undefined ? "no points" : `${quantity(power, readout.unit)} / ${ratio === undefined ? "" : quantity(ratio, "dBc")}`,
-          });
+          rows.push({ label: `${name} ${side}`, value: power === undefined ? "no points" : quantity(power, readout.unit) });
+          if (power !== undefined && ratio !== undefined) {
+            rows.push({ label: `${name} ${side} rel`, value: quantity(ratio, "dBc") });
+          }
         }
       });
       break;
@@ -339,7 +364,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         ["Lower", readout.lower],
         ["Upper", readout.upper],
         ["Centre", readout.centre],
-        ["Offset", readout.offset],
+        ["Centre offset", readout.offset],
       ] as const) {
         if (value !== undefined) {
           rows.push({ label, value: siText(value, xUnit) });
@@ -367,13 +392,11 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         rows.push({ label: "f0", value: siText(readout.fundamental_x, xUnit) });
       }
       for (const harmonic of readout.harmonics ?? []) {
-        rows.push({
-          label: `H${harmonic.n}`,
-          value:
-            harmonic.x !== undefined && harmonic.level !== undefined
-              ? `${siText(harmonic.x, xUnit)} / ${quantity(harmonic.level, "dBc")}`
-              : harmonic.reason,
-        });
+        if (harmonic.x !== undefined && harmonic.level !== undefined) {
+          rows.push({ label: `H${harmonic.n}`, value: siText(harmonic.x, xUnit) }, { label: `H${harmonic.n} level`, value: quantity(harmonic.level, "dBc") });
+        } else {
+          rows.push({ label: `H${harmonic.n}`, value: harmonic.reason });
+        }
       }
       if (readout.thd_percent !== undefined) {
         rows.push({ label: "THD", value: quantity(readout.thd_percent, "%") });
@@ -389,32 +412,30 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         ["Tone 2", readout.tone2_x, readout.tone2_power],
       ] as const) {
         if (x !== undefined && power !== undefined) {
-          rows.push({ label, value: `${siText(x, xUnit)} / ${quantity(power, readout.unit)}` });
+          rows.push({ label, value: siText(x, xUnit) }, { label: `${label} level`, value: quantity(power, readout.unit) });
         }
       }
       for (const [label, side] of [
-        ["IM3 lower", readout.im3_lower],
-        ["IM3 upper", readout.im3_upper],
+        ["lower", readout.im3_lower],
+        ["upper", readout.im3_upper],
       ] as const) {
         if (side === undefined) {
           continue;
         }
-        rows.push({
-          label,
-          value:
-            side.x !== undefined && side.power !== undefined
-              ? `${siText(side.x, xUnit)} / ${quantity(side.power, readout.unit)}`
-              : side.reason,
-        });
+        if (side.x !== undefined && side.power !== undefined) {
+          rows.push({ label: `IM3 ${label}`, value: siText(side.x, xUnit) }, { label: `IM3 ${label} lvl`, value: quantity(side.power, readout.unit) });
+        } else {
+          rows.push({ label: `IM3 ${label}`, value: side.reason });
+        }
         if (side.toi !== undefined) {
-          rows.push({ label: `TOI ${label.slice(4)}`, value: quantity(side.toi, readout.unit) });
+          rows.push({ label: `TOI ${label}`, value: quantity(side.toi, readout.unit) });
         }
       }
       break;
     }
     case "peak_table": {
       (readout.peaks ?? []).forEach((peak, index) => {
-        rows.push({ label: `P${index + 1}`, value: `${siText(peak.x, xUnit)} / ${quantity(peak.y, readout.unit)}` });
+        rows.push({ label: `P${index + 1}`, value: siText(peak.x, xUnit) }, { label: `P${index + 1} level`, value: quantity(peak.y, readout.unit) });
       });
       break;
     }

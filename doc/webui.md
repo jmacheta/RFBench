@@ -235,10 +235,11 @@ Nothing is device-specific: it works on every trace stream.
   them (`lib/measure.ts`, `measurements`; channel power, ACLR, OBW, CNR, harmonics, TOI and the peak table,
   doc/measurement.md#measurements) — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
   the Hz fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
-  one offset | bandwidth row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
+  one offset | width row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
   and the newest frame's result of the chosen one below them as a
   compact table (`lib/measure.ts`, `measurementRows`: one `label | value` row per result field of the kind, the value
-  carrying its unit),
+  carrying its unit; dB values with 2 decimals, `%` with 3 significant digits, neither with an SI prefix; a value
+  with a level, as of a harmonic or a peak, takes a second row), the optional Hz fields showing the placeholder `auto`,
   its headline value also in the readout corner. A measurement the server does not compute is
   not listed; nothing is mock. Below it the **Limit lines** section (doc/measurement.md#limit-lines): **+ Add line**,
   an **Import** button (a JSON or CSV file, `measure.limit.import`), and one collapsible section per line — its name,

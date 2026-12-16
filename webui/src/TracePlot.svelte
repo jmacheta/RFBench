@@ -247,9 +247,10 @@
       ctx.lineTo(x, u.bbox.top + u.bbox.height);
       ctx.stroke();
     }
-    ctx.fillStyle = trace;
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3 * ratio;
     for (const mark of art.marks) {
       const x = u.valToPos(mark.x, "x", true);
       const y = u.valToPos(mark.y, "y", true);
@@ -263,8 +264,13 @@
       ctx.lineTo(x, y + size);
       ctx.lineTo(x - size, y);
       ctx.closePath();
+      ctx.fillStyle = trace;
       ctx.fill();
-      ctx.fillText(mark.label, x, y - 2 * ratio - size);
+      // The name sits above the diamond in the text colour on a halo of the plot's background, so the trace line does not cross it.
+      ctx.strokeStyle = plotColor("--bg", "#ffffff");
+      ctx.strokeText(mark.label, x, y - 6 * ratio - size);
+      ctx.fillStyle = plotColor("--text", "#1b1f24");
+      ctx.fillText(mark.label, x, y - 6 * ratio - size);
     }
     ctx.restore();
   }

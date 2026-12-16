@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { formatParts, formatQuantity, formatSI, parseQuantity } from "./lib/format";
+  import { formatParts, formatSI, parseQuantity } from "./lib/format";
   import {
     defaultMeasurement,
     limitSummary,
     measurementRows,
+    measurementValue,
     measurements,
     measureOfFrame,
     type LimitSetting,
@@ -281,6 +282,7 @@
             id={`${session.deviceId}-measure-${field.id}`}
             aria-label={`${field.label} of the measurement`}
             value={fieldText(field)}
+            placeholder={field.optional === true && field.unit === "hz" ? "auto" : ""}
             onkeydown={(event) => {
               if (event.key === "Enter") {
                 commitField(field, event.currentTarget.value);
@@ -308,7 +310,7 @@
           />
           <span class="unitcol">{formatSI(band.offset, edgeUnit).unit}</span>
           <div class="lab ptlab">
-            <label for={`${session.deviceId}-measure-a${index}-bandwidth`}>A{index + 1} bandwidth</label>
+            <label for={`${session.deviceId}-measure-a${index}-bandwidth`}>A{index + 1} width</label>
             <button
               class="trash"
               aria-label={`Remove adjacent channel ${index + 1}`}
@@ -323,7 +325,7 @@
             type="text"
             inputmode="decimal"
             id={`${session.deviceId}-measure-a${index}-bandwidth`}
-            aria-label={`A${index + 1} bandwidth of the measurement`}
+            aria-label={`A${index + 1} width of the measurement`}
             value={formatSI(band.bandwidth, edgeUnit).mantissa}
             onkeydown={(event) => {
               if (event.key === "Enter") {
@@ -345,7 +347,7 @@
         {/if}
       {/if}
       <div class="lab"><span>{chosen.label}</span></div>
-      <span class="box roval rowval" data-testid="measurement-value">{result?.value === undefined ? "—" : formatQuantity(result.value, result.unit, 4)}</span>
+      <span class="box roval rowval" data-testid="measurement-value">{measurementValue(result)}</span>
       {#if result !== null && result.warnings.length > 0}
         <span class="message">{result.warnings.join("; ")}</span>
       {/if}

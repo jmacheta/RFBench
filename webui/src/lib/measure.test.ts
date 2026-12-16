@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurementArt, measurementHeadline, measurementRows, measurements, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurementArt, measurementHeadline, measurementRows, measurementValue, measurements, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -575,7 +575,7 @@ describe("measurement settings, table, corner and plot geometry", () => {
     expect(defaultMeasurement("peak_table", 88e6, 108e6)).toEqual({ id: "peak_table", peaks: 10 });
   });
   it("shows the channel power's density in the result table", () => {
-    expect(measurementRows(readout({ value: -40, density: -110.2 }), "Hz", "dBm")).toEqual([{ label: "Density", value: "−110,2 dBm/Hz" }]);
+    expect(measurementRows(readout({ value: -40, density: -110.2 }), "Hz", "dBm")).toEqual([{ label: "Density", value: "−110,20 dBm/Hz" }]);
     expect(measurementRows(null, "Hz", "dBm")).toEqual([]);
   });
   it("shows every ACLR side's power and ratio in the result table", () => {
@@ -585,8 +585,10 @@ describe("measurement settings, table, corner and plot geometry", () => {
       "dBm",
     );
     expect(rows).toEqual([
-      { label: "A1 lower", value: "−34,8 dBm / −20 dBc" },
-      { label: "A1 upper", value: "−34,8 dBm / −20 dBc" },
+      { label: "A1 lower", value: "−34,80 dBm" },
+      { label: "A1 lower rel", value: "−20,00 dBc" },
+      { label: "A1 upper", value: "−34,80 dBm" },
+      { label: "A1 upper rel", value: "−20,00 dBc" },
     ]);
     expect(measurementRows(readout({ id: "aclr", adjacent: [{ offset: 4, bandwidth: 2 }] }), "Hz", "dBm")[0].value).toBe("no points");
   });
@@ -595,16 +597,16 @@ describe("measurement settings, table, corner and plot geometry", () => {
       { label: "Lower", value: "99,9 MHz" },
       { label: "Upper", value: "100,1 MHz" },
       { label: "Centre", value: "100 MHz" },
-      { label: "Offset", value: "0 Hz" },
+      { label: "Centre offset", value: "0 Hz" },
     ]);
   });
   it("shows the CNR's carrier, noise, density and C/N0 in the result table", () => {
     const rows = measurementRows(readout({ id: "cnr", value: 31, unit: "dB", carrier: -43, noise: -43, density: -80, cn0: 37 }), "Hz", "dBm");
     expect(rows).toEqual([
-      { label: "Carrier", value: "−43 dBm" },
-      { label: "Noise power", value: "−43 dBm" },
-      { label: "Noise density", value: "−80 dBm/Hz" },
-      { label: "C/N0", value: "37 dB" },
+      { label: "Carrier", value: "−43,00 dBm" },
+      { label: "Noise power", value: "−43,00 dBm" },
+      { label: "Noise density", value: "−80,00 dBm/Hz" },
+      { label: "C/N0", value: "37,00 dB" },
     ]);
   });
   it("shows the fundamental, the harmonics and the THD in the result table", () => {
@@ -625,10 +627,11 @@ describe("measurement settings, table, corner and plot geometry", () => {
     );
     expect(rows).toEqual([
       { label: "f0", value: "100 MHz" },
-      { label: "H2", value: "200 MHz / −10 dBc" },
+      { label: "H2", value: "200 MHz" },
+      { label: "H2 level", value: "−10,00 dBc" },
       { label: "H3", value: "outside span" },
       { label: "THD", value: "31,6 %" },
-      { label: "THD", value: "−10 dB" },
+      { label: "THD", value: "−10,00 dB" },
     ]);
   });
   it("shows the tones, the IM3 products and the per-side TOI in the result table", () => {
@@ -647,18 +650,29 @@ describe("measurement settings, table, corner and plot geometry", () => {
       "dBm",
     );
     expect(rows).toEqual([
-      { label: "Tone 1", value: "20 Hz / −20 dBm" },
-      { label: "Tone 2", value: "40 Hz / −25 dBm" },
-      { label: "IM3 lower", value: "0 Hz / −50 dBm" },
-      { label: "TOI lower", value: "−5 dBm" },
+      { label: "Tone 1", value: "20 Hz" },
+      { label: "Tone 1 level", value: "−20,00 dBm" },
+      { label: "Tone 2", value: "40 Hz" },
+      { label: "Tone 2 level", value: "−25,00 dBm" },
+      { label: "IM3 lower", value: "0 Hz" },
+      { label: "IM3 lower lvl", value: "−50,00 dBm" },
+      { label: "TOI lower", value: "−5,00 dBm" },
       { label: "IM3 upper", value: "outside span" },
     ]);
   });
   it("lists the peak table's peaks in the result table", () => {
     expect(measurementRows(readout({ id: "peak_table", value: -10, peaks: [{ x: 1, y: -10 }, { x: 4, y: -20 }] }), "Hz", "dBm")).toEqual([
-      { label: "P1", value: "1 Hz / −10 dBm" },
-      { label: "P2", value: "4 Hz / −20 dBm" },
+      { label: "P1", value: "1 Hz" },
+      { label: "P1 level", value: "−10,00 dBm" },
+      { label: "P2", value: "4 Hz" },
+      { label: "P2 level", value: "−20,00 dBm" },
     ]);
+    expect(measurementRows(readout({ id: "harmonics", thd_percent: 0.0740806 }), "Hz", "dBm")).toEqual([{ label: "THD", value: "0,0741 %" }]);
+  });
+  it("shows the headline value of the result table in the rows' forms", () => {
+    expect(measurementValue(readout({ id: "aclr", value: -37.96, unit: "dBm" }))).toBe("−37,96 dBm");
+    expect(measurementValue(readout({ id: "obw", value: 40e3, unit: "Hz" }))).toBe("40 kHz");
+    expect(measurementValue(null)).toBe("—");
   });
   it("headlines the measurement in the readout corner and shows the warnings without a value", () => {
     expect(measurementHeadline(readout({ value: -40.14, density: -110 }))).toEqual({ label: "Channel power", value: "−40,1", unit: "dBm", warnings: "" });

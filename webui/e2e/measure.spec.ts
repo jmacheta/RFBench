@@ -333,9 +333,9 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await setField(page, "Start", "99.9M");
   await setField(page, "Stop", "100.1M");
   await setField(page, "A1 offset", "1M");
-  await setField(page, "A1 bandwidth", "1M");
+  await setField(page, "A1 width", "1M");
   await expect(page.locator('[data-testid="measurement-corner"]')).toBeVisible();
-  await expect(page.locator('[data-testid="measurement-row"]').first()).toContainText("dBc");
+  await expect(page.locator('[data-testid="measurement-row"]').nth(1)).toContainText("dBc");
   await page.screenshot({ path: "test-results/q9c-aclr-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: "test-results/q9c-aclr-1366x768.png" });
@@ -351,8 +351,8 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   // and beyond outside — the table's rows, the marks on the plot.
   await controlWrite(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
-  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(7); // f0, H2–H5, the two THD rows
-  await expect(page.locator('[data-testid="measurement-row"]').nth(2)).toContainText("outside span");
+  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(8); // f0, H2 and its level, H3–H5, the two THD rows
+  await expect(page.locator('[data-testid="measurement-row"]').nth(3)).toContainText("outside span");
   await page.screenshot({ path: "test-results/q9c-harmonics-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: "test-results/q9c-harmonics-1366x768.png" });
