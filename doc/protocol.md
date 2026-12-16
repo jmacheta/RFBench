@@ -5,14 +5,20 @@ the same HTTP server serves the web UI's files at `/`. Text messages are JSON; f
 
 Protocol version: `1`. Fields not described here are ignored by both sides.
 
+## HTTP
+
+The same port answers plain HTTP: `GET /` serves the web UI's files from its directory, directory listing is off, and a
+path that is no file of that directory is not served — 404 for a missing file, 403 for a directory. `GET /ws` with a
+WebSocket upgrade opens the protocol's connection; the server has no other endpoint.
+
 ## Text messages
 
 Request (client → server): `{"id": 7, "method": "device.write", "params": {...}}`; `id` is a client-chosen integer.
 Response: `{"id": 7, "result": {...}}` or `{"id": 7, "error": {"code": "busy", "message": "...", "target": "rbw"}}`.
 Event (server → client): `{"event": "device.values", "params": {...}}`.
 
-Error `code`s are the device model's `Code` names plus `not_controller`, `no_such_device`, `bad_request`. `target` is `Error::id`. A text message that is not valid JSON or lacks `id` or `method` gets error `bad_request` with `id`
-null. Times are ISO 8601 UTC with microseconds: `2026-12-08T19:10:00.123456Z`. In `device.write`, an unknown id or a value
+Error `code`s are the device model's `Code` names plus `not_controller`, `no_such_device`, `bad_request`. `target` is `Error::id`, present only when the error names one. A text message that is not valid JSON, that is no JSON object, or that lacks `id` or `method` — or whose `method` is no string — gets error `bad_request` with `id`
+null; a `params` that is no object reads as absent; a method the server does not have gets `bad_request`. Times are ISO 8601 UTC with microseconds: `2026-12-08T19:10:00.123456Z`. In `device.write`, an unknown id or a value
 that does not convert to the parameter's type is a result with outcome `rejected`; an integer JSON number is accepted for a
 `real` parameter. An error means the
 call was not carried out; a write entry the device refused is not an error but a result with `outcome` `rejected`.
@@ -36,7 +42,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{}` |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -54,6 +60,26 @@ A device id is a short string assigned by the server (`d1`, `d2`, ...). A client
 - `operation.progress` and `operation.done` go to the client that started the operation.
 - Operation ids are strings assigned by the server (`o1`, `o2`, ...), unique per server.
 
+### Refusals
+
+Every method but `hello`, `devices.discover`, `devices.list`, `device.open` and `operation.cancel` reads a `device`; one
+that is missing or no string is `bad_request`. A device that is not open — or still opening — answers `no_such_device`.
+
+| Method | Refusals beyond that |
+| --- | --- |
+| `hello` | `unsupported` when the `protocol` is present and no integer 1 |
+| `device.open` | `bad_request` "there is no address" when the address is missing or no string; the address's parse error, `invalid_argument`; `invalid_argument` "there is no plugin named X"; the open's own error when `Driver::open` fails |
+| `device.close` | `not_controller` when another client holds control |
+| `device.watch` | `bad_request` when `streams` is no object, a mode of it is no string, or a mode is outside `latest`, `all` and `none` |
+| `device.take_control` | `busy` naming the holder when another client holds control |
+| `device.release_control` | `not_controller` when another client holds control |
+| `device.read` | `bad_request` when `ids` is no array or an entry of it is no string; the read's own error when the read reaches the device |
+| `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device |
+| `device.run` | `not_controller`; `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
+| `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
+| `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
+| `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
+
 ### Events
 
 | Event | Params |
@@ -61,11 +87,11 @@ A device id is a short string assigned by the server (`d1`, `d2`, ...). A client
 | `device.schema` | `{"device", "schema": <schema>}` — whole schema, after watch and after every schema change |
 | `device.values` | `{"device", "values": {id: value}, "settings_sequence": n}` — changed values only, except right after `device.schema` |
 | `device.busy` | `{"device", "busy": bool, "until": "<ISO 8601 UTC>" or null (null while busy: waiting for an external event), "note"}` |
-| `device.opening` | `{"address", "until": ISO 8601 or null, "fraction", "note"}` — to the client that asked to open, while `Driver::open` runs |
+| `device.opening` | `{"address", "until": ISO 8601 or null, "fraction", "note"}` — to the clients that asked to open, while `Driver::open` runs |
 | `device.unresponsive` | `{"device", "since": "<ISO 8601 UTC>" or null (null: responsive again)}` |
 | `device.control` | `{"device", "controller": client id or null}` |
 | `device.closed` | `{"device", "reason": error object, or null when closed on request}` |
-| `device.log` | `{"device", "level", "message"}` |
+| `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}` |
@@ -134,7 +160,7 @@ without a `measure` header.
 | `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
 | `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
-| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": "channel_power", "start": <Hz>, "stop": <Hz>}` — the channel's two edges in the frame's x unit; any other `id`, a missing or non-number `start`/`stop`, or a `start` above the `stop` is refused with `bad_request` ([measurement](measurement.md#measurements)) |
+| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": "channel_power", "start": <Hz>, "stop": <Hz>}` — the channel's two edges in the frame's x unit; any other `id`, a `start` or `stop` that is no number, or a `start` above the `stop` is refused with `bad_request`; a missing `start` or `stop` reads as 0 ([measurement](measurement.md#measurements)) |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,

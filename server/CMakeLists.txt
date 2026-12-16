@@ -55,6 +55,9 @@ if (RFBENCH_TESTS)
       RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>"
       RFBENCH_RFB="$<TARGET_FILE:rfb>"
       RFBENCH_VERSION="${RFBench_VERSION}"
+      # The drift check compares the names the sources dispatch and emit to doc/protocol.md (server/tests/ut_server.cpp).
+      RFBENCH_SERVER_SRC="${CMAKE_CURRENT_SOURCE_DIR}/src"
+      RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfb)
   # The frame statistics are logged every 10 s, so their test watches a device for 11 s and carries the slow label.

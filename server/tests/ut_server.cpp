@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1899,6 +1900,395 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   EXPECT_NE(held.str().find(device + " sim:analyzer?speed=1000: "), std::string::npos) << held.str();
   EXPECT_NE(held.str().find("frames/s, interval mean"), std::string::npos) << held.str();
   EXPECT_NE(held.str().find("acquire mean"), std::string::npos) << held.str();
+}
+
+// The refusals of doc/protocol.md#refusals: one test per method's distinct refusal, checking the reply shape.
+
+TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
+  ClientId const client = manager->connect();
+  std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 2}}, nlohmann::json{{"protocol", "1"}}};
+  int id = 0;
+  for (auto const &one : params) {
+    manager->request(client, request(++id, "hello", one));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << answer->dump();
+    EXPECT_EQ((*answer)["error"]["code"], "unsupported") << one.dump();
+    EXPECT_EQ((*answer)["error"]["message"], "this server speaks protocol 1");
+  }
+}
+
+TEST_F(Server, AnUnknownMethodIsRefused) {
+  ClientId const client = hello();
+  // dispatch checks the device parameter before the method name, so an unknown method with a device reaches the
+  // "there is no method" fallback; one without a device is refused "there is no device" first.
+  manager->request(client, request(2, "device.nope", {{"device", "d1"}}));
+  auto const answer = wait_answer(*manager, client, 2);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "there is no method device.nope");
+
+  manager->request(client, request(3, "device.nope"));
+  auto const without_device = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(without_device.has_value());
+  ASSERT_TRUE(without_device->contains("error")) << without_device->dump();
+  EXPECT_EQ((*without_device)["error"]["code"], "bad_request");
+  EXPECT_EQ((*without_device)["error"]["message"], "there is no device");
+}
+
+TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
+  ClientId const client = hello();
+  struct Case {
+    nlohmann::json params;
+    std::string code;
+    std::string message;
+  };
+  std::vector<Case> const refused{
+      {nlohmann::json::object(), "bad_request", "there is no address"},
+      {nlohmann::json{{"address", 5}}, "bad_request", "there is no address"},
+      {nlohmann::json{{"address", "nocolon"}}, "invalid_argument",
+       "an address is <plugin>:<locator>[?<key>=<value>[&...]]: nocolon"},
+      {nlohmann::json{{"address", "bogus:device"}}, "invalid_argument", "there is no plugin named bogus"},
+  };
+  int id = 1;
+  for (auto const &one : refused) {
+    manager->request(client, request(++id, "device.open", one.params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << one.params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], one.code) << one.params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], one.message) << one.params.dump();
+  }
+}
+
+TEST_F(Server, EveryDeviceMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
+  ClientId const client = hello();
+  // write, run and measure.set on an unknown device are covered by their own tests; the rest is checked here.
+  int id = 1;
+  for (char const *const method : {"device.close", "device.watch", "device.unwatch", "device.take_control",
+                                   "device.release_control", "device.read"}) {
+    manager->request(client, request(++id, method, {{"device", "d99"}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << method;
+    EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << method;
+    EXPECT_EQ((*answer)["error"]["message"], "there is no device d99") << method;
+  }
+}
+
+TEST_F(Server, DeviceCloseByANonControllerIsRefused) {
+  ClientId const holder = hello();
+  ClientId const other = hello();
+  std::string const device = open_device(holder, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(holder, device);
+  manager->request(other, request(3, "device.close", {{"device", device}}));
+  auto const answer = wait_answer(*manager, other, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "not_controller");
+  EXPECT_EQ((*answer)["error"]["message"], "the device is controlled by " + holder);
+}
+
+TEST_F(Server, DeviceReleaseControlByANonControllerIsRefused) {
+  ClientId const holder = hello();
+  ClientId const other = hello();
+  std::string const device = open_device(holder, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(holder, device);
+  manager->request(other, request(3, "device.release_control", {{"device", device}}));
+  auto const answer = wait_answer(*manager, other, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "not_controller");
+  EXPECT_EQ((*answer)["error"]["message"], "the device is controlled by " + holder);
+}
+
+TEST_F(Server, DeviceWatchRefusesBadStreams) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {nlohmann::json{{"streams", 5}}, "streams is not an object"},
+      {nlohmann::json{{"streams", {{"spectrum", 5}}}}, "the mode of spectrum is not a string"},
+      {nlohmann::json{{"streams", {{"spectrum", "sometimes"}}}}, "the mode of spectrum is not latest, all or none"},
+  };
+  int id = 1;
+  for (auto const &[extra, message] : refused) {
+    nlohmann::json params{{"device", device}};
+    for (auto const &[key, value] : extra.items()) {
+      params[key] = value;
+    }
+    manager->request(client, request(++id, "device.watch", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, DeviceReadRefusesBadIds) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {nlohmann::json{{"ids", 5}}, "ids is not an array"},
+      {nlohmann::json{{"ids", nlohmann::json::array({5})}}, "an entry of ids is not a string"},
+  };
+  int id = 1;
+  for (auto const &[extra, message] : refused) {
+    nlohmann::json params{{"device", device}};
+    for (auto const &[key, value] : extra.items()) {
+      params[key] = value;
+    }
+    manager->request(client, request(++id, "device.read", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, DeviceWriteRefusesBadChanges) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {nlohmann::json{{"changes", 5}}, "changes is not an array"},
+      {nlohmann::json{{"changes", nlohmann::json::array({nlohmann::json::array({"rbw"})})}},
+       "a change is not an [id, value] pair"},
+  };
+  int id = 1;
+  for (auto const &[extra, message] : refused) {
+    nlohmann::json params{{"device", device}};
+    for (auto const &[key, value] : extra.items()) {
+      params[key] = value;
+    }
+    manager->request(client, request(++id, "device.write", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, DeviceRunRefusesABadActionOrArguments) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {nlohmann::json{{"device", device}}, "there is no action"},
+      {nlohmann::json{{"device", device}, {"action", 5}}, "there is no action"},
+      {nlohmann::json{{"device", device}, {"action", "self_test"}, {"arguments", 5}}, "arguments is not an object"},
+  };
+  int id = 1;
+  for (auto const &[params, message] : refused) {
+    manager->request(client, request(++id, "device.run", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, DeviceRunRefusesAnArgumentThatDoesNotConvert) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  // self_test takes no arguments, so an object argument has no typed parameter and fails the untyped conversion;
+  // the error's id is empty, so the refusal carries no target (doc/protocol.md#refusals).
+  nlohmann::json const params{{"device", device}, {"action", "self_test"}, {"arguments", {{"x", {{"foo", 1}}}}}};
+  manager->request(client, request(3, "device.run", params));
+  auto const answer = wait_answer(*manager, client, 3);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "invalid_argument");
+  EXPECT_EQ((*answer)["error"]["message"], "an object value is {\"base64\": ...} or a table");
+  EXPECT_FALSE((*answer)["error"].contains("target"));
+}
+
+TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
+  ClientId const client = hello();
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {nlohmann::json::object(), "there is no operation"},
+      {nlohmann::json{{"operation", 5}}, "there is no operation"},
+      {nlohmann::json{{"operation", "o9"}}, "there is no operation o9"},
+  };
+  int id = 1;
+  for (auto const &[params, message] : refused) {
+    manager->request(client, request(++id, "operation.cancel", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, EveryMeasureMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
+  ClientId const client = hello();
+  // measure.set on an unknown device is covered by MeasureSetRefusesSettingsThatBreakARule; the rest is checked here.
+  int id = 1;
+  for (char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
+    manager->request(client, request(++id, method, {{"device", "d99"}, {"stream", "spectrum"}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << method;
+    EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << method;
+    EXPECT_EQ((*answer)["error"]["message"], "there is no device d99") << method;
+  }
+}
+
+TEST_F(Server, EveryMeasureMethodWithABadStreamIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  // measure.set with a bad stream is covered by MeasureSetRefusesSettingsThatBreakARule; the rest is checked here.
+  int id = 1;
+  for (char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
+    manager->request(client, request(++id, method, {{"device", device}, {"stream", "nope"}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << method;
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << method;
+    EXPECT_EQ((*answer)["error"]["message"], "stream names no trace stream of " + device) << method;
+  }
+}
+
+TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  auto const with = [](nlohmann::json measurement) {
+    return nlohmann::json{{"measurement", std::move(measurement)}};
+  };
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {with(5), "measurement is not channel_power"},
+      {with(nlohmann::json{{"id", "obw"}, {"start", 0}, {"stop", 1}}), "measurement is not channel_power"},
+      {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}), "measurement is not channel_power"},
+      {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
+      {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
+       "measurement: start is not a number"},
+      {with(nlohmann::json{{"id", "channel_power"}, {"start", 0}, {"stop", std::numeric_limits<double>::infinity()}}),
+       "measurement: stop is not a number"},
+  };
+  int id = 1;
+  for (auto const &[extra, message] : refused) {
+    nlohmann::json params{{"device", device}, {"stream", "spectrum"}};
+    for (auto const &[key, value] : extra.items()) {
+      params[key] = value;
+    }
+    manager->request(client, request(++id, "measure.set", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+/**
+ * Reads a whole file into a string.
+ *
+ * @param path the file to read
+ *
+ * @return its contents, empty when it cannot be opened
+ */
+std::string read_whole_file(std::filesystem::path const &path) {
+  const std::ifstream input{path};
+  std::ostringstream held;
+  held << input.rdbuf();
+  return held.str();
+}
+
+/**
+ * Collects every name that follows a needle up to the next double quote.
+ *
+ * @param text the source text
+ * @param needle the literal to search for, e.g. `method == "`
+ *
+ * @return the set of names found after it
+ */
+std::set<std::string> collect_quoted_after(std::string const &text, std::string const &needle) {
+  std::set<std::string> names;
+  for (std::size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + needle.size())) {
+    auto const start = pos + needle.size();
+    auto const end = text.find('"', start);
+    if (end == std::string::npos) {
+      break;
+    }
+    names.insert(text.substr(start, end - start));
+  }
+  return names;
+}
+
+/**
+ * The names of one `### <heading>` table of doc/protocol.md: the first backticked token of every `| ` row.
+ *
+ * @param text the document
+ * @param heading the heading text after `### `, e.g. "Methods"
+ *
+ * @return the set of names in that table
+ */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): text is the whole document, heading names the table to read
+std::set<std::string> doc_table_names(std::string const &text, std::string const &heading) {
+  std::set<std::string> names;
+  bool in_table = false;
+  std::istringstream stream{text};
+  std::string line;
+  while (std::getline(stream, line)) {
+    if (line.starts_with('#')) {
+      in_table = line.starts_with("### " + heading);
+      continue;
+    }
+    if (!in_table || !line.starts_with("| `")) {
+      continue;
+    }
+    auto const open = line.find('`');
+    auto const close = line.find('`', open + 1);
+    if (open != std::string::npos && close != std::string::npos) {
+      names.insert(line.substr(open + 1, close - open - 1));
+    }
+  }
+  return names;
+}
+
+// The drift check of doc/plan.md Q15: the names the server dispatches and emits equal the names protocol.md lists, so a
+// message added without a doc entry fails here.
+TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
+  std::string code;
+  for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_SERVER_SRC}) {
+    if (entry.path().extension() == ".cpp") {
+      code += read_whole_file(entry.path());
+    }
+  }
+  auto const methods = collect_quoted_after(code, "method == \"");
+  auto const events = collect_quoted_after(code, "event(\"");
+  auto const doc = read_whole_file(std::filesystem::path{RFBENCH_PROJECT_DOC} / "protocol.md");
+  ASSERT_FALSE(code.empty()) << "no server source found under RFBENCH_SERVER_SRC";
+  ASSERT_FALSE(doc.empty()) << "doc/protocol.md is empty or missing";
+  auto const doc_methods = doc_table_names(doc, "Methods");
+  auto const doc_events = doc_table_names(doc, "Events");
+  for (auto const &method : methods) {
+    EXPECT_TRUE(doc_methods.contains(method)) << "method " << method << " is dispatched but not in doc/protocol.md";
+  }
+  for (auto const &method : doc_methods) {
+    EXPECT_TRUE(methods.contains(method)) << "method " << method << " is in doc/protocol.md but not dispatched";
+  }
+  for (auto const &event : events) {
+    EXPECT_TRUE(doc_events.contains(event)) << "event " << event << " is emitted but not in doc/protocol.md";
+  }
+  for (auto const &event : doc_events) {
+    EXPECT_TRUE(events.contains(event)) << "event " << event << " is in doc/protocol.md but not emitted";
+  }
 }
 
 } // namespace

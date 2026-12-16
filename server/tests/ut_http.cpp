@@ -88,6 +88,7 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   auto const answer = client.wait_answer(nullptr);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "bad_request") << answer->dump();
+  EXPECT_EQ((*answer)["error"]["message"], "the message is not valid JSON") << answer->dump();
 }
 
 TEST_F(Http, AServerOnAPortInUseFailsToStart) {
