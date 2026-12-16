@@ -862,7 +862,8 @@ Extensions:
   default as an overlay, tile device names, readout corner with every marker, common chips in the device's menu order,
   aligned grid, auto+value lines, SI text inputs. dc0061d (2026-12-15). [x] W4b: Traces (device traces, "+ Add trace" server traces with
   math, memories), Markers chip (sections, Clear all, chain rule), Measure only measurements, FSH schema gaps. b262f78 5eb12ba (2026-12-16); the FSH has one trace in the plugin, so View and trace[2].detector wait for P5p5. [x]
-  Open: stable device ids (plugin/serial) proposed in build/w2ux/variants.md, owner undecided.
+- Q18: stable device ids `plugin_serial` (e.g. `fsh_55030`, `_` so ids are safe in links; owner 2026-12-16) in place of
+  `d0`; client ids alike readable. After Q15. [ ]
 - Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
   it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
   the level nears the device's maximum safe input; one shared tag in device_model.md first, then plugins and the web UI. [ ]
