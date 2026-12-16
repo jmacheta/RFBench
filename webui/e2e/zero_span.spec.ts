@@ -60,10 +60,10 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   await expect(plot).toBeVisible({ timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-min", "0", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-max", "0.1", { timeout: 10_000 });
-  // A marker reads seconds: the Peak marker's x cell carries the frame's x unit, in its SI form.
-  await card(page, address).getByRole("button", { name: "Measure", exact: true }).click();
-  await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
-  await page.getByRole("button", { name: "Peak", exact: true }).click();
+  // A marker reads seconds: the Markers chip's added marker's x cell carries the frame's x unit, in its SI form.
+  await card(page, address).getByRole("button", { name: "Markers", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Markers" })).toBeVisible();
+  await page.getByRole("button", { name: "Add marker" }).click();
   // The corner's line splits the value: the mantissa in its cell, the SI unit in the column beside it.
   const corner = page.getByTestId("readout-corner").first();
   await expect(corner.locator('[data-marker="M1"] .x')).toHaveText(/^(0|[1-9]\d*(,\d+)?)$/);

@@ -1,11 +1,26 @@
 /**
  * The layer-2 settings of one device session (doc/webui.md#layer-2): per trace stream, held in the browser and sent whole
  * with `measure.set` on every change, and the marker the user picked. One state per session, so a session the pool
- * starts again starts with none.
+ * starts again starts with none. The stored settings hold the server's traces; the device's own traces are derived
+ * from the schema and merged into every send.
  */
 
 import { errorMessage } from "./format";
-import { activeMarker, decodeBytes, decodeFile, defaultSettings, encodeFile, shownTraces, type StreamSettings, type TraceSetting } from "./measure";
+import {
+  activeMarker,
+  addServerTraceAt,
+  adoptMarkers,
+  decodeBytes,
+  decodeFile,
+  devTraces,
+  encodeFile,
+  memory_slots,
+  shownTraces,
+  type AnswerMarker,
+  type DevTrace,
+  type StreamSettings,
+  type TraceSetting,
+} from "./measure";
 import type { DecodedFrame } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
 
@@ -23,6 +38,11 @@ function download(base64: string, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+/** The settings of a stream nobody changed yet: no server trace, the device's traces derived from the schema. */
+function emptySettings(): StreamSettings {
+  return { traces: [], excursion: 6, markers: [] };
+}
+
 /** The layer-2 settings of one device session. */
 export class MeasureState {
   readonly session: DeviceSession;
@@ -31,9 +51,8 @@ export class MeasureState {
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
-  chosen = $state(""); // the stream the Measure and Traces keys work on, shared per session
+  chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
-  storeFrom = $state<Record<string, number>>({}); // the trace a store takes its frame from, per stream
 
   /**
    * @param session the device session
@@ -43,14 +62,35 @@ export class MeasureState {
   }
 
   /**
-   * The settings of a stream.
+   * The device's own traces of a stream, from the schema (doc/webui.md#layer-2).
    *
    * @param stream the stream id
    *
-   * @return its settings, the defaults when none were set
+   * @return the device traces, in channel order
+   */
+  devTraces(stream: string): DevTrace[] {
+    const channels = (this.session.schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
+    return devTraces(this.session.schema, channels);
+  }
+
+  /**
+   * The settings of a stream: the stored server traces with the device's traces merged in at their channel numbers
+   * (doc/webui.md#layer-2).
+   *
+   * @param stream the stream id
+   *
+   * @return the effective settings
    */
   of(stream: string): StreamSettings {
-    return this.streams[stream] ?? defaultSettings();
+    const stored = this.streams[stream] ?? emptySettings();
+    const traces: TraceSetting[] = [];
+    for (let id = 1; id <= 6; id++) {
+      traces.push(stored.traces.find((trace) => trace.id === id) ?? { id, mode: "blank", count: 10 });
+    }
+    for (const dev of this.devTraces(stream)) {
+      traces[dev.number - 1] = { id: dev.number, source: dev.channel, mode: "clear_write", count: 10, math: "" };
+    }
+    return { ...stored, traces };
   }
 
   /**
@@ -74,7 +114,7 @@ export class MeasureState {
   }
 
   /**
-   * Switches a trace's Show checkbox: shown traces are hidden, hidden ones shown again.
+   * Switches a trace's master switch: shown traces are hidden, hidden ones shown again.
    *
    * @param stream the stream id
    * @param id the trace number
@@ -85,24 +125,30 @@ export class MeasureState {
   }
 
   /**
-   * The trace a store of a stream takes its frame from, 1 when none was picked.
+   * Adds a server trace at the lowest free number (doc/webui.md#layer-2); it stays blank-free until the user sets it.
    *
    * @param stream the stream id
    *
-   * @return the trace number
+   * @return the new trace's number, or 0 when the stream holds all six
    */
-  storeTrace(stream: string): number {
-    return this.storeFrom[stream] ?? 1;
+  addServerTrace(stream: string): number {
+    const added = addServerTraceAt(this.of(stream).traces);
+    if (added === null) {
+      return 0;
+    }
+    void this.update(stream, { traces: added.traces });
+    return added.id;
   }
 
   /**
-   * Picks the trace a store of a stream takes its frame from.
+   * Removes a server trace: its number goes back to the pool (doc/webui.md#layer-2).
    *
    * @param stream the stream id
-   * @param id the trace number, 1–6
+   * @param id the trace number
    */
-  pickStoreTrace(stream: string, id: number): void {
-    this.storeFrom[stream] = id;
+  removeServerTrace(stream: string, id: number): void {
+    const traces = this.of(stream).traces.filter((trace) => trace.id !== id);
+    void this.update(stream, { traces });
   }
 
   /**
@@ -141,17 +187,37 @@ export class MeasureState {
   }
 
   /**
-   * Changes the settings of a stream and sends them.
+   * Changes the settings of a stream and sends them; the answer's marker list — the server's effective list after the
+   * chain rule (doc/protocol.md#layer-2) — replaces the stored markers.
    *
    * @param stream the stream id
    * @param patch the fields that change
    *
    * @return the request's promise
    */
-  update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
+  async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
     const next = { ...this.of(stream), ...patch };
-    this.streams[stream] = next;
-    return this.send("measure.set", { stream, ...next });
+    this.streams[stream] = this.storedOf(stream, next);
+    const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
+    if (answer !== null && answer.markers !== undefined) {
+      const held = this.streams[stream] ?? emptySettings();
+      this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
+    }
+  }
+
+  /**
+   * The stored settings of a stream: the server's traces only — the device's traces are derived from the schema and
+   * merged into every send (doc/webui.md#layer-2).
+   *
+   * @param stream the stream id
+   * @param settings the effective settings
+   *
+   * @return the settings to keep
+   */
+  private storedOf(stream: string, settings: StreamSettings): StreamSettings {
+    const devNumbers = new Set(this.devTraces(stream).map((dev) => dev.number));
+    const traces = settings.traces.filter((trace) => trace.mode !== "blank" && !devNumbers.has(trace.id));
+    return { ...settings, traces };
   }
 
   /**
@@ -189,7 +255,7 @@ export class MeasureState {
   }
 
   /**
-   * Toggles a slot's Show checkbox: drawn beside the live trace while checked.
+   * Toggles a slot's show switch: drawn beside the live trace while on.
    *
    * @param stream the stream id
    * @param slot the slot
@@ -197,6 +263,26 @@ export class MeasureState {
   toggleShow(stream: string, slot: string): void {
     const shown = this.shown[stream] ?? [];
     this.shown[stream] = shown.includes(slot) ? shown.filter((other) => other !== slot) : [...shown, slot];
+  }
+
+  /**
+   * Stores a trace's last processed frame into the first slot that holds none, and shows it (doc/webui.md#layer-2).
+   *
+   * @param stream the stream id
+   * @param trace the layer-2 trace the store is from, 1–6
+   *
+   * @return the request's promise
+   */
+  async storeFrom(stream: string, trace: number): Promise<void> {
+    const slot = memory_slots.find((candidate) => this.fileOf(stream, candidate) === undefined);
+    if (slot === undefined) {
+      this.error = "all memory slots hold a trace";
+      return;
+    }
+    await this.store(stream, slot, trace);
+    if (!this.shownSlots(stream).includes(slot)) {
+      this.toggleShow(stream, slot);
+    }
   }
 
   /**

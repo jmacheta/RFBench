@@ -261,7 +261,7 @@
     display: flex;
     align-items: center;
     gap: 0.2rem;
-    max-width: 13rem;
+    max-width: 16rem;
     min-width: 0;
     padding: 0.05rem 0.3rem;
     font-size: 0.9em;

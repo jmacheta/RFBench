@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
+  import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
   import TracesControls from "./TracesControls.svelte";
@@ -29,13 +30,13 @@
   onDestroy(() => pool.release(heldId));
 
   let cardEl = $state<HTMLElement | null>(null);
-  // The Traces and Measure chips of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
+  // The Traces, Markers and Measure chips of layer 2 (doc/webui.md#layer-2), for a schema with a trace stream.
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
   const chipRow = $derived.by(() => {
     const list: Chip[] = session.schema === null ? [] : chips(session.schema);
-    for (const [id, label] of [["traces", "Traces"], ["measure", "Measure"]] as const) {
+    for (const [id, label] of [["traces", "Traces"], ["markers", "Markers"], ["measure", "Measure"]] as const) {
       if (hasTrace && !list.some((chip) => chip.id === id)) {
         list.push({ id, label, parameterIds: [], actionIds: [] });
       }
@@ -167,6 +168,9 @@
   {/if}
   {#if session.tracesOpen && hasTrace}
     <TracesControls {session} />
+  {/if}
+  {#if session.markersOpen && hasTrace}
+    <MarkersControls {session} />
   {/if}
 </section>
 

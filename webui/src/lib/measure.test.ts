@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, calibrationText, cornerRows, defaultSettings, deleteMarker, mayWrite, markerPlace, measureSegments, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, deleteMarker, detectorParameter, devTraces, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurements, measureSegments, memorySummary, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, writableParameter, type MeasureHeader, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -281,9 +281,9 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: addMarker([], "peak") });
     await state.reset("spectrum");
     const sent = requests.filter((request) => request.method.startsWith("measure."));
-    const averaged = defaultSettings().traces.map((trace) => (trace.id === 1 ? { ...trace, mode: "average" as const, count: 20 } : trace));
-    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: averaged, excursion: 6, markers: [] });
-    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: averaged, excursion: 6, markers: [{ id: "M1", kind: "peak" }] });
+    const six = [{ id: 1, mode: "average" as const, count: 20 }, ...[2, 3, 4, 5, 6].map((id) => ({ id, mode: "blank" as const, count: 10 }))];
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: six, excursion: 6, markers: [] });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: six, excursion: 6, markers: [{ id: "M1", kind: "peak" }] });
     expect(sent[2]).toEqual({ method: "measure.reset", params: { device: "d1", stream: "spectrum" } });
     await state.update("spectrum", { markers: addMarker(state.of("spectrum").markers, "x", 95e6) });
     expect(state.active("spectrum")).toBe("M2");
@@ -292,7 +292,7 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
     expect(state.active("spectrum")).toBe("M2");
   });
-  it("shares the chosen stream and the store's trace per session", () => {
+  it("shares the chosen stream per session", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
     const pool = new SessionPool(client, "me");
     const state = measureOf(pool.acquire("d1"));
@@ -300,9 +300,6 @@ describe("MeasureState", () => {
     state.pickStream("spectrum");
     expect(measureOf(pool.acquire("d1")).chosen).toBe("spectrum");
     expect(measureOf(pool.acquire("d2")).chosen).toBe("");
-    expect(state.storeTrace("spectrum")).toBe(1);
-    state.pickStoreTrace("spectrum", 3);
-    expect(state.storeTrace("spectrum")).toBe(3);
   });
   it("shows a refusal", async () => {
     const client = {
@@ -360,27 +357,49 @@ describe("MeasureState", () => {
     await state.update("spectrum", { memory_math: "MEM1" });
     await state.update("spectrum", { memory_math: undefined });
     const sent = requests.filter((request) => request.method.startsWith("measure."));
-    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: defaultSettings().traces, excursion: 6, markers: [], memory_math: "MEM1" });
-    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: defaultSettings().traces, excursion: 6, markers: [] });
+    const six = [1, 2, 3, 4, 5, 6].map((id) => ({ id, mode: "blank" as const, count: 10 }));
+    expect(sent[0].params).toEqual({ device: "d1", stream: "spectrum", traces: six, excursion: 6, markers: [], memory_math: "MEM1" });
+    expect(sent[1].params).toEqual({ device: "d1", stream: "spectrum", traces: six, excursion: 6, markers: [] });
+  });
+  it("adds a server trace with one id, never the placeholder twice", async () => {
+    const requests: { method: string; params: Record<string, unknown> }[] = [];
+    const client = {
+      on: () => () => undefined,
+      request(method: string, params: Record<string, unknown>) {
+        requests.push({ method, params });
+        return Promise.resolve({ devices: [] });
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    expect(state.addServerTrace("spectrum")).toBe(1);
+    expect(state.addServerTrace("spectrum")).toBe(2);
+    const sent = requests.filter((request) => request.method === "measure.set");
+    const pairs = (sent[1].params as { traces: TraceSetting[] }).traces.map((trace) => [trace.id, trace.mode]);
+    expect(pairs).toEqual([
+      [1, "clear_write"],
+      [2, "clear_write"],
+      [3, "blank"],
+      [4, "blank"],
+      [5, "blank"],
+      [6, "blank"],
+    ]);
   });
 });
 
 describe("memory traces", () => {
-  it("starts with trace 1 clear/write and traces 2–6 blank", () => {
-    expect(defaultSettings().traces).toEqual([
-      { id: 1, source: "", mode: "clear_write", count: 10 },
-      { id: 2, source: "", mode: "blank", count: 10 },
-      { id: 3, source: "", mode: "blank", count: 10 },
-      { id: 4, source: "", mode: "blank", count: 10 },
-      { id: 5, source: "", mode: "blank", count: 10 },
-      { id: 6, source: "", mode: "blank", count: 10 },
-    ]);
-  });
+  const blanks: TraceSetting[] = [1, 2, 3, 4, 5, 6].map((id) => ({ id, mode: "blank" as const, count: 10 }));
   it("draws the non-blank traces minus the hidden", () => {
-    const traces: TraceSetting[] = defaultSettings().traces.map((trace) => (trace.id === 2 ? { ...trace, mode: "max_hold" } : trace));
+    const traces: TraceSetting[] = blanks.map((trace) => (trace.id === 1 ? { ...trace, mode: "clear_write" } : trace.id === 2 ? { ...trace, mode: "max_hold" } : trace));
     expect(shownTraces(traces, [])).toEqual([1, 2]);
     expect(shownTraces(traces, [2])).toEqual([1]);
     expect(shownTraces(traces, [1, 2])).toEqual([]);
+  });
+  it("adds a server trace at the lowest free number, replacing its placeholder", () => {
+    expect(addServerTraceAt(blanks)).toEqual({ id: 1, traces: [{ id: 1, source: "", mode: "clear_write", count: 10, math: "" }, ...blanks.slice(1)] });
+    const held = [{ id: 1, source: "trace[1]", mode: "clear_write" as const, count: 10, math: "" }, ...blanks.slice(1)];
+    expect(addServerTraceAt(held)).toEqual({ id: 2, traces: [held[0], { id: 2, source: "", mode: "clear_write", count: 10, math: "" }, ...blanks.slice(2)] });
+    const full = [1, 2, 3, 4, 5, 6].map((id) => ({ id, source: "", mode: "max_hold" as const, count: 10, math: "" }));
+    expect(addServerTraceAt(full)).toBeNull();
   });
   it("sets the trace a marker sits on: the live trace or a memory slot", () => {
     const markers = [{ id: "M1", kind: "peak" as const }];
@@ -425,5 +444,97 @@ describe("memory traces", () => {
     const line = provenanceLine(frame(), {} as SchemaJson, "Sim", [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);
     expect(line).toMatch(/· MEM1 · \d\d:\d\d:\d\d/); // the clock is the local time of the stored frame's UTC
     expect(provenanceLine(frame(), {} as SchemaJson, "Sim")).not.toContain("MEM1");
+  });
+});
+
+describe("device and server trace sections", () => {
+  // A device whose schema gives its traces readable settings: trace[1] through the stream's detector and mode,
+  // trace[2] through its own detector.
+  const analyzer = {
+    parameters: [
+      { id: "detector", tag: "spectrum.detector", type: "choice", choices: [{ id: "pos", label: "Positive peak" }] },
+      { id: "trace[1].mode", tag: "spectrum.trace_mode", type: "choice", choices: [{ id: "average", label: "Average" }] },
+      { id: "trace[1].average_count", tag: "spectrum.average_count", type: "integer" },
+      { id: "trace[2].detector", tag: "spectrum.detector", type: "choice", choices: [{ id: "neg", label: "Negative peak" }] },
+    ],
+    streams: [{ id: "spectrum", channels: ["trace[1]", "trace[2]", "i"] }],
+  } as SchemaJson;
+  it("lists the channels that carry a trace parameter, in channel order", () => {
+    expect(devTraces(analyzer, ["trace[1]", "trace[2]", "i"])).toEqual([
+      { number: 1, channel: "trace[1]" },
+      { number: 2, channel: "trace[2]" },
+    ]);
+    // An SDR's schema carries no trace parameter: it has no device traces, and a channel that is not a trace is none.
+    expect(devTraces(null, ["trace[1]"])).toEqual([]);
+    expect(devTraces(analyzer, ["i", "q"])).toEqual([]);
+  });
+  it("takes the detector of trace[1] from the stream and of trace[n] from its own parameter", () => {
+    expect(detectorParameter(analyzer, "trace[1]")?.id).toBe("detector");
+    expect(detectorParameter(analyzer, "trace[2]")?.id).toBe("trace[2].detector");
+    expect(detectorParameter(analyzer, "i")).toBeUndefined();
+    expect(detectorParameter(null, "trace[1]")).toBeUndefined();
+  });
+  it("summarises a device trace by its readable labels, never a raw id", () => {
+    const trace: TraceSetting = { id: 1, source: "trace[1]", mode: "clear_write", count: 10 };
+    expect(traceSummary(trace, "dev", analyzer, { detector: "pos", "trace[1].mode": "average", "trace[1].average_count": 5 })).toBe("Average · Positive peak · avg 5");
+    expect(traceSummary(trace, "dev", analyzer, { detector: "pos" })).toBe("Positive peak");
+    expect(traceSummary(trace, "dev", null, {})).toBe("");
+  });
+  it("summarises a server trace by its mode, average count and math", () => {
+    expect(traceSummary({ id: 2, source: "trace[1]", mode: "max_hold", count: 10 }, "srv", null, {})).toBe("Max hold");
+    expect(traceSummary({ id: 2, source: "trace[1]", mode: "average", count: 20 }, "srv", null, {})).toBe("Average · avg 20");
+  });
+  it("labels the math: Ta − Tb, Ta + Tb and Ta − MEMn", () => {
+    expect(mathLabel("T2")).toBe("Ta − T2");
+    expect(mathLabel("+T2")).toBe("Ta + T2");
+    expect(mathLabel("MEM1")).toBe("Ta − MEM1");
+  });
+});
+
+describe("marker and memory summaries", () => {
+  it("labels every marker kind", () => {
+    expect(markerKindLabel("x")).toBe("Fixed");
+    expect(markerKindLabel("peak")).toBe("Peak");
+    expect(markerKindLabel("min")).toBe("Min");
+    expect(markerKindLabel("next_peak")).toBe("Next peak");
+    expect(markerKindLabel("peak_left")).toBe("Peak left");
+    expect(markerKindLabel("peak_right")).toBe("Peak right");
+    expect(markerKindLabel("ndb")).toBe("N dB down");
+    expect(markerKindLabel("noise")).toBe("Noise");
+  });
+  it("summarises a marker by kind, trace, delta reference and off", () => {
+    expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · T1 · Δ M1");
+    expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · T1 · off");
+    expect(markerSummary({ id: "M4", kind: "x", x: 95e6, trace: "MEM1" })).toBe("Fixed · MEM1");
+  });
+  it("adopts the server's effective marker list, keeping what it sent", () => {
+    expect(
+      adoptMarkers([
+        { id: "M1", kind: "peak" },
+        { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
+      ]),
+    ).toEqual([
+      { id: "M1", kind: "peak" },
+      { id: "M2", kind: "next_peak", of: "M1", reference: "M1", trace_no: 1, track: false, enabled: true },
+    ]);
+    expect(adoptMarkers(undefined)).toEqual([]);
+  });
+  it("summarises a memory slot with its time and its stored trace, and none when it holds no frame", () => {
+    expect(memorySummary("MEM1", frame({ time: "2026-12-13T12:07:10.000000Z", measure: { trace: 2 } }))).toMatch(/^MEM1 · \d\d:\d\d:\d\d · from T2$/); // the clock is the local time of the stored frame's UTC
+    expect(memorySummary("MEM2", frame())).toMatch(/^MEM2 · \d\d:\d\d:\d\d · from T1$/);
+    expect(memorySummary("MEM3", undefined)).toBe("MEM3 · empty");
+  });
+});
+
+describe("measure header", () => {
+  it("carries a frame's measurement and per-trace math reasons", () => {
+    const measure = header({ measurement: { id: "channel_power", value: -20, unit: "dBm", warnings: [] }, traces: [entry({ math_reason: "the math names its own trace" })] });
+    const parsed = measureOfFrame(frame({ measure }));
+    expect(parsed?.measurement).toEqual({ id: "channel_power", value: -20, unit: "dBm", warnings: [] });
+    expect(parsed?.traces[0].math_reason).toBe("the math names its own trace");
+  });
+  it("lists the measurements layer 2 computes, with their settings fields", () => {
+    expect(measurements.map((descriptor) => descriptor.id)).toEqual(["channel_power"]);
+    expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
   });
 });

@@ -24,6 +24,7 @@ struct TraceSpec {
   device::Id source;                 // "" = the stream's first channel
   TraceMode mode = TraceMode::clear_write;
   std::uint32_t count = 10;          // the average count, 2–10000
+  std::string math;                  // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM1"–"MEM4" Ta − MEMn
 
   /**
    * Whether two traces are the same rule.
@@ -63,6 +64,7 @@ struct MarkerSpec {
   double db = 3;                          // ndb: how far below `of`, dB
   std::string reference;                  // "" or an earlier marker: the readout adds dx and dy to it
   bool track = true;                      // peak, next_peak: search every frame, or once and then stay at that x
+  bool enabled = true;                    // false: not evaluated, no readout, not drawn (doc/measurement.md#markers)
 
   /**
    * Whether two markers are the same rule.
@@ -74,12 +76,37 @@ struct MarkerSpec {
   bool operator==(MarkerSpec const &other) const = default;
 };
 
+// The measurement of one client and stream (doc/measurement.md#measurements); layer 2 computes channel power.
+struct MeasurementSpec {
+  std::string id;                         // "channel_power"
+  double start = 0;                      // channel_power: the channel's low edge, in the frame's x unit
+  double stop = 0;                       // channel_power: the channel's high edge, in the frame's x unit
+
+  /**
+   * Whether two measurements are the same rule.
+   *
+   * @param other the other measurement
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(MeasurementSpec const &other) const = default;
+};
+
+// One measurement's result on one frame (doc/measurement.md#measurements).
+struct MeasurementResult {
+  std::string id;
+  std::optional<double> value;           // the result in the channel's unit; nullopt when the frame gives none
+  std::string unit;                      // the channel's unit
+  std::vector<std::string> warnings;
+};
+
 // What one client asked for on one stream.
 struct Settings {
   std::array<TraceSpec, 6> traces = default_traces(); // the layer-2 traces 1–6
   std::vector<MarkerSpec> markers;
   double excursion = 6;                   // next_peak: dB a peak rises above the lowest points beside it
   std::string memory_math;                // "" = none, or a memory slot MEM1–MEM4: the trace math
+  std::optional<MeasurementSpec> measurement; // the measurement of the stream, none when absent
 };
 
 // One marker's result on one frame.
@@ -151,6 +178,7 @@ struct TraceResult {
   std::uint32_t average_count = 10;  // the trace's count setting
   std::uint64_t count = 1;           // frames in the result since the restart
   std::uint64_t sweeps = 1;          // sweeps since the restart by the sweep counter
+  std::string math_reason;           // why the trace's math did not apply to this frame, "" when it did or is off
 };
 
 // The result of one used frame.
@@ -160,6 +188,7 @@ struct Result {
   std::string device_trace_mode;              // the device's trace mode when both it and layer 2 process, else ""
   std::string memory_math;                    // the slot the setting names, "" when none
   std::string memory_math_reason;             // why the math did not apply to this frame, "" when it did or is off
+  std::optional<MeasurementResult> measurement; // the measurement's result, when the settings name one
   std::vector<Readout> markers;
 };
 
@@ -172,6 +201,15 @@ struct Result {
  * @return why they are refused, or nullopt when they are valid
  */
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels);
+
+/**
+ * Applies the peak chain rule of doc/measurement.md#markers: on one trace, the first marker of the tracking peak
+ * chain stays as it is and each further tracking `peak` or `next_peak` marker becomes a `next_peak` of the marker
+ * before it in the chain.
+ *
+ * @param settings the settings, changed in place
+ */
+void chain_markers(Settings &settings);
 
 /**
  * Whether settings ask layer 2 for anything: a trace that processes, a marker or a trace math.

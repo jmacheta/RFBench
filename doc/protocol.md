@@ -129,11 +129,12 @@ without a `measure` header.
 | Field | Value |
 | --- | --- |
 | `stream` | a stream of kind `trace` in the schema |
-| `traces` | array, default: trace 1 `clear_write` on the stream's first channel and traces 2–6 `blank`; a trace the list does not name is `blank`; each `{"id", "source", "mode", "count"}`: `id` an integer 1–6, unique in the list; `source` a channel of the stream or `""` (default: the stream's first); `mode` `clear_write`, `average`, `max_hold`, `min_hold`, `view` or `blank` (default `clear_write`); `count` an integer 2–10000, default 10, used by `average` — the layer-2 traces ([measurement](measurement.md#traces)) |
+| `traces` | array, default: trace 1 `clear_write` on the stream's first channel and traces 2–6 `blank`; a trace the list does not name is `blank`; each `{"id", "source", "mode", "count", "math"}`: `id` an integer 1–6, unique in the list; `source` a channel of the stream or `""` (default: the stream's first); `mode` `clear_write`, `average`, `max_hold`, `min_hold`, `view` or `blank` (default `clear_write`); `count` an integer 2–10000, default 10, used by `average`; `math` (default `""`, none) the trace's math against another trace or a memory slot: `T<n>` (n 1–6, not the trace's own id) `Ta − Tb`, `+T<n>` `Ta + Tb` in power, `MEM1`–`MEM4` `Ta − MEMn` — the trace math ([measurement](measurement.md#trace-math)) |
 | `trace_mode` | `clear_write` (the default only in a request that carries no `traces`), `average`, `max_hold`, `min_hold`: the pre-Q7m spelling of trace 1's mode; it sets trace 1's mode when the request carries it, after `traces`, and a request without `traces` takes trace 1 from it and `average_count` and leaves traces 2–6 blank |
 | `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
-| `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track"}` |
+| `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
+| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": "channel_power", "start": <Hz>, "stop": <Hz>}` — the channel's two edges in the frame's x unit; any other `id`, a missing or non-number `start`/`stop`, or a `start` above the `stop` is refused with `bad_request` ([measurement](measurement.md#measurements)) |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
@@ -151,12 +152,23 @@ marker); a marker whose `of` resolves to another channel is not found; one whose
 channel is found, without `dx` and `dy`
 ([measurement](measurement.md#markers-on-a-memory)); `track` (boolean, default
 true, used by `peak`, `min`, `next_peak`, `peak_left` and `peak_right`): false searches once and then keeps the marker at
-the x found while the marker stays unchanged in later `measure.set`s. A settings object that breaks a rule is refused
+the x found while the marker stays unchanged in later `measure.set`s; `enabled` (boolean, default true): false switches
+the marker off — it carries no readout and is not drawn, and it leaves the peak chain below, but a marker that places
+relative to it (`of` or `reference`) still resolves it on the frame
+([measurement](measurement.md#markers)). The server applies the chain rule to every settings object: on one trace, the
+first marker of the tracking peak chain stays as it is and each further tracking `peak` or `next_peak` marker becomes a
+`next_peak` of the marker before it in the chain, so two tracking peak markers never sit on the same peak; the chain
+never touches a marker's `reference`. `measure.set` answers with the
+effective marker list — `{"markers": [...]}`, one entry per marker with the request's fields — which the client shows.
+A settings object that breaks a rule is refused
 with `bad_request` and the previous settings stay; the trace refusals read `a trace id is not within 1-6 or used
 twice`, `trace N: source is not a channel of the stream`, `trace N: mode is not clear_write, average, max_hold,
-min_hold, view or blank`, `trace N: count is not within 2-10000` and `marker M1: trace_no is not within 1-6` (N the
+min_hold, view or blank`, `trace N: count is not within 2-10000`, `trace N: math is not none, T1–T6, +T1–+T6 or
+MEM1–MEM4`, `trace N: the math names its own trace` and `marker M1: trace_no is not within 1-6` (N the
 trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
-for a `trace_no` that is no integer either. The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
+for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power`,
+`measurement: start is not a number`, `measurement: stop is not a number` and `measurement: the channel's start is
+above its stop`. The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
 names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
@@ -206,8 +218,10 @@ The header field `measure` of a processed frame:
 ```json
 {"trace_mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14, "device_trace_mode": "average",
  "traces": [{"id": 1, "source": "trace[1]", "mode": "max_hold", "average_count": 10, "count": 12, "sweeps": 14},
-            {"id": 2, "source": "trace[2]", "mode": "average", "average_count": 4, "count": 7, "sweeps": 7}],
+            {"id": 2, "source": "trace[2]", "mode": "average", "average_count": 4, "count": 7, "sweeps": 7,
+             "math_reason": "the memory's x axis does not match the frame's"}],
  "memory_math": {"slot": "MEM1", "reason": ""},
+ "measurement": {"id": "channel_power", "value": -40.1, "unit": "dBm", "warnings": []},
  "markers": [{"id": "m1", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -40.1, "unit": "dBm",
               "warnings": []},
              {"id": "m2", "channel": "trace[1]", "found": true, "x": 97500000.0, "y": -112.3, "unit": "dBm",
@@ -221,9 +235,13 @@ The header field `measure` of a processed frame:
 - `traces`: one entry per non-blank trace, in trace-number order — the order of the frame's per-trace channels
   ([measurement](measurement.md#traces)); `source` the trace's resolved channel id (a `""` source reads as the stream's
   first channel); `count` and `sweeps` are that trace's counts, `average_count` its count
-  setting. The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank entry;
-  a frame with no non-blank trace (markers only) carries none of those four fields and an
-  empty `traces` array.
+  setting; `math_reason` is present only when the trace carries a math that did not apply to this frame and names why
+  ([measurement](measurement.md#trace-math)). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror
+  the lowest-numbered non-blank entry; a frame with no non-blank trace (markers only) carries none of those four fields
+  and an empty `traces` array.
+- `measurement`: present only when the settings name a measurement ([measurement](measurement.md#measurements)); `id`
+  the measurement's id, `value` its result in the channel's unit — absent when the frame gives no result — `unit` the
+  channel's unit and `warnings` the reasons it carries no result.
 - `count`: frames in the result since the restart; `sweeps`: sweeps since the restart by the sweep counter; `count` <
   `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not

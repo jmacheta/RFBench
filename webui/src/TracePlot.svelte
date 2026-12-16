@@ -120,6 +120,9 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
+    // The markers' drawn points in canvas pixels, for the specs that drag a marker to it (doc/webui.md#tests).
+    const drawn = plot;
+    el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.slot).join(",");
     el.dataset.series = String(current.data.series.length);
     el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests of doc/webui.md#tests
@@ -275,24 +278,38 @@
     return Number.isFinite(value) ? frameX(value, plotXUnit) : null;
   }
 
-  /** The id of the drawn marker whose x lies within one point of the pointer's, or "" for none. */
+  /**
+   * The id of the drawn marker the pointer is on: within 8 px of its point in x, and from 16 px above to 8 px below
+   * in y — the triangle and its name sit above the point (doc/webui.md#layer-2).
+   *
+   * @param event the pointer event
+   *
+   * @return the marker's id, or "" for none
+   */
   function markerAt(event: PointerEvent): string {
-    const xs = unit.data.x;
-    if (plot === null || xs.length < 2 || unit.markers.length === 0) {
+    if (plot === null || unit.markers.length === 0) {
       return "";
     }
     const rect = plot.root.getBoundingClientRect();
-    const x = plot.posToVal(event.clientX - rect.left - plot.bbox.left, "x");
-    if (!Number.isFinite(x)) {
-      return "";
-    }
-    const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    // Both sides in the plot area's own coordinates: the pointer relative to the canvas, the markers' through
+    // valToPos without the plot area's offset.
+    const px = event.clientX - rect.left - plot.bbox.left;
+    const py = event.clientY - rect.top - plot.bbox.top;
     let best = "";
-    let bestDistance = spacing;
+    let bestDistance = 8;
     for (const marker of unit.markers) {
-      const distance = Math.abs(marker.x - x);
-      if (distance <= bestDistance) {
-        bestDistance = distance;
+      const mx = plot.valToPos(marker.x, "x", false);
+      const my = plot.valToPos(marker.y, "y", false);
+      if (!Number.isFinite(mx) || !Number.isFinite(my)) {
+        continue;
+      }
+      const dx = Math.abs(mx - px);
+      const dy = py - my; // positive below the point
+      if (dx > 8 || dy < -16 || dy > 8) {
+        continue;
+      }
+      if (dx <= bestDistance) {
+        bestDistance = dx;
         best = marker.id;
       }
     }
@@ -310,6 +327,9 @@
     }
     if (dragId !== "") {
       onDown(dragId);
+      if (container !== null) {
+        container.style.cursor = "grabbing";
+      }
     }
   }
 
@@ -317,12 +337,18 @@
     if (Math.abs(event.clientX - downClientX) > 3) {
       dragged = true;
     }
-    if (dragId === "" || !dragged) {
+    if (dragId !== "") {
+      if (dragged) {
+        const x = frameXAt(event);
+        if (x !== null) {
+          onMove(dragId, x);
+        }
+      }
       return;
     }
-    const x = frameXAt(event);
-    if (x !== null) {
-      onMove(dragId, x);
+    // The cursor shows a marker under the pointer is draggable (doc/webui.md#layer-2).
+    if (container !== null) {
+      container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
   }
 
@@ -331,6 +357,9 @@
       onUp(dragId, frameXAt(event), false);
     }
     dragId = "";
+    if (container !== null) {
+      container.style.cursor = "";
+    }
   }
 
   function onKeyDown(event: KeyboardEvent): void {

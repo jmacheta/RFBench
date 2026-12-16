@@ -16,6 +16,7 @@ export interface TraceSetting {
   source?: string; // the channel it processes; the stream's first when unset
   mode: TraceMode;
   count?: number; // the average count, 2–10000, used by `average`
+  math?: string; // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM1"–"MEM4" Ta − MEMn
 }
 
 /** One marker as `measure.set` takes it. */
@@ -30,7 +31,34 @@ export interface MarkerSetting {
   track?: boolean;
   trace?: string; // the memory slot the marker sits on; the live trace when unset
   trace_no?: number; // the layer-2 trace the live marker sits on, 1–6; trace 1 when unset
+  enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
+
+/** One measurement as `measure.set` takes it (doc/measurement.md#measurements). */
+export interface MeasurementSetting {
+  id: string; // "channel_power"
+  start?: number; // the channel's low edge, in the frame's x unit
+  stop?: number; // the channel's high edge, in the frame's x unit
+}
+
+/** One measurement the server computes, with its settings fields (doc/measurement.md#measurements); the fields' unit comes from the schema's x parameter. */
+export interface MeasurementDescriptor {
+  id: string;
+  label: string;
+  fields: { id: "start" | "stop"; label: string }[];
+}
+
+/** The measurements of layer 2, in their order; a measurement the server does not compute is not listed. */
+export const measurements: MeasurementDescriptor[] = [
+  {
+    id: "channel_power",
+    label: "Channel power",
+    fields: [
+      { id: "start", label: "Start" },
+      { id: "stop", label: "Stop" },
+    ],
+  },
+];
 
 /** The settings of one stream. */
 export interface StreamSettings {
@@ -38,6 +66,7 @@ export interface StreamSettings {
   excursion: number;
   markers: MarkerSetting[];
   memory_math?: string; // the memory slot the live trace is divided by; none when unset
+  measurement?: MeasurementSetting; // the measurement of the stream; none when unset
 }
 
 /** One marker readout of the `measure` header. */
@@ -66,6 +95,15 @@ export interface TraceEntry {
   average_count: number;
   count: number;
   sweeps: number;
+  math_reason?: string; // why the trace's math did not apply to this frame, absent when it did or is off
+}
+
+/** The measurement's result in the `measure` header (doc/measurement.md#measurements). */
+export interface MeasurementReadout {
+  id: string;
+  value?: number; // absent when the frame gives no result
+  unit: string; // the channel's unit
+  warnings: string[];
 }
 
 /** The `measure` field of a processed frame's header. */
@@ -78,6 +116,7 @@ export interface MeasureHeader {
   device_trace_mode?: string;
   markers: Readout[];
   memory_math?: { slot: string; reason: string } | null;
+  measurement?: MeasurementReadout | null;
 }
 
 /** The memory slots, in their order (doc/measurement.md#memory-traces). */
@@ -96,13 +135,23 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
 ];
 
 /**
- * The settings of a stream nobody changed yet: trace 1 clear/write on the stream's first channel, traces 2–6 blank.
+ * The trace list with a new server trace at the lowest free number, and that number (doc/webui.md#layer-2): the free
+ * number's blank placeholder is replaced, never appended to, so no id goes out twice.
  *
- * @return the defaults
+ * @param traces the effective traces
+ *
+ * @return the new list and its new trace's number, or null when the stream holds all six
  */
-export function defaultSettings(): StreamSettings {
-  const traces: TraceSetting[] = trace_ids.map((id) => ({ id, source: "", mode: id === 1 ? "clear_write" : "blank", count: 10 }));
-  return { traces, excursion: 6, markers: [] };
+export function addServerTraceAt(traces: TraceSetting[]): { traces: TraceSetting[]; id: number } | null {
+  const used = new Set(traces.filter((trace) => trace.mode !== "blank").map((trace) => trace.id));
+  let id = 1;
+  while (used.has(id) && id < 6) {
+    id++;
+  }
+  if (used.has(id)) {
+    return null;
+  }
+  return { id, traces: traces.map((trace) => (trace.id === id ? { id, source: "", mode: "clear_write" as const, count: 10, math: "" } : trace)) };
 }
 
 /**
@@ -268,6 +317,251 @@ export function setMarkerTraceNo(markers: MarkerSetting[], id: string, traceNo: 
  */
 export function markerPlace(marker: MarkerSetting): string {
   return marker.trace ?? `T${marker.trace_no ?? 1}`;
+}
+
+/** One device trace of a stream: its layer-2 number and its channel (doc/webui.md#layer-2). */
+export interface DevTrace {
+  number: number; // the layer-2 trace number, the channel's index
+  channel: string; // the stream's channel id
+}
+
+/**
+ * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[1]` with the
+ * stream's detector, trace mode or average count, `trace[n]` with its own detector or enable switch. An SDR's schema
+ * carries none, so it has no device traces (doc/webui.md#layer-2).
+ *
+ * @param schema the device schema
+ * @param channels the stream's channel ids
+ *
+ * @return the device traces, in channel order
+ */
+export function devTraces(schema: SchemaJson | null, channels: string[]): DevTrace[] {
+  const parameters = schema?.parameters ?? [];
+  const has = (id: string): boolean => parameters.some((parameter) => parameter.id === id);
+  const out: DevTrace[] = [];
+  for (const channel of channels) {
+    const match = /^trace\[(\d+)\]$/.exec(channel);
+    if (match === null) {
+      continue;
+    }
+    const number = Number.parseInt(match[1], 10);
+    const own = has(`${channel}.detector`) || has(`${channel}.enabled`);
+    const stream_level = number === 1 && (has("detector") || has("trace[1].mode") || has("trace[1].average_count"));
+    if (own || stream_level) {
+      out.push({ number, channel });
+    }
+  }
+  return out;
+}
+
+/**
+ * The detector parameter of a channel (doc/webui.md#layer-2): the parameter tagged `spectrum.detector` whose id is the
+ * channel's own `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
+ *
+ * @param schema the device schema
+ * @param channel the channel's id
+ *
+ * @return the parameter, or undefined
+ */
+export function detectorParameter(schema: SchemaJson | null, channel: string): SchemaParameter | undefined {
+  const parameters = schema?.parameters ?? [];
+  const own = parameters.find((parameter) => parameter.tag === "spectrum.detector" && parameter.id === `${channel}.detector`);
+  if (own !== undefined) {
+    return own;
+  }
+  return channel === "trace[1]" ? parameters.find((parameter) => parameter.tag === "spectrum.detector") : undefined;
+}
+
+/** The label of a choice parameter's current value, or undefined when the schema carries no such parameter. */
+function choiceLabel(parameter: SchemaParameter | undefined, value: JsonValue | undefined): string | undefined {
+  if (parameter === undefined || typeof value !== "string") {
+    return undefined;
+  }
+  return parameter.choices?.find((choice) => choice.id === value)?.label ?? value;
+}
+
+/**
+ * The summary line of a trace section: the readable labels of the trace — the device's mode and detector for a device
+ * trace, the layer-2 mode, the average count and the math for a server trace — never a raw id (doc/webui.md#layer-2).
+ *
+ * @param trace the trace's settings
+ * @param kind "dev" for a device trace, "srv" for a server trace
+ * @param schema the device schema
+ * @param values the device values by id
+ *
+ * @return the summary text
+ */
+export function traceSummary(trace: TraceSetting, kind: "dev" | "srv", schema: SchemaJson | null, values: Record<string, JsonValue>): string {
+  const parts: string[] = [];
+  if (kind === "dev") {
+    // The device's TRACE menu parameters of this trace: trace[n].mode, trace[n].detector, trace[n].average_count.
+    const mode = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].mode`);
+    const modeLabel = mode === undefined ? undefined : choiceLabel(mode, values[mode.id]);
+    if (modeLabel !== undefined) {
+      parts.push(modeLabel);
+    }
+    const source = trace.source === undefined || trace.source === "" ? (schema?.streams?.[0]?.channels?.[0] ?? "") : trace.source;
+    const detector = detectorParameter(schema, source);
+    const detectorLabel = detector === undefined ? undefined : choiceLabel(detector, values[detector.id]);
+    if (detectorLabel !== undefined) {
+      parts.push(detectorLabel);
+    }
+    if (modeLabel === "Average") {
+      const count = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].average_count`);
+      const value = count === undefined ? undefined : values[count.id];
+      if (typeof value === "number") {
+        parts.push(`avg ${value}`);
+      }
+    }
+    return parts.join(" · ");
+  }
+  parts.push(trace_modes.find((mode) => mode.id === trace.mode)?.label ?? trace.mode);
+  if (trace.mode === "average") {
+    parts.push(`avg ${trace.count ?? 10}`);
+  }
+  const math = trace.math ?? "";
+  if (math !== "") {
+    parts.push(mathLabel(math));
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The readable label of a trace's math: `Ta − Tb`, `Ta + Tb` or `Ta − MEMn` (doc/webui.md#layer-2).
+ *
+ * @param math the trace's math field
+ *
+ * @return the label
+ */
+export function mathLabel(math: string): string {
+  if (math.startsWith("MEM")) {
+    return `Ta − ${math}`;
+  }
+  if (math.startsWith("+")) {
+    return `Ta + ${math.slice(1)}`;
+  }
+  return `Ta − ${math}`;
+}
+
+/** The readable label of a marker kind (doc/webui.md#layer-2). */
+export function markerKindLabel(kind: MarkerKind): string {
+  switch (kind) {
+    case "x":
+      return "Fixed";
+    case "peak":
+      return "Peak";
+    case "min":
+      return "Min";
+    case "next_peak":
+      return "Next peak";
+    case "peak_left":
+      return "Peak left";
+    case "peak_right":
+      return "Peak right";
+    case "ndb":
+      return "N dB down";
+    case "noise":
+      return "Noise";
+  }
+}
+
+/**
+ * The summary line of a marker section: its kind, trace and delta reference — `Next peak · T1 · Δ M1` — with "off"
+ * when the marker is switched off (doc/webui.md#layer-2).
+ *
+ * @param marker the marker
+ *
+ * @return the summary text
+ */
+export function markerSummary(marker: MarkerSetting): string {
+  const parts = [markerKindLabel(marker.kind), markerPlace(marker)];
+  if (marker.reference !== undefined && marker.reference !== "") {
+    parts.push(`Δ ${marker.reference}`);
+  }
+  if (marker.enabled === false) {
+    parts.push("off");
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The summary line of a memory section: its slot, the stored time and the trace it was stored from — `MEM1 · 12:07:10 ·
+ * from T1` — or "empty" (doc/webui.md#layer-2).
+ *
+ * @param slot the slot's name
+ * @param file the slot's stored frame, or undefined when it holds none
+ *
+ * @return the summary text
+ */
+export function memorySummary(slot: string, file: DecodedFrame | undefined): string {
+  if (file === undefined) {
+    return `${slot} · empty`;
+  }
+  const clock = clockOf(file);
+  const trace = (file.header as { measure?: { trace?: number } }).measure?.trace ?? 1;
+  const parts = [slot];
+  if (clock !== "") {
+    parts.push(clock);
+  }
+  parts.push(`from T${trace}`);
+  return parts.join(" · ");
+}
+
+/** One marker of the `measure.set` answer (doc/protocol.md#layer-2). */
+export interface AnswerMarker {
+  id: string;
+  kind: MarkerKind;
+  channel?: string;
+  trace?: string;
+  trace_no?: number;
+  x?: number;
+  of?: string;
+  db?: number;
+  reference?: string;
+  track?: boolean;
+  enabled?: boolean;
+}
+
+/**
+ * The marker list of the `measure.set` answer as the settings' markers: the server's effective list after the chain
+ * rule, which the client adopts (doc/protocol.md#layer-2).
+ *
+ * @param answer the answer's markers, or undefined
+ *
+ * @return the marker settings
+ */
+export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[] {
+  return (answer ?? []).map((marker) => {
+    const out: MarkerSetting = { id: marker.id, kind: marker.kind };
+    if (marker.channel !== undefined) {
+      out.channel = marker.channel;
+    }
+    if (marker.trace !== undefined) {
+      out.trace = marker.trace;
+    }
+    if (marker.trace_no !== undefined) {
+      out.trace_no = marker.trace_no;
+    }
+    if (marker.x !== undefined) {
+      out.x = marker.x;
+    }
+    if (marker.of !== undefined) {
+      out.of = marker.of;
+    }
+    if (marker.db !== undefined) {
+      out.db = marker.db;
+    }
+    if (marker.reference !== undefined) {
+      out.reference = marker.reference;
+    }
+    if (marker.track !== undefined) {
+      out.track = marker.track;
+    }
+    if (marker.enabled !== undefined) {
+      out.enabled = marker.enabled;
+    }
+    return out;
+  });
 }
 
 /**

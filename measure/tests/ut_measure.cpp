@@ -1255,4 +1255,234 @@ TEST(Measure, AMarkerNamingAChannelReadsTheFirstDeliveredChannelWithThatId) {
   EXPECT_NEAR(*result->markers[1].y, 10.0 * std::log10(0.0505), 0.01); // trace 2's power average of -10 and -30 dBm
 }
 
+TEST(Measure, ASecondTrackingPeakOnOneTraceChainsToTheFirst) {
+  // doc/measurement.md#markers: the first tracking peak stays, each further one becomes a next_peak of the one before
+  // it in the chain; the chain never touches the delta reference.
+  Settings settings;
+  settings.markers = {marker("M1", MarkerKind::peak), marker("M2", MarkerKind::peak), marker("M3", MarkerKind::peak)};
+  rfbench::measure::chain_markers(settings);
+  EXPECT_EQ(settings.markers[0].kind, MarkerKind::peak);
+  EXPECT_EQ(settings.markers[0].of, "");
+  EXPECT_EQ(settings.markers[1].kind, MarkerKind::next_peak);
+  EXPECT_EQ(settings.markers[1].of, "M1");
+  EXPECT_EQ(settings.markers[1].reference, "");
+  EXPECT_EQ(settings.markers[2].kind, MarkerKind::next_peak);
+  EXPECT_EQ(settings.markers[2].of, "M2"); // the marker before it in the chain
+  EXPECT_EQ(settings.markers[2].reference, "");
+}
+
+TEST(Measure, TheChainKeepsAnExplicitReferenceAndSkipsFixedAndOffMarkers) {
+  // A marker that does not track or is off leaves the chain; an explicit reference stays.
+  Settings settings;
+  MarkerSpec fixed = marker("M1", MarkerKind::peak);
+  fixed.track = false;
+  MarkerSpec off = marker("M2", MarkerKind::peak);
+  off.enabled = false;
+  MarkerSpec kept = marker("M3", MarkerKind::peak);
+  kept.reference = "M1";
+  settings.markers = {fixed, off, kept};
+  rfbench::measure::chain_markers(settings);
+  EXPECT_EQ(settings.markers[0].kind, MarkerKind::peak);
+  EXPECT_EQ(settings.markers[1].kind, MarkerKind::peak); // off: untouched
+  EXPECT_EQ(settings.markers[2].kind, MarkerKind::peak); // the only on, tracking peak: the chain's first
+  EXPECT_EQ(settings.markers[2].reference, "M1");
+}
+
+TEST(Measure, TheChainGroupsPerTraceAndPerMemory) {
+  // Markers on another trace or on a memory do not join the chain.
+  Settings settings;
+  MarkerSpec on_trace_2 = marker("M1", MarkerKind::peak);
+  on_trace_2.trace_no = 2;
+  MarkerSpec on_memory = marker("M2", MarkerKind::peak);
+  on_memory.trace = "MEM1";
+  settings.markers = {marker("M0", MarkerKind::peak), on_trace_2, on_memory, marker("M3", MarkerKind::peak)};
+  rfbench::measure::chain_markers(settings);
+  EXPECT_EQ(settings.markers[1].kind, MarkerKind::peak); // the first on trace 2
+  EXPECT_EQ(settings.markers[2].kind, MarkerKind::peak); // the first on MEM1
+  EXPECT_EQ(settings.markers[3].kind, MarkerKind::next_peak);
+  EXPECT_EQ(settings.markers[3].of, "M0");
+}
+
+TEST(Measure, ATraceMathSubtractsAnotherTracesChannel) {
+  // Trace 2 sources trace[1] and takes T1 − T1: every point reads 0 dB, whatever the levels are.
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[1].mode = TraceMode::clear_write;
+  settings.traces[1].source = "trace[1]";
+  settings.traces[1].math = "T1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->traces.size(), 2U);
+  EXPECT_EQ(result->traces[1].math_reason, "");
+  EXPECT_EQ(result->frame->channels[1].unit, "dB");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels[1].data);
+  EXPECT_NEAR(values[0], 0.0, 1e-5);
+  EXPECT_NEAR(values[1], 0.0, 1e-5);
+}
+
+TEST(Measure, ATraceMathAddsInPower) {
+  // T1 + T1 of −10 dBm is 10·log10(2·10^(−1)) = −6.99 dBm; the result channel carries dB.
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[1].mode = TraceMode::clear_write;
+  settings.traces[1].source = "trace[1]";
+  settings.traces[1].math = "+T1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -10.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces[1].math_reason, "");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels[1].data);
+  EXPECT_NEAR(values[0], -6.9897, 1e-3);
+  EXPECT_NEAR(values[1], -6.9897, 1e-3);
+}
+
+TEST(Measure, ATraceMathSubtractsAMemory) {
+  // The memory holds −20 dBm; the frame reads −10 dBm: T2 = T2 − MEM1 reads +10 dB (trace 1 blank, so the processed
+  // frame carries one channel and the memory's frame matches it).
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[0].mode = TraceMode::blank;
+  settings.traces[1].mode = TraceMode::clear_write;
+  settings.traces[1].source = "trace[1]";
+  settings.traces[1].math = "MEM1";
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces[0].math_reason, "");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels[0].data);
+  EXPECT_NEAR(values[0], 10.0, 1e-5);
+  EXPECT_NEAR(values[1], -10.0, 1e-5);
+}
+
+TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
+  // A complex channel, a blank target and a mismatched memory each carry their reason; the frame is delivered as it was.
+  {
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[1].mode = TraceMode::clear_write;
+    settings.traces[1].source = "s21";
+    settings.traces[1].math = "T1";
+    Processor processor{settings};
+    auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->traces[1].math_reason, "the trace math does not apply to a complex channel");
+  }
+  {
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[0].math = "T2"; // trace 2 is blank: it delivers no channel
+    Processor processor{settings};
+    auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->traces[0].math_reason, "trace 2 delivers no channel");
+  }
+  {
+    Memory memory;
+    memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[1].mode = TraceMode::clear_write;
+    settings.traces[1].source = "trace[1]";
+    settings.traces[1].math = "MEM1";
+    Processor processor{settings};
+    auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->traces[1].math_reason, "the memory's x axis does not match the frame's");
+  }
+}
+
+TEST(Measure, AnOffMarkerCarriesNoReadout) {
+  // doc/measurement.md#markers: an off marker is not evaluated; the on one beside it still reads.
+  Settings settings = mode(TraceMode::clear_write);
+  MarkerSpec off = marker("M1", MarkerKind::peak);
+  off.enabled = false;
+  settings.markers = {off, marker("M2", MarkerKind::peak)};
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F, -50.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_EQ(result->markers[0].id, "M2");
+  ASSERT_TRUE(result->markers[0].y.has_value());
+  EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
+}
+
+TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
+  // doc/measurement.md#markers: an off marker carries no readout, but a marker that places relative to it still
+  // resolves it on the frame — the on marker keeps its place below the off one's peak.
+  Settings settings = mode(TraceMode::clear_write);
+  MarkerSpec off = marker("M1", MarkerKind::peak);
+  off.enabled = false;
+  settings.markers = {off, marker("M2", MarkerKind::next_peak, "M1")};
+  Processor processor{settings};
+  // Two peaks (−5 at x 1–2, −10 at x 4–5) over a −30 valley, so the second stands out by the 6 dB excursion. Both
+  // plateaus place without interpolation: M1 at x = 1, M2 at the next peak's first point, x = 4.
+  auto const result = processor.process(frame({-30.0F, -5.0F, -5.0F, -30.0F, -10.0F, -10.0F, -30.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U); // only the on marker reads
+  EXPECT_EQ(result->markers[0].id, "M2");
+  ASSERT_TRUE(result->markers[0].found);
+  EXPECT_EQ(result->markers[0].x, 4.0); // the peak below M1's
+  ASSERT_TRUE(result->markers[0].y.has_value());
+  EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
+}
+
+TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
+  // −10 dBm and −20 dBm sum to 10·log10(0.1 + 0.01) = −9.59 dBm over the whole window; a narrower window reads one
+  // point; a window without a point carries no value and says so.
+  Settings settings = mode(TraceMode::clear_write);
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 2};
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -20.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_EQ(result->measurement->id, "channel_power");
+  EXPECT_EQ(result->measurement->unit, "dBm");
+  ASSERT_TRUE(result->measurement->value.has_value());
+  EXPECT_NEAR(*result->measurement->value, -9.5861, 1e-3);
+  EXPECT_TRUE(result->measurement->warnings.empty());
+  settings.measurement->start = 1;
+  settings.measurement->stop = 1;
+  processor.configure(settings);
+  auto const one = processor.process(frame({-10.0F, -20.0F}), schema(), 1);
+  ASSERT_TRUE(one.has_value());
+  ASSERT_TRUE(one->measurement->value.has_value());
+  EXPECT_NEAR(*one->measurement->value, -20.0, 1e-5);
+  settings.measurement->start = 5;
+  settings.measurement->stop = 9;
+  processor.configure(settings);
+  auto const empty = processor.process(frame({-10.0F, -20.0F}), schema(), 1);
+  ASSERT_TRUE(empty.has_value());
+  ASSERT_TRUE(empty->measurement.has_value());
+  EXPECT_FALSE(empty->measurement->value.has_value());
+  EXPECT_EQ(empty->measurement->warnings, std::vector<std::string>{"no points in the window"});
+}
+
+TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
+  Settings settings = mode(TraceMode::clear_write);
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
+  Processor processor{settings};
+  auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"not a real channel"});
+}
+
+TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
+  // doc/protocol.md#layer-2: the math names, the trace's own number and the measurement's fields are refused.
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[0].math = "T7";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+            "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
+  settings.traces[0].math = "T1";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: the math names its own trace");
+  settings.traces[0].math = "+MEM1";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+            "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
+  settings.traces[0].math = "";
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "obw", .start = 0, .stop = 1};
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement is not channel_power");
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), std::nullopt);
+}
+
 } // namespace

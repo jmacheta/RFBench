@@ -78,6 +78,18 @@ std::string mode_name(measure::TraceMode mode) {
 }
 
 /**
+ * The name of a marker kind.
+ *
+ * @param kind the kind
+ *
+ * @return its protocol name
+ */
+std::string kind_name(measure::MarkerKind kind) {
+  auto const *const found = std::ranges::find(marker_kinds, kind, &std::pair<std::string_view, measure::MarkerKind>::second);
+  return std::string{found == marker_kinds.end() ? std::string_view{"peak"} : found->first};
+}
+
+/**
  * Reads an optional string field.
  *
  * @param object the JSON object
@@ -155,7 +167,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
       !read_string(json, "channel", marker.channel) || !read_string(json, "trace", marker.trace) ||
       !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
       !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) ||
-      !read_bool(json, "track", marker.track)) {
+      !read_bool(json, "track", marker.track) || !read_bool(json, "enabled", marker.enabled)) {
     why = "a marker is not an object of the fields of doc/protocol.md#layer-2";
     return std::nullopt;
   }
@@ -214,6 +226,10 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
     }
     spec.count = static_cast<std::uint32_t>(value);
   }
+  if (!read_string(json, "math", spec.math)) {
+    why = prefix + ": math is not none, T1–T6, +T1–+T6 or MEM1–MEM4";
+    return std::nullopt;
+  }
   return spec;
 }
 
@@ -228,7 +244,7 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the settings parser keeps every field's check in one place, so a refusal names its field
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
   measure::Settings settings{.traces = measure::default_traces(), .markers = {}, .excursion = default_excursion,
-                             .memory_math = {}};
+                             .memory_math = {}, .measurement = std::nullopt};
   if (auto const traces = params.find("traces"); traces != params.end()) {
     if (!traces->is_array()) {
       why = "traces is not an array";
@@ -287,6 +303,20 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
     settings.memory_math = math->get<std::string>();
   }
+  if (auto const measurement = params.find("measurement"); measurement != params.end() && !measurement->is_null()) {
+    // The measurement of the stream (doc/measurement.md#measurements); check() refuses an id or edges it does not hold.
+    if (!measurement->is_object()) {
+      why = "measurement is not channel_power";
+      return std::nullopt;
+    }
+    measure::MeasurementSpec spec;
+    if (!read_string(*measurement, "id", spec.id) || !read_number(*measurement, "start", spec.start) ||
+        !read_number(*measurement, "stop", spec.stop)) {
+      why = "measurement is not channel_power";
+      return std::nullopt;
+    }
+    settings.measurement = spec;
+  }
   auto const markers = params.find("markers");
   if (markers == params.end()) {
     return settings;
@@ -341,6 +371,43 @@ nlohmann::json readout_json(measure::Readout const &readout) {
 }
 
 /**
+ * The JSON of one marker of the `measure.set` answer: the effective marker after the chain rule, with the request's
+ * fields (doc/protocol.md#layer-2).
+ *
+ * @param marker the marker
+ *
+ * @return the object
+ */
+nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
+  nlohmann::json out{{"id", marker.id},
+                     {"kind", kind_name(marker.kind)},
+                     {"track", marker.track},
+                     {"enabled", marker.enabled}};
+  if (!marker.channel.empty()) {
+    out["channel"] = marker.channel;
+  }
+  if (!marker.trace.empty()) {
+    out["trace"] = marker.trace;
+  }
+  if (marker.trace_no != 1) {
+    out["trace_no"] = marker.trace_no;
+  }
+  if (marker.kind == measure::MarkerKind::x || marker.kind == measure::MarkerKind::noise) {
+    out["x"] = marker.x;
+  }
+  if (!marker.of.empty()) {
+    out["of"] = marker.of;
+  }
+  if (marker.kind == measure::MarkerKind::ndb) {
+    out["db"] = marker.db;
+  }
+  if (!marker.reference.empty()) {
+    out["reference"] = marker.reference;
+  }
+  return out;
+}
+
+/**
  * The header field `measure` of a processed frame: one entry per non-blank trace, the top-level fields mirroring the
  * lowest-numbered one, the device trace mode, the trace math and the marker readouts (doc/protocol.md#layer-2).
  *
@@ -355,12 +422,16 @@ nlohmann::json measure_header(measure::Result const &result) {
   }
   nlohmann::json traces = nlohmann::json::array();
   for (auto const &entry : result.traces) {
-    traces.push_back({{"id", entry.id},
-                      {"source", entry.source},
-                      {"mode", mode_name(entry.mode)},
-                      {"average_count", entry.average_count},
-                      {"count", entry.count},
-                      {"sweeps", entry.sweeps}});
+    nlohmann::json trace{{"id", entry.id},
+                         {"source", entry.source},
+                         {"mode", mode_name(entry.mode)},
+                         {"average_count", entry.average_count},
+                         {"count", entry.count},
+                         {"sweeps", entry.sweeps}};
+    if (!entry.math_reason.empty()) {
+      trace["math_reason"] = entry.math_reason;
+    }
+    traces.push_back(std::move(trace));
   }
   nlohmann::json body{{"traces", std::move(traces)}, {"markers", std::move(markers)}};
   if (!result.traces.empty()) {
@@ -372,6 +443,13 @@ nlohmann::json measure_header(measure::Result const &result) {
   }
   if (!result.device_trace_mode.empty()) {
     body["device_trace_mode"] = result.device_trace_mode;
+  }
+  if (result.measurement.has_value()) {
+    nlohmann::json measurement{{"id", result.measurement->id}, {"unit", result.measurement->unit}, {"warnings", result.measurement->warnings}};
+    if (result.measurement->value.has_value()) {
+      measurement["value"] = result.measurement->value.value();
+    }
+    body["measurement"] = std::move(measurement);
   }
   if (!result.memory_math.empty()) {
     body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
@@ -685,14 +763,23 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
           }
         }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
+        measure::chain_markers(settings.value()); // the peak chain rule of doc/measurement.md#markers
         if (auto refused = measure::check(settings.value(), stream->channels); refused.has_value()) {
           why = std::move(refused.value());
-        } else if (!measure::active(settings.value())) {
-          entry.measures.erase(key);
-        } else if (auto const held = entry.measures.find(key); held != entry.measures.end()) {
-          held->second.configure(std::move(settings.value()));
         } else {
-          entry.measures.emplace(key, measure::Processor{std::move(settings.value())});
+          // The answer carries the effective marker list, the chain rule applied (doc/protocol.md#layer-2).
+          nlohmann::json markers = nlohmann::json::array();
+          for (auto const &marker : settings->markers) {
+            markers.push_back(marker_answer_json(marker));
+          }
+          result = nlohmann::json{{"markers", std::move(markers)}};
+          if (!measure::active(settings.value())) {
+            entry.measures.erase(key);
+          } else if (auto const held = entry.measures.find(key); held != entry.measures.end()) {
+            held->second.configure(std::move(settings.value()));
+          } else {
+            entry.measures.emplace(key, measure::Processor{std::move(settings.value())});
+          }
         }
       }
       answered = why.empty() ? queue_answer(queue_of(who), client, id, std::move(result), log)

@@ -6,11 +6,10 @@
   let { rows }: { rows: CornerRow[] } = $props();
 </script>
 
-<!-- A group, not a live region: it updates with every frame and a live region would announce each one. -->
-<div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
-  {#if rows.length === 0}
-    <div class="r"><span class="nm">no marker</span></div>
-  {:else}
+<!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
+     shows nothing while no marker is on (doc/webui.md#layer-2). -->
+{#if rows.length > 0}
+  <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id}>
         <span class="nm">{row.id}</span>
@@ -29,8 +28,8 @@
         {/if}
       </div>
     {/each}
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   .rocorner {

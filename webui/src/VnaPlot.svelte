@@ -101,12 +101,14 @@
     const xs = frameXs();
     const readouts = measureOfFrame(frame)?.markers ?? [];
     const x = frameXAt(event);
-    if (x === null || xs.length < 2 || readouts.length === 0) {
+    if (x === null || xs.length < 2 || readouts.length === 0 || plot === null) {
       return "";
     }
     const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    // A marker is a vertical line, so only x matters; the hit area is at least 8 px wide (doc/webui.md#layer-2).
+    const hit = Math.max((8 * (xs[xs.length - 1] - xs[0])) / plot.bbox.width, spacing);
     let best = "";
-    let bestDistance = spacing;
+    let bestDistance = hit;
     for (const readout of readouts) {
       // Only the tile's own channel: a drag must not grab and re-channel another tile's marker.
       if (!readout.found || readout.x === undefined || readout.channel !== shown[0]) {
@@ -132,6 +134,9 @@
     }
     if (dragId !== "") {
       measure.pick(streamId, dragId);
+      if (container !== null) {
+        container.style.cursor = "grabbing";
+      }
     }
   }
 
@@ -139,12 +144,18 @@
     if (Math.abs(event.clientX - downClientX) > 3) {
       dragged = true;
     }
-    if (dragId === "" || !dragged) {
+    if (dragId !== "") {
+      if (dragged) {
+        const x = frameXAt(event);
+        if (x !== null) {
+          void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, dragId, x) });
+        }
+      }
       return;
     }
-    const x = frameXAt(event);
-    if (x !== null) {
-      void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, dragId, x) });
+    // The cursor shows a marker under the pointer is draggable (doc/webui.md#layer-2).
+    if (container !== null) {
+      container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
   }
 
@@ -157,6 +168,9 @@
       }
     }
     dragId = "";
+    if (container !== null) {
+      container.style.cursor = "";
+    }
   }
 
   async function writeToCenter(x: number): Promise<void> {
@@ -295,6 +309,10 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
+    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it (doc/webui.md#tests); a VNA marker
+    // is a vertical line, so it carries no y.
+    const canvas = plot;
+    el.dataset.markerPos = markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
     el.dataset.channels = lines.map((line) => line.label).join(",");
   });
 

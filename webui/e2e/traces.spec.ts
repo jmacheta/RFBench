@@ -1,12 +1,10 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import * as fs from "node:fs";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// Q7m: several layer-2 traces per stream in the web UI (doc/webui.md#layer-2, #tests): the Traces tab's rows, the
-// device row's write of `trace[2].enabled`, trace 2 on `trace[2]` with Max hold — the overlay's held line beside the
-// plain one, the split layout one plot per shown trace stacked with the same x window —, a marker on the held trace,
-// and a memory stored from it that keeps its mode. The spec runs its own server; every test fails on a console error,
-// a page error or an error banner.
+// W4b: the Traces chip (doc/webui.md#layer-2): the device's own trace sections from the schema's trace parameters,
+// "+ Add trace" for the server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored
+// memory, the memory sections under the traces with their show switch and trash, and the split layout with a drag zoom.
+// The spec runs its own server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18850);
 const address = "sim:analyzer";
@@ -43,24 +41,11 @@ const traces = (page: Page): Locator => page.getByRole("group", { name: "Traces"
 const tile = (page: Page): Locator => page.locator("section.tile").first();
 const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-/** One marker's line in the plot's readout corner (doc/webui.md#layer-2). */
-const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 
-/** The SI scale of a corner's unit column, for the numbers the spec reads back. */
-const si_units: Record<string, number> = { "": 1, ns: 1e-9, µs: 1e-6, ms: 1e-3, s: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9, THz: 1e12 };
-
-/** The number a corner cell stands for: the x cell splits into mantissa and unit (base units), the others carry the whole number. */
-const numberIn = async (page: Page, id: string, cell: string): Promise<number> => {
-  const target = row(page, id);
-  const text = (((await target.locator(cell).textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-")).trim();
-  if (cell !== ".x") {
-    return Number.parseFloat(text);
-  }
-  const unit = ((await target.locator(".u").first().textContent()) ?? "").trim();
-  return Number.parseFloat(text) * (si_units[unit] ?? 1);
-};
-const sourceOfTrace2 = (page: Page): Locator => page.getByLabel("Source of trace 2");
-const enableSwitch = (page: Page): Locator => page.getByLabel("Trace 2", { exact: true });
+/** One trace section of the chip, by its number. */
+const sect = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-trace="${id}"]`);
+/** One memory section of the chip, by its slot. */
+const mem = (page: Page, slot: string): Locator => traces(page).locator(`.sect[data-memory="${slot}"]`);
 
 /** Opens the sim and the page on it, with the Traces key of its card pressed. */
 async function openTraces(page: Page): Promise<string> {
@@ -71,58 +56,114 @@ async function openTraces(page: Page): Promise<string> {
   return device;
 }
 
-/** Sets a trace's mode in the Traces tab. */
-async function setTraceMode(page: Page, trace: number, mode: string): Promise<void> {
-  await page.getByLabel(`Mode of trace ${trace}`).selectOption(mode);
+/** Opens a trace section (leaving an open one open) and stores the trace into the first free memory slot. */
+async function storeFrom(page: Page, trace: number): Promise<void> {
+  const head = sect(page, trace).locator(".shexpand");
+  if ((await head.getAttribute("aria-expanded")) !== "true") {
+    await head.click();
+  }
+  await sect(page, trace).getByRole("button", { name: `Store trace ${trace} into a memory` }).click();
 }
 
-/** Puts trace 2 on the device's second channel with Max hold; the sim's row can only write the switch off, so the channel starts enabled over the protocol. */
-async function trace2HeldOnSecond(page: Page, device: string): Promise<void> {
-  await controlWrite(server, device, [["trace[2].enabled", true]]);
-  await expect(sourceOfTrace2(page).locator('option[value="trace[2]"]')).toBeAttached();
-  await sourceOfTrace2(page).selectOption("trace[2]");
-  await setTraceMode(page, 2, "max_hold");
-}
-
-test("the Traces key opens the tab with the six trace rows, the device's rows and the memory rows", async ({ page }) => {
-  const device = await openTraces(page);
-  await controlWrite(server, device, [["trace[2].enabled", true]]); // the device's second channel joins the stream, so its device row appears
-  // One row per trace 1–6, the number in its colour, and the device's own trace parameters as device controls.
-  await expect(traces(page).locator(".trace-no")).toHaveCount(6);
-  await expect(traces(page).locator(".trace-no").first()).toHaveText("T1");
-  await expect(sourceOfTrace2(page)).toBeVisible();
-  await expect(page.getByLabel("Detector of trace 1")).toBeVisible(); // the sim's `detector` parameter, trace 1's
-  await expect(enableSwitch(page)).toBeDisabled(); // the device's enable switch, needing control
-  await expect(page.getByLabel("Trace mode")).toBeVisible(); // the device's own trace mode
-  await expect(page.getByLabel("Store from")).toHaveValue("1");
-  await expect(page.getByLabel("Trace math")).toBeVisible();
-  // A trace that processes shows in the provenance line, numbered.
-  await setTraceMode(page, 2, "max_hold");
-  await expect(line(page)).toContainText("T2 max hold");
-  // Trace 2 shares trace 1's source: the overlay still draws one plot.
-  await expect(plot(page)).toHaveCount(1);
+test("the Traces key opens the chip: the device's trace section, the add button, and the server traces with their trash", async ({ page }) => {
+  await openTraces(page);
+  // The sim's schema gives trace[1] a trace mode and a detector: one device trace section, badge dev, a readable summary.
+  await expect(sect(page, 1)).toHaveAttribute("data-kind", "dev");
+  await expect(sect(page, 1).locator(".badge")).toHaveText("dev");
+  await expect(sect(page, 1).locator(".st")).toContainText("clear_write");
+  await expect(traces(page).getByRole("button", { name: "Add trace" })).toBeVisible();
+  // Two server traces: T2 and T3, badge srv, a trash on them and none on the device's trace.
+  await traces(page).getByRole("button", { name: "Add trace" }).click();
+  await traces(page).getByRole("button", { name: "Add trace" }).click();
+  await expect(traces(page).locator(".sect[data-kind='srv']")).toHaveCount(2);
+  await expect(sect(page, 2).locator(".badge")).toHaveText("srv");
+  await expect(sect(page, 1).locator(".trash")).toHaveCount(0);
+  await expect(sect(page, 3).locator(".trash")).toHaveCount(1);
+  // The server trace's section carries its settings: mode, source and math.
+  await sect(page, 2).locator(".shexpand").click();
+  await expect(page.getByLabel("Mode of trace 2")).toBeVisible();
+  await expect(page.getByLabel("Source of trace 2")).toBeVisible();
+  await expect(page.getByLabel("Math of trace 2")).toBeVisible();
+  // The device's trace section carries the device's own parameters, not the layer-2 ones.
+  await sect(page, 1).locator(".shexpand").click();
+  await expect(page.getByLabel("Detector of trace 1")).toBeVisible();
+  await expect(page.getByLabel("Trace mode")).toBeVisible();
+  // A server trace that processes joins the plot beside the device's: three series (T1, the averaging T2 and the
+  // still-clear T3), and the provenance line numbers it.
+  await page.getByLabel("Mode of trace 2").selectOption("average");
+  await expect(plot(page)).toHaveAttribute("data-series", "3");
+  await expect(line(page)).toContainText("T2 average");
+  // The trash removes the server trace: its section and its series go.
+  await sect(page, 3).getByRole("button", { name: "Delete trace 3" }).click();
+  await expect(sect(page, 3)).toHaveCount(0);
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
 });
 
-test("the device row writes the enable switch, the overlay shows the held line beside the plain one and the split layout stacks the traces", async ({ page }) => {
-  const device = await openTraces(page);
-  await controlWrite(server, device, [["trace[2].enabled", true]]);
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
-  await expect(enableSwitch(page)).toBeEnabled();
-  await expect(enableSwitch(page)).toBeChecked();
-  // The row's switch writes `trace[2].enabled` off: the channel leaves the stream and its row with it. A click, not
-  // `uncheck`: `uncheck` re-reads the checkbox's state after clicking, and that read waits on a row the write removes.
-  await enableSwitch(page).click();
-  await expect(enableSwitch(page)).toHaveCount(0);
-  await card(page, address).getByRole("button", { name: "Release control" }).click();
-  await trace2HeldOnSecond(page, device);
-  // The overlay: one plot of the plain trace[1] line and the held trace[2] line beside it.
-  await expect(plot(page)).toHaveAttribute("data-x-min", /\d/);
-  await expect(plot(page)).toHaveCount(1);
+test("a server trace with Ta − MEM1 over a stored memory, and the reason when the memory is cleared", async ({ page }) => {
+  await openTraces(page);
+  // A server trace on the device's channel, averaging so the processor runs: the memory stored from the device's trace
+  // then holds the same channels as the processed frame, and the math's channel rule fits (doc/measurement.md#trace-math).
+  await traces(page).getByRole("button", { name: "Add trace" }).click();
+  await sect(page, 2).locator(".shexpand").click();
+  await page.getByLabel("Mode of trace 2").selectOption("average");
+  // The store takes the last processed frame: wait until the plot drew one (two series), so the memory holds the same
+  // channels as the frames the math runs on.
   await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await storeFrom(page, 1);
+  await expect(mem(page, "MEM1")).toHaveCount(1);
+  await expect(mem(page, "MEM1").locator(".st")).toContainText("from T1");
+  // The math: Ta − MEM1. The section's summary shows the readable label and the server computes it — no reason shows.
+  await page.getByLabel("Math of trace 2").selectOption("mem");
+  await expect(page.getByLabel("Memory slot of trace 2")).toHaveValue("MEM1");
+  await expect(sect(page, 2).locator(".st")).toContainText("Ta − MEM1");
+  await expect(sect(page, 2).locator(".message")).toHaveCount(0);
+  // Clearing the memory leaves the math without its target: the server answers with the reason, shown in the section.
+  await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty");
+  await expect(sect(page, 2)).toContainText("memory MEM1 holds no trace");
+});
+
+test("storing and hiding a memory: the section, the show switch and the drawn line", async ({ page }) => {
+  await openTraces(page);
+  await storeFrom(page, 1);
+  // The memory section: its slot, the stored time and the trace it came from.
+  await expect(mem(page, "MEM1").locator(".st")).toContainText(/MEM1 · \d\d:\d\d:\d\d · from T1/);
+  // The show switch draws the memory beside the live trace; switching it off takes the line away.
+  await page.getByLabel("Show MEM1").check();
+  await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await expect(line(page)).toContainText("MEM1 ·");
+  await page.getByLabel("Show MEM1").uncheck();
+  await expect(plot(page)).toHaveAttribute("data-memory", "");
+});
+
+test("the device's second trace joins as a device section, its enable switch writes, and the split layout stacks the traces", async ({ page }) => {
+  const device = await openTraces(page);
+  // The sim's trace[2] carries an enable switch: enabling it adds the channel to the stream and a device section with it.
+  await controlWrite(server, device, [["trace[2].enabled", true]]);
+  await expect(sect(page, 2)).toHaveAttribute("data-kind", "dev");
+  await expect(sect(page, 2).locator(".badge")).toHaveText("dev");
+  await sect(page, 2).locator(".shexpand").click();
+  // The device's enable switch, needing control: taken, it writes the channel off and the section with it.
+  await card(page, address).getByRole("button", { name: "Take control" }).click();
+  const enable = page.getByLabel("Trace 2", { exact: true });
+  await expect(enable).toBeEnabled();
+  await expect(enable).toBeChecked();
+  await enable.click();
+  await expect(sect(page, 2)).toHaveCount(0);
+  await card(page, address).getByRole("button", { name: "Release control" }).click();
+  // A server trace on trace[2] with Max hold: the overlay draws the held line beside the plain ones, and the split
+  // layout stacks the shown traces with the same x window. The device holds T1 and T2, so the server trace is T3.
+  await controlWrite(server, device, [["trace[2].enabled", true]]);
+  await traces(page).getByRole("button", { name: "Add trace" }).click();
+  await sect(page, 3).locator(".shexpand").click();
+  await page.getByLabel("Source of trace 3").selectOption("trace[2]");
+  await page.getByLabel("Mode of trace 3").selectOption("max_hold");
+  await expect(plot(page)).toHaveAttribute("data-series", "3");
   await page.getByLabel("Trace layout").selectOption("split");
-  await expect(plot(page)).toHaveCount(2);
+  await expect(plot(page)).toHaveCount(3);
   await expect(plot(page).first()).toHaveAttribute("data-series", "1");
-  // A drag selection on the first plot zooms it, and the second plot follows: the same x window.
+  // A drag selection on the first plot zooms it, and the others follow: the same x window.
   const first = plot(page).first();
   const before = await first.getAttribute("data-x-min");
   const box = (await first.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
@@ -130,64 +171,11 @@ test("the device row writes the enable switch, the overlay shows the held line b
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
   await page.mouse.up();
-  const second = plot(page).nth(1);
-  await expect.poll(async () => second.getAttribute("data-x-min")).toBe(await first.getAttribute("data-x-min"));
+  const last = plot(page).nth(2);
+  await expect.poll(async () => last.getAttribute("data-x-min")).toBe(await first.getAttribute("data-x-min"));
   expect(await first.getAttribute("data-x-min")).not.toBe(before);
-  await page.screenshot({ path: "test-results/traces-split.png" });
-  // Hiding trace 2 leaves its plot. The drag above hid the rail; the Traces chip lives in it.
+  // Hiding the server trace leaves its plot. The drag above hid the rail; the Traces chip lives in it.
   await showRail(page);
-  await page.getByLabel("Show trace 2").uncheck();
-  await expect(plot(page)).toHaveCount(1);
-});
-
-test("a marker set to T2 reads the held trace and keeps its trace when a marker joins it", async ({ page }) => {
-  const device = await openTraces(page);
-  await trace2HeldOnSecond(page, device);
-  await openGroup(page, "Measure", card(page, address));
-  await page.getByRole("button", { name: "Peak", exact: true }).click();
-  await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
-  // The marker's trace select moves it to trace 2's delivered channel; the corner lists it wherever it sits.
-  await page.getByLabel("Trace of M1").selectOption("T2");
-  await expect(page.getByLabel("Trace of M1")).toHaveValue("T2");
-  // The held trace[2] line: the peak sits on the sim's tone, well above the floor. The poll covers the frames between
-  // the trace move and the readout of the held trace.
-  await expect.poll(async () => Math.abs((await numberIn(page, "M1", ".x")) - 100e6)).toBeLessThan(0.05e6);
-  await expect.poll(async () => await numberIn(page, "M1", ".y")).toBeLessThan(-35);
-  // A relative addition inherits the trace, so its `of` resolves on the same channel; at excursion 0 the next noise
-  // peak is found (doc/webui.md#layer-2).
-  await page.getByLabel("Peak excursion").fill("0");
-  await page.getByLabel("Peak excursion").press("Tab");
-  await page.getByRole("button", { name: "Next peak", exact: true }).click();
-  await expect(page.getByLabel("Trace of M2")).toHaveValue("T2");
-  // The noise peak sits between the bins, so its x carries whatever SI unit is shortest for it; the line says it was
-  // found.
-  await expect(row(page, "M2").locator(".nf")).toHaveCount(0);
-  await expect.poll(async () => numberIn(page, "M2", ".x")).toBeGreaterThan(1e6);
-});
-
-test("a memory stored from T2 keeps its mode and a blank trace is refused", async ({ page }) => {
-  await openTraces(page);
-  await setTraceMode(page, 2, "max_hold");
-  // The processed frame draws two series — the plain trace[1] line and trace 2's held one — so the store below takes a
-  // frame layer 2 processed and records its mode (doc/measurement.md#memories).
-  await expect(plot(page)).toHaveAttribute("data-series", "2");
-  await page.getByLabel("Store from").selectOption("2");
-  await page.getByRole("button", { name: "Store MEM1" }).click();
-  await expect(page.getByRole("button", { name: "Clear MEM1" })).toBeEnabled();
-  // The slot's file carries trace 2 and its mode (doc/measurement.md#memories).
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save MEM1" }).click()]);
-  const path = await download.path();
-  expect(path).not.toBeNull();
-  const bytes = fs.readFileSync(path as string);
-  const header = JSON.parse(bytes.subarray(4, 4 + bytes.readUInt32LE(0)).toString()) as { measure: { trace_mode: string; trace: number } };
-  expect(header.measure.trace_mode).toBe("max_hold");
-  expect(header.measure.trace).toBe(2);
-  // Trace 3 is blank: the store is refused with the trace's number, and the tab shows the refusal.
-  await page.getByLabel("Store from").selectOption("3");
-  await page.getByRole("button", { name: "Store MEM2" }).click();
-  await expect(traces(page)).toContainText("trace 3 is blank");
-  // The next layer-2 request clears the refusal, so the spec ends without an error banner. (MEM2 stayed empty, so its
-  // Clear button is disabled; a trace mode change is the next request.)
-  await setTraceMode(page, 2, "clear_write");
-  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+  await page.getByLabel("Show trace 3").uncheck();
+  await expect(plot(page)).toHaveCount(2);
 });

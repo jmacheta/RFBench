@@ -142,6 +142,29 @@ inline device::Parameter const *parameter_with_id(device::Schema const &schema, 
 }
 
 /**
+ * The x values of a frame's axis, one per point.
+ *
+ * @param axis the x axis
+ * @param count the number of points of the channel
+ *
+ * @return the x values
+ */
+inline std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
+  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+    std::vector<double> out = *points;
+    out.resize(count, out.empty() ? 0.0 : out.back());
+    return out;
+  }
+  auto const &grid = std::get<device::Grid>(axis.points);
+  double const step = count > 1 ? (grid.stop - grid.start) / static_cast<double>(count - 1) : 0.0;
+  std::vector<double> out(count);
+  for (auto [index, value] : enumerate(out)) {
+    value = grid.start + (static_cast<double>(index) * step);
+  }
+  return out;
+}
+
+/**
  * The parameter of a schema that carries a tag.
  *
  * @param schema the schema

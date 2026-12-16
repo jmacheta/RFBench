@@ -8,11 +8,13 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -86,6 +88,22 @@ std::size_t data_points(device::Channel const &channel) {
 std::string channel_signature(device::Frame const &frame) {
   std::string text;
   for (auto const &channel : frame.channels) {
+    bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+    text += channel.id + '\x1f' + channel.unit + (complex ? "\x1f" "c\x1e" : "\x1f" "r\x1e");
+  }
+  return text;
+}
+
+/**
+ * The channel set as one text: id, unit and complex or not of each channel.
+ *
+ * @param channels the channels
+ *
+ * @return the text
+ */
+std::string channels_signature(std::vector<device::Channel> const &channels) {
+  std::string text;
+  for (auto const &channel : channels) {
     bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
     text += channel.id + '\x1f' + channel.unit + (complex ? "\x1f" "c\x1e" : "\x1f" "r\x1e");
   }
@@ -184,6 +202,58 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
 }
 
 /**
+ * Checks one trace's math against the rules of doc/protocol.md#layer-2.
+ *
+ * @param math the trace's math field
+ * @param number the trace's number, 1–6, for the refusals
+ *
+ * @return why it is refused, or nullopt
+ */
+std::optional<std::string> check_math(std::string const &math, std::size_t number) {
+  if (math.empty()) {
+    return std::nullopt;
+  }
+  std::string const prefix = "trace " + std::to_string(number) + ": ";
+  if (math.starts_with("MEM")) {
+    return Memory::slot_of(math).has_value()
+             ? std::nullopt
+             : std::optional<std::string>{prefix + "math is not none, T1–T6, +T1–+T6 or MEM1–MEM4"};
+  }
+  bool const sum = math.starts_with("+");
+  std::string_view const body = sum ? std::string_view{math}.substr(1) : std::string_view{math};
+  if (body.size() != 2 || body[0] != 'T' || body[1] < '1' || body[1] > '6') {
+    return prefix + "math is not none, T1–T6, +T1–+T6 or MEM1–MEM4";
+  }
+  if (static_cast<std::size_t>(body[1] - '1') == number - 1) {
+    return prefix + "the math names its own trace";
+  }
+  return std::nullopt;
+}
+
+/**
+ * Checks the measurement against the rules of doc/protocol.md#layer-2.
+ *
+ * @param measurement the measurement, when the settings name one
+ *
+ * @return why it is refused, or nullopt
+ */
+std::optional<std::string> check_measurement(MeasurementSpec const &measurement) {
+  if (measurement.id != "channel_power") {
+    return "measurement is not channel_power";
+  }
+  if (!std::isfinite(measurement.start)) {
+    return "measurement: start is not a number";
+  }
+  if (!std::isfinite(measurement.stop)) {
+    return "measurement: stop is not a number";
+  }
+  if (measurement.start > measurement.stop) {
+    return "measurement: the channel's start is above its stop";
+  }
+  return std::nullopt;
+}
+
+/**
  * Adds one frame's source channel to its trace's average or hold and writes the result into the channel; a complex
  * channel passes through (doc/measurement.md#trace-processing).
  *
@@ -265,6 +335,76 @@ void apply_math(device::Channel &channel, device::Channel const &memory) {
 }
 
 /**
+ * Applies a trace's math to one real channel: the difference or the power sum against its target
+ * (doc/measurement.md#trace-math).
+ *
+ * @param channel the channel of the processed frame, replaced by the result
+ * @param target the target channel, with the same point count
+ * @param sum true for the power sum (`+T<n>`), false for the difference (`T<n>`, `MEM<n>`)
+ */
+void math_channel(device::Channel &channel, device::Channel const &target, bool sum) {
+  auto *const values = std::get_if<std::vector<float>>(&channel.data);
+  auto const *const target_values = std::get_if<std::vector<float>>(&target.data);
+  if (values == nullptr || target_values == nullptr || values->size() != target_values->size()) {
+    return;
+  }
+  Scale const scale = scale_of(channel.unit);
+  std::vector<float> result(values->size());
+  for (auto [point, value] : enumerate(*values)) {
+    auto const index = static_cast<std::size_t>(point);
+    double const target_level = to_db((*target_values)[index], scale);
+    result[index] = static_cast<float>(sum ? from_power(to_power(value, scale) + to_power((*target_values)[index], scale), scale)
+                                            : to_db(value, scale) - target_level);
+  }
+  channel.data = std::move(result);
+  if (scale != Scale::plain) {
+    channel.unit = "dB";
+  }
+}
+
+/**
+ * The channel power of one frame (doc/measurement.md#measurements): the power summed over the points of its first
+ * channel whose x lies between the measurement's start and stop, in the channel's unit.
+ *
+ * @param frame the processed frame
+ * @param spec the measurement
+ *
+ * @return the result, carrying the warnings when the frame gives none
+ */
+MeasurementResult channel_power(device::Frame const &frame, MeasurementSpec const &spec) {
+  MeasurementResult out{.id = spec.id, .value = std::nullopt, .unit = {}, .warnings = {}};
+  if (frame.channels.empty()) {
+    out.warnings.emplace_back("the stream has no channel");
+    return out;
+  }
+  device::Channel const &channel = frame.channels.front();
+  out.unit = channel.unit;
+  auto const *const values = std::get_if<std::vector<float>>(&channel.data);
+  if (values == nullptr) {
+    out.warnings.emplace_back("not a real channel");
+    return out;
+  }
+  Scale const scale = scale_of(channel.unit);
+  std::vector<double> const coords = x_values(frame.x, values->size());
+  double total = 0;
+  std::size_t counted = 0;
+  for (auto [point, value] : enumerate(*values)) {
+    auto const index = static_cast<std::size_t>(point);
+    if (coords[index] < spec.start || coords[index] > spec.stop) {
+      continue;
+    }
+    total += to_power(value, scale);
+    ++counted;
+  }
+  if (counted == 0) {
+    out.warnings.emplace_back("no points in the window");
+    return out;
+  }
+  out.value = from_power(total, scale);
+  return out;
+}
+
+/**
  * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
  * on their slot's frame (doc/measurement.md#markers-on-a-memory).
  *
@@ -281,14 +421,32 @@ void apply_math(device::Channel &channel, device::Channel const &memory) {
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules,
                                         device::Schema const &schema, Memory const *memory, double excursion,
                                         std::vector<MarkerPlace> const &live_places) {
-  std::vector<Readout> readouts(rules.size());
-  std::array<std::vector<std::size_t>, Memory::slot_count + 1> groups; // 0: the live trace, 1..4: the slots
+  // An off marker carries no readout, but one an on marker places relative to still joins its group (doc/measurement.md#markers).
+  std::vector<std::size_t> slot_of(rules.size()); // rule position → its readout's slot; read for the enabled ones only
+  std::vector<std::size_t> enabled;
   for (auto [index, marker] : enumerate(rules)) {
-    std::size_t group = 0;
-    if (!marker.trace.empty()) {
-      group = Memory::slot_of(marker.trace).value_or(0) + 1; // check() refuses a name that is not a slot
+    if (marker.enabled) {
+      slot_of[static_cast<std::size_t>(index)] = enabled.size();
+      enabled.push_back(static_cast<std::size_t>(index));
     }
-    groups[group].push_back(static_cast<std::size_t>(index));
+  }
+  std::vector<Readout> readouts(enabled.size());
+  std::array<std::vector<std::size_t>, Memory::slot_count + 1> groups; // 0: the live trace, 1..4: the slots
+  auto const group_of = [&rules](std::size_t position) {
+    auto const slot = Memory::slot_of(rules[position].trace); // check() refuses a name that is not a slot
+    return slot.has_value() ? slot.value() + 1 : std::size_t{0}; // 0: the live trace, 1..4: the slots
+  };
+  for (auto position : enabled) {
+    // An off marker an enabled one places relative to evaluates beside it, before it, on the same frame, without a
+    // readout; a marker it references twice joins the group once.
+    for (auto [index, marker] : enumerate(rules)) {
+      auto &group = groups[group_of(position)];
+      if (!marker.enabled && (marker.id == rules[position].of || marker.id == rules[position].reference) &&
+          std::ranges::find(group, static_cast<std::size_t>(index)) == group.end()) {
+        group.push_back(static_cast<std::size_t>(index));
+      }
+    }
+    groups[group_of(position)].push_back(position);
   }
   for (auto [group, indices] : enumerate(groups)) {
     if (indices.empty()) {
@@ -304,12 +462,15 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
           memory != nullptr ? memory->slots[static_cast<std::size_t>(group - 1)] : Memory::Slot{};
       if (stored.frame == nullptr) {
         for (auto index : indices) {
+          if (!rules[index].enabled) { // an off marker only joins the group to be placed relative to
+            continue;
+          }
           Readout readout;
           readout.id = rules[index].id;
           readout.channel = rules[index].channel;
           readout.trace = rules[index].trace;
           readout.warnings = {"memory " + rules[index].trace + " holds no trace"};
-          readouts[index] = std::move(readout);
+          readouts[slot_of[static_cast<std::size_t>(index)]] = std::move(readout);
         }
         continue;
       }
@@ -334,7 +495,9 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     }
     auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion);
     for (auto [position, index] : enumerate(indices)) {
-      readouts[index] = evaluated[static_cast<std::size_t>(position)];
+      if (rules[index].enabled) {
+        readouts[slot_of[static_cast<std::size_t>(index)]] = evaluated[static_cast<std::size_t>(position)];
+      }
     }
   }
   return readouts;
@@ -354,12 +517,20 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     if (spec.count < min_average_count || spec.count > max_average_count) {
       return "trace " + number + ": count is not within 2-10000";
     }
+    if (auto why = check_math(spec.math, static_cast<std::size_t>(index) + 1); why.has_value()) {
+      return why;
+    }
   }
   if (!std::isfinite(settings.excursion) || settings.excursion < 0) {
     return "excursion is not a number of at least 0";
   }
   if (!settings.memory_math.empty() && !Memory::slot_of(settings.memory_math).has_value()) {
     return "memory_math is not MEM1, MEM2, MEM3, MEM4 or none";
+  }
+  if (settings.measurement.has_value()) {
+    if (auto why = check_measurement(*settings.measurement); why.has_value()) {
+      return why;
+    }
   }
   std::set<std::string> ids;
   for (auto const index : iota(std::size_t{0}, settings.markers.size())) {
@@ -380,11 +551,31 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
   return std::nullopt;
 }
 
+void chain_markers(Settings &settings) {
+  // The chain groups: the on markers that track and are of the peak family, per place (trace number or slot).
+  std::map<std::string, std::vector<std::size_t>> groups;
+  for (auto [index, marker] : enumerate(settings.markers)) {
+    if (!marker.enabled || !marker.track || (marker.kind != MarkerKind::peak && marker.kind != MarkerKind::next_peak)) {
+      continue;
+    }
+    groups[marker.trace.empty() ? "T" + std::to_string(marker.trace_no) : marker.trace].push_back(
+        static_cast<std::size_t>(index));
+  }
+  for (auto &[place, indices] : groups) {
+    for (std::size_t position = 1; position < indices.size(); ++position) {
+      MarkerSpec &marker = settings.markers[indices[position]];
+      MarkerSpec const &previous = settings.markers[indices[position - 1]];
+      marker.kind = MarkerKind::next_peak;
+      marker.of = previous.id;
+    }
+  }
+}
+
 bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
-    return spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank;
+    return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty();
   });
-  return processing || !settings.markers.empty() || !settings.memory_math.empty();
+  return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -532,7 +723,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     delivered.push_back(std::move(channel));
     result.traces.push_back(TraceResult{.id = static_cast<std::uint32_t>(index + 1), .source = source->id,
                                         .mode = spec.mode, .average_count = spec.count, .count = count,
-                                        .sweeps = sweeps});
+                                        .sweeps = sweeps, .math_reason = {}});
   }
   if (!delivered.empty()) {
     auto processed = std::make_shared<device::Frame>(*frame);
@@ -555,6 +746,57 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   // The last frame layer 2 delivered for the client, before the trace math.
   processed = result.frame;
+  // The measurement reads the processed frame's first channel, before the trace math (doc/measurement.md#measurements).
+  if (current.measurement.has_value()) {
+    result.measurement = channel_power(*result.frame, *current.measurement);
+  }
+  // A trace's math replaces its channel with the difference, the power sum or the ratio to another trace's delivered
+  // channel or to a memory slot (doc/measurement.md#trace-math).
+  if (std::ranges::any_of(current.traces, [](TraceSpec const &spec) { return !spec.math.empty(); })) {
+    std::vector<device::Channel> const premath = result.frame->channels;
+    auto mathed = std::make_shared<device::Frame>(*result.frame);
+    for (auto [index, spec] : enumerate(current.traces)) {
+      if (spec.math.empty() || !positions[static_cast<std::size_t>(index)].has_value()) {
+        continue;
+      }
+      auto const position = positions[static_cast<std::size_t>(index)].value();
+      TraceResult &entry = result.traces[static_cast<std::size_t>(position)];
+      device::Channel &channel = mathed->channels[static_cast<std::size_t>(position)];
+      bool const sum = spec.math.starts_with("+");
+      device::Channel const *target = nullptr;
+      std::string reason;
+      if (spec.math.starts_with("MEM")) {
+        auto const slot = Memory::slot_of(spec.math).value_or(0); // check() refuses a name that is not a slot
+        Memory::Slot const &stored = memory != nullptr ? memory->slots[slot] : Memory::Slot{};
+        if (stored.frame == nullptr) {
+          reason = "memory " + spec.math + " holds no trace";
+        } else if (!same_axis(stored.frame->x, result.frame->x)) {
+          reason = "the memory's x axis does not match the frame's";
+        } else if (channels_signature(stored.frame->channels) != channels_signature(premath)) {
+          reason = "the memory's channels do not match the frame's";
+        } else if (position >= stored.frame->channels.size()) {
+          reason = "the memory holds no channel of this trace";
+        } else {
+          target = &stored.frame->channels[static_cast<std::size_t>(position)];
+        }
+      } else {
+        auto const target_trace = static_cast<std::size_t>(spec.math[sum ? 2 : 1] - '1');
+        if (!positions[target_trace].has_value()) {
+          reason = "trace " + std::to_string(target_trace + 1) + " delivers no channel";
+        } else {
+          target = &premath[static_cast<std::size_t>(positions[target_trace].value())];
+        }
+      }
+      if (target == nullptr) {
+        entry.math_reason = std::move(reason);
+      } else if (std::holds_alternative<std::vector<std::complex<float>>>(channel.data)) {
+        entry.math_reason = "the trace math does not apply to a complex channel";
+      } else {
+        math_channel(channel, *target, sum);
+      }
+    }
+    result.frame = std::move(mathed);
+  }
   // The trace math replaces the processed frame's channels with the difference or the ratio to a memory.
   if (!current.memory_math.empty()) {
     result.memory_math = current.memory_math;
@@ -607,8 +849,11 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     auto const position = static_cast<std::size_t>(index);
     bool const searched = rule.kind == MarkerKind::peak || rule.kind == MarkerKind::min || rule.kind == MarkerKind::next_peak ||
                           rule.kind == MarkerKind::peak_left || rule.kind == MarkerKind::peak_right;
-    if (!rule.track && searched && result.markers[position].found) {
-      pinned[position] = result.markers[position].x;
+    if (rule.enabled && !rule.track && searched) {
+      auto const found = std::ranges::find_if(result.markers, [&rule](Readout const &readout) { return readout.id == rule.id; });
+      if (found != result.markers.end() && found->found) {
+        pinned[position] = found->x;
+      }
     }
   }
   return result;

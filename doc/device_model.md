@@ -456,9 +456,8 @@ that offers them in the UI (the consistency rule above):
 | `ndb_down` | `frequency` (real, Hz); `db` (real, dB): the distance below the marker, negative for an N dB up measurement | `left_frequency`, `right_frequency`, `bandwidth` (real, Hz) |
 
 The R&S FSH carries the three (fsh.md §4); a device without one of the functions carries no action for it. All three
-take arguments, and the web UI sends none (webui.md — a button runs the action with empty arguments, it does not edit
-them), so until a UI step adds argument editing these actions are not runnable from the web UI; the API and the tests
-run them.
+take arguments, and the web UI runs them from the Markers chip (webui.md#screens) with the active marker's position as
+`frequency` and, for `ndb_down`, its `db`; the API and the tests run them too.
 
 **Receiver controls of the SDRs (Q7f).** The two SDR drivers of the soapy plugin carry these functions on both units
 where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are

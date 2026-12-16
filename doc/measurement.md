@@ -32,8 +32,9 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## State: per client and stream
 
 Each client keeps its own layer-2 settings and state per (device, trace stream): the [traces](#traces) with their modes,
-sources and average counts, the peak excursion, the markers, the places of markers that do not track, the running
-average or hold of every trace and the memory slots ([Memory traces](#memory-traces)). Two browser tabs on one device
+sources, average counts and math, the peak excursion, the markers, the places of markers that do not track, the running
+average or hold of every trace, the memory slots ([Memory traces](#memory-traces)) and the
+[measurement](#measurements). Two browser tabs on one device
 are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
 does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
 sends its settings again after a new watch.
@@ -197,10 +198,18 @@ a reload and a server restart, the slot does not — after a reload the user loa
 
 ## Trace math
 
-The trace math replaces the displayed live trace with the difference or the ratio to a memory, as the R&S trace
-mathematics do (`CALCulate:MATH` "relating traces to trace 1", K40 §7.2.5; the front panel subtracts the memory trace
-from the live trace and vice versa, Operating Manual §3.2.5.5). The setting `memory_math` names the slot (MEM1–MEM4)
-or is none; the operation follows the channel:
+The trace math replaces a trace's displayed channel with the difference, the power sum or the ratio to another trace
+or to a memory, as the R&S trace mathematics do (`CALCulate:MATH` "relating traces to trace 1", K40 §7.2.5; the front
+panel subtracts the memory trace from the live trace and vice versa, Operating Manual §3.2.5.5). Two settings carry
+it:
+
+- a trace's own `math` (doc/protocol.md#layer-2): `T<n>` — `Ta − Tb` against trace n's delivered channel, `+T<n>` —
+  `Ta + Tb` in power against it, or `MEM1`–`MEM4` — `Ta − MEMn` against the slot. The math runs after the trace's own
+  processing, on real channels only; a complex channel carries the reason `the trace math does not apply to a complex
+  channel` in the entry's `math_reason`. A trace target that is blank or whose source left the stream carries
+  `trace N delivers no channel`; a memory target follows the rules below.
+- the stream's `memory_math`: the slot (MEM1–MEM4) or none, on the whole displayed live trace. It runs after the
+  per-trace math; the operation follows the channel:
 
 - **A real channel** (a dB, `W` or `V` unit): the result is the difference of the two levels on the dB scale —
   `to_db(data) − to_db(memory)` — in `dB`: for a dB unit the plain difference of the values, for `W` 10·log10 of the
@@ -210,6 +219,8 @@ or is none; the operation follows the channel:
   infinite or NaN value, carried as it is in the frame's float32 data.
 - **A plain unit**: the plain difference of the values, in the channel's unit (the marker Delta rule of
   [Markers](#markers)).
+- **A power sum** (a trace's `+T<n>` math): the result is `10·log10(to_power(data) + to_power(target))` in `dB` for a
+  dB, `W` or `V` scale and the plain sum of the values for a plain unit, in the channel's unit.
 
 The result frame keeps the live frame's x axis and provenance — the math is a display transform, not a new
 measurement; the memory's own provenance and time travel with the memory trace. The result frame's channels carry the
@@ -241,10 +252,30 @@ readout says which trace it is on. A marker on a slot that holds no trace is not
 whose `of` lies on another trace or another channel is not found; one whose `reference` does is found,
 without `dx` and `dy` (the last rule of [Markers](#markers)).
 
+## Measurements
+
+A measurement is a function from the frames and its parameters to a result and warnings; it never changes device
+settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes one:
+
+- **Channel power** (`channel_power`): the power summed over the points of the processed frame's first channel whose x
+  lies between `start` and `stop` (the frame's x unit), converted back through the channel's scale — `10·log10(Σp)` for
+  a dB, `W` or `V` unit, in the channel's unit, and the plain sum for a plain one. A complex channel carries no result
+  with the warning `not a real channel`; a window that holds no point carries none with `no points in the window`. The
+  result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web UI shows it in
+  its Measure chip.
+
 ## Markers
 
 A marker is a rule evaluated on every used frame, on the result of one [trace](#traces) (default: trace 1) or of one
 channel of the stream. Markers are listed in order, and a marker refers only to markers before it.
+
+**The peak chain.** On one trace (its `trace_no`, or its memory slot), the markers that track and are of the peak
+family — `peak` and `next_peak` — form a chain in list order: the first stays as it is, and each further one becomes a
+`next_peak` of the marker before it in the chain, so two tracking peak markers never sit on the same peak (the FSH's
+"New Marker" at the next maximum, Operating Manual §5.2.6.3). The chain runs on the server on every `measure.set`
+(doc/protocol.md) and never touches a marker's `reference`; a marker switched off (`enabled` false) leaves the chain —
+it carries no readout and is not drawn, but a marker that places relative to it (`of` or `reference`) still resolves it
+on the frame.
 
 | Kind | Placed at |
 | --- | --- |

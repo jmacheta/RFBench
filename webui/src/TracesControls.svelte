@@ -1,11 +1,19 @@
 <script lang="ts">
-  import { measureOfFrame, memory_slots, trace_ids, trace_modes, type MeasureHeader } from "./lib/measure";
+  import {
+    detectorParameter,
+    memorySummary,
+    memory_slots,
+    trace_modes,
+    traceSummary,
+    type TraceSetting,
+  } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Traces key's tab on a device card (doc/webui.md#layer-2): the layer-2 traces 1–6 of one stream, the device's
-  // own trace parameters as device controls, and the memory rows. The stream select is shared with the Measure key.
+  // The Traces chip of a device card (doc/webui.md#layer-2): the device's own traces as sections set up by the
+  // schema's trace parameters, "+ Add trace" for the server-computed traces up to T6 in total, and the memory
+  // sections under them. The stream select is shared with the Measure key.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -14,44 +22,31 @@
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
+  const dev = $derived(measure.devTraces(stream));
+  const devNumbers = $derived(new Set(dev.map((entry) => entry.number)));
+  // The sections: the device's traces first, then the server's, in trace order (doc/webui.md#layer-2).
+  const sections = $derived.by(() => {
+    const out: { trace: TraceSetting; kind: "dev" | "srv" }[] = [];
+    for (const entry of dev) {
+      const trace = settings.traces.find((candidate) => candidate.id === entry.number);
+      if (trace !== undefined) {
+        out.push({ trace, kind: "dev" });
+      }
+    }
+    for (const trace of settings.traces) {
+      if (trace.mode !== "blank" && !devNumbers.has(trace.id)) {
+        out.push({ trace, kind: "srv" });
+      }
+    }
+    return out;
+  });
+  // The memory slots, in slot order: every slot is a section, the empty ones reading "empty" (doc/webui.md#layer-2).
+  const memories = $derived(memory_slots);
+  // The open sections of this chip; the state lives here, not in the settings.
+  let openSects = $state<Record<string, boolean>>({});
   let writeError = $state("");
 
-  // The newest frame of the chosen stream, for the math's reason under the Math select.
-  let header = $state<MeasureHeader | null>(null);
-  $effect(() => {
-    const current = stream;
-    if (current === "") {
-      header = null;
-      return;
-    }
-    return session.onFrame(current, (frame) => {
-      header = measureOfFrame(frame);
-    });
-  });
-
-  /** The parameter tagged `tag`, the first when the schema carries several. */
-  function tagged(tag: string): SchemaParameter | undefined {
-    return (schema?.parameters ?? []).find((parameter) => parameter.tag === tag);
-  }
-
-  /**
-   * The detector control of a source channel (doc/webui.md#layer-2): the parameter tagged `spectrum.detector` whose
-   * id is the channel's own `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema
-   * carries no detector parameter of its own.
-   *
-   * @param source the channel id
-   *
-   * @return the parameter, or undefined
-   */
-  function detectorFor(source: string): SchemaParameter | undefined {
-    const own = (schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.detector" && parameter.id === `${source}.detector`);
-    if (own !== undefined) {
-      return own;
-    }
-    return source === "trace[1]" ? tagged("spectrum.detector") : undefined;
-  }
-
-  /** Writes one device parameter; a refusal is shown in the tab. */
+  /** Writes one device parameter; a refusal is shown in the chip. */
   async function write(parameter: SchemaParameter | undefined, value: unknown): Promise<void> {
     if (parameter === undefined || !session.hasControl) {
       return;
@@ -64,10 +59,66 @@
     }
   }
 
-  /** The source a trace reads: its setting, the stream's first channel when unset. */
-  function sourceOf(trace: { source?: string }): string {
-    return trace.source === undefined || trace.source === "" ? (channels[0] ?? "") : trace.source;
+  /** The math options of a server trace: none, the two trace maths and the memory one (doc/webui.md#layer-2). */
+  const mathOptions = [
+    { value: "", label: "None" },
+    { value: "sub", label: "Ta − Tb" },
+    { value: "add", label: "Ta + Tb (power)" },
+    { value: "mem", label: "Ta − MEM" },
+  ];
+
+  /** The math field's option value: none, sub, add or mem. */
+  function mathKind(math: string): string {
+    if (math === "") {
+      return "";
+    }
+    if (math.startsWith("MEM")) {
+      return "mem";
+    }
+    return math.startsWith("+") ? "add" : "sub";
   }
+
+  /** The math field's value from its option and target. */
+  function mathValue(kind: string, target: string): string {
+    if (kind === "sub") {
+      return target;
+    }
+    if (kind === "add") {
+      return `+${target}`;
+    }
+    if (kind === "mem") {
+      return target;
+    }
+    return "";
+  }
+
+  /** The target of a math field: its trace number or slot name. */
+  function mathTarget(math: string): string {
+    if (math === "") {
+      return "";
+    }
+    return math.replace(/^\+/, "");
+  }
+
+  /** The math reasons of the newest frame's header, by trace number, shown under their Math selects. */
+  let reasons = $state<Record<number, string>>({});
+  $effect(() => {
+    const current = stream;
+    if (current === "") {
+      reasons = {};
+      return;
+    }
+    return session.onFrame(current, (frame) => {
+      const header = (frame.header as { measure?: { traces?: { id: number; math_reason?: string }[] } }).measure;
+      const next: Record<number, string> = {};
+      for (const entry of header?.traces ?? []) {
+        if (entry.math_reason !== undefined && entry.math_reason !== "") {
+          next[entry.id] = entry.math_reason;
+        }
+      }
+      reasons = next;
+    });
+  });
 </script>
 
 <div class="traces" role="group" aria-label="Traces">
@@ -80,214 +131,256 @@
       </select>
     </label>
   {/if}
-  {#each trace_ids as id (`T${id}`)}
-    {@const trace = settings.traces.find((candidate) => candidate.id === id) ?? { id, mode: "blank" as const, count: 10 }}
-    {@const source = sourceOf(trace)}
-    {@const detector = detectorFor(source)}
-    <div class="row trace-row">
-      <span class="trace-no" style="color: var(--uplot-trace-{id})">T{id}</span>
-      <label>
-        Source
-        <select
-          aria-label="Source of trace {id}"
-          value={source}
-          onchange={(event) => void measure.updateTrace(stream, id, { source: event.currentTarget.value })}
-        >
-          {#each channels as channel (channel)}
-            <option value={channel}>{channel}</option>
-          {/each}
-        </select>
-      </label>
-      {#if detector !== undefined}
-        <label>
-          {detector.label || detector.id}
-          <select
-            aria-label={`Detector of trace ${id}`}
-            value={(session.values[detector.id] as string) ?? ""}
-            disabled={!session.hasControl}
-            title={session.hasControl ? undefined : "Take control to write the device"}
-            onchange={(event) => void write(detector, event.currentTarget.value)}
-          >
-            {#each detector.choices ?? [] as choice (choice.id)}
-              <option value={choice.id}>{choice.label || choice.id}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-      <label>
-        Mode
-        <select
-          aria-label="Mode of trace {id}"
-          value={trace.mode}
-          onchange={(event) => void measure.updateTrace(stream, id, { mode: event.currentTarget.value as typeof trace.mode })}
-        >
-          {#each trace_modes as mode (mode.id)}
-            <option value={mode.id}>{mode.label}</option>
-          {/each}
-        </select>
-      </label>
-      {#if trace.mode === "average"}
-        <label>
-          Count
+  {#each sections as section (`${section.kind}-${section.trace.id}`)}
+    {@const trace = section.trace}
+    {@const open = openSects[`T${trace.id}`] === true}
+    <div class="sect" data-trace={trace.id} data-kind={section.kind}>
+      <div class="shead">
+        <button class="shexpand" aria-expanded={open} onclick={() => (openSects[`T${trace.id}`] = !open)}>
+          <span class="dot" style="background: var(--uplot-trace-{trace.id})"></span>
+          <span class="nm">T{trace.id}</span>
+          <span class="badge">{section.kind}</span>
+          <span class="st">{traceSummary(trace, section.kind, schema, session.values)}</span>
+        </button>
+        <span class="sp">
           <input
-            class="count"
-            type="number"
-            min="2"
-            max="10000"
-            aria-label="Average count of trace {id}"
-            value={trace.count ?? 10}
-            onchange={(event) => void measure.updateTrace(stream, id, { count: Math.round(Number(event.currentTarget.value)) })}
+            type="checkbox"
+            class="switch"
+            aria-label={`Show trace ${trace.id}`}
+            checked={!(measure.hidden[stream] ?? []).includes(trace.id)}
+            onchange={() => measure.toggleTrace(stream, trace.id)}
           />
-        </label>
+          {#if section.kind === "srv"}
+            <button class="trash" aria-label={`Delete trace ${trace.id}`} title="Delete the server trace" onclick={() => measure.removeServerTrace(stream, trace.id)}>🗑</button>
+          {/if}
+        </span>
+      </div>
+      {#if open}
+        <div class="sbody">
+          <div class="pgrid">
+            {#if section.kind === "dev"}
+              {@const mode = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].mode`)}
+              {#if mode !== undefined}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-mode`}>{mode.label || mode.id}</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-trace-${trace.id}-mode`}
+                  aria-label={mode.label || mode.id}
+                  value={(session.values[mode.id] as string) ?? ""}
+                  disabled={!session.hasControl}
+                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  onchange={(event) => void write(mode, event.currentTarget.value)}
+                >
+                  {#each mode.choices ?? [] as choice (choice.id)}
+                    <option value={choice.id}>{choice.label || choice.id}</option>
+                  {/each}
+                </select>
+                <span class="unitcol"></span>
+              {/if}
+              {@const detector = detectorParameter(schema, trace.source ?? channels[0] ?? "")}
+              {#if detector !== undefined}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-det`}>{detector.label || detector.id}</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-trace-${trace.id}-det`}
+                  aria-label={`Detector of trace ${trace.id}`}
+                  value={(session.values[detector.id] as string) ?? ""}
+                  disabled={!session.hasControl}
+                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  onchange={(event) => void write(detector, event.currentTarget.value)}
+                >
+                  {#each detector.choices ?? [] as choice (choice.id)}
+                    <option value={choice.id}>{choice.label || choice.id}</option>
+                  {/each}
+                </select>
+                <span class="unitcol"></span>
+              {/if}
+              {@const count = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].average_count`)}
+              {#if count !== undefined}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>{count.label || count.id}</label></div>
+                <input
+                  class="box"
+                  type="text"
+                  inputmode="decimal"
+                  id={`${session.deviceId}-trace-${trace.id}-count`}
+                  aria-label={`Sweep count of trace ${trace.id}`}
+                  value={String((session.values[count.id] as number) ?? 10)}
+                  disabled={!session.hasControl}
+                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      void write(count, Number(event.currentTarget.value));
+                    }
+                  }}
+                />
+                <span class="unitcol"></span>
+              {/if}
+              {@const enable = (schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.trace_enabled" && parameter.id === `${trace.source}.enabled`)}
+              {#if enable !== undefined}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-enable`}>{enable.label || enable.id}</label></div>
+                <input
+                  type="checkbox"
+                  class="switch"
+                  id={`${session.deviceId}-trace-${trace.id}-enable`}
+                  aria-label={enable.label || enable.id}
+                  checked={session.values[enable.id] === true}
+                  disabled={!session.hasControl}
+                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  onchange={(event) => void write(enable, event.currentTarget.checked)}
+                />
+                <span class="unitcol"></span>
+              {/if}
+            {:else}
+              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-mode`}>Trace mode</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-trace-${trace.id}-mode`}
+                aria-label={`Mode of trace ${trace.id}`}
+                value={trace.mode}
+                onchange={(event) => void measure.updateTrace(stream, trace.id, { mode: event.currentTarget.value as TraceSetting["mode"] })}
+              >
+                {#each trace_modes.filter((mode) => mode.id !== "blank") as mode (mode.id)}
+                  <option value={mode.id}>{mode.label}</option>
+                {/each}
+              </select>
+              <span class="unitcol"></span>
+              {#if trace.mode === "average"}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>Average count</label></div>
+                <input
+                  class="box"
+                  type="text"
+                  inputmode="decimal"
+                  id={`${session.deviceId}-trace-${trace.id}-count`}
+                  aria-label={`Average count of trace ${trace.id}`}
+                  value={String(trace.count ?? 10)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      void measure.updateTrace(stream, trace.id, { count: Math.round(Number(event.currentTarget.value)) });
+                    }
+                  }}
+                />
+                <span class="unitcol"></span>
+              {/if}
+              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-source`}>Source</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-trace-${trace.id}-source`}
+                aria-label={`Source of trace ${trace.id}`}
+                value={trace.source ?? ""}
+                onchange={(event) => void measure.updateTrace(stream, trace.id, { source: event.currentTarget.value })}
+              >
+                {#each channels as channel (channel)}
+                  <option value={channel}>{channel}</option>
+                {/each}
+              </select>
+              <span class="unitcol"></span>
+              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-math`}>Math</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-trace-${trace.id}-math`}
+                aria-label={`Math of trace ${trace.id}`}
+                value={mathKind(trace.math ?? "")}
+                onchange={(event) => {
+                  const kind = event.currentTarget.value;
+                  const target = kind === "mem" ? "MEM1" : kind === "" ? "" : `T${trace.id === 1 ? 2 : 1}`;
+                  void measure.updateTrace(stream, trace.id, { math: mathValue(kind, target) });
+                }}
+              >
+                {#each mathOptions as option (option.value)}
+                  <option value={option.value}>{option.label}</option>
+                {/each}
+              </select>
+              <span class="unitcol"></span>
+              {#if mathKind(trace.math ?? "") === "sub" || mathKind(trace.math ?? "") === "add"}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-target`}>Target</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-trace-${trace.id}-target`}
+                  aria-label={`Math target of trace ${trace.id}`}
+                  value={mathTarget(trace.math ?? "")}
+                  onchange={(event) => void measure.updateTrace(stream, trace.id, { math: mathValue(mathKind(trace.math ?? ""), event.currentTarget.value) })}
+                >
+                  {#each [1, 2, 3, 4, 5, 6] as id (`T${id}`)}
+                    {#if id !== trace.id}
+                      <option value={`T${id}`}>T{id}</option>
+                    {/if}
+                  {/each}
+                </select>
+                <span class="unitcol"></span>
+              {:else if mathKind(trace.math ?? "") === "mem"}
+                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-slot`}>Memory</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-trace-${trace.id}-slot`}
+                  aria-label={`Memory slot of trace ${trace.id}`}
+                  value={mathTarget(trace.math ?? "")}
+                  onchange={(event) => void measure.updateTrace(stream, trace.id, { math: mathValue("mem", event.currentTarget.value) })}
+                >
+                  {#each memory_slots as slot (slot)}
+                    <option value={slot}>{slot}</option>
+                  {/each}
+                </select>
+                <span class="unitcol"></span>
+              {/if}
+            {/if}
+          </div>
+          {#if (reasons[trace.id] ?? "") !== ""}
+            <p class="message">{reasons[trace.id]}</p>
+          {/if}
+          <div class="bar">
+            <button aria-label={`Store trace ${trace.id} into a memory`} title="Store this trace into a memory slot" onclick={() => void measure.storeFrom(stream, trace.id)}>→ MEM</button>
+          </div>
+        </div>
       {/if}
-      <label class="show">
-        <input
-          type="checkbox"
-          aria-label="Show trace {id}"
-          checked={measure.shownTraces(stream).includes(id)}
-          disabled={trace.mode === "blank"}
-          onchange={() => measure.toggleTrace(stream, id)}
-        />show
-      </label>
     </div>
   {/each}
-  <div class="row">
-    <button onclick={() => void measure.reset(stream)}>Reset</button>
+  <div class="bar">
+    <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={() => measure.addServerTrace(stream)}>
+      + Add trace
+    </button>
   </div>
-  <!-- The device's own rows, as device controls labelled as the device's (doc/webui.md#layer-2): every device channel
-       but trace[1], which is always delivered and has no switch. -->
-  {#each channels.filter((candidate) => candidate !== "trace[1]") as channel (channel)}
-    {@const enable = (schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.trace_enabled" && parameter.id === `${channel}.enabled`)}
-    {@const detector = detectorFor(channel)}
-    {#if enable !== undefined || detector !== undefined}
-      <div class="row device-row">
-        {#if enable !== undefined}
-          <label>
-            {enable.label || enable.id}
-            <input
-              type="checkbox"
-              aria-label={enable.label || enable.id}
-              checked={session.values[enable.id] === true}
-              disabled={!session.hasControl}
-              title={session.hasControl ? undefined : "Take control to write the device"}
-              onchange={(event) => void write(enable, event.currentTarget.checked)}
-            />
-          </label>
-        {/if}
-        {#if detector !== undefined}
-          <label>
-            {detector.label || detector.id}
-            <select
-              aria-label={`Detector of ${channel}`}
-              value={(session.values[detector.id] as string) ?? ""}
-              disabled={!session.hasControl}
-              title={session.hasControl ? undefined : "Take control to write the device"}
-              onchange={(event) => void write(detector, event.currentTarget.value)}
-            >
-              {#each detector.choices ?? [] as choice (choice.id)}
-                <option value={choice.id}>{choice.label || choice.id}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
+  {#each memories as slot (slot)}
+    {@const open = openSects[slot] === true}
+    <div class="sect" data-memory={slot}>
+      <div class="shead">
+        <button class="shexpand" aria-expanded={open} onclick={() => (openSects[slot] = !open)}>
+          <span class="nm">{slot}</span>
+          <span class="st">{memorySummary(slot, measure.fileOf(stream, slot))}</span>
+        </button>
+        <span class="sp">
+          <input
+            type="checkbox"
+            class="switch"
+            aria-label={`Show ${slot}`}
+            checked={measure.shownSlots(stream).includes(slot)}
+            onchange={() => measure.toggleShow(stream, slot)}
+          />
+          <button class="trash" aria-label={`Clear ${slot}`} title="Delete the memory" onclick={() => void measure.clear(stream, slot)}>🗑</button>
+        </span>
       </div>
-    {/if}
+      {#if open}
+        <div class="sbody">
+          <div class="bar">
+            <button aria-label={`Save ${slot}`} onclick={() => void measure.save(stream, slot)}>Save</button>
+            <label class="load">
+              Load
+              <input
+                type="file"
+                aria-label={`Load ${slot}`}
+                onchange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file !== undefined) {
+                    void measure.load(stream, slot, file);
+                  }
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      {/if}
+    </div>
   {/each}
-  {#if tagged("spectrum.trace_mode") !== undefined || tagged("spectrum.average_count") !== undefined}
-    {@const deviceMode = tagged("spectrum.trace_mode")}
-    {@const deviceCount = tagged("spectrum.average_count")}
-    {#if deviceMode !== undefined}
-      <div class="row device-row">
-        <label>
-          {deviceMode.label || deviceMode.id}
-          <select
-            aria-label={deviceMode.label || deviceMode.id}
-            value={(session.values[deviceMode.id] as string) ?? ""}
-            disabled={!session.hasControl}
-            title={session.hasControl ? undefined : "Take control to write the device"}
-            onchange={(event) => void write(deviceMode, event.currentTarget.value)}
-          >
-            {#each deviceMode.choices ?? [] as choice (choice.id)}
-              <option value={choice.id}>{choice.label || choice.id}</option>
-            {/each}
-          </select>
-        </label>
-      </div>
-    {/if}
-    {#if deviceCount !== undefined}
-      <div class="row device-row">
-        <label>
-          {deviceCount.label || deviceCount.id}
-          <input
-            class="count"
-            type="number"
-            aria-label={deviceCount.label || deviceCount.id}
-            value={(session.values[deviceCount.id] as number) ?? 0}
-            disabled={!session.hasControl}
-            title={session.hasControl ? undefined : "Take control to write the device"}
-            onchange={(event) => void write(deviceCount, Number(event.currentTarget.value))}
-          />
-        </label>
-      </div>
-    {/if}
-  {/if}
-  <div class="row memories" role="group" aria-label="Memories">
-    <label>
-      Store from
-      <select
-        aria-label="Store from"
-        value={measure.storeTrace(stream)}
-        onchange={(event) => measure.pickStoreTrace(stream, Number(event.currentTarget.value))}
-      >
-        {#each trace_ids as id (`T${id}`)}
-          <option value={id}>{`T${id}`}</option>
-        {/each}
-      </select>
-    </label>
-    {#each memory_slots as slot (slot)}
-      <span class="slot">
-        <span class="slot-name">{slot}</span>
-        <button aria-label={`Store ${slot}`} onclick={() => void measure.store(stream, slot, measure.storeTrace(stream))}>Store</button>
-        <button aria-label={`Clear ${slot}`} onclick={() => void measure.clear(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Clear</button>
-        <label class="show">
-          <input type="checkbox" aria-label={`Show ${slot}`} checked={measure.shownSlots(stream).includes(slot)} onchange={() => measure.toggleShow(stream, slot)} />show
-        </label>
-        <button aria-label={`Save ${slot}`} onclick={() => void measure.save(stream, slot)} disabled={measure.fileOf(stream, slot) === undefined}>Save</button>
-        <label class="load">
-          Load
-          <input
-            type="file"
-            aria-label={`Load ${slot}`}
-            onchange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file !== undefined) {
-                void measure.load(stream, slot, file);
-              }
-            }}
-          />
-        </label>
-      </span>
-    {/each}
-  </div>
-  <div class="row">
-    <label>
-      Math
-      <select
-        aria-label="Trace math"
-        value={settings.memory_math ?? ""}
-        onchange={(event) => void measure.update(stream, { memory_math: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
-      >
-        <option value="">none</option>
-        {#each memory_slots as slot (slot)}
-          <option value={slot}>{slot}</option>
-        {/each}
-      </select>
-    </label>
-  </div>
-  {#if header?.memory_math != null && header.memory_math.reason !== ""}
-    <p class="message">{header.memory_math.reason}</p>
-  {/if}
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
   {/if}
@@ -300,45 +393,125 @@
   .traces {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: 0.25rem;
     font-size: 0.85em;
   }
-  .row {
+  .sect {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .shead {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+    background: var(--surface-2);
+    padding: 0.2rem 0.4rem;
+  }
+  .shexpand {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  .dot {
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+  }
+  .nm {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge {
+    font-size: 0.75em;
+    padding: 0 0.35em;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .st {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sp {
+    display: flex;
     align-items: center;
     gap: 0.3rem;
+    flex: none;
   }
-  .trace-row label,
-  .device-row label {
+  .trash {
+    padding: 0 0.3rem;
+    font-size: 0.9em;
+  }
+  .sbody {
     display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.3rem 0.4rem;
+  }
+  .pgrid {
+    display: grid;
+    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
+    column-gap: 0.4rem;
+    row-gap: 0.15rem;
     align-items: center;
-    gap: 0.2rem;
+  }
+  .lab {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--text-dim);
+    font-size: 0.9em;
+  }
+  .lab label {
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .trace-no {
-    font-weight: bold;
-    min-width: 1.6em;
+  .box {
+    width: 100%;
+    min-width: 0;
+    font-family: var(--font-readout);
+    font-size: 0.85em;
+    padding: 0.1rem 0.3rem;
+    text-align: right;
   }
-  .count {
-    width: 5em;
+  .box.wide {
+    grid-column: 2 / 4;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
   }
-  .show {
+  .unitcol {
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .switch {
+    justify-self: start;
+    margin: 0;
+  }
+  .bar {
     display: flex;
     align-items: center;
-    gap: 0.15rem;
-  }
-  .memories {
-    gap: 0.6rem;
-  }
-  .slot {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-    white-space: nowrap;
-  }
-  .slot-name {
-    font-weight: bold;
+    gap: 0.3rem;
+    flex-wrap: wrap;
   }
   .load {
     display: flex;
@@ -351,5 +524,6 @@
   }
   .message {
     color: #d13c1e;
+    margin: 0;
   }
 </style>

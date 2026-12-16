@@ -81,7 +81,7 @@ function formatResult(result: Record<string, JsonValue>): string {
 }
 
 /** The keys of a card that are not schema chips. */
-const layerKeys = ["measure", "traces"];
+const layerKeys = ["measure", "traces", "markers"];
 
 /** One open device as the screen sees it. */
 export class DeviceSession {
@@ -108,6 +108,7 @@ export class DeviceSession {
   readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
   readonly measureOpen = $derived(this.openKey === "measure");
   readonly tracesOpen = $derived(this.openKey === "traces");
+  readonly markersOpen = $derived(this.openKey === "markers");
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
 
@@ -342,10 +343,11 @@ export class DeviceSession {
    * Sends `device.run` and records the operation, so that its progress and its done find it.
    *
    * @param action the action to run
+   * @param arguments_ the action's arguments; empty when the action takes none
    */
-  async runAction(action: ActionModel): Promise<void> {
+  async runAction(action: ActionModel, arguments_: Record<string, JsonValue> = {}): Promise<void> {
     try {
-      const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: {} });
+      const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: arguments_ });
       if (this.finished.has(result.operation)) {
         return; // the done event arrived before the answer; the status strip already shows the outcome
       }

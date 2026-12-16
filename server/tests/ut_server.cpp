@@ -1057,7 +1057,13 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
                                     {"average_count", 4}, {"excursion", 0.0}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
-  EXPECT_EQ((*answer)["result"], nlohmann::json::object());
+  // The answer carries the effective marker list, the chain rule applied (doc/protocol.md#layer-2).
+  auto const &markers_answer = (*answer)["result"]["markers"];
+  ASSERT_EQ(markers_answer.size(), 4U);
+  EXPECT_EQ(markers_answer[0]["kind"], "peak");
+  EXPECT_EQ(markers_answer[1]["kind"], "next_peak");
+  EXPECT_EQ(markers_answer[1]["of"], "m1");
+  EXPECT_EQ(markers_answer[3]["track"], false);
   auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"]["count"].get<int>() >= 4;
   });
@@ -1453,6 +1459,89 @@ TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
   EXPECT_EQ(measure["traces"][0]["average_count"], 3);
   EXPECT_EQ(measure["traces"][1]["id"], 2);
   EXPECT_EQ(measure["traces"][1]["mode"], "max_hold");
+}
+
+TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
+  // doc/protocol.md#layer-2: a trace's `math` parses and round-trips through the answer's marker list and the header.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  nlohmann::json const traces = nlohmann::json::array(
+      {{{"id", 1}, {"mode", "average"}, {"count", 4}}, {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"}, {"count", 4}, {"math", "T1"}}});
+  manager->request(client, request(140, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
+  auto const answer = wait_answer(*manager, client, 140);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["traces"].size() == 2;
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &entries = (*header)["measure"]["traces"];
+  EXPECT_EQ(entries[1]["id"], 2);
+  EXPECT_EQ(entries[1]["mode"], "average");
+}
+
+TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
+  // doc/protocol.md#layer-2: a trace's math may not name the trace itself.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(141, "measure.set", {{"device", device}, {"stream", "spectrum"},
+                                                        {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"math", "T1"}}})}}));
+  auto const answer = wait_answer(*manager, client, 141);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("error")) << answer->dump();
+  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+  EXPECT_EQ((*answer)["error"]["message"], "trace 1: the math names its own trace");
+}
+
+TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
+  // doc/protocol.md#layer-2: the stream's measurement parses and the header carries its id, unit and value.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  manager->request(client, request(142, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "average"}, {"count", 4}}})},
+                                    {"measurement", nlohmann::json{{"id", "channel_power"}, {"start", 0}, {"stop", 1e9}}}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 142).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("measurement");
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measurement = (*header)["measure"]["measurement"];
+  EXPECT_EQ(measurement["id"], "channel_power");
+  EXPECT_EQ(measurement["unit"], "dBm");
+  EXPECT_TRUE(measurement.contains("value"));
+}
+
+TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
+  // doc/protocol.md#layer-2: a marker's `enabled` parses; the answer's effective list carries it and the header reads
+  // out the on marker only.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  nlohmann::json const markers =
+      nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"enabled", false}}, {{"id", "m2"}, {"kind", "peak"}}});
+  manager->request(client, request(143, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"markers", markers}}));
+  auto const answer = wait_answer(*manager, client, 143);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const &effective = (*answer)["result"]["markers"];
+  ASSERT_EQ(effective.size(), 2U);
+  EXPECT_EQ(effective[0]["id"], "m1");
+  EXPECT_FALSE(effective[0]["enabled"].get<bool>());
+  EXPECT_TRUE(effective[1]["enabled"].get<bool>());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"]["markers"].size() == 1;
+  });
+  ASSERT_TRUE(header.has_value());
+  EXPECT_EQ((*header)["measure"]["markers"][0]["id"], "m2");
 }
 
 TEST_F(Server, MeasureLoadRefusesAFileHeaderWhoseTraceIsNotValid) {

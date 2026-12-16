@@ -96,6 +96,12 @@
     const entries = header?.traces ?? [];
     const channelIds = data.series.map((series) => series.id);
     const shown = shownTraces(traceSettings.traces, hidden);
+    // The device's traces the tiles do not draw: their channels are not drawn raw either (doc/webui.md#layer-2).
+    const hiddenDev = new Set(
+      measure.devTraces(streamId)
+        .filter((dev) => hidden.includes(dev.number))
+        .map((dev) => dev.channel),
+    );
     const readouts = header?.markers ?? [];
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
@@ -172,7 +178,7 @@
       const series: PlotSeries[] = [];
       const cursor = { next: cycleStart };
       if (header === null) {
-        series.push(...data.series); // no processed frame: the device's channels, cycling the colours
+        series.push(...data.series.filter((candidate) => !hiddenDev.has(candidate.id))); // no processed frame: the device's channels, cycling the colours
       } else {
         for (const id of shown) {
           const index = entries.findIndex((entry) => entry.id === id);
@@ -181,6 +187,9 @@
           }
         }
         for (const raw of data.series.slice(entries.length)) {
+          if (hiddenDev.has(raw.id)) {
+            continue;
+          }
           series.push({ ...raw, color: cursor.next });
           cursor.next = (cursor.next % 6) + 1;
         }
@@ -213,6 +222,9 @@
         const raw = data.series.slice(entries.length);
         if (position === 0) {
           for (const channel of raw) {
+            if (hiddenDev.has(channel.id)) {
+              continue;
+            }
             series.push({ ...channel, color: cursor.next });
             cursor.next = (cursor.next % 6) + 1;
           }
