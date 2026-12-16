@@ -170,6 +170,13 @@ The device measures one RX stream; the plugin delivers it as two streams from th
   combined by the detector into the P points of the frame, `P = min(sweep.points, M)` (§3, the trace settings). In zero span
   the frame is the sweep's envelope at the center instead: `x` = `Grid{0, sweep_time, P}` in `s` (§3b step 7).
 
+**Overload.** A block whose |I| or |Q| reaches 0.99 of full scale in the converted float buffer clips the ADC: the
+`iq` and `trace` frames made from that block, and — when any block of a zero-span sweep or of a stepped sweep clipped —
+that sweep's frame, carry `overload` (device model §6; the web UI's OVLD badge, webui.md). The check runs on the buffer
+the frames are made from, so it covers both wire formats: `CF32` is normalised to 1.0, and the `CS16` path divides by
+the module's full scale 2048 before the same 0.99 threshold (§6d); the SDRs carry no `device.max_input_level` — their
+levels are dBFS, uncalibrated to the input (device model §5).
+
 `acquire(sink)` repeats: read one block of `N` complex samples with `read_stream` (timeout 50 ms, so a stop is seen within
 ~50 ms); deliver the `iq` frame; when the stream time has moved on by at least 1/30 s since the last trace frame, window, FFT
 and deliver the `trace` frame. **The trace stream runs at most 30 frames per second of stream time** (`trace_min_interval_s`):
@@ -497,6 +504,10 @@ Rules of the rows:
 - `ASoapyIqBlocksHaveTheSizeAndTimestamps` (the `iq` frame's block size — the derived FFT size — and its `x` grid in seconds
   from the stream start; the grid restarts at 0 on a settings-sequence change).
 - `ASoapyOverflowSetsGapOnTheNextFrame` (a `read_stream` returning `SOAPY_SDR_OVERFLOW` marks the next frame `gap`).
+- `ASoapyFramesOfAClipBlockCarryOverload` (§3: the fake's default tone at amplitude 1.0 reaches full scale, so the
+  `iq` and `trace` frames made from those blocks carry `overload`).
+- `ASoapyBlocksBelowTheClipThresholdStayClean` (§3: amplitude 0.5 stands below the 0.99 threshold, and no frame
+  carries `overload`).
 - `ASoapyTimestampJumpSetsGapAndMovesTheTime` (the fake's timestamp jumps with no error code: `gap` is set and the frame's
   time moves by the real jump).
 - `ASoapyDeliversAtMostThirtyTraceFramesPerSecondOfStream` (1 s of fake stream gives 30 ± 1 trace frames while the `iq`
@@ -551,7 +562,7 @@ P5s2 — wide windows swept in steps (soapy.md §3b step 8), on the fake (its hi
   each step's LO outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8), and the window write reads back
   `applied`, not clamped).
 - `ASoapyTheSteppedTraceFrameAxisIsTheWindow` (the stepped frame's `x` is `Grid{start, stop, M}` with M the bin centres of
-  the whole window, and the sub-windows tile it with no gap or overlap at the seams).
+  the whole window, the sub-windows tile it with no gap or overlap at the seams, and the frame carries `overload` (§3)).
 - `ASoapyASteppedToneLandsInTheRightBin` (a tone placed in the 3rd sub-window reads at its bin in the stitched frame, at the
   level the rectangular window gives).
 - `ASoapyTheSteppedFrameHoldsNoDcSpike` (the fake's DC spike at each step's LO appears in no step: the stitched frame peaks on
@@ -589,7 +600,7 @@ P5s3 — the trace settings (§3), on the fake:
 Q3 — zero span (§3b step 7), on the fake:
 
 - `ASoapyZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, P}` in `s`, the levels finite
-  dBFS, the LO below the center, the provenance carrying the sweep's settings).
+  dBFS, the LO below the center, the provenance carrying the sweep's settings, and the frame carries `overload` (§3)).
 - `ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope` (a tone with a known AM modulation gives an envelope whose spread
   matches the modulation depth).
 - `ASoapyZeroSpanBurstGivesItsOnTimeWithinOneDisplayPoint` (a burst of known length gives its on-time within one display
@@ -829,6 +840,8 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
   every stream carried `skipCal=true`.
 - `ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats` — a `CS16` open delivers iq blocks as complex floats at the
   fake's 2048 full scale, and `setup_stream` carried `CS16`.
+- `ACs16BlockAtTheModuleFullScaleCarriesOverload` — §3, §6d: the same blocks reach the 0.99 clip threshold after the
+  conversion, and the frames made from them carry `overload`.
 
 Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, `TIMEOUT` per test, skipped unless `RFBENCH_HARDWARE=1`),
 parameterized by transport (`usb`, `ip`). The basic tier carries the label `hardware`; the advanced test

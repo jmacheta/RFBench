@@ -72,6 +72,7 @@ std::vector<TagRow> const &tag_table() {
        {{"position.latitude", "°"}, {"position.longitude", "°"}, {"position.altitude", "m"}, {"position.fix", ""},
         {"position.satellites", ""}},
        0},
+      {"device.max_input_level", {{"max_input_level", "dBm"}}, 0},
       {"device.mode", {{"mode", ""}}, 1},
       {"generator.frequency", {{"generator.frequency", "Hz"}}, 1},
       {"generator.level", {{"generator.level", "dBm"}}, 1},

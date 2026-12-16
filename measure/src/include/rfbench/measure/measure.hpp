@@ -192,6 +192,31 @@ struct Result {
   std::vector<Readout> markers;
 };
 
+// The state of an input level warning (doc/measurement.md#input-warning).
+enum class InputState : std::uint8_t { near, over };
+
+// One input level warning: the frame's highest level against the device's maximum safe input, both in dBm.
+struct InputWarning {
+  InputState state = InputState::near;
+  double level = 0;  // the frame's highest level, dBm
+  double max = 0;    // the device's maximum safe input, dBm
+};
+
+/**
+ * The input level warning of one frame (doc/measurement.md#input-warning): the maximum of the frame's `dBm` real
+ * channels against the value of the schema parameter tagged `device.max_input_level`; `over` at or above the maximum,
+ * `near` within 10 dB below it. Channels in any other unit are skipped, not converted.
+ *
+ * @param frame the device's raw frame
+ * @param schema the device's schema, for the tag
+ * @param values the device's current values, for the parameter's value
+ *
+ * @return the warning, or nullopt when no maximum is known, no `dBm` real channel takes part, or the level stands
+ * below the near band
+ */
+[[nodiscard]] std::optional<InputWarning> input_warning(device::Frame const &frame, device::Schema const &schema,
+                                                        device::Values const &values);
+
 /**
  * Checks settings against the rules of doc/protocol.md#layer-2.
  *

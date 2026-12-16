@@ -40,6 +40,7 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `display.range` | real, dB | 10–200 | rw | no | `spectrum.display_range` |
 | `tone.frequency`, `tone.level` | real, Hz; real, dBm | frequency 0–6 GHz | rw | no | |
 | `noise_floor` | real, dBm | | r | no | |
+| `max_input_level` | real, dBm | | r | no | `device.max_input_level` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency 0–6 GHz; generator mode only | rw | yes | `generator.*` |
 | action `self_test` | long running, cancellable, 5 s, progress | | | | |
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
@@ -63,7 +64,7 @@ Behavior:
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
-  `unit.power`, `ref_level`, `display.range`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
   selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
@@ -101,6 +102,12 @@ Behavior:
   the settings sequence. `generator.*` are the opposite: they carry the §5 tags, which fix the tagged generator parameters
   as `shapes_data` on every plugin (the generated signal is part of the measurement path, as on the RSA's tracking
   generator), so a write of one increments the settings sequence.
+- **Overload and the input warning (Q17).** `max_input_level` is +20 dBm, a plugin-side constant: the simulated device
+  has no data sheet, and the constant lets the server and e2e tests reach the input warning of
+  [measurement.md#input-warning](../measurement.md#input-warning). A frame carries `overload` when the tone's level
+  stands more than 10 dB above the reference level (converted to dBm in the selected unit) — the simulated ADC
+  overranges, and the web UI's OVLD badge (webui.md) has something to show; the flag follows each frame and is not
+  sticky.
 - `device_sweep_count` counts sweeps since open; `enbw_ratio` 1.065 is a read-only parameter tagged `spectrum.enbw_ratio`.
 - Changing `mode` or `trace[2].enabled` sets `schema_changed`. In generator mode `acquire` has no stream and returns at once.
 - In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
@@ -182,4 +189,7 @@ the tone's level an 8–12 dB spread over the sweep); P5vna: `SimVna.ASimVnaHasT
 `SimVna.ASimVnaFrameIsComplexLinearVsHzAndUncalibrated`, `SimVnaCalibrated.ASimVnaWithCalibrationDeliversCalibratedFrames`,
 `SimVna.ASimVnaMeasuresABandPassFilterThatIsPassive` (the band limits above and |S11|² + |S21|² ≤ 1 at every point),
 `SimVna.ASimVnaWindowWriteChangesTheNextFrame`, `SimVna.ASimVnaCoercesNumbersOutsideTheirRanges`,
-`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`.
+`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`; Q17:
+`ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame` (the tone at 0 dBm with the −20 dBm reference level puts
+`overload` on the frames, the tone back at −40 dBm takes it off, and a reference level written up takes it off too),
+`ASimMaxInputLevelIsAReadOnlyConstant` (it reads back +20 dBm and a write to it is `rejected`).

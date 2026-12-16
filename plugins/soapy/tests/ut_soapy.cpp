@@ -579,6 +579,31 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
   EXPECT_TRUE(frames[2].gap); // the frame after the overflow carries the gap
 }
 
+TEST_F(Soapy, ASoapyFramesOfAClipBlockCarryOverload) {
+  // §3: the fake's default tone (amplitude 1.0 at tone_bin 0) sits at full scale in the CF32 buffer, so every frame
+  // made from those blocks carries `overload`.
+  open();
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 2U);
+  EXPECT_EQ(frames.front().stream, "iq");
+  EXPECT_TRUE(frames.front().overload);
+  EXPECT_EQ(frames.back().stream, "trace");
+  EXPECT_TRUE(frames.back().overload);
+}
+
+TEST_F(Soapy, ASoapyBlocksBelowTheClipThresholdStayClean) {
+  // §3: amplitude 0.5 stands below the 0.99 threshold, and no frame carries `overload`.
+  fake::fake().tone_amplitude = 0.5;
+  open();
+  acquire_trace_until(1);
+  auto const frames = probe.frames();
+  ASSERT_FALSE(frames.empty());
+  for (auto const &frame : frames) {
+    EXPECT_FALSE(frame.overload);
+  }
+}
+
 TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
   // SoapyLMS7's readStream never reports the drop: only the stream time shows it (doc/plugins/soapy.md §3).
   fake::fake().time_jump_ns = 6000000; // one read's timestamp jumps 6 ms ahead of the next block
@@ -725,6 +750,7 @@ TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
   EXPECT_EQ(grid->count, 101U); // the sweep holds more blocks than points, so the frame carries the points
   EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level); }));
   EXPECT_NEAR(*std::ranges::max_element(*magnitude), 0.0, 1.0); // a unit-amplitude tone reads 0 dBFS at its bin
+  EXPECT_TRUE(trace->overload); // the sweep's full-scale blocks clip, so the sweep's frame carries overload (§3)
   // the provenance carries the zero-span settings of the sweep (device model §6)
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep.span"), 0.0);
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep_time"), 0.5);
@@ -886,6 +912,7 @@ TEST_F(Soapy, ASoapyTheSteppedTraceFrameAxisIsTheWindow) {
   auto const *grid = std::get_if<Grid>(&trace->x.points);
   ASSERT_NE(grid, nullptr);
   EXPECT_EQ(trace->x.unit, "Hz");
+  EXPECT_TRUE(trace->overload); // the steps' full-scale blocks clip, so the stitched frame carries overload (§3)
   // the axis is exactly the written window (§3b step 7)
   EXPECT_NEAR(grid->start, start, 1.0);
   EXPECT_NEAR(grid->stop, start + span, 1.0);
@@ -1958,6 +1985,19 @@ TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
   for (std::complex<float> const &sample : *samples) {
     EXPECT_NEAR(std::abs(sample), 1.0F, 0.01F) << "a CS16 block was not converted to full-scale complex floats";
   }
+}
+
+TEST_F(Soapy, ACs16BlockAtTheModuleFullScaleCarriesOverload) {
+  // §3, §6d: the int16 at the 2048 full scale converts to 1.0, which reaches the 0.99 clip threshold, and the frames
+  // made from the block carry `overload`.
+  fake::fake().set_pluto();
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device = std::move(*opened);
+  acquire_until(2);
+  auto const frames = probe.frames();
+  ASSERT_GE(frames.size(), 1U);
+  EXPECT_TRUE(frames[0].overload);
 }
 
 } // namespace

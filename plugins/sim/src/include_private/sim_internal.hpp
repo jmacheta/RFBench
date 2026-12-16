@@ -54,6 +54,11 @@ constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
 // The ENBW ratio the noise floor uses and enbw_ratio reports (sim.md).
 constexpr double enbw_ratio = 1.065;
+// The maximum safe input level max_input_level reports (sim.md): a plugin-side constant, so that the server and e2e
+// tests reach the input warning of measurement.md#input-warning.
+constexpr double max_input_level_dbm = 20.0;
+// A frame carries overload while the tone's level stands more than this above the reference level in dBm (sim.md).
+constexpr double overload_margin_db = 10.0;
 
 // The device mode; a change of it changes the schema (sim.md).
 enum class Mode { analyzer, generator, iq };
@@ -214,6 +219,7 @@ private:
     bool trace2 = false;
     double tone_hz = 0;
     double tone_dbm = 0;
+    double ref_dbm = 0; // the reference level in dBm at the sweep's start; the overload rule compares against it
     double sweep_time_s = 0;
     bool sweep_time_auto = true;
     std::uint64_t sequence = 1;

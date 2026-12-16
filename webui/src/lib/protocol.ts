@@ -52,6 +52,13 @@ export interface ChannelSpec {
   complex: boolean;
 }
 
+/** The frame's `input_warning` (doc/protocol.md#binary-frames, doc/measurement.md#input-warning). */
+export interface InputWarning {
+  state: "near" | "over";
+  level: number; // the frame's highest level, dBm
+  max: number; // the device's maximum safe input, dBm
+}
+
 /** The JSON header of a binary frame message. */
 export interface FrameHeader {
   device: string;
@@ -70,6 +77,7 @@ export interface FrameHeader {
   gap: boolean;
   uncalibrated: boolean;
   overload: boolean;
+  input_warning?: InputWarning | null;
 }
 
 /** One channel's data; a complex channel holds re and im back to back. */

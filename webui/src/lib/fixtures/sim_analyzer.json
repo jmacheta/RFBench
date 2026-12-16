@@ -442,6 +442,23 @@
       "unit": "dB"
     },
     {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The maximum safe input level of the device, a plugin-side constant (sim.md).",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
       "access": "read_write",
       "allowed": [],
       "auto_of": "",

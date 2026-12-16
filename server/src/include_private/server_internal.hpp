@@ -431,7 +431,7 @@ public:
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
   [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
                                                    std::shared_ptr<device::Frame const> const &frame,
-                                                   measure::Memory &memory);
+                                                   measure::Memory &memory, nlohmann::json const &input_extra);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,

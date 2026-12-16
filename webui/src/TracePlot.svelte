@@ -2,16 +2,19 @@
   import { onMount } from "svelte";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
+  import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type MarkerSetting } from "./lib/measure";
   import { formatQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import type { PlotUnit } from "./lib/plot";
+  import type { DeviceSession } from "./lib/session.svelte";
 
   // One plot of a trace view (doc/webui.md#layer-2): the uPlot instance of one PlotUnit, the markers drawn on it, and
   // the pointer and keyboard interaction; the view computes the units and applies what a click or a key asks for.
   let {
+    session,
     unit,
     scheme,
     stale,
@@ -27,6 +30,7 @@
     onScale,
     register,
   }: {
+    session: DeviceSession;
     unit: PlotUnit;
     scheme: "light" | "dark";
     stale: boolean;
@@ -401,6 +405,8 @@
     onpointerleave={() => (dragId = "")}
     onkeydown={onKeyDown}
   ></div>
+  <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
+  <PlotBadges {session} streamId={streamId} left="84px" />
   <ReadoutCorner rows={corner} />
 </div>
 

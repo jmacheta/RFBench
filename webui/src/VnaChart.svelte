@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { cornerRows, mayWrite, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -472,6 +473,8 @@
       }}
       onkeydown={onKeyDown}
     ></canvas>
+    <!-- The overload and input badges sit in the chart's top-left corner (doc/webui.md#screens). -->
+    <PlotBadges {session} streamId={stream.id} />
     <ReadoutCorner rows={corner} />
   </div>
   <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->

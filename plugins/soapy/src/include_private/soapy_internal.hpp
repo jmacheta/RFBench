@@ -434,6 +434,12 @@ private:
   std::vector<float> zero_span_levels;
   bool zero_span_gap = false;
 
+  // the clipping flags of §3: the last read block's, and the ones the zero-span and the stepped sweeps accumulate over
+  // their blocks; a frame made from a clipped block carries `overload`.
+  bool block_clipped = false;
+  bool zero_span_clipped = false;
+  bool step_clipped = false;
+
   // the stream and its buffers, reused across frames (§3)
   void *stream = nullptr;
   bool stream_active = false;

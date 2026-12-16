@@ -132,6 +132,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
   frame only: frames that arrive between two redraws are dropped, so a stream faster than the display costs the main thread
   no more than the display's rate.
+- **Overload and input badges** (`src/PlotBadges.svelte`, `lib/badges.ts`): every plot that shows device frames — the
+  trace view (a zero span included), the VNA views and the waterfall — shows a red `OVLD` badge in the plot's top-left
+  corner while the newest frame of its stream carries `overload` and for 1 s after, so a flickering flag is still seen;
+  its tooltip names the device. A frame's `input_warning` (doc/protocol.md#binary-frames,
+  [measurement](measurement.md#input-warning)) shows an amber `INPUT` badge (`near`) or a red `INPUT MAX` badge (`over`)
+  beside `OVLD` with the same 1 s hold, its tooltip carrying the level and the maximum. The badges belong to the plot's
+  own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
   (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). Its canvas has one canvas pixel per device pixel across and as many
   rows as the tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto
@@ -438,7 +445,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
-  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
+  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
   Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
@@ -512,6 +519,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
   tab: the ring follows the focused tile and control stays on its card; `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
+  `badges.spec.ts`, on its own server (port 18950) — the sim's overloaded frames show the `OVLD` badge and it clears
+  when clean again, and the input warning shows the amber `INPUT` and the red `INPUT MAX` badges with the level and
+  the maximum in their tooltips, with the screenshots `test-results/q17-ovld.png`, `q17-input-near.png` and
+  `q17-input-over.png`;
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.

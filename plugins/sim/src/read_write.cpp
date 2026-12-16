@@ -484,6 +484,9 @@ Value SimDevice::value_of(Id const &id) const {
   if (id == "noise_floor") {
     return Value{noise_floor_dbm(rbw_hz)};
   }
+  if (id == "max_input_level") {
+    return Value{max_input_level_dbm}; // the plugin-side constant of sim.md
+  }
   if (id == "enbw_ratio") {
     return Value{enbw_ratio};
   }

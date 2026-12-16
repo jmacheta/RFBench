@@ -683,7 +683,7 @@ TEST_F(Sim, ADriverFailOpenMakesOnlyTheFirstReadFail) {
   EXPECT_EQ(first.error().code, Code::io_error);
   auto const second = (*device)->read({}, progress);
   EXPECT_TRUE(second.has_value()); // only the first read fails (sim.md)
-  EXPECT_EQ(second->size(), 21U);   // the analyzer's readable values
+  EXPECT_EQ(second->size(), 22U);   // the analyzer's readable values
 }
 
 // A Sink that asks for idle as its frame is delivered: exercises a stop arriving between one sweep's delivery and
@@ -1285,6 +1285,61 @@ TEST_F(Sim, ASimCloseDuringASweepReturnsWithin200Ms) {
   auto const closed_entry = recorder.last("closed");
   ASSERT_TRUE(closed_entry.has_value());
   EXPECT_EQ(closed_entry->text, "requested");
+}
+
+TEST_F(Sim, ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame) {
+  // Q17 (sim.md): the default tone −40 dBm against the −20 dBm reference level does not overload.
+  runner->watch();
+  ASSERT_TRUE(collect_frames(1));
+  EXPECT_FALSE(frames()[0].frame->overload);
+
+  // The writes are not `shapes_data`: they wait the pending sweep out (sim.md), and the sweep ends only with the
+  // clock — the wait turns it; a sweep armed before a write can still deliver after it, so the frame waits below are
+  // on the newest frame.
+  auto write = [&](double tone_dbm, double ref_dbm) {
+    auto call = post_write(*runner, {{Id{"tone.level"}, Value{tone_dbm}}, {Id{"ref_level"}, Value{ref_dbm}}});
+    for (auto pass = 0; pass < 100; ++pass) {
+      auto result = call.finish(10ms);
+      if (result.has_value()) {
+        EXPECT_TRUE(post_ok(result, "wrote the tone and the reference level"));
+        return;
+      }
+      clock.advance(50ms);
+    }
+    ADD_FAILURE() << "the write did not finish";
+  };
+  auto newest_overloads = [&] { return frames().back().frame->overload; };
+
+  // The tone 20 dB above the reference level puts `overload` on the frames; the tone back at −40 dBm takes it off —
+  // the flag follows the frame, it is not sticky. Every step is a real transition, so the wait cannot pass on the
+  // state the write did not change.
+  write(0.0, -20.0);
+  ASSERT_TRUE(advance_until(newest_overloads, 5s));
+  write(-40.0, -20.0);
+  ASSERT_TRUE(advance_until([&] { return !newest_overloads(); }, 5s));
+
+  // The rule compares the two: with the tone 20 dB above, a reference level written up takes the flag off, and the
+  // margin is strict — a tone exactly 10 dB above does not overload.
+  write(0.0, -20.0);
+  ASSERT_TRUE(advance_until(newest_overloads, 5s));
+  write(0.0, 30.0);
+  ASSERT_TRUE(advance_until([&] { return !newest_overloads(); }, 5s));
+  write(20.0, -20.0);
+  ASSERT_TRUE(advance_until(newest_overloads, 5s));
+  write(-10.0, -20.0);
+  ASSERT_TRUE(advance_until([&] { return !newest_overloads(); }, 5s));
+}
+
+TEST_F(Sim, ASimMaxInputLevelIsAReadOnlyConstant) {
+  // Q17 (sim.md, device model §5): max_input_level reads back the plugin-side constant and refuses a write.
+  auto read = post_read(*runner, {Id{"max_input_level"}});
+  auto const values = read.finish();
+  ASSERT_TRUE(post_ok(values, "read the maximum input level"));
+  EXPECT_DOUBLE_EQ(real_value(values.value().value()[0].second), 20.0);
+  auto write = post_write(*runner, {{Id{"max_input_level"}, Value{5.0}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "wrote the maximum input level"));
+  EXPECT_EQ(result.value().value().results[0].outcome, Outcome::rejected);
 }
 
 // The simulated network analyzer of sim.md: the LibreVNA's schema and s_parameters stream, measuring a band-pass filter.

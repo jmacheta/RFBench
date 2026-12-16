@@ -135,8 +135,10 @@ Header fields: `device`, `stream`, `sequence`, `settings_sequence`, `time_start`
 `device_sweep_count` (or null), `x` (`{"start", "stop", "count", "unit"}` or `{"points": [...], "unit"}`, where `count` is
 the length of `points`), `y` (same form, or
 null), `channels` (`[{"id", "unit", "complex"}]`), `provenance` ({id: value}), `info` ({id: value}), `complete`, `gap`,
-`uncalibrated`, `overload`. Each channel holds `x.count` values (`x.count × y.count` when `y` is given). A frame processed
-for one client by layer 2 also carries `measure` ([Layer 2](#layer-2)).
+`uncalibrated`, `overload`, `input_warning` (present only when the server warns of the input level:
+`{"state": "near" | "over", "level": <dBm>, "max": <dBm>}` — the frame's highest level against the device's maximum
+safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.count` values (`x.count × y.count` when
+`y` is given). A frame processed for one client by layer 2 also carries `measure` ([Layer 2](#layer-2)).
 
 ## Delivery
 

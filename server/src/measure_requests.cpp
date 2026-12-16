@@ -795,11 +795,13 @@ void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &clie
 }
 
 // The client's own processed frame, or null when it has no processor on the stream or the frame is not used; the
-// client's memory records the last frame layer 2 processed for it, before the trace math.
+// client's memory records the last frame layer 2 processed for it, before the trace math. `input_extra` carries the
+// frame's `input_warning` header field (doc/measurement.md#input-warning), merged into the `measure` header.
+//
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client,
                                                  std::shared_ptr<device::Frame const> const &frame,
-                                                 measure::Memory &memory) {
+                                                 measure::Memory &memory, nlohmann::json const &input_extra) {
   auto const held = entry.measures.find(std::pair{client, frame->stream});
   if (held == entry.measures.end()) {
     memory.last = measure::Memory::Slot{.frame = frame};
@@ -812,8 +814,11 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     return nullptr;
   }
   memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = true};
-  return std::make_shared<std::string const>(
-      device::encode_frame(*result->frame, entry.id, measure_header(result.value())));
+  auto header = measure_header(result.value());
+  if (input_extra.is_object()) {
+    header.update(input_extra);
+  }
+  return std::make_shared<std::string const>(device::encode_frame(*result->frame, entry.id, header));
 }
 
 } // namespace rfbench::server

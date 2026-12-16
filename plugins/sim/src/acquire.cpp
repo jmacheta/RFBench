@@ -125,6 +125,7 @@ void SimDevice::arm_sweep() {
   pending.trace2 = trace2;
   pending.tone_hz = tone_hz;
   pending.tone_dbm = tone_dbm;
+  pending.ref_dbm = to_dbm(unit, ref_level); // the overload rule compares the tone against the reference in dBm (sim.md)
   pending.sweep_time_s = sweep_time_s;
   pending.sweep_time_auto = sweep_time_auto;
   pending.sequence = settings_sequence;
@@ -135,6 +136,9 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   frame.stream = "spectrum";
   frame.settings_sequence = sweep.sequence;
   frame.device_sweep_count = sweeps_done;
+  // The simulated ADC overranges while the tone stands more than the margin above the reference level (sim.md); the
+  // flag follows the frame, it is not sticky.
+  frame.overload = sweep.tone_dbm - sweep.ref_dbm > overload_margin_db;
   bool const zero_span = sweep.stop_hz == sweep.start_hz;
   auto const count = static_cast<std::uint32_t>(sweep.points);
   if (zero_span) { // zero span: the axis is time from 0 to the sweep time (device model §6)

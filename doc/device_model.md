@@ -312,6 +312,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.trigger` | choice, real | the sweep trigger: mode, source, level, slope and position (Trigger below) |
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
 | `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
+| `device.max_input_level` | real, dBm | the device's maximum safe input level — the damage level of its data sheet, read-only; layer 2 warns when a frame's level nears it ([measurement](measurement.md#input-warning)) |
 | `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `other` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
@@ -364,6 +365,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.trigger` | `trigger.mode`, `trigger.source`, `trigger.level`, `trigger.slope`, `trigger.position` | Trigger mode, Trigger source, Trigger level, Trigger slope, Trigger position | — (the level unit, or %, for `trigger.level` where the device states its video trigger level as a percentage; % for `trigger.position`) | yes |
 | `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
 | `device.position` | `position.latitude`, `position.longitude`, `position.altitude`, `position.fix`, `position.satellites` | Latitude, Longitude, Altitude, Fix, Satellites | °, °, m, —, — | no |
+| `device.max_input_level` | `max_input_level` | Max input level | dBm | no |
 | `device.mode` | `mode` | Mode | — | yes |
 | `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
 | `generator.level` | `generator.level` | Level | dBm | yes |
@@ -371,6 +373,10 @@ plugin carries yet keeps its definition above only.
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
+
+**Maximum input level.** A plugin carries `device.max_input_level` only when its device's damage level is documented
+in the repository, the source cited in the plugin's document; a device without a documented value carries no parameter,
+and the server warns on no frame of it. The sim carries it as a plugin-side constant ([sim](plugins/sim.md)).
 
 **S-parameter frames.** A network analyzer's sweep is a frame of the stream `s_parameters`: one channel per measured S-parameter, id `s11`, `s21`, `s12`, `s22` (lowercase, in this
 order), `unit` `""`, complex linear values; `x` is the sweep's axis (`Hz` for a frequency sweep, `dBm` for a power sweep, `s` for a zero-span sweep). `Frame::uncalibrated` is true when

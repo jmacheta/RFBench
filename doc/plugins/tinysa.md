@@ -238,6 +238,10 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
   `freq`, `level` and `output` and are rejected outside the generator mode. At the bench the generator stays off — the port
   carries an antenna ([bench rules](../development/hardware_bench.md)) — so no hardware test enters the generator mode; on a
   change to it the firmware starts the generator at its highest level (P3).
+- **No overload flag.** The tinySA's firmware reports no overload: none of the answers its shell gives (§2) says anything
+  about an overloaded input — `status` answers the run state — so there is nothing the plugin could read without a
+  command of the never-send list or an unprobed one. Its frames therefore never carry `overload` (device model §6), and
+  the device carries no `device.max_input_level`: no damage level is documented in the repository (device model §5).
 - The device reports no LNA state, no spur-removal state and no auto state: `lna` and `spur` print only their usage, and
   `rbw` and `attenuate` print the resolved value in auto and in manual alike. The plugin reports the last value it wrote
   for `preamp` and `spur_removal`, and holds no value for `rbw.auto` and `attenuation.auto` until a write sets them (§2b).

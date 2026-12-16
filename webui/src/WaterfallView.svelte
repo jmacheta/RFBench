@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotData } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import PlotBadges from "./PlotBadges.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -210,6 +211,8 @@
   {/if}
   <div class="canvas-box" bind:this={box}>
     <canvas bind:this={canvas} data-waterfall={stream.id}></canvas>
+    <!-- The overload and input badges sit in the canvas box's top-left corner (doc/webui.md#screens). -->
+    <PlotBadges {session} streamId={stream.id} />
   </div>
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar">
@@ -275,6 +278,7 @@
     margin-left: var(--left);
     margin-right: var(--right);
     outline: 1px solid var(--uplot-axis);
+    position: relative;
   }
   .canvas-box canvas {
     display: block;

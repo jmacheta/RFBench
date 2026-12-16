@@ -1485,4 +1485,79 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}), std::nullopt);
 }
 
+// The schema of a device that carries the maximum safe input (device model §5) and the value of `max_input_level`.
+device::Schema max_schema(bool tagged = true) {
+  device::Schema out;
+  if (tagged) {
+    device::Parameter parameter;
+    parameter.id = "max_input_level";
+    parameter.type = device::Type::real;
+    parameter.tag = "device.max_input_level";
+    out.parameters = {parameter};
+  }
+  return out;
+}
+
+device::Values max_values(std::optional<double> max = 20.0) {
+  device::Values values;
+  if (max.has_value()) {
+    values.emplace_back("max_input_level", device::Value{max.value()});
+  }
+  return values;
+}
+
+TEST(Measure, TheInputWarningIsNearWithinTenDbAndOverAtOrAboveTheMaximum) {
+  // doc/measurement.md#input-warning: `over` at or above the maximum, `near` within 10 dB below it, none below.
+  struct Case {
+    double level;
+    std::optional<rfbench::measure::InputState> state;
+  };
+  for (Case const test_case :
+       {Case{.level = 25.0, .state = rfbench::measure::InputState::over},
+        Case{.level = 20.0, .state = rfbench::measure::InputState::over}, // at the maximum is over
+        Case{.level = 15.0, .state = rfbench::measure::InputState::near},
+        Case{.level = 10.0, .state = rfbench::measure::InputState::near}, // 10 dB below is still near
+        Case{.level = 9.9, .state = std::nullopt},
+        Case{.level = -40.0, .state = std::nullopt}}) {
+    auto const warning = rfbench::measure::input_warning(*frame({static_cast<float>(test_case.level)}), max_schema(),
+                                                         max_values());
+    if (test_case.state.has_value()) {
+      ASSERT_TRUE(warning.has_value()) << test_case.level;
+      EXPECT_EQ(warning->state, test_case.state.value()) << test_case.level;
+      EXPECT_DOUBLE_EQ(warning->level, test_case.level) << test_case.level;
+      EXPECT_DOUBLE_EQ(warning->max, 20.0) << test_case.level;
+    } else {
+      EXPECT_FALSE(warning.has_value()) << test_case.level;
+    }
+  }
+}
+
+TEST(Measure, TheInputWarningReadsTheHighestOfEveryDbmChannel) {
+  // The comparison takes the frame's highest `dBm` level whatever channel it stands on (doc/measurement.md).
+  auto wide = std::make_shared<Frame>(*frame({-40.0F, 25.0F}));
+  wide->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm",
+                                           .data = std::vector<float>{-30.0F, -35.0F}});
+  auto const warning = rfbench::measure::input_warning(*wide, max_schema(), max_values());
+  ASSERT_TRUE(warning.has_value());
+  EXPECT_EQ(warning->state, rfbench::measure::InputState::over);
+  EXPECT_DOUBLE_EQ(warning->level, 25.0);
+}
+
+TEST(Measure, TheInputWarningIsNoneWithoutAMaximumOrADbmChannel) {
+  // No maximum known: the schema carries no tag, or the value has not arrived or is no number; and the level is
+  // compared only in `dBm` — another unit is skipped, not converted (doc/measurement.md#input-warning).
+  auto const high = frame({25.0F});
+  EXPECT_FALSE(rfbench::measure::input_warning(*high, max_schema(false), max_values()).has_value());
+  EXPECT_FALSE(rfbench::measure::input_warning(*high, max_schema(), device::Values{}).has_value());
+  device::Values const text{{"max_input_level", device::Value{std::string{"20"}}}};
+  EXPECT_FALSE(rfbench::measure::input_warning(*high, max_schema(), text).has_value());
+  EXPECT_FALSE(rfbench::measure::input_warning(*frame({25.0F}, "dBFS"), max_schema(), max_values()).has_value());
+  EXPECT_FALSE(rfbench::measure::input_warning(*complex_frame({{1, 1}, {2, 0}}), max_schema(), max_values()).has_value());
+  auto mixed = std::make_shared<Frame>(*frame({25.0F}, "dBFS"));
+  mixed->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm", .data = std::vector<float>{15.0F}});
+  auto const warning = rfbench::measure::input_warning(*mixed, max_schema(), max_values());
+  ASSERT_TRUE(warning.has_value()); // the `dBm` channel takes part although a `dBFS` one stands beside it
+  EXPECT_DOUBLE_EQ(warning->level, 15.0);
+}
+
 } // namespace

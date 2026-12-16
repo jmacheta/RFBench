@@ -55,6 +55,7 @@ constexpr std::array specs = {
     Spec{
         .id = "noise_floor", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true,
         .generator = true, .iq = true},
+    Spec{.id = "max_input_level", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true},
     Spec{
         .id = "enbw_ratio", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true,
         .generator = true, .iq = true},

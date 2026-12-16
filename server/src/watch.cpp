@@ -47,6 +47,14 @@ void count_frame(FrameStats &stats, steady_time now) {
   stats.acquire_begin = now; // the next frame of the same acquire measures from here
 }
 
+// The `input_warning` header field of one frame's warning (doc/measurement.md#input-warning).
+nlohmann::json input_warning_json(measure::InputWarning const &warning) {
+  return nlohmann::json{{"input_warning",
+                         {{"state", warning.state == measure::InputState::over ? "over" : "near"},
+                          {"level", warning.level},
+                          {"max", warning.max}}}};
+}
+
 } // namespace
 
 // A device.values of the values given.
@@ -234,6 +242,11 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
   }
   count_frame(entry.stats, clock.now());
   entry.last_frames[frame->stream] = frame; // the device's last raw frame, for the measure.load check
+  nlohmann::json extra;
+  if (auto const warning = measure::input_warning(*frame, entry.cache.schema, entry.cache.values);
+      warning.has_value()) {
+    extra = input_warning_json(warning.value());
+  }
   EncodedFrame shared;
   for (ClientId const &watcher : entry.watchers) {
     auto const client = clients.find(watcher);
@@ -241,10 +254,10 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
       continue;
     }
     auto &memory = entry.memories[std::pair{watcher, frame->stream}];
-    EncodedFrame bytes = measured_frame(entry, watcher, frame, memory);
+    EncodedFrame bytes = measured_frame(entry, watcher, frame, memory, extra);
     if (bytes == nullptr) {
       if (shared == nullptr) {
-        shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id));
+        shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id, extra));
       }
       bytes = shared;
     }

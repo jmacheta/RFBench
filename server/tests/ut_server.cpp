@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -154,6 +155,31 @@ std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const 
     nlohmann::json params = message->text.at("params");
     return std::optional<nlohmann::json>{std::move(params)};
   }
+}
+
+// The header JSON of one encoded frame message (doc/protocol.md#binary-frames): a uint32 little-endian length, the
+// JSON header, the padding and the channels.
+nlohmann::json frame_header(std::shared_ptr<std::string const> const &frame) {
+  std::uint32_t length = 0;
+  std::memcpy(&length, frame->data(), sizeof(length));
+  return nlohmann::json::parse(std::string_view{frame->data() + sizeof(length), length});
+}
+
+// The header of the next frame whose header `wanted` accepts, or nullopt when no such frame came within the limit.
+std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId const &client,
+                                                std::function<bool(nlohmann::json const &)> const &wanted) {
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while (std::chrono::steady_clock::now() < end) {
+    auto message = next_message(manager, client, std::chrono::milliseconds(100));
+    if (!message || message->frame == nullptr) {
+      continue;
+    }
+    auto header = frame_header(message->frame);
+    if (wanted(header)) {
+      return std::optional<nlohmann::json>{std::move(header)};
+    }
+  }
+  return std::nullopt;
 }
 
 // The client helpers every fixture shares (doc/server.md#tests); each fixture builds its own manager.
@@ -569,6 +595,48 @@ TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
   auto const cached = wait_answer(*manager, watcher, 8);
   ASSERT_TRUE(cached.has_value());
   EXPECT_EQ((*cached)["result"]["values"]["noise_floor"].get<double>(), from_device);
+}
+
+TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
+  // doc/measurement.md#input-warning: the server compares the frame's highest `dBm` level with the device's maximum
+  // and carries the warning in the frame's header; the sim's maximum is +20 dBm (sim.md).
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  watch(client, device);
+
+  // The default tone at −40 dBm stands below the near band: the frames carry no `input_warning`.
+  auto const clean = wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; });
+  ASSERT_TRUE(clean.has_value());
+  EXPECT_FALSE(clean->contains("input_warning"));
+
+  auto const write = [&](int id, double tone_dbm) {
+    manager->request(client, request(id, "device.write",
+                                     {{"device", device},
+                                      {"changes", nlohmann::json::array({nlohmann::json::array({"tone.level", tone_dbm})})}}));
+    ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  };
+  auto const with_state = [](std::string const &state) {
+    return [state](nlohmann::json const &header) {
+      return header.contains("input_warning") && header["input_warning"]["state"] == state;
+    };
+  };
+
+  // A tone 5 dB below the maximum warns `near` with the frame's level and the device's maximum.
+  write(6, 15.0);
+  auto const near = wait_frame_header(*manager, client, with_state("near"));
+  ASSERT_TRUE(near.has_value()) << "no near-warning frame arrived";
+  EXPECT_DOUBLE_EQ((*near)["input_warning"]["max"], 20.0);
+  auto const level = (*near)["input_warning"]["level"].get<double>();
+  EXPECT_GE(level, 10.0);
+  EXPECT_LT(level, 20.0);
+
+  // A tone at or above the maximum warns `over`.
+  write(7, 30.0);
+  auto const over = wait_frame_header(*manager, client, with_state("over"));
+  ASSERT_TRUE(over.has_value()) << "no over-warning frame arrived";
+  EXPECT_GE((*over)["input_warning"]["level"].get<double>(), 20.0);
 }
 
 TEST_F(Server, ControlIsReleasedOnDisconnect) {

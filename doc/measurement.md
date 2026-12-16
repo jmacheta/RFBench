@@ -264,6 +264,23 @@ settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes one:
   result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web UI shows it in
   its Measure chip.
 
+## Input warning
+
+The server warns when a frame's level nears or passes the device's maximum safe input, and the frame's header carries
+`input_warning` (doc/protocol.md#binary-frames); the web UI shows its badge (webui.md). A plugin whose device has a
+damage level documented in the repository carries the read-only parameter `max_input_level` tagged
+`device.max_input_level` (dBm, device model §5); a device without one carries no parameter and no frame of it is ever
+warned.
+
+**What is compared.** Per frame, the server takes the highest level of the device's **raw** frame — the maximum of the
+values of its real channels, as the device reports them, before any layer-2 processing; RFBench applies no level offset
+or transducer factor of its own, so the device's own corrections travel in the values it reports — and compares it with
+the `max_input_level` value. Only channels whose unit is `dBm` take part: a channel in any other unit is skipped, not
+converted, because its reference is not the device's input level; a frame with no `dBm` real channel is never warned.
+The warning is `over` at or above the maximum and `near` within 10 dB below it, and the header then carries
+`{"state", "level", "max"}` with the frame's level and the device's maximum in dBm. A signal outside the sweep window
+is not seen: the comparison reads the frame's points only.
+
 ## Markers
 
 A marker is a rule evaluated on every used frame, on the result of one [trace](#traces) (default: trace 1) or of one
@@ -415,7 +432,8 @@ its file travels with the answer of its store or load.
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
 of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, and
-one frame encoding. At 10001 points, one processing trace, average, three markers and the trace math stay within the
+one frame encoding. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
+device that carries a maximum, computed once for all clients. At 10001 points, one processing trace, average, three markers and the trace math stay within the
 10 ms per frame the unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate` allows; every further processing trace adds
 its own pass over its source channel. A client without settings costs nothing beyond the shared
 encoding.

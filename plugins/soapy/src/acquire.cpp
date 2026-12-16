@@ -36,6 +36,24 @@ constexpr long read_timeout_us = 50000;
 // §6d). LimeSDR keeps CF32 (§5), so no other full scale is needed.
 constexpr float cs16_full_scale = 2048.0F;
 
+// The clipping threshold of doc/plugins/soapy.md §3: a sample at 0.99 of full scale in the converted float buffer
+// clips the ADC. CF32 is normalised to 1.0 and the CS16 path divides by the module's full scale 2048 (§6d), so the one
+// threshold covers both wire formats.
+constexpr float clip_threshold = 0.99F;
+
+/**
+ * Returns whether a block's samples reach the ADC's full scale (soapy.md §3).
+ *
+ * @param samples the block's complex samples in the converted float buffer, at full scale 1.0
+ *
+ * @return true when any sample's real or imaginary part stands at or above the clip threshold
+ */
+bool block_clips(std::span<std::complex<float> const> samples) {
+  return std::ranges::any_of(samples, [](auto const &sample) {
+    return std::abs(sample.real()) >= clip_threshold || std::abs(sample.imag()) >= clip_threshold;
+  });
+}
+
 // The device error a readStream result code maps to (§3): stream and corruption are I/O, not-supported is unsupported,
 // the rest device errors.
 Code error_code_of(long result) {
@@ -234,6 +252,7 @@ Frame SoapyDevice::make_iq_frame(std::size_t count, bool gap) {
   frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(block_s));
   frame.x = Axis{.points = Grid{.start = iq_time_s, .stop = iq_time_s + block_s, .count = static_cast<std::uint32_t>(count)}, .unit = "s"};
   frame.gap = gap;
+  frame.overload = block_clipped; // the block reached full scale (§3)
   frame.provenance = provenance_now();
   std::vector<std::complex<float>> samples(read_buffer.begin(), read_buffer.begin() + static_cast<long>(count));
   frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
@@ -274,6 +293,7 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   apply_trace_mode(detected);
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(detected.size())}, .unit = "Hz"};
   frame.gap = gap;
+  frame.overload = block_clipped; // the block reached full scale (§3)
   frame.provenance = provenance_now();
   frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   return frame;
@@ -310,11 +330,13 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) 
   frame.x = Axis{.points = Grid{.start = 0, .stop = sweep_time_s, .count = static_cast<std::uint32_t>(detected.size())},
                  .unit = "s"};
   frame.gap = zero_span_gap;
+  frame.overload = zero_span_clipped; // any block of the sweep reached full scale (§3)
   frame.provenance = provenance_now();
   frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   sink.frame(std::move(frame));
   zero_span_levels.clear();
   zero_span_gap = false;
+  zero_span_clipped = false;
 }
 
 // One stepped sweep's block read (§3): the stop is seen between the reads, and the stale samples — the blocks that still
@@ -349,6 +371,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
                                                   static_cast<float>(cs16_buffer[(2 * sample) + 1]) / cs16_full_scale);
       }
     }
+    block_clipped = block_clips({read_buffer.data(), count}); // the clipping check of §3 runs on the converted buffer
     bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
     if (stale) {
       continue; // this block still carries the settings before the write (§3)
@@ -422,6 +445,7 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
     return std::unexpected(block.error());
   }
   auto const count = block.value();
+  step_clipped = step_clipped || block_clipped; // the sweep's frame carries overload when any step's block clipped (§3)
   std::copy_n(read_buffer.begin(), static_cast<long>(count), fft_buffer.begin());
   apply_window(fft_buffer, window_coefficients);
   radix2_fft(fft_buffer);
@@ -452,6 +476,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
     SweepPlan const plan = sweep_plan();
     std::vector<float> bins;
     bool dropped = false;
+    step_clipped = false; // the new sweep's own clipping (§3)
     for (std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
       auto const stepped = sweep_step(step, plan, sink, bins, dropped);
       if (!stepped.has_value()) {
@@ -480,6 +505,7 @@ Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vect
   apply_trace_mode(detected);
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(detected.size())}, .unit = "Hz"};
   frame.gap = false;
+  frame.overload = step_clipped; // any step's block reached full scale (§3)
   frame.provenance = provenance_now();
   frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   return frame;
@@ -500,6 +526,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
                                                 static_cast<float>(cs16_buffer[(2 * sample) + 1]) / cs16_full_scale);
     }
   }
+  block_clipped = block_clips({read_buffer.data(), count}); // the clipping check of §3 runs on the converted buffer
   double const block_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
   long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
   bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
@@ -522,6 +549,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   if (span_hz == 0) {
     // The zero-span run: the block feeds the sweep's envelope at the center frequency instead of an iq or a trace frame
     // (§3); a partial block cannot be transformed, so it only moves the stream time on.
+    zero_span_clipped = zero_span_clipped || block_clipped; // the sweep's frame carries overload when any block clipped
     if (std::cmp_equal(count, fft_size)) {
       accumulate_zero_span(sink, count, gap);
     }
@@ -573,6 +601,7 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       provenance_valid = false;
       zero_span_levels.clear(); // the zero-span sweep restarts with the run (§3)
       zero_span_gap = false;
+      zero_span_clipped = false;
     }
     void *const read_target = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
     StreamRead const read = sdr->read_stream(stream, read_target, read_block, read_timeout_us);

@@ -4,6 +4,7 @@
   import "uplot/dist/uPlot.min.css";
   import { axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sameAxis, writableParameter, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -535,6 +536,8 @@
       onpointerleave={() => (dragId = "")}
       onkeydown={onKeyDown}
     ></div>
+    <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
+    <PlotBadges {session} streamId={stream.id} left="84px" />
     <ReadoutCorner rows={corner} />
   </div>
   <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->

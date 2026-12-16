@@ -339,6 +339,7 @@
   <div class="plots">
     {#each units as unit (unit.key)}
       <TracePlot
+        {session}
         {unit}
         {scheme}
         {stale}

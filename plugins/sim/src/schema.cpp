@@ -124,6 +124,11 @@ Schema SimDevice::schema_for(Mode mode) const {
     display_range.ranges = {{min_display_range_db, max_display_range_db, 0}};
     display_range.tag = "spectrum.display_range";
     add(display_range);
+    Parameter max_input = param("max_input_level", "Max input level", Type::real, "dBm", "");
+    max_input.description = "The maximum safe input level of the device, a plugin-side constant (sim.md).";
+    max_input.access = Access::read;
+    max_input.tag = "device.max_input_level";
+    add(max_input);
     Parameter trace2 = param("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
     trace2.description = "Adds a second channel with the sample detector to every frame.";
     trace2.shapes_data = true;
