@@ -867,7 +867,7 @@ Extensions:
 - Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
   it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
   the level nears the device's maximum safe input; one shared tag in device_model.md first, then plugins and the web UI. 13548d0 (2026-12-16); the real devices' maximum levels in Q17b. [x]
-- Q17b: `device.max_input_level` of the real devices from their data sheets (rsa and fsh follow the attenuation). [ ]
+- Q17b: `device.max_input_level` of the real devices from their data sheets (rsa and fsh follow the attenuation). 019ccde (2026-12-16); not yet seen on the hardware. [x]
   Backlog (owner 2026-12-15, not now): an "internal distortion check" action that steps the input attenuation by
   10 dB and flags spectrum lines that move (products of a strong signal outside the span).
 - QR: everything that needs the RSA507A before it is detached (owner 2026-12-15): baseline, frame rate (F2/F3),
