@@ -305,6 +305,7 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
             operation->id = "o" + std::to_string(next_operation++);
             operation->client = client;
             operation->device = device_id;
+            operation->entry = found->second;
             // Recorded before run() under its protocol id, so that a done callback already running finds and erases it.
             operations.emplace(operation->id, operation);
             operation->runner_op = entry.runner->run(
@@ -349,7 +350,7 @@ void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::
         answered = refuse(who, id, "bad_request", "there is no operation " + wanted, log);
       } else {
         auto const found = devices.find(operation->device);
-        if (found == devices.end() || !found->second->ready()) {
+        if (found == devices.end() || found->second != operation->entry.lock() || !found->second->ready()) {
           answered = refuse(who, id, "no_such_device", "there is no device " + operation->device, log);
         } else {
           DeviceEntry &entry = *found->second;

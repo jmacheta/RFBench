@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceColor, displayName } from "./name";
+import { controllerName, deviceColor, displayName } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -29,5 +29,14 @@ describe("deviceColor", () => {
   it("is stable per id and differs between neighbouring ids", () => {
     expect(deviceColor("d1")).toBe(deviceColor("d1"));
     expect(deviceColor("d1")).not.toBe(deviceColor("d2"));
+  });
+});
+
+describe("controllerName", () => {
+  it("says this window, another client or nobody, and never a client id", () => {
+    expect(controllerName("c1", "c1")).toBe("this window");
+    expect(controllerName("c2", "c1")).toBe("another client");
+    expect(controllerName(null, "c1")).toBe("—");
+    expect(controllerName(undefined, "c1")).toBe("—");
   });
 });

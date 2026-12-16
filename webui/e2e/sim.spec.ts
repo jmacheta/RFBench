@@ -5,7 +5,10 @@ import { rpc, showRail } from "./helpers";
 async function simId(page: Page): Promise<string> {
   const listed = await rpc(page, "devices.list", {});
   const entry = (listed.devices as { address: string; device: string }[]).find((d) => d.address === "sim:analyzer");
-  return entry?.device ?? "";
+  if (entry === undefined) {
+    throw new Error("sim:analyzer is not open");
+  }
+  return entry.device;
 }
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are

@@ -200,9 +200,13 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   with `mg_websocket_write`. A `device.values` caused by a write is queued before the write's response because the runner
   emits it before calling `done`.
 - **Open.** Before calling `Driver::open` the manager returns the id of the open device when the address is open, or when
-  its plugin and serial (from the last discovery) match an open device (one device reachable at two addresses); an empty
-  serial never matches. An address being opened counts as open: a second request for it is recorded in the entry and answered with that
-  open's result. The
+  its plugin and serial match an open device (one device reachable at two addresses); an empty serial never matches. The
+  serial of an address is the one discovery gave, remembered for the run across rounds; an address no round has listed
+  is first asked of its plugin's own `discover` (with the address among the configured ones), on the worker pool, and the
+  open goes on with what that gave, so the id does not depend on a discovery round having run. An address being opened
+  counts as open: a second request for it is recorded in the entry and answered with that
+  open's result. An open of an address (or of a device with the serial) whose entry is still closing waits until its
+  runner has closed and `device.closed` is out, then runs again. The
   manager inserts the table entry before constructing the runner. `device.open` answers after the runner's first `schema`
   event has filled the cache; if the runner emits `closed(error)` first, `device.open` answers with that error and the entry
   is removed. The manager holds one mutex per driver around `Driver::open`. The entry is inserted when the open starts, without a
@@ -210,8 +214,10 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   (`no_such_device`), `devices.list` leaves it out, and shutdown waits for the open through the worker pool.
 - **Closed.** The table holds each `DeviceRunner` by `std::shared_ptr`. `closed(error)` (the device closed itself) sends
   `device.closed` with the error to the watchers, then posts a task to the worker pool that removes the entry, calls `close()` and drops the pointer. `closed(nullopt)` only sends
-  `device.closed` to the watchers. Every close path (`device.close`, the `closed(error)` task, shutdown) takes the entry out
-  of the table under the mutex and calls `close()` only if it was the one that took it out, without holding the mutex. The
+  `device.closed` to the watchers. `device.close` marks the entry closing and answers the closer at once; the entry keeps its
+  id and address in the table until a worker has called `close()` (which sends `device.closed`), then leaves it and runs the
+  opens that waited. The `closed(error)` task and shutdown take the entry out under the mutex and call `close()` without
+  holding it; an id held by an entry that closed itself is free for a reopen at once. The
   entry is a `std::shared_ptr<DeviceEntry>` holding the runner, its `RunnerEvents` implementation, the watcher set and the
   cache; the `RunnerEvents` object refers to its entry by plain reference. A close path keeps its `shared_ptr` until
   `close()` has returned, so `closed(nullopt)` still reaches the watchers. The runner thread never destroys its own runner.
@@ -257,4 +263,4 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   device errors — through the `evtest` module: built for the tests only (`server/tests/evtest_plugin.cpp`, output to the
   server's build directory, so `rfb` never loads it), its `EvTest` suite runs a `DeviceManager` over that module alone,
   whose discovery lists the id-rule devices, with the watchdog spans lowered to 200 ms so that a call past its expected
-  end reports within milliseconds of real time.
+  end reports after about 400 ms of real time.

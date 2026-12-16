@@ -796,6 +796,35 @@ TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
   EXPECT_EQ((*listed)["result"]["devices"].size(), 0U);
 }
 
+TEST_F(Server, AReopenAfterACloseKeepsTheIdAndFramesFlowAfterTheNewWatch) {
+  ClientId const owner = hello();
+  ClientId const other = hello();
+  std::string const device = open_device(owner, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(other, device);
+  int const close_id = ++next_id;
+  manager->request(owner, request(close_id, "device.close", {{"device", device}}));
+  int const open_id = ++next_id;
+  manager->request(other, request(open_id, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
+  auto const texts = texts_until(*manager, other, open_id);
+  ASSERT_FALSE(texts.empty());
+  ASSERT_TRUE(texts.back().contains("result")) << texts.back().dump();
+  EXPECT_EQ(texts.back()["result"]["device"], device);
+  bool closed_first = false;
+  for (auto const &text : texts) {
+    closed_first = closed_first || text.value("event", std::string{}) == "device.closed";
+  }
+  EXPECT_TRUE(closed_first) << "the watcher did not hear device.closed before the answer of the new open";
+  watch(other, device);
+  bool framed = false;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while (!framed && std::chrono::steady_clock::now() < end) {
+    auto const message = next_message(*manager, other, std::chrono::milliseconds(200));
+    framed = message.has_value() && message->frame != nullptr;
+  }
+  EXPECT_TRUE(framed);
+}
+
 TEST_F(Server, DestroyingTheManagerWithOpenDevicesReturns) {
   ClientId const client = manager->connect();
   manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
@@ -2200,9 +2229,9 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   }
 }
 
-// The device id rule and the events the sim cannot raise (doc/plan.md Q15, Q18): a manager over the evtest module
-// alone, whose discovery lists the devices these tests open, with the watchdog's spans lowered so that a call past its
-// expected end reports within milliseconds of real time.
+// The device id rule and the events the sim cannot raise: a manager over the evtest module alone, whose discovery lists
+// the devices these tests open, with the watchdog's spans lowered so that a call past its expected end reports after
+// about 400 ms.
 class EvTest : public ManagerTest {
 protected:
   void SetUp() override {
@@ -2211,14 +2240,23 @@ protected:
         device::WatchdogTiming{.heartbeat_span = std::chrono::milliseconds(200), .unresponsive_after = std::chrono::milliseconds(200)});
   }
 
-  // Runs one discovery round and waits for its answer.
+  /**
+   * Runs one discovery round and waits for its answer.
+   *
+   * @param client the client that asks
+   */
   void discover(ClientId const &client) {
     int const id = ++next_id;
     manager->request(client, request(id, "devices.discover"));
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
   }
 
-  // Closes a device and waits for its answer.
+  /**
+   * Closes a device and waits for its answer.
+   *
+   * @param client the client that asks
+   * @param device the device id
+   */
   void close_device(ClientId const &client, std::string const &device) {
     int const id = ++next_id;
     manager->request(client, request(id, "device.close", {{"device", device}}));
@@ -2261,6 +2299,65 @@ TEST_F(EvTest, ACloseAndReopenGivesTheIdBack) {
   ASSERT_EQ(device, "evtest_55030");
   close_device(client, device);
   EXPECT_EQ(open_device(client, "evtest:plain"), "evtest_55030");
+}
+
+TEST_F(EvTest, AnOpenWithoutADiscoveryRoundTakesTheSerialToo) {
+  ClientId const client = hello();
+  // No devices.discover ran: the manager asks the plugin about the address before it names the device.
+  EXPECT_EQ(open_device(client, "evtest:plain"), "evtest_55030");
+  EXPECT_EQ(open_device(client, "evtest:dirty"), "evtest_a-b-c-d");
+}
+
+TEST_F(EvTest, ADeviceWithoutASerialGetsItsIdBackOnReopen) {
+  ClientId const client = hello();
+  std::string const first = open_device(client, "evtest:other");
+  ASSERT_EQ(first, "evtest_1");
+  close_device(client, first);
+  EXPECT_EQ(open_device(client, "evtest:other"), "evtest_1");
+  EXPECT_EQ(open_device(client, "evtest:another"), "evtest_2");
+}
+
+TEST_F(EvTest, ACloseThenAReopenFromAnotherClientSendsDeviceClosedFirst) {
+  ClientId const owner = hello();
+  ClientId const other = hello();
+  std::string const device = open_device(owner, "evtest:plain?progress=1");
+  ASSERT_FALSE(device.empty());
+  watch(other, device);
+  int const close_id = ++next_id;
+  manager->request(owner, request(close_id, "device.close", {{"device", device}}));
+  int const open_id = ++next_id;
+  manager->request(other, request(open_id, "device.open", {{"address", "evtest:plain?progress=1"}}));
+  auto const texts = texts_until(*manager, other, open_id);
+  std::size_t closed_at = texts.size();
+  for (std::size_t index = 0; index < texts.size(); ++index) {
+    if (texts[index].value("event", std::string{}) == "device.closed") {
+      closed_at = index;
+    }
+  }
+  ASSERT_LT(closed_at, texts.size()) << "the watcher got no device.closed";
+  ASSERT_TRUE(texts.back().contains("result")) << texts.back().dump();
+  EXPECT_LT(closed_at, texts.size() - 1); // device.closed of the old runner precedes the answer of the new open
+  EXPECT_EQ(texts.back()["result"]["device"], device);
+  // The old runner's sweep progress stopped with its device.closed, and the reopened device has no watcher yet.
+  for (std::size_t index = closed_at + 1; index < texts.size(); ++index) {
+    EXPECT_NE(texts[index].value("event", std::string{}), "device.progress");
+  }
+  EXPECT_FALSE(wait_event(*manager, other, "device.progress", std::chrono::milliseconds(300)).has_value());
+  // Watching the reopened device again delivers its events.
+  watch(other, device);
+  EXPECT_TRUE(wait_event(*manager, other, "device.progress").has_value());
+}
+
+TEST_F(EvTest, AReopenRightAfterTheDeviceWentAwayKeepsTheId) {
+  ClientId const client = hello();
+  discover(client);
+  std::string const device = open_device(client, "evtest:drop");
+  ASSERT_EQ(device, "evtest_7");
+  watch(client, device); // the first acquire reports the device gone
+  auto const closed = wait_event(*manager, client, "device.closed");
+  ASSERT_TRUE(closed.has_value());
+  EXPECT_EQ((*closed)["reason"]["code"], "disconnected");
+  EXPECT_EQ(open_device(client, "evtest:drop"), "evtest_7");
 }
 
 TEST_F(EvTest, AnOpenReportsItsProgressToTheClientThatAsked) {

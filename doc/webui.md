@@ -30,7 +30,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   card of the device rail (Workspace below). Auto follows the system's `prefers-color-scheme` and is the default;
   a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
-- **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each.
+- **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each as "this window" or "another client", never a client id.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
     next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
     one `devices.discover` on the bench (2026-12-11, `rfb devices --log-level debug`, one plugin per run and every plugin
@@ -296,8 +296,8 @@ Nothing is device-specific: it works on every trace stream.
 ## Workspace
 
 The device screen is a workspace (`webui/src/Workspace.svelte`); the route `#/device/<id>` opens it on the tab that shows
-that device, or adds a tab for it. The id is the session id of the current server run, `<plugin>_<serial>`
-([protocol](protocol.md)); when the server has no open device with it, the page says "Device <id> is not open" with an
+that device, or adds a tab for it. The id is the session id of the current server run, `<plugin>_<serial>`, `<plugin>_<n>`
+without a serial, with `_2` for a second device of the same id ([protocol](protocol.md#methods)); when the server has no open device with it, the page says "Device <id> is not open" with an
 "All devices" button.
 
 - **Device keys** (`lib/devices.ts`): a layout names a device by its address, which outlives a server run, and the

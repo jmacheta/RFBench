@@ -239,6 +239,7 @@ export class DeviceSession {
       client.on("device.closed", (params) => {
         if ((params as { device: string }).device === deviceId) {
           this.closed = true;
+          this.reviveIfOpen();
         }
       }),
       client.on("device.busy", (params) => {
@@ -272,8 +273,23 @@ export class DeviceSession {
         }
       }),
     ];
+    this.bootstrap();
+  }
+
+  /**
+   * Watches the device and reads who controls it and what it is called.
+   *
+   * @param revived true when the device had closed; a refused watch then leaves the session closed instead of an error
+   */
+  private bootstrap(revived = false): void {
+    const client = this.client;
+    const deviceId = this.deviceId;
     client.request("device.watch", { device: deviceId }).catch((reason: unknown) => {
-      this.error = errorMessage(reason);
+      if (revived) {
+        this.closed = true;
+      } else {
+        this.error = errorMessage(reason);
+      }
     });
     // The server does not replay the control holder on watch, so the session asks devices.list once; a device.control
     // event that already arrived wins over the answer. The answer also gives the label and serial that name the device.
@@ -291,6 +307,39 @@ export class DeviceSession {
       })
       .catch(() => {
         // The bootstrap is best-effort; the device.control events keep the session correct.
+      });
+  }
+
+  /** Whether the device closed and the session has not seen it open again. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  /**
+   * A closed device may open again under the same id (doc/protocol.md): this watches it anew and clears the closed state;
+   * a refused watch means it is not open yet, and the session stays closed.
+   */
+  revive(): void {
+    if (!this.closed) {
+      return;
+    }
+    this.closed = false;
+    this.sawControlEvent = false;
+    this.controller = undefined;
+    this.bootstrap(true);
+  }
+
+  /** After a `device.closed`: asks the server whether the id is open again, as it is when another client reopened it at once. */
+  private reviveIfOpen(): void {
+    this.client
+      .request<{ devices: { device: string }[] }>("devices.list")
+      .then((result) => {
+        if (this.closed && result.devices.some((entry) => entry.device === this.deviceId)) {
+          this.revive();
+        }
+      })
+      .catch(() => {
+        // Best effort: a later acquire of the session revives it.
       });
   }
 
@@ -483,6 +532,7 @@ export class SessionPool {
       clearTimeout(entry.drop);
       entry.drop = null;
     }
+    entry.session.revive(); // a panel that mounts for an id that opened again finds its session closed
     entry.refs += 1;
     return entry.session;
   }

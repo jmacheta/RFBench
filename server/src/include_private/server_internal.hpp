@@ -134,15 +134,17 @@ public:
     RequestLog log;
   };
 
-  // An action the manager started: oN for the protocol, the runner's id for cancel, and its client.
+  struct DeviceEntry;
+
+  // An action the manager started: oN for the protocol, the runner's id for cancel, its client and the device entry that
+  // runs it (a reopened device of the same id is another entry).
   struct Operation {
     std::string id;
     device::OperationId runner_op = 0;
     std::string device;
+    std::weak_ptr<DeviceEntry> entry;
     ClientId client;
   };
-
-  struct DeviceEntry;
 
   // The RunnerEvents of one device; it refers to its entry by reference (doc/server.md).
   class DeviceEvents final : public device::RunnerEvents {
@@ -174,15 +176,15 @@ public:
   // The Host of one open attempt: it logs to the device's watchers and, while the open runs, to the client that asked.
   class PluginHost final : public device::Host {
   public:
-    PluginHost(Impl &manager, std::string device_id, std::string plugin, std::weak_ptr<Client> client)
-      : manager(manager), device_id(std::move(device_id)), plugin(std::move(plugin)), opening(std::move(client)) {}
+    PluginHost(Impl &manager, std::weak_ptr<DeviceEntry> entry, std::string plugin, std::weak_ptr<Client> client)
+      : manager(manager), entry(std::move(entry)), plugin(std::move(plugin)), opening(std::move(client)) {}
 
     void log(device::Level level, std::string message) override {
       logging::plugin_log(plugin, level, message); // the logger writes outside the manager mutex
       if (level == device::Level::trace) {
         return; // device traffic stays in the server log; the clients get debug and above
       }
-      manager.send_log(device_id, level_name(level), std::move(message), opening);
+      manager.send_log(entry.lock(), level_name(level), std::move(message), opening);
     }
 
     [[nodiscard]] device::Level log_level() const override { return logging::level(); }
@@ -213,7 +215,7 @@ public:
 
   private:
     Impl &manager;
-    std::string device_id;
+    std::weak_ptr<DeviceEntry> entry;
     std::string plugin;
     std::optional<std::weak_ptr<Client>> opening;
     mutable std::once_flag data_once;
@@ -226,7 +228,7 @@ public:
     std::string address;
     std::string plugin;
     std::string label;
-    std::string serial; // from the last discovery, for the plugin and serial match of device.open
+    std::string serial; // from the remembered discovery, for the plugin and serial match of device.open
     std::shared_ptr<DeviceEvents> events;
     // Null until the first schema event; declared after the events, so that closing the runner still finds them alive.
     std::shared_ptr<device::DeviceRunner> runner;
@@ -237,6 +239,9 @@ public:
     std::vector<OpenWaiter> opening;
     std::shared_ptr<device::PluginLibrary> library;
     bool dead = false; // the device closed itself; no request joins it any more
+    bool closing = false; // device.close took it; it keeps its id and address until the runner has closed
+    // Opens that arrived while it was closing; they run once it has left the table.
+    std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings (doc/measurement.md).
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
     // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of (doc/measurement.md).
@@ -246,7 +251,7 @@ public:
 
     // A device answers requests only once its first schema event filled the cache, and none after it closed itself
     // (doc/server.md).
-    [[nodiscard]] bool ready() const { return runner != nullptr && cache.has_schema && !dead; }
+    [[nodiscard]] bool ready() const { return runner != nullptr && cache.has_schema && !dead && !closing; }
   };
 
   // The Progress of a Driver::open: it reports to the clients that asked, and returns close once the server shuts down.
@@ -299,7 +304,9 @@ public:
   std::map<ClientId, std::shared_ptr<Client>> clients;
   std::map<std::string, std::shared_ptr<DeviceEntry>> devices;    // device id -> entry
   std::map<std::string, std::weak_ptr<DeviceEntry>> by_address;   // address -> entry, open or being opened
-  std::map<std::string, device::Found> discovered;                // address -> what the last discovery said
+  std::map<std::string, device::Found> discovered;                // address -> what discovery said last, kept for the run
+  std::set<std::string> probed;                                   // addresses the open asked its plugin's discovery about
+  std::map<std::string, std::string> address_ids;                 // address -> the id a device without serial got
   // Keyed by the operation's protocol id (oN), set before run(), so the done callback can always find and erase it.
   std::map<std::string, std::shared_ptr<Operation>> operations;
   std::uint64_t next_client = 1;
@@ -367,14 +374,17 @@ public:
   void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                        std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log);
   [[nodiscard]] device::Found const *discovered_of(std::string const &address);
+  [[nodiscard]] device::DiscoveryContext discovery_context(std::vector<std::string> configured_addresses);
+  void probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library);
   void do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
 
   // Open, close and control (open_close.cpp).
   void send_opening(std::shared_ptr<DeviceEntry> const &entry, nlohmann::json params, std::string note);
-  void send_log(std::string const &device_id, std::string level, std::string message,
+  void send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                 std::optional<std::weak_ptr<Client>> const &opening);
   [[nodiscard]] std::shared_ptr<std::mutex> open_mutex(std::string const &plugin);
-  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial);
+  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial,
+                                           std::string const &address);
   [[nodiscard]] static QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                                 DeviceEntry &entry, RequestLog const &log);
   std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
@@ -384,6 +394,7 @@ public:
   void do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
                RequestLog const &log);
   void run_open(std::shared_ptr<DeviceEntry> const &entry);
+  void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
   void do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                 RequestLog const &log);

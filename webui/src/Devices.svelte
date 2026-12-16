@@ -2,10 +2,10 @@
   import { onMount } from "svelte";
   import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
-  import { displayName } from "./lib/name";
+  import { controllerName, displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
 
-  let { client }: { client: ProtocolClient } = $props();
+  let { client, clientId }: { client: ProtocolClient; clientId: string } = $props();
 
   /** One entry of `devices.discover` (doc/protocol.md). */
   interface FoundDevice {
@@ -86,9 +86,9 @@
     }
   };
 
-  /** The client id that controls the address, when an open device has one. */
-  const controllerOf = (address: string): string | null =>
-    openDevices.find((entry) => entry.address === address)?.controller ?? null;
+  /** Who controls the open device at an address, in words (never a client id). */
+  const controllerOf = (address: string): string =>
+    controllerName(openDevices.find((entry) => entry.address === address)?.controller, clientId);
 
   // `devices.list` carries the label and serial of each open device, so a row needs no discovery round to be named.
   const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
@@ -155,7 +155,7 @@
             <span class="device-detail">{device.address}</span>
           </td>
           <td>{device.in_use ? "yes" : "no"}</td>
-          <td>{controllerOf(device.address) ?? "—"}</td>
+          <td>{controllerOf(device.address)}</td>
           <td>
             <button aria-label={`Open ${device.address}`} onclick={() => open(device.address)} disabled={opening}>
               Open
@@ -187,7 +187,7 @@
             <a href={`#/device/${entry.device}`}>{nameOf(entry)}</a>
             <span class="device-detail">{entry.address}</span>
           </td>
-          <td>{entry.controller ?? "—"}</td>
+          <td>{controllerName(entry.controller, clientId)}</td>
           <td>
             <button aria-label={`Close ${nameOf(entry)}`} onclick={() => close(entry.device)}>
               Close

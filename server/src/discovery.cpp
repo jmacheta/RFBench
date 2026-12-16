@@ -23,13 +23,14 @@ void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann
   post([this, who, id, log] { discover_round(who, id, log); });
 }
 
-void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                         RequestLog const &log) {
+// What a discovery round of this manager hands the drivers: the buses, the addresses to probe, the open addresses and the
+// deadline.
+device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std::string> configured_addresses) {
   std::vector<std::string> open_addresses;
   {
     std::scoped_lock const lock{mutex};
     for (auto const &[address, held] : by_address) {
-      if (!held.expired()) {
+      if (auto const entry = held.lock(); entry != nullptr && !entry->closing) {
         open_addresses.push_back(address);
       }
     }
@@ -37,9 +38,33 @@ void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohm
   device::DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports();
   context.usb = transport::list_usb_devices();
-  context.configured = configured;
+  context.configured = std::move(configured_addresses);
   context.open = std::move(open_addresses);
   context.deadline = clock.now() + discover_deadline;
+  return context;
+}
+
+// The serial of an address nothing has discovered yet: the plugin's own discovery over that address, remembered with
+// whatever else it found. An address the plugin does not list stays without serial.
+void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library) {
+  std::vector<std::string> addresses = configured;
+  addresses.push_back(address);
+  device::DiscoveryContext const context = discovery_context(std::move(addresses));
+  std::vector<device::Found> result;
+  try {
+    result = library->driver().discover(context);
+  } catch (...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves the address without serial
+  }
+  std::scoped_lock const lock{mutex};
+  for (auto &item : result) {
+    discovered[item.address] = std::move(item);
+  }
+  probed.insert(address);
+}
+
+void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id,
+                                         RequestLog const &log) {
+  device::DiscoveryContext const context = discovery_context(configured);
 
   auto const found = std::make_shared<std::vector<device::Found>>();
   auto const found_mutex = std::make_shared<std::mutex>();
@@ -78,20 +103,19 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
   });
   {
     std::scoped_lock const lock{mutex};
-    std::map<std::string, device::Found> round;
     for (auto const &item : *found) {
-      round[item.address] = item;
+      discovered[item.address] = item; // a later round overwrites an address; the others stay
       nlohmann::json listed{{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}};
       auto const held = by_address.find(item.address);
-      listed["open"] = held != by_address.end() && !held->second.expired();
+      auto const entry = held != by_address.end() ? held->second.lock() : nullptr;
+      listed["open"] = entry != nullptr && !entry->closing;
       devices.push_back(std::move(listed));
     }
-    discovered = std::move(round); // what the last round found is what the manager remembers
   }
   reply(who, id, nlohmann::json{{"devices", std::move(devices)}}, log);
 }
 
-// What the last discovery said about an address; the mutex must be held.
+// What discovery said last about an address; the mutex must be held.
 device::Found const *DeviceManager::Impl::discovered_of(std::string const &address) {
   auto const found = discovered.find(address);
   return found == discovered.end() ? nullptr : &found->second;

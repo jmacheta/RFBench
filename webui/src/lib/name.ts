@@ -27,6 +27,22 @@ export function displayName(label: string | undefined, serial: string | undefine
   return fallback;
 }
 
+/**
+ * Names the client that controls a device: "this window" for the viewer's own client, else "another client"; the
+ * protocol gives no client's name to the others, and a client id never shows (doc/protocol.md).
+ *
+ * @param controller the controlling client's id, or null/undefined when nobody controls
+ * @param own the id `hello` gave this client
+ *
+ * @return the text, or an em dash when nobody controls
+ */
+export function controllerName(controller: string | null | undefined, own: string): string {
+  if (controller === null || controller === undefined) {
+    return "—";
+  }
+  return controller === own ? "this window" : "another client";
+}
+
 /** The colours of the device dots; a device keeps one for as long as it keeps its id. */
 const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007d79"];
 

@@ -52,7 +52,12 @@ call was not carried out; a write entry the device refused is not an error but a
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
 every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
 discovery gave no serial gets `<plugin>_<n>` from a per-plugin counter from 1, and an id another open device holds gets
-`_2`, `_3`. Closing and reopening a device that has a serial gives its id back; the counter never repeats a number.
+`_2`, `_3`. A device's serial is the one `devices.discover` gave for its address, whether or not a round ran before the
+open: for an address no round listed, the server asks the plugin's discovery about that address first, and remembers
+every address's serial for the run. The id is final when `device.open` starts, so `device.opening` and `device.log`
+carry it from the first event. Closing and reopening a device gives its id back, with or without a serial (the server
+remembers the id of each address). An open of a device whose close is still running waits for it, so the watchers hear
+that `device.closed` before the answer of the new open, and one id never has two live devices.
 A client id is assigned at `hello` (`c1`, `c2`, ...) and appears in `device.control` events.
 
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a

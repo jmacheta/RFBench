@@ -55,19 +55,29 @@ struct Listing {
   std::string_view serial;
 };
 
-constexpr std::array<Listing, 5> listings = {
+constexpr std::array<Listing, 6> listings = {
     Listing{.locator = "plain", .label = "Event test plain", .serial = "55030"},
     Listing{.locator = "dirty", .label = "Event test dirty", .serial = "a/b c:d"},
     Listing{.locator = "dup1", .label = "Event test dup one", .serial = "x/y"},
     Listing{.locator = "dup2", .label = "Event test dup two", .serial = "x-y"},
     Listing{.locator = "blank", .label = "Event test blank", .serial = ""},
+    Listing{.locator = "drop", .label = "Event test drop", .serial = "7"},
 };
 
 // One event-test device: its behavior comes from the schema and the address options of its open.
 class TestDevice final : public Device {
 public:
-  explicit TestDevice(bool reports_sweep) : reports_sweep(reports_sweep) {}
+  /**
+   * @param reports_sweep acquire reports sweep progress until it is stopped
+   * @param disconnects acquire fails with `disconnected`
+   */
+  TestDevice(bool reports_sweep, bool disconnects) : reports_sweep(reports_sweep), disconnects(disconnects) {}
 
+  /**
+   * The schema: a `broken` parameter whose read and write fail, a long `slow` action and a failing `fail` action.
+   *
+   * @return the schema
+   */
   [[nodiscard]] Schema schema() override {
     Schema schema;
     schema.device_label = "Event test device";
@@ -93,6 +103,14 @@ public:
     return schema;
   }
 
+  /**
+   * Fails with a device error when `broken` is among the ids; reads nothing else.
+   *
+   * @param ids the ids asked for
+   * @param progress unused
+   *
+   * @return no values, or the error
+   */
   Result<Values> read(std::span<const Id> ids, [[maybe_unused]] Progress &progress) override {
     for (Id const &id : ids) {
       if (id == "broken") {
@@ -102,6 +120,14 @@ public:
     return Values{};
   }
 
+  /**
+   * Fails with a device error when `broken` is among the changes; applies every other change.
+   *
+   * @param changes the requested changes
+   * @param progress unused
+   *
+   * @return the report, or the error
+   */
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
     for (auto const &change : changes) {
       if (change.first == "broken") {
@@ -118,6 +144,15 @@ public:
     return report;
   }
 
+  /**
+   * Runs `fail` (a device error) or `slow` (a second without a heartbeat, stopped early by a stop request).
+   *
+   * @param action the action id
+   * @param arguments unused
+   * @param progress tells when to stop
+   *
+   * @return no values, or the error
+   */
   Result<Values> run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) override {
     if (action == "fail") {
       return std::unexpected(Error{.code = Code::device_error, .message = "the action failed", .id = "fail"});
@@ -129,7 +164,17 @@ public:
     return Values{};
   }
 
+  /**
+   * Fails with `disconnected`, reports sweep progress until stopped, or returns at once, by the device's flags.
+   *
+   * @param sink the frame sink, used for the progress and the stop request
+   *
+   * @return nothing, or the error
+   */
   Result<void> acquire(Sink &sink) override {
+    if (disconnects) {
+      return std::unexpected(Error{.code = Code::disconnected, .message = "the device went away", .id = ""});
+    }
     if (!reports_sweep) {
       return {}; // the runner calls acquire again a second later (§8)
     }
@@ -142,6 +187,7 @@ public:
 
 private:
   bool reports_sweep;
+  bool disconnects; // acquire reports the device gone
   std::uint64_t sequence = 1;
 };
 
@@ -166,8 +212,18 @@ Result<bool> option_flag(std::string const &key, std::string_view value) {
 // The evtest driver: the devices of the listings, and the open's report and log behaviors as address options.
 class TestDriver final : public Driver {
 public:
+  /**
+   * @return the driver's name, `evtest`
+   */
   [[nodiscard]] std::string_view name() const override { return "evtest"; }
 
+  /**
+   * Lists the devices of the id rule's tests, whatever the context asks.
+   *
+   * @param context the discovery context; its open addresses set `in_use`
+   *
+   * @return one entry per listing
+   */
   [[nodiscard]] std::vector<Found> discover(DiscoveryContext const &context) override {
     std::vector<Found> found;
     for (auto const &listing : listings) {
@@ -179,6 +235,16 @@ public:
     return found;
   }
 
+  /**
+   * Opens a test device; the address options `opening`, `log` and `progress` (0 or 1) switch the events it raises, and
+   * the locator `drop` makes acquire report the device gone.
+   *
+   * @param address the address
+   * @param host receives the logs
+   * @param progress receives the open's progress
+   *
+   * @return the device, or invalid_argument for an unknown option
+   */
   [[nodiscard]] Result<std::unique_ptr<Device>> open(std::string_view address, Host &host, Progress &progress) override {
     auto const parsed = parse_address(address);
     if (!parsed.has_value()) {
@@ -215,7 +281,7 @@ public:
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
     }
-    return std::make_unique<TestDevice>(reports_sweep);
+    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop");
   }
 };
 

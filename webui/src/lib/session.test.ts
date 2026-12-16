@@ -3,7 +3,7 @@ import type { ProtocolClient } from "./protocol";
 import { SessionPool } from "./session.svelte";
 
 /** A client that records its requests and lets a test send events. */
-function fakeClient() {
+function fakeClient(open: string[] = []) {
   const handlers = new Map<string, Set<(params: unknown) => void>>();
   const requests: { method: string; params: unknown }[] = [];
   const client = {
@@ -15,7 +15,7 @@ function fakeClient() {
     },
     request(method: string, params: unknown) {
       requests.push({ method, params });
-      return Promise.resolve({ devices: [], results: [], operation: "o1" });
+      return Promise.resolve({ devices: open.map((device) => ({ device })), results: [], operation: "o1" });
     },
   };
   const emit = (name: string, params: unknown) => handlers.get(name)?.forEach((handler) => handler(params));
@@ -165,6 +165,25 @@ describe("SessionPool", () => {
     emit("device.closed", { device: "d1", reason: null });
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p", unit: "Hz" }], streams: [{ id: "s" }] } });
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(1); // only the start's watch
+  });
+  it("watches again a device that closed and opened again under the same id", async () => {
+    const { client, requests, emit } = fakeClient(["sim_1"]); // the list already shows the id: another client reopened it at once
+    const session = new SessionPool(client, "me").acquire("sim_1");
+    emit("device.closed", { device: "sim_1", reason: null });
+    await vi.waitFor(() => expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2));
+    expect(session.isClosed).toBe(false);
+    emit("device.schema", { device: "sim_1", schema: { parameters: [], streams: [{ id: "s" }] } });
+    expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(3); // the schema watch with streams
+  });
+  it("watches again a closed session when a panel mounts for the id after the device opened", () => {
+    const { client, requests, emit } = fakeClient();
+    const pool = new SessionPool(client, "me");
+    const session = pool.acquire("sim_1");
+    emit("device.closed", { device: "sim_1", reason: null });
+    expect(session.isClosed).toBe(true);
+    expect(pool.acquire("sim_1")).toBe(session);
+    expect(session.isClosed).toBe(false);
+    expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2);
   });
   it("opens one key of the card at a time, a chip or Measure or Traces, and a second press closes it", () => {
     const { client } = fakeClient();

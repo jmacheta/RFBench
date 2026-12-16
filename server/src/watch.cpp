@@ -284,7 +284,7 @@ void DeviceManager::Impl::on_progress(DeviceEntry &entry, device::OperationId op
     return;
   }
   for (auto const &[id, held] : operations) {
-    if (held->device != entry.id || held->runner_op != operation) {
+    if (held->entry.lock().get() != &entry || held->runner_op != operation) {
       continue;
     }
     auto const client = clients.find(held->client);

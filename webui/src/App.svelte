@@ -75,7 +75,7 @@
       <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />
     {/key}
   {:else}
-    <Devices {client} />
+    <Devices {client} clientId={hello.client} />
   {/if}
 </main>
 

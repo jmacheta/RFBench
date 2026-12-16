@@ -2,6 +2,7 @@
 // worker pool under one mutex per driver, device.close takes the entry out and closes the runner on the pool, control
 // is taken and released, and a device that closed itself is removed and answered.
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,15 +16,15 @@
 
 namespace rfbench::server {
 
-// A device.log: to the watchers of the device and, while its open runs, to the client that asked to open.
-void DeviceManager::Impl::send_log(std::string const &device_id, std::string level, std::string message,
+// A device.log: to the watchers of the entry that logs and, while its open runs, to the client that asked to open.
+void DeviceManager::Impl::send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                                    std::optional<std::weak_ptr<Client>> const &opening) {
-  std::scoped_lock const lock{mutex};
-  auto const found = devices.find(device_id);
-  nlohmann::json const text = event("device.log", {{"device", device_id}, {"level", std::move(level)}, {"message", std::move(message)}});
-  if (found != devices.end()) {
-    push_to_watchers(*found->second, text);
+  if (entry == nullptr) {
+    return;
   }
+  std::scoped_lock const lock{mutex};
+  nlohmann::json const text = event("device.log", {{"device", entry->id}, {"level", std::move(level)}, {"message", std::move(message)}});
+  push_to_watchers(*entry, text);
   if (opening) {
     if (auto const client = opening->lock()) {
       client->queue->push_text(text);
@@ -36,13 +37,13 @@ void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry
                                        std::string note) {
   std::scoped_lock const lock{mutex};
   auto const found = devices.find(entry->id);
-  if (found == devices.end()) {
+  if (found == devices.end() || found->second != entry) {
     return;
   }
   params["address"] = entry->address;
   params["note"] = std::move(note);
   nlohmann::json const text = event("device.opening", std::move(params));
-  for (auto const &waiter : found->second->opening) {
+  for (auto const &waiter : entry->opening) {
     if (auto const client = waiter.client.lock()) {
       client->queue->push_text(text);
     }
@@ -77,23 +78,32 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
 
 /**
  * The id a device that opens gets (doc/protocol.md): the plugin and the discovery entry's serial, every character
- * outside [A-Za-z0-9_-] of the serial as '-', or a per-plugin counter from 1 when the serial is empty; an id another
- * device of the table holds gets _2, _3. The manager mutex must be held.
+ * outside [A-Za-z0-9_-] of the serial as '-', or, when the serial is empty, the id the address got before or a per-plugin
+ * counter from 1; an id another device of the table holds gets _2, _3. The manager mutex must be held.
  *
  * @param plugin the driver's name
- * @param serial the discovery entry's serial, empty when discovery gave none
+ * @param serial the device's serial, empty when discovery gave none
+ * @param address the address that opens, whose id a device without serial gets again
  *
- * @return the id, free in the table of open devices
+ * @return the id, free in the table (a device that closed itself does not hold its id)
  */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): plugin and serial are the two parts of the id; a wrapper type adds noise
-std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::string const &serial) {
-  auto const taken = [this](std::string const &id) { return devices.contains(id); };
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): plugin, serial and address are the parts of the id; wrapper types add noise
+std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::string const &serial,
+                                                std::string const &address) {
+  auto const taken = [this](std::string const &id) {
+    auto const found = devices.find(id);
+    return found != devices.end() && !found->second->dead;
+  };
   if (serial.empty()) {
+    if (auto const known = address_ids.find(address); known != address_ids.end() && !taken(known->second)) {
+      return known->second;
+    }
     std::uint64_t &counter = device_counters[plugin];
     std::string id = plugin + "_" + std::to_string(++counter);
     while (taken(id)) {
       id = plugin + "_" + std::to_string(++counter);
     }
+    address_ids[address] = id;
     return id;
   }
   std::string cleaned;
@@ -128,9 +138,9 @@ std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_ope
     entry->label = found->label;
     entry->serial = found->serial;
   }
-  entry->id = next_device_id(plugin, entry->serial);
+  entry->id = next_device_id(plugin, entry->serial, address);
   entry->events = std::make_shared<DeviceEvents>(*this, *entry);
-  devices.emplace(entry->id, entry);
+  devices.insert_or_assign(entry->id, entry);
   by_address.emplace(address, entry);
   entry->opening.push_back(OpenWaiter{.id = id, .client = who, .log = log});
   return entry;
@@ -146,7 +156,9 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
   }
   std::shared_ptr<DeviceEntry> entry;
   QueuedAnswer answered;
+  std::shared_ptr<device::PluginLibrary> probe; // set when the serial of the address must be asked of the plugin first
   bool handled = false; // the request is answered, or recorded as the waiter of an open still running
+  auto const retry = [this, who, id, address, log] { do_open(who, id, address, log); };
   {
     std::scoped_lock const lock{mutex};
     auto const found_library = loaded_plugins.find(parsed->plugin);
@@ -156,12 +168,19 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
       auto const held = by_address.find(address);
       if (held != by_address.end()) {
         auto const open = held->second.lock();
-        if (open != nullptr && !open->dead) {
+        if (open != nullptr && open->closing) {
+          open->after_close.emplace_back(retry); // the open runs once the old runner has closed and device.closed is out
+          handled = true;
+        } else if (open != nullptr && !open->dead) {
           answered = answer_open(who, id, *open, log);
           handled = true;
         } else {
           by_address.erase(held); // the device that held the address is gone
         }
+      }
+      if (!handled && who.lock() != nullptr && discovered_of(address) == nullptr && !probed.contains(address)) {
+        probe = found_library->second;
+        handled = true;
       }
       if (!handled && who.lock() != nullptr) {
         // One device reachable at two addresses answers with the open one's id.
@@ -175,7 +194,11 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
                 open->serial.empty() && discovered_of(open->address) != nullptr ? discovered_of(open->address)->serial
                                                                                  : open->serial;
             if (open->plugin == parsed->plugin && open_serial == serial) {
-              answered = answer_open(who, id, *open, log);
+              if (open->closing) {
+                open->after_close.emplace_back(retry);
+              } else {
+                answered = answer_open(who, id, *open, log);
+              }
               handled = true;
               break;
             }
@@ -188,6 +211,12 @@ void DeviceManager::Impl::do_open(std::weak_ptr<Client> const &who, nlohmann::js
     }
   }
   write_answer(answered);
+  if (probe != nullptr) {
+    post([this, address, probe, retry] {
+      probe_serial(address, probe);
+      retry();
+    });
+  }
   if (entry != nullptr) {
     post([this, entry] { run_open(entry); });
   }
@@ -204,7 +233,7 @@ void DeviceManager::Impl::run_open(std::shared_ptr<DeviceEntry> const &entry) {
       opening_client = entry->opening.front().client;
     }
   }
-  auto host = std::make_unique<PluginHost>(*this, entry->id, entry->plugin, std::move(opening_client));
+  auto host = std::make_unique<PluginHost>(*this, entry, entry->plugin, std::move(opening_client));
   OpenProgress progress{*this, entry};
   device::Result<std::unique_ptr<device::Device>> device;
   try {
@@ -244,7 +273,8 @@ void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, d
   }
 }
 
-// device.close: the entry leaves the table at once; the runner closes on the worker pool, which keeps it alive.
+// device.close: the closer is answered at once; the entry keeps its id and address until the runner has closed on the
+// worker pool, and an open of that device waits for it (finish_close).
 void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id,
                                    std::string const &device_id, RequestLog const &log) {
   std::shared_ptr<DeviceEntry> entry;
@@ -264,8 +294,7 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
       closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
       answered = caller != nullptr ? queue_answer(caller->queue, caller->id, id, nlohmann::json::object(), log)
                                    : QueuedAnswer{};
-      devices.erase(found);
-      by_address.erase(entry->address);
+      entry->closing = true;
       closes = true;
     }
   }
@@ -276,11 +305,31 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
   if (closes) {
     // The task holds the entry until close() has returned, so the runner cannot outlive it. The pool is still running
     // here: shutdown stops accepting and civetweb before ~DeviceManager stops the pool (doc/server.md).
-    post([entry] {
+    post([this, entry] {
       if (entry->runner != nullptr) {
-        entry->runner->close();
+        entry->runner->close(); // sends device.closed to the watchers
       }
+      finish_close(entry);
     });
+  }
+}
+
+// The runner of a closed entry is done: the entry leaves the table, and the opens that waited for it run.
+void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry) {
+  std::vector<std::function<void()>> waiting;
+  {
+    std::scoped_lock const lock{mutex};
+    if (auto const found = devices.find(entry->id); found != devices.end() && found->second == entry) {
+      devices.erase(found);
+    }
+    if (auto const address = by_address.find(entry->address);
+        address != by_address.end() && address->second.lock() == entry) {
+      by_address.erase(address);
+    }
+    waiting.swap(entry->after_close);
+  }
+  for (auto const &open : waiting) {
+    open();
   }
 }
 
@@ -348,6 +397,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
   std::vector<OpenWaiter> waiters;
   std::shared_ptr<DeviceEntry> held;
   std::string closed;
+  bool closing = false; // device.close is closing it, and finish_close takes it out
   {
     std::scoped_lock const lock{mutex};
     auto const found = devices.find(entry.id);
@@ -355,6 +405,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       held = found->second;
     }
     entry.dead = true;
+    closing = entry.closing;
     // A close on request carries no error: protocol.md sends `"reason": null` there, so the null is spelled out.
     push_to_watchers(entry, event("device.closed",
                                   {{"device", entry.id},
@@ -374,23 +425,21 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
                   waiter.log);
     }
   }
-  if (reason.has_value() && held != nullptr) {
+  if (reason.has_value() && held != nullptr && !closing) {
     post([this, held] {
-      bool removed = false;
       {
         std::scoped_lock const lock{mutex};
+        // A reopen may have taken the id and the address over already; only this entry's own rows go.
         if (auto const found = devices.find(held->id); found != devices.end() && found->second == held) {
           devices.erase(found);
-          // Another open of the address may have taken it over; only this entry's mapping goes.
-          if (auto const address = by_address.find(held->address);
-              address != by_address.end() && !address->second.expired() && address->second.lock() == held) {
-            by_address.erase(address);
-          }
-          removed = true;
+        }
+        if (auto const address = by_address.find(held->address);
+            address != by_address.end() && address->second.lock() == held) {
+          by_address.erase(address);
         }
       }
-      // Only the one that took the entry out closes it, and the task holds it until close() has returned.
-      if (removed && held->runner != nullptr) {
+      // The task holds the entry until close() has returned.
+      if (held->runner != nullptr) {
         held->runner->close();
       }
     });

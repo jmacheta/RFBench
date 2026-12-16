@@ -5,8 +5,8 @@ import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, OwnServer
 // each, mixed tabs, the ring that follows the focus, control per card, Run/Stop, stale layouts after a server restart,
 // the order of the lists and the "All devices" button. The rail is hidden by default and a tile press hides it again,
 // so the specs show it (☰) before they touch a card. The specs run their own server so that the device ids are known:
-// opened without a discovery, the devices take the sim plugin's counter ids (sim_1, sim_2, sim_3 in the order they are
-// opened). Every test fails on a console error, a page error or an error banner.
+// sim:analyzer takes its serial (sim_sim-1), the other addresses the sim plugin's counter ids (sim_1, sim_2 in the order
+// they are opened). Every test fails on a console error, a page error or an error banner.
 
 const addresses = ["sim:analyzer", "sim:analyzer?seed=2", "sim:analyzer?seed=3"];
 const server = new OwnServer();
@@ -346,19 +346,19 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
 
 test("after a server restart the stored layout finds its devices by address, whatever their ids are", async ({ page }) => {
   const ids = await openThree(page);
-  expect(ids).toEqual(["sim_1", "sim_2", "sim_3"]);
+  expect(ids).toEqual(["sim_sim-1", "sim_1", "sim_2"]); // the serial of sim:analyzer is known without a discovery round
   await preset(page, "2 side by side");
   await pointTile(page, 2, addresses[2]);
   await page.getByRole("button", { name: "New tab" }).click();
   await preset(page, "2×2");
   await expect(page.getByRole("tab")).toHaveCount(2);
   const stored = await page.evaluate(() => localStorage.getItem("rfb:workspace"));
-  // Leave the page, restart the server and open the devices in the reverse order: sim_1 now is the third address.
+  // Leave the page, restart the server and open the devices in the reverse order: sim_1 now is the third address, and the sim:analyzer id stays by its serial.
   await page.goto("about:blank");
   await server.stop();
   await server.start();
   const again = await server.open(...[...addresses].reverse());
-  expect(again).toEqual(["sim_1", "sim_2", "sim_3"]);
+  expect(again).toEqual(["sim_1", "sim_2", "sim_sim-1"]);
   await page.goto(`${server.base}/#/device/${again[0]}`);
   await showRail(page);
   await expect(ring(page)).toHaveAttribute("data-device", again[0]);
@@ -423,11 +423,16 @@ test("a version 1 layout with session ids is dropped without an error", async ({
 test("the discovery and open lists keep one order over several refreshes", async ({ page }) => {
   // Opened in reverse order of their addresses, so that the ids and the addresses disagree.
   await server.open(...[...addresses].reverse());
-  const keyOf = (entry: { address: string; label: string }) => [entry.address.split(":")[0], entry.label, entry.address].join(" ");
+  // The server's order: plugin, then label, then address, each compared as text.
+  const keyOf = (entry: { address: string; label: string }) => [entry.address.split(":")[0], entry.label, entry.address];
+  const byKey = (left: string[], right: string[]) => {
+    const at = left.findIndex((part, index) => part !== right[index]);
+    return at < 0 ? 0 : left[at] < right[at] ? -1 : 1;
+  };
   const found = ((await server.rpc("devices.discover")).devices as { address: string; label: string }[]).map(keyOf);
-  expect(found).toEqual([...found].sort());
+  expect(found).toEqual([...found].sort(byKey));
   const listed = ((await server.rpc("devices.list")).devices as { address: string; label: string }[]).map(keyOf);
-  expect(listed).toEqual([...listed].sort());
+  expect(listed).toEqual([...listed].sort(byKey));
   const discoveredRows = () => page.getByRole("table").filter({ hasText: "Discovered devices" }).locator("tbody tr .device-detail").allTextContents();
   const openRows = () => page.getByRole("table").filter({ hasText: "Open devices" }).locator("tbody tr .device-detail").allTextContents();
   await page.goto("/");
