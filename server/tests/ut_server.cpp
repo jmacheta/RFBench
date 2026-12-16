@@ -1887,6 +1887,39 @@ TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
   EXPECT_EQ(measurement["id"], "channel_power");
   EXPECT_EQ(measurement["unit"], "dBm");
   EXPECT_TRUE(measurement.contains("value"));
+  EXPECT_TRUE(measurement.contains("density")); // the sim carries the RBW, so the density per Hz is computed
+}
+
+TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
+  // doc/protocol.md#layer-2: the ACLR result carries the main channel's power and every adjacent channel's sides
+  // with their power and ratio in dBc.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  nlohmann::json const adjacent = nlohmann::json::array(
+      {nlohmann::json{{"offset", 1e6}, {"bandwidth", 1e6}}});
+  manager->request(client, request(143, "measure.set",
+                                   {{"device", device},
+                                    {"stream", "spectrum"},
+                                    {"measurement",
+                                     nlohmann::json{{"id", "aclr"}, {"start", 99.9e6}, {"stop", 100.1e6}, {"adjacent", adjacent}}}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 143).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("measurement");
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measurement = (*header)["measure"]["measurement"];
+  EXPECT_EQ(measurement["id"], "aclr");
+  EXPECT_TRUE(measurement.contains("value")); // the main channel's power around the sim's tone
+  ASSERT_TRUE(measurement.contains("adjacent"));
+  auto const &band = measurement["adjacent"][0];
+  EXPECT_EQ(band["offset"], 1e6);
+  EXPECT_TRUE(band.contains("lower_power"));
+  EXPECT_TRUE(band.contains("lower_ratio"));
+  EXPECT_TRUE(band.contains("upper_power"));
+  EXPECT_TRUE(band.contains("upper_ratio"));
+  EXPECT_LT(band["lower_ratio"].get<double>(), -20); // the adjacent bands hold the noise floor, far below the tone
 }
 
 TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
@@ -2541,14 +2574,30 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
     return nlohmann::json{{"measurement", std::move(measurement)}};
   };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
-      {with(5), "measurement is not channel_power"},
-      {with(nlohmann::json{{"id", "obw"}, {"start", 0}, {"stop", 1}}), "measurement is not channel_power"},
-      {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}), "measurement is not channel_power"},
+      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
+      {with(nlohmann::json{{"id", "sem"}, {"start", 0}, {"stop", 1}}),
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
+      {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 0}, {"stop", std::numeric_limits<double>::infinity()}}),
        "measurement: stop is not a number"},
+      {with(nlohmann::json{{"id", "aclr"}, {"adjacent", 5}}), "measurement: adjacent is not an array"},
+      {with(nlohmann::json{{"id", "aclr"}, {"adjacent", nlohmann::json::array({nlohmann::json{{"offset", "x"}}})}}),
+       "measurement: an adjacent channel is not {offset, bandwidth} numbers"},
+      {with(nlohmann::json{{"id", "obw"}, {"mode", "x"}}), "measurement: mode is not percent or db_down"},
+      {with(nlohmann::json{{"id", "obw"}, {"percent", 101}}), "measurement: percent is not within 0-100"},
+      {with(nlohmann::json{{"id", "obw"}, {"mode", "db_down"}, {"db_down", 0}}), "measurement: db_down is not above 0"},
+      {with(nlohmann::json{{"id", "cnr"}, {"noise_bandwidth", 0}}), "measurement: the noise bandwidth is not above 0"},
+      {with(nlohmann::json{{"id", "cnr"}, {"stop", 10}, {"noise_offset", 0}, {"noise_bandwidth", 4}}),
+       "measurement: the noise band overlaps the carrier"},
+      {with(nlohmann::json{{"id", "harmonics"}, {"count", 1}}), "measurement: count is not within 2-10"},
+      {with(nlohmann::json{{"id", "harmonics"}, {"count", 1.5}}), "measurement: count is not within 2-10"},
+      {with(nlohmann::json{{"id", "harmonics"}, {"window", -1}}), "measurement: window is not a number of at least 0"},
+      {with(nlohmann::json{{"id", "toi"}, {"tone1", 100}}), "measurement: toi needs both tones or none"},
+      {with(nlohmann::json{{"id", "peak_table"}, {"peaks", 0}}), "measurement: peaks is not within 1-100"},
   };
   int id = 1;
   for (auto const &[extra, message] : refused) {

@@ -173,7 +173,7 @@ without a `measure` header.
 | `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
 | `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
-| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": "channel_power", "start": <Hz>, "stop": <Hz>}` — the channel's two edges in the frame's x unit; any other `id`, a `start` or `stop` that is no number, or a `start` above the `stop` is refused with `bad_request`; a missing `start` or `stop` reads as 0 ([measurement](measurement.md#measurements)) |
+| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": ..., ...}` with `id` one of `channel_power`, `aclr`, `obw`, `cnr`, `harmonics`, `toi` or `peak_table`, and that kind's fields — `start`, `stop` (the window's two edges in the frame's x unit, `channel_power`, `aclr` and `cnr`; a missing one reads as 0), `adjacent` (`aclr`: up to 4 `{"offset", "bandwidth"}` pairs, the offset the distance in the frame's x unit from the main channel's centre to the adjacent channel's centre, the bandwidth above 0), `mode` (`obw`: `percent` — the default — or `db_down`), `percent` (`obw`: within 0–100, default 99), `db_down` (`obw`: above 0, default 3), `noise_offset`, `noise_bandwidth` (`cnr`: the noise band's centre offset from the carrier's centre in the frame's x unit and its width in the same unit, above 0), `fundamental` (`harmonics`: the given fundamental in the frame's x unit; absent, the highest point), `count` (`harmonics`: within 2–10, default 5), `window` (`harmonics`, `toi`: the search half-width in the frame's x unit, at least 0, default 0: the point nearest the expected frequency), `tone1`, `tone2` (`toi`: the given tones in the frame's x unit; absent, the two highest peaks), `peaks` (`peak_table`: within 1–100, default 10), `threshold` (`peak_table`: the level in the channel's unit; absent, no threshold). A field that is no number, an `id` the server does not compute, or a value outside its kind's rule is refused with `bad_request` ([measurement](measurement.md#measurements)) |
 | `limits` | array, default empty: the stream's [limit lines](measurement.md#limit-lines), up to 8; each `{"id", "name", "kind", "points", "interp", "unit", "channel", "trace_no", "relative", "reference"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `kind` `upper` or `lower`; `points` at least 2 `{"x", "y"}` numbers, the x strictly ascending and all finite; `interp` `lin` or `log` (linear in x, or in log x — `log` needs every x above 0), default `lin`; `unit` the unit of the y values: the channel's unit for an absolute line, `dB` for a relative one; `channel` (a channel of the stream; absent, the line applies to trace `trace_no`'s channel); `trace_no` (integer 1–6, default 1); `relative` (boolean, default false); `reference` (`ref_level` or the id of a marker of the stream, needed by a relative line) |
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
@@ -207,9 +207,15 @@ twice`, `trace N: source is not a channel of the stream`, `trace N: mode is not 
 min_hold, view or blank`, `trace N: count is not within 2-10000`, `trace N: math is not none, T1–T6, +T1–+T6 or
 MEM1–MEM4`, `trace N: the math names its own trace` and `marker M1: trace_no is not within 1-6` (N the
 trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
-for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power`,
-`measurement: start is not a number`, `measurement: stop is not a number` and `measurement: the channel's start is
-above its stop`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
+for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power, aclr, obw,
+cnr, harmonics, toi or peak_table` (an unknown `id` and a field that is no number), `measurement: start is not a
+number`, `measurement: stop is not a number`, `measurement: the channel's start is above its stop`, `measurement:
+adjacent is not an array`, `measurement: an adjacent channel is not {offset, bandwidth} numbers`, `measurement: more
+than 4 adjacent channels`, `measurement: an adjacent bandwidth is not above 0`, `measurement: aclr needs an adjacent
+channel`, `measurement: mode is not percent or db_down`, `measurement: percent is not within 0-100`, `measurement:
+db_down is not above 0`, `measurement: the noise bandwidth is not above 0`, `measurement: the noise band overlaps the
+carrier`, `measurement: count is not within 2-10`, `measurement: window is not a number of at least 0`,
+`measurement: toi needs both tones or none` and `measurement: peaks is not within 1-100`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
 `a limit is not an object of the fields of doc/protocol.md#layer-2`, `limit L1: kind is not upper or lower`,
 `limit L1: interp is not lin or log`, `limit L1: a line needs at least 2 points`, `limit L1: a line holds more than
 256 points`, `limit L1: points are not {x, y} numbers`, `limit L1: the points are not ascending in x`, `limit L1: log interpolation needs points above 0`,
@@ -288,7 +294,7 @@ The header field `measure` of a processed frame:
             {"id": 2, "source": "trace[2]", "mode": "average", "average_count": 4, "count": 7, "sweeps": 7,
              "math_reason": "the memory's x axis does not match the frame's"}],
  "memory_math": {"slot": "MEM1", "reason": ""},
- "measurement": {"id": "channel_power", "value": -40.1, "unit": "dBm", "warnings": []},
+ "measurement": {"id": "channel_power", "value": -40.1, "density": -110.2, "unit": "dBm", "warnings": []},
  "markers": [{"id": "m1", "channel": "trace[1]", "found": true, "x": 100000000.0, "y": -40.1, "unit": "dBm",
               "warnings": []},
              {"id": "m2", "channel": "trace[1]", "found": true, "x": 97500000.0, "y": -112.3, "unit": "dBm",
@@ -311,8 +317,18 @@ The header field `measure` of a processed frame:
   the lowest-numbered non-blank entry; a frame with no non-blank trace (markers only) carries none of those four fields
   and an empty `traces` array.
 - `measurement`: present only when the settings name a measurement ([measurement](measurement.md#measurements)); `id`
-  the measurement's id, `value` its result in the channel's unit — absent when the frame gives no result — `unit` the
-  channel's unit and `warnings` the reasons it carries no result.
+  the measurement's id, `value` its headline result — absent when the frame gives none — `unit` the unit of `value`
+  (the channel's unit for a power result, the frame's x unit for `obw`, `dB` for `cnr`) and `warnings` the reasons it
+  carries no result. Per kind the result carries: `channel_power` — `density`, the power per Hz in the unit per Hz;
+  `aclr` — `adjacent`, one entry per pair with `offset`, `bandwidth` and the `lower_power`, `lower_ratio`,
+  `upper_power` and `upper_ratio` of its sides (powers in the channel's unit, ratios in dBc); `obw` — `lower`, `upper`
+  and `centre`, the edges and the centre in the frame's x unit, and `offset`, the centre's offset from the span's
+  centre; `cnr` — `carrier` and `noise` (the channel's unit), `density` (the noise density, in the channel's unit per
+  Hz) and `cn0` in dB; `harmonics` — `fundamental_x`, `harmonics` (one entry per harmonic with `n`, the `x` its level was read
+  at, `level` in dBc and `reason`, `outside span` when it was not searched) and `thd_percent`, `thd_db`; `toi` —
+  `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `im3_lower` and `im3_upper` (each with `x`, `power` in the
+  channel's unit, `toi`, that side's third-order intercept in the channel's unit, and `reason`, `outside span` when it
+  was not searched); `peak_table` — `peaks`, one `{"x", "y"}` per peak, y in the channel's unit.
 - `count`: frames in the result since the restart; `sweeps`: sweeps since the restart by the sweep counter; `count` <
   `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not

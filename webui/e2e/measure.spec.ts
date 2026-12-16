@@ -233,18 +233,18 @@ test("the average narrows the noise spread and max hold stays at or above every 
 test("the Measure chip computes the channel power and its value is visible", async ({ page }) => {
   await openMeasure(page);
   // The chip lists the measurement the server computes, with its settings fields.
-  await expect(page.getByLabel("Measurement")).toHaveValue("");
-  await page.getByLabel("Measurement").selectOption("channel_power");
+  await expect(page.getByLabel("Measurement", { exact: true })).toHaveValue("");
+  await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
   await expect(page.getByLabel("Start of the measurement")).toBeVisible();
   await expect(page.getByLabel("Stop of the measurement")).toBeVisible();
   // The result: a number in the channel's unit, not a dash, once a frame has arrived.
-  const value = page.locator(".roval");
+  const value = page.locator('[data-testid="measurement-value"]');
   await expect(value).not.toHaveText("—");
   const shown = Number.parseFloat(((((await value.textContent()) ?? "").replaceAll(",", "."))).replaceAll("−", "-"));
   expect(Number.isFinite(shown)).toBe(true);
   expect(shown).toBeLessThan(-20); // the window's power: the tone dominates, but it is nowhere near 0 dBm
   expect(shown).toBeGreaterThan(-120);
-  await expect(page.locator(".unitcol").last()).toHaveText("dBm");
+  await expect(value).toContainText("dBm"); // the value carries the channel's unit
   // A window away from the tone sums noise only: the value drops to the floor's order, and follows the fields.
   await page.getByLabel("Start of the measurement").fill("90M");
   await page.getByLabel("Start of the measurement").press("Enter");
@@ -275,6 +275,87 @@ test("a marker that does not track stays at its frequency and is out of window i
   await controlWrite(server, device, [["sweep.start", 101e6]]);
   await expect(row(page, "M1").locator(".nf")).toContainText("not found — out of window");
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98e6);
+});
+
+/** The chip's headline value as a number: NaN while the frame carries none (the box shows a dash). */
+const headline = async (page: Page): Promise<number> => {
+  const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-");
+  return Number.parseFloat(text);
+};
+
+/** Sets one of the measurement's settings fields and commits it with Enter. */
+async function setField(page: Page, label: string, text: string): Promise<void> {
+  const field = page.getByLabel(`${label} of the measurement`);
+  await field.fill(text);
+  await field.press("Enter");
+}
+
+test("each measurement selected shows a value", async ({ page }) => {
+  const device = await openMeasure(page);
+  const select = page.getByLabel("Measurement", { exact: true });
+  // Channel power, OBW, harmonics and the peak table read the whole window as it comes; the tone is in it.
+  for (const id of ["channel_power", "obw", "harmonics", "peak_table"]) {
+    await select.selectOption(id);
+    await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
+  }
+  // The ACLR reads the main channel's power; the CNR needs a detector with a noise correction and a noise band in
+  // the span next to the carrier.
+  await controlWrite(server, device, [["detector", "rms"]]);
+  await select.selectOption("aclr");
+  await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
+  await select.selectOption("cnr");
+  await setField(page, "Start", "99.9M");
+  await setField(page, "Stop", "100.1M");
+  await setField(page, "Noise offset", "2M");
+  await setField(page, "Noise bandwidth", "1M");
+  await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
+  // The TOI finds its two tones in a span around the tone, where the product on the tone's side is inside it.
+  await controlWrite(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);
+  await select.selectOption("toi");
+  await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
+});
+
+test("the channel power in a narrow window reads the sim's tone level", async ({ page }) => {
+  await openMeasure(page);
+  await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
+  // The window holds the tone's centre point alone, so the summed power is the tone level, −40 dBm
+  // (doc/plugins/sim.md), within 0.5 dB.
+  await setField(page, "Start", "99.99M");
+  await setField(page, "Stop", "100.01M");
+  await expect.poll(async () => await headline(page)).toBeGreaterThan(-40.5);
+  await expect.poll(async () => await headline(page)).toBeLessThan(-39.5);
+});
+
+test("the measurements draw on the plot and the screenshots show them", async ({ page }) => {
+  const device = await openMeasure(page);
+  // ACLR: the main channel and both adjacent bands around the tone.
+  await page.getByLabel("Measurement", { exact: true }).selectOption("aclr");
+  await setField(page, "Start", "99.9M");
+  await setField(page, "Stop", "100.1M");
+  await setField(page, "A1 offset", "1M");
+  await setField(page, "A1 bandwidth", "1M");
+  await expect(page.locator('[data-testid="measurement-corner"]')).toBeVisible();
+  await expect(page.locator('[data-testid="measurement-row"]').first()).toContainText("dBc");
+  await page.screenshot({ path: "test-results/q9c-aclr-1920x1080.png" });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.screenshot({ path: "test-results/q9c-aclr-1366x768.png" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  // OBW: the edges as vertical lines across the plot.
+  await page.getByLabel("Measurement", { exact: true }).selectOption("obw");
+  await expect(page.locator('[data-testid="measurement-corner"]')).toContainText("OBW");
+  await page.screenshot({ path: "test-results/q9c-obw-1920x1080.png" });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.screenshot({ path: "test-results/q9c-obw-1366x768.png" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  // Harmonics: the span keeps the fundamental away from the Measure chip and the second harmonic inside it, the third
+  // and beyond outside — the table's rows, the marks on the plot.
+  await controlWrite(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
+  await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
+  await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(7); // f0, H2–H5, the two THD rows
+  await expect(page.locator('[data-testid="measurement-row"]').nth(2)).toContainText("outside span");
+  await page.screenshot({ path: "test-results/q9c-harmonics-1920x1080.png" });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.screenshot({ path: "test-results/q9c-harmonics-1366x768.png" });
 });
 
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {

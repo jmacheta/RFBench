@@ -32,13 +32,6 @@ struct Trace {
   std::vector<double> level;
 };
 
-// A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower.
-struct Peak {
-  std::size_t first = 0;
-  std::size_t last = 0;
-  double level = 0;
-};
-
 // What a later marker needs of an earlier one.
 struct Placed {
   bool found = false;
@@ -47,29 +40,6 @@ struct Placed {
   double level = 0; // dB
   device::Channel const *channel = nullptr;
 };
-
-/**
- * The x values of a frame's axis, one per point.
- *
- * @param axis the x axis
- * @param count the number of points of the channel
- *
- * @return the x values
- */
-std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
-  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
-    std::vector<double> out = *points;
-    out.resize(count, out.empty() ? 0.0 : out.back());
-    return out;
-  }
-  auto const &grid = std::get<device::Grid>(axis.points);
-  double const step = count > 1 ? (grid.stop - grid.start) / static_cast<double>(count - 1) : 0.0;
-  std::vector<double> out(count);
-  for (auto [index, value] : enumerate(out)) {
-    value = grid.start + (static_cast<double>(index) * step);
-  }
-  return out;
-}
 
 /**
  * Prepares a channel: x values and levels in dB (magnitude in dB for a complex channel).
@@ -95,61 +65,6 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   }
   trace.x = x_values(frame.x, trace.level.size());
   return trace;
-}
-
-/**
- * The local maxima of a trace, highest first, then by x.
- *
- * @param trace the trace
- *
- * @return the peaks
- */
-std::vector<Peak> peaks_of(Trace const &trace) {
-  std::vector<Peak> peaks;
-  std::size_t const count = trace.level.size();
-  std::size_t first = 0;
-  while (first < count) {
-    std::size_t last = first;
-    while (last + 1 < count && trace.level[last + 1] == trace.level[first]) {
-      ++last;
-    }
-    double const level = trace.level[first];
-    bool const left_lower = first == 0 || trace.level[first - 1] < level;
-    bool const right_lower = last + 1 == count || trace.level[last + 1] < level;
-    if (left_lower && right_lower) {
-      peaks.push_back(Peak{.first = first, .last = last, .level = level});
-    }
-    first = last + 1;
-  }
-  std::ranges::stable_sort(peaks, [](Peak const &first_peak, Peak const &second_peak) { return first_peak.level > second_peak.level; });
-  return peaks;
-}
-
-/**
- * Whether a peak stands out by the excursion: on each side the level falls at least `excursion` dB below it before it
- * rises above it again or the trace ends (doc/measurement.md#markers); a side without points does not count.
- *
- * @param trace the trace
- * @param peak the peak
- * @param excursion the peak excursion, dB
- *
- * @return true when the peak counts for next_peak
- */
-bool stands_out(Trace const &trace, Peak const &peak, double excursion) {
-  double const floor = peak.level - excursion;
-  auto const falls = [&trace, &peak, floor](auto indices) {
-    for (std::size_t const index : indices) {
-      if (trace.level[index] <= floor) {
-        return true;
-      }
-      if (trace.level[index] > peak.level) {
-        return false;
-      }
-    }
-    return std::ranges::empty(indices);
-  };
-  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) &&
-         falls(iota(peak.last + 1, trace.level.size()));
 }
 
 /**
@@ -245,7 +160,7 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
     double x;
   };
   std::vector<Side> on_side;
-  for (Peak const &peak : peaks_of(trace)) {
+  for (Peak const &peak : peaks_of(trace.level)) {
     double const peak_x = trace.x[(peak.first + peak.last) / 2];
     if ((to_left ? peak_x < relative.x : peak_x > relative.x)) {
       on_side.push_back(Side{.peak = peak, .x = peak_x});
@@ -255,7 +170,7 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
     return to_left ? first_side.x > second.x : first_side.x < second.x;
   });
   for (Side const &side : on_side) {
-    if (stands_out(trace, side.peak, excursion)) {
+    if (stands_out(trace.level, side.peak, excursion)) {
       return place_extremum(trace, side.peak, false);
     }
   }
@@ -298,10 +213,6 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
   }
 }
 
-// The log-averaging correction of doc/measurement.md#rules-that-are-fixed: the mean of the logarithm of an
-// exponentially distributed power sits 2.51 dB below the logarithm of its mean.
-constexpr double log_average_correction = 2.51;
-
 /**
  * The noise power density at a point of a trace (doc/measurement.md#noise-marker): N = P − 10·log10(RBW · ENBW ratio)
  * + C, P the level in the channel's dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and
@@ -329,33 +240,9 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
     warnings.emplace_back("no RBW in the provenance");
     return std::nullopt;
   }
-  bool const held = trace_mode == TraceMode::max_hold || trace_mode == TraceMode::min_hold ||
-                    prov.device_trace_mode == "max_hold" || prov.device_trace_mode == "min_hold";
-  if (held) {
-    warnings.emplace_back("held trace");
+  auto const correction = noise_correction(prov, trace_mode, warnings);
+  if (!correction.has_value()) {
     return std::nullopt;
-  }
-  if (prov.detector != "sample" && prov.detector != "rms") {
-    warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
-    return std::nullopt;
-  }
-  double correction = 0;
-  if (prov.device_trace_mode == "average") {
-    if (prov.average_domain == "power") {
-      correction = 0;
-    } else if (prov.average_domain == "log") {
-      correction = log_average_correction;
-    } else if (prov.average_domain.empty()) {
-      warnings.emplace_back("the device average has no averaging domain in the provenance");
-      return std::nullopt;
-    } else {
-      warnings.emplace_back("the device average's domain " + prov.average_domain + " has no noise correction");
-      return std::nullopt;
-    }
-  } else if (trace_mode == TraceMode::average) {
-    correction = 0; // layer 2 averages in power
-  } else {
-    correction = prov.detector == "sample" ? log_average_correction : 0;
   }
   double enbw = 1;
   if (prov.enbw_ratio.has_value()) {
@@ -363,7 +250,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
   } else {
     warnings.emplace_back("no ENBW ratio, using 1");
   }
-  return trace.level[index] - (10.0 * std::log10(*prov.rbw * enbw)) + correction;
+  return trace.level[index] - (10.0 * std::log10(*prov.rbw * enbw)) + correction.value();
 }
 
 /**
@@ -400,7 +287,7 @@ Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
  * @return where the next peak is, or nullopt
  */
 std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative, double excursion) {
-  auto const peaks = peaks_of(trace);
+  auto const peaks = peaks_of(trace.level);
   auto const holder = std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative.index && relative.index <= peak.last; });
   // The peaks below: after the run that holds `of`, or those below its level.
   auto below = holder;
@@ -410,7 +297,7 @@ std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative
     double const level = trace.level[relative.index];
     below = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
   }
-  auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace, peak, excursion); });
+  auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace.level, peak, excursion); });
   if (next == peaks.end()) {
     return std::nullopt;
   }
@@ -437,7 +324,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
   case MarkerKind::x:
     return place_at_x(trace, spec.x, readout);
   case MarkerKind::peak: {
-    auto const peaks = peaks_of(trace);
+    auto const peaks = peaks_of(trace.level);
     if (peaks.empty()) {
       return {};
     }

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { commaNumber } from "./lib/format";
-  import type { CornerRow, LimitCorner } from "./lib/measure";
+  import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
   // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
-  // Δ of a delta marker — in aligned columns; the active marker's line stands out. The limit lines' smallest worst
-  // margin sits under them, in red while any line fails (doc/measurement.md#limit-lines).
-  let { rows, limits = null }: { rows: CornerRow[]; limits?: LimitCorner | null } = $props();
+  // Δ of a delta marker — in aligned columns; the active marker's line stands out. The measurement's headline and
+  // the limit lines' smallest worst margin sit under them, in red while any line fails (doc/measurement.md#limit-lines).
+  let { rows, limits = null, measurement = null }: { rows: CornerRow[]; limits?: LimitCorner | null; measurement?: MeasurementHeadline | null } = $props();
 
   // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
   const found = $derived(rows.filter((row) => row.found));
@@ -13,8 +13,8 @@
 </script>
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
-     shows nothing while no marker is on (doc/webui.md#layer-2). -->
-{#if rows.length > 0 || limits !== null}
+     shows nothing while no marker, limit line or measurement is on (doc/webui.md#layer-2). -->
+{#if rows.length > 0 || limits !== null || measurement !== null}
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id}>
@@ -34,6 +34,17 @@
     {/each}
     {#if common !== ""}
       <span class="warn all">⚠ {common}</span>
+    {/if}
+    {#if measurement !== null}
+      <div class="r" data-testid="measurement-corner">
+        <span class="nm">{measurement.label}</span>
+        {#if measurement.value !== ""}
+          <span class="num">{measurement.value}</span>
+          <span class="u">{measurement.unit}</span>
+        {:else}
+          <span class="nf">{measurement.warnings === "" ? "no result" : measurement.warnings}</span>
+        {/if}
+      </div>
     {/if}
     {#if limits !== null}
       <div class="r" data-testid="limits-corner">

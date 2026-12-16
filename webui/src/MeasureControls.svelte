@@ -1,14 +1,25 @@
 <script lang="ts">
   import { formatParts, formatQuantity, formatSI, parseQuantity } from "./lib/format";
-  import { limitSummary, measurements, measureOfFrame, type LimitSetting, type MeasurementReadout, type MeasureHeader } from "./lib/measure";
+  import {
+    defaultMeasurement,
+    limitSummary,
+    measurementRows,
+    measurements,
+    measureOfFrame,
+    type LimitSetting,
+    type MeasurementField,
+    type MeasurementReadout,
+    type MeasurementSetting,
+    type MeasureHeader,
+  } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Measure chip of a device card (doc/webui.md#layer-2): the measurements layer 2 computes as a select plus
-  // their settings, the newest frame's result of the chosen one, and the stream's limit lines with their verdicts.
-  // Nothing mock: a measurement the server does not compute is not listed.
+  // The Measure chip of a device card (doc/webui.md#layer-2): the measurements layer 2 computes as a select, the
+  // chosen one's settings in the chip grid, the newest frame's result as a compact table, and the stream's limit
+  // lines with their verdicts. Nothing mock: a measurement the server does not compute is not listed.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -16,7 +27,7 @@
   const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
-  // The unit of the measurement's edges: the schema's start parameter's unit, Hz when it carries none.
+  // The unit of the measurement's Hz fields: the schema's start parameter's unit, Hz when it carries none.
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
   let fieldError = $state("");
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
@@ -43,6 +54,11 @@
   let openSects = $state<Record<string, boolean>>({});
   const result = $derived<MeasurementReadout | null>(header?.measurement ?? null);
   const chosen = $derived(measurements.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
+  // The OBW's mode select and the result table's rows (doc/webui.md#layer-2).
+  const obwMode = $derived(settings.measurement?.mode ?? "percent");
+  const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? ""));
+  // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
+  const levelUnit = $derived(frame?.channels[0]?.unit || "dBm");
 
   /** The edges' defaults: the schema's current window when the settings carry none. */
   function edge(id: "start" | "stop"): number {
@@ -55,29 +71,127 @@
     return typeof value === "number" ? value : 0;
   }
 
-  /** Picks the measurement of the select; none clears it. */
+  /** Picks the measurement of the select: its kind's defaults around the schema's current window; none clears it. */
   function pick(id: string): void {
     fieldError = "";
     if (id === "") {
       void measure.update(stream, { measurement: undefined });
       return;
     }
-    void measure.update(stream, { measurement: { id, start: edge("start"), stop: edge("stop") } });
+    void measure.update(stream, { measurement: defaultMeasurement(id, edge("start"), edge("stop")) });
   }
 
-  /** Commits one edge field: an SI-prefixed text, sent on Enter. */
-  function commitEdge(id: "start" | "stop", text: string): void {
-    const parsed = parseQuantity(text, edgeUnit);
-    if (!parsed.ok) {
-      fieldError = parsed.reason;
-      return;
+  /** The current value of one settings field, undefined when it is unset. */
+  function fieldValue(field: MeasurementField): number | undefined {
+    const held: number | undefined = settings.measurement?.[field.id];
+    return held;
+  }
+
+  /** One settings field's box text: the SI mantissa for an Hz field, the plain number for the rest. */
+  function fieldText(field: MeasurementField): string {
+    const value = fieldValue(field);
+    if (value === undefined) {
+      return "";
     }
+    return field.unit === "hz" ? formatSI(value, edgeUnit).mantissa : String(value);
+  }
+
+  /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
+  function fieldUnit(field: MeasurementField): string {
+    switch (field.unit) {
+      case "hz": {
+        const value = fieldValue(field);
+        return value === undefined ? edgeUnit : formatSI(value, edgeUnit).unit;
+      }
+      case "percent":
+        return "%";
+      case "db":
+        return "dB";
+      case "level":
+        return levelUnit;
+      default:
+        return "";
+    }
+  }
+
+  /** Commits one settings field on Enter: an SI-prefixed text for an Hz field, a plain number for the rest; an empty optional field leaves it unset. */
+  function commitField(field: MeasurementField, text: string): void {
     fieldError = "";
     const held = settings.measurement;
     if (held === undefined) {
       return;
     }
-    void measure.update(stream, { measurement: { ...held, [id]: parsed.value } });
+    let value: number | undefined;
+    if (text.trim() === "") {
+      if (field.optional !== true) {
+        fieldError = `${field.label} is not a number`;
+        return;
+      }
+    } else if (field.unit === "hz") {
+      const parsed = parseQuantity(text, edgeUnit);
+      if (!parsed.ok) {
+        fieldError = parsed.reason;
+        return;
+      }
+      value = parsed.value;
+    } else {
+      value = Number(text);
+      if (!Number.isFinite(value)) {
+        fieldError = `${field.label} is not a number`;
+        return;
+      }
+    }
+    const next: MeasurementSetting = { ...held };
+    if (value === undefined) {
+      delete next[field.id];
+    } else {
+      next[field.id] = value;
+    }
+    void measure.update(stream, { measurement: next });
+  }
+
+  /** Commits the OBW's mode select. */
+  function commitMode(mode: string): void {
+    const held = settings.measurement;
+    if (held === undefined) {
+      return;
+    }
+    void measure.update(stream, { measurement: { ...held, mode: mode === "db_down" ? "db_down" : "percent" } });
+  }
+
+  /** Adds an adjacent channel at the main channel's width (doc/webui.md#layer-2). */
+  function addAdjacent(): void {
+    const held = settings.measurement;
+    if (held === undefined) {
+      return;
+    }
+    const width = (held.stop ?? 0) - (held.start ?? 0);
+    void measure.update(stream, { measurement: { ...held, adjacent: [...(held.adjacent ?? []), { offset: width, bandwidth: width }] } });
+  }
+
+  /** Removes one adjacent channel. */
+  function removeAdjacent(index: number): void {
+    const held = settings.measurement;
+    if (held === undefined) {
+      return;
+    }
+    void measure.update(stream, { measurement: { ...held, adjacent: (held.adjacent ?? []).filter((_band, at) => at !== index) } });
+  }
+
+  /** Commits one adjacent channel's field on Enter: an SI-prefixed text in the edge unit. */
+  function commitAdjacent(index: number, which: "offset" | "bandwidth", text: string): void {
+    fieldError = "";
+    const held = settings.measurement;
+    if (held === undefined) {
+      return;
+    }
+    const parsed = parseQuantity(text, edgeUnit);
+    if (!parsed.ok) {
+      fieldError = parsed.reason;
+      return;
+    }
+    const adjacent = (held.adjacent ?? []).map((band, at) => (at === index ? { ...band, [which]: parsed.value } : band));
+    void measure.update(stream, { measurement: { ...held, adjacent } });
   }
 
   /** Adds a limit line across the newest frame's window, in the frame's channel unit — `dB` on a complex channel (doc/webui.md#layer-2). */
@@ -144,29 +258,101 @@
       {/each}
     </select>
     {#if chosen !== null}
+      {#if chosen.id === "obw"}
+        <div class="lab"><label for={`${session.deviceId}-measure-mode`}>Mode</label></div>
+        <select
+          class="box wide"
+          id={`${session.deviceId}-measure-mode`}
+          aria-label="OBW mode"
+          value={obwMode}
+          onchange={(event) => commitMode(event.currentTarget.value)}
+        >
+          <option value="percent">x % power</option>
+          <option value="db_down">x dB down</option>
+        </select>
+      {/if}
       {#each chosen.fields as field (field.id)}
-        <div class="lab"><label for={`${session.deviceId}-measure-${field.id}`}>{field.label}</label></div>
-        <input
-          class="box"
-          type="text"
-          inputmode="decimal"
-          id={`${session.deviceId}-measure-${field.id}`}
-          aria-label={`${field.label} of the measurement`}
-          value={String(edge(field.id))}
-          onkeydown={(event) => {
-            if (event.key === "Enter") {
-              commitEdge(field.id, event.currentTarget.value);
-            }
-          }}
-        />
-        <span class="unitcol">{edgeUnit}</span>
+        {#if chosen.id !== "obw" || (field.id === "percent") === (obwMode === "percent")}
+          <div class="lab"><label for={`${session.deviceId}-measure-${field.id}`}>{field.label}</label></div>
+          <input
+            class="box"
+            type="text"
+            inputmode="decimal"
+            id={`${session.deviceId}-measure-${field.id}`}
+            aria-label={`${field.label} of the measurement`}
+            value={fieldText(field)}
+            onkeydown={(event) => {
+              if (event.key === "Enter") {
+                commitField(field, event.currentTarget.value);
+              }
+            }}
+          />
+          <span class="unitcol">{fieldUnit(field)}</span>
+        {/if}
       {/each}
+      {#if chosen.id === "aclr"}
+        {#each settings.measurement?.adjacent ?? [] as band, index (index)}
+          <div class="lab"><label for={`${session.deviceId}-measure-a${index}-offset`}>A{index + 1} offset</label></div>
+          <input
+            class="box"
+            type="text"
+            inputmode="decimal"
+            id={`${session.deviceId}-measure-a${index}-offset`}
+            aria-label={`A${index + 1} offset of the measurement`}
+            value={formatSI(band.offset, edgeUnit).mantissa}
+            onkeydown={(event) => {
+              if (event.key === "Enter") {
+                commitAdjacent(index, "offset", event.currentTarget.value);
+              }
+            }}
+          />
+          <span class="unitcol">{formatSI(band.offset, edgeUnit).unit}</span>
+          <div class="lab ptlab">
+            <label for={`${session.deviceId}-measure-a${index}-bandwidth`}>A{index + 1} bandwidth</label>
+            <button
+              class="trash"
+              aria-label={`Remove adjacent channel ${index + 1}`}
+              title="Remove the adjacent channel"
+              onclick={() => removeAdjacent(index)}
+            >
+              ✕
+            </button>
+          </div>
+          <input
+            class="box"
+            type="text"
+            inputmode="decimal"
+            id={`${session.deviceId}-measure-a${index}-bandwidth`}
+            aria-label={`A${index + 1} bandwidth of the measurement`}
+            value={formatSI(band.bandwidth, edgeUnit).mantissa}
+            onkeydown={(event) => {
+              if (event.key === "Enter") {
+                commitAdjacent(index, "bandwidth", event.currentTarget.value);
+              }
+            }}
+          />
+          <span class="unitcol">{formatSI(band.bandwidth, edgeUnit).unit}</span>
+        {/each}
+        {#if (settings.measurement?.adjacent?.length ?? 0) < 4}
+          <button
+            class="addadj"
+            aria-label="Add an adjacent channel"
+            title="Adds an adjacent channel pair at the main channel's width"
+            onclick={addAdjacent}
+          >
+            + Add adjacent channel
+          </button>
+        {/if}
+      {/if}
       <div class="lab"><span>{chosen.label}</span></div>
-      <span class="box roval">{result?.value === undefined ? "—" : formatQuantity(result.value, result.unit, 4)}</span>
-      <span class="unitcol">{result?.value === undefined ? "" : result.unit}</span>
+      <span class="box roval rowval" data-testid="measurement-value">{result?.value === undefined ? "—" : formatQuantity(result.value, result.unit, 4)}</span>
       {#if result !== null && result.warnings.length > 0}
         <span class="message">{result.warnings.join("; ")}</span>
       {/if}
+      {#each rows as row, index (index)}
+        <div class="lab"><span>{row.label}</span></div>
+        <span class="box roval rowval" data-testid="measurement-row">{row.value}</span>
+      {/each}
     {/if}
   </div>
   <div class="sect" data-testid="limit-lines">
@@ -421,6 +607,10 @@
   .roval {
     color: var(--text-dim);
   }
+  /* A result-table row has no unit column of its own: its value spans the box and unit columns. */
+  .rowval {
+    grid-column: 2 / 4;
+  }
   .unitcol {
     white-space: nowrap;
     overflow: hidden;
@@ -506,6 +696,11 @@
   .trash {
     padding: 0 0.3rem;
     font-size: 0.9em;
+  }
+  /* The ACLR's adjacent-channel add button spans the chip grid's columns. */
+  .addadj {
+    grid-column: 1 / 4;
+    margin-top: 0.15rem;
   }
   .switch {
     margin: 0;

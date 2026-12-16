@@ -5,7 +5,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
-  import { cornerRows, frameX, type LimitCorner, type MarkerSetting } from "./lib/measure";
+  import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { formatQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import type { PlotUnit } from "./lib/plot";
@@ -24,6 +24,7 @@
     activeId,
     frameXUnit,
     limits,
+    measurement,
     onDown,
     onMove,
     onUp,
@@ -41,6 +42,7 @@
     activeId: string;
     frameXUnit: string;
     limits?: LimitCorner | null; // the drawn frame's worst limit margin for the readout corner, null when none
+    measurement?: MeasurementHeadline | null; // the drawn frame's measurement headline for the readout corner, null when none
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
     onUp: (id: string, x: number | null, dragged: boolean) => void;
@@ -167,7 +169,7 @@
     }
     const grid = plotColor("--uplot-grid", "#c9ccd2");
     const axis_color = plotColor("--uplot-axis", "#5a6068");
-    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawMarkers] };
+    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawArt, drawMarkers] };
     if (onScale !== undefined) {
       // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom
       // (doc/webui.md#layer-2, #tests).
@@ -205,6 +207,66 @@
         { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color } },
       ],
     };
+  }
+
+  /**
+   * Paints the measurement's geometry beside the trace (doc/webui.md#layer-2): the channel bands as shaded spans of
+   * the plot area, the OBW edges as vertical lines, and the harmonic, IM3 and peak positions as labelled diamonds.
+   *
+   * @param u the plot
+   */
+  function drawArt(u: uPlot): void {
+    const art = unit.art;
+    if (art === undefined || art === null) {
+      return;
+    }
+    const ctx = u.ctx;
+    const ratio = window.devicePixelRatio || 1;
+    ctx.save();
+    const trace = plotColor("--uplot-trace-1", "#0057b8");
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = trace;
+    for (const band of art.bands) {
+      const from = u.valToPos(band.from, "x", true);
+      const to = u.valToPos(band.to, "x", true);
+      if (!Number.isFinite(from) || !Number.isFinite(to)) {
+        continue;
+      }
+      ctx.fillRect(Math.min(from, to), u.bbox.top, Math.abs(to - from), u.bbox.height);
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = plotColor("--uplot-axis", "#5a6068");
+    ctx.lineWidth = ratio;
+    for (const line of art.lines) {
+      const x = u.valToPos(line.x, "x", true);
+      if (!Number.isFinite(x)) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, u.bbox.top);
+      ctx.lineTo(x, u.bbox.top + u.bbox.height);
+      ctx.stroke();
+    }
+    ctx.fillStyle = trace;
+    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.textAlign = "center";
+    for (const mark of art.marks) {
+      const x = u.valToPos(mark.x, "x", true);
+      const y = u.valToPos(mark.y, "y", true);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        continue;
+      }
+      const size = 3.5 * ratio;
+      ctx.beginPath();
+      ctx.moveTo(x, y - size);
+      ctx.lineTo(x + size, y);
+      ctx.lineTo(x, y + size);
+      ctx.lineTo(x - size, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillText(mark.label, x, y - 2 * ratio - size);
+    }
+    ctx.restore();
   }
 
   /**
@@ -409,7 +471,7 @@
   ></div>
   <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
   <PlotBadges {session} streamId={streamId} left="84px" />
-  <ReadoutCorner rows={corner} limits={limits} />
+  <ReadoutCorner rows={corner} limits={limits} measurement={measurement} />
 </div>
 
 <style>

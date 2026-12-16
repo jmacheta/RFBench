@@ -5,7 +5,7 @@
  */
 
 import { formatQuantity, formatValue } from "./format";
-import type { Readout } from "./measure";
+import type { MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 
@@ -44,6 +44,7 @@ export interface PlotUnit {
   data: PlotData;
   axis: { min: number; max: number } | null; // the fixed level range, null to scale to the data
   markers: PlotMarker[]; // the markers drawn on it, in the plot's x unit
+  art?: MeasurementArt | null; // the measurement's bands, lines and marks on it, in the plot's x unit
   memoryNames: { slot: string; x: number; y: number }[]; // the shown memories named at their line's last point
   xs: number[]; // the frame's x values, one per point, in its x unit
   readouts: Readout[]; // the drawn frame's marker readouts

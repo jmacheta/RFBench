@@ -254,29 +254,6 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
 }
 
 /**
- * Checks the measurement against the rules of doc/protocol.md#layer-2.
- *
- * @param measurement the measurement, when the settings name one
- *
- * @return why it is refused, or nullopt
- */
-std::optional<std::string> check_measurement(MeasurementSpec const &measurement) {
-  if (measurement.id != "channel_power") {
-    return "measurement is not channel_power";
-  }
-  if (!std::isfinite(measurement.start)) {
-    return "measurement: start is not a number";
-  }
-  if (!std::isfinite(measurement.stop)) {
-    return "measurement: stop is not a number";
-  }
-  if (measurement.start > measurement.stop) {
-    return "measurement: the channel's start is above its stop";
-  }
-  return std::nullopt;
-}
-
-/**
  * Adds one frame's source channel to its trace's average or hold and writes the result into the channel; a complex
  * channel passes through (doc/measurement.md#trace-processing).
  *
@@ -383,48 +360,6 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
   if (scale != Scale::plain) {
     channel.unit = "dB";
   }
-}
-
-/**
- * The channel power of one frame (doc/measurement.md#measurements): the power summed over the points of its first
- * channel whose x lies between the measurement's start and stop, in the channel's unit.
- *
- * @param frame the processed frame
- * @param spec the measurement
- *
- * @return the result, carrying the warnings when the frame gives none
- */
-MeasurementResult channel_power(device::Frame const &frame, MeasurementSpec const &spec) {
-  MeasurementResult out{.id = spec.id, .value = std::nullopt, .unit = {}, .warnings = {}};
-  if (frame.channels.empty()) {
-    out.warnings.emplace_back("the stream has no channel");
-    return out;
-  }
-  device::Channel const &channel = frame.channels.front();
-  out.unit = channel.unit;
-  auto const *const values = std::get_if<std::vector<float>>(&channel.data);
-  if (values == nullptr) {
-    out.warnings.emplace_back("not a real channel");
-    return out;
-  }
-  Scale const scale = scale_of(channel.unit);
-  std::vector<double> const coords = x_values(frame.x, values->size());
-  double total = 0;
-  std::size_t counted = 0;
-  for (auto [point, value] : enumerate(*values)) {
-    auto const index = static_cast<std::size_t>(point);
-    if (coords[index] < spec.start || coords[index] > spec.stop) {
-      continue;
-    }
-    total += to_power(value, scale);
-    ++counted;
-  }
-  if (counted == 0) {
-    out.warnings.emplace_back("no points in the window");
-    return out;
-  }
-  out.value = from_power(total, scale);
-  return out;
 }
 
 /**
@@ -775,7 +710,8 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   processed = result.frame;
   // The measurement reads the processed frame's first channel, before the trace math (doc/measurement.md#measurements).
   if (current.measurement.has_value()) {
-    result.measurement = channel_power(*result.frame, *current.measurement);
+    TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
+    result.measurement = evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion);
   }
   // A trace's math replaces its channel with the difference, the power sum or the ratio to another trace's delivered
   // channel or to a memory slot (doc/measurement.md#trace-math).

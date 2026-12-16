@@ -255,14 +255,97 @@ without `dx` and `dy` (the last rule of [Markers](#markers)).
 ## Measurements
 
 A measurement is a function from the frames and its parameters to a result and warnings; it never changes device
-settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes one:
+settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes seven — the analyzers' spectrum
+measurements of the [survey](research/measurements.md), whose algorithm column is the spec — each one an `id` with its
+settings and result fields ([protocol](protocol.md#layer-2)): `channel_power` (channel power and its density), `aclr`
+(the adjacent channel leakage ratio), `obw` (the occupied bandwidth, in x % power or x dB down), `cnr` (C/N and C/N0),
+`harmonics` (the harmonics and THD), `toi` (the third-order intercept from two tones) and `peak_table` (the N highest
+peaks).
 
-- **Channel power** (`channel_power`): the power summed over the points of the processed frame's first channel whose x
-  lies between `start` and `stop` (the frame's x unit), converted back through the channel's scale — `10·log10(Σp)` for
-  a dB, `W` or `V` unit, in the channel's unit, and the plain sum for a plain one. A complex channel carries no result
-  with the warning `not a real channel`; a window that holds no point carries none with `no points in the window`. The
-  result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web UI shows it in
-  its Measure chip.
+**The frame and the channel a measurement reads.** Every measurement reads the processed frame's first channel — the
+delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
+unit: a dB, `W` or `V` scale ([Units](#trace-processing)). A complex channel carries the warning `not a real channel`,
+a plain one `not a power unit`, a stream without a channel `the stream has no channel`, one that holds no point
+`the channel holds no points`. It needs the RBW of the
+provenance (`spectrum.rbw`) too; without one it carries `no RBW in the provenance` and no result — a reason, never a
+wrong number. The result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web
+UI shows it in its Measure chip and the readout corner.
+
+**The noise density.** Where a result carries a noise density it follows the noise density rule
+([Rules that are fixed](#rules-that-are-fixed), [Noise marker](#noise-marker)): N = P̄ − 10·log10(RBW · ENBW ratio) + C,
+with P̄ the level of the band read — the [Noise marker](#noise-marker) reads one point, the CNR's noise band the power
+average of the band's points — and C the rule's correction from the detector, the device's trace mode and averaging
+and, for a layer-2 mode, the mode of the trace whose channel the measurement reads. A held trace carries `held trace`,
+a detector outside `sample` and `rms` the warning naming it, and a device average whose averaging domain the
+provenance lacks the warning naming the missing domain, each with no density; without an ENBW ratio the density uses 1
+with the warning `no ENBW ratio, using 1`.
+
+- **Channel power** (`channel_power`): the power summed over the points whose x lies between `start` and `stop` (the
+  frame's x unit), converted back through the channel's scale — `10·log10(Σp)` for a dB, `W` or `V` unit. `value` is
+  that power in the channel's unit; `density` is it per Hz — the level's dB scale minus `10·log10(stop − start)`, in
+  the unit per Hz (`dBm/Hz` as the browser shows it) — and a window of no width carries no density. A window that holds
+  no point carries no result with `no points in the window`.
+
+- **ACLR** (`aclr`): the main channel is `start`…`stop`; `adjacent` lists up to 4 adjacent-channel pairs, each an
+  `offset` — the distance in the frame's x unit from the main channel's centre `(start + stop) / 2` to the adjacent
+  channel's centre — and a `bandwidth` above 0. The upper adjacent channel spans `centre + offset ± bandwidth / 2`, the lower one mirrors
+  it. A band's power is the channel power of its points and its ratio is that power minus the main channel's power, in
+  dBc. `value` is the main channel's power in the channel's unit; every adjacent entry carries its `offset`,
+  `bandwidth` and the `lower_power`, `lower_ratio`, `upper_power` and `upper_ratio` of its sides. A side whose window
+  holds no point carries no power or ratio, and the warning `the adjacent channel at offset <offset> holds no points`
+  (the offset in the frame's x unit) names it. A main window that holds no point carries no result with `no points in the window`. At
+  least one adjacent channel is needed; a settings without one is refused
+  (`measurement: aclr needs an adjacent channel`).
+
+- **OBW** (`obw`): the occupied bandwidth over the whole frame. In `percent` mode (the default; `percent` within
+  0–100, default 99) the power is summed from the low end and from the high end of the span until each holds
+  `(100 − percent) / 200` of the total; the edges are the x of the points where each running sum reaches that share,
+  the bandwidth `upper − lower`. In `db_down` mode (`db_down` above 0, default 3) the edges are where the level falls
+  `db_down` dB below the highest point, each searched outward from it and interpolated linearly between the last point
+  above and the first at or below — the N dB down rule of the [markers](#markers); a side that never falls that far
+  carries no result with the warning naming it (`the level does not fall 3 dB on the lower side`). The result carries
+  the bandwidth as `value` in the frame's x unit and the `lower` and `upper` edges, the `centre` and its `offset` from
+  the span's centre `(x_min + x_max) / 2`, all in the frame's x unit.
+
+- **CNR** (`cnr`): the carrier channel is `start`…`stop`; its power is `C`, the channel power of its points. The noise
+  band is centred at `(start + stop) / 2 + noise_offset` and `noise_bandwidth` wide, both in the frame's x unit (above
+  0; a band overlapping the carrier is refused, `measurement: the noise band overlaps the carrier`); its power-average level is P̄ and its
+  density N0 follows the noise density rule above. `value` is C/N = `C − N0 − 10·log10(stop −
+  start)` in dB — the carrier power against the noise power in the carrier's bandwidth — and `cn0` is C/N0 = `C − N0`
+  in dB; `carrier` (C), `noise` (the band's power in the channel's unit) and `density` (N0, in the channel's unit per
+  Hz) travel with them. A carrier window that holds no point carries `no points in the window`; a noise band that holds
+  no point `the noise band holds no points`; a carrier window of no width carries no C/N and no `cn0` with `the carrier
+  window holds no bandwidth`.
+
+- **Harmonics and THD** (`harmonics`): the fundamental is `fundamental` (Hz) when given, else the highest point of the
+  channel; its x is `fundamental_x` and its level `value` in the channel's unit — a given fundamental's level is read
+  as the highest point within ±`window` of it. A given fundamental outside the frame's x range carries `the fundamental
+  is outside span`, no `value`, and no harmonic is searched. The `count` harmonics (2–10, default 5) are searched at
+  `n · fundamental` for n = 2…count as the highest point within ±`window` of it (the frame's x unit; a window that
+  holds no point reads the point nearest the expected frequency, and `window` 0 always does); a harmonic whose expected
+  frequency lies outside the frame's x range is reported as `outside span` with no level, never guessed. Every searched
+  harmonic carries its `n`, the `x` of the point its level was read at and its `level` in dBc against the fundamental.
+  THD is the ratio of the harmonic powers' square root sum to the fundamental power, `sqrt(Σ 10^(L/10))` with L the
+  levels in dBc; `thd_percent` is 100·THD and `thd_db` is 20·log10(THD); with no harmonic in the span both are absent
+  and the warning `no harmonics in the span` names it.
+
+- **TOI** (`toi`): the two tones are `tone1` and `tone2` (Hz) when given, else the two highest peaks of the channel —
+  the local maxima of the [markers](#markers) ordered by level, the two highest, each at the middle of its run and
+  keeping its peak's level. A given tone's level and an IM3 product are read as the highest point within ±`window` of
+  their frequency — a window that holds no point reads the point nearest the frequency, and `window` 0 always does —
+  and each tone carries the `x` its level was read at. A tone outside the frame's x range carries `the tone at <x> is
+  outside span` and no result, and a channel with fewer than two peaks `fewer than two peaks`. The third-order products
+  are the lower `2·f_low − f_high` and the upper `2·f_high − f_low`, with f_low < f_high; a product whose expected
+  frequency lies outside the frame's x range is reported as `outside span` with no level. Per side the TOI is
+  `P_tone + (P_tone − P_IM3) / 2` in the channel's unit, with the tone on that side's frequency — the lower side from
+  f_low, the upper one from f_high; `value` is the mean of the sides in the span. Both products outside the span carry
+  no `value` with `both IM3 products are outside span`.
+
+- **Peak table** (`peak_table`): the local maxima of the channel that stand out by the stream's peak excursion
+  ([markers](#markers)'s excursion rule), at or above `threshold` in the channel's unit (absent: no threshold),
+  ordered by level and then x; the first `peaks` of them (1–100, default 10). `value` is the highest peak's level in
+  the channel's unit; `peaks` lists one `{"x", "y"}` per peak, the run's middle x and its level. With no peak left the
+  result carries no `value` and the warning `no peaks above the threshold`.
 
 ## Limit lines
 
@@ -470,7 +553,7 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 ## Results
 
 A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a
-trace math or a [limit line](#limit-lines) on a stream receives, for every used frame, its own frame in place of the device's: the
+[measurement](#measurements), a trace math or a [limit line](#limit-lines) on a stream receives, for every used frame, its own frame in place of the device's: the
 [processed frame](#traces) and a `measure` field in the header with one entry per non-blank trace — its number, source,
 mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math and the marker readouts
 (protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank

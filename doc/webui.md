@@ -232,8 +232,14 @@ Nothing is device-specific: it works on every trace stream.
   a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2 needs
   no control: a watcher sets its own, except the → Center and → Ref level writes, which need it.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
-  them (`lib/measure.ts`, `measurements`; today channel power, doc/measurement.md#measurements) plus their settings
-  fields, and the newest frame's result of the chosen one with its unit. A measurement the server does not compute is
+  them (`lib/measure.ts`, `measurements`; channel power, ACLR, OBW, CNR, harmonics, TOI and the peak table,
+  doc/measurement.md#measurements) — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
+  the Hz fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
+  one offset | bandwidth row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
+  and the newest frame's result of the chosen one below them as a
+  compact table (`lib/measure.ts`, `measurementRows`: one `label | value` row per result field of the kind, the value
+  carrying its unit),
+  its headline value also in the readout corner. A measurement the server does not compute is
   not listed; nothing is mock. Below it the **Limit lines** section (doc/measurement.md#limit-lines): **+ Add line**,
   an **Import** button (a JSON or CSV file, `measure.limit.import`), and one collapsible section per line — its name,
   a summary of readable labels (`Upper · T1 · dBm · 2 points`), a show switch (which lines the plots draw, browser-side
@@ -280,7 +286,11 @@ Nothing is device-specific: it works on every trace stream.
   need an active marker — the → writes, `c`, `↑`/`↓`, a move, a delete — are disabled when the stream has none.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
   marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
-  their magnitude in dB. On a processed frame (a `measure` header with `traces`), the overlay draws one series per
+  their magnitude in dB. Every measurement draws its geometry beside the trace (`lib/measure.ts`, `measurementArt`,
+  painted by the plot): channel power, ACLR and CNR draw their channel bands — the channel, the adjacent channels and
+  the carrier and noise bands — as shaded bands, OBW draws its edges as vertical lines, and harmonics, TOI and the
+  peak table draw the fundamental, the harmonics in the span, the tones, the IM3 products in the span and the peaks as
+  small labelled markers; the computations stay in the server. On a processed frame (a `measure` header with `traces`), the overlay draws one series per
   shown trace's delivered channel in its trace's colour (the colour slot is the trace number, doc/measurement.md#traces)
   and the raw channels it appends cycle the same six `--uplot-trace-n` colours, starting at the colour after the
   highest-numbered shown trace's and wrapping within the six, colour 1 when no trace is shown; the split layout draws one plot
@@ -308,8 +318,10 @@ Nothing is device-specific: it works on every trace stream.
   (`Δ −2,5 MHz / −72,0 dB`), the two crossings and the bandwidth of an N dB down marker (`99,985 MHz – 100,015 MHz,
   BW 30 kHz`), the density of a noise marker (`−163,7 dBm/Hz`), and `⚠` with the warnings of a found marker — one line under the markers when every found marker carries the same warning, else on each line; a marker
   the frame did not find reads `not found — <warnings>`, and a stream without a marker on shows nothing at all — no
-  `no marker` box. When the frame carries `limits`, one `Limits` line stands under the markers: the smallest worst
-  margin of the evaluated lines with its unit (`−2,3 dB`), red while the verdict fails. The corner is
+  `no marker` box. When the frame carries `measurement`, one line stands under the markers with its headline — the
+  measurement's label, `value` and `unit` (`lib/measure.ts`, `measurementHeadline`) — a measurement without a value
+  showing its warnings instead of a number; when the frame carries `limits`, one `Limits` line stands under the
+  markers: the smallest worst margin of the evaluated lines with its unit (`−2,3 dB`), red while the verdict fails. The corner is
   pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
@@ -457,7 +469,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   (`devTraces`, the detector per channel), the section summaries — a device trace by its readable mode, detector and
   average count, a server trace by its mode, count and math (`Ta − T2`, `Ta + T2`, `Ta − MEM1`), a marker by kind,
   place, delta and off, a memory slot by its time and source trace —, the adopted `measure.set` marker answer, the
-  measurement list, the frame's `measurement` and `math_reason`, the trace settings — the six default
+  measurement list with each one's settings fields, the result table rows per kind, the headline and the plot geometry
+  (`measurementArt`) of a frame's `measurement`, the frame's `math_reason`, the trace settings — the six default
   traces, a trace's mode, source and count edits, the
   shown traces toggled per session, the marker's trace number and trace select —, the
   memory settings — the shown slots toggled per session, the file of a stored slot kept per
@@ -517,7 +530,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
   scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
-  follows its Start/Stop fields, a marker that does not track stays at its frequency, a window change restarts the
+  follows its Start/Stop fields, each measurement selected shows a value, the channel power in a narrow window is
+  within 0.5 dB of the sim's tone level, and the screenshots `test-results/q9c-aclr-*.png`, `q9c-obw-*.png` and
+  `q9c-harmonics-*.png` are made at 1920×1080 and 1366×768 with the Measure chip open, a marker that does not track
+  stays at its frequency, a window change restarts the
   layer-2 hold and the 2×2 preset shows the readout corner in both trace tiles;
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — three added markers chain onto
   three different peaks (detector `sample`) and Clear all empties them, a marker section carries its kind, trace, delta

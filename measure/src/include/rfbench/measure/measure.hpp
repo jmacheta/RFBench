@@ -76,11 +76,40 @@ struct MarkerSpec {
   bool operator==(MarkerSpec const &other) const = default;
 };
 
-// The measurement of one client and stream (doc/measurement.md#measurements); layer 2 computes channel power.
+// One adjacent channel of an ACLR setting (doc/measurement.md#measurements): the distance in Hz from the main
+// channel's centre to the adjacent channel's centre, and the adjacent channel's bandwidth.
+struct AclrBandSpec {
+  double offset = 0;
+  double bandwidth = 0;
+
+  /**
+   * Whether two adjacent channels are the same rule.
+   *
+   * @param other the other band
+   *
+   * @return true when offset and bandwidth are equal
+   */
+  bool operator==(AclrBandSpec const &other) const = default;
+};
+
+// The measurement of one client and stream (doc/measurement.md#measurements); each kind reads the fields named there.
 struct MeasurementSpec {
-  std::string id;                         // "channel_power"
-  double start = 0;                      // channel_power: the channel's low edge, in the frame's x unit
-  double stop = 0;                       // channel_power: the channel's high edge, in the frame's x unit
+  std::string id;                         // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"
+  double start = 0;                      // the window's low edge, in the frame's x unit (channel_power, aclr, cnr)
+  double stop = 0;                       // the window's high edge, in the frame's x unit
+  std::vector<AclrBandSpec> adjacent = {}; // aclr: the adjacent channels, up to 4 pairs
+  std::string mode = "percent";            // obw: "percent" or "db_down"
+  double percent = 99;                     // obw: the x % power mode's share, within 0-100
+  double db_down = 3;                      // obw: the x dB down mode's drop below the peak, dB
+  double noise_offset = 0;                 // cnr: the noise band's centre offset from the carrier's centre, x unit
+  double noise_bandwidth = 0;              // cnr: the noise band's width, x unit
+  std::optional<double> fundamental = std::nullopt; // harmonics: the given fundamental, x unit; nullopt: the highest point
+  std::uint32_t count = 5;                 // harmonics: the number of harmonics, 2-10
+  double window = 0;                       // harmonics, toi: the search half-width around each expected frequency
+  std::optional<double> tone1 = std::nullopt; // toi: the given first tone, x unit; nullopt with tone2: the two highest peaks
+  std::optional<double> tone2 = std::nullopt; // toi: the given second tone, x unit
+  std::uint32_t peaks = 10;                // peak_table: the number of peaks, 1-100
+  std::optional<double> threshold = std::nullopt; // peak_table: the level threshold in the channel's unit; nullopt: none
 
   /**
    * Whether two measurements are the same rule.
@@ -92,12 +121,110 @@ struct MeasurementSpec {
   bool operator==(MeasurementSpec const &other) const = default;
 };
 
-// One measurement's result on one frame (doc/measurement.md#measurements).
+// One adjacent channel's result of an ACLR measurement (doc/measurement.md#measurements).
+struct AclrBandResult {
+  double offset = 0;                     // from the main channel's centre, in the frame's x unit
+  double bandwidth = 0;
+  std::optional<double> lower_power = std::nullopt; // the lower side's power, in the channel's unit; nullopt: it holds no point
+  std::optional<double> lower_ratio = std::nullopt; // the lower side's power against the main channel's, dBc
+  std::optional<double> upper_power = std::nullopt;
+  std::optional<double> upper_ratio = std::nullopt; // dBc
+
+  /**
+   * Whether two adjacent results are the same.
+   *
+   * @param other the other result
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(AclrBandResult const &other) const = default;
+};
+
+// One harmonic of a harmonics result (doc/measurement.md#measurements).
+struct HarmonicResult {
+  std::uint32_t n = 0;
+  std::optional<double> x = std::nullopt; // the point the level was read at; nullopt: outside the span
+  std::optional<double> level = std::nullopt; // against the fundamental, dBc; nullopt: outside the span
+  std::string reason = {};                // "outside span" when it was not searched, "" otherwise
+
+  /**
+   * Whether two harmonics are the same.
+   *
+   * @param other the other harmonic
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(HarmonicResult const &other) const = default;
+};
+
+// One IM3 product and its TOI of a TOI result (doc/measurement.md#measurements).
+struct ToiSide {
+  std::optional<double> x = std::nullopt; // the point the product was read at; nullopt: outside the span
+  std::optional<double> power = std::nullopt; // the product's level, in the channel's unit; nullopt: outside the span
+  std::optional<double> toi = std::nullopt; // the side's third-order intercept, in the channel's unit
+  std::string reason = {};                // "outside span" when it was not searched, "" otherwise
+
+  /**
+   * Whether two sides are the same.
+   *
+   * @param other the other side
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(ToiSide const &other) const = default;
+};
+
+// One peak of a peak table result (doc/measurement.md#measurements).
+struct PeakEntry {
+  double x = 0;                          // in the frame's x unit
+  double y = 0;                          // the level, in the channel's unit
+
+  /**
+   * Whether two peaks are the same.
+   *
+   * @param other the other peak
+   *
+   * @return true when x and y are equal
+   */
+  bool operator==(PeakEntry const &other) const = default;
+};
+
+// One measurement's result on one frame (doc/measurement.md#measurements); each kind fills the fields named there
+// and in doc/protocol.md#layer-2.
 struct MeasurementResult {
-  std::string id;
-  std::optional<double> value;           // the result in the channel's unit; nullopt when the frame gives none
-  std::string unit;                      // the channel's unit
-  std::vector<std::string> warnings;
+  std::string id = {};
+  std::optional<double> value = std::nullopt; // the headline result; nullopt when the frame gives none
+  std::string unit = {};                  // the unit of value: the channel's unit, the frame's x unit (obw), dB (cnr)
+  std::vector<std::string> warnings = {};
+  std::optional<double> density = std::nullopt; // channel_power: the power per Hz; cnr: the noise density, unit per Hz
+  std::vector<AclrBandResult> adjacent = {}; // aclr: one entry per adjacent channel, in the settings' order
+  std::optional<double> lower = std::nullopt; // obw: the lower edge, in the frame's x unit
+  std::optional<double> upper = std::nullopt; // obw: the upper edge
+  std::optional<double> centre = std::nullopt; // obw: the middle of the edges
+  std::optional<double> offset = std::nullopt; // obw: the centre's offset from the span's centre
+  std::optional<double> carrier = std::nullopt; // cnr: the carrier power, in the channel's unit
+  std::optional<double> noise = std::nullopt; // cnr: the noise band's power, in the channel's unit
+  std::optional<double> cn0 = std::nullopt;   // cnr: C/N0, dB
+  std::optional<double> fundamental_x = std::nullopt; // harmonics: the fundamental's x, in the frame's x unit
+  std::vector<HarmonicResult> harmonics = {}; // harmonics: one entry per harmonic, n = 2..count in order
+  std::optional<double> thd_percent = std::nullopt; // harmonics: THD in %; absent with no harmonic in the span
+  std::optional<double> thd_db = std::nullopt; // harmonics: THD in dB
+  std::optional<double> tone1_x = std::nullopt; // toi: the first tone's x, in the frame's x unit
+  std::optional<double> tone1_power = std::nullopt; // toi: the first tone's level, in the channel's unit
+  std::optional<double> tone2_x = std::nullopt;
+  std::optional<double> tone2_power = std::nullopt;
+  ToiSide im3_lower = {};                // toi: the lower product 2·f_low − f_high and its TOI
+  ToiSide im3_upper = {};                // toi: the upper product 2·f_high − f_low and its TOI
+  std::vector<PeakEntry> peaks = {};     // peak_table: the peaks, highest first
+
+  /**
+   * Whether two results are the same.
+   *
+   * @param other the other result
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(MeasurementResult const &other) const = default;
 };
 
 // How a limit line fails (doc/measurement.md#limit-lines).

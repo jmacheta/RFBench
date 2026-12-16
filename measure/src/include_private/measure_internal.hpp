@@ -298,6 +298,138 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
                                                       std::vector<MarkerSpec> const &markers,
                                                       std::vector<device::Id> const &channels);
 
+// A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower (doc/measurement.md#markers).
+struct Peak {
+  std::size_t first = 0;
+  std::size_t last = 0;
+  double level = 0;
+};
+
+/**
+ * The local maxima of a level sequence, highest first, then by x.
+ *
+ * @param levels the levels in the unit's dB scale, one per point
+ *
+ * @return the peaks
+ */
+inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
+  std::vector<Peak> peaks;
+  std::size_t const count = levels.size();
+  std::size_t first = 0;
+  while (first < count) {
+    std::size_t last = first;
+    while (last + 1 < count && levels[last + 1] == levels[first]) {
+      ++last;
+    }
+    double const level = levels[first];
+    bool const left_lower = first == 0 || levels[first - 1] < level;
+    bool const right_lower = last + 1 == count || levels[last + 1] < level;
+    if (left_lower && right_lower) {
+      peaks.push_back(Peak{.first = first, .last = last, .level = level});
+    }
+    first = last + 1;
+  }
+  std::ranges::stable_sort(peaks, [](Peak const &first_peak, Peak const &second_peak) { return first_peak.level > second_peak.level; });
+  return peaks;
+}
+
+/**
+ * Whether a peak stands out by the excursion: on each side the level falls at least `excursion` dB below it before it
+ * rises above it again or the trace ends (doc/measurement.md#markers); a side without points does not count.
+ *
+ * @param levels the levels in the unit's dB scale, one per point
+ * @param peak the peak
+ * @param excursion the peak excursion, dB
+ *
+ * @return true when the peak counts
+ */
+inline bool stands_out(std::vector<double> const &levels, Peak const &peak, double excursion) {
+  double const floor = peak.level - excursion;
+  auto const falls = [&levels, &peak, floor](auto indices) {
+    for (std::size_t const index : indices) {
+      if (levels[index] <= floor) {
+        return true;
+      }
+      if (levels[index] > peak.level) {
+        return false;
+      }
+    }
+    return std::ranges::empty(indices);
+  };
+  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) && falls(iota(peak.last + 1, levels.size()));
+}
+
+// The log-averaging correction of doc/measurement.md#rules-that-are-fixed: the mean of the logarithm of an
+// exponentially distributed power sits 2.51 dB below the logarithm of its mean.
+inline constexpr double log_average_correction = 2.51;
+
+/**
+ * The noise density correction C of doc/measurement.md#rules-that-are-fixed and #noise-marker: the detector, the
+ * device trace mode and averaging and the layer-2 trace mode decide it; the reasons it carries no correction go to
+ * `warnings` in the order the rules name them.
+ *
+ * @param prov the frame's provenance inputs
+ * @param mode the layer-2 trace mode of the trace whose channel is read
+ * @param warnings where the reasons go
+ *
+ * @return the correction in dB, or nullopt when the rule carries none
+ */
+inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
+  bool const held = mode == TraceMode::max_hold || mode == TraceMode::min_hold || prov.device_trace_mode == "max_hold" ||
+                    prov.device_trace_mode == "min_hold";
+  if (held) {
+    warnings.emplace_back("held trace");
+    return std::nullopt;
+  }
+  if (prov.detector != "sample" && prov.detector != "rms") {
+    warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
+    return std::nullopt;
+  }
+  double correction = 0;
+  if (prov.device_trace_mode == "average") {
+    if (prov.average_domain == "power") {
+      correction = 0;
+    } else if (prov.average_domain == "log") {
+      correction = log_average_correction;
+    } else if (prov.average_domain.empty()) {
+      warnings.emplace_back("the device average has no averaging domain in the provenance");
+      return std::nullopt;
+    } else {
+      warnings.emplace_back("the device average's domain " + prov.average_domain + " has no noise correction");
+      return std::nullopt;
+    }
+  } else if (mode == TraceMode::average) {
+    correction = 0; // layer 2 averages in power
+  } else {
+    correction = prov.detector == "sample" ? log_average_correction : 0;
+  }
+  return correction;
+}
+
+/**
+ * Checks the measurement against the rules of doc/measurement.md#measurements and doc/protocol.md#layer-2.
+ *
+ * @param spec the measurement
+ *
+ * @return why it is refused, or nullopt when it is valid
+ */
+[[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
+
+/**
+ * The measurement's result on one frame (doc/measurement.md#measurements): the seven kinds read the processed
+ * frame's first channel, before the trace math.
+ *
+ * @param frame the (processed) frame
+ * @param schema the device's schema, for the tags of the provenance
+ * @param spec the measurement, already checked
+ * @param mode the layer-2 trace mode of the trace whose channel is the frame's first
+ * @param excursion the stream's peak excursion, dB, for the peak table
+ *
+ * @return the result, carrying the warnings when the frame gives none
+ */
+[[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema,
+                                                     MeasurementSpec const &spec, TraceMode mode, double excursion);
+
 } // namespace rfbench::measure
 
 #endif

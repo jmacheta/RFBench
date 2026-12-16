@@ -3,7 +3,7 @@
  * the texts of the `measure` header of a processed frame (doc/protocol.md#layer-2). Pure functions, no Svelte.
  */
 
-import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
+import { commaNumber, formatParts, formatQuantity, formatSI, formatValue } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
@@ -34,31 +34,127 @@ export interface MarkerSetting {
   enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
 
-/** One measurement as `measure.set` takes it (doc/measurement.md#measurements). */
+/** One measurement as `measure.set` takes it (doc/measurement.md#measurements); the fields of the other kinds are optional. */
 export interface MeasurementSetting {
-  id: string; // "channel_power"
-  start?: number; // the channel's low edge, in the frame's x unit
-  stop?: number; // the channel's high edge, in the frame's x unit
+  id: string; // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi" or "peak_table"
+  start?: number; // the window's low edge, in the frame's x unit
+  stop?: number; // the window's high edge, in the frame's x unit
+  adjacent?: { offset: number; bandwidth: number }[]; // aclr: the adjacent channels, up to 4 pairs
+  mode?: "percent" | "db_down"; // obw: the x % power mode (the default) or the x dB down mode
+  percent?: number; // obw: the share of the power, 0–100
+  db_down?: number; // obw: the drop below the peak, dB
+  noise_offset?: number; // cnr: the noise band's centre offset from the carrier's centre, x unit
+  noise_bandwidth?: number; // cnr: the noise band's width, x unit
+  fundamental?: number; // harmonics: the given fundamental, x unit; unset: the highest point
+  count?: number; // harmonics: the number of harmonics, 2–10
+  window?: number; // harmonics, toi: the search half-width around each expected frequency
+  tone1?: number; // toi: the given first tone, x unit; unset with tone2: the two highest peaks
+  tone2?: number; // toi: the given second tone, x unit
+  peaks?: number; // peak_table: the number of peaks, 1–100
+  threshold?: number; // peak_table: the level threshold in the channel's unit; unset: none
 }
 
-/** One measurement the server computes, with its settings fields (doc/measurement.md#measurements); the fields' unit comes from the schema's x parameter. */
+/** The settings fields a measurement's kind takes; `hz` fields show the schema's x unit, `level` the channel's. */
+export type MeasurementFieldUnit = "hz" | "percent" | "db" | "level" | "";
+
+/** One settings field of a measurement descriptor. */
+export interface MeasurementField {
+  id: "start" | "stop" | "percent" | "db_down" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold";
+  label: string;
+  unit: MeasurementFieldUnit;
+  optional?: boolean; // an empty box leaves the field unset
+}
+
+/** One measurement the server computes, with its settings fields (doc/measurement.md#measurements). */
 export interface MeasurementDescriptor {
   id: string;
   label: string;
-  fields: { id: "start" | "stop"; label: string }[];
+  fields: MeasurementField[];
 }
+
+const window_fields: MeasurementField[] = [
+  { id: "start", label: "Start", unit: "hz" },
+  { id: "stop", label: "Stop", unit: "hz" },
+];
 
 /** The measurements of layer 2, in their order; a measurement the server does not compute is not listed. */
 export const measurements: MeasurementDescriptor[] = [
+  { id: "channel_power", label: "Channel power", fields: window_fields },
+  { id: "aclr", label: "ACLR", fields: window_fields },
   {
-    id: "channel_power",
-    label: "Channel power",
+    id: "obw",
+    label: "OBW",
     fields: [
-      { id: "start", label: "Start" },
-      { id: "stop", label: "Stop" },
+      { id: "percent", label: "Percent", unit: "percent" },
+      { id: "db_down", label: "dB down", unit: "db" },
+    ],
+  },
+  {
+    id: "cnr",
+    label: "CNR",
+    fields: [
+      ...window_fields,
+      { id: "noise_offset", label: "Noise offset", unit: "hz" },
+      { id: "noise_bandwidth", label: "Noise bandwidth", unit: "hz" },
+    ],
+  },
+  {
+    id: "harmonics",
+    label: "Harmonics",
+    fields: [
+      { id: "fundamental", label: "Fundamental", unit: "hz", optional: true },
+      { id: "count", label: "Count", unit: "" },
+      { id: "window", label: "Window", unit: "hz" },
+    ],
+  },
+  {
+    id: "toi",
+    label: "TOI",
+    fields: [
+      { id: "tone1", label: "Tone 1", unit: "hz", optional: true },
+      { id: "tone2", label: "Tone 2", unit: "hz", optional: true },
+      { id: "window", label: "Window", unit: "hz" },
+    ],
+  },
+  {
+    id: "peak_table",
+    label: "Peak table",
+    fields: [
+      { id: "peaks", label: "Peaks", unit: "" },
+      { id: "threshold", label: "Threshold", unit: "level", optional: true },
     ],
   },
 ];
+
+/**
+ * The settings a measurement starts with when it is picked (doc/webui.md#layer-2): the window from the schema's
+ * current one, and the kind's defaults around it.
+ *
+ * @param id the measurement's id
+ * @param start the schema's current start, in the frame's x unit
+ * @param stop the schema's current stop
+ *
+ * @return the measurement settings
+ */
+export function defaultMeasurement(id: string, start: number, stop: number): MeasurementSetting {
+  const width = stop - start;
+  switch (id) {
+    case "aclr":
+      return { id, start, stop, adjacent: [{ offset: width, bandwidth: width }] };
+    case "cnr":
+      return { id, start, stop, noise_offset: width, noise_bandwidth: width };
+    case "harmonics":
+      return { id, count: 5, window: 0 };
+    case "toi":
+      return { id, window: 0 };
+    case "peak_table":
+      return { id, peaks: 10 };
+    case "obw":
+      return { id, mode: "percent", percent: 99 };
+    default:
+      return { id, start, stop };
+  }
+}
 
 export type LimitKind = "upper" | "lower";
 export type LimitInterp = "lin" | "log";
@@ -123,12 +219,349 @@ export interface TraceEntry {
   math_reason?: string; // why the trace's math did not apply to this frame, absent when it did or is off
 }
 
-/** The measurement's result in the `measure` header (doc/measurement.md#measurements). */
+/** One IM3 product and its TOI of a TOI result (doc/measurement.md#measurements). */
+export interface ToiSide {
+  x?: number; // the point the product was read at; absent: outside the span
+  power?: number; // the product's level, in the channel's unit
+  toi?: number; // the side's third-order intercept, in the channel's unit
+  reason: string; // "outside span" when it was not searched, "" otherwise
+}
+
+/** One adjacent channel's result of an ACLR measurement (doc/measurement.md#measurements). */
+export interface AclrBand {
+  offset: number;
+  bandwidth: number;
+  lower_power?: number; // in the channel's unit; absent: the side holds no point
+  lower_ratio?: number; // dBc against the main channel
+  upper_power?: number;
+  upper_ratio?: number; // dBc
+}
+
+/** One harmonic of a harmonics result (doc/measurement.md#measurements). */
+export interface HarmonicEntry {
+  n: number;
+  x?: number; // the point the level was read at; absent: outside the span
+  level?: number; // against the fundamental, dBc
+  reason: string; // "outside span" when it was not searched, "" otherwise
+}
+
+/** One peak of a peak table result (doc/measurement.md#measurements). */
+export interface PeakEntry {
+  x: number;
+  y: number; // in the channel's unit
+}
+
+/** The measurement's result in the `measure` header (doc/measurement.md#measurements); the fields each kind fills are named there. */
 export interface MeasurementReadout {
   id: string;
-  value?: number; // absent when the frame gives no result
-  unit: string; // the channel's unit
+  value?: number; // the headline result; absent when the frame gives none
+  unit: string; // the unit of value: the channel's unit, the frame's x unit (obw), dB (cnr)
   warnings: string[];
+  density?: number; // channel_power: the power per Hz; cnr: the noise density, in the unit per Hz
+  adjacent?: AclrBand[]; // aclr: one entry per adjacent channel, in the settings' order
+  lower?: number; // obw: the lower edge, in the frame's x unit
+  upper?: number; // obw: the upper edge
+  centre?: number; // obw: the middle of the edges
+  offset?: number; // obw: the centre's offset from the span's centre
+  carrier?: number; // cnr: the carrier power, in the channel's unit
+  noise?: number; // cnr: the noise band's power, in the channel's unit
+  cn0?: number; // cnr: C/N0, dB
+  fundamental_x?: number; // harmonics: the fundamental's x, in the frame's x unit
+  harmonics?: HarmonicEntry[]; // harmonics: one entry per harmonic, n = 2..count in order
+  thd_percent?: number; // harmonics: THD in %; absent with no harmonic in the span
+  thd_db?: number; // harmonics: THD in dB
+  tone1_x?: number; // toi: the first tone's x, in the frame's x unit
+  tone1_power?: number; // toi: the first tone's level, in the channel's unit
+  tone2_x?: number;
+  tone2_power?: number;
+  im3_lower?: ToiSide; // toi: the lower product 2·f_low − f_high and its TOI
+  im3_upper?: ToiSide; // toi: the upper product 2·f_high − f_low and its TOI
+  peaks?: PeakEntry[]; // peak_table: the peaks, highest first
+}
+
+/** One row of the measurement's result table in the Measure chip (doc/webui.md#layer-2): its text carries the unit. */
+export interface MeasurementRow {
+  label: string;
+  value: string;
+}
+
+/** A number as the result table shows it: the prefix that keeps the mantissa in 1..999, then the unit. */
+function quantity(value: number, unit: string): string {
+  const parts = formatParts(value, unit);
+  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+}
+
+/** An x value as the result table shows it: the SI unit that keeps the mantissa in 1..999, then the unit. */
+function siText(value: number, unit: string): string {
+  const parts = formatSI(value, unit);
+  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+}
+
+/**
+ * The rows of the measurement's result table (doc/measurement.md#measurements): one row per result field of the
+ * kind, the headline value itself staying in the chip's value row.
+ *
+ * @param readout the frame's measurement result, or null when the frame carries none
+ * @param xUnit the frame's x unit, for the x values
+ * @param levelUnit the frame's channel unit, for the CNR's carrier, noise and density
+ *
+ * @return the rows, empty when there is no result
+ */
+export function measurementRows(readout: MeasurementReadout | null, xUnit: string, levelUnit: string): MeasurementRow[] {
+  if (readout === null) {
+    return [];
+  }
+  const rows: MeasurementRow[] = [];
+  switch (readout.id) {
+    case "channel_power": {
+      if (readout.density !== undefined) {
+        rows.push({ label: "Density", value: quantity(readout.density, `${readout.unit}/Hz`) });
+      }
+      break;
+    }
+    case "aclr": {
+      (readout.adjacent ?? []).forEach((band, index) => {
+        const name = `A${index + 1}`;
+        for (const [side, power, ratio] of [
+          ["lower", band.lower_power, band.lower_ratio],
+          ["upper", band.upper_power, band.upper_ratio],
+        ] as const) {
+          rows.push({
+            label: `${name} ${side}`,
+            value: power === undefined ? "no points" : `${quantity(power, readout.unit)} / ${ratio === undefined ? "" : quantity(ratio, "dBc")}`,
+          });
+        }
+      });
+      break;
+    }
+    case "obw": {
+      for (const [label, value] of [
+        ["Lower", readout.lower],
+        ["Upper", readout.upper],
+        ["Centre", readout.centre],
+        ["Offset", readout.offset],
+      ] as const) {
+        if (value !== undefined) {
+          rows.push({ label, value: siText(value, xUnit) });
+        }
+      }
+      break;
+    }
+    case "cnr": {
+      if (readout.carrier !== undefined) {
+        rows.push({ label: "Carrier", value: quantity(readout.carrier, levelUnit) });
+      }
+      if (readout.noise !== undefined) {
+        rows.push({ label: "Noise power", value: quantity(readout.noise, levelUnit) });
+      }
+      if (readout.density !== undefined) {
+        rows.push({ label: "Noise density", value: quantity(readout.density, `${levelUnit}/Hz`) });
+      }
+      if (readout.cn0 !== undefined) {
+        rows.push({ label: "C/N0", value: quantity(readout.cn0, "dB") });
+      }
+      break;
+    }
+    case "harmonics": {
+      if (readout.fundamental_x !== undefined) {
+        rows.push({ label: "f0", value: siText(readout.fundamental_x, xUnit) });
+      }
+      for (const harmonic of readout.harmonics ?? []) {
+        rows.push({
+          label: `H${harmonic.n}`,
+          value:
+            harmonic.x !== undefined && harmonic.level !== undefined
+              ? `${siText(harmonic.x, xUnit)} / ${quantity(harmonic.level, "dBc")}`
+              : harmonic.reason,
+        });
+      }
+      if (readout.thd_percent !== undefined) {
+        rows.push({ label: "THD", value: quantity(readout.thd_percent, "%") });
+      }
+      if (readout.thd_db !== undefined) {
+        rows.push({ label: "THD", value: quantity(readout.thd_db, "dB") });
+      }
+      break;
+    }
+    case "toi": {
+      for (const [label, x, power] of [
+        ["Tone 1", readout.tone1_x, readout.tone1_power],
+        ["Tone 2", readout.tone2_x, readout.tone2_power],
+      ] as const) {
+        if (x !== undefined && power !== undefined) {
+          rows.push({ label, value: `${siText(x, xUnit)} / ${quantity(power, readout.unit)}` });
+        }
+      }
+      for (const [label, side] of [
+        ["IM3 lower", readout.im3_lower],
+        ["IM3 upper", readout.im3_upper],
+      ] as const) {
+        if (side === undefined) {
+          continue;
+        }
+        rows.push({
+          label,
+          value:
+            side.x !== undefined && side.power !== undefined
+              ? `${siText(side.x, xUnit)} / ${quantity(side.power, readout.unit)}`
+              : side.reason,
+        });
+        if (side.toi !== undefined) {
+          rows.push({ label: `TOI ${label.slice(4)}`, value: quantity(side.toi, readout.unit) });
+        }
+      }
+      break;
+    }
+    case "peak_table": {
+      (readout.peaks ?? []).forEach((peak, index) => {
+        rows.push({ label: `P${index + 1}`, value: `${siText(peak.x, xUnit)} / ${quantity(peak.y, readout.unit)}` });
+      });
+      break;
+    }
+  }
+  return rows;
+}
+
+/** The readout corner's measurement line (doc/webui.md#layer-2): the headline value, or the warnings without one. */
+export interface MeasurementHeadline {
+  label: string;
+  value: string;
+  unit: string;
+  warnings: string; // the warnings joined with "; ", "" when none
+}
+
+/** The corner's label of each measurement kind. */
+const headline_labels: Record<string, string> = {
+  channel_power: "Channel power",
+  aclr: "ACLR",
+  obw: "OBW",
+  cnr: "C/N",
+  harmonics: "Harmonics",
+  toi: "TOI",
+  peak_table: "Peaks",
+};
+
+/**
+ * The readout corner's line of a measurement result (doc/webui.md#layer-2).
+ *
+ * @param readout the frame's measurement result, or null when the frame carries none
+ *
+ * @return the line, or null
+ */
+export function measurementHeadline(readout: MeasurementReadout | null): MeasurementHeadline | null {
+  if (readout === null) {
+    return null;
+  }
+  // An x-unit value reads in the SI unit that keeps the mantissa short; a level keeps one decimal.
+  const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? formatSI(readout.value, readout.unit) : null;
+  return {
+    label: headline_labels[readout.id] ?? readout.id,
+    value: readout.value === undefined ? "" : parts === null ? commaNumber(readout.value.toFixed(1)) : parts.mantissa,
+    unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
+    warnings: readout.warnings.join("; "),
+  };
+}
+
+/** The measurement's geometry on the plot (doc/webui.md#layer-2): shaded bands, vertical lines and labelled marks, the x in the frame's x unit. */
+export interface MeasurementArt {
+  bands: { from: number; to: number }[];
+  lines: { x: number }[];
+  marks: { x: number; y: number; label: string }[];
+}
+
+/**
+ * A level `dbc` dB above a base level, in the unit the plot draws in: the sum on a dB scale, the power or the
+ * voltage ratio on the linear scales.
+ */
+function atLevel(base: number, dbC: number, unit: string): number {
+  if (unit.startsWith("dB")) {
+    return base + dbC;
+  }
+  return unit === "V" ? base * Math.pow(10, dbC / 20) : base * Math.pow(10, dbC / 10);
+}
+
+/**
+ * The geometry a measurement draws beside the trace (doc/webui.md#layer-2): the channel bands of channel power,
+ * ACLR and CNR, the OBW edges as lines, and the fundamental, the harmonics in the span, the tones, the IM3 products
+ * in the span and the peaks as labelled marks. The browser draws the geometry; the numbers are the server's.
+ *
+ * @param readout the frame's measurement result, or null when the frame carries none
+ * @param setting the stream's measurement settings, or undefined when none is set
+ *
+ * @return the geometry, or null when there is no measurement
+ */
+export function measurementArt(readout: MeasurementReadout | null, setting: MeasurementSetting | undefined): MeasurementArt | null {
+  if (readout === null || setting === undefined) {
+    return null;
+  }
+  const art: MeasurementArt = { bands: [], lines: [], marks: [] };
+  const start = setting.start ?? 0;
+  const stop = setting.stop ?? 0;
+  switch (setting.id) {
+    case "channel_power": {
+      art.bands.push({ from: start, to: stop });
+      break;
+    }
+    case "aclr": {
+      const centre = (start + stop) / 2;
+      art.bands.push({ from: start, to: stop });
+      for (const band of setting.adjacent ?? []) {
+        art.bands.push({ from: centre - band.offset - band.bandwidth / 2, to: centre - band.offset + band.bandwidth / 2 });
+        art.bands.push({ from: centre + band.offset - band.bandwidth / 2, to: centre + band.offset + band.bandwidth / 2 });
+      }
+      break;
+    }
+    case "obw": {
+      if (readout.lower !== undefined) {
+        art.lines.push({ x: readout.lower });
+      }
+      if (readout.upper !== undefined) {
+        art.lines.push({ x: readout.upper });
+      }
+      break;
+    }
+    case "cnr": {
+      art.bands.push({ from: start, to: stop });
+      const centre = (start + stop) / 2 + (setting.noise_offset ?? 0);
+      const width = setting.noise_bandwidth ?? 0;
+      art.bands.push({ from: centre - width / 2, to: centre + width / 2 });
+      break;
+    }
+    case "harmonics": {
+      if (readout.fundamental_x !== undefined && readout.value !== undefined) {
+        art.marks.push({ x: readout.fundamental_x, y: readout.value, label: "f0" });
+      }
+      for (const harmonic of readout.harmonics ?? []) {
+        if (harmonic.x !== undefined && harmonic.level !== undefined && readout.value !== undefined) {
+          art.marks.push({ x: harmonic.x, y: atLevel(readout.value, harmonic.level, readout.unit), label: `H${harmonic.n}` });
+        }
+      }
+      break;
+    }
+    case "toi": {
+      for (const [label, x, power] of [
+        ["f1", readout.tone1_x, readout.tone1_power],
+        ["f2", readout.tone2_x, readout.tone2_power],
+      ] as const) {
+        if (x !== undefined && power !== undefined) {
+          art.marks.push({ x, y: power, label });
+        }
+      }
+      for (const side of [readout.im3_lower, readout.im3_upper]) {
+        if (side !== undefined && side.x !== undefined && side.power !== undefined) {
+          art.marks.push({ x: side.x, y: side.power, label: "IM3" });
+        }
+      }
+      break;
+    }
+    case "peak_table": {
+      (readout.peaks ?? []).forEach((peak, index) => {
+        art.marks.push({ x: peak.x, y: peak.y, label: `P${index + 1}` });
+      });
+      break;
+    }
+  }
+  return art;
 }
 
 /** One limit line's entry in the `measure` header's `limits` (doc/protocol.md#layer-2). */

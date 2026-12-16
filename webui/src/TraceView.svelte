@@ -3,7 +3,7 @@
   import uPlot from "uplot";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, measureOfFrame, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MemoryNote, type Readout } from "./lib/measure";
+  import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import TracePlot from "./TracePlot.svelte";
@@ -41,6 +41,8 @@
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   // The limit lines' smallest worst margin for the readout corner (doc/measurement.md#limit-lines).
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
+  // The measurement's headline for the readout corner (doc/webui.md#layer-2).
+  const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null));
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
   // The shown memories named in the provenance line.
@@ -111,6 +113,22 @@
     // trace's, colour 1 when no trace is shown, wrapping within the six (doc/webui.md#layer-2).
     const highest = shown.length === 0 ? 0 : Math.max(...shown);
     const cycleStart = highest === 0 ? 1 : (highest % 6) + 1;
+
+    // The measurement's geometry on the plot (doc/webui.md#layer-2): the bands, lines and marks of the frame's
+    // measurement result, in the plot's x unit; a split plot draws them only on the plot of the trace the measurement
+    // reads — the lowest-numbered non-blank one, the first delivered channel's trace.
+    const art = measurementArt(header?.measurement ?? null, traceSettings.measurement);
+    const firstTrace = header?.traces[0]?.id;
+    const plotArt = (drawn: boolean): MeasurementArt | null => {
+      if (art === null || !drawn) {
+        return null;
+      }
+      return {
+        bands: art.bands.map((band) => ({ from: plotX(band.from, data.xUnit), to: plotX(band.to, data.xUnit) })),
+        lines: art.lines.map((line) => ({ x: plotX(line.x, data.xUnit) })),
+        marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
+      };
+    };
 
     /** The marker points a filter keeps, in the plot's x unit. */
     const points = (keeps: (readout: Readout, setting: MarkerSetting | undefined, channelIndex: number | null) => boolean): PlotMarker[] =>
@@ -242,6 +260,7 @@
         data: unitData,
         axis: axisFor("overlay", unitData),
         markers: points((readout) => memoryDrawn(readout)),
+        art: plotArt(true),
         memoryNames: names(unitData),
         xs,
         readouts,
@@ -293,6 +312,7 @@
             }
             return channelIndex === index || (position === 0 && channelIndex >= entries.length);
           }),
+          art: plotArt(id === firstTrace),
           memoryNames: names(unitData),
           xs,
           readouts,
@@ -393,6 +413,7 @@
         activeId={measure.active(streamId)}
         {frameXUnit}
         limits={limitCorner}
+        measurement={measurementCorner}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={placeAt(unit.trace)}

@@ -523,6 +523,204 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 }
 
 /**
+ * One measurement of measure.set (doc/protocol.md#layer-2): the id and the fields of its kind; a field that is no
+ * number reads as the whole measurement being no measurement, the value rules are the check's.
+ *
+ * @param json the measurement object
+ * @param why the reason when it is refused
+ *
+ * @return the measurement, or nullopt with why set
+ */
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one parser per field keeps every refusal naming its field
+std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &json, std::string &why) {
+  measure::MeasurementSpec spec;
+  constexpr std::string_view no_measurement = "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table";
+  if (!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) ||
+      !read_number(json, "start", spec.start) || !read_number(json, "stop", spec.stop) ||
+      !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
+      !read_number(json, "noise_offset", spec.noise_offset) || !read_number(json, "noise_bandwidth", spec.noise_bandwidth) ||
+      !read_number(json, "window", spec.window)) {
+    why = no_measurement;
+    return std::nullopt;
+  }
+  // The optional numbers read as absent when the field is absent or null.
+  auto const optional_number = [&json](char const *key, std::optional<double> &out) {
+    auto const found = json.find(key);
+    if (found == json.end() || found->is_null()) {
+      return true;
+    }
+    if (!found->is_number()) {
+      return false;
+    }
+    out = found->get<double>();
+    return true;
+  };
+  if (!optional_number("fundamental", spec.fundamental) || !optional_number("tone1", spec.tone1) ||
+      !optional_number("tone2", spec.tone2) || !optional_number("threshold", spec.threshold)) {
+    why = no_measurement;
+    return std::nullopt;
+  }
+  if (auto const count = json.find("count"); count != json.end()) {
+    std::int64_t const value = count->is_number_integer() ? count->get<std::int64_t>() : -1;
+    if (value < 2 || value > 10) {
+      why = "measurement: count is not within 2-10";
+      return std::nullopt;
+    }
+    spec.count = static_cast<std::uint32_t>(value);
+  }
+  if (auto const peaks = json.find("peaks"); peaks != json.end()) {
+    std::int64_t const value = peaks->is_number_integer() ? peaks->get<std::int64_t>() : -1;
+    if (value < 1 || value > 100) {
+      why = "measurement: peaks is not within 1-100";
+      return std::nullopt;
+    }
+    spec.peaks = static_cast<std::uint32_t>(value);
+  }
+  if (auto const adjacent = json.find("adjacent"); adjacent != json.end()) {
+    if (!adjacent->is_array()) {
+      why = "measurement: adjacent is not an array";
+      return std::nullopt;
+    }
+    for (auto const &entry : *adjacent) {
+      double offset = 0;
+      double bandwidth = 0;
+      if (!entry.is_object() || !read_number(entry, "offset", offset) || !read_number(entry, "bandwidth", bandwidth)) {
+        why = "measurement: an adjacent channel is not {offset, bandwidth} numbers";
+        return std::nullopt;
+      }
+      spec.adjacent.push_back(measure::AclrBandSpec{.offset = offset, .bandwidth = bandwidth});
+    }
+  }
+  return spec;
+}
+
+/**
+ * The adjacent channels of an ACLR result as a JSON array (doc/protocol.md#layer-2).
+ *
+ * @param measurement the result
+ *
+ * @return the array
+ */
+nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement) {
+  nlohmann::json adjacent = nlohmann::json::array();
+  for (auto const &band : measurement.adjacent) {
+    nlohmann::json entry{{"offset", band.offset}, {"bandwidth", band.bandwidth}};
+    if (band.lower_power.has_value()) {
+      entry["lower_power"] = band.lower_power.value();
+    }
+    if (band.lower_ratio.has_value()) {
+      entry["lower_ratio"] = band.lower_ratio.value();
+    }
+    if (band.upper_power.has_value()) {
+      entry["upper_power"] = band.upper_power.value();
+    }
+    if (band.upper_ratio.has_value()) {
+      entry["upper_ratio"] = band.upper_ratio.value();
+    }
+    adjacent.push_back(std::move(entry));
+  }
+  return adjacent;
+}
+
+/**
+ * The harmonics of a harmonics result as a JSON array (doc/protocol.md#layer-2).
+ *
+ * @param measurement the result
+ *
+ * @return the array
+ */
+nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
+  nlohmann::json harmonics = nlohmann::json::array();
+  for (auto const &harmonic : measurement.harmonics) {
+    nlohmann::json entry{{"n", harmonic.n}, {"reason", harmonic.reason}};
+    if (harmonic.x.has_value()) {
+      entry["x"] = harmonic.x.value();
+    }
+    if (harmonic.level.has_value()) {
+      entry["level"] = harmonic.level.value();
+    }
+    harmonics.push_back(std::move(entry));
+  }
+  return harmonics;
+}
+
+/**
+ * The two IM3 sides of a TOI result as JSON objects under their keys (doc/protocol.md#layer-2).
+ *
+ * @param out the object to fill
+ * @param measurement the result
+ */
+void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
+  for (auto const &[key, side] : {std::pair{"im3_lower", measurement.im3_lower},
+                                  std::pair{"im3_upper", measurement.im3_upper}}) {
+    nlohmann::json entry{{"reason", side.reason}};
+    if (side.x.has_value()) {
+      entry["x"] = side.x.value();
+    }
+    if (side.power.has_value()) {
+      entry["power"] = side.power.value();
+    }
+    if (side.toi.has_value()) {
+      entry["toi"] = side.toi.value();
+    }
+    out[key] = std::move(entry);
+  }
+}
+
+/**
+ * The JSON of one measurement result (doc/protocol.md#layer-2): the id, the headline value, the unit and the warnings
+ * beside the fields of the result's kind.
+ *
+ * @param measurement the result
+ *
+ * @return the object
+ */
+nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
+  nlohmann::json out{{"id", measurement.id}, {"unit", measurement.unit}, {"warnings", measurement.warnings}};
+  if (measurement.value.has_value()) {
+    out["value"] = measurement.value.value();
+  }
+  if (measurement.density.has_value()) {
+    out["density"] = measurement.density.value();
+  }
+  auto const number = [&out](char const *key, std::optional<double> const &value) {
+    if (value.has_value()) {
+      out[key] = value.value();
+    }
+  };
+  if (measurement.id == "aclr") {
+    out["adjacent"] = aclr_adjacent_json(measurement);
+  } else if (measurement.id == "obw") {
+    number("lower", measurement.lower);
+    number("upper", measurement.upper);
+    number("centre", measurement.centre);
+    number("offset", measurement.offset);
+  } else if (measurement.id == "cnr") {
+    number("carrier", measurement.carrier);
+    number("noise", measurement.noise);
+    number("cn0", measurement.cn0);
+  } else if (measurement.id == "harmonics") {
+    number("fundamental_x", measurement.fundamental_x);
+    out["harmonics"] = harmonics_json(measurement);
+    number("thd_percent", measurement.thd_percent);
+    number("thd_db", measurement.thd_db);
+  } else if (measurement.id == "toi") {
+    number("tone1_x", measurement.tone1_x);
+    number("tone1_power", measurement.tone1_power);
+    number("tone2_x", measurement.tone2_x);
+    number("tone2_power", measurement.tone2_power);
+    toi_sides_json(out, measurement);
+  } else if (measurement.id == "peak_table") {
+    nlohmann::json peaks = nlohmann::json::array();
+    for (auto const &peak : measurement.peaks) {
+      peaks.push_back(nlohmann::json{{"x", peak.x}, {"y", peak.y}});
+    }
+    out["peaks"] = std::move(peaks);
+  }
+  return out;
+}
+
+/**
  * The settings of a measure.set request.
  *
  * @param params the request's params
@@ -593,18 +791,12 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     settings.memory_math = math->get<std::string>();
   }
   if (auto const measurement = params.find("measurement"); measurement != params.end() && !measurement->is_null()) {
-    // The measurement of the stream (doc/measurement.md#measurements); check() refuses an id or edges it does not hold.
-    if (!measurement->is_object()) {
-      why = "measurement is not channel_power";
+    // The measurement of the stream (doc/measurement.md#measurements); check() refuses the value rules.
+    auto const spec = parse_measurement(*measurement, why);
+    if (!spec.has_value()) {
       return std::nullopt;
     }
-    measure::MeasurementSpec spec;
-    if (!read_string(*measurement, "id", spec.id) || !read_number(*measurement, "start", spec.start) ||
-        !read_number(*measurement, "stop", spec.stop)) {
-      why = "measurement is not channel_power";
-      return std::nullopt;
-    }
-    settings.measurement = spec;
+    settings.measurement = spec.value();
   }
   if (auto const limits = params.find("limits"); limits != params.end()) {
     // The stream's limit lines (doc/measurement.md#limit-lines); check() refuses the lines' own rules.
@@ -752,11 +944,7 @@ nlohmann::json measure_header(measure::Result const &result) {
     body["device_trace_mode"] = result.device_trace_mode;
   }
   if (result.measurement.has_value()) {
-    nlohmann::json measurement{{"id", result.measurement->id}, {"unit", result.measurement->unit}, {"warnings", result.measurement->warnings}};
-    if (result.measurement->value.has_value()) {
-      measurement["value"] = result.measurement->value.value();
-    }
-    body["measurement"] = std::move(measurement);
+    body["measurement"] = measurement_json(result.measurement.value());
   }
   if (!result.memory_math.empty()) {
     body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
