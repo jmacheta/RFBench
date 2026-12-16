@@ -576,6 +576,7 @@ and `TRAC:DATA? TRACE2`. Per write: the entries' commands and one network analyz
 
 - **Settings persist between sessions** (§2b). The sweep time is coupled: 0.25 s at span 10 MHz with RBW 100 kHz, 0.02 s at 2 MHz with RBW 30 kHz (`fsh_spectrum.jsonl`
   lines 22, 69); v1's minimum 0.069 s does not hold for auto (M3: 0.02 s in auto at 2 and 2.5 MHz with RBW 30 kHz, 0.022 s at 4 MHz; manual 0.01 s is refused, 0.1 s is accepted in zero span).
+- **Maximum input level.** `max_input_level` is the R&S FSH data sheet's (v32.00, 5214.0482.22) "Maximum permissible input level", CW RF power: +30 dBm when the RF attenuation is 10 dB or more, +20 dBm below 10 dB. It follows the attenuation the instrument holds, `attenuation.auto` included, and is carried by the analyzer mode only.
 - **Detector and trace mode.** None of the four trace modes changes the detector (M8: from `NEG` and from `RMS`). `DET?` answers `APE`, `POS`, `NEG`, `SAMP`, `RMS` as written (M9).
 - **Level offset.** `DISP:TRAC:Y:RLEV?` includes the offset: reference level −30 dBm with offset 3 dB reads −27 dBm.
 - **Coupling.** With VBW auto on, VBW is 10 × RBW (1 MHz at RBW 100 kHz, 300 kHz at 30 kHz); the sweep time follows RBW and span (RBW 3 kHz at 2 MHz span: 0.223 s).
@@ -847,6 +848,7 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
 | `display.scale`, label Y scale | choice | `log` (`LOG`), `linear` (`LIN`) — the labels Log, Linear; the bench keeps the display range and the reference position writable under `LIN` although the manual fixes them there (§3) | rw | no | | field 25 / `DISP:TRAC:Y:SPAC`; display only — `TRAC:DATA?` keeps the level unit under `LIN` (§3) | Q7k |
 | `display.ref_position`, label Reference position | real, % | 0 to 10 (the manual says 1–10; the bench takes 0 and rounds to whole numbers, refuses 11 with −222, §3) | rw | no | | field 24 / `DISP:TRAC:Y:RPOS`; display only (§3) | Q7k |
 | `attenuation`, `attenuation.auto` | real, dB; boolean | 0 to 40, step 5 (v1; the same with the preamp, M2) | rw | yes | `spectrum.attenuation` | fields 12, 13 / `INP:ATT`, `INP:ATT:AUTO` | P7a |
+| `max_input_level` | real, dBm | 30 or 20 by the rule of §3 (Maximum input level) | r | no | `device.max_input_level` | derived from field 12 of the settings query; the analyzer mode only | Q17b |
 | `preamp` | boolean | | rw | yes | `spectrum.preamp` | field 14 / `INP:GAIN:STAT` | P7a |
 | `sweep_time`, `sweep_time.auto` | real, s; boolean | min 0.02 s in auto, manual below 0.02 s refused (M3), max 1000 (v1) | rw | yes | `spectrum.sweep_time` | fields 15, 16 / `SWE:TIME`, `SWE:TIME:AUTO` | P7a |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; false: `INIT:CONT OFF` while sweeping, measures only when armed; true: `acquire` reads the continuously running sweep (§2d) | P7a |

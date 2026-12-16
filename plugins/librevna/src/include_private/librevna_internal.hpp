@@ -41,6 +41,7 @@ constexpr std::chrono::milliseconds read_pass_limit{50};    // the read pass of 
 constexpr std::chrono::milliseconds observation_window{100}; // the passive look at open (librevna.md §2b)
 constexpr std::int64_t analyzer_points = 1001;              // the analyzer's default point count (GUI librevnadriver.cpp:556)
 constexpr std::int64_t max_average_count = 65535;
+constexpr double max_input_level_dbm = 10.0;                // the user manual's limit on every port (librevna.md §3)
 constexpr std::int64_t max_acquisition_limit = 65535;       // acquisition.limit counts frames in an int16-sized range
 constexpr std::uint16_t usb_vendor_id = 0x1209;
 constexpr std::uint16_t usb_product_id = 0x4121;

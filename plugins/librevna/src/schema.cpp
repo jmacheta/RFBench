@@ -113,6 +113,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   add(read_only(param("status.pll_unlocked", "PLL unlocked", Type::boolean, "", "", false), "A PLL of the LibreVNA is not locked."));
   add(read_only(param("status.level_error", "Output level error", Type::boolean, "", "", false), "The LibreVNA cannot reach the output level."));
   add(read_only(param("status.adc_overload", "ADC overload", Type::boolean, "", "", false), "An input of the LibreVNA is overloaded."));
+  add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level", false),
+                "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
 
   // The Q7d/Q7e values and settings every mode carries (librevna.md §4): the three temperatures of every status
   // packet, the reference in and out, and the stored corrections the reads fetch.
@@ -447,6 +449,9 @@ Value LibreVnaDevice::value_of(Id const &id) const {
   }
   if (id == "status.adc_overload") {
     return adc_overload;
+  }
+  if (id == "max_input_level") {
+    return max_input_level_dbm;
   }
   if (id == "generator.level") {
     if (mode == Mode::vna) {

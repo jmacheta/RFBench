@@ -57,6 +57,21 @@ TEST(LibreVna, ALibreVnaOpenSendsNothingThatChangesState) {
   EXPECT_EQ(session.device->schema().device_label, "LibreVNA 1 Rev.B (firmware 1.6.5)");
 }
 
+// Q17b (librevna.md §3): the user manual's +10 dBm limit, a read-only parameter with the tag, from the open on.
+TEST(LibreVna, ALibreVnaReportsTenDbmAsItsMaximumInput) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const schema = session.device->schema();
+  auto const *found = find_parameter(schema, "max_input_level");
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->tag, "device.max_input_level");
+  EXPECT_EQ(found->access, rfbench::device::Access::read);
+  EXPECT_FALSE(found->shapes_data);
+  auto const values = session.read({"max_input_level"});
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(values.value(), "max_input_level")), 10.0);
+}
+
 TEST(LibreVna, ALibreVnaRefusesADeviceWithAnotherProtocolVersion) {
   Session session;
   session.fake->protocol_version = 13;

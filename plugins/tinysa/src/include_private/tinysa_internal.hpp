@@ -56,6 +56,7 @@ struct ModelInfo {
   double generator_f_max_hz = 0; // the low output's highest frequency, where its level is specified (§4)
   double generator_level_min_dbm = 0;
   double generator_level_max_dbm = 0;
+  double max_input_dbm = 0; // the absolute maximum input level at 0 dB internal attenuation (tinysa.md §3)
 };
 
 // The §2a table as the document lists it: the frequency range and the points of each model.
@@ -76,6 +77,10 @@ constexpr double generator_level_max_dbm = -19.0;
 constexpr double generator_basic_level_min_dbm = -76.0;
 constexpr double generator_basic_level_max_dbm = -7.0;
 
+// The maximum safe input per model (tinysa.md §3): the data sheets' absolute maximum, used at every attenuation.
+constexpr double ultra_max_input_dbm = 6.0;
+constexpr double basic_max_input_dbm = 10.0;
+
 // The RBW ladders in kHz. NOLINT: naming every step of a documented ladder would say less than the values themselves.
 // NOLINTNEXTLINE(readability-magic-numbers) the §2a ladder of the Ultras as the document lists it
 constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 300, 600, 850};
@@ -86,13 +91,13 @@ inline ModelInfo model_info(Model model) {
   switch (model) {
   case Model::ultra_zs407:
     return {0, zs407_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_zs407_max_hz,
-            generator_level_min_dbm, generator_level_max_dbm};
+            generator_level_min_dbm, generator_level_max_dbm, ultra_max_input_dbm};
   case Model::ultra_other:
     return {0, ultra_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_ultra_other_max_hz,
-            generator_level_min_dbm, generator_level_max_dbm};
+            generator_level_min_dbm, generator_level_max_dbm, ultra_max_input_dbm};
   case Model::basic:
     return {basic_min_hz, basic_max_hz, basic_points, {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
-            generator_basic_max_hz, generator_basic_level_min_dbm, generator_basic_level_max_dbm};
+            generator_basic_max_hz, generator_basic_level_min_dbm, generator_basic_level_max_dbm, basic_max_input_dbm};
   }
   return {};
 }

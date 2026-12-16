@@ -174,8 +174,8 @@ The device measures one RX stream; the plugin delivers it as two streams from th
 `iq` and `trace` frames made from that block, and — when any block of a zero-span sweep or of a stepped sweep clipped —
 that sweep's frame, carry `overload` (device model §6; the web UI's OVLD badge, webui.md). The check runs on the buffer
 the frames are made from, so it covers both wire formats: `CF32` is normalised to 1.0, and the `CS16` path divides by
-the module's full scale 2048 before the same 0.99 threshold (§6d); the SDRs carry no `device.max_input_level` — their
-levels are dBFS, uncalibrated to the input (device model §5).
+the module's full scale 2048 before the same 0.99 threshold (§6d). The `trace` stream's levels are dBFS, uncalibrated to the
+input, so the layer-2 input warning (device model §5) does not act on them; `max_input_level` (§4) is information.
 
 `acquire(sink)` repeats: read one block of `N` complex samples with `read_stream` (timeout 50 ms, so a stop is seen within
 ~50 ms); deliver the `iq` frame; when the stream time has moved on by at least 1/30 s since the last trace frame, window, FFT
@@ -410,6 +410,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `channel` | integer | 0 to `numChannels(RX)−1`, default 0 | rw | yes | | the channel in use / re-setup on it | P5i |
 | `trace.fft_size` | integer | powers of two 256–16384 | r | yes | | plugin copy / — (derived from the RBW, §3b step 5) | P5i, P5s1, P5t-r1 |
 | `trace.window` | choice | `rectangle`, `hann`, `blackman_harris`, default `rectangle` | rw | yes | | plugin copy / plugin copy | P5i |
+| `max_input_level` | real, dBm | 10 for the `lime` driver, 2.5 for `plutosdr`; absent for any other driver | r | no | `device.max_input_level` | the driver the device was opened with: the LimeSDR-USB's "Max. Safe Rx Input Power: 10 dBm (absolute maximum)" (MyriadRF LimeSDR-USB docs); the AD9361 data sheet Rev. D, Absolute Maximum Ratings, "RF Inputs (Peak Power) 2.5 dBm" (the AD9363 shares the RX front end) | Q17b |
 | `info.driver`, `info.hardware`, `info.serial`, `info.name` | text | | r | no | | `getDriverKey`, `getHardwareKey`, `hardware_info` at open | P5i |
 | stream `iq` | iq; channel `rx[1]`, complex vs s | | | | | `read_stream` | P5i |
 | stream `trace` | trace; channel `trace[1]`, dBFS vs Hz | | | | | FFT of `read_stream` | P5i |

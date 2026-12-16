@@ -200,12 +200,15 @@ struct WriteState {
 // thread; no locks inside (§4.1).
 class SoapyDevice final : public device::Device {
 public:
-  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, device::Clock const *clock);
+  SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *clock);
   ~SoapyDevice() override;
   SoapyDevice(SoapyDevice const &) = delete;
   SoapyDevice &operator=(SoapyDevice const &) = delete;
 
   device::Result<void> initialize(device::Progress &progress);
+
+  // The maximum safe input level of the driver's SDR in dBm (§4); nothing for a driver without a documented one.
+  [[nodiscard]] std::optional<double> max_input_level_dbm() const;
 
   device::Schema schema() override { return built_schema; }
   device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
@@ -331,6 +334,7 @@ private:
   // The RX wire format this device sets up (§6d); the CS16 path converts the module's int16 blocks by cs16_full_scale.
   std::string stream_format;
   bool cs16 = false;
+  std::string driver; // the SoapySDR driver the device was made with; it selects max_input_level (§4)
 
   // identity and ranges, read at open (§2c)
   std::string driver_key;

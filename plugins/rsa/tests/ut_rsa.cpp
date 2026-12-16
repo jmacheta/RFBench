@@ -1106,6 +1106,30 @@ TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWri
   EXPECT_DOUBLE_EQ(fake().attenuator, -10.0);
 }
 
+// Q17b (rsa.md §3): max_input_level is the data sheet's rule of the attenuation and the center the device holds; a write
+// that moves the rule's inputs reports the new value.
+TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
+  open();
+  auto const maximum = [&] { return std::get<double>(values({Id{"max_input_level"}}).at(0).second); };
+  EXPECT_DOUBLE_EQ(maximum(), 20.0) << "auto attenuation reads 0 dB at open";
+  auto report = written({{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{30.0}}});
+  ASSERT_NE(find(report.changed, "max_input_level"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "max_input_level")), 33.0);
+  EXPECT_DOUBLE_EQ(maximum(), 33.0);
+  report = written({{Id{"attenuation"}, Value{10.0}}});
+  ASSERT_NE(find(report.changed, "max_input_level"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "max_input_level")), 20.0);
+  report = written({{Id{"sweep.center"}, Value{5e6}}, {Id{"attenuation"}, Value{30.0}}});
+  ASSERT_NE(find(report.changed, "max_input_level"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "max_input_level")), 13.0) << "below 10 MHz the lowest rating applies";
+  auto const &parameters = dev().schema().parameters;
+  auto const found = std::ranges::find(parameters, Id{"max_input_level"}, &Parameter::id);
+  ASSERT_NE(found, parameters.end());
+  EXPECT_EQ(found->tag, "device.max_input_level");
+  EXPECT_EQ(found->access, Access::read);
+  EXPECT_FALSE(found->shapes_data);
+}
+
 TEST_F(Rsa, ARsaWriteSendsSetSettingsAfterSetCenterFreqWhateverTheEntryOrder) {
   open();
   fake().clear_calls();

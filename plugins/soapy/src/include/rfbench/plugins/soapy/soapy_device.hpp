@@ -55,12 +55,15 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
  * @param clock the time source of every interval of the plugin
  * @param stream_format the wire format of the RX stream the driver uses (doc/plugins/soapy.md §6d); "CF32" — the
  * measurements of §5 and §6d found no format that beats it on either driver
+ * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input level
+ * (doc/plugins/soapy.md §4), and a driver without a documented one carries none
  *
  * @return the open device, or why it could not be opened
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host,
                                                                          device::Progress &progress, device::Clock const &clock,
-                                                                         std::string const &stream_format = "CF32");
+                                                                         std::string const &stream_format = "CF32",
+                                                                         std::string const &driver = "");
 
 // The driver of the soapy plugin: name "soapy"; discover enumerates only the drivers in its list ("lime", "plutosdr") with
 // SoapySDR::Device::enumerate("driver=<name>"), never an unfiltered enumerate; open parses

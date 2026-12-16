@@ -83,12 +83,12 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
 // The ids of the parameters, in schema order (fsh.md §4).
-constexpr std::array<std::string_view, 48> readable{
+constexpr std::array<std::string_view, 49> readable{
     "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
     "freq.offset",   "sweep.center_step",   "rbw",              "rbw.auto",         "vbw",           "vbw.auto",
     "detector",      "trace[1].mode",       "trace[1].average_count", "unit.power", "ref_level",     "ref_level.offset",
     "display.range", "display.scale",       "display.ref_position", "attenuation",  "attenuation.auto",
-    "preamp",        "sweep_time",          "sweep_time.auto",  "continuous",
+    "max_input_level", "preamp",        "sweep_time",       "sweep_time.auto",  "continuous",
     "trigger.source", "trigger.level",      "trigger.slope",    "input_impedance",  "clock.source",
     "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
     "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",

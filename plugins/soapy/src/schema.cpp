@@ -19,7 +19,22 @@ namespace {
 // The FFT sizes the trace parameter takes, powers of two; the derived size stays inside them (doc/plugins/soapy.md §3b).
 constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8192, 16384};
 
+// The maximum safe RX input levels of the two drivers' SDRs (§4): the LimeSDR-USB's and the AD9361 data sheet's peak
+// rating, which the AD9363 shares.
+constexpr double lime_max_input_dbm = 10.0;
+constexpr double plutosdr_max_input_dbm = 2.5;
+
 } // namespace
+
+std::optional<double> SoapyDevice::max_input_level_dbm() const {
+  if (driver == "lime") {
+    return lime_max_input_dbm;
+  }
+  if (driver == "plutosdr") {
+    return plutosdr_max_input_dbm;
+  }
+  return std::nullopt;
+}
 
 void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
   Schema schema;
@@ -265,6 +280,12 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
                      Choice{.id = "blackman_harris", .label = "Blackman-Harris", .tag_value = ""}};
     list.push_back(std::move(param));
   }
+  if (max_input_level_dbm().has_value()) {
+    auto param = make("max_input_level", "Max input level", "the maximum safe input level of the driver's SDR, its data sheet's limit (§4).",
+                      Type::real, "dBm", false, "device.max_input_level");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
   for (auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"},
                                   std::pair{"info.serial", "Serial"}, std::pair{"info.name", "Name"}}) {
     auto param = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
@@ -456,6 +477,9 @@ Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability
       return Value{std::string{"blackman_harris"}};
     }
     return Value{};
+  }
+  if (id == "max_input_level") {
+    return max_input_level_dbm().has_value() ? Value{*max_input_level_dbm()} : Value{};
   }
   if (id == "info.driver") {
     return Value{driver_key};

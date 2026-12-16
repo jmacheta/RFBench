@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1279,6 +1280,37 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
   auto device = open_tinysa(std::make_unique<DrainStream>(), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
+}
+
+// Q17b (tinysa.md §3): max_input_level reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
+TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
+  for (auto const &[version, info, expected_dbm] :
+       {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
+    auto stream = std::make_unique<ScriptedStream>();
+    stream->answers = {{"", "?\r\n"},
+                       {"version", std::string{"version\r\n"} + version + "\r\n"},
+                       {"info", std::string{"info\r\n"} + info + "\r\n"},
+                       {"sweep", "sweep\r\n88000000 108000000 290\r\n"},
+                       {"rbw", "rbw\r\n100kHz\r\n"},
+                       {"attenuate", "attenuate\r\n30\r\n"},
+                       {"sweeptime", "sweeptime\r\n192ms\r\n"},
+                       {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+                       {"vbat", "vbat\r\n4275 mV\r\n"},
+                       {"status", "status\r\nready\r\n"}};
+    QuietHost host;
+    TestProgress progress;
+    auto device = open_tinysa(std::move(stream), host, progress);
+    ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+    auto const &parameters = (*device)->schema().parameters;
+    auto const found = std::ranges::find(parameters, Id{"max_input_level"}, &Parameter::id);
+    ASSERT_NE(found, parameters.end());
+    EXPECT_EQ(found->tag, "device.max_input_level");
+    EXPECT_EQ(found->access, Access::read);
+    EXPECT_FALSE(found->shapes_data);
+    auto const values = (*device)->read({Id{"max_input_level"}}, progress);
+    ASSERT_TRUE(values.has_value()) << values.error().message;
+    EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), expected_dbm) << info;
+  }
 }
 
 // Q7a (tinysa.md §2b): the `{}` an aborted scan flushes rides the first reply after the discard — ahead of a value or

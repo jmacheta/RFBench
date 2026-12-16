@@ -40,6 +40,13 @@ using WallTime = std::chrono::system_clock::time_point;
 constexpr double min_ref_level_dbm = -130.0;
 constexpr double max_ref_level_dbm = 30.0;
 constexpr double max_attenuation_db = 51.0;
+// The maximum safe input power of the RSA500A data sheet (rsa.md §3): +33 dBm from 20 dB attenuation up, +20 dBm below it,
+// and +13 dBm below 10 MHz whatever the attenuation.
+constexpr double safe_input_high_dbm = 33.0;
+constexpr double safe_input_low_attenuation_dbm = 20.0;
+constexpr double safe_input_low_frequency_dbm = 13.0;
+constexpr double safe_input_min_attenuation_db = 20.0;
+constexpr double safe_input_min_center_hz = 10e6;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
 // The axes of the position (device model §5 Position), in degrees.
@@ -267,6 +274,7 @@ inline GroupFlags groups_of(std::string_view id) {
       {"attenuation.auto", attenuation_auto_group},
       {"attenuation", attenuation_group},
       {"preamp", preamp_group},
+      {"max_input_level", center_group | attenuation_group},
       {"detector", detector_group},
       {"trace[2].enabled", detector_group},
       {"trace[2].detector", detector_group},

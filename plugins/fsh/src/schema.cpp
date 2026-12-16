@@ -32,6 +32,10 @@ constexpr double max_level_offset_db = 200;          // the ref_level.offset ran
 constexpr double max_display_range_db = 150;         // the display.range range
 constexpr double max_attenuation_db = 40;            // the highest input attenuation (fsh.md §4)
 constexpr double attenuation_step_db = 5;            // the attenuation steps
+// The maximum permissible CW input of the data sheet (fsh.md §3): +30 dBm from 10 dB attenuation up, +20 dBm below it.
+constexpr double safe_input_high_dbm = 30;
+constexpr double safe_input_low_dbm = 20;
+constexpr double safe_input_min_attenuation_db = 10;
 constexpr double max_sweep_count = 999;              // the trace[1].average_count range
 constexpr double ref_level_range_min_dbm = -120;     // the bottom of the ref_level range in dBm (fsh.md §4)
 constexpr double ref_level_range_max_dbm = 30;       // the top of the ref_level range in dBm (fsh.md §4)
@@ -290,6 +294,10 @@ Value FshDevice::value_of_spectrum(Id const &id) const {
   }
   if (id == "attenuation.auto") {
     return Value{settings.attenuation_auto};
+  }
+  if (id == "max_input_level") {
+    // fsh.md §3: the data sheet's CW rating follows the attenuation the instrument holds
+    return Value{settings.attenuation_db >= safe_input_min_attenuation_db ? safe_input_high_dbm : safe_input_low_dbm};
   }
   if (id == "preamp") {
     return Value{settings.preamp};
@@ -564,6 +572,11 @@ Schema FshDevice::build_schema() const {
   out.push_back(std::move(attenuation));
   out.push_back(flag_parameter("attenuation.auto", "Attenuation auto", "the FSH picks the attenuation from the reference level.",
                                "", true, "attenuation"));
+  auto max_input = real_parameter("max_input_level", "Max input level",
+                                  "the maximum permissible CW input level of the data sheet; it follows the attenuation.", "dBm",
+                                  "device.max_input_level", false);
+  max_input.access = Access::read;
+  out.push_back(std::move(max_input));
   out.push_back(flag_parameter("preamp", "Preamp", "the preamplifier at the input.", "spectrum.preamp", true));
   auto impedance = real_parameter("input_impedance", "Impedance",
                                   "the nominal input impedance; 75 ohm assumes the RAZ matching pad and corrects the levels.",

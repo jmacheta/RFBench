@@ -93,6 +93,9 @@ Value TinySaDevice::value_of(Id const &id) const { // NOLINT(readability-functio
   if (id == "enbw_ratio") {
     return Value{enbw_ratio};
   }
+  if (id == "max_input_level") {
+    return Value{info().max_input_dbm};
+  }
   if (id == "battery") {
     return Value{battery_v};
   }
@@ -286,6 +289,11 @@ Schema TinySaDevice::build_schema() const {
   enbw.access = Access::read;
   enbw.allowed = {enbw_ratio};
   schema.parameters.push_back(std::move(enbw));
+
+  auto max_input = real("max_input_level", "Max input level", "the maximum safe input level of the model, its data sheet's absolute maximum.",
+                        "dBm", "device.max_input_level", false);
+  max_input.access = Access::read;
+  schema.parameters.push_back(std::move(max_input));
 
   auto battery = real("battery", "Battery", "the battery voltage.", "V", "", false);
   battery.access = Access::read;

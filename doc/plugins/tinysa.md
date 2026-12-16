@@ -241,7 +241,10 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
 - **No overload flag.** The tinySA's firmware reports no overload: none of the answers its shell gives (§2) says anything
   about an overloaded input — `status` answers the run state — so there is nothing the plugin could read without a
   command of the never-send list or an unprobed one. Its frames therefore never carry `overload` (device model §6), and
-  the device carries no `device.max_input_level`: no damage level is documented in the repository (device model §5).
+  the device carries `device.max_input_level` (below).
+- **Maximum input level.** `max_input_level` is +6 dBm on the Ultra and Ultra+ (`tinySA4`) and +10 dBm on the Basic, by the model §2a
+  detects: the absolute maximum at 0 dB internal attenuation (tinysa.org wiki TinySA4.Comparison and TinySA4.Specification; the
+  tinySA user manual), used at every attenuation as the conservative value.
 - The device reports no LNA state, no spur-removal state and no auto state: `lna` and `spur` print only their usage, and
   `rbw` and `attenuate` print the resolved value in auto and in manual alike. The plugin reports the last value it wrote
   for `preamp` and `spur_removal`, and holds no value for `rbw.auto` and `attenuation.auto` until a write sets them (§2b).
@@ -282,6 +285,7 @@ chip.
 | `display.range` | real, dB | 5–200, coerced to the nearest limit outside (device model §4.2); the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
 | `trace[1].mode` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) — the id is the one device model §5 fixes for the tag; the P3 row called it `trace[1].calc`, the device's command name | `calc 1` (the usage line and the current mode in caps) / `calc 1 <m>`; the device's display mode — `scanraw` output is unaffected (bench 2026-12-14, §2); no value until the first read or a write (§2c) | P3 row, Q7a |
 | `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
+| `max_input_level` | real, dBm | 6 (Ultra, Ultra+), 10 (Basic); §3 | r | no | `device.max_input_level` | the model's constant | Q17b |
 | `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
 | `status` | text | | r | no | | `status` | P3 |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` | plugin copy; false: `acquire` scans only when armed | P3 |

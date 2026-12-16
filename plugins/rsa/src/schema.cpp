@@ -98,6 +98,13 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
   if (id == "attenuation") {
     return Value{read_back.attenuation_db};
   }
+  if (id == "max_input_level") {
+    // rsa.md §3: the data sheet's rule follows the attenuation the device holds (auto included) and the center
+    if (read_back.center_hz < safe_input_min_center_hz) {
+      return Value{safe_input_low_frequency_dbm};
+    }
+    return Value{read_back.attenuation_db >= safe_input_min_attenuation_db ? safe_input_high_dbm : safe_input_low_attenuation_dbm};
+  }
   if (id == "preamp") {
     return Value{read_back.preamp};
   }
@@ -482,6 +489,8 @@ Schema RsaDevice::build_schema() const {
                           Access::read_write, "dB", true, "spectrum.attenuation");
   attenuation.ranges = {Range{.min = 0, .max = max_attenuation_db, .step = 1}};
   list.push_back(std::move(attenuation));
+  list.push_back(make("max_input_level", "Max input level", "the maximum safe input power of the data sheet; it follows the attenuation and the center.",
+                      Type::real, Access::read, "dBm", false, "device.max_input_level"));
   list.push_back(make("preamp", "Preamp", "the RF preamplifier; it lowers the noise floor by about 20 dB (not below a reference level of -50 dBm).",
                       Type::boolean, Access::read_write, "", true, "spectrum.preamp"));
   auto detector = make("detector", "Detector", "what trace 1 holds per point; RMS is the library's AverageVRMS (the RMS of the voltage).",

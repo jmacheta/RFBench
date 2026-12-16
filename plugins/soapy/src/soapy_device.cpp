@@ -143,8 +143,10 @@ Found found_entry(std::map<std::string, std::string> const &info, std::string co
 
 } // namespace
 
-SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, device::Clock const *host_clock)
-  : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), clock(host_clock) {}
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the wire format and the driver are strings the one caller names in order
+SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name,
+                         device::Clock const *host_clock)
+  : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)), clock(host_clock) {}
 
 SoapyDevice::~SoapyDevice() {
   // No blocking wait: deactivate and close the stream and let the Soapy interface release the device (§2c).
@@ -415,8 +417,8 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
 }
 
 Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, [[maybe_unused]] Host &host, Progress &progress,
-                                           Clock const &clock, std::string const &stream_format) {
-  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, &clock);
+                                           Clock const &clock, std::string const &stream_format, std::string const &driver) {
+  auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, driver, &clock);
   progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
   auto const initialized = device->initialize(progress);
   progress.not_busy();
@@ -507,7 +509,7 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   // The RX wire format this driver keeps, decided by the measurements of soapy.md §5 and §6d.
   auto const format_it = stream_formats.find(driver);
   std::string const stream_format = format_it != stream_formats.end() ? format_it->second : std::string{"CF32"};
-  return open_soapy(std::move(*sdr), host, progress, clock, stream_format);
+  return open_soapy(std::move(*sdr), host, progress, clock, stream_format, driver);
 }
 
 } // namespace rfbench::plugins::soapy

@@ -407,6 +407,8 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
 
 ## 3. Quirks
 
+- **Maximum input level.** `max_input_level` is +10 dBm on every port (LibreVNA user manual, 2022-10: "do not apply a signal with more than +10 dBm"); the
+  ports have no input protection. The parameter is read-only and carried in every mode.
 - **The device reports no settings and no mode.** Every value the web UI shows besides the status comes from the plugin's copy of what it sent;
   `mode` is the mode of the last settings packet (or the observation at open), `sweeping` the plugin's run flag. The interface is claimed exclusively
   (§2), so a settings packet from another program can only come from a session that claimed the device after this one closed it — and that session's
@@ -462,6 +464,7 @@ The ids, kinds, units, tags and streams follow the device model §5 spellings; t
 | `firmware`, `hardware` | text | e.g. `1.6.5`, `1 Rev.B` | r | no | | `DeviceInfo` at open | P5r |
 | `status.pll_unlocked`, `status.level_error` | boolean | | r | no | | `DeviceStatus` bits (§2e) | P5r |
 | `status.adc_overload` | boolean | | r | no | | `DeviceStatus` bit (also the frame's `overload`) | P5r |
+| `max_input_level` | real, dBm | 10 (§3) | r | no | `device.max_input_level` | a constant | Q17b |
 | `temperature.source`, `temperature.lo`, `temperature.cpu` | real, °C | labels Source temperature, LO temperature, CPU temperature | r | no | | `DeviceStatus` (hardware 1 carries them; §2e) | Q7d |
 | `clock.source` | choice | `internal`, `external`, `auto` — the shared id of device model §5 (the FSH, the RSA and the SDRs carry it) | rw | yes | | the `Reference` packet's input bits (§2c, §2e) | Q7d |
 | `reference.output` | choice | `0`, `10`, `100` — MHz, `0` disables the output; the labels Off, 10 MHz, 100 MHz | rw | yes | | `Reference.ExtRefOuputFreq` | Q7d |

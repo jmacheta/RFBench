@@ -1186,9 +1186,9 @@ std::vector<Step> read_back_steps() {
       {"offset 3", {{Outcome::applied, Value{3.0}}}, {"ref_level", "ref_level.offset"}, {}},
       {"offset 0", {{Outcome::applied, Value{0.0}}}, {"ref_level", "ref_level.offset"}, {}},
       {"attenuation 10", {{Outcome::applied, Value{10.0}}}, {}, {}},
-      {"attenuation 7", {{Outcome::coerced, Value{5.0}}}, {"attenuation"}, {}},
+      {"attenuation 7", {{Outcome::coerced, Value{5.0}}}, {"attenuation", "max_input_level"}, {}},
       {"attenuation.auto true", {{Outcome::applied, Value{true}}}, {"attenuation", "attenuation.auto"}, {}},
-      {"attenuation 10 with auto on", {{Outcome::applied, Value{10.0}}}, {"attenuation", "attenuation.auto"}, {}},
+      {"attenuation 10 with auto on", {{Outcome::applied, Value{10.0}}}, {"attenuation", "attenuation.auto", "max_input_level"}, {}},
       {"attenuation.auto false", {{Outcome::applied, Value{false}}}, {}, {}},
       {"preamp true", {{Outcome::applied, Value{true}}}, {"preamp"}, {}},
       {"attenuation 40 with preamp", {{Outcome::applied, Value{40.0}}}, {"attenuation"}, {}},
@@ -1246,6 +1246,20 @@ ReadBack replay_read_back() {
     out.reports.push_back(last);
   }
   return out;
+}
+
+// Q17b (fsh.md §3): max_input_level is +30 dBm from 10 dB attenuation up and +20 dBm below it; the recorded writes cross
+// the threshold downward (10 to 5 dB) and upward again (auto, then 10 dB).
+TEST(Fsh, AnFshMaximumInputFollowsTheAttenuation) {
+  auto const run = replay_read_back();
+  ASSERT_EQ(run.reports.size(), run.steps.size());
+  std::vector<double> seen;
+  for (std::size_t const index : std::views::iota(std::size_t{0}, run.steps.size())) {
+    if (auto const *value = find(run.reports[index].changed, "max_input_level"); value != nullptr) {
+      seen.push_back(std::get<double>(*value));
+    }
+  }
+  EXPECT_EQ(seen, (std::vector<double>{20.0, 30.0}));
 }
 
 TEST(Fsh, AnFshWritesAndReadsBackEverySetting) {
@@ -2818,7 +2832,7 @@ struct TenSeconds {
   void phase2() {
     pause(32);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 48U); // the readable set grew with display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2), the seven GPS ids (P5p3), the four P5p4 settings and the five Q7k minor settings
+    EXPECT_EQ(values.size(), 49U); // the readable set grew with max_input_level (Q17b), display.range (P5f), unit.power (P5p1), the six transducer ids (P5p2), the seven GPS ids (P5p3), the four P5p4 settings and the five Q7k minor settings
     EXPECT_EQ(frame().size(), 1U);
   }
   // Phase 3: a write of rbw during the sweep; returns what the write said and the next frames.

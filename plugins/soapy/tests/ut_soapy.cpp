@@ -1863,6 +1863,33 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   EXPECT_FALSE(pluto_run.has_value());
 }
 
+// Q17b (soapy.md §4): max_input_level follows the driver the device was made with: +10 dBm for the lime, +2.5 dBm for the
+// plutosdr, and no parameter for any other driver.
+TEST_F(Soapy, ASoapyReportsTheMaximumInputOfItsDriver) {
+  struct Case {
+    char const *driver = nullptr;
+    std::optional<double> expected_dbm;
+  };
+  for (auto const &[driver, expected_dbm] : {Case{.driver = "lime", .expected_dbm = 10.0}, Case{.driver = "plutosdr", .expected_dbm = 2.5},
+                                              Case{.driver = "other", .expected_dbm = std::nullopt}}) {
+    fake::fake().reset();
+    auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", driver);
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    auto const schema = (*opened)->schema();
+    auto const found = std::ranges::find(schema.parameters, Id{"max_input_level"}, &Parameter::id);
+    ASSERT_EQ(found != schema.parameters.end(), expected_dbm.has_value()) << driver;
+    if (!expected_dbm.has_value()) {
+      continue;
+    }
+    EXPECT_EQ(found->tag, "device.max_input_level");
+    EXPECT_EQ(found->access, Access::read);
+    EXPECT_FALSE(found->shapes_data);
+    auto const read = (*opened)->read({Id{"max_input_level"}}, probe);
+    ASSERT_TRUE(read.has_value()) << read.error().message;
+    EXPECT_DOUBLE_EQ(std::get<double>(read->at(0).second), *expected_dbm) << driver;
+  }
+}
+
 TEST_F(Soapy, ASoapyInfoHwSerialAndFwVersion) {
   // the Pluto fake: info.hw_serial and info.fw_version read from hardware_info (§6a)
   fake::fake().set_pluto();
