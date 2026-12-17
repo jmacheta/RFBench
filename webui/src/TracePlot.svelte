@@ -211,7 +211,8 @@
 
   /**
    * Paints the measurement's geometry beside the trace (doc/webui.md#layer-2): the channel bands as shaded spans of
-   * the plot area, the OBW edges as vertical lines, and the harmonic, IM3 and peak positions as labelled diamonds.
+   * the plot area, the OBW and gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as
+   * horizontal lines, and the harmonic, IM3, peak and burst-edge positions as labelled diamonds.
    *
    * @param u the plot
    */
@@ -246,6 +247,20 @@
       ctx.moveTo(x, u.bbox.top);
       ctx.lineTo(x, u.bbox.top + u.bbox.height);
       ctx.stroke();
+    }
+    for (const hline of art.hlines ?? []) {
+      const y = u.valToPos(hline.y, "y", true);
+      if (!Number.isFinite(y)) {
+        continue;
+      }
+      ctx.beginPath();
+      if (hline.dashed === true) {
+        ctx.setLineDash([4 * ratio, 4 * ratio]);
+      }
+      ctx.moveTo(u.bbox.left, y);
+      ctx.lineTo(u.bbox.left + u.bbox.width, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";

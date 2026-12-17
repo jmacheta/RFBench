@@ -2574,11 +2574,11 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
     return nlohmann::json{{"measurement", std::move(measurement)}};
   };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
-      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
+      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
       {with(nlohmann::json{{"id", "sem"}, {"start", 0}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},

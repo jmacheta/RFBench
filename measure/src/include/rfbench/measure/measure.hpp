@@ -94,13 +94,16 @@ struct AclrBandSpec {
 
 // The measurement of one client and stream (doc/measurement.md#measurements); each kind reads the fields named there.
 struct MeasurementSpec {
-  std::string id;                         // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"
+  std::string id;                         // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am"
   double start = 0;                      // the window's low edge, in the frame's x unit (channel_power, aclr, cnr)
   double stop = 0;                       // the window's high edge, in the frame's x unit
+  std::optional<double> gate_start = std::nullopt; // gate: the gate's low edge in s; the window's low edge when absent
+  std::optional<double> gate_stop = std::nullopt;  // gate: the gate's high edge in s; the window's high edge when absent
   std::vector<AclrBandSpec> adjacent = {}; // aclr: the adjacent channels, up to 4 pairs
   std::string mode = "percent";            // obw: "percent" or "db_down"
   double percent = 99;                     // obw: the x % power mode's share, within 0-100
   double db_down = 3;                      // obw: the x dB down mode's drop below the peak, dB
+  double db = 3;                           // burst: the on/off threshold's drop below the peak, dB
   double noise_offset = 0;                 // cnr: the noise band's centre offset from the carrier's centre, x unit
   double noise_bandwidth = 0;              // cnr: the noise band's width, x unit
   std::optional<double> fundamental = std::nullopt; // harmonics: the given fundamental, x unit; nullopt: the highest point
@@ -109,7 +112,7 @@ struct MeasurementSpec {
   std::optional<double> tone1 = std::nullopt; // toi: the given first tone, x unit; nullopt with tone2: the two highest peaks
   std::optional<double> tone2 = std::nullopt; // toi: the given second tone, x unit
   std::uint32_t peaks = 10;                // peak_table: the number of peaks, 1-100
-  std::optional<double> threshold = std::nullopt; // peak_table: the level threshold in the channel's unit; nullopt: none
+  std::optional<double> threshold = std::nullopt; // peak_table: the level threshold in the channel's unit; burst: the absolute on/off threshold; nullopt: none, or the level `db` below the peak
 
   /**
    * Whether two measurements are the same rule.
@@ -189,12 +192,43 @@ struct PeakEntry {
   bool operator==(PeakEntry const &other) const = default;
 };
 
+// One on-period of a burst measurement (doc/measurement.md#measurements): the x range where the level stands at or
+// above the on/off threshold.
+struct BurstPeriod {
+  double start = 0; // the first on-point's x, in the frame's x unit (s)
+  double end = 0;   // the last on-point's x
+
+  /**
+   * Whether two on-periods are the same.
+   *
+   * @param other the other on-period
+   *
+   * @return true when start and end are equal
+   */
+  bool operator==(BurstPeriod const &other) const = default;
+};
+
+// One 10 % or 90 % point of a burst's rise or fall (doc/measurement.md#measurements).
+struct BurstPoint {
+  double x = 0;     // in the frame's x unit (s)
+  double level = 0; // the level at the crossing, in the channel's unit
+
+  /**
+   * Whether two points are the same.
+   *
+   * @param other the other point
+   *
+   * @return true when x and level are equal
+   */
+  bool operator==(BurstPoint const &other) const = default;
+};
+
 // One measurement's result on one frame (doc/measurement.md#measurements); each kind fills the fields named there
 // and in doc/protocol.md#layer-2.
 struct MeasurementResult {
   std::string id = {};
   std::optional<double> value = std::nullopt; // the headline result; nullopt when the frame gives none
-  std::string unit = {};                  // the unit of value: the channel's unit, the frame's x unit (obw), dB (cnr)
+  std::string unit = {};                  // the unit of value: the channel's unit, the frame's x unit (obw), dB (cnr) or % (am)
   std::vector<std::string> warnings = {};
   std::optional<double> density = std::nullopt; // channel_power: the power per Hz; cnr: the noise density, unit per Hz
   std::vector<AclrBandResult> adjacent = {}; // aclr: one entry per adjacent channel, in the settings' order
@@ -216,6 +250,21 @@ struct MeasurementResult {
   ToiSide im3_lower = {};                // toi: the lower product 2·f_low − f_high and its TOI
   ToiSide im3_upper = {};                // toi: the upper product 2·f_high − f_low and its TOI
   std::vector<PeakEntry> peaks = {};     // peak_table: the peaks, highest first
+  std::optional<double> off_level = std::nullopt; // burst: the off level, in the channel's unit
+  std::optional<double> threshold = std::nullopt; // burst: the on/off threshold level used, in the channel's unit
+  std::optional<double> rise_time = std::nullopt; // burst: the first burst's rise time (10–90 % of the power step), s
+  std::optional<double> fall_time = std::nullopt; // burst: the first burst's fall time (10–90 % of the power step), s
+  std::optional<double> width = std::nullopt; // burst: the first burst's width, s
+  std::optional<double> period = std::nullopt; // burst: the burst period, s; needs two bursts
+  std::optional<double> frequency = std::nullopt; // burst: the repetition frequency, Hz; am: the modulation frequency, Hz
+  std::optional<double> duty_cycle = std::nullopt; // burst: the duty cycle (width over period), %; needs two bursts
+  std::vector<BurstPeriod> on_periods = {}; // burst: the on-periods, in time order
+  std::vector<BurstPoint> rise_points = {}; // burst: the first burst's rise 10 % and 90 % points
+  std::vector<BurstPoint> fall_points = {}; // burst: the first burst's fall 90 % and 10 % points
+  std::optional<double> peak = std::nullopt; // gate: the highest level inside the gate, in the channel's unit
+  std::optional<double> min = std::nullopt; // gate: the lowest level inside the gate, in the channel's unit
+  std::optional<double> vmax = std::nullopt; // am: the envelope's highest level, in the channel's unit
+  std::optional<double> vmin = std::nullopt; // am: the envelope's lowest level, in the channel's unit
 
   /**
    * Whether two results are the same.

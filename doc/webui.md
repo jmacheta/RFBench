@@ -232,14 +232,16 @@ Nothing is device-specific: it works on every trace stream.
   a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2 needs
   no control: a watcher sets its own, except the → Center and → Ref level writes, which need it.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
-  them (`lib/measure.ts`, `measurements`; channel power, ACLR, OBW, CNR, harmonics, TOI and the peak table,
-  doc/measurement.md#measurements) — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
-  the Hz fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
+  them (`lib/measure.ts`, `measurements`), listing the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
+  TOI and the peak table) on a view whose x axis is in Hz and the zero-span measurements (burst, gate and AM depth) on
+  a view whose x axis is in s, the chosen one's settings of the other axis never listed (doc/measurement.md#measurements)
+  — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
+  the Hz and s fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
   one offset | width row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
   and the newest frame's result of the chosen one below them as a
   compact table (`lib/measure.ts`, `measurementRows`: one `label | value` row per result field of the kind, the value
   carrying its unit; dB values with 2 decimals, `%` with 3 significant digits, neither with an SI prefix; a value
-  with a level, as of a harmonic or a peak, takes a second row), the optional Hz fields showing the placeholder `auto`,
+  with a level, as of a harmonic or a peak, takes a second row), the optional Hz and s fields showing the placeholder `auto`,
   its headline value also in the readout corner. A measurement the server does not compute is
   not listed; nothing is mock. Below it the **Limit lines** section (doc/measurement.md#limit-lines): **+ Add line**,
   an **Import** button (a JSON or CSV file, `measure.limit.import`), and one collapsible section per line — its name,
@@ -289,9 +291,11 @@ Nothing is device-specific: it works on every trace stream.
   marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
   their magnitude in dB. Every measurement draws its geometry beside the trace (`lib/measure.ts`, `measurementArt`,
   painted by the plot): channel power, ACLR and CNR draw their channel bands — the channel, the adjacent channels and
-  the carrier and noise bands — as shaded bands, OBW draws its edges as vertical lines, and harmonics, TOI and the
+  the carrier and noise bands — as shaded bands, OBW draws its edges as vertical lines, harmonics, TOI and the
   peak table draw the fundamental, the harmonics in the span, the tones, the IM3 products in the span and the peaks as
-  small labelled markers; the computations stay in the server. On a processed frame (a `measure` header with `traces`), the overlay draws one series per
+  small labelled markers, burst draws its threshold as a dashed horizontal line, shades its on-periods and marks the
+  rise and fall 10 % and 90 % points, gate draws its two edges as vertical lines with the gated interval shaded, and
+  AM draws Vmax and Vmin as two horizontal lines; the computations stay in the server. On a processed frame (a `measure` header with `traces`), the overlay draws one series per
   shown trace's delivered channel in its trace's colour (the colour slot is the trace number, doc/measurement.md#traces)
   and the raw channels it appends cycle the same six `--uplot-trace-n` colours, starting at the colour after the
   highest-numbered shown trace's and wrapping within the six, colour 1 when no trace is shown; the split layout draws one plot
@@ -557,6 +561,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
   tab: the ring follows the focused tile and control stays on its card; `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
+  `zero_span_measurements.spec.ts`, on its own server (port 19110) — the Measure chip's select lists the zero-span
+  kinds on a zero-span view, the AM depth reads the sim's envelope at 50 % ± 2 % with its modulation frequency at
+  100 Hz ± 2 %, and the burst measurement shows a value on the same signal;
   `badges.spec.ts`, on its own server (port 18950) — the sim's overloaded frames show the `OVLD` badge and it clears
   when clean again, and the input warning shows the amber `INPUT` and the red `INPUT MAX` badges with the level and
   the maximum in their tooltips, with the screenshots `test-results/q17-ovld.png`, `q17-input-near.png` and

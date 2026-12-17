@@ -5,7 +5,7 @@
     limitSummary,
     measurementRows,
     measurementValue,
-    measurements,
+    measurementsFor,
     measureOfFrame,
     type LimitSetting,
     type MeasurementField,
@@ -54,7 +54,9 @@
   let openLimits = $state(false);
   let openSects = $state<Record<string, boolean>>({});
   const result = $derived<MeasurementReadout | null>(header?.measurement ?? null);
-  const chosen = $derived(measurements.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
+  // The measurements the select lists: the zero-span ones on a zero-span view (x in s), the spectrum ones otherwise.
+  const list = $derived(measurementsFor(pointUnit));
+  const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
   // The OBW's mode select and the result table's rows (doc/webui.md#layer-2).
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
   const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? ""));
@@ -88,21 +90,27 @@
     return held;
   }
 
-  /** One settings field's box text: the SI mantissa for an Hz field, the plain number for the rest. */
+  /** The SI unit of one settings field: the schema's edge unit for an Hz field, seconds for an `s` field. */
+  function fieldSiUnit(field: MeasurementField): string {
+    return field.unit === "s" ? "s" : edgeUnit;
+  }
+
+  /** One settings field's box text: the SI mantissa for an Hz or s field, the plain number for the rest. */
   function fieldText(field: MeasurementField): string {
     const value = fieldValue(field);
     if (value === undefined) {
       return "";
     }
-    return field.unit === "hz" ? formatSI(value, edgeUnit).mantissa : String(value);
+    return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : String(value);
   }
 
   /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
   function fieldUnit(field: MeasurementField): string {
     switch (field.unit) {
-      case "hz": {
+      case "hz":
+      case "s": {
         const value = fieldValue(field);
-        return value === undefined ? edgeUnit : formatSI(value, edgeUnit).unit;
+        return value === undefined ? fieldSiUnit(field) : formatSI(value, fieldSiUnit(field)).unit;
       }
       case "percent":
         return "%";
@@ -128,8 +136,8 @@
         fieldError = `${field.label} is not a number`;
         return;
       }
-    } else if (field.unit === "hz") {
-      const parsed = parseQuantity(text, edgeUnit);
+    } else if (field.unit === "hz" || field.unit === "s") {
+      const parsed = parseQuantity(text, fieldSiUnit(field));
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
@@ -254,7 +262,7 @@
       onchange={(event) => pick(event.currentTarget.value)}
     >
       <option value="">None</option>
-      {#each measurements as descriptor (descriptor.id)}
+      {#each list as descriptor (descriptor.id)}
         <option value={descriptor.id}>{descriptor.label}</option>
       {/each}
     </select>
@@ -282,7 +290,8 @@
             id={`${session.deviceId}-measure-${field.id}`}
             aria-label={`${field.label} of the measurement`}
             value={fieldText(field)}
-            placeholder={field.optional === true && field.unit === "hz" ? "auto" : ""}
+            disabled={chosen.id === "burst" && field.id === "db" && (settings.measurement?.threshold ?? null) !== null}
+            placeholder={field.optional === true && (field.unit === "hz" || field.unit === "s") ? "auto" : ""}
             onkeydown={(event) => {
               if (event.key === "Enter") {
                 commitField(field, event.currentTarget.value);

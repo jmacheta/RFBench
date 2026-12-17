@@ -3,7 +3,7 @@
  * the texts of the `measure` header of a processed frame (doc/protocol.md#layer-2). Pure functions, no Svelte.
  */
 
-import { commaNumber, formatParts, formatQuantity, formatSI, formatValue } from "./format";
+import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
@@ -39,6 +39,8 @@ export interface MeasurementSetting {
   id: string; // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi" or "peak_table"
   start?: number; // the window's low edge, in the frame's x unit
   stop?: number; // the window's high edge, in the frame's x unit
+  gate_start?: number; // gate: the gate's low edge in s; unset: the window's low edge
+  gate_stop?: number; // gate: the gate's high edge in s; unset: the window's high edge
   adjacent?: { offset: number; bandwidth: number }[]; // aclr: the adjacent channels, up to 4 pairs
   mode?: "percent" | "db_down"; // obw: the x % power mode (the default) or the x dB down mode
   percent?: number; // obw: the share of the power, 0–100
@@ -51,15 +53,16 @@ export interface MeasurementSetting {
   tone1?: number; // toi: the given first tone, x unit; unset with tone2: the two highest peaks
   tone2?: number; // toi: the given second tone, x unit
   peaks?: number; // peak_table: the number of peaks, 1–100
-  threshold?: number; // peak_table: the level threshold in the channel's unit; unset: none
+  threshold?: number; // peak_table: the level threshold in the channel's unit; burst: the absolute on/off threshold; unset: none
+  db?: number; // burst: the on/off threshold's drop below the peak, dB
 }
 
-/** The settings fields a measurement's kind takes; `hz` fields show the schema's x unit, `level` the channel's. */
-export type MeasurementFieldUnit = "hz" | "percent" | "db" | "level" | "";
+/** The settings fields a measurement's kind takes; `hz` and `s` fields show the schema's x unit, `level` the channel's. */
+export type MeasurementFieldUnit = "hz" | "s" | "percent" | "db" | "level" | "";
 
 /** One settings field of a measurement descriptor. */
 export interface MeasurementField {
-  id: "start" | "stop" | "percent" | "db_down" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold";
+  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold";
   label: string;
   unit: MeasurementFieldUnit;
   optional?: boolean; // an empty box leaves the field unset
@@ -70,6 +73,7 @@ export interface MeasurementDescriptor {
   id: string;
   label: string;
   fields: MeasurementField[];
+  zero_span?: boolean; // a zero-span measurement, listed only on a view whose x axis is in s
 }
 
 const window_fields: MeasurementField[] = [
@@ -126,6 +130,41 @@ export const measurements: MeasurementDescriptor[] = [
   },
 ];
 
+/** The zero-span measurements of layer 2 (doc/measurement.md#measurements), listed only on a zero-span view. */
+export const zero_span_measurements: MeasurementDescriptor[] = [
+  {
+    id: "burst",
+    label: "Burst",
+    zero_span: true,
+    fields: [
+      { id: "db", label: "Threshold", unit: "db" },
+      { id: "threshold", label: "Level", unit: "level", optional: true },
+    ],
+  },
+  {
+    id: "gate",
+    label: "Gate",
+    zero_span: true,
+    fields: [
+      { id: "gate_start", label: "Start", unit: "s", optional: true },
+      { id: "gate_stop", label: "Stop", unit: "s", optional: true },
+    ],
+  },
+  { id: "am", label: "AM depth", zero_span: true, fields: [] },
+];
+
+/**
+ * The measurements the Measure chip's select lists for a view's x axis (doc/webui.md#layer-2): the zero-span
+ * measurements on a view whose x axis is in s, the spectrum ones on any other axis.
+ *
+ * @param xUnit the frame's x unit, `s` for a zero span
+ *
+ * @return the descriptors for that axis
+ */
+export function measurementsFor(xUnit: string): MeasurementDescriptor[] {
+  return xUnit === "s" ? zero_span_measurements : measurements;
+}
+
 /**
  * The settings a measurement starts with when it is picked (doc/webui.md#layer-2): the window from the schema's
  * current one, and the kind's defaults around it.
@@ -151,6 +190,12 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
       return { id, peaks: 10 };
     case "obw":
       return { id, mode: "percent", percent: 99 };
+    case "burst":
+      return { id, db: 3 };
+    case "gate":
+      return { id }; // the gate's gate_start and gate_stop absent: the whole window
+    case "am":
+      return { id };
     default:
       return { id, start, stop };
   }
@@ -251,6 +296,18 @@ export interface PeakEntry {
   y: number; // in the channel's unit
 }
 
+/** One on-period of a burst measurement (doc/measurement.md#measurements): the x range at or above the threshold. */
+export interface BurstPeriod {
+  start: number; // in the frame's x unit (s)
+  end: number;
+}
+
+/** One 10 % or 90 % point of a burst's rise or fall (doc/measurement.md#measurements). */
+export interface BurstPoint {
+  x: number; // in the frame's x unit (s)
+  level: number; // in the channel's unit
+}
+
 /** The measurement's result in the `measure` header (doc/measurement.md#measurements); the fields each kind fills are named there. */
 export interface MeasurementReadout {
   id: string;
@@ -277,6 +334,21 @@ export interface MeasurementReadout {
   im3_lower?: ToiSide; // toi: the lower product 2·f_low − f_high and its TOI
   im3_upper?: ToiSide; // toi: the upper product 2·f_high − f_low and its TOI
   peaks?: PeakEntry[]; // peak_table: the peaks, highest first
+  off_level?: number; // burst: the off level, in the channel's unit
+  threshold?: number; // burst: the on/off threshold level used, in the channel's unit
+  rise_time?: number; // burst: the first burst's rise time, s
+  fall_time?: number; // burst: the first burst's fall time, s
+  width?: number; // burst: the first burst's width, s
+  period?: number; // burst: the burst period, s; needs two bursts
+  frequency?: number; // burst: the repetition frequency, Hz; am: the modulation frequency, Hz
+  duty_cycle?: number; // burst: the duty cycle, %; needs two bursts
+  on_periods?: BurstPeriod[]; // burst: the on-periods, in time order
+  rise_points?: BurstPoint[]; // burst: the first burst's rise 10 % and 90 % points
+  fall_points?: BurstPoint[]; // burst: the first burst's fall 90 % and 10 % points
+  peak?: number; // gate: the highest level inside the gate, in the channel's unit
+  min?: number; // gate: the lowest level inside the gate, in the channel's unit
+  vmax?: number; // am: the envelope's highest level, in the channel's unit
+  vmin?: number; // am: the envelope's lowest level, in the channel's unit
 }
 
 /** One row of the measurement's result table in the Measure chip (doc/webui.md#layer-2): its text carries the unit. */
@@ -303,7 +375,7 @@ function quantity(value: number, unit: string): string {
 
 /** An x value as the result table shows it: the SI unit that keeps the mantissa in 1..999, then the unit. */
 function siText(value: number, unit: string): string {
-  const parts = formatSI(value, unit);
+  const parts = formatParts(value, unit);
   return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
 }
 
@@ -439,6 +511,52 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       });
       break;
     }
+    case "burst": {
+      if (readout.threshold !== undefined) {
+        rows.push({ label: "Threshold", value: quantity(readout.threshold, readout.unit) });
+      }
+      if (readout.off_level !== undefined) {
+        rows.push({ label: "Off level", value: quantity(readout.off_level, readout.unit) });
+      }
+      for (const [label, value] of [
+        ["Rise", readout.rise_time],
+        ["Fall", readout.fall_time],
+        ["Width", readout.width],
+        ["Period", readout.period],
+      ] as const) {
+        if (value !== undefined) {
+          rows.push({ label, value: siText(value, xUnit) });
+        }
+      }
+      if (readout.frequency !== undefined) {
+        rows.push({ label: "Rep. frequency", value: siText(readout.frequency, "Hz") });
+      }
+      if (readout.duty_cycle !== undefined) {
+        rows.push({ label: "Duty cycle", value: quantity(readout.duty_cycle, "%") });
+      }
+      break;
+    }
+    case "gate": {
+      if (readout.peak !== undefined) {
+        rows.push({ label: "Peak", value: quantity(readout.peak, readout.unit) });
+      }
+      if (readout.min !== undefined) {
+        rows.push({ label: "Min", value: quantity(readout.min, readout.unit) });
+      }
+      break;
+    }
+    case "am": {
+      if (readout.frequency !== undefined) {
+        rows.push({ label: "Modulation frequency", value: siText(readout.frequency, "Hz") });
+      }
+      if (readout.vmax !== undefined) {
+        rows.push({ label: "Vmax", value: quantity(readout.vmax, levelUnit) });
+      }
+      if (readout.vmin !== undefined) {
+        rows.push({ label: "Vmin", value: quantity(readout.vmin, levelUnit) });
+      }
+      break;
+    }
   }
   return rows;
 }
@@ -460,6 +578,9 @@ const headline_labels: Record<string, string> = {
   harmonics: "Harmonics",
   toi: "TOI",
   peak_table: "Peaks",
+  burst: "Burst",
+  gate: "Gate",
+  am: "AM depth",
 };
 
 /**
@@ -474,7 +595,7 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
     return null;
   }
   // An x-unit value reads in the SI unit that keeps the mantissa short; a level keeps one decimal.
-  const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? formatSI(readout.value, readout.unit) : null;
+  const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? formatParts(readout.value, readout.unit) : null;
   return {
     label: headline_labels[readout.id] ?? readout.id,
     value: readout.value === undefined ? "" : parts === null ? commaNumber(readout.value.toFixed(1)) : parts.mantissa,
@@ -483,10 +604,11 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
   };
 }
 
-/** The measurement's geometry on the plot (doc/webui.md#layer-2): shaded bands, vertical lines and labelled marks, the x in the frame's x unit. */
+/** The measurement's geometry on the plot (doc/webui.md#layer-2): shaded bands, vertical and horizontal lines and labelled marks, the x in the frame's x unit. */
 export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
+  hlines?: { y: number; dashed?: boolean }[];
   marks: { x: number; y: number; label: string }[];
 }
 
@@ -504,14 +626,23 @@ function atLevel(base: number, dbC: number, unit: string): number {
 /**
  * The geometry a measurement draws beside the trace (doc/webui.md#layer-2): the channel bands of channel power,
  * ACLR and CNR, the OBW edges as lines, and the fundamental, the harmonics in the span, the tones, the IM3 products
- * in the span and the peaks as labelled marks. The browser draws the geometry; the numbers are the server's.
+ * in the span and the peaks as labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and
+ * rise and fall points, the gate's edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry;
+ * the numbers are the server's.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param setting the stream's measurement settings, or undefined when none is set
+ * @param frame_start the frame's low x, for a gate edge that is absent
+ * @param frame_stop the frame's high x, for a gate edge that is absent
  *
  * @return the geometry, or null when there is no measurement
  */
-export function measurementArt(readout: MeasurementReadout | null, setting: MeasurementSetting | undefined): MeasurementArt | null {
+export function measurementArt(
+  readout: MeasurementReadout | null,
+  setting: MeasurementSetting | undefined,
+  frame_start?: number,
+  frame_stop?: number,
+): MeasurementArt | null {
   if (readout === null || setting === undefined) {
     return null;
   }
@@ -579,6 +710,40 @@ export function measurementArt(readout: MeasurementReadout | null, setting: Meas
       (readout.peaks ?? []).forEach((peak, index) => {
         art.marks.push({ x: peak.x, y: peak.y, label: `P${index + 1}` });
       });
+      break;
+    }
+    case "burst": {
+      if (readout.threshold !== undefined) {
+        art.hlines = [{ y: readout.threshold, dashed: true }];
+      }
+      for (const period of readout.on_periods ?? []) {
+        art.bands.push({ from: period.start, to: period.end });
+      }
+      for (const point of [...(readout.rise_points ?? []), ...(readout.fall_points ?? [])]) {
+        art.marks.push({ x: point.x, y: point.level, label: "" });
+      }
+      break;
+    }
+    case "gate": {
+      const from = setting.gate_start ?? frame_start;
+      const to = setting.gate_stop ?? frame_stop;
+      if (from !== undefined && to !== undefined) {
+        art.lines.push({ x: from }, { x: to });
+        art.bands.push({ from, to });
+      }
+      break;
+    }
+    case "am": {
+      const lines: { y: number; dashed?: boolean }[] = [];
+      if (readout.vmax !== undefined) {
+        lines.push({ y: readout.vmax });
+      }
+      if (readout.vmin !== undefined) {
+        lines.push({ y: readout.vmin });
+      }
+      if (lines.length > 0) {
+        art.hlines = lines;
+      }
       break;
     }
   }
@@ -1243,7 +1408,29 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
  * @return the header field, or null
  */
 export function measureOfFrame(frame: DecodedFrame | null): MeasureHeader | null {
-  return (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
+  const measure = (frame?.header as { measure?: MeasureHeader } | undefined)?.measure ?? null;
+  if (measure === null || measure.measurement === null || measure.measurement === undefined) {
+    return measure;
+  }
+  return { ...measure, measurement: withoutNullLevels(measure.measurement) };
+}
+
+/**
+ * The measurement readout with the server's null levels read as absent: nlohmann writes null where a level would be
+ * −inf, and a null would reach the formatters as a number.
+ *
+ * @param readout the readout
+ *
+ * @return the readout without its null fields
+ */
+function withoutNullLevels(readout: MeasurementReadout): MeasurementReadout {
+  const out: Record<string, unknown> = { ...readout };
+  for (const key of Object.keys(out)) {
+    if (out[key] === null) {
+      delete out[key];
+    }
+  }
+  return out as unknown as MeasurementReadout;
 }
 
 /**

@@ -117,7 +117,10 @@
     // The measurement's geometry on the plot (doc/webui.md#layer-2): the bands, lines and marks of the frame's
     // measurement result, in the plot's x unit; a split plot draws them only on the plot of the trace the measurement
     // reads — the lowest-numbered non-blank one, the first delivered channel's trace.
-    const art = measurementArt(header?.measurement ?? null, traceSettings.measurement);
+    const frameX = current.header.x;
+    const frameStart = frameX.points?.[0] ?? frameX.start;
+    const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;
+    const art = measurementArt(header?.measurement ?? null, traceSettings.measurement, frameStart, frameStop);
     const firstTrace = header?.traces[0]?.id;
     const plotArt = (drawn: boolean): MeasurementArt | null => {
       if (art === null || !drawn) {
@@ -126,6 +129,7 @@
       return {
         bands: art.bands.map((band) => ({ from: plotX(band.from, data.xUnit), to: plotX(band.to, data.xUnit) })),
         lines: art.lines.map((line) => ({ x: plotX(line.x, data.xUnit) })),
+        hlines: art.hlines?.map((hline) => ({ y: hline.y, dashed: hline.dashed })),
         marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
       };
     };

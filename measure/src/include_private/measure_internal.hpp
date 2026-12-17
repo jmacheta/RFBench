@@ -416,7 +416,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 [[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
 
 /**
- * The measurement's result on one frame (doc/measurement.md#measurements): the seven kinds read the processed
+ * The measurement's result on one frame (doc/measurement.md#measurements): the ten kinds read the processed
  * frame's first channel, before the trace math.
  *
  * @param frame the (processed) frame

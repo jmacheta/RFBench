@@ -9,7 +9,9 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <string>
 #include <tuple>
@@ -1435,6 +1437,32 @@ Settings measured_settings(rfbench::measure::MeasurementSpec spec) {
   return settings;
 }
 
+// The RBW caveat every zero-span result carries (doc/measurement.md#measurements).
+constexpr char const *zero_span_caveat =
+    "the envelope is the level filtered by the RBW and read by the channel's detector;"
+    " rise and fall faster than about 1/RBW are not resolved";
+
+// A zero-span frame: one real channel on the time axis from 0 to stop in s, with the RBW in the provenance
+// (doc/device_model.md §6 "Zero span").
+std::shared_ptr<Frame const> zero_span(std::vector<float> values, double stop = 0, std::string unit = "dBm",
+                                       device::Values provenance = {{"rbw", 1000.0}}) {
+  auto out = std::make_shared<Frame>();
+  out->stream = "spectrum";
+  out->sequence = 1;
+  out->settings_sequence = 1;
+  auto const count = static_cast<std::uint32_t>(values.size());
+  out->x = device::Axis{.points = device::Grid{.start = 0, .stop = stop == 0 ? static_cast<double>(count - 1) : stop, .count = count},
+                        .unit = "s"};
+  out->channels.push_back(device::Channel{.id = "trace[1]", .unit = std::move(unit), .data = std::move(values)});
+  out->provenance = std::move(provenance);
+  return out;
+}
+
+// A level in dBm whose linear power is `power`.
+float dbm_of(double power) {
+  return static_cast<float>(10.0 * std::log10(power));
+}
+
 TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   // −10 dBm and −20 dBm sum to 10·log10(0.1 + 0.01) = −9.59 dBm over the whole window and the density is it per
   // Hz; a narrower window reads one point and carries no density; a window without a point carries no value and says so.
@@ -1448,7 +1476,7 @@ TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -9.5861, 1e-3);
   ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -9.5861 - 10.0 * std::log10(2.0), 1e-3);
+  EXPECT_NEAR(*result->measurement->density, -9.5861 - (10.0 * std::log10(2.0)), 1e-3);
   EXPECT_TRUE(result->measurement->warnings.empty());
   settings.measurement->start = 1;
   settings.measurement->stop = 1;
@@ -1493,7 +1521,7 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   settings.traces[0].math = "";
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "sem", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
-            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table");
+            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
@@ -1563,7 +1591,7 @@ TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   ASSERT_TRUE(result->measurement->value.has_value());
   EXPECT_NEAR(*result->measurement->value, -90.0, 1e-9);
   ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -90.0 - 10.0 * std::log10(9.0), 1e-9);
+  EXPECT_NEAR(*result->measurement->density, -90.0 - (10.0 * std::log10(9.0)), 1e-9);
   EXPECT_TRUE(result->measurement->warnings.empty());
 }
 
@@ -1571,10 +1599,10 @@ TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   // The main channel 9…11 at −20 dBm and the adjacent bands 5…7 and 13…15 at −40 dBm: three points each side, so
   // every side's ratio is 10·log10(3·10⁻⁴ / 3·10⁻²) = −20 dBc (doc/measurement.md#measurements).
   std::vector<float> levels(21, -100.0F);
-  for (std::size_t index : {5U, 6U, 7U, 13U, 14U, 15U}) {
+  for (std::size_t const index : {5U, 6U, 7U, 13U, 14U, 15U}) {
     levels[index] = -40.0F;
   }
-  for (std::size_t index : {9U, 10U, 11U}) {
+  for (std::size_t const index : {9U, 10U, 11U}) {
     levels[index] = -20.0F;
   }
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
@@ -1649,8 +1677,9 @@ TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
   // The highest point of a falling ramp sits at its first point, so the level never falls 3 dB below it on the left
   // side: no result and the warning names the side (doc/measurement.md#measurements).
   std::vector<float> levels;
+  levels.reserve(10);
   for (std::size_t index = 0; index < 10; ++index) {
-    levels.push_back(static_cast<float>(-10 - static_cast<int>(index) * 10));
+    levels.push_back(static_cast<float>(-10 - (static_cast<int>(index) * 10)));
   }
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "obw", .mode = "db_down", .db_down = 3})};
   auto const result = processor.process(measured(levels, 0, 9), schema(), 1);
@@ -1676,9 +1705,9 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   ASSERT_TRUE(result->measurement->density.has_value());
   EXPECT_NEAR(*result->measurement->density, -80.0, 1e-9);
   ASSERT_TRUE(result->measurement->cn0.has_value());
-  EXPECT_NEAR(*result->measurement->cn0, 10.0 * std::log10(5e-5) + 80.0, 1e-3);
+  EXPECT_NEAR(*result->measurement->cn0, (10.0 * std::log10(5e-5)) + 80.0, 1e-3);
   ASSERT_TRUE(result->measurement->value.has_value());
-  EXPECT_NEAR(*result->measurement->value, 10.0 * std::log10(5e-5) + 80.0 - 10.0 * std::log10(4.0), 1e-3);
+  EXPECT_NEAR(*result->measurement->value, (10.0 * std::log10(5e-5)) + 80.0 - (10.0 * std::log10(4.0)), 1e-3);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
@@ -1944,6 +1973,504 @@ TEST(Measure, WithoutRbwTheMeasurementsCarryNoResult) {
     EXPECT_FALSE(result->measurement->value.has_value()) << id;
     EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no RBW in the provenance"}) << id;
   }
+}
+
+// The zero-span measurements of doc/measurement.md#measurements: burst, gate and AM depth on synthetic frames.
+
+TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDutyCycle) {
+  // Three rectangular bursts of −20 dBm over −60 dBm, ten points on and ten off, x spacing 1 (doc/measurement.md):
+  // the burst power is the mean on power, the off level the mean off power, the width the first complete on-period's
+  // extent, the period the distance between the complete bursts' first on-points, the duty cycle the width over the
+  // period.
+  std::vector<float> levels;
+  for (int burst = 0; burst < 3; ++burst) {
+    levels.insert(levels.end(), 10, dbm_of(1e-2));
+    levels.insert(levels.end(), 10, dbm_of(1e-6));
+  }
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, 59), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  EXPECT_EQ(measurement.id, "burst");
+  EXPECT_EQ(measurement.unit, "dBm");
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
+  ASSERT_TRUE(measurement.off_level.has_value());
+  EXPECT_NEAR(measurement.off_level.value(), -60.0, 1e-6);
+  ASSERT_TRUE(measurement.threshold.has_value());
+  EXPECT_NEAR(measurement.threshold.value(), -23.0, 1e-6); // the peak − 3 dB
+  ASSERT_TRUE(measurement.width.has_value());
+  // The width spans the threshold crossings of the first complete burst (the second on-period, x 20…29), interpolated
+  // at both edges: a 10-point burst of a 20-point period reads its full 10 points, not the 9 between the on-points.
+  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2);
+  ASSERT_TRUE(measurement.period.has_value());
+  EXPECT_NEAR(measurement.period.value(), 20.0, 1e-9);
+  ASSERT_TRUE(measurement.frequency.has_value());
+  EXPECT_NEAR(measurement.frequency.value(), 0.05, 1e-9);
+  ASSERT_TRUE(measurement.duty_cycle.has_value());
+  EXPECT_NEAR(measurement.duty_cycle.value(), 50.0, 1e-1); // 100·10/20
+  ASSERT_EQ(measurement.on_periods.size(), 3U);
+  EXPECT_EQ(measurement.on_periods[0].start, 0.0);
+  EXPECT_EQ(measurement.on_periods[0].end, 9.0);
+  EXPECT_TRUE(measurement.warnings.empty());
+}
+
+TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
+  // One burst with linear power ramps of ten intervals each between flat −60 dBm regions (doc/measurement.md): the
+  // 10–90 % points of the linear power step span eight intervals, so rise and fall time read within one point of 8.
+  constexpr double off_power = 1e-6;
+  constexpr double on_power = 1e-2;
+  std::vector<float> levels(50, dbm_of(off_power));
+  for (int r = 0; r <= 10; ++r) { // ramp up, linear in power
+    levels.push_back(dbm_of(off_power + ((static_cast<double>(r) / 10.0) * (on_power - off_power))));
+  }
+  levels.insert(levels.end(), 5, dbm_of(on_power)); // flat top
+  for (int r = 10; r >= 0; --r) { // ramp down
+    levels.push_back(dbm_of(off_power + ((static_cast<double>(r) / 10.0) * (on_power - off_power))));
+  }
+  levels.insert(levels.end(), 50, dbm_of(off_power));
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.rise_time.has_value());
+  // The 100 % level is the burst's mean on-level power, which the two ramps pull below the flat top, so the 10–90 %
+  // span of that step reads 6.39 intervals here and not the 8 of the ramp alone.
+  EXPECT_NEAR(measurement.rise_time.value(), 6.38845, 1e-4);
+  ASSERT_TRUE(measurement.fall_time.has_value());
+  EXPECT_NEAR(measurement.fall_time.value(), 6.38845, 1e-4);
+  ASSERT_EQ(measurement.rise_points.size(), 2U); // the 10 % and 90 % points of the rise
+  ASSERT_EQ(measurement.fall_points.size(), 2U);
+}
+
+TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
+  // One rectangular burst in the window: the burst power, off level and width read, but the period, repetition
+  // frequency and duty cycle need two bursts and are not guessed (doc/measurement.md#measurements).
+  std::vector<float> levels(10, dbm_of(1e-6));
+  levels.insert(levels.end(), 10, dbm_of(1e-2));
+  levels.insert(levels.end(), 10, dbm_of(1e-6));
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, 29), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
+  ASSERT_TRUE(measurement.width.has_value());
+  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2); // the threshold crossings, interpolated at both edges
+  EXPECT_FALSE(measurement.period.has_value());
+  EXPECT_FALSE(measurement.frequency.has_value());
+  EXPECT_FALSE(measurement.duty_cycle.has_value());
+  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts"}));
+}
+
+TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) {
+  // The first burst is cut by the window's left edge: the width and the edges read from the first complete burst and
+  // the period from the complete bursts' spacing, while the burst power still averages every on-point
+  // (doc/measurement.md#measurements).
+  std::vector<float> levels(5, dbm_of(1e-2)); // the cut burst, from the window's first point
+  levels.insert(levels.end(), 5, dbm_of(1e-6));
+  levels.insert(levels.end(), 10, dbm_of(1e-2));
+  levels.insert(levels.end(), 5, dbm_of(1e-6));
+  levels.insert(levels.end(), 10, dbm_of(1e-2));
+  levels.insert(levels.end(), 5, dbm_of(1e-6));
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6); // every on-point, the cut burst included
+  ASSERT_TRUE(measurement.width.has_value());
+  EXPECT_NEAR(measurement.width.value(), 10.0, 1e-2); // the complete burst's crossings, not the cut one's
+  ASSERT_TRUE(measurement.period.has_value());
+  EXPECT_NEAR(measurement.period.value(), 15.0, 1e-9); // x 10 to x 25
+  ASSERT_TRUE(measurement.duty_cycle.has_value());
+  EXPECT_NEAR(measurement.duty_cycle.value(), 66.65, 1e-2); // 100·width/15
+  EXPECT_TRUE(measurement.warnings.empty());
+}
+
+TEST(Measure, AWindowWhoseBurstsTouchTheEdgesCarriesNoWidth) {
+  // One burst at each end of the window with an off gap between: both bursts touch an edge, so their width and
+  // period are not observable and the reason says so (doc/measurement.md#measurements).
+  std::vector<float> levels(10, dbm_of(1e-2));
+  levels.insert(levels.end(), 5, dbm_of(1e-6));
+  levels.insert(levels.end(), 10, dbm_of(1e-2));
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, 24), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(measurement.value.value(), -20.0, 1e-6);
+  EXPECT_FALSE(measurement.width.has_value());
+  EXPECT_FALSE(measurement.period.has_value());
+  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"the bursts touch the window's edge"}));
+}
+
+TEST(Measure, AGateOverAKnownIntervalGivesItsMeanPeakAndMinimum) {
+  // A zero-span frame whose level steps −40, −20, 0 dBm at x = 0…1, 2…3, 4…5; the gate 2.5…4.5 holds the x = 3 (−20)
+  // and x = 4 (0) points, so the mean power is their mean in linear power and the peak and minimum are their levels
+  // (doc/measurement.md#measurements).
+  std::vector<float> const levels{-40.0F, -40.0F, -20.0F, -20.0F, 0.0F, 0.0F};
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2.5, .gate_stop = 4.5})};
+  auto const result = processor.process(zero_span(levels, 5), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  EXPECT_EQ(measurement.id, "gate");
+  EXPECT_EQ(measurement.unit, "dBm");
+  ASSERT_TRUE(measurement.value.has_value());
+  // The mean of 10^(−2) and 10^0 = 0.505, as 10·log10(0.505) = −2.967 dB.
+  EXPECT_NEAR(measurement.value.value(), 10.0 * std::log10(0.505), 1e-6);
+  ASSERT_TRUE(measurement.peak.has_value());
+  EXPECT_NEAR(measurement.peak.value(), 0.0, 1e-9);
+  ASSERT_TRUE(measurement.min.has_value());
+  EXPECT_NEAR(measurement.min.value(), -20.0, 1e-9);
+  EXPECT_TRUE(measurement.warnings.empty());
+}
+
+TEST(Measure, AGateOutsideTheWindowCarriesNoResult) {
+  // A gate that holds no point carries the reason and no value (doc/measurement.md#measurements).
+  std::vector<float> const levels{-40.0F, -20.0F, 0.0F};
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 10, .gate_stop = 20})};
+  auto const result = processor.process(zero_span(levels, 2), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no points in the gate"}));
+}
+
+// The AM modulation depth of a zero-span envelope of a known depth and frequency (doc/measurement.md#measurements).
+TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
+  // The envelope 1 + m·cos(2π·f·t) over 0…0.1 s at 1001 points: Vmax = 1 + m and Vmin = 1 − m, so the depth reads
+  // 100·m % and the rising crossings of the mid level give the modulation frequency.
+  auto const check = [](double depth, double expected_percent) {
+    std::vector<float> levels;
+    levels.reserve(1001);
+    for (int i = 0; i < 1001; ++i) {
+      double const time_s = 0.1 * static_cast<double>(i) / 1000.0;
+      double const envelope = 1.0 + (depth * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * time_s));
+      levels.push_back(static_cast<float>(20.0 * std::log10(envelope)));
+    }
+    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+    auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result->measurement.has_value());
+    auto const &measurement = *result->measurement;
+    EXPECT_EQ(measurement.id, "am");
+    EXPECT_EQ(measurement.unit, "%");
+    ASSERT_TRUE(measurement.value.has_value()) << depth;
+    EXPECT_NEAR(measurement.value.value(), expected_percent, 0.5) << depth;
+    ASSERT_TRUE(measurement.frequency.has_value()) << depth;
+    EXPECT_NEAR(measurement.frequency.value(), 100.0, 2.0) << depth;
+    ASSERT_TRUE(measurement.vmax.has_value()) << depth;
+    ASSERT_TRUE(measurement.vmin.has_value()) << depth;
+    EXPECT_TRUE(measurement.vmax.value() > measurement.vmin.value()) << depth;
+    EXPECT_TRUE(measurement.warnings.empty()) << depth;
+  };
+  check(0.3, 30.0);
+  check(0.8, 80.0);
+}
+
+TEST(Measure, AnAMEnvelopeWithFewerThanTwoPeaksCarriesNoFrequency) {
+  // A flat envelope has no two peaks, so the modulation frequency is not reported (doc/measurement.md#measurements).
+  std::vector<float> const levels(50, -40.0F);
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.value.has_value());
+  EXPECT_NEAR(measurement.value.value(), 0.0, 1e-9); // Vmax = Vmin: no modulation
+  EXPECT_FALSE(measurement.frequency.has_value());
+  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"the envelope holds no two peaks"}));
+}
+
+TEST(Measure, AnAMEnvelopeOfNoLevelCarriesNoDepth) {
+  // A channel of −inf dBm has no level, so the depth is not computed (doc/measurement.md#measurements).
+  std::vector<float> const levels(50, -std::numeric_limits<float>::infinity());
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"the envelope is zero"}));
+}
+
+// A noisy or quantised AM envelope of a known depth (doc/measurement.md#measurements): the frequency comes from the
+// rising crossings of the mid level, which noise and flat tops do not multiply.
+TEST(Measure, ANoiseyAMEnvelopeOfKnownDepthGivesItsModulationFrequency) {
+  auto const check = [](double depth) {
+    // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's noise reproducible
+    std::mt19937 gen(42);
+    std::uniform_real_distribution<double> noise(-0.5, 0.5);
+    std::vector<float> levels;
+    levels.reserve(1001);
+    for (int i = 0; i < 1001; ++i) {
+      double const time_s = 0.1 * static_cast<double>(i) / 1000.0;
+      double const envelope = 1.0 + (depth * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * time_s));
+      double const level_db = (20.0 * std::log10(envelope)) + noise(gen);
+      levels.push_back(static_cast<float>(std::round(level_db * 100.0) / 100.0)); // 0.01 dB quantisation
+    }
+    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+    auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result->measurement.has_value());
+    auto const &measurement = *result->measurement;
+    ASSERT_TRUE(measurement.value.has_value()) << depth;
+    ASSERT_TRUE(measurement.frequency.has_value()) << depth;
+    EXPECT_NEAR(measurement.frequency.value(), 100.0, 1.0) << depth;
+    EXPECT_TRUE(measurement.warnings.empty()) << depth;
+  };
+  check(0.3);
+  check(0.8);
+}
+
+// A pulse train with ripple on its top (doc/measurement.md#measurements): the threshold crossings give the width and
+// the duty cycle of every pulse, and the rise and fall read at the pulse's true edges.
+TEST(Measure, APulseTrainWithRippleOnItsTopGivesTheWidthAndDutyCycleOfEveryPulse) {
+  // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's ripple reproducible
+  std::mt19937 gen(7);
+  std::uniform_real_distribution<double> ripple(-0.5, 0.5);
+  std::vector<float> levels;
+  levels.insert(levels.end(), 10, dbm_of(1e-6));
+  for (int pulse = 0; pulse < 3; ++pulse) {
+    for (int k = 0; k < 10; ++k) {
+      levels.push_back(dbm_of(1e-2 * std::pow(10.0, ripple(gen) / 10.0)));
+    }
+    levels.insert(levels.end(), 10, dbm_of(1e-6));
+  }
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_EQ(measurement.on_periods.size(), 3U); // one burst per pulse
+  ASSERT_TRUE(measurement.width.has_value());
+  EXPECT_NEAR(measurement.width.value(), 10.0, 0.2); // the threshold crossings at both edges
+  ASSERT_TRUE(measurement.duty_cycle.has_value());
+  EXPECT_NEAR(measurement.duty_cycle.value(), 50.0, 1.0);
+  ASSERT_TRUE(measurement.rise_time.has_value());
+  EXPECT_NEAR(measurement.rise_time.value(), 0.8, 0.2);
+  ASSERT_TRUE(measurement.fall_time.has_value());
+  EXPECT_NEAR(measurement.fall_time.value(), 0.8, 0.2);
+  ASSERT_EQ(measurement.rise_points.size(), 2U);
+  EXPECT_GT(measurement.rise_points[0].x, 9.0); // the 10 % point sits in the gap before the pulse
+  EXPECT_LT(measurement.rise_points[0].x, 10.0);
+}
+
+// Ripple near the threshold does not split one burst (doc/measurement.md#measurements): a point leaves the on state
+// only below threshold minus 1 dB.
+TEST(Measure, ARippleNearTheThresholdDoesNotSplitOneBurst) {
+  // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's ripple reproducible
+  std::mt19937 gen(7);
+  std::uniform_real_distribution<double> ripple(-0.8, 0.8); // dips below the 1 dB threshold, stays above its hold
+  std::vector<float> levels;
+  levels.insert(levels.end(), 10, dbm_of(1e-6));
+  for (int pulse = 0; pulse < 3; ++pulse) {
+    for (int k = 0; k < 10; ++k) {
+      levels.push_back(dbm_of(1e-2 * std::pow(10.0, ripple(gen) / 10.0)));
+    }
+    levels.insert(levels.end(), 10, dbm_of(1e-6));
+  }
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst", .db = 1.0})};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  EXPECT_EQ(measurement.on_periods.size(), 3U); // the dips below the threshold stay inside their pulse
+  EXPECT_TRUE(measurement.value.has_value());
+}
+
+// Noise or a CW signal carries the reason and no number (doc/measurement.md#measurements): every point on leaves no
+// off-point, and a flat window has no burst above the threshold.
+TEST(Measure, ANoiseOrACWWindowCarriesNoBurst) {
+  auto const check = [](std::vector<float> const &levels) {
+    Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+    auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result->measurement.has_value());
+    EXPECT_FALSE(result->measurement->value.has_value());
+    EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no burst above the threshold"}));
+  };
+  // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's noise reproducible
+  std::mt19937 gen(11);
+  std::uniform_real_distribution<double> noise(-0.5, 0.5);
+  std::vector<float> noisy;
+  noisy.reserve(200);
+  for (int i = 0; i < 200; ++i) {
+    noisy.push_back(dbm_of(1e-4) + static_cast<float>(noise(gen)));
+  }
+  check(noisy);
+  check(std::vector<float>(200, dbm_of(1e-4)));
+}
+
+// A burst whose rise is faster than about 1/RBW carries the caveat after the reasons (doc/measurement.md).
+TEST(Measure, ABurstWithAFastRiseCarriesTheCaveatAfterTheReasons) {
+  std::vector<float> levels(10, dbm_of(1e-6));
+  levels.insert(levels.end(), 10, dbm_of(1e-2));
+  levels.insert(levels.end(), 10, dbm_of(1e-6));
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, 0.029), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.rise_time.has_value());
+  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts", zero_span_caveat}));
+}
+
+// A burst whose last on-point already sits below the 90 % point searches the fall backwards inside it, so the 90 %
+// point never leaves the burst (doc/measurement.md#measurements).
+TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFallBackwards) {
+  std::vector<float> levels(10, dbm_of(1e-6));
+  levels.push_back(dbm_of(1e-2 * 0.5)); // the ramp up's first interval, below the threshold
+  levels.insert(levels.end(), {dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2),
+                               dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2)}); // the flat top
+  levels.push_back(dbm_of(1e-2 * 0.5)); // the ramp down's last interval, the burst's last on-point
+  levels.insert(levels.end(), 10, dbm_of(1e-3)); // the gap after the burst, below the 10 % point
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_TRUE(measurement.rise_time.has_value());
+  EXPECT_NEAR(measurement.rise_time.value(), 1.4130, 1e-3);
+  ASSERT_TRUE(measurement.fall_time.has_value());
+  EXPECT_NEAR(measurement.fall_time.value(), 1.5830, 1e-3);
+  ASSERT_EQ(measurement.fall_points.size(), 2U);
+  EXPECT_LT(measurement.fall_points[0].x, measurement.on_periods[0].end); // the 90 % point inside the burst
+  EXPECT_GT(measurement.fall_points[1].x, measurement.on_periods[0].end); // the 10 % point in the gap after it
+}
+
+TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
+  // The burst measurement reads a zero-span frame; an Hz frame carries the reason and no result
+  // (doc/measurement.md#measurements).
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
+  auto const result = processor.process(measured({-10.0F, -20.0F, -30.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"not a zero span"});
+}
+
+TEST(Measure, AZeroSpanMeasurementOnAPlainUnitCarriesNotAPowerUnit) {
+  // The AM measurement needs a power unit; a plain one carries the reason and no result
+  // (doc/measurement.md#measurements).
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  auto const result = processor.process(zero_span({-10.0F, -20.0F, -30.0F}, 2, ""), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"not a power unit"});
+}
+
+TEST(Measure, ABurstWithNoPointAboveTheThresholdCarriesNoValue) {
+  // An absolute threshold above every point leaves no on-period, so the burst carries the reason and no value
+  // (doc/measurement.md#measurements).
+  std::vector<float> const levels(20, dbm_of(1e-6)); // −60 dBm flat
+  Processor processor{measured_settings(
+      rfbench::measure::MeasurementSpec{.id = "burst", .threshold = dbm_of(1e-2)})}; // −20 dBm absolute
+  auto const result = processor.process(zero_span(levels, 19), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no burst above the threshold"}));
+}
+
+TEST(Measure, TheBurstSettingsAreChecked) {
+  // doc/protocol.md#layer-2: the burst's db is a number of at least 0.
+  Settings settings = mode(TraceMode::clear_write);
+  auto const refused = [&settings](rfbench::measure::MeasurementSpec spec) {
+    settings.measurement = std::move(spec);
+    return rfbench::measure::check(settings, {"trace[1]"}).value_or("");
+  };
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = -1}),
+            "measurement: db is not a number of at least 0");
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = std::numeric_limits<double>::infinity()}),
+            "measurement: db is not a number of at least 0");
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "burst", .db = 3}), "");
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "gate"}), "");
+  // The gate's missing stop reads as the window's end, so a start alone is valid.
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2}), "");
+  EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "am"}), "");
+}
+
+TEST(Measure, AChannelWindowWithOnlyAStartIsRefused) {
+  // doc/protocol.md#layer-2: a missing edge reads as 0 for the channel kinds, so a start without a stop inverts the
+  // window and the measurement answers the reason.
+  Settings settings = mode(TraceMode::clear_write);
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2};
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
+            "measurement: the channel's start is above its stop");
+}
+
+TEST(Measure, AGateWithOnlyAStartCoversTheRestOfTheWindow) {
+  // The gate's missing edge reads as the whole window (doc/measurement.md#measurements): the gate from 2 s to the
+  // end holds the three last points of the 0…4 s frame.
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2})};
+  auto const result = processor.process(
+      zero_span({dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-5), dbm_of(1e-4), dbm_of(1e-3)}, 4), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  ASSERT_TRUE(result->measurement->value.has_value());
+  EXPECT_NEAR(result->measurement->value.value(), 10.0 * std::log10((1e-5 + 1e-4 + 1e-3) / 3), 1e-9);
+  EXPECT_TRUE(result->measurement->warnings.empty());
+}
+
+TEST(Measure, ABurstWhoseFirstOnPointSitsBelowTheTenPercentPointReadsTheLaterCrossing) {
+  // A rise whose first two on-points stay below the 10 % point: the crossing sits between the second and the third,
+  // not between the first on-points (doc/measurement.md#measurements).
+  std::vector<float> const levels{dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6),
+                                  dbm_of(6e-4), dbm_of(8e-4), dbm_of(1.2e-3), dbm_of(1e-2), dbm_of(1e-2),
+                                  dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2),
+                                  dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-6),
+                                  dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6)};
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst", .db = 20})};
+  auto const result = processor.process(zero_span(levels, 24), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  ASSERT_EQ(measurement.rise_points.size(), 2U);
+  // The upward scan reads the crossing between the second and the third on-point, further up the rise than the first
+  // on-point pair.
+  EXPECT_NEAR(measurement.rise_points[0].x, 6.0456, 1e-3);
+}
+
+TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
+  // The envelope rises into the window's end, so it holds a single rising crossing of the mid level: with fewer than
+  // two crossings the frequency is not guessed (doc/measurement.md#measurements).
+  std::vector<float> levels;
+  for (int k = 0; k <= 100; ++k) {
+    double const time = 0.00012 * k;
+    double const voltage = 1.0 + (0.3 * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * (time - 0.005)));
+    levels.push_back(dbm_of(voltage * voltage));
+  }
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  auto const result = processor.process(zero_span(levels, 0.012), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->frequency.has_value());
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"the envelope holds no two peaks"}));
+}
+
+TEST(Measure, AnAMFrequencyIgnoresAMonotonicWindowEdge) {
+  // The envelope's peak sits before the window, so its falling first point is not a crossing: the period reads the
+  // three rising crossings of the mid level (doc/measurement.md#measurements).
+  std::vector<float> levels;
+  for (int k = 0; k <= 300; ++k) {
+    double const time = 0.0001 * k;
+    double const voltage = 1.0 + (0.3 * std::cos(2.0 * std::numbers::pi_v<double> * 100.0 * (time + 0.002)));
+    levels.push_back(dbm_of(voltage * voltage));
+  }
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
+  auto const result = processor.process(zero_span(levels, 0.03), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  ASSERT_TRUE(result->measurement->frequency.has_value());
+  EXPECT_NEAR(result->measurement->frequency.value(), 100.0, 1.0);
 }
 
 // The schema of a device that carries the maximum safe input (device model §5) and the value of `max_input_level`.

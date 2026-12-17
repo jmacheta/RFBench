@@ -534,12 +534,13 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one parser per field keeps every refusal naming its field
 std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &json, std::string &why) {
   measure::MeasurementSpec spec;
-  constexpr std::string_view no_measurement = "measurement is not channel_power, aclr, obw, cnr, harmonics, toi or peak_table";
+  constexpr std::string_view no_measurement =
+      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am";
   if (!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) ||
       !read_number(json, "start", spec.start) || !read_number(json, "stop", spec.stop) ||
       !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
-      !read_number(json, "noise_offset", spec.noise_offset) || !read_number(json, "noise_bandwidth", spec.noise_bandwidth) ||
-      !read_number(json, "window", spec.window)) {
+      !read_number(json, "db", spec.db) || !read_number(json, "noise_offset", spec.noise_offset) ||
+      !read_number(json, "noise_bandwidth", spec.noise_bandwidth) || !read_number(json, "window", spec.window)) {
     why = no_measurement;
     return std::nullopt;
   }
@@ -555,7 +556,8 @@ std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &
     out = found->get<double>();
     return true;
   };
-  if (!optional_number("fundamental", spec.fundamental) || !optional_number("tone1", spec.tone1) ||
+  if (!optional_number("gate_start", spec.gate_start) || !optional_number("gate_stop", spec.gate_stop) ||
+      !optional_number("fundamental", spec.fundamental) || !optional_number("tone1", spec.tone1) ||
       !optional_number("tone2", spec.tone2) || !optional_number("threshold", spec.threshold)) {
     why = no_measurement;
     return std::nullopt;
@@ -668,6 +670,21 @@ void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measu
 }
 
 /**
+ * The 10 % and 90 % points of a burst's rise or fall as a JSON array (doc/protocol.md#layer-2).
+ *
+ * @param points the points
+ *
+ * @return the array of `{"x", "level"}` objects
+ */
+nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points) {
+  nlohmann::json out = nlohmann::json::array();
+  for (auto const &point : points) {
+    out.push_back(nlohmann::json{{"x", point.x}, {"level", point.level}});
+  }
+  return out;
+}
+
+/**
  * The JSON of one measurement result (doc/protocol.md#layer-2): the id, the headline value, the unit and the warnings
  * beside the fields of the result's kind.
  *
@@ -716,6 +733,29 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
       peaks.push_back(nlohmann::json{{"x", peak.x}, {"y", peak.y}});
     }
     out["peaks"] = std::move(peaks);
+  } else if (measurement.id == "burst") {
+    number("off_level", measurement.off_level);
+    number("threshold", measurement.threshold);
+    number("rise_time", measurement.rise_time);
+    number("fall_time", measurement.fall_time);
+    number("width", measurement.width);
+    number("period", measurement.period);
+    number("frequency", measurement.frequency);
+    number("duty_cycle", measurement.duty_cycle);
+    nlohmann::json on_periods = nlohmann::json::array();
+    for (auto const &period : measurement.on_periods) {
+      on_periods.push_back(nlohmann::json{{"start", period.start}, {"end", period.end}});
+    }
+    out["on_periods"] = std::move(on_periods);
+    out["rise_points"] = burst_points_json(measurement.rise_points);
+    out["fall_points"] = burst_points_json(measurement.fall_points);
+  } else if (measurement.id == "gate") {
+    number("peak", measurement.peak);
+    number("min", measurement.min);
+  } else if (measurement.id == "am") {
+    number("frequency", measurement.frequency);
+    number("vmax", measurement.vmax);
+    number("vmin", measurement.vmin);
   }
   return out;
 }

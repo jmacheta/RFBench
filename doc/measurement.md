@@ -255,12 +255,13 @@ without `dx` and `dy` (the last rule of [Markers](#markers)).
 ## Measurements
 
 A measurement is a function from the frames and its parameters to a result and warnings; it never changes device
-settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes seven — the analyzers' spectrum
-measurements of the [survey](research/measurements.md), whose algorithm column is the spec — each one an `id` with its
-settings and result fields ([protocol](protocol.md#layer-2)): `channel_power` (channel power and its density), `aclr`
-(the adjacent channel leakage ratio), `obw` (the occupied bandwidth, in x % power or x dB down), `cnr` (C/N and C/N0),
-`harmonics` (the harmonics and THD), `toi` (the third-order intercept from two tones) and `peak_table` (the N highest
-peaks).
+settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes ten — the analyzers' spectrum measurements
+and the zero-span measurements of the [survey](research/measurements.md), whose algorithm column is the spec — each one
+an `id` with its settings and result fields ([protocol](protocol.md#layer-2)): `channel_power` (channel power and its
+density), `aclr` (the adjacent channel leakage ratio), `obw` (the occupied bandwidth, in x % power or x dB down), `cnr`
+(C/N and C/N0), `harmonics` (the harmonics and THD), `toi` (the third-order intercept from two tones), `peak_table` (the
+N highest peaks), `burst` (the burst power and power versus time), `gate` (the mean, peak and minimum power inside a
+time gate) and `am` (the AM modulation depth).
 
 **The frame and the channel a measurement reads.** Every measurement reads the processed frame's first channel — the
 delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
@@ -270,6 +271,13 @@ a plain one `not a power unit`, a stream without a channel `the stream has no ch
 provenance (`spectrum.rbw`) too; without one it carries `no RBW in the provenance` and no result — a reason, never a
 wrong number. The result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web
 UI shows it in its Measure chip and the readout corner.
+
+**The zero-span measurements.** `burst`, `gate` and `am` read a zero-span frame — the frame's `x` is in `s`, the level
+at the center frequency against time ([device model](device_model.md) §6 "Zero span"); any other frame carries
+`not a zero span` and no result. Their envelope is the level filtered by the RBW and read by the channel's detector, so
+a rise or fall faster than about 1/RBW is not resolved; a burst result whose measured rise or fall is faster than about
+1/RBW carries the caveat `the envelope is the level filtered by the RBW and read by the channel's detector; rise and
+fall faster than about 1/RBW are not resolved` as its last warning, after any reason.
 
 **The noise density.** Where a result carries a noise density it follows the noise density rule
 ([Rules that are fixed](#rules-that-are-fixed), [Noise marker](#noise-marker)): N = P̄ − 10·log10(RBW · ENBW ratio) + C,
@@ -346,6 +354,46 @@ with the warning `no ENBW ratio, using 1`.
   ordered by level and then x; the first `peaks` of them (1–100, default 10). `value` is the highest peak's level in
   the channel's unit; `peaks` lists one `{"x", "y"}` per peak, the run's middle x and its level. With no peak left the
   result carries no `value` and the warning `no peaks above the threshold`.
+
+The three zero-span measurements follow the survey's rows "Power versus time, burst (zero span)", "Gate" and "AM
+modulation depth" ([research/measurements.md](research/measurements.md)); their algorithm column is the spec.
+
+- **Burst / power versus time** (`burst`): the on/off threshold is `db` dB below the peak (default 3) or, when
+  `threshold` is given, the absolute level in the channel's unit; a point enters an on-period at or above the threshold
+  and leaves it only below threshold minus 1 dB, so ripple near the threshold does not split one burst. Burst power
+  is the mean of the linear power over all on-periods — averaged in linear power, not in dB — and is `value` in the
+  channel's unit; the mean burst power must stand at least `db` above the off level, else the window carries the reason
+  `no burst above the threshold` and no number, never bursts of noise. `off_level` is the mean of the linear power
+  over the off-points outside the rise and fall ramps of the first burst — the points between its 10 % and 90 %
+  crossings are ramp, not off level. A burst touching the window's edge is cut and its width and its place in the
+  train are not observable, so `rise_time`, `fall_time`, `width` and the period read from the complete bursts:
+  `width` spans the first complete burst's threshold crossings, interpolated at both edges; `rise_time` and
+  `fall_time` are the times between its 10 % and 90 % points of the linear power step from the off level — the raw
+  mean over the off-points, before the ramps are excluded, since the exclusion needs these very crossings — to the
+  burst's mean on-level power, the rise's 10 % point searched within the gap before the burst and the fall searched
+  from the burst's end onward, so ripple on the top is not taken as the fall; a burst whose rise or fall holds no
+  point for its crossings carries `the first burst's rise is not inside the window` or
+  `the first burst's fall is not inside the window`. `period` is the mean distance between the first on points of
+  consecutive complete bursts, `frequency` is 1/`period` in Hz and `duty_cycle` is 100·`width`/`period` in % — the
+  three need at least two complete bursts and carry the warning `needs two bursts` with no value when fewer are there,
+  never a guess. A window whose bursts all touch an edge carries no `width` and the warning
+  `the bursts touch the window's edge`. `on_periods` lists one `{"start", "end"}` per on-period in s, and
+  `rise_points` and `fall_points` carry the first burst's 10 % and 90 % points as `{"x", "level"}` for the plot. A
+  window with no burst above the threshold, or with every point on, carries no `value` and the warning
+  `no burst above the threshold`.
+- **Time gate** (`gate`): `gate_start` and `gate_stop` in s select the gate; a missing one reads as the whole window.
+  `value` is the mean of the linear power over the gate's points — averaged in linear power — in the channel's unit;
+  `peak` and `min` are the highest and the lowest level inside the gate in the channel's unit. A gate that holds no
+  point carries no result and the warning `no points in the gate`.
+- **AM modulation depth** (`am`): m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope, the level converted from
+  the power unit to linear voltage first; `value` is 100·m in %. `frequency` is the modulation frequency in Hz, 1 over
+  the period of the envelope's rising crossings of the mid level (Vmax + Vmin) / 2, interpolated between the points; a
+  crossing counts only after the envelope went below the mid level minus a tenth of its span, so noise and flat tops
+  do not multiply the crossings. The crossings are read as they are: on a window of noise alone the crossings belong
+  to the noise and the frequency is not a modulation frequency, while the depth still reads the envelope's extremes.
+  An envelope with fewer than two crossings carries no `frequency` and the warning `the envelope holds no two peaks`.
+  `vmax` and `vmin` are the envelope's highest and lowest level in the channel's unit; an envelope of no level
+  (Vmax + Vmin = 0) carries no `value` and the warning `the envelope is zero`.
 
 ## Limit lines
 

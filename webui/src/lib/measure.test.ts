@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurementArt, measurementHeadline, measurementRows, measurementValue, measurements, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurementArt, measurementHeadline, measurementRows, measurementValue, measurements, measurementsFor, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -542,6 +542,13 @@ describe("measure header", () => {
     expect(parsed?.measurement).toEqual({ id: "channel_power", value: -20, unit: "dBm", warnings: [] });
     expect(parsed?.traces[0].math_reason).toBe("the math names its own trace");
   });
+  it("reads the server's null levels as absent", () => {
+    const measure = header({
+      measurement: { id: "burst", unit: "dBm", value: null as unknown as number, warnings: [] }, // nlohmann writes null for −inf
+    });
+    const parsed = measureOfFrame(frame({ measure }));
+    expect(parsed?.measurement?.value).toBeUndefined();
+  });
   it("lists the measurements layer 2 computes, with their settings fields", () => {
     expect(measurements.map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"]);
     expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
@@ -672,6 +679,8 @@ describe("measurement settings, table, corner and plot geometry", () => {
   it("shows the headline value of the result table in the rows' forms", () => {
     expect(measurementValue(readout({ id: "aclr", value: -37.96, unit: "dBm" }))).toBe("−37,96 dBm");
     expect(measurementValue(readout({ id: "obw", value: 40e3, unit: "Hz" }))).toBe("40 kHz");
+    // A measured value is no exact decimal of any unit; it still takes the prefix that keeps the mantissa in 1..999.
+    expect(measurementValue(readout({ id: "burst", value: 0.0016406712345678, unit: "s" }))).toBe("1,64067 ms");
     expect(measurementValue(null)).toBe("—");
   });
   it("headlines the measurement in the readout corner and shows the warnings without a value", () => {
@@ -683,6 +692,7 @@ describe("measurement settings, table, corner and plot geometry", () => {
       warnings: "no RBW in the provenance",
     });
     expect(measurementHeadline(readout({ id: "obw", value: 40000, unit: "Hz" }))).toEqual({ label: "OBW", value: "40", unit: "kHz", warnings: "" });
+    expect(measurementHeadline(readout({ id: "obw", value: 40012.345678, unit: "Hz" }))).toEqual({ label: "OBW", value: "40,0123", unit: "kHz", warnings: "" });
     expect(measurementHeadline(readout({ id: "cnr", value: 31, unit: "dB" }))?.label).toBe("C/N");
     expect(measurementHeadline(null)).toBe(null);
   });
@@ -742,6 +752,102 @@ describe("measurement settings, table, corner and plot geometry", () => {
       { x: 1, y: -10, label: "P1" },
       { x: 4, y: -20, label: "P2" },
     ]);
+  });
+});
+
+describe("zero-span measurements", () => {
+  it("lists the zero-span kinds on a seconds axis and the spectrum kinds on any other", () => {
+    expect(measurementsFor("s").map((descriptor) => descriptor.id)).toEqual(["burst", "gate", "am"]);
+    expect(measurementsFor("Hz").map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"]);
+  });
+  it("starts the zero-span kinds with their defaults: a 3 dB threshold, no gate edges, no AM settings", () => {
+    expect(defaultMeasurement("burst", 0, 0.001)).toEqual({ id: "burst", db: 3 });
+    expect(defaultMeasurement("gate", 0, 0.001)).toEqual({ id: "gate" });
+    expect(defaultMeasurement("am", 0, 0.001)).toEqual({ id: "am" });
+  });
+  it("shows the burst's off level, times, period, frequency and duty cycle in the result table", () => {
+    const rows = measurementRows(
+      readout({ id: "burst", value: -20, off_level: -60, rise_time: 8e-6, fall_time: 7.5e-6, width: 9e-3, period: 0.02, frequency: 50, duty_cycle: 45 }),
+      "s",
+      "dBm",
+    );
+    expect(rows).toEqual([
+      { label: "Off level", value: "−60,00 dBm" },
+      { label: "Rise", value: "8 µs" },
+      { label: "Fall", value: "7,5 µs" },
+      { label: "Width", value: "9 ms" },
+      { label: "Period", value: "20 ms" },
+      { label: "Rep. frequency", value: "50 Hz" },
+      { label: "Duty cycle", value: "45 %" },
+    ]);
+  });
+  it("shows the gate's peak and minimum in the result table", () => {
+    expect(measurementRows(readout({ id: "gate", value: -10, peak: 0, min: -20 }), "s", "dBm")).toEqual([
+      { label: "Peak", value: "0,00 dBm" },
+      { label: "Min", value: "−20,00 dBm" },
+    ]);
+  });
+  it("shows the AM envelope's frequency, Vmax and Vmin in the result table", () => {
+    expect(measurementRows(readout({ id: "am", value: 50, unit: "%", frequency: 100, vmax: -10, vmin: -30 }), "s", "dBm")).toEqual([
+      { label: "Modulation frequency", value: "100 Hz" },
+      { label: "Vmax", value: "−10,00 dBm" },
+      { label: "Vmin", value: "−30,00 dBm" },
+    ]);
+  });
+  it("headlines the zero-span kinds in the readout corner", () => {
+    expect(measurementHeadline(readout({ id: "burst", value: -20 }))).toEqual({ label: "Burst", value: "−20,0", unit: "dBm", warnings: "" });
+    expect(measurementHeadline(readout({ id: "gate", value: -10 }))).toEqual({ label: "Gate", value: "−10,0", unit: "dBm", warnings: "" });
+    expect(measurementHeadline(readout({ id: "am", value: 50, unit: "%" }))).toEqual({ label: "AM depth", value: "50,0", unit: "%", warnings: "" });
+  });
+  it("draws the burst's threshold line, on-period bands and edge marks", () => {
+    expect(
+      measurementArt(
+        readout({
+          id: "burst",
+          value: -20,
+          threshold: -23,
+          on_periods: [{ start: 0.001, end: 0.002 }],
+          rise_points: [{ x: 0.001, level: -26 }],
+          fall_points: [{ x: 0.002, level: -26 }],
+        }),
+        { id: "burst" },
+      ),
+    ).toEqual({
+      bands: [{ from: 0.001, to: 0.002 }],
+      lines: [],
+      hlines: [{ y: -23, dashed: true }],
+      marks: [
+        { x: 0.001, y: -26, label: "" },
+        { x: 0.002, y: -26, label: "" },
+      ],
+    });
+  });
+  it("draws the gate's two lines and shaded interval, falling back to the frame for a missing edge", () => {
+    expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate", gate_start: 0.002, gate_stop: 0.004 })).toEqual({
+      bands: [{ from: 0.002, to: 0.004 }],
+      lines: [{ x: 0.002 }, { x: 0.004 }],
+      marks: [],
+    });
+    // A gate with one edge, or the default gate, draws the missing edge at the frame's extent (doc/webui.md#layer-2).
+    expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate", gate_start: 0.002 }, 0, 0.1)).toEqual({
+      bands: [{ from: 0.002, to: 0.1 }],
+      lines: [{ x: 0.002 }, { x: 0.1 }],
+      marks: [],
+    });
+    expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate" }, 0, 0.1)).toEqual({
+      bands: [{ from: 0, to: 0.1 }],
+      lines: [{ x: 0 }, { x: 0.1 }],
+      marks: [],
+    });
+    expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate" })).toEqual({ bands: [], lines: [], marks: [] });
+  });
+  it("draws the AM envelope's Vmax and Vmin as horizontal lines", () => {
+    expect(measurementArt(readout({ id: "am", value: 50, unit: "%", vmax: -10, vmin: -30 }), { id: "am" })).toEqual({
+      bands: [],
+      lines: [],
+      hlines: [{ y: -10 }, { y: -30 }],
+      marks: [],
+    });
   });
 });
 
