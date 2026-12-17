@@ -134,7 +134,7 @@ test("a write in card B reaches only device B", async ({ page }) => {
   await center.fill("77M");
   await center.press("Enter");
   await expect(center).toHaveValue("77");
-  expect(await valueOf(ids[1], "center")).toBe(77e6);
+  await expect.poll(() => valueOf(ids[1], "center")).toBe(77e6);
   expect(await valueOf(ids[0], "center")).toBe(before);
   await expect(alerts(page)).toHaveCount(0);
 });
@@ -209,7 +209,7 @@ test("a mixed tab: focus by click and Alt+1..4, control per device, writes only 
   await center.fill("123M");
   await center.press("Enter");
   await expect(center).toHaveValue("123");
-  expect(await centers()).toEqual([before[0], before[1], 123e6]);
+  await expect.poll(() => centers()).toEqual([before[0], before[1], 123e6]);
   // The first device's card is free: nobody controls it and its fields stay disabled.
   await openGroup(page, "Frequency", card(page, addresses[0]));
   await expect(card(page, addresses[0]).getByLabel("Center", { exact: true })).toBeDisabled();
@@ -241,7 +241,7 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await stop.click();
   await expect(run).toBeVisible();
   await expect(held.locator(".chip", { hasText: "armed" })).toBeVisible();
-  expect(await valueOf(ids[1], "continuous")).toBe(false);
+  await expect.poll(() => valueOf(ids[1], "continuous")).toBe(false);
   expect(await valueOf(ids[0], "continuous")).toBe(true);
   // The frames of the stopped device stop; its tiles keep the last one drawn, not greyed; the other device runs on.
   await page.waitForTimeout(400);
@@ -261,7 +261,7 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await page.keyboard.press("Alt+2");
   await page.keyboard.press("Alt+r");
   await expect(stop).toBeVisible();
-  expect(await valueOf(ids[1], "continuous")).toBe(true);
+  await expect.poll(() => valueOf(ids[1], "continuous")).toBe(true);
   const resumed = await rowsOf(page, 0);
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(resumed + 2);
   // The Alt+R shortcut stops it once more, and Release control disables the buttons again.
