@@ -396,12 +396,16 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
 
 } // namespace
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass places each marker and fills its readout's fields in order
 std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
                                       std::vector<MarkerSpec> const &markers, std::vector<MarkerPlace> const &places,
-                                      double excursion) {
+                                      double excursion, DelayAperture const &aperture) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
   std::vector<std::optional<Trace>> traces(frame.channels.size()); // prepared on first use
+  std::vector<std::optional<std::vector<double>>> delays(frame.channels.size()); // the group delay, on first use
+  std::vector<std::optional<std::vector<double>>> unwraps(frame.channels.size()); // the unwrapped phase, on first use
+  double const reference_ohm = z0_of(frame, schema);
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
   // The point-spacing warning compares an x spacing to the RBW, so it only means something on a frequency axis.
@@ -417,7 +421,8 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   };
   for (auto [position, spec] : enumerate(markers)) {
     Readout readout{.id = spec.id, .channel = spec.channel, .trace = spec.trace, .unit = {}, .found = false, .x = 0,
-                    .y = {}, .value = {}, .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {}, .warnings = {}};
+                    .y = {}, .value = {}, .formats = {}, .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {},
+                    .warnings = {}};
     MarkerPlace const &spot = places[static_cast<std::size_t>(position)];
     if (!spot.channel.has_value()) {
       readouts.push_back(std::move(readout));
@@ -448,6 +453,22 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
         where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
+    }
+    // A complex readout carries every format of its point (doc/measurement.md#vna-formats).
+    if (where.found && readout.value.has_value()) {
+      auto &delayed = delays[static_cast<std::size_t>(channel_index)];
+      if (!delayed.has_value()) {
+        delayed = group_delay(channel, trace.x, aperture);
+      }
+      auto &unwrapped = unwraps[static_cast<std::size_t>(channel_index)];
+      if (!unwrapped.has_value()) {
+        unwrapped = unwrapped_phase(channel);
+      }
+      auto const delay = where.index < delayed.value().size() ? std::optional<double>{delayed.value()[where.index]}
+                                                               : std::nullopt;
+      auto const phase = where.index < unwrapped.value().size() ? std::optional<double>{unwrapped.value()[where.index]}
+                                                                 : std::nullopt;
+      readout.formats = point_formats(readout.value.value(), reference_ohm, delay.value_or(NAN), phase.value_or(NAN));
     }
     readouts.push_back(std::move(readout));
     placed.push_back(where);

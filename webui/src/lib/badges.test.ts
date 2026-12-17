@@ -86,6 +86,25 @@ describe("BadgeHold", () => {
     hold.dispose();
   });
 
+  it("shows the ripple verdict without a hold and emits only when its bands change", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    const failing = {
+      passed: false,
+      tables: [{ id: "R1", name: "", reason: "", passed: false, unit: "dB", bands: [{ f1: 1e9, f2: 2e9, max: 0.5, passed: false, reason: "", measured: 0.7 }] }],
+    };
+    hold.note({ ...header(false), measure: { ripple: failing } } as FrameHeader);
+    expect(hold.state().ripple).toEqual(failing);
+    expect(states).toHaveLength(1);
+    const moved = { ...failing.tables[0].bands[0], measured: 0.8 };
+    hold.note({ ...header(false), measure: { ripple: { ...failing, tables: [{ ...failing.tables[0], bands: [moved] }] } } } as FrameHeader); // the measurement moves: the badge follows
+    expect(states).toHaveLength(2);
+    hold.note(header(false)); // a frame without a verdict keeps the newest one on screen
+    expect(hold.state().ripple?.tables[0].bands?.[0].measured).toBe(0.8);
+    expect(states).toHaveLength(2);
+    hold.dispose();
+  });
+
   it("stays silent without flags and stops emitting once disposed", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();

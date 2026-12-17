@@ -1,6 +1,7 @@
 # Measurement (layer 2)
 
-Layer 2 computes from frames: markers, trace processing and measurements. The split between device and layer 2 is in
+Layer 2 computes from frames: markers, trace processing, measurements, and the [VNA formats](#vna-formats),
+[smoothing](#smoothing) and [ripple limits](#ripple-limits) of the S-parameter channels. The split between device and layer 2 is in
 [architecture](architecture.md#layer-2-measurement). It runs in the server (owner, 2026-12-13): the library `measure/`
 (`rfbench_measure`, namespace `rfbench::measure`) computes, the server keeps the state and speaks
 [the protocol](protocol.md#layer-2), the web UI shows the results ([web UI](webui.md#layer-2)). Nothing in it is
@@ -34,7 +35,8 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 Each client keeps its own layer-2 settings and state per (device, trace stream): the [traces](#traces) with their modes,
 sources, average counts and math, the peak excursion, the markers, the places of markers that do not track, the running
 average or hold of every trace, the memory slots ([Memory traces](#memory-traces)), the
-[measurement](#measurements) and the [limit lines](#limit-lines). Two browser tabs on one device
+[measurement](#measurements), the [limit lines](#limit-lines) and the [ripple tables](#ripple-limits), the
+[smoothing](#smoothing) and the [group delay aperture](#group-delay). Two browser tabs on one device
 are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
 does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
 sends its settings again after a new watch.
@@ -146,6 +148,71 @@ Each [trace](#traces) has a mode: `clear_write` (no processing), `average`, `max
   that holds or averages itself (the soapy plugin's `trace[1].mode`, the sim's) and layer 2 are independent: the device
   panel sets one, the Traces tab the other.
 
+## VNA formats
+
+An S-parameter channel holds complex values (re and im back to back, unit `""`). **One function in `measure/` maps a
+complex point to every format** of the analyzers' display (the survey's "Formats and conversions" row,
+[research/measurements.md](research/measurements.md)): with Γ the point's value and Z0 the reference impedance —
+
+| Format | Value | Unit |
+| --- | --- | --- |
+| log mag (`logmag`) | 20·log10\|Γ\| | dB |
+| linear mag (`mag`) | \|Γ\| | "" |
+| phase (`phase`) | arg(Γ), wrapped to −180…180 | ° |
+| unwrapped phase (`unwrap`) | arg(Γ) unwrapped over the trace, continuous across the ±180° wraps | ° |
+| real (`re`), imag (`im`) | re(Γ), im(Γ) | "" |
+| SWR (`swr`) | (1 + \|Γ\|) / (1 − \|Γ\|), +∞ at \|Γ\| ≥ 1 — a level that takes part ([Limit lines](#limit-lines)) | "" |
+| return loss | −20·log10\|Γ\| | dB |
+| Z | Z0·(1 + Γ) / (1 − Γ): R, X and \|Z\| | Ω |
+| Y | 1/Z: G, B and \|Y\| | S |
+| group delay (`delay`) | −dφ/dω over the aperture, [Group delay](#group-delay) | s |
+
+**Z0 comes from the device**: the frame's provenance through the parameter tagged `vna.impedance`, else 50 Ω. No plugin
+carries that tag today, so every format uses 50 Ω; a LibreVNA that reports its reference impedance feeds the tag and the
+formats follow it. The web UI's Smith chart stays normalised to 50 Ω like its grid.
+
+Formats are computed where the server produces numbers: the marker readouts — a complex readout carries every format of
+its point in its `formats` ([Markers](#markers)) — the limit lines and the ripple tables in their `format`
+([Limit lines](#limit-lines), [Ripple limits](#ripple-limits)), and the delay and unwrapped phase arrays below. The
+browser keeps drawing the S it already has — Smith and polar from re/im, a view's cursor readout — and the trace views
+draw a complex channel at its log mag; the readout corner and the delay and unwrapped-phase views take the server's
+values when the frame carries them.
+
+### Group delay
+
+The group delay τ = −dφ/dω, by finite difference over an **aperture** from the **unwrapped** phase: the slope between the
+points `aperture` either side of each point (fewer at the ends), or, for an aperture in Hz, between the first and the
+last point within ±aperture / 2 of it. The aperture is a stream setting — `delay_aperture` with `delay_aperture_unit`
+`pts` (points either side, the default) or `hz` (a frequency span) — and defaults to ±2 points, the views' former
+aperture. A point aperture counts whole points either side of each point, so `measure.set` refuses one that is not an
+integer of at least 1 with `delay_aperture is not an integer of at least 1`; an Hz aperture wider than the device's last
+frame's span is refused at `measure.set` when that frame is known, and one narrower than a single point step holds only
+that point, which `group_delay` clamps to ±1 point so the delay stays finite rather than NaN everywhere.
+
+The slope reads the window's two end phases, so it needs an ascending frequency axis that matches the channel: an axis
+that does not ascend has no slope and every delay is NaN, and a channel whose size differs from the frequency axis holds
+no window to slope and carries no delay.
+
+The server computes the delay and the unwrapped phase of every complex channel of the processed frame and the `measure`
+header carries them as `delay` (one array of seconds per complex channel id, the first channel with that id) and
+`unwrap` (one array of degrees per channel), every number written with six significant digits; a marker readout's `delay`
+and `unwrap` formats read those of its own point. An S-parameter stream processes with the default settings too, so its
+frames carry `delay` before the client changes a setting; a frame layer 2 did not process carries none and the Group delay
+view falls back to its own ±2-point finite difference of the frame's re/im ([web UI](webui.md#vna-views)).
+
+### Smoothing
+
+`smoothing` is a stream setting: a moving average over an aperture in % of the span, 0–100, 0 (the default) off — the
+ZNB's trace smoothing on the complex points (the survey's "Smoothing" row). Over `count` points the average at point i
+runs over the `h` points either side of it, clipped to the trace, with `h = round(smoothing / 100 · (count − 1) / 2)`;
+one pass per channel computes it as a running sum that adds and drops points as the window slides, so smoothing a whole
+trace is O(n). The complex points average as vectors: on a trace whose phase turns a long way across the aperture — the
+S21 of a cable with a large electrical delay, say — the vectors partly cancel and the smoothed trace's magnitude comes
+out lower than the unsmoothed one, which is the defined behaviour of complex smoothing, not a fault. Layer 2 applies it to every complex channel of the processed frame — after the
+trace processing, before the measurement, the trace math, the markers, the limit lines, the ripple tables and the delay
+arrays — so all of them read the smoothed data, and a memory stores the smoothed frame. A smoothing other than 0 keeps
+layer 2 active like a marker does.
+
 ## Memory traces
 
 A memory is a slot that holds a copy of one processed trace: the frame layer 2 processed for the client — after
@@ -178,15 +245,18 @@ a reload and a server restart, the slot does not — after a reload the user loa
   shows without asking the server again.
 - **Save and load.** A slot is saved to a file and loaded back. The file is one binary frame message — the protocol's
   frame encoding ([protocol.md#binary-frames](protocol.md#binary-frames)) of the stored frame, with the `measure`
-  header exactly the slot's trace mode and the trace number it was stored from and nothing else
-  (`{"trace_mode": "max_hold", "trace": 2}`; a file without it loads as clear/write, trace 1), so the file is a pure
-  function of the stored frame, mode and trace number and the save → load round trip is byte-exact. It is lossless for
+  header carrying the slot's trace mode, the trace number it was stored from and the server's group delay of the frame
+  (`{"trace_mode": "max_hold", "trace": 2, "delay": {"s11": […]}}`; a file without the header loads as clear/write,
+  trace 1, no delay), so the file is a pure function of the stored frame, mode, trace number and delay and the save →
+  load round trip is byte-exact. It is lossless for
   the slot — the trace as delivered (float32, the x axis, the channels, the provenance and the times in the header),
-  the layer-2 trace mode and the trace number — so a memory survives a reload and a server restart through
-  the file; CSV and Touchstone export stay Q11. `measure.save` answers with the slot's file (base64); `measure.load`
-  parses the file — the mode and the trace number from the header JSON, an absent `trace` reading as 1, the frame with the
+  the layer-2 trace mode, the trace number and the server's group delay — so a memory survives a reload and a server
+  restart through the file; CSV and Touchstone export stay Q11. `measure.save` answers with the slot's file (base64);
+  `measure.load` parses the file — the mode, the trace number and the delay from the header JSON, an absent `trace`
+  reading as 1 and an absent `delay` as none, the frame with the
   frame decoder — stores them
-  into the slot, and answers with the stored frame's file. A file that is not a frame message, whose `stream` is not the
+  into the slot, and answers with the stored frame's file. A file whose `delay` is not an object of arrays is refused
+  with `the file's delay is not an object of arrays`. A file that is not a frame message, whose `stream` is not the
   stream named in the request, whose channels do not match the stream's — an id that is no channel of the stream, or a
   unit or complex-or-not that differs from the device's last frame on that stream for that id when it has one — or one
   whose frame is 2-D (carries a `y` axis), is refused with the reason; the device id in the file is ignored — a file
@@ -410,6 +480,9 @@ per stream**; a request with more is refused. Each line has:
 - an **interpolation** in x: `lin` (the level between two points is linear in x) or `log` (linear in log x, which needs
   every x above 0);
 - a **unit** for the y values: the unit an absolute line is compared in, `dB` for a relative one;
+- a **format** — `logmag` (the default), `phase`, `unwrap`, `delay`, `swr`, `mag`, `re` or `im`, the
+  [VNA formats](#vna-formats)' names: what an absolute line on a complex channel is evaluated in
+  ([Units and formats](#limit-lines));
 - its **target**: a channel of the stream (`channel`), or a layer-2 trace (`trace_no`, 1–6, default 1) — the delivered
   channel of that trace, or, when the trace delivers none, the first delivered channel with its source id, as a marker's
   does ([Markers](#markers));
@@ -417,16 +490,26 @@ per stream**; a request with more is refused. Each line has:
 
 **The comparison.** The line is interpolated at every trace point whose x lies inside the line's x range — no
 extrapolation; a point outside is not evaluated. The margin is `line − level` (upper) or `level − line` (lower), and the
-line fails where the margin is negative. A non-finite level takes no part. Per line the result carries: pass/fail, the
+line fails where the margin is negative. A non-finite level takes no part, the exception being `swr` at |Γ| ≥ 1 whose
++∞ takes part and fails the upper line ([Units and formats](#limit-lines)). Per line the result carries: pass/fail, the
 worst — smallest — margin and its x, and the failing x ranges: the runs of consecutive failing points merged into
 `[start, end]` pairs, capped at 32 ranges. The overall verdict passes when every evaluated line passes; a line that is
 skipped — its unit or reference it does not hold, its trace delivering no channel, or its x range holding no trace
 point — carries a reason and no verdict, and takes no part in it.
 
-**Units.** An absolute line is compared only when its unit equals the target channel's unit; a trace in another unit
-skips the line with a reason, never comparing silently. A complex channel (an S-parameter) is compared at its magnitude
-in dB, `10·log10(re² + im²)` (= 20·log10|S|, the log-mag format of the VNA views), and needs the line's unit `dB`; the
-other formats (phase, delay, …) are Q9d, and a line whose unit is no `dB` is skipped there with a reason.
+**Units and formats.** An absolute line on a real channel is compared only when its unit equals the target channel's
+unit; a trace in another unit skips the line with a reason, never comparing silently. A line on a complex channel (an
+S-parameter) names its **format** — `logmag` (the default: the line compares at the magnitude in dB,
+`10·log10(re² + im²)` = 20·log10|S|), `phase` (°, wrapped), `unwrap` (°, the channel's unwrapped phase,
+[Group delay](#group-delay)), `delay` (s, the stream's group delay,
+[Group delay](#group-delay)), `swr`, `mag`, `re` or `im` — and is evaluated in that format: the point's value in the
+format against the line's y values in the format's unit (dB, °, s or none); a line whose `unit` is no the format's unit
+skips with the reason `the line's unit is not the format's unit`. A line whose format is no `logmag` on a real channel
+skips with the reason `the format needs a complex channel`. A relative line ignores its format field and compares in
+log mag dB. A `swr` point at |Γ| ≥ 1 is +∞ — a level that takes part: it fails every upper limit line and every ripple
+max and passes the lower ones. A point
+whose format value is any other non-finite number — a `delay` point with no frequency step, an `unwrap` point whose
+complex value is non-finite — takes no part.
 
 **Relative lines.** The y values of a relative line are offsets in `dB` from its reference. To the reference level the
 line is `ref_level + y` at every x, the reference level read from the frame's provenance through the `spectrum.ref_level`
@@ -446,6 +529,36 @@ rest of layer 2; the UI says why from the failing frame's `limits` results.
 The results travel in the frame's `measure` header as `limits` (doc/protocol.md#layer-2) and the web UI shows them: the
 lines drawn on the plot, the `PASS`/`FAIL` badge, the worst margin in the readout corner and the Limit lines section of
 the Measure chip (doc/webui.md#layer-2).
+
+## Ripple limits
+
+A ripple table is a band table per trace, the ZNB's Ripple Test (the survey's "Ripple limits" row,
+[research/measurements.md](research/measurements.md)). A stream holds up to **8 tables**; each has:
+
+- an **id** — a non-empty string, unique in the list (`R1`, `R2`, … when a file gives none) — and a **name** for the
+  display;
+- a **trace_no** (1–6, default 1): the layer-2 trace the bands read, its delivered channel as a limit line's does;
+- a **format** — the [VNA formats](#vna-formats)' names, `logmag` the default — what the bands measure;
+- **bands**: 1–64 `{f1, f2, max}` rows, `f1 < f2` and all finite, the band's edges in the frame's x unit and its limit
+  in the format's unit. A band outside the device's last frame's span is refused at `measure.set` when that frame is
+  known.
+
+**The verdict.** Per band the measured ripple is the peak-to-peak — the largest minus the smallest — of the format
+values of the points whose x lies inside `[f1, f2]`, inclusive; a non-finite value takes no part, the exception being
+`swr` at |Γ| ≥ 1 whose +∞ measures an infinite ripple and so fails the band against any finite max. A band passes when the
+measured ripple is at or below `max`; a band with no point carries the reason `the band holds no points` and no verdict.
+A table whose trace delivers no channel carries `the table's trace delivers no channel`, and a table none of whose
+bands holds a point carries `no band holds a point`; both carry no verdict.
+A table is evaluated when at least one of its bands is, and passes when all its evaluated bands pass; the report passes
+when every evaluated table passes. On a real channel a table measures the channel's values in the channel's unit, and a
+table whose format is no `logmag` there skips with `the format needs a complex channel`, as a limit line does.
+
+The results travel in the frame's `measure` header as `ripple` (doc/protocol.md#layer-2); the web UI shows them in the
+plot's `PASS`/`FAIL` badge beside the limit lines' verdict and as the bands' brackets on the views whose format matches
+the table's (doc/webui.md#vna-views) — a table whose format no view shows still gives its verdict.
+`measure.ripple.import` and `measure.ripple.export` carry the tables as JSON and CSV files next to the limit lines'
+([protocol](protocol.md#ripple-files)); a ripple verdict does not stop the device's run — `stop_on_fail` is the limit
+lines'.
 
 ## Input warning
 
@@ -504,8 +617,8 @@ on the frame.
 - **Levels and dB.** Searches compare dB values: the unit's level for a dB unit, 10·log10 for `W`, 20·log10 for `V`, the
   value for any other unit, and 10·log10(re² + im²) for a complex channel.
 - **Complex channels.** A marker on a complex channel is placed by the magnitude in dB and reports the complex value of
-  its point (`re`, `im`), without interpolation; the browser formats it (log magnitude, phase, SWR, Smith), as it
-  formats the trace.
+  its point (`re`, `im`) and every [format](#vna-formats) of that point in its `formats`, without interpolation; the web
+  UI shows the value in the tile's format — Z on the Smith view, as the device's markers show the trace's format.
 - **Warnings.** `peak`, `min`, `next_peak`, `peak_left`, `peak_right` and `ndb` warn `point spacing above RBW / 2` when
   the x axis is in Hz and the x spacing at the marker exceeds half the RBW of the provenance (the parameter tagged
   `spectrum.rbw`); without an RBW, or on an x axis in another unit (a zero span's seconds), there is no such check.
@@ -601,13 +714,17 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 ## Results
 
 A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a
-[measurement](#measurements), a trace math or a [limit line](#limit-lines) on a stream receives, for every used frame, its own frame in place of the device's: the
+[measurement](#measurements), a trace math, a [limit line](#limit-lines), a [ripple table](#ripple-limits), a
+[smoothing](#smoothing) other than 0 or a [delay aperture](#group-delay) other than the default ±2 points on a stream
+receives, for every used frame, its own frame in place of the device's: the
 [processed frame](#traces) and a `measure` field in the header with one entry per non-blank trace — its number, source,
-mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math and the marker readouts
-(protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
+mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math, the marker readouts, the
+`delay` and `unwrap` arrays and the `ripple` verdicts (protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
 trace. The readouts
 travel with the trace they were computed on, so a `latest` delivery that drops a frame drops its readouts with it. Every
-other client receives the device's frame as encoded once for all. A stored memory is not a frame the client receives:
+other client receives the device's frame as encoded once for all — an S-parameter stream is the exception: it processes
+with the default settings, so every client of it receives its own processed frame carrying `delay` and `unwrap`
+([#group-delay](#group-delay)). A stored memory is not a frame the client receives:
 its file travels with the answer of its store or load.
 
 ## Cost
@@ -615,7 +732,10 @@ its file travels with the answer of its store or load.
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
 of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, one
-per [limit line](#limit-lines) and one frame encoding. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
+per [limit line](#limit-lines), one per [ripple table](#ripple-limits), one per complex channel for the
+[smoothing](#smoothing) and the group delay when a processor runs, and one frame encoding. The `delay` arrays of a VNA
+client add one JSON array per complex channel id to every used frame — at 4501 points and four channels they are the
+binary data's size in text; VNA sweeps run at the IF bandwidth's rate, not at a spectrum analyzer's. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
 device that carries a maximum, computed once for all clients. At 10001 points, one processing trace, average, three markers and the trace math stay within the
 10 ms per frame the unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate` allows; every further processing trace adds
 its own pass over its source channel. A client without settings costs nothing beyond the shared

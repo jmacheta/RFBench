@@ -1205,6 +1205,14 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
+  nlohmann::json const points =
+      nlohmann::json::array({nlohmann::json{{"x", 0}, {"y", 0}}, nlohmann::json{{"x", 1}, {"y", 0}}});
+  nlohmann::json const bands =
+      nlohmann::json::array({nlohmann::json{{"f1", 0}, {"f2", 1}, {"max", 1}}});
+  nlohmann::json const bad_limit = nlohmann::json{{"id", "L1"}, {"kind", "upper"}, {"format", "sometimes"},
+                                                  {"unit", "dB"}, {"points", points}};
+  nlohmann::json const bad_ripple =
+      nlohmann::json{{"id", "R1"}, {"format", "sometimes"}, {"bands", bands}};
   std::vector<nlohmann::json> const refused{
       {{"device", device}, {"stream", "nope"}},
       {{"device", device}, {"stream", "spectrum"}, {"trace_mode", "sometimes"}},
@@ -1214,6 +1222,11 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
       {{"device", device}, {"stream", "spectrum"}, {"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
       {{"device", device}, {"stream", "spectrum"}, {"excursion", -1.0}},
       {{"device", device}, {"stream", "spectrum"}, {"memory_math", ""}}, // none is absent or null, not an empty string
+      {{"device", device}, {"stream", "spectrum"}, {"smoothing", 101.0}},
+      {{"device", device}, {"stream", "spectrum"}, {"delay_aperture", 0}},
+      {{"device", device}, {"stream", "spectrum"}, {"delay_aperture", 4.0}, {"delay_aperture_unit", "points"}},
+      {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({bad_limit})}},
+      {{"device", device}, {"stream", "spectrum"}, {"ripple", nlohmann::json::array({bad_ripple})}},
   };
   int id = 60;
   for (auto const &params : refused) {
@@ -1447,6 +1460,191 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file;
     EXPECT_EQ((*answer)["error"]["message"], reason) << file;
   }
+}
+
+// The ripple tables of doc/measurement.md#ripple-limits in the server: measure.set carries them and the frame header
+// returns their verdicts, the import parses files, the export returns a table.
+
+TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 100;
+  // A CSV import: the table with the file's trace and bands, and the lowest free id.
+  manager->request(client, request(++id, "measure.ripple.import",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"file", limit_file("# trace=1 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}}));
+  auto const answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const &tables = (*answer)["result"]["ripple"];
+  ASSERT_EQ(tables.size(), 1U);
+  EXPECT_EQ(tables[0]["id"], "R1");
+  EXPECT_EQ(tables[0]["trace_no"], 1);
+  ASSERT_EQ(tables[0]["bands"].size(), 1U);
+  EXPECT_DOUBLE_EQ(tables[0]["bands"][0]["f1"].get<double>(), 9e6);
+  EXPECT_DOUBLE_EQ(tables[0]["bands"][0]["max"].get<double>(), 0.5);
+  EXPECT_FALSE(tables[0].contains("format")); // the default format is not written
+  // The JSON export returns the table as its measure.set object; the CSV export its bands with the header row.
+  manager->request(client, request(++id, "measure.ripple.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "R1"}}));
+  auto const json_answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(json_answer.has_value());
+  auto const exported = nlohmann::json::parse(limit_file_text((*json_answer)["result"]["file"]));
+  EXPECT_EQ(exported["id"], "R1");
+  ASSERT_EQ(exported["bands"].size(), 1U);
+  EXPECT_DOUBLE_EQ(exported["bands"][0]["f2"].get<double>(), 1.08e8);
+  manager->request(client, request(++id, "measure.ripple.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "R1"}, {"format", "csv"}}));
+  auto const csv_answer = wait_answer(*manager, client, id);
+  ASSERT_TRUE(csv_answer.has_value());
+  EXPECT_EQ(limit_file_text((*csv_answer)["result"]["file"]), "# trace=1\nf1,f2,max\n9e+06,1.08e+08,0.5\n");
+  // An unknown id is refused with its reason.
+  manager->request(client, request(++id, "measure.ripple.export",
+                                   {{"device", device}, {"stream", "spectrum"}, {"id", "R9"}}));
+  auto const missing = wait_answer(*manager, client, id);
+  ASSERT_TRUE(missing.has_value());
+  EXPECT_EQ((*missing)["error"]["code"], "bad_request");
+  EXPECT_EQ((*missing)["error"]["message"], "the stream has no ripple table R9");
+}
+
+TEST_F(Server, RippleImportRefusesMalformedFiles) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  std::vector<std::pair<std::string, std::string>> const refused = {
+      {"", "the CSV needs a header row"},
+      {"not a ripple file", "the CSV needs a header row"},
+      {"{ broken", "the file is not JSON"},
+      {"[1, 2]", "a ripple table is not an object of the fields of doc/protocol.md#layer-2"},
+      {"# format=logmag\nf1,f2,max\n1,2,3\n", "the CSV needs a header row"},
+      {"# trace=1 format=sometimes\nf1,f2,max\n1,2,3\n", "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
+      {"# trace=1\nf1,f2\n1,2\n", "the CSV row is not f1,f2,max"},
+      {"# trace=1\nf1,f2,max\n1,2\n", "the CSV row is not f1,f2,max"},
+      {"# trace=1\nf1,f2,max\na,b,c\n", "the CSV row is not f1,f2,max"},
+      {R"({"id": "R1", "bands": [{"f1": 0, "f2": 1}]})", "ripple R1: bands are not {f1, f2, max} numbers"},
+      {R"({"id": "R1", "bands": []})", "ripple R1: a table needs at least one band"},
+      {R"({"id": "R1", "format": "sometimes", "bands": [{"f1": 0, "f2": 1, "max": 1}]})",
+       "ripple R1: format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
+      {R"({"id": "R1", "trace_no": 7, "bands": [{"f1": 0, "f2": 1, "max": 1}]})", "ripple R1: trace_no is not within 1-6"},
+  };
+  int id = 110;
+  for (auto const &[file, reason] : refused) {
+    manager->request(client, request(++id, "measure.ripple.import",
+                                     {{"device", device}, {"stream", "spectrum"}, {"file", limit_file(file)}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value()) << file;
+    ASSERT_TRUE(answer->contains("error")) << file << " " << answer->dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file;
+    EXPECT_EQ((*answer)["error"]["message"], reason) << file;
+  }
+}
+
+// The VNA results of doc/measurement.md#vna-formats in the server on the sim VNA: the processed frame carries the
+// group delay of its complex channels and the marker readout's formats, a phase limit line and a ripple table reach
+// their verdicts, and the span rules of the delay aperture and the ripple bands refuse against the last frame.
+
+TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
+  ASSERT_TRUE(first.has_value()); // the span rules read the device's last frame from here on
+  // A marker on trace 1 (the stream's first channel, s11) and the delay arrays.
+  nlohmann::json const markers = nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}, {"x", 1500000000.0}}});
+  manager->request(client, request(50, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"}, {"markers", markers}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("delay") &&
+           head["measure"]["markers"].size() == 1;
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  ASSERT_TRUE(measure["delay"].contains("s11"));
+  ASSERT_TRUE(measure["delay"].contains("s21"));
+  EXPECT_EQ(measure["delay"]["s11"].size(), 501U); // the sim VNA's default points
+  EXPECT_TRUE(measure["delay"]["s11"][250].is_number()); // the band centre, a finite delay
+  EXPECT_LE(measure["delay"]["s11"][250].dump().size(), 15U); // six significant digits at most
+  ASSERT_TRUE(measure["unwrap"].contains("s11"));
+  EXPECT_EQ(measure["unwrap"]["s11"].size(), 501U);
+  auto const &formats = measure["markers"][0]["formats"];
+  for (char const *key : {"logmag", "mag", "phase", "unwrap", "re", "im", "swr", "rl", "z_r", "z_x", "z_mag", "g",
+                          "b", "y_mag", "delay"}) {
+    EXPECT_TRUE(formats.contains(key)) << key;
+  }
+  EXPECT_GE(formats["phase"].get<double>(), -180.0);
+  EXPECT_LE(formats["phase"].get<double>(), 180.0);
+  // A phase limit at 180° passes on every wrapped phase; one 10° below the marker's phase fails at the marker.
+  auto const phase_line = [](double level) {
+    nlohmann::json const pts =
+        nlohmann::json::array({nlohmann::json{{"x", 1.5e9}, {"y", level}}, nlohmann::json{{"x", 3.5e9}, {"y", level}}});
+    return nlohmann::json{{"id", "L1"}, {"kind", "upper"}, {"format", "phase"}, {"unit", "°"}, {"points", pts}};
+  };
+  manager->request(client, request(51, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"}, {"markers", markers},
+                                    {"limits", nlohmann::json::array({phase_line(180.0)})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 51).has_value());
+  auto const passing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           head["measure"]["limits"]["passed"].get<bool>();
+  });
+  ASSERT_TRUE(passing.has_value());
+  auto const &pass_line = (*passing)["measure"]["limits"]["lines"][0];
+  EXPECT_EQ(pass_line["unit"], "°");
+  auto const marker_phase = (*passing)["measure"]["markers"][0]["formats"]["phase"].get<double>();
+  manager->request(client, request(52, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"}, {"markers", markers},
+                                    {"limits", nlohmann::json::array({phase_line(marker_phase - 10.0)})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
+  auto const failing = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           !head["measure"]["limits"]["passed"].get<bool>();
+  });
+  ASSERT_TRUE(failing.has_value());
+  // A ripple table: the whole span's log-mag ripple is far above 0.05 dB and far below 100.
+  nlohmann::json const vna_bands =
+      nlohmann::json::array({nlohmann::json{{"f1", 1.5e9}, {"f2", 3.5e9}, {"max", 0.05}},
+                             nlohmann::json{{"f1", 2.44e9}, {"f2", 2.46e9}, {"max", 100.0}}});
+  nlohmann::json const vna_table = nlohmann::json{{"id", "R1"}, {"trace_no", 1}, {"bands", vna_bands}};
+  manager->request(client, request(53, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"}, {"markers", markers},
+                                    {"ripple", nlohmann::json::array({vna_table})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 53).has_value());
+  auto const rippled = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("ripple");
+  });
+  ASSERT_TRUE(rippled.has_value());
+  auto const &report = (*rippled)["measure"]["ripple"];
+  ASSERT_EQ(report["tables"].size(), 1U);
+  auto const &table = report["tables"][0];
+  ASSERT_EQ(table["bands"].size(), 2U);
+  EXPECT_GT(table["bands"][0]["measured"].get<double>(), 0.05);
+  EXPECT_FALSE(table["bands"][0]["passed"].get<bool>());
+  EXPECT_LT(table["bands"][1]["measured"].get<double>(), 100.0);
+  EXPECT_TRUE(table["bands"][1]["passed"].get<bool>());
+  EXPECT_FALSE(report["passed"].get<bool>());
+  // The span rules refuse against the last frame: a 5 GHz aperture in a 2 GHz window, a band beyond it.
+  manager->request(client, request(54, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"delay_aperture", 5e9}, {"delay_aperture_unit", "hz"}}));
+  auto const wide = wait_answer(*manager, client, 54);
+  ASSERT_TRUE(wide.has_value());
+  EXPECT_EQ((*wide)["error"]["code"], "bad_request");
+  EXPECT_EQ((*wide)["error"]["message"], "delay aperture is wider than the span");
+  nlohmann::json const far_band =
+      nlohmann::json{{"f1", 9e9}, {"f2", 1e10}, {"max", 1.0}};
+  nlohmann::json const far_table = nlohmann::json{{"id", "R1"}, {"bands", nlohmann::json::array({far_band})}};
+  manager->request(client, request(55, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"ripple", nlohmann::json::array({far_table})}}));
+  auto const outside = wait_answer(*manager, client, 55);
+  ASSERT_TRUE(outside.has_value());
+  EXPECT_EQ((*outside)["error"]["code"], "bad_request");
+  EXPECT_EQ((*outside)["error"]["message"], "ripple R1: band 1 is outside the span");
 }
 
 TEST_F(Server, ASettingsFieldOfTheWrongTypeIsRefused) {
@@ -1778,6 +1976,35 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsModeAndNumber) {
   auto const saved = wait_answer(*manager, client, id);
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
+}
+
+TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  // The store of an S-parameter stream, with no setting changed, carries the server's group delay in the file's
+  // measure header, and the load keeps it so the save answers with the same file (doc/measurement.md#memory-traces).
+  int id = 140;
+  manager->request(client, request(++id, "measure.store", {{"device", device}, {"stream", "s_parameters"}, {"slot", "MEM1"}}));
+  auto const stored = wait_answer(*manager, client, id);
+  ASSERT_TRUE(stored.has_value());
+  ASSERT_TRUE(stored->contains("result")) << stored->dump();
+  auto const measure = file_measure((*stored)["result"]["file"]);
+  EXPECT_EQ(measure["trace_mode"], "clear_write");
+  EXPECT_EQ(measure["trace"], 1);
+  ASSERT_TRUE(measure.contains("delay")) << measure.dump();
+  ASSERT_TRUE(measure["delay"].contains("s11"));
+  EXPECT_EQ(measure["delay"]["s11"].size(), 501U);
+  EXPECT_TRUE(measure["delay"]["s11"][250].is_number());
+  manager->request(client, request(++id, "measure.load",
+                                   {{"device", device}, {"stream", "s_parameters"}, {"slot", "MEM2"},
+                                    {"file", (*stored)["result"]["file"]}}));
+  auto const loaded = wait_answer(*manager, client, id);
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_TRUE(loaded->contains("result")) << loaded->dump();
+  EXPECT_EQ((*loaded)["result"]["file"], (*stored)["result"]["file"]);
 }
 
 TEST_F(Server, MeasureLoadFitsAProcessedFrameByChannelId) {

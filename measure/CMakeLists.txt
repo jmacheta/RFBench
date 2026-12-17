@@ -1,6 +1,6 @@
 # Layer 2 (doc/measurement.md): trace processing and markers on the frames of a trace stream, linked into the server. The
 # sources are split by concern (doc/architecture.md#project-layout): the processing with its settings check, the markers,
-# the measurements, the limit lines and the input warning.
+# the measurements, the limit lines, the ripple tables, the VNA formats and the input warning.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -8,6 +8,8 @@ add_library(rfbench_measure STATIC
   src/markers.cpp
   src/measurements.cpp
   src/limits.cpp
+  src/ripple.cpp
+  src/formats.cpp
   src/input_warning.cpp
 )
 target_include_directories(

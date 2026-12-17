@@ -65,20 +65,6 @@ std::uint64_t axis_points(device::Axis const &axis) {
 }
 
 /**
- * The number of values a channel holds.
- *
- * @param channel the channel
- *
- * @return the value count
- */
-std::size_t data_points(device::Channel const &channel) {
-  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
-    return values->size();
-  }
-  return std::get<std::vector<std::complex<float>>>(channel.data).size();
-}
-
-/**
  * The channel set of a frame as one text: id, unit and complex or not of each channel.
  *
  * @param frame the frame
@@ -363,6 +349,50 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
 }
 
 /**
+ * The moving average of doc/measurement.md#smoothing: it rewrites a complex channel's points as the mean of the `h`
+ * points either side of it, clipped to the trace, with h = round(percent / 100 · (count − 1) / 2); a window of no
+ * width changes nothing. A running sum slides the window over the trace, so one pass does the work (O(n)).
+ *
+ * @param channel the channel of the processed frame
+ * @param percent the aperture in % of the span, above 0
+ */
+void smooth_channel(device::Channel &channel, double percent) {
+  auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
+  if (values == nullptr || percent <= 0 || values->size() < 2) {
+    return;
+  }
+  auto const half = static_cast<std::size_t>(
+      std::lround(percent / 100.0 * static_cast<double>(values->size() - 1) / 2.0));
+  if (half == 0) {
+    return;
+  }
+  std::vector<std::complex<float>> out(values->size());
+  std::complex<double> sum{0, 0};
+  std::size_t low = 0;
+  std::size_t high = std::min(values->size() - 1, half);
+  for (auto point : iota(low, high + 1)) {
+    sum += static_cast<std::complex<double>>((*values)[point]);
+  }
+  for (auto index : iota(std::size_t{0}, values->size())) {
+    auto const width = static_cast<double>(high - low + 1);
+    out[index] = std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)};
+    if (index + 1 < values->size()) {
+      // The window slides one point: it drops the point that left it and takes the one that entered.
+      std::size_t const next_low = index + 1 >= half ? index + 1 - half : 0;
+      std::size_t const next_high = std::min(values->size() - 1, index + 1 + half);
+      while (low < next_low) {
+        sum -= static_cast<std::complex<double>>((*values)[low]);
+        ++low;
+      }
+      while (high < next_high) {
+        sum += static_cast<std::complex<double>>((*values)[++high]);
+      }
+    }
+  }
+  channel.data = std::move(out);
+}
+
+/**
  * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
  * on their slot's frame (doc/measurement.md#markers-on-a-memory).
  *
@@ -372,13 +402,14 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
  * @param memory the client's memory of the stream, or nullptr
  * @param excursion the peak excursion, dB
  * @param live_places where each live marker evaluates on the result frame
+ * @param aperture the group delay aperture, for the complex readouts' `delay` format
  *
  * @return one readout per marker, in order
  */
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the grouping of live and memory markers stays beside the evaluation that reads the groups
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules,
                                         device::Schema const &schema, Memory const *memory, double excursion,
-                                        std::vector<MarkerPlace> const &live_places) {
+                                        std::vector<MarkerPlace> const &live_places, DelayAperture const &aperture) {
   // An off marker carries no readout, but one an on marker places relative to still joins its group (doc/measurement.md#markers).
   std::vector<std::size_t> slot_of(rules.size()); // rule position → its readout's slot; read for the enabled ones only
   std::vector<std::size_t> enabled;
@@ -451,7 +482,7 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
         subset.push_back(rules[index]);
       }
     }
-    auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion);
+    auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion, aperture);
     for (auto [position, index] : enumerate(indices)) {
       if (rules[index].enabled) {
         readouts[slot_of[static_cast<std::size_t>(index)]] = evaluated[static_cast<std::size_t>(position)];
@@ -461,9 +492,37 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
   return readouts;
 }
 
+/**
+ * The checks of the VNA settings (doc/measurement.md#smoothing, #group-delay, #ripple-limits): the smoothing share, the
+ * delay aperture with its span rule, and the ripple tables.
+ *
+ * @param settings the settings to check
+ * @param window the device's last frame window, nullopt when none is known
+ *
+ * @return the first refusal, or nullopt
+ */
+std::optional<std::string> check_vna(Settings const &settings, std::optional<std::pair<double, double>> const &window) {
+  if (!std::isfinite(settings.smoothing) || settings.smoothing < 0 || settings.smoothing > 100) {
+    return "smoothing is not within 0-100";
+  }
+  if (!std::isfinite(settings.delay_aperture.value) || settings.delay_aperture.value <= 0) {
+    return "delay_aperture is not above 0";
+  }
+  if (!settings.delay_aperture.hz &&
+      settings.delay_aperture.value != std::round(settings.delay_aperture.value)) {
+    return "delay_aperture is not an integer of at least 1";
+  }
+  if (settings.delay_aperture.hz && window.has_value() &&
+      settings.delay_aperture.value > (window->second - window->first)) {
+    return "delay aperture is wider than the span";
+  }
+  return check_ripple(settings.ripple, window);
+}
+
 } // namespace
 
-std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels) {
+std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
+                                 std::optional<std::pair<double, double>> const &window) {
   for (auto [index, spec] : enumerate(settings.traces)) {
     std::string const number = std::to_string(index + 1);
     bool const known = spec.source.empty()
@@ -509,7 +568,7 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
   if (auto why = check_limits(settings.limits, settings.markers, channels); why.has_value()) {
     return why;
   }
-  return std::nullopt;
+  return check_vna(settings, window);
 }
 
 void chain_markers(Settings &settings) {
@@ -537,7 +596,8 @@ bool active(Settings const &settings) {
     return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty();
   });
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
-         !settings.limits.empty();
+         !settings.limits.empty() || settings.smoothing > 0 || !settings.ripple.empty() ||
+         settings.delay_aperture != DelayAperture{};
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -700,6 +760,18 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     }
     result.frame = std::move(processed);
   }
+  // The smoothing rewrites every complex channel before the measurement, the math, the markers, the limit lines, the
+  // ripple tables and the delay arrays read them (doc/measurement.md#smoothing).
+  if (current.smoothing > 0 &&
+      std::ranges::any_of(result.frame->channels, [](device::Channel const &channel) {
+        return std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+      })) {
+    auto smoothed = std::make_shared<device::Frame>(*result.frame);
+    for (auto &channel : smoothed->channels) {
+      smooth_channel(channel, current.smoothing);
+    }
+    result.frame = std::move(smoothed);
+  }
   if (processing) {
     std::string const device_mode = tag_value_of(*frame, schema, "spectrum.trace_mode");
     if (!device_mode.empty() && device_mode != "clear_write") {
@@ -797,7 +869,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     place.channel = read_channel(*result.frame, rule.channel, positions[trace], current.traces[trace].source);
     places[static_cast<std::size_t>(index)] = place;
   }
-  result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places);
+  result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places, current.delay_aperture);
   // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame
   // (doc/measurement.md#limit-lines).
   if (!current.limits.empty()) {
@@ -807,7 +879,34 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       limit_places[static_cast<std::size_t>(index)] =
           read_channel(*result.frame, line.channel, positions[trace], current.traces[trace].source);
     }
-    result.limits = evaluate_limits(*result.frame, schema, current.limits, limit_places, result.markers);
+    result.limits = evaluate_limits(*result.frame, schema, current.limits, limit_places, result.markers,
+                                    current.delay_aperture);
+  }
+  // The ripple tables evaluate beside the limit lines, on the same delivered channels
+  // (doc/measurement.md#ripple-limits).
+  if (!current.ripple.empty()) {
+    std::vector<std::optional<std::size_t>> ripple_places(current.ripple.size());
+    for (auto [index, table] : enumerate(current.ripple)) {
+      std::size_t const trace = table.trace_no - 1; // check() refuses a trace_no outside 1-6
+      ripple_places[static_cast<std::size_t>(index)] =
+          read_channel(*result.frame, "", positions[trace], current.traces[trace].source);
+    }
+    result.ripple = evaluate_ripple(*result.frame, current.ripple, ripple_places, current.delay_aperture);
+  }
+  // The group delay and the unwrapped phase of every complex channel id of the result, for the header's `delay` and
+  // `unwrap` and the Group delay and Phase views (doc/measurement.md#group-delay, #vna-formats). The frequency axis
+  // gives the coords; a channel whose size differs from it gets no delay (group_delay refuses it).
+  if (std::ranges::any_of(result.frame->channels, [](device::Channel const &channel) {
+        return std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+      })) {
+    auto const coords = x_values(result.frame->x, axis_points(result.frame->x));
+    for (auto const &channel : result.frame->channels) {
+      if (!std::holds_alternative<std::vector<std::complex<float>>>(channel.data) || result.delay.contains(channel.id)) {
+        continue;
+      }
+      result.delay.emplace(channel.id, group_delay(channel, coords, current.delay_aperture));
+      result.unwrap.emplace(channel.id, unwrapped_phase(channel));
+    }
   }
   for (auto [index, rule] : enumerate(rules)) {
     auto const position = static_cast<std::size_t>(index);

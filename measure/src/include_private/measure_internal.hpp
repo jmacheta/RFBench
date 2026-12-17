@@ -3,12 +3,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/measure.hpp"
@@ -297,6 +300,61 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
 [[nodiscard]] std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits,
                                                       std::vector<MarkerSpec> const &markers,
                                                       std::vector<device::Id> const &channels);
+
+/**
+ * Checks the ripple tables against the rules of doc/measurement.md#ripple-limits.
+ *
+ * @param tables the tables
+ * @param window the device's last frame's x range (first, last); nullopt: the span rule is not checked
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
+[[nodiscard]] std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tables,
+                                                      std::optional<std::pair<double, double>> const &window);
+
+// The number of values a channel holds.
+inline std::size_t data_points(device::Channel const &channel) {
+  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    return values->size();
+  }
+  return std::get<std::vector<std::complex<float>>>(channel.data).size();
+}
+
+/**
+ * The unwrapped phase of a complex channel in degrees: every step between neighbours larger than 180° is taken as the
+ * short way round, so the result is continuous and starts at the first finite value; a non-finite point is NaN at that
+ * point only and the unwrap continues from the last finite one (doc/measurement.md#group-delay).
+ *
+ * @param channel the channel
+ *
+ * @return the unwrapped phase, empty for a real channel
+ */
+[[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
+
+/**
+ * The value of one complex point in a format (doc/measurement.md#vna-formats). The delay and unwrapped-phase levels
+ * are the callers' own arrays (group_delay, unwrapped_phase), so format_level returns nullopt for both.
+ *
+ * @param value the point's value
+ * @param format the format
+ *
+ * @return the value — +∞ for an SWR at |Γ| ≥ 1, which takes part — or nullopt for a non-finite one and for the
+ * delay and unwrapped phase, whose arrays the callers read
+ */
+[[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
+
+/**
+ * The reference impedance Z0 of a frame's formats (doc/measurement.md#vna-formats): the parameter tagged
+ * `vna.impedance` in the provenance, else 50 Ω — no plugin carries the tag today.
+ *
+ * @param frame the frame
+ * @param schema the device's schema, for the tag
+ *
+ * @return Z0 in ohms
+ */
+inline double z0_of(device::Frame const &frame, device::Schema const &schema) {
+  return number_of(frame, schema, "vna.impedance").value_or(50.0);
+}
 
 // A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower (doc/measurement.md#markers).
 struct Peak {

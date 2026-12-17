@@ -2,6 +2,7 @@
 // markers on synthetic traces, and the settings check.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -722,12 +723,14 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   EXPECT_LT(per_frame_ms, 10.0); // 100 frames/s; the frame building above is counted too
 }
 
-// A frame of one complex channel on a grid from 0 to count − 1.
-std::shared_ptr<Frame const> complex_frame(std::vector<std::complex<float>> values, std::uint64_t sequence = 1) {
+// A frame of one complex channel on a grid from 0 to count − 1, with the provenance given.
+std::shared_ptr<Frame const> complex_frame(std::vector<std::complex<float>> values, std::uint64_t sequence = 1,
+                                           device::Values provenance = {}) {
   auto out = std::make_shared<Frame>();
   out->stream = "spectrum";
   out->sequence = sequence;
   out->settings_sequence = 1;
+  out->provenance = std::move(provenance);
   auto const count = static_cast<std::uint32_t>(values.size());
   out->x = device::Axis{.points = device::Grid{.start = 0, .stop = static_cast<double>(count - 1), .count = count},
                         .unit = "Hz"};
@@ -2727,6 +2730,35 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   EXPECT_TRUE(skipped->limits->passed);
 }
 
+TEST(Measure, ARelativeLineIgnoresItsFormat) {
+  // A relative line compares in log mag dB whatever its format field says (doc/measurement.md#limit-lines): the −10 dB
+  // offsets over the −30 reference level stand at −40, and the phase format changes neither the margins nor the unit.
+  device::Schema tags;
+  device::Parameter ref;
+  ref.id = "ref_level";
+  ref.type = device::Type::real;
+  ref.tag = "spectrum.ref_level";
+  tags.parameters = {ref};
+  auto const provenance = device::Values{{"ref_level", device::Value{-30.0}}};
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "ref_level";
+    line.format = rfbench::measure::SFormat::phase;
+    return line;
+  }(limit_line("L1", {{0, -10}, {2, -10}}))});
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(complex_frame({{0.5F, 0}, {0.0056234F, 0}}, 1, provenance), tags, 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_NEAR(*line->worst_margin, -40.0 - (10.0 * std::log10(0.25)), 1e-3);
+  EXPECT_EQ(line->unit, "dB");
+}
+
 TEST(Measure, ARelativeLineOnALinearUnitChannelIsSkipped) {
   // The relative line offsets dB from its reference; a channel in watts carries no dB scale, so the line is skipped
   // with a reason and the verdict stays pass.
@@ -2816,7 +2848,7 @@ TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
 
 TEST(Measure, AComplexChannelIsComparedAtItsDbMagnitude) {
   // The S-parameter's magnitude in dB (10·log10(re² + im²)) against the −10 dB line: the 0 dB point fails, the
-  // −20 and −40 ones pass; a line in another unit is skipped there with a reason.
+  // −20 and −40 ones pass; a line whose unit is no the format's unit is skipped there with a reason.
   auto const input = complex_frame({{0.1F, 0}, {1, 0}, {0.01F, 0}});
   Processor processor{with_limits({limit_line("L1", {{0, -10}, {2, -10}}, "dB")})};
   auto const result = processor.process(input, schema(), 1);
@@ -2835,7 +2867,7 @@ TEST(Measure, AComplexChannelIsComparedAtItsDbMagnitude) {
   auto const *const second = only_line(*skipped);
   ASSERT_TRUE(second != nullptr);
   EXPECT_FALSE(second->evaluated);
-  EXPECT_EQ(second->reason, "the line's unit is not dB on a complex channel");
+  EXPECT_EQ(second->reason, "the line's unit is not the format's unit");
 }
 
 TEST(Measure, PointsOutsideTheLineAreNotEvaluatedAndALineOutsideTheTraceCarriesNoVerdict) {
@@ -2915,6 +2947,518 @@ TEST(Measure, TheLimitLinesAreChecked) {
             "limit L1: an absolute line carries no reference");
   // A limit line alone asks layer 2 for work.
   EXPECT_TRUE(rfbench::measure::active(with_limits({limit_line("L1", {{0, 0}, {1, 0}})})));
+}
+
+// The VNA formats, the group delay, the smoothing, the limit lines in their formats and the ripple tables of
+// doc/measurement.md#vna-formats and #ripple-limits.
+
+TEST(Measure, AFormatOfAGammaIsTheTextbookValue) {
+  // Γ = 0, the 50 Ω match: log mag −inf, SWR 1, Z 50 Ω, Y 0.02 S.
+  auto const matched = rfbench::measure::point_formats({0, 0}, 50);
+  EXPECT_TRUE(std::isinf(matched.logmag) && matched.logmag < 0);
+  EXPECT_DOUBLE_EQ(matched.mag, 0);
+  EXPECT_DOUBLE_EQ(matched.phase, 0);
+  EXPECT_DOUBLE_EQ(matched.swr, 1);
+  EXPECT_TRUE(std::isinf(matched.rl) && matched.rl > 0);
+  EXPECT_DOUBLE_EQ(matched.z_r, 50);
+  EXPECT_DOUBLE_EQ(matched.z_x, 0);
+  EXPECT_DOUBLE_EQ(matched.z_mag, 50);
+  EXPECT_DOUBLE_EQ(matched.g, 0.02);
+  EXPECT_DOUBLE_EQ(matched.b, 0);
+  EXPECT_DOUBLE_EQ(matched.y_mag, 0.02);
+  // Γ = 1, the open: log mag 0 dB, SWR inf, Z inf, Y 0.
+  auto const open = rfbench::measure::point_formats({1, 0}, 50);
+  EXPECT_DOUBLE_EQ(open.logmag, 0);
+  EXPECT_DOUBLE_EQ(open.rl, 0);
+  EXPECT_TRUE(std::isinf(open.swr));
+  EXPECT_TRUE(std::isinf(open.z_r) && std::isinf(open.z_x) && std::isinf(open.z_mag));
+  EXPECT_DOUBLE_EQ(open.g, 0);
+  EXPECT_DOUBLE_EQ(open.b, 0);
+  EXPECT_DOUBLE_EQ(open.y_mag, 0);
+  // Γ = −1, the short: phase 180°, Z 0, Y inf.
+  auto const shorted = rfbench::measure::point_formats({-1, 0}, 50);
+  EXPECT_DOUBLE_EQ(shorted.phase, 180);
+  EXPECT_DOUBLE_EQ(shorted.z_r, 0);
+  EXPECT_DOUBLE_EQ(shorted.z_x, 0);
+  EXPECT_DOUBLE_EQ(shorted.z_mag, 0);
+  EXPECT_TRUE(std::isinf(shorted.g) && std::isinf(shorted.y_mag));
+  // Γ = −1/3, the 25 Ω load: log mag −9.54 dB, SWR 2, Z 25 Ω, Y 0.04 S.
+  auto const load = rfbench::measure::point_formats({-1.0 / 3.0, 0}, 50);
+  EXPECT_NEAR(load.logmag, -9.5424250943968, 1e-9);
+  EXPECT_NEAR(load.rl, 9.5424250943968, 1e-9);
+  EXPECT_NEAR(load.swr, 2.0, 1e-12);
+  EXPECT_NEAR(load.z_r, 25.0, 1e-12);
+  EXPECT_NEAR(load.z_x, 0.0, 1e-12);
+  EXPECT_NEAR(load.z_mag, 25.0, 1e-12);
+  EXPECT_NEAR(load.g, 0.04, 1e-12);
+  EXPECT_NEAR(load.b, 0.0, 1e-12);
+  EXPECT_NEAR(load.y_mag, 0.04, 1e-12);
+  // Γ = 0.5j, a pure reactance: Z 30 + j40 Ω, |Z| 50, SWR 3.
+  auto const reactance = rfbench::measure::point_formats({0, 0.5}, 50);
+  EXPECT_NEAR(reactance.logmag, -6.0205999132796, 1e-9);
+  EXPECT_NEAR(reactance.phase, 90.0, 1e-12);
+  EXPECT_NEAR(reactance.swr, 3.0, 1e-12);
+  EXPECT_NEAR(reactance.z_r, 30.0, 1e-12);
+  EXPECT_NEAR(reactance.z_x, 40.0, 1e-12);
+  EXPECT_NEAR(reactance.z_mag, 50.0, 1e-12);
+  EXPECT_NEAR(reactance.g, 0.012, 1e-12);
+  EXPECT_NEAR(reactance.b, -0.016, 1e-12);
+  EXPECT_NEAR(reactance.y_mag, 0.02, 1e-12);
+  // The delay travels through untouched.
+  EXPECT_DOUBLE_EQ(rfbench::measure::point_formats({0, 0}, 50, 1.2e-9).delay, 1.2e-9);
+}
+
+TEST(Measure, TheReferenceImpedanceComesFromTheProvenanceTag) {
+  // The marker's Z reads the parameter tagged vna.impedance from the provenance; without the tag, 50 Ω.
+  device::Schema tags = schema();
+  device::Parameter impedance;
+  impedance.id = "impedance";
+  impedance.label = "Impedance";
+  impedance.description = "The reference impedance the S-parameters normalise to.";
+  impedance.type = device::Type::real;
+  impedance.tag = "vna.impedance";
+  tags.parameters.push_back(std::move(impedance));
+  auto const input = complex_frame({{0, 0}});
+  auto const with_z0 = std::make_shared<Frame>(*input);
+  with_z0->provenance.emplace_back("impedance", device::Value{75.0});
+  auto spec = marker("m1", MarkerKind::x);
+  spec.x = 0;
+  auto const readouts =
+      rfbench::measure::evaluate_markers(*with_z0, tags, {spec}, places_of({spec}, *with_z0, TraceMode::clear_write), 0);
+  ASSERT_EQ(readouts.size(), 1U);
+  ASSERT_TRUE(readouts[0].formats.has_value());
+  EXPECT_DOUBLE_EQ(readouts[0].formats->z_r, 75);
+  EXPECT_DOUBLE_EQ(readouts[0].formats->z_x, 0);
+  auto const plain =
+      rfbench::measure::evaluate_markers(*input, schema(), {spec}, places_of({spec}, *input, TraceMode::clear_write), 0);
+  ASSERT_EQ(plain.size(), 1U);
+  ASSERT_TRUE(plain[0].formats.has_value());
+  EXPECT_DOUBLE_EQ(plain[0].formats->z_r, 50);
+}
+
+TEST(Measure, AComplexReadoutCarriesTheFormatsOfItsPoint) {
+  // The marker at the 0.5j point reads every format of it: log mag −6.02 dB, SWR 3, Z 30 + j40 Ω — and the delay
+  // of the constant phase, 0 s over the default ±2-point aperture.
+  auto const input = complex_frame({{0, 0.5F}, {0, 0.5F}});
+  auto spec = marker("m1", MarkerKind::x);
+  spec.x = 1;
+  auto const readouts = markers(input, {spec});
+  ASSERT_EQ(readouts.size(), 1U);
+  ASSERT_TRUE(readouts[0].formats.has_value());
+  auto const &formats = *readouts[0].formats;
+  EXPECT_NEAR(formats.logmag, -6.0205999132796, 1e-6);
+  EXPECT_NEAR(formats.mag, 0.5, 1e-6);
+  EXPECT_NEAR(formats.phase, 90.0, 1e-6);
+  EXPECT_NEAR(formats.swr, 3.0, 1e-6);
+  EXPECT_NEAR(formats.rl, 6.0205999132796, 1e-6);
+  EXPECT_NEAR(formats.z_r, 30.0, 1e-3);
+  EXPECT_NEAR(formats.z_x, 40.0, 1e-3);
+  EXPECT_NEAR(formats.z_mag, 50.0, 1e-3);
+  EXPECT_NEAR(formats.g, 0.012, 1e-6);
+  EXPECT_NEAR(formats.b, -0.016, 1e-6);
+  EXPECT_NEAR(formats.y_mag, 0.02, 1e-6);
+  EXPECT_DOUBLE_EQ(formats.delay, 0);
+}
+
+TEST(Measure, TheGroupDelayOfADelayLineIsItsDelayForAnyAperture) {
+  // The line of 1 ns runs its phase −360·f·τ degrees, so the slope over any aperture is its delay; the float32
+  // re/im keep every point within a picosecond of it.
+  std::vector<std::complex<float>> values;
+  std::vector<double> freqs;
+  for (auto index : std::views::iota(0U, 501U)) {
+    double const frequency = 1.5e9 + (static_cast<double>(index) * 4e6);
+    freqs.push_back(frequency);
+    double const phase = -2.0 * std::numbers::pi * frequency * 1e-9;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  device::Channel const line{.id = "s21", .unit = "", .data = values};
+  for (rfbench::measure::DelayAperture const aperture :
+       {rfbench::measure::DelayAperture{.value = 2}, rfbench::measure::DelayAperture{.value = 10},
+        rfbench::measure::DelayAperture{.value = 4e7, .hz = true}}) {
+    auto const delays = rfbench::measure::group_delay(line, freqs, aperture);
+    ASSERT_EQ(delays.size(), 501U);
+    for (auto const delay : delays) {
+      EXPECT_NEAR(delay, 1e-9, 1e-11);
+    }
+  }
+  // A real channel has no phase to slope, and a single point holds no frequency step.
+  device::Channel const real{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{-40, -40}};
+  EXPECT_TRUE(rfbench::measure::group_delay(real, {0, 1}, {}).empty());
+  device::Channel const one{.id = "s21", .unit = "", .data = std::vector<std::complex<float>>{{1, 0}}};
+  auto const single = rfbench::measure::group_delay(one, {0}, {});
+  ASSERT_EQ(single.size(), 1U);
+  EXPECT_TRUE(std::isnan(single[0]));
+}
+
+TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {
+  // h = round(percent/100·(count−1)/2) points either side, clipped to the trace: [0,0,4,0,0] at 40 % (h = 1)
+  // averages to [0, 4/3, 4/3, 4/3, 0], at 100 % (h = 2) to [4/3, 1, 0.8, 1, 4/3], and 0 leaves it as it is.
+  auto const input = complex_frame({{0, 0}, {0, 0}, {4, 0}, {0, 0}, {0, 0}});
+  Settings settings;
+  settings.smoothing = 40;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const &values = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  EXPECT_NEAR(values[0].real(), 0.0, 1e-6);
+  EXPECT_NEAR(values[1].real(), 4.0 / 3.0, 1e-6);
+  EXPECT_NEAR(values[2].real(), 4.0 / 3.0, 1e-6);
+  EXPECT_NEAR(values[3].real(), 4.0 / 3.0, 1e-6);
+  EXPECT_NEAR(values[4].real(), 0.0, 1e-6);
+  Settings whole;
+  whole.smoothing = 100;
+  Processor full{std::move(whole)};
+  auto const averaged = full.process(complex_frame({{0, 0}, {0, 0}, {4, 0}, {0, 0}, {0, 0}}, 2), schema(), 1);
+  ASSERT_TRUE(averaged.has_value());
+  auto const &flat = std::get<std::vector<std::complex<float>>>(averaged->frame->channels.front().data);
+  auto const expected = std::to_array<double>({4.0 / 3.0, 1.0, 0.8, 1.0, 4.0 / 3.0});
+  for (auto [index, value] : std::views::enumerate(flat)) {
+    EXPECT_NEAR(value.real(), expected[static_cast<std::size_t>(index)], 1e-6);
+  }
+  Processor off{Settings{}};
+  auto const kept = off.process(complex_frame({{0, 0}, {0, 0}, {4, 0}, {0, 0}, {0, 0}}, 3), schema(), 1);
+  ASSERT_TRUE(kept.has_value());
+  auto const &untouched = std::get<std::vector<std::complex<float>>>(kept->frame->channels.front().data);
+  EXPECT_DOUBLE_EQ(untouched[2].real(), 4.0);
+}
+
+TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {
+  // The phases 0°, 90° and 180° against the upper 45° line: the 90° and 180° points fail, the worst margin is
+  // −135° at x 2, and the result's unit is the format's, °.
+  auto const input = complex_frame({{1, 0}, {0, 1}, {-1, 0}});
+  Settings settings = with_limits({limit_line("L1", {{0, 45}, {2, 45}}, "°")});
+  settings.limits[0].format = rfbench::measure::SFormat::phase;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -135.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 2.0);
+  EXPECT_EQ(line->unit, "°");
+  ASSERT_EQ(line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 1.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 2.0);
+  EXPECT_FALSE(result->limits->passed);
+}
+
+TEST(Measure, AFormatOnARealChannelIsSkippedWithAReason) {
+  // The phase format needs a complex channel: the line on the −40 dBm trace skips with its reason and no verdict.
+  Settings settings = with_limits({limit_line("L1", {{0, 45}, {2, 45}}, "°")});
+  settings.limits[0].format = rfbench::measure::SFormat::phase;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(frame({-40, -40, -40}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_FALSE(line->evaluated);
+  EXPECT_EQ(line->reason, "the format needs a complex channel");
+  EXPECT_TRUE(result->limits->passed);
+}
+
+TEST(Measure, ADelayLimitLineComparesTheGroupDelay) {
+  // The phase runs −360·x·1 ns per x step of the frame's 0…4 grid, so every point's delay is 1 ns: the upper 0.5 ns
+  // line fails everywhere with the worst margin −0.5 ns in s, the lower 0.5 ns one passes.
+  std::vector<std::complex<float>> values;
+  for (auto index = 0U; index < 5U; ++index) {
+    double const phase = (-360.0 * static_cast<double>(index) * 1e-9) * std::numbers::pi / 180.0;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  auto const input = complex_frame(values);
+  Settings settings = with_limits({limit_line("L1", {{0, 0.5e-9}, {4, 0.5e-9}}, "s")});
+  settings.limits[0].format = rfbench::measure::SFormat::delay;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_NEAR(*line->worst_margin, -0.5e-9, 1e-13);
+  EXPECT_EQ(line->unit, "s");
+  Settings lower = with_limits({limit_line("L1", {{0, 0.5e-9}, {4, 0.5e-9}}, "s")});
+  lower.limits[0].format = rfbench::measure::SFormat::delay;
+  lower.limits[0].kind = rfbench::measure::LimitKind::lower;
+  Processor passing{std::move(lower)};
+  auto const below = passing.process(complex_frame(std::move(values), 2), schema(), 1);
+  ASSERT_TRUE(below.has_value());
+  auto const *const second = only_line(*below);
+  ASSERT_TRUE(second != nullptr);
+  EXPECT_TRUE(second->passed);
+}
+
+TEST(Measure, ARippleBandMeasuresThePeakToPeakAndFailsAboveItsMax) {
+  // The log mags of |Γ| 1, 0.1 and 0.5 are 0, −20 and −6.02 dB: the band 0…1 measures 20 dB and fails its 19, the
+  // band 0…2 measures the same 20 and passes its 21, and a band beyond the trace holds no points.
+  auto const input = complex_frame({{1, 0}, {0.1F, 0}, {0.5F, 0}});
+  Settings settings;
+  settings.ripple = {rfbench::measure::RippleTableSpec{
+      .id = "R1", .name = "test", .trace_no = 1, .format = rfbench::measure::SFormat::logmag,
+      .bands = {{0, 1, 19}, {0, 2, 21}, {5, 6, 0}}}};
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->ripple.has_value());
+  EXPECT_FALSE(result->ripple->passed);
+  ASSERT_EQ(result->ripple->tables.size(), 1U);
+  auto const &table = result->ripple->tables[0];
+  EXPECT_EQ(table.id, "R1");
+  EXPECT_EQ(table.name, "test");
+  EXPECT_TRUE(table.evaluated);
+  EXPECT_FALSE(table.passed);
+  EXPECT_EQ(table.unit, "dB");
+  ASSERT_EQ(table.bands.size(), 3U);
+  ASSERT_TRUE(table.bands[0].measured.has_value());
+  EXPECT_NEAR(table.bands[0].measured.value(), 20.0, 1e-4);
+  EXPECT_FALSE(table.bands[0].passed);
+  ASSERT_TRUE(table.bands[1].measured.has_value());
+  EXPECT_NEAR(table.bands[1].measured.value(), 20.0, 1e-4);
+  EXPECT_TRUE(table.bands[1].passed);
+  EXPECT_FALSE(table.bands[2].measured.has_value());
+  EXPECT_EQ(table.bands[2].reason, "the band holds no points");
+}
+
+TEST(Measure, TheGroupDelayOfAQuadraticPhaseIsItsDelayForEveryAperture) {
+  // The phase runs −360·c·f², so the delay at each point is 2·c·f; the slope over the ±N points or the Hz span
+  // around a point reaches it at every interior point — a window of N points instead of ±N would not.
+  std::vector<std::complex<float>> values;
+  std::vector<double> freqs;
+  constexpr double curvature = 1e-17;
+  for (auto index : std::views::iota(0U, 201U)) {
+    double const frequency = 1.5e9 + (static_cast<double>(index) * 4e6);
+    freqs.push_back(frequency);
+    double const phase = -2.0 * std::numbers::pi * curvature * frequency * frequency;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  device::Channel const curved{.id = "s21", .unit = "", .data = values};
+  for (rfbench::measure::DelayAperture const aperture :
+       {rfbench::measure::DelayAperture{.value = 2}, rfbench::measure::DelayAperture{.value = 10},
+        rfbench::measure::DelayAperture{.value = 4e7, .hz = true}}) {
+    auto const delays = rfbench::measure::group_delay(curved, freqs, aperture);
+    ASSERT_EQ(delays.size(), 201U);
+    std::size_t const margin = aperture.hz ? 5U : static_cast<std::size_t>(aperture.value);
+    for (auto index : std::views::iota(margin, 201U - margin)) {
+      EXPECT_NEAR(delays[static_cast<std::size_t>(index)], 2.0 * curvature * freqs[static_cast<std::size_t>(index)], 1e-11)
+          << "point " << index;
+    }
+  }
+}
+
+TEST(Measure, ANonFinitePointIsNaNAtItselfAndTheDelayStaysFiniteAfterIt) {
+  // The 1 ns delay line with a NaN at point 3: the unwrapped phase is NaN at that point only and continues from
+  // the last finite one. The delay reads the window's two ends, so only the windows that end at point 3 give NaN;
+  // the delay after the point stays the line's 1 ns.
+  std::vector<std::complex<float>> values;
+  std::vector<double> freqs;
+  for (auto index : std::views::iota(0U, 7U)) {
+    double const frequency = static_cast<double>(index) * 1e6;
+    freqs.push_back(frequency);
+    double const phase = -2.0 * std::numbers::pi * frequency * 1e-9;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  values[3] = std::complex<float>{std::numeric_limits<float>::quiet_NaN(), 0};
+  device::Channel const channel{.id = "s21", .unit = "", .data = values};
+  auto const delays = rfbench::measure::group_delay(channel, freqs, rfbench::measure::DelayAperture{.value = 2});
+  ASSERT_EQ(delays.size(), 7U);
+  for (auto const index : {0U, 2U, 3U, 4U, 6U}) {
+    EXPECT_NEAR(delays[index], 1e-9, 1e-13) << index;
+  }
+  for (auto const index : {1U, 5U}) {
+    EXPECT_TRUE(std::isnan(delays[index])) << index; // the window ends at the NaN point
+  }
+}
+
+TEST(Measure, AHertzApertureNarrowerThanOnePointStepIsClampedToOnePoint) {
+  // The 1 ns delay line with a 1 MHz point step and a 100 kHz aperture: the window would hold a single point, so
+  // group_delay clamps it to ±1 point and every delay stays the line's 1 ns instead of NaN everywhere.
+  std::vector<std::complex<float>> values;
+  std::vector<double> freqs;
+  for (auto index : std::views::iota(0U, 5U)) {
+    double const frequency = static_cast<double>(index) * 1e6;
+    freqs.push_back(frequency);
+    double const phase = -2.0 * std::numbers::pi * frequency * 1e-9;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  device::Channel const line{.id = "s21", .unit = "", .data = values};
+  auto const delays = rfbench::measure::group_delay(line, freqs, rfbench::measure::DelayAperture{.value = 1e5, .hz = true});
+  ASSERT_EQ(delays.size(), 5U);
+  for (auto const delay : delays) {
+    EXPECT_NEAR(delay, 1e-9, 1e-13);
+  }
+}
+
+TEST(Measure, TheDelayOfADelayLineHoldsAcrossThePhaseWrap) {
+  // The line's phase steps 90° per point and crosses ±180° ten times within the span: the unwrapped phase carries
+  // the 25 ns delay through every crossing, where the wrapped phase would give a wrong slope.
+  std::vector<std::complex<float>> values;
+  std::vector<double> freqs;
+  for (auto index : std::views::iota(0U, 101U)) {
+    double const frequency = 1e9 + (static_cast<double>(index) * 1e7);
+    freqs.push_back(frequency);
+    double const phase = -2.0 * std::numbers::pi * frequency * 25e-9;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  device::Channel const line{.id = "s21", .unit = "", .data = values};
+  auto const delays = rfbench::measure::group_delay(line, freqs, rfbench::measure::DelayAperture{.value = 2});
+  ASSERT_EQ(delays.size(), 101U);
+  for (auto const delay : delays) {
+    EXPECT_NEAR(delay, 25e-9, 1e-11);
+  }
+}
+
+TEST(Measure, AnUnwrappedPhaseLimitLineComparesTheUnwrappedPhase) {
+  // The phase runs −90° per x step, so the unwrapped phase reaches −360°: the upper −100° line fails at the two
+  // points above it and passes at the three below it — the wrapped phase would fail all five.
+  std::vector<std::complex<float>> values;
+  for (auto index = 0U; index < 5U; ++index) {
+    double const phase = (-90.0 * static_cast<double>(index)) * std::numbers::pi / 180.0;
+    values.emplace_back(std::cos(phase), std::sin(phase));
+  }
+  auto const input = complex_frame(values);
+  Settings settings = with_limits({limit_line("L1", {{0, -100}, {4, -100}}, "°")});
+  settings.limits[0].format = rfbench::measure::SFormat::unwrap;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated);
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_DOUBLE_EQ(*line->worst_margin, -100.0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 0.0);
+  EXPECT_EQ(line->unit, "°");
+  ASSERT_EQ(line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 1.0);
+}
+
+TEST(Measure, AnSwrPointAtOrAboveOneFailsAnUpperLine) {
+  // |Γ| = 1.2 is SWR +∞, a level that takes part: the upper 3 line fails at that point with a −inf margin and the
+  // failing range holds it; the |Γ| = 0.5 point at SWR 3 passes.
+  auto const input = complex_frame({{1.2F, 0}, {0.5F, 0}});
+  Settings settings = with_limits({limit_line("L1", {{0, 3}, {1, 3}}, "")});
+  settings.limits[0].format = rfbench::measure::SFormat::swr;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr);
+  EXPECT_TRUE(line->evaluated); // the +∞ point takes part; the line holds a trace point
+  EXPECT_FALSE(line->passed);
+  ASSERT_TRUE(line->worst_margin.has_value());
+  EXPECT_TRUE(std::isinf(line->worst_margin.value()) && line->worst_margin.value() < 0);
+  EXPECT_DOUBLE_EQ(line->worst_x, 0.0);
+  EXPECT_EQ(line->unit, "");
+  ASSERT_EQ(line->ranges.size(), 1U);
+  EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
+  EXPECT_DOUBLE_EQ(line->ranges[0].end, 0.0);
+  EXPECT_FALSE(result->limits->passed);
+}
+
+TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
+  // Every point at |Γ| ≥ 1: the band measures an infinite ripple and fails it — it does not hold no point.
+  auto const input = complex_frame({{1.0F, 0}, {1.2F, 0}});
+  Settings settings;
+  settings.ripple = {rfbench::measure::RippleTableSpec{
+      .id = "R1", .name = "", .trace_no = 1, .format = rfbench::measure::SFormat::swr, .bands = {{0, 1, 0.5}}}};
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(input, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->ripple.has_value());
+  EXPECT_FALSE(result->ripple->passed);
+  ASSERT_EQ(result->ripple->tables.size(), 1U);
+  auto const &table = result->ripple->tables[0];
+  EXPECT_TRUE(table.evaluated);
+  EXPECT_FALSE(table.passed);
+  EXPECT_EQ(table.unit, "");
+  ASSERT_EQ(table.bands.size(), 1U);
+  ASSERT_TRUE(table.bands[0].measured.has_value());
+  EXPECT_TRUE(std::isinf(table.bands[0].measured.value()) && table.bands[0].measured.value() > 0);
+  EXPECT_FALSE(table.bands[0].passed);
+  EXPECT_EQ(table.bands[0].reason, "");
+}
+
+TEST(Measure, TheVnaSettingsAreChecked) {
+  std::vector<device::Id> const channels{"s21"};
+  Settings const base; // the pre-Q9d settings: smoothing 0, the ±2-point aperture, no ripple
+  EXPECT_FALSE(rfbench::measure::check(base, channels).has_value());
+  Settings smoothing = base;
+  smoothing.smoothing = 101;
+  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "smoothing is not within 0-100");
+  smoothing.smoothing = -1;
+  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "smoothing is not within 0-100");
+  smoothing.smoothing = 5;
+  EXPECT_FALSE(rfbench::measure::check(smoothing, channels).has_value());
+  std::optional<std::pair<double, double>> const window = std::pair{1.5e9, 3.5e9};
+  std::optional<std::pair<double, double>> const wide = std::pair{1.0e9, 5.0e9};
+  Settings aperture = base;
+  aperture.delay_aperture.value = 0;
+  EXPECT_EQ(rfbench::measure::check(aperture, channels).value_or(""), "delay_aperture is not above 0");
+  // The Hz aperture is refused wider than the device's last frame's span, when that frame is known.
+  aperture.delay_aperture.value = 4e9;
+  aperture.delay_aperture.hz = true;
+  EXPECT_FALSE(rfbench::measure::check(aperture, channels).has_value()); // no frame: no span to check against
+  EXPECT_EQ(rfbench::measure::check(aperture, channels, window).value_or(""), "delay aperture is wider than the span");
+  EXPECT_FALSE(rfbench::measure::check(aperture, channels, wide).has_value()); // 4 GHz fits the 4 GHz span
+  // A point aperture counts whole points either side of each point.
+  aperture.delay_aperture.hz = false;
+  aperture.delay_aperture.value = 2.5;
+  EXPECT_EQ(rfbench::measure::check(aperture, channels).value_or(""), "delay_aperture is not an integer of at least 1");
+  aperture.delay_aperture.value = 0.5;
+  EXPECT_EQ(rfbench::measure::check(aperture, channels).value_or(""), "delay_aperture is not an integer of at least 1");
+  // The ripple tables' rules.
+  auto table = [](std::string id) {
+    return rfbench::measure::RippleTableSpec{.id = std::move(id),
+                                             .name = "",
+                                             .trace_no = 1,
+                                             .format = rfbench::measure::SFormat::logmag,
+                                             .bands = {{1.6e9, 1.7e9, 0.5}}};
+  };
+  Settings ripple = base;
+  ripple.ripple = {table("")};
+  EXPECT_EQ(rfbench::measure::check(ripple, channels).value_or(""), "a ripple id is empty or used twice");
+  ripple.ripple = {table("R1"), table("R1")};
+  EXPECT_EQ(rfbench::measure::check(ripple, channels).value_or(""), "a ripple id is empty or used twice");
+  Settings many = base;
+  for (auto index : std::views::iota(0, 9)) {
+    many.ripple.push_back(table("R" + std::to_string(index)));
+  }
+  EXPECT_EQ(rfbench::measure::check(many, channels).value_or(""), "more than 8 ripple tables");
+  Settings no_bands = base;
+  no_bands.ripple = {rfbench::measure::RippleTableSpec{.id = "R1", .name = "", .bands = {}}};
+  EXPECT_EQ(rfbench::measure::check(no_bands, channels).value_or(""), "ripple R1: a table needs at least one band");
+  Settings band = base;
+  band.ripple = {table("R1")};
+  band.ripple[0].bands[0].f2 = 1.5e9;
+  EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: a band needs f1 below f2");
+  band.ripple[0].bands[0].f2 = 1.7e9;
+  band.ripple[0].bands[0].max = -1;
+  EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: the max ripple is not a number of at least 0");
+  band.ripple[0].bands[0].max = 0.5;
+  band.ripple[0].trace_no = 7;
+  EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: trace_no is not within 1-6");
+  band.ripple[0].trace_no = 1;
+  band.ripple[0].bands[0] = {.f1 = 9e9, .f2 = 1e10, .max = 0.5};
+  EXPECT_FALSE(rfbench::measure::check(band, channels).has_value()); // no frame: no span to check against
+  EXPECT_EQ(rfbench::measure::check(band, channels, window).value_or(""), "ripple R1: band 1 is outside the span");
+  band.ripple[0].bands[0] = {.f1 = 3.4e9, .f2 = 3.6e9, .max = 0.5};
+  EXPECT_FALSE(rfbench::measure::check(band, channels, window).has_value()); // a band touching the edge is in it
+  // A smoothing, a ripple table or a non-default aperture alone asks layer 2 for work.
+  Settings only_smoothing = base;
+  only_smoothing.smoothing = 5;
+  EXPECT_TRUE(rfbench::measure::active(only_smoothing));
+  Settings only_ripple = base;
+  only_ripple.ripple = {table("R1")};
+  EXPECT_TRUE(rfbench::measure::active(only_ripple));
+  Settings only_aperture = base;
+  only_aperture.delay_aperture.value = 10;
+  EXPECT_TRUE(rfbench::measure::active(only_aperture));
+  EXPECT_FALSE(rfbench::measure::active(base));
 }
 
 } // namespace

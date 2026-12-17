@@ -6,8 +6,12 @@
 #include <charconv>
 #include <complex>
 #include <format>
+#include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -217,11 +221,13 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
 std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::string &why) {
   measure::LimitSpec line;
   std::string kind;
-  std::string interp = "lin"; // the absent field reads as its default
+  std::string interp = "lin";     // the absent field reads as its default
+  std::string format = "logmag"; // the absent field reads as its default
   if (!json.is_object() || !read_string(json, "id", line.id) || !read_string(json, "kind", kind) ||
-      !read_string(json, "interp", interp) || !read_string(json, "name", line.name) ||
-      !read_string(json, "unit", line.unit) || !read_string(json, "channel", line.channel) ||
-      !read_string(json, "reference", line.reference) || !read_bool(json, "relative", line.relative)) {
+      !read_string(json, "interp", interp) || !read_string(json, "format", format) ||
+      !read_string(json, "name", line.name) || !read_string(json, "unit", line.unit) ||
+      !read_string(json, "channel", line.channel) || !read_string(json, "reference", line.reference) ||
+      !read_bool(json, "relative", line.relative)) {
     why = "a limit is not an object of the fields of doc/protocol.md#layer-2";
     return std::nullopt;
   }
@@ -237,6 +243,12 @@ std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::s
     return std::nullopt;
   }
   line.interp = interp_found.value();
+  auto const format_found = measure::s_format(format);
+  if (!format_found.has_value()) {
+    why = "limit " + line.id + ": format is not logmag, phase, delay, swr, mag, re, im or unwrap";
+    return std::nullopt;
+  }
+  line.format = format_found.value();
   if (auto const points = json.find("points"); points != json.end()) {
     if (!points->is_array()) {
       why = "limit " + line.id + ": points are not {x, y} numbers";
@@ -265,16 +277,13 @@ std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::s
 }
 
 /**
- * One CSV limit line (doc/protocol.md#limit-files): a `#` header row with the unit and the interpolation, the `x,y`
- * row and one `x,y` row per point.
+ * The non-blank rows of a CSV file text, without the trailing carriage returns.
  *
  * @param text the file
- * @param why the reason when it is refused
  *
- * @return the line without an id, or nullopt with why set
+ * @return the rows
  */
-std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::string &why) {
-  measure::LimitSpec line;
+std::vector<std::string> csv_rows(std::string const &text) {
   std::vector<std::string> rows;
   std::istringstream stream{text};
   std::string row;
@@ -287,12 +296,28 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
     }
     rows.push_back(row);
   }
+  return rows;
+}
+
+/**
+ * One CSV limit line (doc/protocol.md#limit-files): a `#` header row with the unit and the interpolation, the `x,y`
+ * row and one `x,y` row per point.
+ *
+ * @param text the file
+ * @param why the reason when it is refused
+ *
+ * @return the line without an id, or nullopt with why set
+ */
+std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::string &why) {
+  measure::LimitSpec line;
+  std::vector<std::string> const rows = csv_rows(text);
   if (rows.empty() || !rows.front().starts_with("#")) {
     why = "the CSV needs a header row";
     return std::nullopt;
   }
   std::string kind = "upper";
   std::string interp;
+  std::string format = "logmag";
   {
     // The header's tokens are space-separated `key=value` pairs.
     std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
@@ -310,6 +335,8 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
         interp = value;
       } else if (key == "kind") {
         kind = value;
+      } else if (key == "format") {
+        format = value;
       }
     }
   }
@@ -329,6 +356,12 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
     return std::nullopt;
   }
   line.kind = kind_found.value();
+  auto const format_found = measure::s_format(format);
+  if (!format_found.has_value()) {
+    why = "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap";
+    return std::nullopt;
+  }
+  line.format = format_found.value();
   if (rows.size() < 2 || rows[1] != "x,y") {
     why = "the CSV row is not x,y";
     return std::nullopt;
@@ -355,25 +388,27 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
 }
 
 /**
- * Gives every imported line that carries no id the lowest free one among the stream's lines and the other imported
- * ones (doc/protocol.md#limit-files).
+ * Gives every imported spec that carries no id the lowest free one among the stream's specs and the other imported
+ * ones (doc/protocol.md#limit-files, #ripple-files).
  *
- * @param imported the imported lines, given their ids in place
- * @param existing the stream's lines the ids must stay free of
+ * @param imported the imported specs, given their ids in place
+ * @param existing the stream's specs the ids must stay free of
+ * @param prefix the id prefix: "L" for lines, "R" for ripple tables
  */
-void fill_free_ids(std::vector<measure::LimitSpec> &imported, std::vector<measure::LimitSpec> const &existing) {
+template <typename Spec>
+void fill_free_ids(std::vector<Spec> &imported, std::vector<Spec> const &existing, std::string const &prefix) {
   auto const used = [&existing, &imported](std::string const &id) {
-    return std::ranges::any_of(existing, [&id](measure::LimitSpec const &line) { return line.id == id; }) ||
-           std::ranges::any_of(imported, [&id](measure::LimitSpec const &line) { return line.id == id; });
+    return std::ranges::any_of(existing, [&id](Spec const &spec) { return spec.id == id; }) ||
+           std::ranges::any_of(imported, [&id](Spec const &spec) { return spec.id == id; });
   };
-  for (auto &line : imported) {
-    if (!line.id.empty()) {
+  for (auto &spec : imported) {
+    if (!spec.id.empty()) {
       continue;
     }
     for (std::size_t number = 1;; ++number) {
-      std::string const id = "L" + std::to_string(number);
+      std::string const id = prefix + std::to_string(number);
       if (!used(id)) {
-        line.id = id;
+        spec.id = id;
         break;
       }
     }
@@ -426,8 +461,233 @@ std::optional<std::vector<measure::LimitSpec>> parse_limit_file(std::string cons
     }
     imported.push_back(std::move(line.value()));
   }
-  fill_free_ids(imported, existing);
+  fill_free_ids(imported, existing, "L");
   return imported;
+}
+
+/**
+ * One ripple table of a measure.set `ripple` list or a ripple file's JSON.
+ *
+ * @param json the table object
+ * @param why the reason when it is refused
+ *
+ * @return the table, or nullopt with why set
+ */
+std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json, std::string &why) {
+  measure::RippleTableSpec table;
+  std::string format = "logmag"; // the absent field reads as its default
+  if (!json.is_object() || !read_string(json, "id", table.id) || !read_string(json, "name", table.name) ||
+      !read_string(json, "format", format)) {
+    why = "a ripple table is not an object of the fields of doc/protocol.md#layer-2";
+    return std::nullopt;
+  }
+  auto const format_found = measure::s_format(format);
+  if (!format_found.has_value()) {
+    why = "ripple " + table.id + ": format is not logmag, phase, delay, swr, mag, re, im or unwrap";
+    return std::nullopt;
+  }
+  table.format = format_found.value();
+  if (auto const trace_no = json.find("trace_no"); trace_no != json.end()) {
+    std::int64_t const number = trace_no->is_number_integer() ? trace_no->get<std::int64_t>() : 0;
+    if (number < 1 || number > last_trace) {
+      why = "ripple " + table.id + ": trace_no is not within 1-6";
+      return std::nullopt;
+    }
+    table.trace_no = static_cast<std::uint8_t>(number);
+  }
+  if (auto const bands = json.find("bands"); bands != json.end()) {
+    if (!bands->is_array()) {
+      why = "ripple " + table.id + ": bands are not {f1, f2, max} numbers";
+      return std::nullopt;
+    }
+    for (auto const &band : *bands) {
+      double band_from = 0;
+      double band_to = 0;
+      double max = 0;
+      if (!band.is_object() || !band.contains("f1") || !band.contains("f2") || !band.contains("max") ||
+          !read_number(band, "f1", band_from) || !read_number(band, "f2", band_to) || !read_number(band, "max", max)) {
+        why = "ripple " + table.id + ": bands are not {f1, f2, max} numbers";
+        return std::nullopt;
+      }
+      table.bands.push_back(measure::RippleBandSpec{.f1 = band_from, .f2 = band_to, .max = max});
+    }
+  }
+  return table;
+}
+
+/**
+ * One CSV ripple table (doc/protocol.md#ripple-files): a `#` header row with the trace and the format, the `f1,f2,max`
+ * row and one row per band.
+ *
+ * @param text the file
+ * @param why the reason when it is refused
+ *
+ * @return the table without an id, or nullopt with why set
+ */
+std::optional<measure::RippleTableSpec> parse_ripple_csv(std::string const &text, std::string &why) {
+  measure::RippleTableSpec table;
+  std::vector<std::string> const rows = csv_rows(text);
+  if (rows.empty() || !rows.front().starts_with("#")) {
+    why = "the CSV needs a header row";
+    return std::nullopt;
+  }
+  std::string format = "logmag";
+  bool has_trace = false;
+  {
+    // The header's tokens are space-separated `key=value` pairs.
+    std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
+    std::string token;
+    while (header >> token) {
+      auto const separator = token.find('=');
+      if (separator == std::string::npos) {
+        continue;
+      }
+      auto const key = token.substr(0, separator);
+      auto const value = token.substr(separator + 1);
+      if (key == "trace") {
+        std::int64_t number = 0;
+        const auto *const end = std::from_chars(value.data(), value.data() + value.size(), number).ptr;
+        if (end != value.data() + value.size() || number < 1 || number > last_trace) {
+          why = "the CSV header's trace is not within 1-6";
+          return std::nullopt;
+        }
+        table.trace_no = static_cast<std::uint8_t>(number);
+        has_trace = true;
+      } else if (key == "format") {
+        format = value;
+      }
+    }
+  }
+  if (!has_trace) {
+    why = "the CSV needs a header row";
+    return std::nullopt;
+  }
+  auto const format_found = measure::s_format(format);
+  if (!format_found.has_value()) {
+    why = "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap";
+    return std::nullopt;
+  }
+  table.format = format_found.value();
+  if (rows.size() < 2 || rows[1] != "f1,f2,max") {
+    why = "the CSV row is not f1,f2,max";
+    return std::nullopt;
+  }
+  for (auto it = rows.begin() + 2; it != rows.end(); ++it) {
+    auto const comma = it->find(',');
+    auto const second = comma == std::string::npos ? std::string::npos : it->find(',', comma + 1);
+    if (comma == std::string::npos || second == std::string::npos) {
+      why = "the CSV row is not f1,f2,max";
+      return std::nullopt;
+    }
+    double band_from = 0;
+    double band_to = 0;
+    double max = 0;
+    auto const first_text = std::string_view{*it}.substr(0, comma);
+    auto const middle_text = std::string_view{*it}.substr(comma + 1, second - comma - 1);
+    auto const last_text = std::string_view{*it}.substr(second + 1);
+    const auto *const from_end = std::from_chars(first_text.data(), first_text.data() + first_text.size(), band_from).ptr;
+    const auto *const to_end = std::from_chars(middle_text.data(), middle_text.data() + middle_text.size(), band_to).ptr;
+    const auto *const max_end = std::from_chars(last_text.data(), last_text.data() + last_text.size(), max).ptr;
+    if (from_end != first_text.data() + first_text.size() || to_end != middle_text.data() + middle_text.size() ||
+        max_end != last_text.data() + last_text.size()) {
+      why = "the CSV row is not f1,f2,max";
+      return std::nullopt;
+    }
+    table.bands.push_back(measure::RippleBandSpec{.f1 = band_from, .f2 = band_to, .max = max});
+  }
+  return table;
+}
+
+/**
+ * The tables of a ripple file, JSON or CSV by its first non-blank byte; a table without an id takes the lowest free
+ * one among the stream's tables and the imported ones (doc/protocol.md#ripple-files).
+ *
+ * @param text the file
+ * @param existing the stream's tables, for the free ids
+ * @param why the reason when the file is refused
+ *
+ * @return the imported tables, or nullopt with why set
+ */
+std::optional<std::vector<measure::RippleTableSpec>> parse_ripple_file(std::string const &text,
+                                                                       std::vector<measure::RippleTableSpec> const &existing,
+                                                                       std::string &why) {
+  std::vector<measure::RippleTableSpec> imported;
+  std::size_t first = 0;
+  while (first < text.size() && (text[first] == ' ' || text[first] == '\t' || text[first] == '\n' || text[first] == '\r')) {
+    ++first;
+  }
+  if (first < text.size() && (text[first] == '{' || text[first] == '[')) {
+    auto const json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_discarded()) {
+      why = "the file is not JSON";
+      return std::nullopt;
+    }
+    if (json.is_object()) {
+      auto table = parse_ripple(json, why);
+      if (!table.has_value()) {
+        return std::nullopt;
+      }
+      imported.push_back(std::move(table.value()));
+    } else if (json.is_array()) {
+      for (auto const &entry : json) {
+        auto table = parse_ripple(entry, why);
+        if (!table.has_value()) {
+          return std::nullopt;
+        }
+        imported.push_back(std::move(table.value()));
+      }
+    }
+  } else {
+    auto table = parse_ripple_csv(text, why);
+    if (!table.has_value()) {
+      return std::nullopt;
+    }
+    imported.push_back(std::move(table.value()));
+  }
+  fill_free_ids(imported, existing, "R");
+  return imported;
+}
+
+/**
+ * The JSON of one ripple table: its `measure.set` fields, as the `measure.ripple.import` answer and the JSON export
+ * carry it (doc/protocol.md#ripple-files).
+ *
+ * @param table the table
+ *
+ * @return the object
+ */
+nlohmann::json ripple_answer_json(measure::RippleTableSpec const &table) {
+  nlohmann::json bands = nlohmann::json::array();
+  for (auto const &band : table.bands) {
+    bands.push_back(nlohmann::json{{"f1", band.f1}, {"f2", band.f2}, {"max", band.max}});
+  }
+  nlohmann::json out{{"id", table.id}, {"trace_no", table.trace_no}, {"bands", std::move(bands)}};
+  if (!table.name.empty()) {
+    out["name"] = table.name;
+  }
+  if (table.format != measure::SFormat::logmag) {
+    out["format"] = measure::s_format_name(table.format);
+  }
+  return out;
+}
+
+/**
+ * The CSV export of one ripple table (doc/protocol.md#ripple-files).
+ *
+ * @param table the table
+ *
+ * @return the file text
+ */
+std::string ripple_csv(measure::RippleTableSpec const &table) {
+  std::string out = std::format("# trace={}", table.trace_no);
+  if (table.format != measure::SFormat::logmag) {
+    out += std::format(" format={}", measure::s_format_name(table.format));
+  }
+  out += "\nf1,f2,max\n";
+  for (auto const &band : table.bands) {
+    out += std::format("{},{},{}\n", band.f1, band.f2, band.max);
+  }
+  return out;
 }
 
 /**
@@ -448,6 +708,9 @@ nlohmann::json limit_answer_json(measure::LimitSpec const &line) {
                      {"points", std::move(points)},
                      {"interp", line.interp == measure::LimitInterp::lin ? "lin" : "log"},
                      {"unit", line.unit}};
+  if (line.format != measure::SFormat::logmag) {
+    out["format"] = measure::s_format_name(line.format);
+  }
   if (!line.name.empty()) {
     out["name"] = line.name;
   }
@@ -472,9 +735,13 @@ nlohmann::json limit_answer_json(measure::LimitSpec const &line) {
  * @return the file text
  */
 std::string limit_csv(measure::LimitSpec const &line) {
-  std::string out = std::format("# unit={} interp={} kind={}\nx,y\n", line.unit,
+  std::string out = std::format("# unit={} interp={} kind={}", line.unit,
                                 line.interp == measure::LimitInterp::lin ? "lin" : "log",
                                 line.kind == measure::LimitKind::upper ? "upper" : "lower");
+  if (line.format != measure::SFormat::logmag) {
+    out += std::format(" format={}", measure::s_format_name(line.format));
+  }
+  out += "\nx,y\n";
   for (auto const &point : line.points) {
     out += std::format("{},{}\n", point.x, point.y);
   }
@@ -761,6 +1028,83 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
 }
 
 /**
+ * One number as the protocol's JSON writes it: NaN and infinities as the strings "nan", "inf" and "-inf"
+ * (doc/protocol.md#json-encoding-of-model-types).
+ *
+ * @param value the number
+ *
+ * @return the JSON value
+ */
+nlohmann::json json_number(double value) {
+  if (std::isfinite(value)) {
+    return value;
+  }
+  if (value != value) {
+    return "nan";
+  }
+  return value > 0 ? "inf" : "-inf";
+}
+
+/**
+ * One group delay or unwrapped phase number as the protocol's JSON writes it, rounded to six significant digits so
+ * the header's arrays stay small (doc/protocol.md#layer-2).
+ *
+ * @param value the number
+ *
+ * @return the JSON value
+ */
+nlohmann::json limited_json(double value) {
+  if (!std::isfinite(value) || value == 0.0) {
+    return json_number(value);
+  }
+  double const exponent = std::floor(std::log10(std::abs(value)));
+  double const scale = std::pow(10.0, 5.0 - exponent);
+  return json_number(std::round(value * scale) / scale);
+}
+
+/**
+ * One channel's array of group delays or unwrapped phases as the protocol's JSON writes it, every number limited to
+ * six significant digits (doc/protocol.md#layer-2).
+ *
+ * @param values the channel's numbers
+ *
+ * @return the JSON array
+ */
+nlohmann::json limited_array(std::vector<double> const &values) {
+  nlohmann::json array = nlohmann::json::array();
+  for (double const value : values) {
+    array.push_back(limited_json(value));
+  }
+  return array;
+}
+
+/**
+ * The device's last frame's x range (first, last), for the span rules of the delay aperture and the ripple bands;
+ * nullopt when the device has no frame of the stream yet.
+ *
+ * @param last_frames the device's last frame per stream
+ * @param stream_id the stream's id
+ *
+ * @return the x range, or nullopt
+ */
+std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::shared_ptr<device::Frame const>> const &last_frames,
+                                                     device::Id const &stream_id) {
+  auto const last = last_frames.find(stream_id);
+  if (last == last_frames.end() || last->second == nullptr) {
+    return std::nullopt;
+  }
+  device::Frame const &frame = *last->second;
+  if (auto const *points = std::get_if<std::vector<double>>(&frame.x.points); points != nullptr) {
+    if (points->empty()) {
+      return std::nullopt;
+    }
+    return std::pair{points->front(), points->back()};
+  }
+  auto const &grid = std::get<device::Grid>(frame.x.points);
+  return std::pair{grid.start, grid.stop};
+}
+
+/**
  * The settings of a measure.set request.
  *
  * @param params the request's params
@@ -771,7 +1115,8 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the settings parser keeps every field's check in one place, so a refusal names its field
 std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
   measure::Settings settings{.traces = measure::default_traces(), .markers = {}, .excursion = default_excursion,
-                             .memory_math = {}, .measurement = std::nullopt, .limits = {}, .stop_on_fail = false};
+                             .memory_math = {}, .measurement = std::nullopt, .limits = {}, .smoothing = 0,
+                             .delay_aperture = {}, .ripple = {}, .stop_on_fail = false};
   if (auto const traces = params.find("traces"); traces != params.end()) {
     if (!traces->is_array()) {
       why = "traces is not an array";
@@ -852,6 +1197,36 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       settings.limits.push_back(std::move(line.value()));
     }
   }
+  if (!read_number(params, "smoothing", settings.smoothing)) {
+    why = "smoothing is not within 0-100";
+    return std::nullopt;
+  }
+  if (!read_number(params, "delay_aperture", settings.delay_aperture.value)) {
+    why = "delay_aperture is not above 0";
+    return std::nullopt;
+  }
+  {
+    std::string unit = "pts";
+    if (!read_string(params, "delay_aperture_unit", unit) || (unit != "pts" && unit != "hz")) {
+      why = "delay_aperture_unit is not pts or hz";
+      return std::nullopt;
+    }
+    settings.delay_aperture.hz = unit == "hz";
+  }
+  if (auto const ripple = params.find("ripple"); ripple != params.end()) {
+    // The stream's ripple tables (doc/measurement.md#ripple-limits); check() refuses the tables' own rules.
+    if (!ripple->is_array()) {
+      why = "ripple is not an array";
+      return std::nullopt;
+    }
+    for (auto const &entry : *ripple) {
+      auto table = parse_ripple(entry, why);
+      if (!table.has_value()) {
+        return std::nullopt;
+      }
+      settings.ripple.push_back(std::move(table.value()));
+    }
+  }
   if (!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
     why = "stop_on_fail is not a boolean";
     return std::nullopt;
@@ -895,6 +1270,24 @@ nlohmann::json readout_json(measure::Readout const &readout) {
     out["y"] = readout.y.value();
   } else if (readout.value.has_value()) {
     out["y"] = nlohmann::json{{"re", readout.value->real()}, {"im", readout.value->imag()}};
+  }
+  if (readout.formats.has_value()) {
+    auto const &formats = readout.formats.value();
+    out["formats"] = nlohmann::json{{"logmag", json_number(formats.logmag)},
+                                    {"mag", json_number(formats.mag)},
+                                    {"phase", json_number(formats.phase)},
+                                    {"unwrap", json_number(formats.unwrap)},
+                                    {"re", json_number(formats.re)},
+                                    {"im", json_number(formats.im)},
+                                    {"swr", json_number(formats.swr)},
+                                    {"rl", json_number(formats.rl)},
+                                    {"z_r", json_number(formats.z_r)},
+                                    {"z_x", json_number(formats.z_x)},
+                                    {"z_mag", json_number(formats.z_mag)},
+                                    {"g", json_number(formats.g)},
+                                    {"b", json_number(formats.b)},
+                                    {"y_mag", json_number(formats.y_mag)},
+                                    {"delay", json_number(formats.delay)}};
   }
   for (auto const &[key, field] : {std::pair{"dx", &readout.dx}, std::pair{"dy", &readout.dy},
                                    std::pair{"left", &readout.left}, std::pair{"right", &readout.right},
@@ -947,6 +1340,102 @@ nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
 }
 
 /**
+ * The `limits` field of the `measure` header: one entry per line with its verdict, worst margin and failing ranges
+ * (doc/protocol.md#layer-2).
+ *
+ * @param report the limit lines' result
+ *
+ * @return the field
+ */
+nlohmann::json limits_json(measure::LimitsReport const &report) {
+  nlohmann::json lines = nlohmann::json::array();
+  for (auto const &line : report.lines) {
+    nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
+    if (line.evaluated) {
+      entry["passed"] = line.passed;
+      if (line.worst_margin.has_value()) {
+        entry["worst_margin"] = json_number(line.worst_margin.value()); // an SWR of +∞ against an upper line gives −∞
+      }
+      entry["worst_x"] = line.worst_x;
+      nlohmann::json ranges = nlohmann::json::array();
+      for (auto const &range : line.ranges) {
+        ranges.push_back(nlohmann::json{range.start, range.end});
+      }
+      entry["ranges"] = std::move(ranges);
+      entry["unit"] = line.unit;
+    }
+    lines.push_back(std::move(entry));
+  }
+  return nlohmann::json{{"passed", report.passed}, {"lines", std::move(lines)}};
+}
+
+/**
+ * The `ripple` field of the `measure` header: one entry per table with its verdict and its bands' results
+ * (doc/protocol.md#layer-2).
+ *
+ * @param report the ripple tables' result
+ *
+ * @return the field
+ */
+nlohmann::json ripple_json(measure::RippleReport const &report) {
+  nlohmann::json tables = nlohmann::json::array();
+  for (auto const &table : report.tables) {
+    nlohmann::json entry{{"id", table.id}, {"name", table.name}, {"reason", table.reason}};
+    if (table.evaluated) {
+      entry["passed"] = table.passed;
+      entry["unit"] = table.unit;
+      nlohmann::json bands = nlohmann::json::array();
+      for (auto const &band : table.bands) {
+        nlohmann::json band_entry{{"f1", band.f1}, {"f2", band.f2}, {"max", band.max},
+                                  {"passed", band.passed}, {"reason", band.reason}};
+        if (band.measured.has_value()) {
+          band_entry["measured"] = json_number(band.measured.value()); // +∞ for a band holding an SWR of +∞
+        }
+        bands.push_back(std::move(band_entry));
+      }
+      entry["bands"] = std::move(bands);
+    }
+    tables.push_back(std::move(entry));
+  }
+  return nlohmann::json{{"passed", report.passed}, {"tables", std::move(tables)}};
+}
+
+/**
+ * The `limits`, `ripple`, `delay` and `unwrap` fields of the `measure` header (doc/protocol.md#layer-2): the verdicts
+ * of the limit lines and of the ripple tables, and the group delay and the unwrapped phase of every complex channel.
+ *
+ * @param result the processor's result
+ *
+ * @return the object with those fields, empty when the result carries none
+ */
+nlohmann::json vna_json(measure::Result const &result) {
+  nlohmann::json out = nlohmann::json::object();
+  if (result.limits.has_value()) {
+    out["limits"] = limits_json(result.limits.value());
+  }
+  if (!result.delay.empty()) {
+    // The group delay of every complex channel id, in seconds (doc/measurement.md#group-delay).
+    nlohmann::json delay = nlohmann::json::object();
+    for (auto const &[id, values] : result.delay) {
+      delay[id] = limited_array(values);
+    }
+    out["delay"] = std::move(delay);
+  }
+  if (!result.unwrap.empty()) {
+    // The unwrapped phase of every complex channel id, in degrees (doc/measurement.md#vna-formats).
+    nlohmann::json unwrap = nlohmann::json::object();
+    for (auto const &[id, values] : result.unwrap) {
+      unwrap[id] = limited_array(values);
+    }
+    out["unwrap"] = std::move(unwrap);
+  }
+  if (result.ripple.has_value()) {
+    out["ripple"] = ripple_json(result.ripple.value());
+  }
+  return out;
+}
+
+/**
  * The header field `measure` of a processed frame: one entry per non-blank trace, the top-level fields mirroring the
  * lowest-numbered one, the device trace mode, the trace math and the marker readouts (doc/protocol.md#layer-2).
  *
@@ -989,27 +1478,7 @@ nlohmann::json measure_header(measure::Result const &result) {
   if (!result.memory_math.empty()) {
     body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
   }
-  if (result.limits.has_value()) {
-    nlohmann::json lines = nlohmann::json::array();
-    for (auto const &line : result.limits->lines) {
-      nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
-      if (line.evaluated) {
-        entry["passed"] = line.passed;
-        if (line.worst_margin.has_value()) {
-          entry["worst_margin"] = line.worst_margin.value();
-        }
-        entry["worst_x"] = line.worst_x;
-        nlohmann::json ranges = nlohmann::json::array();
-        for (auto const &range : line.ranges) {
-          ranges.push_back(nlohmann::json{range.start, range.end});
-        }
-        entry["ranges"] = std::move(ranges);
-        entry["unit"] = line.unit;
-      }
-      lines.push_back(std::move(entry));
-    }
-    body["limits"] = nlohmann::json{{"passed", result.limits->passed}, {"lines", std::move(lines)}};
-  }
+  body.update(vna_json(result));
   return nlohmann::json{{"measure", std::move(body)}};
 }
 
@@ -1108,8 +1577,8 @@ std::string to_string(device::Bytes const &bytes) {
 }
 
 /**
- * The file of a memory slot: the frame encoding of its frame with the slot's trace mode and trace number in the
- * measure header.
+ * The file of a memory slot: the frame encoding of its frame with the slot's trace mode, trace number and the
+ * server's group delay of the frame in the measure header.
  *
  * @param slot the slot
  * @param device the device id the header carries
@@ -1120,8 +1589,79 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
   if (slot.frame == nullptr) {
     return std::nullopt;
   }
-  return device::encode_frame(*slot.frame, device,
-                              nlohmann::json{{"measure", {{"trace_mode", mode_name(slot.mode)}, {"trace", slot.trace}}}});
+  nlohmann::json measure{{"trace_mode", mode_name(slot.mode)}, {"trace", slot.trace}};
+  if (!slot.delay.empty()) {
+    // The server's group delay of the stored frame travels with it, so the memory's delay view keeps the server's
+    // values instead of the browser's ±2-point fallback (doc/measurement.md#memory-traces, #group-delay).
+    nlohmann::json delay = nlohmann::json::object();
+    for (auto const &[id, values] : slot.delay) {
+      delay[id] = limited_array(values);
+    }
+    measure["delay"] = std::move(delay);
+  }
+  return device::encode_frame(*slot.frame, device, nlohmann::json{{"measure", std::move(measure)}});
+}
+
+/**
+ * The group delay arrays a memory file's measure header carries, keyed by channel id (doc/measurement.md#memory-traces):
+ * every number a double or the "nan", "inf" and "-inf" texts of doc/protocol.md#json-encoding-of-model-types.
+ *
+ * @param bytes the file
+ * @param why the reason when the header's delay is malformed
+ *
+ * @return the map, empty when the header carries no delay
+ */
+std::optional<std::map<device::Id, std::vector<double>>> file_delay(std::string const &bytes, std::string &why) {
+  std::map<device::Id, std::vector<double>> delay;
+  if (bytes.size() < 4) {
+    return delay; // file_mode refuses a file this short already
+  }
+  std::uint32_t length = 0;
+  for (auto const byte : iota(0U, 4U)) {
+    length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[byte])) << (byte * 8U);
+  }
+  auto const header = nlohmann::json::parse(bytes.substr(4, length), nullptr, false);
+  auto const measure = header.is_object() ? header.find("measure") : header.end();
+  if (measure == header.end() || !measure->is_object()) {
+    return delay;
+  }
+  auto const field = measure->find("delay");
+  if (field == measure->end()) {
+    return delay;
+  }
+  if (!field->is_object()) {
+    why = "the file's delay is not an object of arrays";
+    return std::nullopt;
+  }
+  for (auto const &[id, values] : field->items()) {
+    if (!values.is_array()) {
+      why = "the file's delay is not an object of arrays";
+      return std::nullopt;
+    }
+    std::vector<double> numbers;
+    for (auto const &value : values) {
+      if (value.is_number()) {
+        numbers.push_back(value.get<double>());
+      } else if (value.is_string()) {
+        auto const text = value.get<std::string>();
+        if (text == "nan") {
+          numbers.push_back(NAN);
+        } else if (text == "inf") {
+          numbers.push_back(std::numeric_limits<double>::infinity());
+        } else if (text == "-inf") {
+          numbers.push_back(-std::numeric_limits<double>::infinity());
+        } else {
+          why = "the file's delay is not an object of arrays";
+          return std::nullopt;
+        }
+      } else {
+        why = "the file's delay is not an object of arrays";
+        return std::nullopt;
+      }
+    }
+    delay.emplace(id, std::move(numbers));
+  }
+  return delay;
 }
 
 /**
@@ -1246,6 +1786,7 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
     } else {
       DeviceEntry &entry = *found->second;
       auto const key = std::pair{client, stream->id};
+      auto const window = last_window(entry.last_frames, stream->id);
       std::string why;
       nlohmann::json result = nlohmann::json::object();
       if (method == "measure.reset") {
@@ -1287,7 +1828,8 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
                 auto const mode = memory.last.processed ? mode_of(trace_no) : measure::TraceMode::clear_write;
                 memory.slots[slot.value()] = measure::Memory::Slot{.frame = memory.last.frame,
                                                                    .mode = mode,
-                                                                   .trace = trace_no};
+                                                                   .trace = trace_no,
+                                                                   .delay = memory.last.delay};
                 result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
               }
             }
@@ -1309,11 +1851,15 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
                          fit.has_value()) {
                 why = fit.value();
               } else if (auto const mode = file_mode(text, why); mode.has_value()) {
-                memory.slots[slot.value()] = measure::Memory::Slot{
-                    .frame = std::make_shared<device::Frame>(std::move(decoded.value().second)),
-                    .mode = mode->first,
-                    .trace = mode->second};
-                result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+                auto delay = file_delay(text, why);
+                if (delay.has_value()) {
+                  memory.slots[slot.value()] = measure::Memory::Slot{
+                      .frame = std::make_shared<device::Frame>(std::move(decoded.value().second)),
+                      .mode = mode->first,
+                      .trace = mode->second,
+                      .delay = std::move(delay.value())};
+                  result = file_answer(memory_file(memory.slots[slot.value()], entry.id), slot_name, why);
+                }
               }
             }
           }
@@ -1340,7 +1886,7 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
             }
           }
           if (why.empty()) {
-            if (auto refused = measure::check(settings, stream->channels); refused.has_value()) {
+            if (auto refused = measure::check(settings, stream->channels, window); refused.has_value()) {
               why = std::move(refused.value());
             } else {
               nlohmann::json lines = nlohmann::json::array();
@@ -1374,9 +1920,66 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
             }
           }
         }
+      } else if (method == "measure.ripple.import" || method == "measure.ripple.export") {
+        // The ripple tables of the client's settings of the stream, or the defaults when it has no processor yet.
+        auto const held = entry.measures.find(key);
+        measure::Settings settings = held != entry.measures.end() ? held->second.settings() : measure::Settings{};
+        if (method == "measure.ripple.import") {
+          auto const bytes = file_bytes(params, why);
+          if (bytes.has_value() && bytes->size() > max_limit_file_bytes) {
+            why = "the file is too large";
+          } else if (bytes.has_value()) {
+            auto const parsed = parse_ripple_file(to_string(bytes.value()), settings.ripple, why);
+            if (parsed.has_value()) {
+              for (auto const &table : parsed.value()) {
+                auto const same = std::ranges::find(settings.ripple, table.id, &measure::RippleTableSpec::id);
+                if (same != settings.ripple.end()) {
+                  *same = table; // a table whose id is held replaces it
+                } else {
+                  settings.ripple.push_back(table);
+                }
+              }
+            }
+          }
+          if (why.empty()) {
+            if (auto refused = measure::check(settings, stream->channels, window); refused.has_value()) {
+              why = std::move(refused.value());
+            } else {
+              nlohmann::json tables = nlohmann::json::array();
+              for (auto const &table : settings.ripple) {
+                tables.push_back(ripple_answer_json(table));
+              }
+              result = nlohmann::json{{"ripple", std::move(tables)}};
+              if (held != entry.measures.end()) {
+                held->second.configure(std::move(settings));
+              } else {
+                entry.measures.emplace(key, measure::Processor{std::move(settings)});
+              }
+            }
+          }
+        } else {
+          std::string id;
+          auto const asked = params.find("id");
+          if (asked == params.end() || !asked->is_string()) {
+            why = "id is not a string";
+          } else {
+            id = asked->get<std::string>();
+            auto const found = std::ranges::find_if(settings.ripple,
+                                                    [&id](measure::RippleTableSpec const &table) { return table.id == id; });
+            std::string format = "json";
+            if (found == settings.ripple.end()) {
+              why = "the stream has no ripple table " + id;
+            } else if (!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+              why = "format is not json or csv";
+            } else {
+              std::string const file = format == "json" ? ripple_answer_json(*found).dump() : ripple_csv(*found);
+              result = nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}};
+            }
+          }
+        }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule of doc/measurement.md#markers
-        if (auto refused = measure::check(settings.value(), stream->channels); refused.has_value()) {
+        if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
           why = std::move(refused.value());
         } else {
           // The answer carries the effective marker list, the chain rule applied (doc/protocol.md#layer-2).
@@ -1423,20 +2026,66 @@ std::string fail_reason(measure::LimitsReport const &report) {
   }
   return "a limit line failed";
 }
+
+/**
+ * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values
+ * (doc/webui.md#vna-views), so its frames are processed with the default settings too and carry the header's group
+ * delay.
+ *
+ * @param schema the device schema
+ * @param channels the stream's channel ids
+ *
+ * @return true for an S-parameter stream
+ */
+bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> const &channels) {
+  for (auto const &parameter : schema.parameters) {
+    if (parameter.tag != "vna.parameters") {
+      continue;
+    }
+    std::set<device::Id> named;
+    for (auto const &choice : parameter.choices) {
+      std::size_t begin = 0;
+      while (begin <= choice.tag_value.size()) {
+        auto const comma = choice.tag_value.find(',', begin);
+        auto const token = choice.tag_value.substr(begin, comma == std::string::npos ? std::string::npos : comma - begin);
+        std::size_t const first = token.find_first_not_of(" \t");
+        std::size_t const last = token.find_last_not_of(" \t");
+        if (first != std::string::npos) {
+          named.insert(token.substr(first, last - first + 1));
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        begin = comma + 1;
+      }
+    }
+    return !channels.empty() && std::ranges::all_of(channels, [&named](auto const &id) { return named.count(id) > 0; });
+  }
+  return false;
+}
 } // namespace
 
-// The client's own processed frame, or null when it has no processor on the stream or the frame is not used; the
-// client's memory records the last frame layer 2 processed for it, before the trace math. `input_extra` carries the
-// frame's `input_warning` header field (doc/measurement.md#input-warning), merged into the `measure` header.
+// The client's own processed frame, or null when the frame is not used or the stream neither has a processor nor is
+// an S-parameter stream, which gets one at the default settings; the client's memory records the last frame layer 2
+// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field
+// (doc/measurement.md#input-warning), merged into the `measure` header.
 //
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client,
                                                  std::shared_ptr<device::Frame const> const &frame,
                                                  measure::Memory &memory, nlohmann::json const &input_extra) {
-  auto const held = entry.measures.find(std::pair{client, frame->stream});
+  auto held = entry.measures.find(std::pair{client, frame->stream});
   if (held == entry.measures.end()) {
-    memory.last = measure::Memory::Slot{.frame = frame};
-    return nullptr;
+    // An S-parameter stream processes with the default settings too, so its frames carry the header's group delay
+    // (doc/measurement.md#group-delay) before the client changes a setting.
+    auto const stream = std::ranges::find_if(entry.cache.schema.streams,
+                                             [&](auto const &one) { return one.id == frame->stream; });
+    if (stream == entry.cache.schema.streams.end() ||
+        !s_parameter_stream(entry.cache.schema, stream->channels)) {
+      memory.last = measure::Memory::Slot{.frame = frame};
+      return nullptr;
+    }
+    held = entry.measures.emplace(std::pair{client, frame->stream}, measure::Processor{measure::Settings{}}).first;
   }
   auto const result =
       held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence, &memory);
@@ -1450,7 +2099,11 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
                                          held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
-  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = true};
+  // A client whose settings are still the defaults keeps its memory unprocessed: the lazy default processor exists so
+  // the header carries the group delay, not to change what a store records (doc/measurement.md#memory-traces).
+  bool const configured = !(held->second.settings() == measure::Settings{});
+  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = configured,
+                                      .delay = result->delay};
   auto header = measure_header(result.value());
   if (input_extra.is_object()) {
     header.update(input_extra);

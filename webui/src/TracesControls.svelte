@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
     detectorParameter,
     memorySummary,
@@ -127,6 +128,69 @@
       memoryReason = header?.memory_math?.reason ?? "";
     });
   });
+
+  // The Data section's smoothing and group delay aperture (doc/measurement.md#smoothing, #group-delay).
+  const smoothing = $derived(settings.smoothing ?? 0);
+  const delayUnit = $derived(settings.delay_aperture_unit ?? "pts");
+  const delayValue = $derived(settings.delay_aperture ?? 2);
+  // The Data section's summary: the math, then what the VNA settings depart from their defaults.
+  const dataState = $derived.by(() => {
+    const math = settings.memory_math ?? "";
+    const parts = [math === "" ? "no math" : `data / ${math}`];
+    if (smoothing > 0) {
+      parts.push(`smooth ${smoothing}%`);
+    }
+    if (delayValue !== 2 || delayUnit !== "pts") {
+      parts.push(`delay ${delayValue} ${delayUnit === "hz" ? "Hz" : "pts"}`);
+    }
+    return parts.join(" · ");
+  });
+
+  /** The aperture box's text: the full SI quantity for an Hz aperture, so re-committing keeps its prefix, the decimal-comma number for points. */
+  function apertureText(): string {
+    if (delayUnit !== "hz") {
+      return commaNumber(delayValue);
+    }
+    const parts = formatSI(delayValue, "Hz");
+    return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+  }
+
+  /** Commits the smoothing box on Enter: a percentage of the span with a decimal comma, the server refusing one outside 0–100. */
+  function commitSmoothing(input: HTMLInputElement): void {
+    const value = Number(input.value.replaceAll(",", "."));
+    if (!Number.isFinite(value)) {
+      writeError = "Smoothing is not a number";
+      return;
+    }
+    writeError = "";
+    void measure.update(stream, { smoothing: value });
+  }
+
+  /** Commits the delay aperture box on Enter, in the selected unit; an Hz text may carry an SI prefix. An unparseable one shows as an alert. */
+  function commitDelay(input: HTMLInputElement): void {
+    if (delayUnit !== "hz") {
+      const value = Number(input.value.replaceAll(",", "."));
+      if (!Number.isFinite(value)) {
+        writeError = "Delay aperture is not a number";
+        return;
+      }
+      writeError = "";
+      void measure.update(stream, { delay_aperture: value, delay_aperture_unit: delayUnit });
+      return;
+    }
+    const parsed = parseQuantity(input.value, "Hz");
+    if (!parsed.ok) {
+      writeError = parsed.reason;
+      return;
+    }
+    writeError = "";
+    void measure.update(stream, { delay_aperture: parsed.value, delay_aperture_unit: "hz" });
+  }
+
+  /** Switches the aperture's unit; the value stays until the user edits it. */
+  function commitDelayUnit(unit: string): void {
+    void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: unit === "hz" ? "hz" : "pts" });
+  }
 </script>
 
 <div class="traces" role="group" aria-label="Traces">
@@ -149,7 +213,7 @@
       <div class="shead">
         <button class="shexpand" aria-expanded={open} onclick={() => (openSects["data"] = !open)}>
           <span class="nm">Data</span>
-          <span class="st">{math === "" ? "no math" : `data / ${math}`}</span>
+          <span class="st">{dataState}</span>
         </button>
       </div>
       {#if open}
@@ -168,6 +232,47 @@
                 <option value={slot}>Data / {slot}</option>
               {/each}
             </select>
+            <div class="lab"><label for={`${session.deviceId}-data-smoothing`}>Smoothing</label></div>
+            <input
+              class="box"
+              type="text"
+              inputmode="decimal"
+              id={`${session.deviceId}-data-smoothing`}
+              aria-label="Smoothing"
+              title="Moving average over this share of the span; 0 switches it off"
+              value={commaNumber(smoothing)}
+              onkeydown={(event) => {
+                if (event.key === "Enter") {
+                  commitSmoothing(event.currentTarget);
+                }
+              }}
+            />
+            <span class="unitcol">%</span>
+            <div class="lab"><label for={`${session.deviceId}-data-delay`}>Delay</label></div>
+            <input
+              class="box"
+              type="text"
+              inputmode="decimal"
+              id={`${session.deviceId}-data-delay`}
+              aria-label="Delay aperture"
+              title="The group delay aperture: points either side, or a frequency span"
+              value={apertureText()}
+              onkeydown={(event) => {
+                if (event.key === "Enter") {
+                  commitDelay(event.currentTarget);
+                }
+              }}
+            />
+            <span class="unitcol">
+              <select
+                aria-label="Delay aperture unit"
+                value={delayUnit}
+                onchange={(event) => commitDelayUnit(event.currentTarget.value)}
+              >
+                <option value="pts">pts</option>
+                <option value="hz">Hz</option>
+              </select>
+            </span>
           </div>
           {#if memoryReason !== ""}
             <p class="message">{memoryReason}</p>

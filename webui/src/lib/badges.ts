@@ -1,11 +1,11 @@
 /**
  * The badge state machine of doc/webui.md#screens: one stream's frames feed it, and it shows the `OVLD` badge while
  * the newest frame carries `overload` and for 1 s after, and the `input_warning` badge the same way, so a flickering
- * flag is still seen. The state is emitted only when it changes. The `limits` verdict of the newest frame's `measure`
- * header shows without a hold (doc/measurement.md#limit-lines).
+ * flag is still seen. The state is emitted only when it changes. The `limits` and `ripple` verdicts of the newest
+ * frame's `measure` header show without a hold (doc/measurement.md#limit-lines).
  */
 
-import type { LimitsReport } from "./measure";
+import type { LimitsReport, RippleReport } from "./measure";
 import type { FrameHeader } from "./protocol";
 
 /** The input badge of one plot: the frame's `input_warning` with its level and the device's maximum, in dBm. */
@@ -20,10 +20,11 @@ export interface BadgeState {
   overload: boolean;
   input: InputBadge | null;
   limits: LimitsReport | null; // the newest frame's limit verdict, null when no frame carried one
+  ripple: RippleReport | null; // the newest frame's ripple verdict, null when no frame carried one
 }
 
 /** No badges at all. */
-export const no_badges: BadgeState = { overload: false, input: null, limits: null };
+export const no_badges: BadgeState = { overload: false, input: null, limits: null, ripple: null };
 
 /** The hold of doc/webui.md#screens: a badge stays this long after the last frame that carried its flag. */
 export const badge_hold_ms = 1000;
@@ -49,6 +50,27 @@ function sameLimits(a: LimitsReport | null, b: LimitsReport | null): boolean {
   });
 }
 
+// Two ripple verdicts are the same when their verdict and every band's verdict and measurement match.
+function sameRipple(a: RippleReport | null, b: RippleReport | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  if (a.passed !== b.passed || a.tables.length !== b.tables.length) {
+    return false;
+  }
+  return a.tables.every((table, index) => {
+    const other = b.tables[index];
+    if (other === undefined || other.id !== table.id || other.name !== table.name || other.unit !== table.unit ||
+        other.reason !== table.reason || other.passed !== table.passed) {
+      return false;
+    }
+    return (table.bands ?? []).every((band, at) => {
+      const otherBand = other.bands?.[at];
+      return otherBand !== undefined && otherBand.passed === band.passed && otherBand.measured === band.measured;
+    });
+  });
+}
+
 /**
  * The badge state machine of one stream: `note` feeds it a frame header, the state shows while a deadline stands in
  * the future, and a timer re-checks the earliest deadline so a badge clears without a new frame.
@@ -58,6 +80,7 @@ export class BadgeHold {
   #inputUntil = 0;
   #input: InputBadge | null = null;
   #limits: LimitsReport | null = null;
+  #ripple: RippleReport | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #emitted: BadgeState = no_badges;
   #emit: (state: BadgeState) => void;
@@ -88,6 +111,10 @@ export class BadgeHold {
     if (limits !== null) {
       this.#limits = limits; // the newest frame's verdict, shown without a hold
     }
+    const ripple = (header as { measure?: { ripple?: RippleReport | null } }).measure?.ripple ?? null;
+    if (ripple !== null) {
+      this.#ripple = ripple;
+    }
     this.refresh();
   }
 
@@ -103,6 +130,7 @@ export class BadgeHold {
       overload: now < this.#overloadUntil,
       input: now < this.#inputUntil ? this.#input : null,
       limits: this.#limits,
+      ripple: this.#ripple,
     };
   }
 
@@ -112,7 +140,8 @@ export class BadgeHold {
     if (
       next.overload !== this.#emitted.overload ||
       !sameInput(next.input, this.#emitted.input) ||
-      !sameLimits(next.limits, this.#emitted.limits)
+      !sameLimits(next.limits, this.#emitted.limits) ||
+      !sameRipple(next.ripple, this.#emitted.ripple)
     ) {
       this.#emitted = next;
       this.#emit(next);

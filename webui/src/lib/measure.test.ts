@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, mayWrite, markerKindLabel, markerPlace, markerSummary, mathLabel, measureOfFrame, measurementArt, measurementHeadline, measurementRows, measurementValue, measurements, measurementsFor, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, sampleLimitLine, sameAxis, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -236,7 +236,7 @@ describe("measure header texts", () => {
       [
         { id: "M1", channel: "t", found: true, unit: "dBm", x: 870.2e6, y: -24.04, warnings: [] },
         { id: "M2", channel: "t", found: true, unit: "dBm", x: 97.5e6, y: -112, dx: -2.5e6, dy: -71.96, warnings: ["point spacing above RBW / 2"] },
-        { id: "M3", channel: "s21", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] },
+        { id: "M3", channel: "s21", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats: server_formats, warnings: [] },
         { id: "M4", channel: "t", found: false, unit: "dBm", warnings: ["out of window"] },
         { id: "M5", channel: "t", found: false, unit: "dBm", warnings: [] },
       ],
@@ -896,10 +896,114 @@ describe("limit lines", () => {
     };
     expect(worstLimit(report)).toEqual({ passed: false, worst: -10, unit: "dBm" });
     expect(worstLimit({ passed: true, lines: [{ id: "L1", name: "", reason: "skipped" }] })).toBe(null);
+    // An SWR of +∞ against an upper line: the worst margin reads −inf and the corner shows −∞.
+    expect(worstLimit({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toEqual({ passed: false, worst: -Infinity, unit: "" });
   });
   it("names the failing lines in the badge's tooltip", () => {
     expect(limitTooltip({ passed: true, lines: [] })).toBe("limit lines pass");
     expect(limitTooltip({ passed: false, lines: [{ id: "L1", name: "", reason: "", passed: false, worst_margin: -10, worst_x: 0, ranges: [], unit: "dBm" }] })).toBe("L1 fails −10,0 dBm");
     expect(limitTooltip({ passed: false, lines: [{ id: "L2", name: "mask", reason: "", passed: false, worst_x: 0, ranges: [], unit: "" }] })).toBe("mask fails");
+    expect(limitTooltip({ passed: false, lines: [{ id: "L3", name: "", reason: "", passed: false, worst_margin: "-inf", worst_x: 0, ranges: [], unit: "" }] })).toBe("L3 fails −∞");
+  });
+});
+
+// The server's formats of one complex point at 1 GHz, Γ = 0.5·j: −6.02 dB, 90°, SWR 3, Z = 30 + j40 Ω, delay 1 ns.
+const server_formats: PointFormats = {
+  logmag: -6.0206,
+  mag: 0.5,
+  phase: 90,
+  unwrap: 90,
+  re: 0,
+  im: 0.5,
+  swr: 3,
+  rl: 6.0206,
+  z_r: 30,
+  z_x: 40,
+  z_mag: 50,
+  g: 0.012,
+  b: -0.016,
+  y_mag: 0.02,
+  delay: 1e-9,
+};
+
+// One ripple band across 1–2 GHz with a 0.5 limit.
+function band(): RippleBandSetting {
+  return { f1: 1e9, f2: 2e9, max: 0.5 };
+}
+
+// A ripple table R1 on trace 1 in log mag with one band.
+function rippleTable(over: Partial<RippleTableSetting> = {}): RippleTableSetting {
+  return { id: "R1", trace_no: 1, bands: [band()], ...over };
+}
+
+describe("S-parameter formats and ripple", () => {
+  // The corner's y of a complex marker in a tile's format, with the server's point formats.
+  function row(format: string | undefined, over: Partial<PointFormats> = {}): { y: string; yu: string } {
+    const rows = cornerRows(
+      [{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats: { ...server_formats, ...over }, warnings: [] }],
+      "Hz",
+      "",
+      format,
+    );
+    return { y: rows[0].y, yu: rows[0].yu };
+  }
+  it("shows the complex marker in the tile's format", () => {
+    expect(row(undefined)).toEqual({ y: "−6,0", yu: "dB ∠ 90,0°" });
+    expect(row("logmag")).toEqual({ y: "−6,0", yu: "dB ∠ 90,0°" });
+    expect(row("magphase")).toEqual({ y: "−6,0", yu: "dB ∠ 90,0°" });
+    expect(row("phase")).toEqual({ y: "90,0", yu: "°" });
+    expect(row("vswr")).toEqual({ y: "3,00", yu: "" });
+    expect(row("delay")).toEqual({ y: "1", yu: "ns" });
+    expect(row("smith")).toEqual({ y: "30,00 + j40,00", yu: "Ω" });
+    expect(row("polar")).toEqual({ y: "0,5000", yu: "∠ 90,0°" });
+  });
+  it("shows the infinities and NaN as symbols and a dash", () => {
+    expect(row("smith", { z_r: "inf", z_x: "inf" })).toEqual({ y: "∞", yu: "Ω" });
+    expect(row("vswr", { swr: "inf" })).toEqual({ y: "∞", yu: "" });
+    expect(row("delay", { delay: "nan" })).toEqual({ y: "—", yu: "" });
+    expect(row(undefined, { logmag: "-inf" })).toEqual({ y: "−∞", yu: "dB ∠ 90,0°" });
+  });
+  it("shows a dash for a complex marker whose frame carries no formats", () => {
+    // The browser computes no format (doc/measurement.md#vna-formats): without the server's `formats` the corner shows a dash.
+    const bare = (format: string | undefined): { y: string; yu: string } => {
+      const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] }], "Hz", "", format);
+      return { y: rows[0].y, yu: rows[0].yu };
+    };
+    expect(bare("smith")).toEqual({ y: "—", yu: "" });
+    expect(bare("vswr")).toEqual({ y: "—", yu: "" });
+    expect(bare("phase")).toEqual({ y: "—", yu: "" });
+    expect(bare("delay")).toEqual({ y: "—", yu: "" });
+    expect(bare(undefined)).toEqual({ y: "—", yu: "" });
+  });
+  it("names the next ripple table after the highest number in use", () => {
+    expect(nextRippleId([])).toBe("R1");
+    expect(nextRippleId([rippleTable(), { ...rippleTable(), id: "R3" }])).toBe("R4");
+    expect(nextRippleId([{ ...rippleTable(), id: "band" }])).toBe("R1");
+  });
+  it("summarises a table by trace, format and band count", () => {
+    expect(rippleSummary(rippleTable())).toBe("T1 · Log mag · 1 band");
+    expect(rippleSummary(rippleTable({ trace_no: 3, format: "phase", bands: [band(), band()] }))).toBe("T3 · Phase · 2 bands");
+  });
+  it("names the failing bands in the badge's tooltip", () => {
+    expect(rippleTooltip({ passed: true, tables: [] })).toBe("ripple bands pass");
+    expect(
+      rippleTooltip({
+        passed: false,
+        tables: [{ id: "R1", name: "", reason: "", passed: false, unit: "dB", bands: [{ ...band(), passed: false, reason: "", measured: 0.7 }] }],
+      }),
+    ).toBe("band 1 of R1 fails 0,70 dB");
+    expect(
+      rippleTooltip({
+        passed: false,
+        tables: [{ id: "R2", name: "mask", reason: "", bands: [{ ...band(), passed: false, reason: "the band holds no points" }] }],
+      }),
+    ).toBe("band 1 of mask fails");
+    // A band holding an SWR of +∞ measures an infinite ripple.
+    expect(
+      rippleTooltip({
+        passed: false,
+        tables: [{ id: "R3", name: "", reason: "", passed: false, unit: "", bands: [{ ...band(), passed: false, reason: "", measured: "inf" }] }],
+      }),
+    ).toBe("band 1 of R3 fails ∞");
   });
 });

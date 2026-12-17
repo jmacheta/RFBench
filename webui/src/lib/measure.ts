@@ -201,6 +201,32 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
   }
 }
 
+/** An S-parameter format a limit line, a ripple table or a corner row compares and shows in (doc/measurement.md#vna-formats). */
+export type SFormat = "logmag" | "phase" | "delay" | "swr" | "mag" | "re" | "im" | "unwrap";
+
+/** The S-parameter formats with their labels and units (doc/measurement.md#vna-formats). */
+export const s_formats: { id: SFormat; label: string; unit: string }[] = [
+  { id: "logmag", label: "Log mag", unit: "dB" },
+  { id: "phase", label: "Phase", unit: "°" },
+  { id: "unwrap", label: "Unwrapped phase", unit: "°" },
+  { id: "delay", label: "Group delay", unit: "s" },
+  { id: "swr", label: "SWR", unit: "" },
+  { id: "mag", label: "Linear mag", unit: "" },
+  { id: "re", label: "Real", unit: "" },
+  { id: "im", label: "Imaginary", unit: "" },
+];
+
+/**
+ * The unit of a format, "" for the unitless ones (doc/measurement.md#vna-formats).
+ *
+ * @param format the format
+ *
+ * @return its unit
+ */
+export function sFormatUnit(format: SFormat): string {
+  return s_formats.find((candidate) => candidate.id === format)?.unit ?? "";
+}
+
 export type LimitKind = "upper" | "lower";
 export type LimitInterp = "lin" | "log";
 
@@ -217,11 +243,60 @@ export interface LimitSetting {
   kind: LimitKind;
   points: LimitPoint[]; // at least 2, the x strictly ascending
   interp?: LimitInterp; // linear in x or in log x, `lin` when unset
-  unit: string; // the unit of y: the channel's unit (absolute), `dB` (relative)
+  unit: string; // the unit of y: the format's unit on a complex channel, the channel's unit on a real one, `dB` (relative)
   channel?: string; // the channel the line applies to; the trace's channel when unset
   trace_no?: number; // the layer-2 trace the line applies to, 1–6; trace 1 when unset
   relative?: boolean; // the y values are offsets from the reference
   reference?: string; // "ref_level" or a marker's id; a relative line needs one
+  format?: SFormat; // the format an absolute line on a complex channel compares in; `logmag` when unset
+}
+
+/** One ripple band: f1…f2 in the frame's x unit, max in the table's format's unit (doc/measurement.md#ripple-limits). */
+export interface RippleBandSetting {
+  f1: number;
+  f2: number;
+  max: number;
+}
+
+/** One ripple table as `measure.set` takes it (doc/protocol.md#layer-2). */
+export interface RippleTableSetting {
+  id: string; // R1…
+  name?: string; // the display name
+  trace_no?: number; // the layer-2 trace the table reads, 1–6; trace 1 when unset
+  format?: SFormat; // the format the bands measure in; `logmag` when unset
+  bands: RippleBandSetting[]; // 1–64
+}
+
+/**
+ * The name of the next ripple table: R and one more than the highest number in use.
+ *
+ * @param tables the ripple tables
+ *
+ * @return the id
+ */
+export function nextRippleId(tables: RippleTableSetting[]): string {
+  let highest = 0;
+  for (const table of tables) {
+    const number = Number.parseInt(table.id.slice(1), 10);
+    if (Number.isFinite(number)) {
+      highest = Math.max(highest, number);
+    }
+  }
+  return `R${highest + 1}`;
+}
+
+/**
+ * The summary line of a ripple table's section: its trace, format and band count — `T1 · Log mag · 2 bands`
+ * (doc/webui.md#layer-2).
+ *
+ * @param table the ripple table
+ *
+ * @return the summary text
+ */
+export function rippleSummary(table: RippleTableSetting): string {
+  const label = s_formats.find((candidate) => candidate.id === (table.format ?? "logmag"))?.label ?? "Log mag";
+  const bands = table.bands.length;
+  return [`T${table.trace_no ?? 1}`, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
 /** The settings of one stream. */
@@ -232,7 +307,33 @@ export interface StreamSettings {
   memory_math?: string; // the memory slot the live trace is divided by; none when unset
   measurement?: MeasurementSetting; // the measurement of the stream; none when unset
   limits?: LimitSetting[]; // the stream's limit lines; none when unset
+  ripple?: RippleTableSetting[]; // the stream's ripple tables; none when unset
+  smoothing?: number; // the moving average's width in % of the span, 0–100; 0 or unset: off
+  delay_aperture?: number; // the group delay aperture's value; 2 by default
+  delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
+}
+
+/**
+ * Every format of one complex S point, as the readout carries it (doc/protocol.md#layer-2): a finite number, or the
+ * texts `nan`, `inf` and `-inf` for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
+ */
+export interface PointFormats {
+  logmag: number | string;
+  mag: number | string;
+  phase: number | string;
+  unwrap: number | string;
+  re: number | string;
+  im: number | string;
+  swr: number | string;
+  rl: number | string;
+  z_r: number | string;
+  z_x: number | string;
+  z_mag: number | string;
+  g: number | string;
+  b: number | string;
+  y_mag: number | string;
+  delay: number | string;
 }
 
 /** One marker readout of the `measure` header. */
@@ -243,6 +344,7 @@ export interface Readout {
   unit: string;
   x?: number;
   y?: number | { re: number; im: number };
+  formats?: PointFormats | null; // every format of the point on a complex channel; absent on a real one
   dx?: number;
   dy?: number;
   left?: number;
@@ -755,7 +857,7 @@ export interface LimitEntry {
   id: string;
   name: string;
   passed?: boolean; // absent when the line was skipped, carrying the reason
-  worst_margin?: number;
+  worst_margin?: number | string; // the smallest margin; `inf`, `-inf` and `nan` for the values no number holds
   worst_x?: number;
   ranges?: [number, number][];
   unit?: string; // the unit the margins are in
@@ -766,6 +868,32 @@ export interface LimitEntry {
 export interface LimitsReport {
   passed: boolean; // every evaluated line passed
   lines: LimitEntry[];
+}
+
+/** One band's result of a ripple table (doc/measurement.md#ripple-limits). */
+export interface RippleBandResult {
+  f1: number;
+  f2: number;
+  max: number;
+  passed: boolean;
+  reason: string; // why the band holds no point, "" otherwise
+  measured?: number | string; // the peak-to-peak in the table's unit, absent without a point; `inf` for an infinite one
+}
+
+/** One ripple table's result in the `measure` header (doc/measurement.md#ripple-limits). */
+export interface RippleTableResult {
+  id: string;
+  name: string;
+  reason: string; // why the table was skipped, "" when it was evaluated
+  passed?: boolean; // absent when the table was skipped
+  unit?: string; // the unit the measured ripples are in
+  bands?: RippleBandResult[];
+}
+
+/** The ripple tables' result in the `measure` header (doc/measurement.md#ripple-limits). */
+export interface RippleReport {
+  passed: boolean; // every evaluated band passed
+  tables: RippleTableResult[];
 }
 
 /** The `measure` field of a processed frame's header. */
@@ -780,6 +908,9 @@ export interface MeasureHeader {
   memory_math?: { slot: string; reason: string } | null;
   measurement?: MeasurementReadout | null;
   limits?: LimitsReport | null;
+  ripple?: RippleReport | null;
+  delay?: Record<string, (number | string)[]> | null; // the group delay of every complex channel, in seconds
+  unwrap?: Record<string, (number | string)[]> | null; // the unwrapped phase of every complex channel, in °
 }
 
 /** The memory slots, in their order (doc/measurement.md#memory-traces). */
@@ -1079,6 +1210,21 @@ export interface LimitCorner {
 }
 
 /**
+ * A header margin or measured ripple as a number: `inf` and `-inf` become the matching infinity, `nan` and anything
+ * else NaN; undefined stays undefined.
+ *
+ * @param value the header's value
+ *
+ * @return the number, or undefined
+ */
+function marginNumber(value: number | string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return typeof value === "number" ? value : formatNumber(value);
+}
+
+/**
  * The readout corner's limit line of a `limits` report: the smallest worst margin with its unit, or null when the
  * report carries no evaluated line.
  *
@@ -1092,11 +1238,12 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
   }
   let worst: LimitCorner | null = null;
   for (const line of report.lines) {
-    if (line.worst_margin === undefined) {
+    const margin = marginNumber(line.worst_margin);
+    if (margin === undefined || Number.isNaN(margin)) {
       continue;
     }
-    if (worst === null || line.worst_margin < worst.worst) {
-      worst = { passed: report.passed, worst: line.worst_margin, unit: line.unit ?? "" };
+    if (worst === null || margin < worst.worst) {
+      worst = { passed: report.passed, worst: margin, unit: line.unit ?? "" };
     }
   }
   return worst;
@@ -1117,10 +1264,54 @@ export function limitTooltip(report: LimitsReport): string {
   return failed
     .map((line) => {
       const name = line.name === "" ? line.id : line.name;
-      const margin = line.worst_margin === undefined ? "" : ` ${commaNumber(line.worst_margin.toFixed(1))} ${line.unit ?? ""}`;
-      return `${name} fails${margin}`;
+      const margin = marginNumber(line.worst_margin);
+      const unit = line.unit === undefined || line.unit === "" ? "" : ` ${line.unit}`;
+      const text = margin === undefined || Number.isNaN(margin) ? "" : ` ${cornerNumber(margin, 1)}${unit}`;
+      return `${name} fails${text}`;
     })
     .join("; ");
+}
+
+/**
+ * The tooltip of the plot's ripple PASS/FAIL badge: the failing bands with their measured ripple (doc/webui.md#layer-2).
+ *
+ * @param report the frame's ripple results
+ *
+ * @return the tooltip text
+ */
+export function rippleTooltip(report: RippleReport): string {
+  const failed: string[] = [];
+  report.tables.forEach((table) => {
+    (table.bands ?? []).forEach((band, index) => {
+      if (band.passed !== false) {
+        return;
+      }
+      const name = table.name === "" ? table.id : table.name;
+      failed.push(`band ${index + 1} of ${name} fails${measuredText(band.measured, table.unit)}`);
+    });
+  });
+  return failed.length === 0 ? "ripple bands pass" : failed.join("; ");
+}
+
+/**
+ * A band's measured ripple as the tooltip shows it: two decimals with the unit, the symbol for the header's `inf`,
+ * `-inf` and `nan`, and nothing without a point.
+ *
+ * @param value the band's measured ripple, or undefined
+ * @param unit the table's unit
+ *
+ * @return the text, a leading space when it carries one
+ */
+function measuredText(value: number | string | undefined, unit: string | undefined): string {
+  if (value === undefined) {
+    return "";
+  }
+  const suffix = unit === undefined || unit === "" ? "" : ` ${unit}`;
+  if (typeof value !== "number") {
+    const symbol = value === "inf" ? "∞" : value === "-inf" ? "−∞" : "—";
+    return ` ${symbol}${suffix}`;
+  }
+  return ` ${commaNumber(value.toFixed(2))}${suffix}`;
 }
 
 /** One device trace of a stream: its layer-2 number and its channel (doc/webui.md#layer-2). */
@@ -1728,17 +1919,88 @@ export interface CornerRow {
 }
 
 /**
+ * A header number as a number: `inf` and `-inf` become the matching infinity, `nan` and anything else NaN.
+ *
+ * @param value the header's value
+ *
+ * @return the number
+ */
+function formatNumber(value: number | string | undefined): number {
+  if (typeof value === "number") {
+    return value;
+  }
+  return value === "inf" ? Infinity : value === "-inf" ? -Infinity : NaN;
+}
+
+/**
+ * A number as the corner shows it: with `digits` decimals, ∞ and −∞ for the infinities, an em dash for NaN.
+ *
+ * @param value the number
+ * @param digits the decimals of a finite value
+ *
+ * @return its text
+ */
+export function cornerNumber(value: number, digits = 2): string {
+  if (Number.isFinite(value)) {
+    return commaNumber(value.toFixed(digits));
+  }
+  return value === Infinity ? "∞" : value === -Infinity ? "−∞" : "—";
+}
+
+/**
+ * The corner's y of a complex readout in the tile's format (doc/webui.md#vna-views): the server's `formats` of the
+ * point — the browser computes no format (doc/measurement.md#vna-formats); an em dash when the frame carries none.
+ *
+ * @param formats the readout's formats, or null or undefined
+ * @param format the tile's format — logmag, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
+ *
+ * @return the mantissa text and the unit text
+ */
+function complexCorner(formats: PointFormats | null | undefined, format: string | undefined): { y: string; yu: string } {
+  if (formats === null || formats === undefined) {
+    return { y: "—", yu: "" };
+  }
+  const num = (key: keyof PointFormats): number => formatNumber(formats[key]);
+  switch (format) {
+    case "phase":
+      return { y: cornerNumber(num("phase"), 1), yu: "°" };
+    case "vswr":
+      return { y: cornerNumber(num("swr")), yu: "" };
+    case "delay": {
+      const seconds = num("delay");
+      if (!Number.isFinite(seconds)) {
+        return { y: "—", yu: "" };
+      }
+      const parts = formatParts(seconds, "s");
+      return { y: parts.mantissa, yu: parts.unit };
+    }
+    case "smith": {
+      const z = { r: num("z_r"), x: num("z_x") };
+      return Number.isFinite(z.r) && Number.isFinite(z.x)
+        ? { y: `${cornerNumber(z.r)} ${z.x < 0 ? "−" : "+"} j${cornerNumber(Math.abs(z.x))}`, yu: "Ω" }
+        : { y: "∞", yu: "Ω" };
+    }
+    case "polar":
+      return { y: cornerNumber(num("mag"), 4), yu: `∠ ${cornerNumber(num("phase"), 1)}°` };
+    default:
+      return { y: cornerNumber(num("logmag"), 1), yu: `dB ∠ ${cornerNumber(num("phase"), 1)}°` };
+  }
+}
+
+/**
  * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
  * marker with its Δ values and a marker the frame did not find with its warnings (doc/webui.md#layer-2). The numbers
- * carry the decimal comma of the UI's readouts.
+ * carry the decimal comma of the UI's readouts; a complex readout shows the tile's format of the server's point
+ * formats (doc/webui.md#vna-views).
  *
  * @param readouts the frame's marker readouts to list
  * @param xUnit the frame's x unit, `Hz` or `s`
  * @param activeId the active marker's id
+ * @param format the tile's format of the complex readouts' y, undefined for the dB magnitude
  *
  * @return one row per readout, in the readouts' order
  */
-export function cornerRows(readouts: Readout[], xUnit: string, activeId: string): CornerRow[] {
+export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, format?: string): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
     if (!readout.found) {
@@ -1751,10 +2013,9 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string)
     if (typeof readout.y === "number") {
       y = commaNumber(readout.y.toFixed(1));
     } else if (readout.y !== undefined) {
-      const magnitude = 10 * Math.log10(readout.y.re * readout.y.re + readout.y.im * readout.y.im);
-      const phase = (Math.atan2(readout.y.im, readout.y.re) * 180) / Math.PI;
-      y = commaNumber(magnitude.toFixed(1));
-      yu = `dB ∠ ${commaNumber(phase.toFixed(1))}°`;
+      const complex = complexCorner(readout.formats, format);
+      y = complex.y;
+      yu = complex.yu;
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined

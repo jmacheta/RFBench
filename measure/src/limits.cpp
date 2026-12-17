@@ -52,15 +52,19 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
 }
 
 /**
- * The level of one channel point in the scale the lines compare in: the value for a real channel, the magnitude in
- * dB, 10·log10(re² + im²), for a complex one; nullopt for a non-finite level.
+ * The level of one channel point in the scale the line compares in: the value for a real channel, the point's value
+ * in the line's format for a complex one (doc/measurement.md#limit-lines); nullopt for a non-finite level.
  *
  * @param channel the channel
  * @param index the point's index
+ * @param format the line's format, for a complex channel
+ * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`;
+ * empty for any other format
  *
  * @return the level, or nullopt
  */
-std::optional<double> point_level(device::Channel const &channel, std::size_t index) {
+std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format,
+                                  std::vector<double> const &levels) {
   if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     double const value = (*values)[index];
     return std::isfinite(value) ? std::optional<double>{value} : std::nullopt;
@@ -69,28 +73,21 @@ std::optional<double> point_level(device::Channel const &channel, std::size_t in
   if (values == nullptr || index >= values->size()) {
     return std::nullopt;
   }
-  auto const value = (*values)[index];
-  double const magnitude = 10.0 * std::log10((value.real() * value.real()) + (value.imag() * value.imag()));
-  return std::isfinite(magnitude) ? std::optional<double>{magnitude} : std::nullopt;
-}
-
-/**
- * The number of values a channel holds.
- *
- * @param channel the channel
- *
- * @return the value count
- */
-std::size_t data_points(device::Channel const &channel) {
-  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
-    return values->size();
+  if (format == SFormat::delay || format == SFormat::unwrap) {
+    if (index >= levels.size()) {
+      return std::nullopt;
+    }
+    double const level = levels[index];
+    return std::isfinite(level) ? std::optional<double>{level} : std::nullopt;
   }
-  return std::get<std::vector<std::complex<float>>>(channel.data).size();
+  auto const value = (*values)[index];
+  return format_level(std::complex<double>{value.real(), value.imag()}, format);
 }
 
 /**
  * The unit's refusal reason of one line, or nullopt when the line's unit fits what it compares against: a relative
- * line and a complex channel's line in dB, an absolute line on a real channel in the channel's unit.
+ * line in dB, an absolute line on a complex channel in its format's unit, an absolute line on a real channel in the
+ * channel's unit.
  *
  * @param line the limit line
  * @param complex_channel whether the channel holds complex values
@@ -103,7 +100,12 @@ std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_chann
     return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"a relative line's unit is dB"};
   }
   if (complex_channel) {
-    return line.unit == "dB" ? std::nullopt : std::optional<std::string>{"the line's unit is not dB on a complex channel"};
+    return std::string_view{line.unit} == s_format_unit(line.format)
+             ? std::nullopt
+             : std::optional<std::string>{"the line's unit is not the format's unit"};
+  }
+  if (line.format != SFormat::logmag) {
+    return std::optional<std::string>{"the format needs a complex channel"};
   }
   return line.unit == unit ? std::nullopt : std::optional<std::string>{"the line's unit is not the trace's unit"};
 }
@@ -158,19 +160,23 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
  * @param out the line's result, the margins and ranges written to it
  * @param line the limit line
  * @param channel the channel the points come from
+ * @param format the format the points' levels are read in
  * @param coords the frame's x values
+ * @param levels the channel's group delay in s for a `delay` line or its unwrapped phase in ° for `unwrap`, empty
+ * otherwise
  * @param shift_x the reference's x offset
  * @param shift_y the reference's y offset
  *
  * @return false when no point fell inside the line's x range
  */
-bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, std::vector<double> const &coords,
-                 double shift_x, double shift_y) {
+bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,
+                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the x values and the levels are different axes; a wrapper type adds noise
+                 std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y) {
   bool evaluated = false;
   bool failed = false;
   std::size_t last_failure = coords.size();
   for (auto [point, at_x] : enumerate(coords)) {
-    auto const level = point_level(channel, static_cast<std::size_t>(point));
+    auto const level = point_level(channel, static_cast<std::size_t>(point), format, levels);
     if (!level.has_value()) {
       continue;
     }
@@ -261,7 +267,7 @@ std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits, st
 std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema,
                                             std::vector<LimitSpec> const &lines,
                                             std::vector<std::optional<std::size_t>> const &places,
-                                            std::vector<Readout> const &markers) {
+                                            std::vector<Readout> const &markers, DelayAperture const &aperture) {
   if (lines.empty()) {
     return std::nullopt;
   }
@@ -302,12 +308,22 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
       shift_y = shifts->second;
     }
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
-    if (!scan_points(out, line, channel, coords, shift_x, shift_y)) {
+    // A relative line compares in log mag dB whatever its format field says (doc/measurement.md#limit-lines).
+    SFormat const format = line.relative ? SFormat::logmag : line.format;
+    // A `delay` line compares the stream's group delay, an `unwrap` line the channel's unwrapped phase
+    // (doc/measurement.md#group-delay, #limit-lines).
+    std::vector<double> levels;
+    if (complex_channel && format == SFormat::delay) {
+      levels = group_delay(channel, coords, aperture);
+    } else if (complex_channel && format == SFormat::unwrap) {
+      levels = unwrapped_phase(channel);
+    }
+    if (!scan_points(out, line, channel, format, coords, levels, shift_x, shift_y)) {
       out.reason = "the line's x range holds no trace point";
       continue;
     }
     out.evaluated = true;
-    out.unit = complex_channel ? "dB" : channel.unit;
+    out.unit = complex_channel ? std::string{s_format_unit(format)} : channel.unit;
     if (!out.passed) {
       report.passed = false;
     }

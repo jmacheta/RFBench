@@ -7,11 +7,17 @@
     measurementValue,
     measurementsFor,
     measureOfFrame,
+    nextRippleId,
+    rippleSummary,
+    s_formats,
+    sFormatUnit,
     type LimitSetting,
     type MeasurementField,
     type MeasurementReadout,
     type MeasurementSetting,
     type MeasureHeader,
+    type RippleTableSetting,
+    type SFormat,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { axisValues } from "./lib/plot";
@@ -214,12 +220,22 @@
     measure.addLimitLine(stream, from, to, unit);
   }
 
+  /** A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit until a frame carries one (doc/measurement.md#ripple-limits). */
+  function rippleUnit(table: RippleTableSetting): string {
+    return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");
+  }
+
+  /** A number box's text in its unit: the SI mantissa for an `s` or `Hz` unit, the plain formatter's for the rest (doc/webui.md#screens). */
+  function unitParts(unit: string, value: number): { mantissa: string; unit: string } {
+    return unit === "s" || unit === "Hz" ? formatSI(value, unit) : formatParts(value, unit);
+  }
+
   /** A limit point's x as the chip grid shows it: the SI mantissa in the box, the unit in the unit column. */
   function xParts(value: number): { mantissa: string; unit: string } {
     return pointUnit === "Hz" || pointUnit === "s" ? formatSI(value, pointUnit) : formatParts(value, pointUnit);
   }
 
-  /** Commits one point field on Enter: x as an SI-prefixed text in the point unit, y as a plain number; an x box shows the value back. */
+  /** Commits one point field on Enter: x and y as quantity texts in their units; the box shows the value back. */
   function commitPoint(line: LimitSetting, index: number, which: "x" | "y", input: HTMLInputElement): void {
     fieldError = "";
     let value: number;
@@ -232,13 +248,83 @@
       value = parsed.value;
       input.value = xParts(value).mantissa;
     } else {
-      value = Number(input.value);
-      if (!Number.isFinite(value)) {
-        fieldError = `${line.id}: y is not a number`;
+      const parsed = parseQuantity(input.value, line.unit);
+      if (!parsed.ok) {
+        fieldError = parsed.reason;
         return;
       }
+      value = parsed.value;
+      input.value = unitParts(line.unit, value).mantissa;
     }
     measure.patchLimitLine(stream, line.id, { points: line.points.map((point, at) => (at === index ? { ...point, [which]: value } : point)) });
+  }
+
+  // The ripple tables of the stream (doc/webui.md#layer-2): up to eight, edited in their own section.
+  const rippleTables = $derived(settings.ripple ?? []);
+  let openRipple = $state(false);
+  let rippleInput = $state<HTMLInputElement | undefined>(undefined);
+
+  /** The x values of the newest frame's window, for a new table's band. */
+  function windowEdges(): [number, number] {
+    const xs = frame === null ? [] : axisValues(frame.header.x);
+    return [xs[0] ?? edge("start"), xs[xs.length - 1] ?? edge("stop")];
+  }
+
+  /** Patches one ripple table and sends the settings. */
+  function patchTable(id: string, patch: Partial<RippleTableSetting>): void {
+    fieldError = "";
+    void measure.update(stream, { ripple: rippleTables.map((table) => (table.id === id ? { ...table, ...patch } : table)) });
+  }
+
+  /** Adds a ripple table over the newest frame's window and opens it. */
+  function addTable(): void {
+    fieldError = "";
+    const id = nextRippleId(rippleTables);
+    const [from, to] = windowEdges();
+    void measure.update(stream, { ripple: [...rippleTables, { id, trace_no: 1, bands: [{ f1: from, f2: to, max: 0 }] }] });
+    openSects[id] = true;
+  }
+
+  /** Removes a ripple table and sends the settings. */
+  function removeTable(id: string): void {
+    void measure.update(stream, { ripple: rippleTables.filter((table) => table.id !== id) });
+  }
+
+  /** Adds a band after the table's last one, half the window wide at most; a table whose last band reaches the window's end starts over at its start, and a window of no width adds nothing. */
+  function addBand(table: RippleTableSetting): void {
+    const [from, to] = windowEdges();
+    if (to <= from) {
+      return;
+    }
+    const last = table.bands[table.bands.length - 1];
+    const full = last === undefined || last.f2 >= to;
+    const f1 = full ? from : last.f2;
+    const f2 = full ? from + (to - from) / 2 : Math.min(last.f2 + (to - from) / 2, to);
+    patchTable(table.id, { bands: [...table.bands, { f1, f2, max: 0 }] });
+  }
+
+  /** Commits one band field on Enter: the edges as quantity texts in the point unit, max as one in the table's unit; the box shows the value back. */
+  function commitBand(table: RippleTableSetting, index: number, which: "f1" | "f2" | "max", input: HTMLInputElement): void {
+    fieldError = "";
+    let value: number;
+    if (which === "max") {
+      const parsed = parseQuantity(input.value, rippleUnit(table));
+      if (!parsed.ok) {
+        fieldError = `${table.id}: ${parsed.reason}`;
+        return;
+      }
+      value = parsed.value;
+      input.value = unitParts(rippleUnit(table), value).mantissa;
+    } else {
+      const parsed = parseQuantity(input.value, pointUnit);
+      if (!parsed.ok) {
+        fieldError = parsed.reason;
+        return;
+      }
+      value = parsed.value;
+      input.value = xParts(value).mantissa;
+    }
+    patchTable(table.id, { bands: table.bands.map((band, at) => (at === index ? { ...band, [which]: value } : band)) });
   }
 </script>
 
@@ -451,6 +537,23 @@
                     <option value="lin">Linear</option>
                     <option value="log">Log</option>
                   </select>
+                  <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-format`}>Format</label></div>
+                  <select
+                    class="box wide"
+                    id={`${session.deviceId}-limit-${line.id}-format`}
+                    aria-label={`Format of ${line.id}`}
+                    value={line.format ?? "logmag"}
+                    disabled={line.relative === true}
+                    title={line.relative === true ? "A relative line compares in dB" : "The format an absolute line on a complex channel compares in"}
+                    onchange={(event) => {
+                      const format = event.currentTarget.value as SFormat;
+                      measure.patchLimitLine(stream, line.id, { format, unit: sFormatUnit(format) });
+                    }}
+                  >
+                    {#each s_formats as candidate (candidate.id)}
+                      <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
+                    {/each}
+                  </select>
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-unit`}>Unit</label></div>
                   <input
                     class="box"
@@ -484,6 +587,7 @@
                 <div class="pgrid">
                   {#each line.points as point, index (index)}
                     {@const xs = xParts(point.x)}
+                    {@const ys = unitParts(line.unit, point.y)}
                     <div class="lab"><label for={`${session.deviceId}-${line.id}-x${index}`}>x{index + 1}</label></div>
                     <input
                       class="box"
@@ -516,14 +620,14 @@
                       inputmode="decimal"
                       id={`${session.deviceId}-${line.id}-y${index}`}
                       aria-label={`${line.id} point ${index + 1} y`}
-                      value={String(point.y)}
+                      value={ys.mantissa}
                       onkeydown={(event) => {
                         if (event.key === "Enter") {
                           commitPoint(line, index, "y", event.currentTarget);
                         }
                       }}
                     />
-                    <span class="unitcol">{line.unit}</span>
+                    <span class="unitcol">{ys.unit}</span>
                   {/each}
                 </div>
                 <div class="bar">
@@ -559,6 +663,159 @@
               event.currentTarget.value = "";
               if (file !== undefined) {
                 void measure.importLimits(stream, file);
+              }
+            }}
+          />
+        </div>
+      </div>
+    {/if}
+  </div>
+  <div class="sect" data-testid="ripple">
+    <div class="shead">
+      <button class="shexpand" aria-expanded={openRipple} onclick={() => (openRipple = !openRipple)}>
+        <span class="nm">Ripple</span>
+        <span class="st">{rippleTables.length === 0 ? "none" : `${rippleTables.length} ${rippleTables.length === 1 ? "table" : "tables"}`}</span>
+      </button>
+    </div>
+    {#if openRipple}
+      <div class="sbody">
+        {#each rippleTables as table (table.id)}
+          {@const openTable = openSects[table.id] === true}
+          <div class="sect" data-ripple={table.id}>
+            <div class="shead">
+              <button class="shexpand" aria-expanded={openTable} onclick={() => (openSects[table.id] = !openTable)}>
+                <span class="nm">{table.name === undefined || table.name === "" ? table.id : table.name}</span>
+                <span class="st">{rippleSummary(table)}</span>
+              </button>
+              <span class="sp">
+                <button class="trash" aria-label={`Delete ${table.id}`} title="Delete the ripple table" onclick={() => removeTable(table.id)}>🗑</button>
+              </span>
+            </div>
+            {#if openTable}
+              <div class="sbody">
+                <div class="pgrid">
+                  <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-name`}>Name</label></div>
+                  <input
+                    class="box wide"
+                    type="text"
+                    id={`${session.deviceId}-ripple-${table.id}-name`}
+                    aria-label={`Name of ${table.id}`}
+                    value={table.name ?? ""}
+                    onchange={(event) => patchTable(table.id, { name: event.currentTarget.value })}
+                  />
+                  <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-trace`}>Trace</label></div>
+                  <select
+                    class="box wide"
+                    id={`${session.deviceId}-ripple-${table.id}-trace`}
+                    aria-label={`Trace of ${table.id}`}
+                    value={String(table.trace_no ?? 1)}
+                    onchange={(event) => patchTable(table.id, { trace_no: Number(event.currentTarget.value) })}
+                  >
+                    {#each [1, 2, 3, 4, 5, 6] as number (number)}
+                      <option value={String(number)}>T{number}</option>
+                    {/each}
+                  </select>
+                  <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-format`}>Format</label></div>
+                  <select
+                    class="box wide"
+                    id={`${session.deviceId}-ripple-${table.id}-format`}
+                    aria-label={`Format of ${table.id}`}
+                    value={table.format ?? "logmag"}
+                    onchange={(event) => patchTable(table.id, { format: event.currentTarget.value as SFormat })}
+                  >
+                    {#each s_formats as candidate (candidate.id)}
+                      <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
+                    {/each}
+                  </select>
+                  {#each table.bands as band, index (index)}
+                    {@const f1 = xParts(band.f1)}
+                    {@const f2 = xParts(band.f2)}
+                    {@const ms = unitParts(rippleUnit(table), band.max)}
+                    <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-f1-${index}`}>B{index + 1} f1</label></div>
+                    <input
+                      class="box"
+                      type="text"
+                      inputmode="decimal"
+                      id={`${session.deviceId}-ripple-${table.id}-f1-${index}`}
+                      aria-label={`${table.id} band ${index + 1} f1`}
+                      value={f1.mantissa}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          commitBand(table, index, "f1", event.currentTarget);
+                        }
+                      }}
+                    />
+                    <span class="unitcol">{f1.unit}</span>
+                    <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-f2-${index}`}>B{index + 1} f2</label></div>
+                    <input
+                      class="box"
+                      type="text"
+                      inputmode="decimal"
+                      id={`${session.deviceId}-ripple-${table.id}-f2-${index}`}
+                      aria-label={`${table.id} band ${index + 1} f2`}
+                      value={f2.mantissa}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          commitBand(table, index, "f2", event.currentTarget);
+                        }
+                      }}
+                    />
+                    <span class="unitcol">{f2.unit}</span>
+                    <div class="lab ptlab">
+                      <label for={`${session.deviceId}-ripple-${table.id}-max-${index}`}>B{index + 1} max</label>
+                      <button
+                        class="trash"
+                        aria-label={`Remove band ${index + 1} of ${table.id}`}
+                        disabled={table.bands.length <= 1}
+                        onclick={() => patchTable(table.id, { bands: table.bands.filter((_band, at) => at !== index) })}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <input
+                      class="box"
+                      type="text"
+                      inputmode="decimal"
+                      id={`${session.deviceId}-ripple-${table.id}-max-${index}`}
+                      aria-label={`${table.id} band ${index + 1} max ripple`}
+                      value={ms.mantissa}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          commitBand(table, index, "max", event.currentTarget);
+                        }
+                      }}
+                    />
+                    <span class="unitcol">{ms.unit}</span>
+                  {/each}
+                  {#if table.bands.length < 64}
+                    <button class="addadj" aria-label={`Add a band to ${table.id}`} title="Adds a band after the last one" onclick={() => addBand(table)}>
+                      + Add band
+                    </button>
+                  {/if}
+                </div>
+                <div class="bar">
+                  <button aria-label={`Export ${table.id} as JSON`} onclick={() => void measure.exportRipple(stream, table.id, "json")}>Export JSON</button>
+                  <button aria-label={`Export ${table.id} as CSV`} onclick={() => void measure.exportRipple(stream, table.id, "csv")}>Export CSV</button>
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/each}
+        <div class="bar">
+          <button data-testid="add-ripple" title="Adds a ripple table over the shown window" disabled={rippleTables.length >= 8} onclick={addTable}>+ Add table</button>
+          <button data-testid="import-ripple-button" onclick={() => rippleInput?.click()}>Import…</button>
+          <input
+            hidden
+            bind:this={rippleInput}
+            type="file"
+            data-testid="import-ripple"
+            aria-label="Import ripple tables"
+            accept=".json,.csv,application/json,text/csv"
+            onchange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file !== undefined) {
+                void measure.importRipple(stream, file);
               }
             }}
           />
@@ -708,7 +965,7 @@
     padding: 0 0.3rem;
     font-size: 0.9em;
   }
-  /* The ACLR's adjacent-channel add button spans the chip grid's columns. */
+  /* An add button spans the chip grid's columns. */
   .addadj {
     grid-column: 1 / 4;
     margin-top: 0.15rem;

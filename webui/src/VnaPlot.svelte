@@ -6,7 +6,7 @@
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sameAxis, worstLimit, writableParameter, type MeasureHeader } from "./lib/measure";
+  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, worstLimit, writableParameter, type MeasureHeader } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
@@ -73,15 +73,19 @@
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
   // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2, #vna-views): a click places the
-  // active marker, the keyboard moves it; the plot's corner lists the stream's markers beside the cursor readout.
+  // active marker, the keyboard moves it; the plot's corner lists the stream's markers beside the cursor readout, in
+  // the view's format of the server's point formats.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId)));
+  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), format));
   // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers (doc/webui.md#vna-views).
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
+  // The drawn limit lines and ripple brackets of the view's format, rebuilt with every frame (doc/webui.md#vna-views).
+  let limitArt: { id: string; values: number[]; color: string }[] = [];
+  let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
   let dragId = "";
   let downClientX = 0;
   let dragged = false;
@@ -273,8 +277,11 @@
       }
       return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
     });
-    lines = buildLines(current, hz, format, shown, unwrap);
-    memoryLines = drawn.flatMap((memory) => buildLines(memory.frame, hz, format, [tile], unwrap).map((line) => ({ ...line, label: `${memory.slot} ${line.label}`, dashed: true })));
+    lines = buildLines(current, hz, format, shown, unwrap, header?.delay ?? null, header?.unwrap ?? null);
+    memoryLines = drawn.flatMap((memory) => {
+      const memoryHeader = measureOfFrame(memory.frame);
+      return buildLines(memory.frame, hz, format, [tile], unwrap, memoryHeader?.delay ?? null, memoryHeader?.unwrap ?? null).map((line) => ({ ...line, label: `${memory.slot} ${line.label}`, dashed: true }));
+    });
     memoryNames = drawn.flatMap((memory) => {
       const line = memoryLines.find((candidate) => candidate.label.startsWith(`${memory.slot} `));
       if (line === undefined) {
@@ -283,8 +290,14 @@
       const last = line.values.length - 1;
       return [{ slot: memory.slot, x: xValues[last] ?? 0, y: line.values[last] ?? 0 }];
     });
+    limitArt = limitArtOf(current);
+    rippleArt = rippleArtOf(current);
+    // The ripple brackets' x in the plot's unit, for the specs that check a band is drawn (doc/webui.md#tests).
+    el.dataset.bands = rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
     const drawnLines = [...lines, ...memoryLines];
-    ranges = rangesOf(lines, format, unwrap);
+    // The drawn limit lines join the ranges, so a line above the trace still shows (doc/webui.md#vna-views).
+    const ranged = [...lines, ...limitArt.map((line) => ({ label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
+    ranges = rangesOf(ranged, format, unwrap);
     const key = [format, xUnit, ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
     const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
@@ -320,17 +333,29 @@
   });
 
   /**
-   * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one.
+   * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one. The
+   * unwrapped phase and the group delay take the frame's server values when it carries them; a frame without them
+   * (a memory, an unprocessed frame) falls back to the browser's own unwrap and ±2-point slope.
    *
    * @param current the frame
    * @param hz the frame's x values in Hz
    * @param shownFormat the format
    * @param ids the channels to draw
    * @param unwrapped whether the phase is unwrapped
+   * @param delays the header's group delay of every complex channel, in seconds, or null
+   * @param unwraps the header's unwrapped phase of every complex channel, in °, or null
    *
    * @return the lines
    */
-  function buildLines(current: DecodedFrame, hz: number[], shownFormat: Format, ids: string[], unwrapped: boolean): Line[] {
+  function buildLines(
+    current: DecodedFrame,
+    hz: number[],
+    shownFormat: Format,
+    ids: string[],
+    unwrapped: boolean,
+    delays: Record<string, (number | string)[]> | null,
+    unwraps: Record<string, (number | string)[]> | null,
+  ): Line[] {
     const result: Line[] = [];
     for (const id of ids) {
       const channel = current.channels.find((candidate) => candidate.id === id && candidate.complex);
@@ -339,7 +364,13 @@
       }
       const name = id.toUpperCase();
       const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
-      const phase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
+      const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
+      // An unwrapping tile draws the server's unwrapped phase when the frame carries one (doc/measurement.md#vna-formats).
+      const headerUnwrap = unwraps?.[id];
+      const phase =
+        unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
+          ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
+          : browserPhase;
       if (shownFormat === "logmag" || shownFormat === "magphase") {
         result.push({ label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
       }
@@ -349,11 +380,33 @@
       if (shownFormat === "vswr") {
         result.push({ label: name, scale: "y", unit: "", values: vswr(channel.values) });
       }
-      if (shownFormat === "delay" && phase !== null) {
-        result.push({ label: name, scale: "y", unit: "ns", values: groupDelay(phase, hz).map((seconds) => seconds * 1e9) });
+      if (shownFormat === "delay" && browserPhase !== null) {
+        const server = delays?.[id];
+        const values =
+          server === undefined || server === null
+            ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
+            : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
+        result.push({ label: name, scale: "y", unit: "ns", values });
       }
     }
     return result;
+  }
+
+  /**
+   * The channel id a limit line or ripple table reads: its `channel`, else its trace's source, else the stream's first
+   * channel — the resolution the server's `read_channel` makes.
+   *
+   * @param channel the rule's channel id, undefined for none
+   * @param traceNo the rule's trace number
+   *
+   * @return the channel id
+   */
+  function ruleChannel(channel: string | undefined, traceNo: number | undefined): string {
+    if (channel !== undefined && channel !== "") {
+      return channel;
+    }
+    const source = measure.of(streamId).traces.find((candidate) => candidate.id === (traceNo ?? 1))?.source ?? "";
+    return source === "" ? (channels[0] ?? "") : source;
   }
 
   /**
@@ -387,11 +440,99 @@
           const own = magnitudes[index] === undefined ? null : delayRange(line.values, magnitudeDb(magnitudes[index].values));
           if (own !== null) {
             range = range === null ? own : { min: Math.min(range.min, own.min), max: Math.max(range.max, own.max) };
+            return;
+          }
+          // A drawn limit line joins the range over its finite values, so a line above the trace still shows.
+          for (const value of line.values) {
+            if (Number.isFinite(value)) {
+              range = range === null ? { min: value, max: value } : { min: Math.min(range.min, value), max: Math.max(range.max, value) };
+            }
           }
         });
         return { y: range, y2: null };
       }
     }
+  }
+
+  /**
+   * The S-parameter format a cartesian view draws limit lines in, "" for the views that draw none (mag + phase mixes
+   * two scales).
+   *
+   * @param shownFormat the view's format
+   *
+   * @return the format, or ""
+   */
+  function limitFormatOf(shownFormat: Format): string {
+    if (shownFormat === "magphase") {
+      return "";
+    }
+    // The view's id and the protocol's format name differ on VSWR.
+    return shownFormat === "vswr" ? "swr" : shownFormat;
+  }
+
+  /**
+   * The limit lines whose format the view draws, sampled on the plot's x in the view's y unit — the delay line's seconds
+   * become the view's nanoseconds — coloured by the frame's verdict (doc/webui.md#vna-views).
+   *
+   * @param current the frame
+   *
+   * @return the lines
+   */
+  function limitArtOf(current: DecodedFrame): { id: string; values: number[]; color: string }[] {
+    const wanted = limitFormatOf(format);
+    if (wanted === "") {
+      return [];
+    }
+    const header = measureOfFrame(current);
+    const out: { id: string; values: number[]; color: string }[] = [];
+    for (const line of measure.of(streamId).limits ?? []) {
+      if (line.relative === true || (line.format ?? "logmag") !== wanted || !measure.lineShown(streamId, line.id)) {
+        continue;
+      }
+      // The line draws only on tiles that show its channel and trace (doc/webui.md#vna-views).
+      if (!shown.includes(ruleChannel(line.channel, line.trace_no))) {
+        continue;
+      }
+      const values = sampleLimitLine(line, xValues, xUnit, 0, 0);
+      const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
+      out.push({
+        id: line.id,
+        values: format === "delay" ? values.map((value) => value * 1e9) : values,
+        color: entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068",
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The ripple tables whose format the view draws, as bracket bands in the plot's x with the frame's per-band verdict,
+   * null while the frame carries none (doc/webui.md#vna-views).
+   *
+   * @param current the frame
+   *
+   * @return the tables
+   */
+  function rippleArtOf(current: DecodedFrame): { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] {
+    const wanted = limitFormatOf(format);
+    if (wanted === "") {
+      return [];
+    }
+    const header = measureOfFrame(current);
+    return (measure.of(streamId).ripple ?? []).flatMap((table) => {
+      if ((table.format ?? "logmag") !== wanted) {
+        return [];
+      }
+      // The brackets draw only on tiles that show the table's trace channel (doc/webui.md#vna-views).
+      if (!shown.includes(ruleChannel(undefined, table.trace_no))) {
+        return [];
+      }
+      const result = header?.ripple?.tables.find((candidate) => candidate.id === table.id);
+      return [{
+        id: table.id,
+        label: table.name === undefined || table.name === "" ? table.id : table.name,
+        bands: table.bands.map((band, index) => ({ from: plotX(band.f1, xUnit), to: plotX(band.f2, xUnit), passed: result?.bands?.[index]?.passed ?? null })),
+      }];
+    });
   }
 
   /** Reads one colour from the CSS custom properties of the current scheme (src/styles.css). */
@@ -438,9 +579,74 @@
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
-        draw: [drawMarkers],
+        draw: [drawLimitArt, drawMarkers],
       },
     };
+  }
+
+  /**
+   * Paints the view's drawn art under the markers: the ripple bands filled between their edges with the table's name,
+   * then the limit lines dashed in the verdict's colour, both clipped to the plot area (doc/webui.md#vna-views).
+   *
+   * @param u the plot
+   */
+  function drawLimitArt(u: uPlot): void {
+    const ctx = u.ctx;
+    const ratio = window.devicePixelRatio || 1;
+    const colorOf = (passed: boolean | null): string => (passed === true ? "#2f9e44" : passed === false ? "#e03131" : "#5a6068");
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+    ctx.clip();
+    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const table of rippleArt) {
+      for (const band of table.bands) {
+        const x1 = u.valToPos(band.from, "x", true);
+        const x2 = u.valToPos(band.to, "x", true);
+        if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
+          continue;
+        }
+        ctx.fillStyle = `${colorOf(band.passed)}24`; // the verdict's colour at ~14 %
+        ctx.fillRect(x1, u.bbox.top, x2 - x1, u.bbox.height);
+        ctx.strokeStyle = colorOf(band.passed);
+        ctx.setLineDash([4 * ratio, 4 * ratio]);
+        ctx.beginPath();
+        ctx.moveTo(x1, u.bbox.top);
+        ctx.lineTo(x1, u.bbox.top + u.bbox.height);
+        ctx.moveTo(x2, u.bbox.top);
+        ctx.lineTo(x2, u.bbox.top + u.bbox.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = cssColor("--text", "#1b1f24");
+        ctx.fillText(table.label, (x1 + x2) / 2, u.bbox.top + 2 * ratio);
+      }
+    }
+    ctx.setLineDash([4 * ratio, 4 * ratio]);
+    ctx.lineWidth = 1;
+    for (const line of limitArt) {
+      ctx.strokeStyle = line.color;
+      ctx.beginPath();
+      let open = false;
+      for (let index = 0; index < line.values.length && index < xValues.length; ++index) {
+        const value = line.values[index];
+        if (!Number.isFinite(value)) {
+          open = false;
+          continue;
+        }
+        const cx = u.valToPos(xValues[index], "x", true);
+        const cy = u.valToPos(value, "y", true);
+        if (open) {
+          ctx.lineTo(cx, cy);
+        } else {
+          ctx.moveTo(cx, cy);
+          open = true;
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /**

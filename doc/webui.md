@@ -139,8 +139,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   [measurement](measurement.md#input-warning)) shows an amber `INPUT` badge (`near`) or a red `INPUT MAX` badge (`over`)
   beside `OVLD` with the same 1 s hold, its tooltip carrying the level and the maximum. Beside them a `PASS` (green) or
   `FAIL` (red) badge while the newest frame's `measure` header carries `limits` (doc/protocol.md#layer-2), its tooltip
-  naming the failing lines and their worst margins; the badge shows the newest frame's verdict, without a hold, and is
-  hidden while the stream holds no limit line. The
+  naming the failing lines and their worst margins, and a second one for `ripple` naming the failing bands and their
+  measured ripple (doc/measurement.md#ripple-limits); the badges show the newest frame's verdicts, without a hold, and
+  each is hidden while the stream holds no limit line or no ripple table. The
   badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
@@ -200,8 +201,10 @@ Nothing is device-specific: it works on every trace stream.
   device's sections and the button only. The chip applies to every trace stream, S-parameter streams included: their
   channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and a server trace sources them
   like any channel. A stream of complex channels (the VNA's) also gets a **Data** section above the traces: a **Math**
-  select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply, and
-  a **→ MEM** button that stores the stream's data into the first free slot. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
+  select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply,
+  **Smoothing** (the moving average's width in % of the span, `smoothing`, 0 switching it off) and **Delay** (the group
+  delay aperture's value with a `pts`/`Hz` unit select, `delay_aperture` and `delay_aperture_unit`; an Hz text takes an
+  SI prefix), all in the chip grid, and a **→ MEM** button that stores the stream's data into the first free slot. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
   it came from (`MEM1 · 12:07:10 · from T1`), or `empty` — with a show switch (drawn beside the live trace), a trash
   that clears it (`measure.clear`), and Save (downloads the slot's file, `measure.save`) and Load (uploads a file,
   `measure.load`) inside. A refusal (a store with no frame yet or from a blank trace, a load whose file does not fit
@@ -247,12 +250,19 @@ Nothing is device-specific: it works on every trace stream.
   an **Import** button (a JSON or CSV file, `measure.limit.import`), and one collapsible section per line — its name,
   a summary of readable labels (`Upper · T1 · dBm · 2 points`), a show switch (which lines the plots draw, browser-side
   per session, like the traces' Show switches) and a trash — and inside: the kind (Upper, Lower), the trace
-  (`T1`–`T6`), the interpolation (Linear, Log), the unit, the reference (None, Reference level, or a marker of the
-  stream — relative lines, `dB` offsets), a point table (one row per point: the x in an SI text field of the frame's x
-  unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
+  (`T1`–`T6`), the interpolation (Linear, Log), the **format** (Log mag, Phase, Unwrapped phase, Group delay, SWR,
+  Linear mag, Real, Imaginary — the format an absolute line on a complex channel compares in, doc/measurement.md#limit-lines; the unit
+  field follows the format's unit, and a relative line stays in dB), the unit, the reference (None, Reference level, or
+  a marker of the stream — relative lines, `dB` offsets), a point table (one row per point: the x in an SI text field of
+  the frame's x unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
   (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
   `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
-  corner). A refusal shows as the chip's error; the computations stay in the server.
+  corner). Below it the **Ripple** section (doc/measurement.md#ripple-limits): **+ Add table** (up to eight tables), an
+  **Import** button (`measure.ripple.import`), and one collapsible section per table — its name, a summary of readable
+  labels (`T1 · Log mag · 2 bands`), a trash — and inside: the name, the trace (`T1`–`T6`), the format, one row per band
+  (the edges in SI text fields of the frame's x unit, the max in the unit the report carries — the format's unit on a complex channel, the trace's channel unit on a real one — and a remove button; **+ Add band**
+  adds a row) and **Export JSON** and **Export CSV** buttons (`measure.ripple.export`). **Stop on fail** applies to the
+  limit lines only. A refusal shows as the chip's error; the computations stay in the server.
 - **Trace layout** (tile setting `trace_layout`): a tile of the trace view has a layout switch in the plot's caption —
   **overlay** (every shown trace on one plot, the default) or **split** (one plot per shown trace, stacked, the same x
   axis and x zoom: the plots share the x scale, so zooming one moves the others). A horizontal drag that starts away
@@ -406,8 +416,12 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
 
 - The views, in preset order: `vna_logmag` Log mag (20·log10|S|, dB), `vna_smith` Smith, `vna_magphase` Mag + phase
   (magnitude on the left axis, phase on the right), `vna_vswr` VSWR ((1 + |Γ|) / (1 − |Γ|), axis 1 to at most 10),
-  `vna_phase` Phase (degrees, wrapped to ±180°, or unwrapped with the Unwrap checkbox), `vna_polar` Polar (|S| and
-  angle), `vna_delay` Group delay (−dφ/dω from the unwrapped phase over ±2 points, in ns; the axis spans the points
+  `vna_phase` Phase (degrees, wrapped to ±180°, or unwrapped with the Unwrap checkbox — which then draws the server's
+  unwrapped phase from the frame's `unwrap` header, doc/measurement.md#group-delay), `vna_polar` Polar (|S| and
+  angle), `vna_delay` Group delay (the server's group delay from the frame's `delay` header — the slope of the unwrapped
+  phase over the stream's aperture, doc/measurement.md#group-delay — and, for a frame that carries none (layer 2 did not
+  process it, or a memory stored before delay travelled with it), the
+  browser's −dφ/dω over ±2 points; in ns; the axis spans the points
   within 30 dB of the channel's peak, so the noise outside a filter's pass band does not swamp it). So the 2×2 preset
   of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR, and a kind with an S-parameter stream and
   no saved default starts from it (`startPreset` in `lib/views.ts`).
@@ -427,12 +441,20 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
   markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
   in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
-  the readout corner lists them beside the cursor readout — a marker on S11 reads its complex
-  value as magnitude in dB and phase in degrees. A marker on a memory is drawn on that memory's line when the memory is
+  the readout corner lists them beside the cursor readout — a marker reads the server's point formats in its tile's
+  format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, degrees on phase, the ratio on VSWR, the
+  delay with its SI prefix on group delay, Z = R ± jX Ω on Smith and |S| ∠ angle on polar; the browser computes none of
+  these — a frame that carries no formats shows an em dash in the corner. A marker on a memory is drawn on that memory's line when the memory is
   drawn; the readout corner lists every marker either way. A shown memory is drawn beside the
   live trace in every view — a dashed line on the cartesian views at the tile's channel's format, a second trace on the
   Smith and polar views, in its own colour with its name — when its x axis equals the shown frame's, and is not drawn
   otherwise or under an applied math; the cartesian views draw the result (data / memory) like any complex channel.
+- The stream's limit lines draw as dashed strokes in the verdict's colour on the views whose format matches the line's
+  format — log mag, phase, SWR and group delay; mag + phase, Smith and polar draw none — and only on tiles that show the
+  channel the line reads; the ripple tables as filled brackets between their band edges with the table's name on the views
+  whose format matches the table's, and only on tiles that show the table's trace channel. The drawn lines
+  and bands join the axis ranges, and a line or band whose format no view shows still gives its verdict on the badge —
+  and, for a line, in the readout corner (doc/measurement.md#limit-lines, #ripple-limits).
 - The card's Bandwidth chip holds `vna.if_bandwidth` with the analyzers' RBW.
 - Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
@@ -481,10 +503,12 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   memory settings — the shown slots toggled per session, the file of a stored slot kept per
   session and stream, the marker's trace select, the provenance line's memory part
   —, the limit lines — the new line's id and defaults, the summary, the point sampling with its lin and log
-  interpolation and the relative offsets — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
+  interpolation and the relative offsets —, the S-parameter formats — the corner's y in each tile's format from the
+  server's point formats, the symbols for the infinities and NaN, the em dash for a frame that carries no formats, the
+  ripple table's next id, summary and tooltip — and the settings sent whole per stream), `keys.test.ts` the keyboard map (the moves by one point and a tenth of the
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
-  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change, the `limits` verdict shows without a hold), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
+  rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change, the `limits` and `ripple` verdicts show without a hold), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
   the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
   Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
@@ -571,6 +595,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
   line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
   imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
+  `vna-formats.spec.ts`, on its own server (port 18980, `sim:vna`) — smoothing flattens the drawn log magnitude, a phase
+  limit line shows its `FAIL` and its `PASS` badge, a ripple band shows its bracket (`data-bands`) and the `ripple`
+  badge's result and loses the bracket in another format, the marker reads its impedance in the Smith chart's corner,
+  and the screenshots of the 2×2 scene — phase limit, ripple band, smoothing on, the Data and Limit lines sections open —
+  at 1920×1080 and 1366×768;
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.

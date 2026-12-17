@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commaNumber } from "./lib/format";
+  import { cornerNumber } from "./lib/measure";
   import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
   // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
@@ -49,7 +49,7 @@
     {#if limits !== null}
       <div class="r" data-testid="limits-corner">
         <span class="nm">Limits</span>
-        <span class="num" class:fail={!limits.passed}>{commaNumber(limits.worst.toFixed(1))}</span>
+        <span class="num" class:fail={!limits.passed}>{cornerNumber(limits.worst, 1)}</span>
         <span class="u">{limits.unit}</span>
       </div>
     {/if}

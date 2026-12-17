@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { BadgeHold, no_badges, type BadgeState } from "./lib/badges";
   import { formatQuantity } from "./lib/format";
-  import { limitTooltip } from "./lib/measure";
+  import { limitTooltip, rippleTooltip } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -20,10 +20,11 @@
   } = $props();
 
   let badges = $state<BadgeState>(no_badges);
-  // The verdict badge belongs to the stream's limit lines: with none set, a stale verdict from before the deletion is
-  // not shown (doc/webui.md#screens).
+  // The verdict badges belong to the stream's limit lines and ripple tables: with none set, a stale verdict from
+  // before the deletion is not shown (doc/webui.md#screens).
   const measure = $derived(measureOf(session));
   const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
+  const hasRipple = $derived((measure.of(streamId).ripple?.length ?? 0) > 0);
 
   onMount(() => {
     const hold = new BadgeHold((next) => (badges = next));
@@ -35,7 +36,7 @@
   });
 </script>
 
-{#if badges.overload || badges.input !== null || (badges.limits !== null && hasLines)}
+{#if badges.overload || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple)}
   <div class="badges" style:left={left} data-testid="plot-badges">
     {#if badges.overload}
       <span class="badge ovld" data-testid="ovld-badge" title={`${session.deviceName} reports an overloaded input`}>
@@ -62,6 +63,17 @@
         title={limitTooltip(badges.limits)}
       >
         {badges.limits.passed ? "PASS" : "FAIL"}
+      </span>
+    {/if}
+    {#if badges.ripple !== null && hasRipple}
+      <span
+        class="badge limits"
+        class:pass={badges.ripple.passed}
+        data-testid="ripple-badge"
+        data-passed={badges.ripple.passed ? "true" : "false"}
+        title={rippleTooltip(badges.ripple)}
+      >
+        {badges.ripple.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
   </div>

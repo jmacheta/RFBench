@@ -20,6 +20,7 @@ import {
   type AnswerMarker,
   type DevTrace,
   type LimitSetting,
+  type RippleTableSetting,
   type StreamSettings,
   type TraceSetting,
 } from "./measure";
@@ -353,6 +354,38 @@ export class MeasureState {
    */
   async exportLimit(stream: string, id: string, format: "json" | "csv"): Promise<void> {
     const answer = await this.ask<{ file?: { base64: string } }>("measure.limit.export", { stream, id, format });
+    if (answer?.file !== undefined) {
+      download(answer.file.base64, `${id}.${format}`);
+    }
+  }
+
+  /**
+   * Imports ripple tables (doc/protocol.md#ripple-files); the answer's effective table list replaces the stored ones.
+   *
+   * @param stream the stream id
+   * @param file the file the Import input gave
+   *
+   * @return the request's promise
+   */
+  async importRipple(stream: string, file: File): Promise<void> {
+    const answer = await this.ask<{ ripple?: RippleTableSetting[] }>("measure.ripple.import", { stream, file: { base64: await encodeFile(file) } });
+    if (answer?.ripple !== undefined) {
+      const held = this.streams[stream] ?? emptySettings();
+      this.streams[stream] = { ...held, ripple: answer.ripple };
+    }
+  }
+
+  /**
+   * Exports one ripple table: the answer's bytes download under the table's id and the format's extension.
+   *
+   * @param stream the stream id
+   * @param id the table's id
+   * @param format the file format, `json` or `csv`
+   *
+   * @return the request's promise
+   */
+  async exportRipple(stream: string, id: string, format: "json" | "csv"): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.ripple.export", { stream, id, format });
     if (answer?.file !== undefined) {
       download(answer.file.base64, `${id}.${format}`);
     }

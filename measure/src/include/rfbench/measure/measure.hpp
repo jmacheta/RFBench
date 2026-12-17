@@ -2,12 +2,15 @@
 #define RFBENCH_MEASURE_MEASURE_HPP
 
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "rfbench/device/device.hpp"
@@ -276,6 +279,144 @@ struct MeasurementResult {
   bool operator==(MeasurementResult const &other) const = default;
 };
 
+// The display formats a complex S point or a line can be evaluated in (doc/measurement.md#vna-formats); the names are
+// the protocol's (doc/protocol.md#layer-2). `unwrap` is the phase unwrapped over the trace, `phase` the wrapped one.
+enum class SFormat : std::uint8_t { logmag, phase, delay, swr, mag, re, im, unwrap };
+
+// Every format of one complex point (doc/measurement.md#vna-formats): with Γ the point's value and Z0 the reference
+// impedance in ohms. The non-finite values are the formats' own (−inf at Γ = 0, inf in SWR at |Γ| ≥ 1).
+struct PointFormats {
+  double logmag = 0;  // 20·log10|Γ|, dB
+  double mag = 0;     // |Γ|
+  double phase = 0;   // arg(Γ) wrapped to −180…180, °
+  double unwrap = NAN; // arg(Γ) unwrapped over the trace, °; NaN without a trace to unwrap
+  double re = 0;      // the real part of Γ
+  double im = 0;      // the imaginary part of Γ
+  double swr = 0;     // (1 + |Γ|) / (1 − |Γ|), infinite at |Γ| ≥ 1
+  double rl = 0;      // −20·log10|Γ|, the return loss, dB
+  double z_r = 0;     // the resistance of Z = Z0·(1 + Γ) / (1 − Γ), Ω
+  double z_x = 0;     // its reactance, Ω
+  double z_mag = 0;   // |Z|, Ω
+  double g = 0;       // the conductance of Y = 1/Z, S
+  double b = 0;       // its susceptance, S
+  double y_mag = 0;   // |Y|, S
+  double delay = 0;   // the group delay at the point, s; NaN without a frequency step
+
+  /**
+   * Whether two sets of formats are the same.
+   *
+   * @param other the other formats
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(PointFormats const &other) const = default;
+};
+
+// The group delay aperture of a stream (doc/measurement.md#group-delay): points either side of each point, or a
+// frequency span in Hz centered on it.
+struct DelayAperture {
+  double value = 2; // above 0
+  bool hz = false;  // false: `value` points either side; true: `value` Hz of span
+
+  /**
+   * Whether two apertures are the same rule.
+   *
+   * @param other the other aperture
+   *
+   * @return true when value and hz are equal
+   */
+  bool operator==(DelayAperture const &other) const = default;
+};
+
+// One band of a ripple table (doc/measurement.md#ripple-limits): the edges in the frame's x unit and the limit in the
+// format's unit.
+struct RippleBandSpec {
+  double f1 = 0;
+  double f2 = 0;
+  double max = 0; // the peak-to-peak the band allows, in the format's unit
+
+  /**
+   * Whether two bands are the same rule.
+   *
+   * @param other the other band
+   *
+   * @return true when f1, f2 and max are equal
+   */
+  bool operator==(RippleBandSpec const &other) const = default;
+};
+
+// One ripple table of a stream (doc/measurement.md#ripple-limits).
+struct RippleTableSpec {
+  std::string id;
+  std::string name;                  // the display name
+  std::uint8_t trace_no = 1;         // the layer-2 trace the bands read, 1–6
+  SFormat format = SFormat::logmag; // what the bands measure
+  std::vector<RippleBandSpec> bands;
+
+  /**
+   * Whether two tables are the same rule.
+   *
+   * @param other the other table
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(RippleTableSpec const &other) const = default;
+};
+
+// One band's result of a ripple table.
+struct RippleBandResult {
+  double f1 = 0;
+  double f2 = 0;
+  double max = 0;
+  std::optional<double> measured = std::nullopt; // the peak-to-peak in the format's unit; nullopt: the band holds no point
+  bool passed = true;
+  std::string reason = {}; // why the band holds no verdict, "" when it does
+
+  /**
+   * Whether two band results are the same.
+   *
+   * @param other the other result
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(RippleBandResult const &other) const = default;
+};
+
+// One ripple table's result on one frame.
+struct RippleTableResult {
+  std::string id;
+  std::string name;
+  bool evaluated = false;     // false: skipped, carries the reason and no verdict
+  std::string reason = {};    // why the table was skipped, "" when evaluated
+  bool passed = true;
+  std::string unit = {};      // the unit the measured ripples are in
+  std::vector<RippleBandResult> bands;
+
+  /**
+   * Whether two table results are the same.
+   *
+   * @param other the other result
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(RippleTableResult const &other) const = default;
+};
+
+// The ripple tables' result of one frame (doc/measurement.md#ripple-limits).
+struct RippleReport {
+  bool passed = true; // every evaluated band passed
+  std::vector<RippleTableResult> tables;
+
+  /**
+   * Whether two reports are the same.
+   *
+   * @param other the other report
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(RippleReport const &other) const = default;
+};
+
 // How a limit line fails (doc/measurement.md#limit-lines).
 enum class LimitKind : std::uint8_t { upper, lower };
 
@@ -303,6 +444,7 @@ struct LimitSpec {
   std::string name;                       // the display name
   LimitKind kind = LimitKind::upper;
   LimitInterp interp = LimitInterp::lin;
+  SFormat format = SFormat::logmag;      // what an absolute line on a complex channel is evaluated in
   std::string unit;                      // the unit of y: the channel's unit (absolute), "dB" (relative)
   device::Id channel;                    // "" = the trace's channel
   std::uint8_t trace_no = 1;             // the layer-2 trace the line applies to, 1–6
@@ -380,7 +522,19 @@ struct Settings {
   std::string memory_math;                // "" = none, or a memory slot MEM1–MEM4: the trace math
   std::optional<MeasurementSpec> measurement; // the measurement of the stream, none when absent
   std::vector<LimitSpec> limits;          // the stream's limit lines, up to 8
+  double smoothing = 0;                   // the moving average's aperture in % of the span, 0 = off
+  DelayAperture delay_aperture = {};      // the group delay aperture, ±2 points by default
+  std::vector<RippleTableSpec> ripple;    // the stream's ripple tables, up to 8
   bool stop_on_fail = false;              // a failing frame stops the device's continuous run
+
+  /**
+   * Whether two settings are the same rule.
+   *
+   * @param other the other settings
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(Settings const &other) const = default;
 };
 
 // One marker's result on one frame.
@@ -393,6 +547,7 @@ struct Readout {
   double x = 0;
   std::optional<double> y;                     // the level in the channel's unit (real channels)
   std::optional<std::complex<double>> value;   // the value of its point (complex channels)
+  std::optional<PointFormats> formats;         // every format of the point (complex channels)
   std::optional<double> dx;
   std::optional<double> dy;                    // dB, or the plain difference for a unit without a power scale
   std::optional<double> left;
@@ -423,12 +578,14 @@ struct Memory {
   static constexpr std::size_t slot_count = 4;
 
   // One slot: the stored frame, the layer-2 trace mode it was processed under and the trace number it was stored
-  // from; a null frame is an empty slot.
+  // from; a null frame is an empty slot. The delay is the server's group delay of the stored frame, which the memory
+  // file's header carries beside the mode and the trace number.
   struct Slot {
     std::shared_ptr<device::Frame const> frame;
     TraceMode mode = TraceMode::clear_write;
     std::uint32_t trace = 1;
     bool processed = false; // last: whether its frame is one layer 2 processed, not the device's own
+    std::map<device::Id, std::vector<double>> delay = {}; // the server's group delay of the frame, for the file's header
   };
 
   std::array<Slot, slot_count> slots;
@@ -465,6 +622,9 @@ struct Result {
   std::optional<MeasurementResult> measurement; // the measurement's result, when the settings name one
   std::vector<Readout> markers;
   std::optional<LimitsReport> limits;         // the limit lines' result, when the settings carry lines
+  std::optional<RippleReport> ripple;         // the ripple tables' result, when the settings carry tables
+  std::map<device::Id, std::vector<double>> delay;  // the group delay of each complex channel id, in s
+  std::map<device::Id, std::vector<double>> unwrap; // the unwrapped phase of each complex channel id, in °
 };
 
 // The state of an input level warning (doc/measurement.md#input-warning).
@@ -493,14 +653,73 @@ struct InputWarning {
                                                         device::Values const &values);
 
 /**
+ * The format of a protocol name.
+ *
+ * @param name the format's name
+ *
+ * @return the format, or nullopt for a name that is no format
+ */
+[[nodiscard]] std::optional<SFormat> s_format(std::string_view name);
+
+/**
+ * The protocol name of a format.
+ *
+ * @param format the format
+ *
+ * @return its name
+ */
+[[nodiscard]] std::string_view s_format_name(SFormat format);
+
+/**
+ * The unit a format's values are in.
+ *
+ * @param format the format
+ *
+ * @return "dB", "°", "s" or "" — the unit the format's numbers carry
+ */
+[[nodiscard]] std::string_view s_format_unit(SFormat format);
+
+/**
+ * Every format of one complex S point (doc/measurement.md#vna-formats).
+ *
+ * @param gamma the point's value
+ * @param reference_ohm the reference impedance in ohms, for Z and Y
+ * @param delay the group delay at the point in s, NaN without a frequency step
+ * @param unwrap the unwrapped phase at the point in °, NaN without a trace to unwrap
+ *
+ * @return the formats
+ */
+[[nodiscard]] PointFormats point_formats(std::complex<double> const &gamma, double reference_ohm, double delay = NAN,
+                                         double unwrap = NAN);
+
+/**
+ * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase
+ * (doc/measurement.md#group-delay): the slope between the points `value` either side of each point, or, for a Hz
+ * aperture, between the first and last point within ±value / 2 of it, the window clipped to the trace and, narrower
+ * than one point step, widened to ±1 point. A frequency axis that does not ascend has no slope: every delay is NaN.
+ *
+ * @param channel the complex channel
+ * @param freqs the frequency of each point, in Hz; a size other than the channel's gives no delay
+ * @param aperture the delay aperture
+ *
+ * @return the delay in seconds, one per point; NaN where the window holds no frequency step, empty for a real channel
+ * or a size that does not match the frequency axis
+ */
+[[nodiscard]] std::vector<double> group_delay(device::Channel const &channel, std::vector<double> const &freqs,
+                                              DelayAperture const &aperture);
+
+/**
  * Checks settings against the rules of doc/protocol.md#layer-2.
  *
  * @param settings the settings
  * @param channels the channel ids of the stream
+ * @param window the device's last frame's x range (first, last); nullopt when it is unknown and the span rules of the
+ * delay aperture and the ripple bands are not checked
  *
  * @return why they are refused, or nullopt when they are valid
  */
-[[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels);
+[[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
+                                               std::optional<std::pair<double, double>> const &window = std::nullopt);
 
 /**
  * Applies the peak chain rule of doc/measurement.md#markers: on one trace, the first marker of the tracking peak
@@ -529,12 +748,14 @@ void chain_markers(Settings &settings);
  * @param markers the marker rules, already checked
  * @param places where each marker evaluates, one per marker in order
  * @param excursion the peak excursion of next_peak, peak_left and peak_right, dB
+ * @param aperture the group delay aperture, for the `delay` format of a complex readout
  *
  * @return one readout per marker, in order
  */
 [[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
                                                     std::vector<MarkerSpec> const &markers,
-                                                    std::vector<MarkerPlace> const &places, double excursion);
+                                                    std::vector<MarkerPlace> const &places, double excursion,
+                                                    DelayAperture const &aperture = {});
 
 /**
  * The limit lines' results of one frame (doc/measurement.md#limit-lines).
@@ -544,13 +765,30 @@ void chain_markers(Settings &settings);
  * @param lines the limit lines, already checked
  * @param places where each line evaluates: the frame's channel index, one per line in order
  * @param markers the frame's marker readouts, for a line referenced to a marker
+ * @param aperture the group delay aperture, for a line in the `delay` format
  *
  * @return the report, or nullopt when there are no lines
  */
 [[nodiscard]] std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema,
                                                           std::vector<LimitSpec> const &lines,
                                                           std::vector<std::optional<std::size_t>> const &places,
-                                                          std::vector<Readout> const &markers);
+                                                          std::vector<Readout> const &markers,
+                                                          DelayAperture const &aperture = {});
+
+/**
+ * The ripple tables' results of one frame (doc/measurement.md#ripple-limits).
+ *
+ * @param frame the (processed) frame
+ * @param tables the ripple tables, already checked
+ * @param places where each table evaluates: the frame's channel index, one per table in order
+ * @param aperture the group delay aperture, for a table in the `delay` format
+ *
+ * @return the report, or nullopt when there are no tables
+ */
+[[nodiscard]] std::optional<RippleReport> evaluate_ripple(device::Frame const &frame,
+                                                          std::vector<RippleTableSpec> const &tables,
+                                                          std::vector<std::optional<std::size_t>> const &places,
+                                                          DelayAperture const &aperture = {});
 
 // The trace processing and markers of one client on one stream; not thread safe, the server holds its mutex around it.
 class Processor {

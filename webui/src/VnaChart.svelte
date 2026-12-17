@@ -55,10 +55,11 @@
   const readout = $derived(readoutAt(cursor));
 
   // The layer-2 markers of this stream (doc/webui.md#vna-views): a dot at each marker's point on the Γ plane and the
-  // stream's markers in the chart's corner; a click places the active marker at the nearest trace point.
+  // stream's markers in the chart's corner, Z on the Smith chart and |S| with its angle on the polar one; a click places
+  // the active marker at the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId)));
+  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? "smith" : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
