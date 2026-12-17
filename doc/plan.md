@@ -846,7 +846,7 @@ Extensions:
   N9048), Rigol, Siglent and Tekbox offer (scan tables, CISPR detectors and bandwidths, limit lines of the standards,
   transducers, preview and final scan, margins, peak lists, reports) and the analyzers' measurements (channel power,
   ACLR, OBW, SEM, TOI, harmonics, phase noise); the owner chooses the scope; then steps. Research [x] doc/research/ (steps Q9a–Q9l, owner questions). Scope (owner 2026-12-15): Q9a, Q9c, Q9d, Q9f,
-  Q9i, then Q9k after Q10 and Q9j after Q8; Q9b, Q9e, Q9g, Q9h, Q9l wait in the backlog. Q9a limit lines 3c6a537 f8fc62d (2026-12-16). Q9c spectrum measurements 033ed69 cda9442 (2026-12-16). Q9f zero-span measurements 2d7d1ec (2026-12-17). Q9d VNA formats 547bff3 (2026-12-17). [ ]
+  Q9i, then Q9k after Q10 and Q9j after Q8; Q9b, Q9e, Q9g, Q9h, Q9l wait in the backlog. Q9a limit lines 3c6a537 f8fc62d (2026-12-16). Q9c spectrum measurements 033ed69 cda9442 (2026-12-16). Q9f zero-span measurements 2d7d1ec (2026-12-17). Q9d VNA formats 547bff3 (2026-12-17). Q9i VNA time domain 99b4412 (2026-12-17). [ ]
 - Q10: IQ mode for the SDRs (and the RSA when it can be attached): research what a real-time analyzer offers, then
   views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording and playback, and the RSA's DPX spectrum
   and spectrogram (Q7j, owner 2026-12-14: one design for the spectrogram and persistence views). Last but one. [ ]
