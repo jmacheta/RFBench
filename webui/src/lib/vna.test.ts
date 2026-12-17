@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { TimeDomainReadout } from "./measure";
 import type { SchemaJson } from "./panel";
 import {
   delayRange,
@@ -14,6 +15,9 @@ import {
   roundedRange,
   sParameterChannels,
   shownChannels,
+  timeAxis,
+  timeBoxRule,
+  timeResponse,
   unwrapDeg,
   vswr,
 } from "./vna";
@@ -52,6 +56,17 @@ describe("S-parameter streams from the vna.parameters tag", () => {
     expect(shownChannels({ channel: "s33" }, channels, false, false)).toEqual(["s11"]);
     expect(shownChannels({ channel: "all" }, channels, false, true)).toEqual(channels);
     expect(shownChannels({ channel: "all" }, channels, true, false)).toEqual(["s21"]);
+  });
+  it("takes the time boxes' unit from the view's Distance switch and the rule from the shown channel's kind", () => {
+    expect(timeBoxRule(false, "s11")).toEqual({ unit: "s", reflection: true });
+    expect(timeBoxRule(false, "s21")).toEqual({ unit: "s", reflection: false });
+    expect(timeBoxRule(true, "s11")).toEqual({ unit: "m", reflection: true });
+    expect(timeBoxRule(true, "s21")).toEqual({ unit: "m", reflection: false });
+    // The tile's channel resolves the way the view resolves it: All and unset take the first channel, a set one its own.
+    const channels = ["s11", "s21"];
+    expect(timeBoxRule(true, shownChannels({ channel: "all" }, channels, false, true)[0] ?? "")).toEqual({ unit: "m", reflection: true });
+    expect(timeBoxRule(true, shownChannels({}, channels, false, true)[0] ?? "")).toEqual({ unit: "m", reflection: true });
+    expect(timeBoxRule(true, shownChannels({ channel: "s21" }, channels, false, true)[0] ?? "")).toEqual({ unit: "m", reflection: false });
   });
 });
 
@@ -128,5 +143,39 @@ describe("axis ranges", () => {
     const magnitudes = [-80, -1, -2, -70];
     expect(delayRange(delays, magnitudes)).toEqual({ min: 0, max: expect.closeTo(3.3, 9) });
     expect(delayRange([], [])).toBeNull();
+  });
+});
+
+describe("the time domain view", () => {
+  // The server's transform of a band-pass on a reflection and a transmission, one point of them a NaN the server wrote.
+  const readout: TimeDomainReadout = {
+    mode: "bandpass",
+    reason: "",
+    warnings: [],
+    time: [0, 1e-9, 2e-9],
+    distance: { reflection: [0, 0.1499, 0.2998], transmission: [0, 0.2998, 0.5996] },
+    channels: { s11: [0.1, "nan", 0], s21: [0.2, 0.4, 0.6] },
+    faults: { s11: [{ distance: 0.2998, level_db: -20 }] },
+  };
+
+  it("takes the x grid from the server: the seconds, or the drawn channel's own distance grid", () => {
+    expect(timeAxis(readout, "s11", false)).toEqual(readout.time);
+    expect(timeAxis(readout, "s11", true)).toEqual(readout.distance.reflection);
+    expect(timeAxis(readout, "s21", true)).toEqual(readout.distance.transmission);
+  });
+
+  it("reads the response linear, or in dB re full reflection for a band-pass", () => {
+    expect(Array.from(timeResponse(readout, "s21", false))).toEqual([0.2, 0.4, 0.6]);
+    expect(Array.from(timeResponse(readout, "s21", true))).toEqual([
+      expect.closeTo(20 * Math.log10(0.2), 12),
+      expect.closeTo(20 * Math.log10(0.4), 12),
+      expect.closeTo(20 * Math.log10(0.6), 12),
+    ]);
+  });
+
+  it("reads a NaN point as NaN and a non-positive one in dB as −∞, so neither reaches the plot as a number", () => {
+    expect(Array.from(timeResponse(readout, "s11", false))[1]).toBeNaN();
+    expect(Array.from(timeResponse(readout, "s11", true))[2]).toBe(-Infinity);
+    expect(Array.from(timeResponse(readout, "s12", false))).toEqual([]);
   });
 });

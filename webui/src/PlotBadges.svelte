@@ -8,15 +8,18 @@
 
   // The plot's top-left corner badges of doc/webui.md#screens: `OVLD` while the stream's newest frame carries
   // `overload` and for 1 s after, and the frame's `input_warning` beside it with the same hold. The state machine
-  // is lib/badges.ts; every frame that arrives feeds it, not only the drawn ones.
+  // is lib/badges.ts; every frame that arrives feeds it, not only the drawn ones. `onVisible` tells the plot whether
+  // any badge stands, so its own top-left art can start below the badge row (doc/webui.md#vna-views).
   let {
     session,
     streamId,
     left = "0.4rem",
+    onVisible,
   }: {
     session: DeviceSession;
     streamId: string;
     left?: string;
+    onVisible?: (visible: boolean) => void;
   } = $props();
 
   let badges = $state<BadgeState>(no_badges);
@@ -25,6 +28,12 @@
   const measure = $derived(measureOf(session));
   const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
   const hasRipple = $derived((measure.of(streamId).ripple?.length ?? 0) > 0);
+  const showing = $derived(
+    badges.overload || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple) || badges.gated !== null,
+  );
+  $effect(() => {
+    onVisible?.(showing);
+  });
 
   onMount(() => {
     const hold = new BadgeHold((next) => (badges = next));
@@ -36,7 +45,7 @@
   });
 </script>
 
-{#if badges.overload || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple)}
+{#if showing}
   <div class="badges" style:left={left} data-testid="plot-badges">
     {#if badges.overload}
       <span class="badge ovld" data-testid="ovld-badge" title={`${session.deviceName} reports an overloaded input`}>
@@ -76,6 +85,17 @@
         {badges.ripple.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
+    {#if badges.gated !== null}
+      <span
+        class="badge gated"
+        data-testid="gated-badge"
+        data-start={badges.gated.start}
+        data-stop={badges.gated.stop}
+        title={`Time gate on, ${formatQuantity(badges.gated.start, "s", 4)} to ${formatQuantity(badges.gated.stop, "s", 4)}`}
+      >
+        GATED
+      </span>
+    {/if}
   </div>
 {/if}
 
@@ -109,5 +129,8 @@
   }
   .limits.pass {
     background: #2f9e44;
+  }
+  .gated {
+    background: #b28600;
   }
 </style>

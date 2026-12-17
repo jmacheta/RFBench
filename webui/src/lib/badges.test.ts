@@ -105,6 +105,22 @@ describe("BadgeHold", () => {
     hold.dispose();
   });
 
+  it("shows the gate's interval without a hold, follows it, and turns off with the frame that has no gate", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 6e-9 } } } as FrameHeader);
+    expect(hold.state().gated).toEqual({ start: 2e-9, stop: 6e-9 });
+    expect(states).toHaveLength(1);
+    hold.note({ ...header(false), measure: { time_gate: { start: 2e-9, stop: 8e-9 } } } as FrameHeader); // the edge moves
+    expect(states).toHaveLength(2);
+    hold.note({ ...header(false), measure: {} } as FrameHeader); // the gate is off: the badge clears
+    expect(hold.state().gated).toBe(null);
+    expect(states).toHaveLength(3);
+    hold.note(header(false)); // a frame without a measure header keeps the last state
+    expect(hold.state().gated).toBe(null);
+    hold.dispose();
+  });
+
   it("stays silent without flags and stops emitting once disposed", () => {
     vi.useFakeTimers();
     const { hold, states } = tracked();

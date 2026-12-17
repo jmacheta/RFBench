@@ -23,6 +23,7 @@
   import { axisValues } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { isSParameterStream } from "./lib/vna";
 
   // The Measure chip of a device card (doc/webui.md#layer-2): the measurements layer 2 computes as a select, the
   // chosen one's settings in the chip grid, the newest frame's result as a compact table, and the stream's limit
@@ -60,8 +61,13 @@
   let openLimits = $state(false);
   let openSects = $state<Record<string, boolean>>({});
   const result = $derived<MeasurementReadout | null>(header?.measurement ?? null);
-  // The measurements the select lists: the zero-span ones on a zero-span view (x in s), the spectrum ones otherwise.
-  const list = $derived(measurementsFor(pointUnit));
+  // The measurements the select lists: the zero-span ones on a zero-span view (x in s), the spectrum ones otherwise,
+  // and the cable loss only on a stream whose channels are S-parameters.
+  const shownStream = $derived(streams.find((candidate) => candidate.id === stream) ?? null);
+  const sParameter = $derived(
+    schema !== null && shownStream !== null && isSParameterStream(schema, shownStream),
+  );
+  const list = $derived(measurementsFor(pointUnit, sParameter));
   const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
   // The OBW's mode select and the result table's rows (doc/webui.md#layer-2).
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
@@ -96,25 +102,31 @@
     return held;
   }
 
-  /** The SI unit of one settings field: the schema's edge unit for an Hz field, seconds for an `s` field. */
+  /** The SI unit of one settings field: the schema's edge unit for an Hz field, seconds for an `s` field, metres for a length. */
   function fieldSiUnit(field: MeasurementField): string {
-    return field.unit === "s" ? "s" : edgeUnit;
+    if (field.unit === "s") {
+      return "s";
+    }
+    return field.unit === "m" ? "m" : edgeUnit;
   }
 
-  /** One settings field's box text: the SI mantissa for an Hz or s field, the plain number for the rest. */
+  /** One settings field's box text: the SI mantissa for an Hz, s or m field, the plain number for the rest. */
   function fieldText(field: MeasurementField): string {
     const value = fieldValue(field);
     if (value === undefined) {
       return "";
     }
-    return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : String(value);
+    return field.unit === "hz" || field.unit === "s" || field.unit === "m"
+      ? formatSI(value, fieldSiUnit(field)).mantissa
+      : String(value);
   }
 
   /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
   function fieldUnit(field: MeasurementField): string {
     switch (field.unit) {
       case "hz":
-      case "s": {
+      case "s":
+      case "m": {
         const value = fieldValue(field);
         return value === undefined ? fieldSiUnit(field) : formatSI(value, fieldSiUnit(field)).unit;
       }

@@ -1,6 +1,6 @@
 # Layer 2 (doc/measurement.md): trace processing and markers on the frames of a trace stream, linked into the server. The
 # sources are split by concern (doc/architecture.md#project-layout): the processing with its settings check, the markers,
-# the measurements, the limit lines, the ripple tables, the VNA formats and the input warning.
+# the measurements, the limit lines, the ripple tables, the VNA formats, the time domain and the input warning.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -10,6 +10,7 @@ add_library(rfbench_measure STATIC
   src/limits.cpp
   src/ripple.cpp
   src/formats.cpp
+  src/time_domain.cpp
   src/input_warning.cpp
 )
 target_include_directories(
@@ -18,7 +19,10 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_compile_features(rfbench_measure PUBLIC cxx_std_26)
-target_link_libraries(rfbench_measure PUBLIC rfbench_device)
+target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
+# pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false
+# positive in a header we do not control, so only this source file relaxes it (the attic did the same for its server).
+set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_measure tests/ut_measure.cpp)

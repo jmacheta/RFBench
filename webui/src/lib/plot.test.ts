@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -202,5 +202,26 @@ describe("stableLevelAxis", () => {
   it("is null for a frame that holds no values", () => {
     expect(stableLevelAxis(data([]))).toBeNull();
     expect(stableLevelAxis({ x: Float64Array.from([96e6]), xUnit: "Hz", series: [] })).toBeNull();
+  });
+});
+
+describe("axisScale", () => {
+  // A 501-point grid over 10 MHz…5.01 GHz has a 10 MHz step, so the time axis spans the 100 ns alias-free range.
+  const grid_100ns = Float64Array.from({ length: 501 }, (_, index) => index * 2e-10);
+
+  it("scales a nanosecond seconds axis so its ticks read 0…100 under ns, not 0 under a raw s", () => {
+    expect(axisScale(grid_100ns, "s")).toEqual({ factor: 1e-9, unit: "ns" });
+  });
+
+  it("picks the prefix that keeps the largest mantissa at least 1", () => {
+    expect(axisScale(Float64Array.from([0, 2e-6]), "s")).toEqual({ factor: 1e-6, unit: "µs" }); // 2 µs
+    expect(axisScale(Float64Array.from([0, 1e-3]), "s")).toEqual({ factor: 1e-3, unit: "ms" }); // 1 ms
+    expect(axisScale(Float64Array.from([0, 5e-11]), "s")).toEqual({ factor: 1e-12, unit: "ps" }); // 50 ps
+    expect(axisScale(Float64Array.from([0, 15]), "m")).toEqual({ factor: 1, unit: "m" }); // 15 m of cable
+    expect(axisScale(Float64Array.from([0, 0.005]), "m")).toEqual({ factor: 1e-3, unit: "mm" }); // 5 mm
+  });
+
+  it("passes any other unit through unscaled", () => {
+    expect(axisScale(Float64Array.from([0, 2.45e9]), "Hz")).toEqual({ factor: 1, unit: "Hz" });
   });
 });

@@ -55,14 +55,15 @@ export interface MeasurementSetting {
   peaks?: number; // peak_table: the number of peaks, 1–100
   threshold?: number; // peak_table: the level threshold in the channel's unit; burst: the absolute on/off threshold; unset: none
   db?: number; // burst: the on/off threshold's drop below the peak, dB
+  length?: number; // cable_loss: the cable's length in m; unset: no per-metre result
 }
 
 /** The settings fields a measurement's kind takes; `hz` and `s` fields show the schema's x unit, `level` the channel's. */
-export type MeasurementFieldUnit = "hz" | "s" | "percent" | "db" | "level" | "";
+export type MeasurementFieldUnit = "hz" | "s" | "m" | "percent" | "db" | "level" | "";
 
 /** One settings field of a measurement descriptor. */
 export interface MeasurementField {
-  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold";
+  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length";
   label: string;
   unit: MeasurementFieldUnit;
   optional?: boolean; // an empty box leaves the field unset
@@ -74,6 +75,7 @@ export interface MeasurementDescriptor {
   label: string;
   fields: MeasurementField[];
   zero_span?: boolean; // a zero-span measurement, listed only on a view whose x axis is in s
+  s_parameter?: boolean; // listed only on a stream the vna.parameters tag names: it reads a complex reflection channel
 }
 
 const window_fields: MeasurementField[] = [
@@ -128,6 +130,15 @@ export const measurements: MeasurementDescriptor[] = [
       { id: "threshold", label: "Threshold", unit: "level", optional: true },
     ],
   },
+  {
+    id: "cable_loss",
+    label: "Cable loss",
+    s_parameter: true,
+    fields: [
+      ...window_fields,
+      { id: "length", label: "Length", unit: "m", optional: true },
+    ],
+  },
 ];
 
 /** The zero-span measurements of layer 2 (doc/measurement.md#measurements), listed only on a zero-span view. */
@@ -155,14 +166,17 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
 
 /**
  * The measurements the Measure chip's select lists for a view's x axis (doc/webui.md#layer-2): the zero-span
- * measurements on a view whose x axis is in s, the spectrum ones on any other axis.
+ * measurements on a view whose x axis is in s, the spectrum ones on any other axis, and the cable loss only on a
+ * stream whose channels are S-parameters — it reads a complex reflection channel.
  *
  * @param xUnit the frame's x unit, `s` for a zero span
+ * @param sParameter whether the stream is an S-parameter stream
  *
  * @return the descriptors for that axis
  */
-export function measurementsFor(xUnit: string): MeasurementDescriptor[] {
-  return xUnit === "s" ? zero_span_measurements : measurements;
+export function measurementsFor(xUnit: string, sParameter = false): MeasurementDescriptor[] {
+  const list = xUnit === "s" ? zero_span_measurements : measurements;
+  return sParameter ? list : list.filter((descriptor) => descriptor.s_parameter !== true);
 }
 
 /**
@@ -299,6 +313,28 @@ export function rippleSummary(table: RippleTableSetting): string {
   return [`T${table.trace_no ?? 1}`, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
+/** The time gate of a stream's time domain (doc/measurement.md#time-domain): a window in the time domain on the transformed response. */
+export interface TimeGateSetting {
+  on: boolean; // false: the gate does not apply
+  start: number; // the gate's low edge, s
+  stop: number; // the gate's high edge, s
+  shape: "rect" | "normal" | "wide"; // hard edges, a Kaiser-edged window (β = 6) or a raised-cosine taper beyond each edge
+  type: "bandpass" | "notch"; // keeps the interval or removes it
+}
+
+/** The time domain of a stream as `measure.set` takes it (doc/measurement.md#time-domain). */
+export interface TimeDomainSetting {
+  mode: "off" | "lowpass_impulse" | "lowpass_step" | "bandpass";
+  window: "rect" | "hamming" | "hann" | "kaiser";
+  kaiser_beta: number; // the Kaiser window's β
+  start?: number; // the time grid's low edge, s; unset: 0
+  stop?: number; // the time grid's high edge, s; unset: the alias-free range's edge
+  points: number; // the time grid's point count, 2–10001
+  velocity_factor: number; // 0 < vf ≤ 1, for the distance
+  dtf_threshold: number; // the distance-to-fault threshold, dB re full reflection
+  gate?: TimeGateSetting; // the time gate; unset: none
+}
+
 /** The settings of one stream. */
 export interface StreamSettings {
   traces: TraceSetting[]; // the layer-2 traces 1–6
@@ -309,6 +345,7 @@ export interface StreamSettings {
   limits?: LimitSetting[]; // the stream's limit lines; none when unset
   ripple?: RippleTableSetting[]; // the stream's ripple tables; none when unset
   smoothing?: number; // the moving average's width in % of the span, 0–100; 0 or unset: off
+  time_domain?: TimeDomainSetting; // the time domain transform; unset or mode `off`: off
   delay_aperture?: number; // the group delay aperture's value; 2 by default
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
@@ -451,6 +488,9 @@ export interface MeasurementReadout {
   min?: number; // gate: the lowest level inside the gate, in the channel's unit
   vmax?: number; // am: the envelope's highest level, in the channel's unit
   vmin?: number; // am: the envelope's lowest level, in the channel's unit
+  start_loss?: number; // cable_loss: the one-way loss at the window's first point, dB
+  stop_loss?: number; // cable_loss: the one-way loss at the window's last point, dB
+  per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
 }
 
 /** One row of the measurement's result table in the Measure chip (doc/webui.md#layer-2): its text carries the unit. */
@@ -659,6 +699,18 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       }
       break;
     }
+    case "cable_loss": {
+      if (readout.start_loss !== undefined) {
+        rows.push({ label: "Loss at start", value: quantity(readout.start_loss, "dB") });
+      }
+      if (readout.stop_loss !== undefined) {
+        rows.push({ label: "Loss at stop", value: quantity(readout.stop_loss, "dB") });
+      }
+      if (readout.per_metre !== undefined) {
+        rows.push({ label: "Loss per metre", value: quantity(readout.per_metre, "dB/m") });
+      }
+      break;
+    }
   }
   return rows;
 }
@@ -683,6 +735,7 @@ const headline_labels: Record<string, string> = {
   burst: "Burst",
   gate: "Gate",
   am: "AM depth",
+  cable_loss: "Cable loss",
 };
 
 /**
@@ -896,6 +949,54 @@ export interface RippleReport {
   tables: RippleTableResult[];
 }
 
+/** One distance-to-fault of a reflection channel's band-pass transform (doc/measurement.md#time-domain). */
+export interface TimeDomainFault {
+  distance: number; // m
+  level_db: number; // dB re full reflection
+}
+
+/** The speed of light in vacuum, m/s (the exact SI value), for the time domain's distance. */
+export const speed_of_light = 299792458;
+
+/**
+ * The seconds a distance along a cable covers: a reflection's round trip 2·d/(vf·c) or a transmission's one-way
+ * d/(vf·c) (doc/measurement.md#time-domain). The time domain's settings are typed in metres only here; the server
+ * always gets seconds.
+ *
+ * @param distance the distance in m
+ * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
+ * @param reflection whether the distance is a reflection's round trip (the default) or a transmission's one-way delay
+ *
+ * @return the seconds
+ */
+export function secondsOfDistance(distance: number, velocityFactor: number, reflection = true): number {
+  return (distance / (velocityFactor * speed_of_light)) * (reflection ? 2 : 1);
+}
+
+/**
+ * The distance a number of seconds covers, the inverse of `secondsOfDistance`.
+ *
+ * @param seconds the seconds
+ * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
+ * @param reflection whether the distance is a reflection's round trip (the default) or a transmission's one-way delay
+ *
+ * @return the distance in m
+ */
+export function distanceOfSeconds(seconds: number, velocityFactor: number, reflection = true): number {
+  return (seconds * velocityFactor * speed_of_light) / (reflection ? 2 : 1);
+}
+
+/** The time domain's result in the `measure` header (doc/measurement.md#time-domain); a non-finite number reads `"nan"`. */
+export interface TimeDomainReadout {
+  mode: string; // the mode that produced it
+  reason: string; // why the transform refused, "" when it computed
+  warnings: string[]; // the reasons it carried, e.g. a NaN point treated as 0
+  time: (number | string)[]; // the time grid, s, one per output point
+  distance: Record<string, (number | string)[]>; // the distance grid in m, keyed `reflection` and `transmission`
+  channels: Record<string, (number | string)[]>; // one response array per complex channel id
+  faults: Record<string, TimeDomainFault[]>; // the distance-to-fault list per reflection channel
+}
+
 /** The `measure` field of a processed frame's header. */
 export interface MeasureHeader {
   traces: TraceEntry[]; // one per non-blank trace, in trace-number order — the frame's per-trace channels
@@ -911,6 +1012,20 @@ export interface MeasureHeader {
   ripple?: RippleReport | null;
   delay?: Record<string, (number | string)[]> | null; // the group delay of every complex channel, in seconds
   unwrap?: Record<string, (number | string)[]> | null; // the unwrapped phase of every complex channel, in °
+  time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
+  time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
+}
+
+/**
+ * The time domain view's notice (doc/webui.md#vna-views): the transform's reason, for the view's empty-state text, and
+ * its warnings, for the readout corner; empty when the header carries no time domain result.
+ *
+ * @param header the frame's measure header, or null
+ *
+ * @return the reason and the warnings
+ */
+export function timeDomainNotice(header: MeasureHeader | null | undefined): { reason: string; warnings: string[] } {
+  return { reason: header?.time_domain?.reason ?? "", warnings: header?.time_domain?.warnings ?? [] };
 }
 
 /** The memory slots, in their order (doc/measurement.md#memory-traces). */

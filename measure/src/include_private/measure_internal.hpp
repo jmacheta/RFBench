@@ -145,6 +145,20 @@ inline device::Parameter const *parameter_with_id(device::Schema const &schema, 
 }
 
 /**
+ * The number of values an x axis holds.
+ *
+ * @param axis the x axis
+ *
+ * @return the point count
+ */
+inline std::uint64_t axis_points(device::Axis const &axis) {
+  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+    return points->size();
+  }
+  return std::get<device::Grid>(axis.points).count;
+}
+
+/**
  * The x values of a frame's axis, one per point.
  *
  * @param axis the x axis
@@ -356,6 +370,18 @@ inline double z0_of(device::Frame const &frame, device::Schema const &schema) {
   return number_of(frame, schema, "vna.impedance").value_or(50.0);
 }
 
+/**
+ * Whether a channel id names a reflection S-parameter (`s11`, `s22`): the two digits equal. A transmission (`s21`,
+ * `s12`) has different digits; any other id is no reflection.
+ *
+ * @param id the channel id
+ *
+ * @return true for `s11` and `s22`
+ */
+inline bool is_reflection_id(std::string_view id) {
+  return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2];
+}
+
 // A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower (doc/measurement.md#markers).
 struct Peak {
   std::size_t first = 0;
@@ -487,6 +513,21 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
  */
 [[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema,
                                                      MeasurementSpec const &spec, TraceMode mode, double excursion);
+
+/**
+ * The time domain of one frame's complex channels (doc/measurement.md#time-domain): the low-pass or band-pass
+ * transform for the header's `time_domain`, and — when the gate is on — the gated response transformed back to
+ * frequency. The gated S of each complex channel, in the frame's channel order, replaces the channel's data for every
+ * later step; a channel the gate leaves holds nullopt.
+ *
+ * @param frame the processed frame, its complex channels the transform's input
+ * @param spec the time domain settings, mode not off and already checked
+ * @param gated out: the gated S per complex channel, in frame order, nullopt where the gate leaves the channel
+ *
+ * @return the result for the header; `reason` set and no values when the grid or the time range is refused
+ */
+[[nodiscard]] TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
+                                              std::vector<std::optional<std::vector<std::complex<float>>>> &gated);
 
 } // namespace rfbench::measure
 

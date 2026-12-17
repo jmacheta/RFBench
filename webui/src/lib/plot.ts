@@ -108,6 +108,52 @@ export function scaleFrequency(values: number[], unit: string): { values: number
   return { values: values.map((value) => value / largest.factor), unit: largest.unit };
 }
 
+/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first (doc/webui.md#screens). */
+const time_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "s" },
+  { factor: 1e-3, unit: "ms" },
+  { factor: 1e-6, unit: "µs" },
+  { factor: 1e-9, unit: "ns" },
+  { factor: 1e-12, unit: "ps" },
+];
+const length_scales: { factor: number; unit: string }[] = [
+  { factor: 1, unit: "m" },
+  { factor: 1e-2, unit: "cm" },
+  { factor: 1e-3, unit: "mm" },
+];
+
+/**
+ * The display scale of a seconds or metres axis: the prefix whose unit keeps the largest value's mantissa at least 1, so
+ * the ticks and the axis label read `20 ns` rather than a raw `0.00000002 s` the axis's own number formatter rounds to
+ * `0`. The seconds' prefixes are 1000× apart and the metres' 100× then 10×, so the chosen unit lands the mantissa at
+ * least 1. The plot's values stay in the raw
+ * unit — only the ticks and the label take this prefix, because the readout, the fault marks and the specs' x attributes
+ * read the raw seconds or metres (doc/webui.md#screens, #layer-2). Any other unit passes through unscaled.
+ *
+ * @param values the axis values in the given unit
+ * @param unit the axis unit, `s` or `m`
+ *
+ * @return the factor to divide the ticks by and the unit to label the axis with
+ */
+export function axisScale(values: Float64Array | number[], unit: string): { factor: number; unit: string } {
+  const table = unit === "s" ? time_scales : unit === "m" ? length_scales : null;
+  if (table === null) {
+    return { factor: 1, unit };
+  }
+  let max = 0;
+  for (const value of values) {
+    max = Math.max(max, Math.abs(value));
+  }
+  let chosen = table[table.length - 1]; // below every prefix's reach, the smallest unit reads best
+  for (const scale of table) {
+    if (max / scale.factor >= 1) {
+      chosen = scale;
+      break;
+    }
+  }
+  return chosen;
+}
+
 /**
  * The values of one channel: a complex channel becomes its magnitude in dB, 10·log10(re² + im²).
  *

@@ -2,20 +2,28 @@
   import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
     detectorParameter,
+    distanceOfSeconds,
     memorySummary,
     memory_slots,
+    secondsOfDistance,
     trace_modes,
     traceSummary,
+    type TimeDomainReadout,
+    type TimeDomainSetting,
+    type TimeGateSetting,
     type TraceSetting,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
+  import type { Tile } from "./lib/layout";
+  import { shownChannels, timeBoxRule } from "./lib/vna";
 
   // The Traces chip of a device card (doc/webui.md#layer-2): the device's own traces as sections set up by the
   // schema's trace parameters, "+ Add trace" for the server-computed traces up to T6 in total, and the memory
-  // sections under them. The stream select is shared with the Measure key.
-  let { session }: { session: DeviceSession } = $props();
+  // sections under them. The stream select is shared with the Measure key. `timeTile` is the device's first Time
+  // domain tile: its Distance switch and channel decide the unit and the distance rule the time boxes follow.
+  let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
@@ -107,16 +115,29 @@
   // reason comes from the same header.
   let complex = $state(false);
   let memoryReason = $state("");
+  // The transform's time grid and the time of its highest peak, from the newest frame that computed one: the time
+  // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak (doc/webui.md#vna-views).
+  let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
+  // The stream's frequency step, so the gate's first tick has a valid seed before any frame carried a transform.
+  let freqStep = $state(0);
   $effect(() => {
     const current = stream;
     if (current === "") {
       reasons = {};
       complex = false;
       memoryReason = "";
+      timeGrid = null;
+      freqStep = 0;
       return;
     }
     return session.onFrame(current, (frame) => {
-      const header = (frame.header as { measure?: { traces?: { id: number; math_reason?: string }[]; memory_math?: { reason: string } } }).measure;
+      const header = (frame.header as {
+        measure?: {
+          traces?: { id: number; math_reason?: string }[];
+          memory_math?: { reason: string };
+          time_domain?: TimeDomainReadout | null;
+        };
+      }).measure;
       const next: Record<number, string> = {};
       for (const entry of header?.traces ?? []) {
         if (entry.math_reason !== undefined && entry.math_reason !== "") {
@@ -126,6 +147,31 @@
       reasons = next;
       complex = frame.channels.some((channel) => channel.complex);
       memoryReason = header?.memory_math?.reason ?? "";
+      const axis = frame.header.x;
+      freqStep =
+        axis.start !== undefined && axis.stop !== undefined && (axis.count ?? 0) >= 2
+          ? (axis.stop - axis.start) / ((axis.count ?? 0) - 1)
+          : 0;
+      const td = header?.time_domain ?? null;
+      const lo = td === null ? undefined : td.time[0];
+      const hi = td === null || td.time.length === 0 ? undefined : td.time[td.time.length - 1];
+      if (td === null || td.reason !== "" || typeof lo !== "number" || typeof hi !== "number") {
+        timeGrid = null;
+      } else {
+        // The time of the shown channel's response's highest peak, the view's own; the first channel's when the tile
+        // shows none of it.
+        const values = td.channels[shownTimeChannel] ?? Object.values(td.channels)[0] ?? [];
+        let best = -1;
+        let peakTime = lo;
+        for (const [index, value] of values.entries()) {
+          if (typeof value === "number" && Math.abs(value) > best) {
+            best = Math.abs(value);
+            const at = td.time[index];
+            peakTime = typeof at === "number" ? at : lo;
+          }
+        }
+        timeGrid = { lo, hi, peakTime };
+      }
     });
   });
 
@@ -142,6 +188,9 @@
     }
     if (delayValue !== 2 || delayUnit !== "pts") {
       parts.push(`delay ${delayValue} ${delayUnit === "hz" ? "Hz" : "pts"}`);
+    }
+    if (time.mode !== "off") {
+      parts.push(timeState);
     }
     return parts.join(" · ");
   });
@@ -190,6 +239,193 @@
   /** Switches the aperture's unit; the value stays until the user edits it. */
   function commitDelayUnit(unit: string): void {
     void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: unit === "hz" ? "hz" : "pts" });
+  }
+
+  // The Data section's time domain (doc/measurement.md#time-domain): the stream's transform settings, every field at
+  // its default until the user changes it, and sent whole so the server's defaults and the chip's agree.
+  const time_defaults: TimeDomainSetting = {
+    mode: "off",
+    window: "rect",
+    kaiser_beta: 6,
+    points: 1001,
+    velocity_factor: 1,
+    dtf_threshold: -30,
+  };
+  const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
+  const time = $derived(settings.time_domain ?? time_defaults);
+  const gate = $derived(time.gate ?? gate_defaults);
+  // The unit the group's four time boxes are typed in and the distance rule that converts it: the device's first Time
+  // domain tile's Distance switch and shown channel, the same resolution the view follows (doc/webui.md#vna-views).
+  // A UI preference only — the server's time domain always takes seconds.
+  const shownTimeChannel = $derived(
+    shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
+  );
+  const boxRule = $derived(timeBoxRule(timeTile?.settings.time_distance === true, shownTimeChannel));
+
+  /**
+   * One time box's text as seconds: an SI quantity in seconds, or a distance in metres converted with the velocity
+   * factor by the shown channel's rule; an empty box reads as unset.
+   *
+   * @param input the box
+   *
+   * @return the seconds, undefined for an empty box, or why the text is no quantity
+   */
+  function parseTimeBox(input: HTMLInputElement): { ok: true; value: number | undefined } | { ok: false; reason: string } {
+    if (input.value.trim() === "") {
+      return { ok: true, value: undefined };
+    }
+    if (boxRule.unit === "s") {
+      const parsed = parseQuantity(input.value, "s");
+      return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.reason };
+    }
+    const distance = Number(input.value.replaceAll(",", ".").replaceAll("−", "-"));
+    return Number.isFinite(distance)
+      ? { ok: true, value: secondsOfDistance(distance, time.velocity_factor, boxRule.reflection) }
+      : { ok: false, reason: "not a number" };
+  }
+
+  /** The Data section's summary of the time domain: its mode, and the gate's interval when it is on. */
+  const timeState = $derived.by(() => {
+    if (time.mode === "off") {
+      return "";
+    }
+    const parts = [time.mode === "bandpass" ? "band-pass" : `low-pass ${time.mode === "lowpass_step" ? "step" : "impulse"}`];
+    if (gate.on) {
+      parts.push(`gate ${timeText(gate.start)}–${timeText(gate.stop)}`);
+    }
+    return parts.join(" · ");
+  });
+
+  /** Sends the stream's time domain with one of its own fields changed. */
+  function commitTime(patch: Partial<TimeDomainSetting>): void {
+    writeError = "";
+    void measure.update(stream, { time_domain: { ...time, ...patch } });
+  }
+
+  /** Sends the stream's time domain with one gate field changed. */
+  function commitGate(patch: Partial<TimeGateSetting>): void {
+    commitTime({ gate: { ...gate, ...patch } });
+  }
+
+  /** A time value as the Data section's summary shows it: the full SI quantity of the seconds, or the metres of cable. */
+  function timeText(value: number): string {
+    if (boxRule.unit === "m") {
+      return `${commaNumber(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection))} m`;
+    }
+    const parts = formatSI(value, "s");
+    return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+  }
+
+  /** One time box's text: the SI mantissa of the seconds, or the metres of cable — the unit sits in the unit column. */
+  function boxText(value: number | undefined): string {
+    if (value === undefined) {
+      return "";
+    }
+    if (boxRule.unit === "m") {
+      return commaNumber(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection));
+    }
+    return formatSI(value, "s").mantissa;
+  }
+
+  /** One time box's unit column: the prefixed SI unit of the seconds, or `m` for the metres. */
+  function boxUnit(value: number | undefined): string {
+    if (value === undefined) {
+      return "";
+    }
+    return boxRule.unit === "m" ? "m" : formatSI(value, "s").unit;
+  }
+
+  /** A time box's placeholder: the transform's grid end it stands for, in the group's unit, once a frame carried one. */
+  function placeholderText(value: number | undefined): string {
+    if (value === undefined) {
+      return "";
+    }
+    const unit = boxUnit(value);
+    return unit === "" ? boxText(value) : `${boxText(value)} ${unit}`;
+  }
+
+  /** Commits the time grid's start or stop box on Enter; an empty box leaves the field unset; the box shows the committed value back. */
+  function commitTimeEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
+    const parsed = parseTimeBox(input);
+    if (!parsed.ok) {
+      writeError = parsed.reason;
+      return;
+    }
+    if (parsed.value === undefined) {
+      input.value = "";
+      commitTime(edge === "start" ? { start: undefined } : { stop: undefined });
+      return;
+    }
+    input.value = boxText(parsed.value);
+    commitTime(edge === "start" ? { start: parsed.value } : { stop: parsed.value });
+  }
+
+  /** Commits a gate edge box on Enter; an empty box reads as 0; the box shows the committed value back. */
+  function commitGateEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
+    const parsed = parseTimeBox(input);
+    if (!parsed.ok) {
+      writeError = parsed.reason;
+      return;
+    }
+    const value = parsed.value ?? 0;
+    input.value = boxText(value);
+    commitGate(edge === "start" ? { start: value } : { stop: value });
+  }
+
+  /**
+   * Turns the gate on or off: a tick on an interval already above its start keeps it, and a tick on an invalid one
+   * seeds a valid interval around the transform's highest peak, so the first tick never sends a gate the server
+   * refuses (doc/webui.md#vna-views).
+   *
+   * @param checked the box's new state
+   */
+  function commitGateOn(checked: boolean): void {
+    if (!checked) {
+      commitGate({ on: false });
+      return;
+    }
+    if (gate.stop > gate.start) {
+      commitGate({ on: true });
+      return;
+    }
+    if (timeGrid !== null && timeGrid.hi > timeGrid.lo) {
+      const span = timeGrid.hi - timeGrid.lo;
+      commitGate({ on: true, start: Math.max(timeGrid.lo, timeGrid.peakTime - span / 10), stop: Math.min(timeGrid.hi, timeGrid.peakTime + span / 10) });
+      return;
+    }
+    if (freqStep > 0) {
+      // Before a frame carried the transform, 0…1/(10Δf) is a valid seed for any grid (doc/webui.md#vna-views).
+      commitGate({ on: true, start: 0, stop: 1 / (10 * freqStep) });
+      return;
+    }
+    commitGate({ on: true });
+  }
+
+  /** Commits one plain number box on Enter: a decimal-comma number, then `apply` with it; U+2212 re-commits too. */
+  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
+    const value = Number(input.value.replaceAll(",", ".").replaceAll("−", "-"));
+    if (!Number.isFinite(value)) {
+      writeError = `${label} is not a number`;
+      return;
+    }
+    apply(value);
+  }
+
+  /** The four selects of the group: their text is one of the field's choices, so the cast is safe. */
+  function commitTimeMode(value: string): void {
+    commitTime({ mode: value as TimeDomainSetting["mode"] });
+  }
+
+  function commitTimeWindow(value: string): void {
+    commitTime({ window: value as TimeDomainSetting["window"] });
+  }
+
+  function commitGateShape(value: string): void {
+    commitGate({ shape: value as TimeGateSetting["shape"] });
+  }
+
+  function commitGateType(value: string): void {
+    commitGate({ type: value as TimeGateSetting["type"] });
   }
 </script>
 
@@ -273,6 +509,199 @@
                 <option value="hz">Hz</option>
               </select>
             </span>
+            <div class="lab"><label for={`${session.deviceId}-data-time-mode`}>Mode</label></div>
+            <select
+              class="box wide"
+              id={`${session.deviceId}-data-time-mode`}
+              aria-label="Time domain mode"
+              title="The VNA time domain transform of the stream's complex channels"
+              value={time.mode}
+              onchange={(event) => commitTimeMode(event.currentTarget.value)}
+            >
+              <option value="off">Off</option>
+              <option value="lowpass_impulse">Low-pass impulse</option>
+              <option value="lowpass_step">Low-pass step</option>
+              <option value="bandpass">Band-pass</option>
+            </select>
+            {#if time.mode !== "off"}
+              <div class="lab"><label for={`${session.deviceId}-data-time-window`}>Window</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-data-time-window`}
+                aria-label="Time domain window"
+                value={time.window}
+                onchange={(event) => commitTimeWindow(event.currentTarget.value)}
+              >
+                <option value="rect">Rect</option>
+                <option value="hamming">Hamming</option>
+                <option value="hann">Hann</option>
+                <option value="kaiser">Kaiser</option>
+              </select>
+              {#if time.window === "kaiser"}
+                <div class="lab"><label for={`${session.deviceId}-data-time-beta`}>Kaiser β</label></div>
+                <input
+                  class="box"
+                  type="text"
+                  inputmode="decimal"
+                  id={`${session.deviceId}-data-time-beta`}
+                  aria-label="Kaiser beta"
+                  value={commaNumber(time.kaiser_beta)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }));
+                    }
+                  }}
+                />
+                <span class="unitcol"></span>
+              {/if}
+              <div class="lab"><label for={`${session.deviceId}-data-time-start`}>Time start</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-data-time-start`}
+                aria-label="Time domain start"
+                title="The time grid's low edge; empty reads as 0"
+                placeholder={placeholderText(timeGrid?.lo)}
+                value={boxText(time.start)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    commitTimeEdge(event.currentTarget, "start");
+                  }
+                }}
+              />
+              <span class="unitcol">{boxUnit(time.start)}</span>
+              <div class="lab"><label for={`${session.deviceId}-data-time-stop`}>Time stop</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-data-time-stop`}
+                aria-label="Time domain stop"
+                title="The time grid's high edge; empty reads as the alias-free range"
+                placeholder={placeholderText(timeGrid?.hi)}
+                value={boxText(time.stop)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    commitTimeEdge(event.currentTarget, "stop");
+                  }
+                }}
+              />
+              <span class="unitcol">{boxUnit(time.stop)}</span>
+              <div class="lab"><label for={`${session.deviceId}-data-time-points`}>Points</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-data-time-points`}
+                aria-label="Time domain points"
+                title="The time grid's point count, 2–10001"
+                value={commaNumber(time.points)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }));
+                  }
+                }}
+              />
+              <span class="unitcol"></span>
+              <div class="lab"><label for={`${session.deviceId}-data-time-vf`}>Velocity factor</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-data-time-vf`}
+                aria-label="Velocity factor"
+                title="The cable's velocity factor, above 0 and at most 1, for the distance"
+                value={commaNumber(time.velocity_factor)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }));
+                  }
+                }}
+              />
+              <span class="unitcol"></span>
+              <div class="lab"><label for={`${session.deviceId}-data-time-dtf`}>DTF threshold</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-data-time-dtf`}
+                aria-label="Distance to fault threshold"
+                title="A band-pass peak above this level, dB re full reflection, is listed as a fault"
+                value={commaNumber(time.dtf_threshold)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }));
+                  }
+                }}
+              />
+              <span class="unitcol">dB</span>
+              <div class="lab"><label for={`${session.deviceId}-data-time-gate`}>Gate</label></div>
+              <input
+                class="box"
+                type="checkbox"
+                id={`${session.deviceId}-data-time-gate`}
+                aria-label="Time gate"
+                checked={gate.on}
+                onchange={(event) => commitGateOn(event.currentTarget.checked)}
+              />
+              <span class="unitcol"></span>
+              {#if gate.on}
+                <div class="lab"><label for={`${session.deviceId}-data-gate-start`}>Gate start</label></div>
+                <input
+                  class="box"
+                  type="text"
+                  inputmode="decimal"
+                  id={`${session.deviceId}-data-gate-start`}
+                  aria-label="Time gate start"
+                  value={boxText(gate.start)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      commitGateEdge(event.currentTarget, "start");
+                    }
+                  }}
+                />
+                <span class="unitcol">{boxUnit(gate.start)}</span>
+                <div class="lab"><label for={`${session.deviceId}-data-gate-stop`}>Gate stop</label></div>
+                <input
+                  class="box"
+                  type="text"
+                  inputmode="decimal"
+                  id={`${session.deviceId}-data-gate-stop`}
+                  aria-label="Time gate stop"
+                  value={boxText(gate.stop)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      commitGateEdge(event.currentTarget, "stop");
+                    }
+                  }}
+                />
+                <span class="unitcol">{boxUnit(gate.stop)}</span>
+                <div class="lab"><label for={`${session.deviceId}-data-gate-shape`}>Gate shape</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-data-gate-shape`}
+                  aria-label="Time gate shape"
+                  value={gate.shape}
+                  onchange={(event) => commitGateShape(event.currentTarget.value)}
+                >
+                  <option value="rect">Rect</option>
+                  <option value="normal">Normal</option>
+                  <option value="wide">Wide</option>
+                </select>
+                <div class="lab"><label for={`${session.deviceId}-data-gate-type`}>Gate type</label></div>
+                <select
+                  class="box wide"
+                  id={`${session.deviceId}-data-gate-type`}
+                  aria-label="Time gate type"
+                  value={gate.type}
+                  onchange={(event) => commitGateType(event.currentTarget.value)}
+                >
+                  <option value="bandpass">Band-pass</option>
+                  <option value="notch">Notch</option>
+                </select>
+              {/if}
+            {/if}
           </div>
           {#if memoryReason !== ""}
             <p class="message">{memoryReason}</p>
@@ -621,7 +1050,8 @@
   }
   .pgrid {
     display: grid;
-    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
+    /* the label column takes what the 7rem value and the narrow unit column leave, so the longest labels fit */
+    grid-template-columns: minmax(5rem, 1fr) 7rem 2.4rem;
     column-gap: 0.4rem;
     row-gap: 0.15rem;
     align-items: center;

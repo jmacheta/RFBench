@@ -32,10 +32,10 @@ constexpr std::uint32_t max_harmonics = 10;
 constexpr std::uint32_t min_peaks = 1;
 constexpr std::uint32_t max_peaks = 100;
 
-// The ten measurement ids (doc/measurement.md#measurements).
-constexpr std::array<std::string_view, 10> measurement_ids{"channel_power", "aclr",      "obw",      "cnr",
+// The measurement ids (doc/measurement.md#measurements).
+constexpr std::array<std::string_view, 11> measurement_ids{"channel_power", "aclr",      "obw",      "cnr",
                                                            "harmonics",     "toi",       "peak_table", "burst",
-                                                           "gate",          "am"};
+                                                           "gate",          "am",        "cable_loss"};
 
 // The caveat a burst result carries when its rise or fall is faster than about 1/RBW (doc/measurement.md#measurements).
 constexpr std::string_view zero_span_caveat =
@@ -1020,11 +1020,89 @@ std::optional<std::string> check_burst(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
+/**
+ * The cable_loss settings' check (doc/protocol.md#layer-2): the cable's length, above 0 when given.
+ *
+ * @param spec the measurement
+ *
+ * @return why it is refused, or nullopt
+ */
+std::optional<std::string> check_cable_loss(MeasurementSpec const &spec) {
+  if (spec.length.has_value() && (!std::isfinite(spec.length.value()) || spec.length.value() <= 0)) {
+    return "measurement: length is not above 0";
+  }
+  return std::nullopt;
+}
+
+/**
+ * The cable loss (doc/measurement.md#measurements): from the S11 (or S22) of a cable ended in a short or open, the
+ * one-way loss loss(f) = −10·log10|S11| dB — half the return loss RL = −20·log10|S11|, the round trip losing twice
+ * the cable loss. The result is the mean loss over the window in dB, the loss at the window's first and last points,
+ * and the loss per metre when `length` is given. A window of start and stop both 0 reads as the whole span.
+ *
+ * @param out the result to fill
+ * @param frame the processed frame, for the x axis
+ * @param channel the frame's first channel
+ * @param spec the measurement
+ */
+void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel,
+                    MeasurementSpec const &spec) {
+  out.unit = "dB";
+  auto const *values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
+  if (values == nullptr || !is_reflection_id(channel.id)) {
+    out.warnings.emplace_back("not a reflection");
+    return;
+  }
+  std::vector<double> const freqs = x_values(frame.x, values->size());
+  if (freqs.empty()) {
+    out.warnings.emplace_back("the channel holds no points");
+    return;
+  }
+  double const x_min = freqs.front();
+  double const x_max = freqs.back();
+  bool const whole_span = spec.start == 0 && spec.stop == 0;
+  double const low = whole_span ? x_min : spec.start;
+  double const high = whole_span ? x_max : spec.stop;
+  if (high < x_min || low > x_max) {
+    out.warnings.emplace_back("the window is outside the span");
+    return;
+  }
+  std::vector<double> losses;
+  for (auto [index, freq] : enumerate(freqs)) {
+    if (freq < low || freq > high) {
+      continue;
+    }
+    auto const point = static_cast<std::size_t>(index);
+    auto const real_part = static_cast<double>((*values)[point].real());
+    auto const imag_part = static_cast<double>((*values)[point].imag());
+    double const magnitude = std::hypot(real_part, imag_part);
+    if (magnitude <= 0 || !std::isfinite(magnitude)) {
+      continue; // a zero or non-finite point carries no loss
+    }
+    losses.push_back(-10.0 * std::log10(magnitude));
+  }
+  if (losses.empty()) {
+    out.warnings.emplace_back("no points in the window");
+    return;
+  }
+  double sum = 0;
+  for (double const loss : losses) {
+    sum += loss;
+  }
+  double const mean = sum / static_cast<double>(losses.size());
+  out.value = mean;
+  out.start_loss = losses.front();
+  out.stop_loss = losses.back();
+  if (spec.length.has_value() && spec.length.value() > 0) {
+    out.per_metre = mean / spec.length.value();
+  }
+}
+
 } // namespace
 
 std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   if (std::ranges::find(measurement_ids, std::string_view{spec.id}) == measurement_ids.end()) {
-    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am";
+    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss";
   }
   if (!std::isfinite(spec.start)) {
     return "measurement: start is not a number";
@@ -1068,6 +1146,9 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   if (spec.id == "burst") {
     return check_burst(spec);
   }
+  if (spec.id == "cable_loss") {
+    return check_cable_loss(spec);
+  }
   return std::nullopt;
 }
 
@@ -1079,6 +1160,11 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     return out;
   }
   device::Channel const &channel = frame.channels.front();
+  if (spec.id == "cable_loss") {
+    // The cable loss reads a complex reflection channel, so it runs before the real-channel and power-unit guards.
+    run_cable_loss(out, frame, channel, spec);
+    return out;
+  }
   out.unit = channel.unit;
   auto const *values = std::get_if<std::vector<float>>(&channel.data);
   if (values == nullptr) {

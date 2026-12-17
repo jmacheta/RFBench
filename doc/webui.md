@@ -141,7 +141,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   `FAIL` (red) badge while the newest frame's `measure` header carries `limits` (doc/protocol.md#layer-2), its tooltip
   naming the failing lines and their worst margins, and a second one for `ripple` naming the failing bands and their
   measured ripple (doc/measurement.md#ripple-limits); the badges show the newest frame's verdicts, without a hold, and
-  each is hidden while the stream holds no limit line or no ripple table. The
+  each is hidden while the stream holds no limit line or no ripple table. A third one, amber `GATED`, shows while the
+  newest frame's `measure` header carries `time_gate` (doc/protocol.md#layer-2), its tooltip naming the gate's two edges
+  in their SI seconds, and clears with the frame that carries none — the server writes `time_gate` only for a gate that
+  validated and was applied, so a refused gate shows no badge, and the gate is a setting the server reports per frame,
+  not a verdict. The
   badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
@@ -204,7 +208,19 @@ Nothing is device-specific: it works on every trace stream.
   select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply,
   **Smoothing** (the moving average's width in % of the span, `smoothing`, 0 switching it off) and **Delay** (the group
   delay aperture's value with a `pts`/`Hz` unit select, `delay_aperture` and `delay_aperture_unit`; an Hz text takes an
-  SI prefix), all in the chip grid, and a **→ MEM** button that stores the stream's data into the first free slot. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
+  SI prefix), then a **Time domain** group in the same chip grid (doc/measurement.md#time-domain): **Mode** (Off,
+  Low-pass impulse, Low-pass step, Band-pass), **Window** (Rect, Hamming, Hann, Kaiser) with **Kaiser β** when the
+  window is Kaiser, **Time start** and **Time stop** as SI text inputs — the box shows the SI mantissa, the unit column
+  the prefix, and the transform's effective range as the placeholder — **Points**, **Velocity factor** and **DTF
+  threshold** (dB), and **Gate** with its **Gate start**, **Gate stop**, **Gate shape** (Rect, Normal, Wide) and **Gate
+  type** (Band-pass, Notch) once it is checked. The unit the group's time boxes are typed in follows the device's first
+  Time domain view tile: metres when that view's **Distance** switch is on, seconds otherwise — a metre text converts
+  with the velocity factor by the reflection's round-trip rule on an S11/S22 tile and the one-way rule on an S21/S12
+  tile, and the server always gets seconds; an empty box leaves the field unset. A tick on the Gate box seeds a valid
+  interval around the transform's highest peak, or — before a frame has carried a transform — 0…1/(10Δf) from the
+  stream's frequency step, so the first tick sends a gate the server accepts while the device runs; a tick on an
+  interval already above its start keeps it. Every field of the group is sent as the stream's `time_domain`, so the
+  chip's values and the server's defaults agree. All in the chip grid, and a **→ MEM** button that stores the stream's data into the first free slot. Under the traces, one section per memory slot MEM1–MEM4 — the slot, the stored time and the trace
   it came from (`MEM1 · 12:07:10 · from T1`), or `empty` — with a show switch (drawn beside the live trace), a trash
   that clears it (`measure.clear`), and Save (downloads the slot's file, `measure.save`) and Load (uploads a file,
   `measure.load`) inside. A refusal (a store with no frame yet or from a blank trace, a load whose file does not fit
@@ -237,7 +253,8 @@ Nothing is device-specific: it works on every trace stream.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
   them (`lib/measure.ts`, `measurements`), listing the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
   TOI and the peak table) on a view whose x axis is in Hz and the zero-span measurements (burst, gate and AM depth) on
-  a view whose x axis is in s, the chosen one's settings of the other axis never listed (doc/measurement.md#measurements)
+  a view whose x axis is in s, the cable loss on an S-parameter stream only — it reads a complex reflection channel —
+  the chosen one's settings of the other axis never listed (doc/measurement.md#measurements)
   — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
   the Hz and s fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
   one offset | width row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
@@ -422,7 +439,15 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   phase over the stream's aperture, doc/measurement.md#group-delay — and, for a frame that carries none (layer 2 did not
   process it, or a memory stored before delay travelled with it), the
   browser's −dφ/dω over ±2 points; in ns; the axis spans the points
-  within 30 dB of the channel's peak, so the noise outside a filter's pass band does not swamp it). So the 2×2 preset
+  within 30 dB of the channel's peak, so the noise outside a filter's pass band does not swamp it), `vna_time` Time
+  domain (the server's transform from the frame's `time_domain` header, doc/measurement.md#time-domain — the browser
+  computes none of it, so a frame whose mode is `off` draws an empty plot; the x axis is the server's time grid in s or,
+  with the **Distance** checkbox, its distance grid in m of the drawn channel's kind, the reflection grid for S11/S22
+  and the transmission grid for S21/S12, and the y is the response linear for a low-pass or linear with a **dB**
+  checkbox for a band-pass; the gate's interval draws as two vertical lines with the kept band shaded in the trace's
+  colour and a notch in amber, and the distance-to-fault list as labelled dashed lines whose labels clamp into the plot
+  on a background box, their rows starting below the badge row while a corner badge stands; a refused transform reads
+  its reason as the view's empty-state text under the plot and lists its warnings in the readout corner). So the 2×2 preset
   of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR, and a kind with an S-parameter stream and
   no saved default starts from it (`startPreset` in `lib/views.ts`).
 - Each tile has a Channel select, kept in the tile's settings (`channel`, and `unwrap`): one channel, or All on log mag,
@@ -460,10 +485,16 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
 - Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, Γ to Z and back, every point of constant R or X on its circle,
-  the nearest point, the axis ranges); `e2e/vna.spec.ts` on its own server (port 18400) with `sim:vna`: the 2×2 preset
+  the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
+  response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the
+  one-way delay from the shown channel's kind); `e2e/vna.spec.ts` on its own server (port 18400) with `sim:vna`: the 2×2 preset
   a fresh VNA opening in the 2×2 preset with every view drawing (non-blank canvas), a channel and a view per tile with Unwrap, a window write reaching every
   tile, the card chip and the tile chips of an uncalibrated and a calibrated device, the Smith readout, and the
-  screenshots `test-results/vna-1920x1080.png` and `vna-1366x768.png`.
+  screenshots `test-results/vna-1920x1080.png` and `vna-1366x768.png`; `e2e/vna-time.spec.ts` on its own server
+  (port 19120) with `sim:vna` on a harmonic grid: the Time domain view of S21 in band-pass peaking between 120 ps and
+  10 ns, the gate's first tick seeding a valid interval around the peak so the GATED badge shows, an invalid gate
+  reading its reason on the view with no badge, the gate on around the peak leaving the Log mag view's pass band within
+  1 dB in band, and the cable loss on S11.
 
 ## Tests
 

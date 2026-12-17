@@ -4,8 +4,14 @@
 
   // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
   // Δ of a delta marker — in aligned columns; the active marker's line stands out. The measurement's headline and
-  // the limit lines' smallest worst margin sit under them, in red while any line fails (doc/measurement.md#limit-lines).
-  let { rows, limits = null, measurement = null }: { rows: CornerRow[]; limits?: LimitCorner | null; measurement?: MeasurementHeadline | null } = $props();
+  // the limit lines' smallest worst margin sit under them, in red while any line fails (doc/measurement.md#limit-lines),
+  // and the time domain's warnings under all of it (doc/webui.md#vna-views).
+  let { rows, limits = null, measurement = null, warnings = [] }: {
+    rows: CornerRow[];
+    limits?: LimitCorner | null;
+    measurement?: MeasurementHeadline | null;
+    warnings?: string[];
+  } = $props();
 
   // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
   const found = $derived(rows.filter((row) => row.found));
@@ -14,7 +20,7 @@
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
      shows nothing while no marker, limit line or measurement is on (doc/webui.md#layer-2). -->
-{#if rows.length > 0 || limits !== null || measurement !== null}
+{#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0}
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id}>
@@ -53,6 +59,9 @@
         <span class="u">{limits.unit}</span>
       </div>
     {/if}
+    {#each warnings as warning, at (at)}
+      <span class="warn all" data-time-warning>⚠ {warning}</span>
+    {/each}
   </div>
 {/if}
 

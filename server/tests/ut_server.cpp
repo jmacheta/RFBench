@@ -2801,11 +2801,11 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
     return nlohmann::json{{"measurement", std::move(measurement)}};
   };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
-      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
+      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
       {with(nlohmann::json{{"id", "sem"}, {"start", 0}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},
@@ -2839,6 +2839,135 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
     EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
   }
+}
+
+// The time domain's refusals and header of doc/protocol.md#layer-2 in the server: measure.set refuses every
+// time_domain error the parser and the settings check can reach from JSON, and the frame header carries the transform's
+// fields, the applied gate and the provenance entry — and none of them when the gate is refused per frame.
+TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  auto const with = [](nlohmann::json time_domain) {
+    return nlohmann::json{{"time_domain", std::move(time_domain)}};
+  };
+  // The parser's refusals first, then the settings check's. The non-finite refusals (a NaN dtf_threshold or gate
+  // edge, a non-finite start or stop) are not reachable from JSON, which has no NaN or infinity literal.
+  std::vector<std::pair<nlohmann::json, std::string>> const refused{
+      {with(5), "time_domain is not an object"},
+      {with(nlohmann::json{{"mode", 5}}), "time_domain mode or window is not a string"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", "x"}}),
+       "time_domain kaiser_beta, velocity_factor or dtf_threshold is not a number"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"start", "x"}}), "time_domain start or stop is not a number"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"points", 1.5}}), "time_domain points is not an integer"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"points", 1}}), "time_domain points is not within 2-10001"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"points", 10002}}), "time_domain points is not within 2-10001"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"gate", 5}}), "time_domain gate is not an object"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"gate", nlohmann::json{{"on", true}, {"start", "x"}}}}),
+       "time_domain gate is not an object of the fields of doc/protocol.md#layer-2"},
+      {with(nlohmann::json{{"mode", "nope"}}),
+       "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"window", "nope"}}),
+       "time_domain window is not rect, hamming, hann or kaiser"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"kaiser_beta", -1}}),
+       "time_domain kaiser_beta is not a number of at least 0"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", 0}}),
+       "time_domain velocity_factor is not above 0 and at most 1"},
+      {with(nlohmann::json{{"mode", "bandpass"}, {"velocity_factor", 1.5}}),
+       "time_domain velocity_factor is not above 0 and at most 1"},
+      {with(nlohmann::json{{"mode", "bandpass"},
+                           {"gate", nlohmann::json{{"on", true}, {"start", 0}, {"stop", 1},
+                                                   {"shape", "nope"}, {"type", "bandpass"}}}}),
+       "time_domain gate shape is not rect, normal or wide"},
+      {with(nlohmann::json{{"mode", "bandpass"},
+                           {"gate", nlohmann::json{{"on", true}, {"start", 0}, {"stop", 1},
+                                                   {"shape", "rect"}, {"type", "nope"}}}}),
+       "time_domain gate type is not bandpass or notch"},
+  };
+  int id = 1;
+  for (auto const &[extra, message] : refused) {
+    nlohmann::json params{{"device", device}, {"stream", "spectrum"}};
+    for (auto const &[key, value] : extra.items()) {
+      params[key] = value;
+    }
+    manager->request(client, request(++id, "measure.set", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << params.dump();
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+  }
+}
+
+TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const first = wait_frame(*manager, client, [](nlohmann::json const &) { return true; });
+  ASSERT_TRUE(first.has_value());
+  // The sim VNA's grid step from its first frame: the gate has to sit inside the alias-free range 1/Δf.
+  auto const &axis_x = (*first)["x"];
+  ASSERT_TRUE(axis_x.contains("start") && axis_x.contains("stop") && axis_x.contains("count")) << axis_x.dump();
+  double const delta_f = (axis_x["stop"].get<double>() - axis_x["start"].get<double>()) /
+                         (axis_x["count"].get<int>() - 1);
+  double const alias_free = 1.0 / delta_f;
+  int id = 50;
+  // Band-pass without a gate: the header carries the transform's fields and no time_gate.
+  manager->request(client, request(++id, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"window", "rect"}}}}));
+  ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  auto const plain = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("time_domain") &&
+           !head["measure"].contains("time_gate");
+  });
+  ASSERT_TRUE(plain.has_value());
+  auto const &readout = (*plain)["measure"]["time_domain"];
+  EXPECT_EQ(readout["mode"], "bandpass");
+  EXPECT_EQ(readout["reason"], "");
+  EXPECT_TRUE(readout["warnings"].is_array());
+  EXPECT_EQ(readout["time"].size(), 1001U); // the default point count
+  EXPECT_TRUE(readout["distance"]["reflection"].is_array());
+  EXPECT_TRUE(readout["distance"]["transmission"].is_array());
+  EXPECT_TRUE(readout["channels"].contains("s11"));
+  EXPECT_TRUE(readout["faults"].is_object());
+  EXPECT_FALSE((*plain)["provenance"].contains("time_gate"));
+  // A valid gate: the header carries time_gate and the frame's provenance a time_gate table with the two edges.
+  nlohmann::json const gate{{"on", true}, {"start", 0.1 * alias_free}, {"stop", 0.2 * alias_free},
+                            {"shape", "rect"}, {"type", "bandpass"}};
+  manager->request(client, request(++id, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"gate", gate}}}}));
+  ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  auto const gated = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("time_gate");
+  });
+  ASSERT_TRUE(gated.has_value());
+  EXPECT_DOUBLE_EQ((*gated)["measure"]["time_gate"]["start"].get<double>(), 0.1 * alias_free);
+  EXPECT_DOUBLE_EQ((*gated)["measure"]["time_gate"]["stop"].get<double>(), 0.2 * alias_free);
+  auto const &prov = (*gated)["provenance"]["time_gate"];
+  ASSERT_TRUE(prov.is_object()) << prov.dump();
+  EXPECT_EQ(prov["columns"], nlohmann::json::array({"start", "stop"}));
+  ASSERT_EQ(prov["rows"].size(), 1U);
+  EXPECT_DOUBLE_EQ(prov["rows"][0][0].get<double>(), 0.1 * alias_free);
+  EXPECT_DOUBLE_EQ(prov["rows"][0][1].get<double>(), 0.2 * alias_free);
+  // An invalid gate (its stop below its start): the transform refuses it per frame, the header's reason says why, and
+  // neither time_gate nor the provenance entry appears.
+  nlohmann::json const bad_gate{{"on", true}, {"start", 0.2 * alias_free}, {"stop", 0.1 * alias_free},
+                                {"shape", "rect"}, {"type", "bandpass"}};
+  manager->request(client, request(++id, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"gate", bad_gate}}}}));
+  ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  auto const refused = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("time_domain") &&
+           !head["measure"]["time_domain"]["reason"].get<std::string>().empty();
+  });
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ((*refused)["measure"]["time_domain"]["reason"], "the gate's stop is not above its start");
+  EXPECT_FALSE((*refused)["measure"].contains("time_gate"));
+  EXPECT_FALSE((*refused)["provenance"].contains("time_gate"));
 }
 
 // The device id rule and the events the sim cannot raise: a manager over the evtest module alone, whose discovery lists

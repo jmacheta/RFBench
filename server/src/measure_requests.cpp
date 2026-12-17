@@ -802,7 +802,7 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &json, std::string &why) {
   measure::MeasurementSpec spec;
   constexpr std::string_view no_measurement =
-      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am";
+      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss";
   if (!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) ||
       !read_number(json, "start", spec.start) || !read_number(json, "stop", spec.stop) ||
       !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
@@ -825,7 +825,8 @@ std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &
   };
   if (!optional_number("gate_start", spec.gate_start) || !optional_number("gate_stop", spec.gate_stop) ||
       !optional_number("fundamental", spec.fundamental) || !optional_number("tone1", spec.tone1) ||
-      !optional_number("tone2", spec.tone2) || !optional_number("threshold", spec.threshold)) {
+      !optional_number("tone2", spec.tone2) || !optional_number("threshold", spec.threshold) ||
+      !optional_number("length", spec.length)) {
     why = no_measurement;
     return std::nullopt;
   }
@@ -1023,6 +1024,10 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
     number("frequency", measurement.frequency);
     number("vmax", measurement.vmax);
     number("vmin", measurement.vmin);
+  } else if (measurement.id == "cable_loss") {
+    number("start_loss", measurement.start_loss);
+    number("stop_loss", measurement.stop_loss);
+    number("per_metre", measurement.per_metre);
   }
   return out;
 }
@@ -1102,6 +1107,75 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
   }
   auto const &grid = std::get<device::Grid>(frame.x.points);
   return std::pair{grid.start, grid.stop};
+}
+
+/**
+ * The time domain of a measure.set request (doc/protocol.md#layer-2): its mode, window, time grid, velocity factor,
+ * distance-to-fault threshold and gate. This reads the fields and their types; check_time_domain refuses the values.
+ *
+ * @param json the time_domain object
+ * @param why the reason when it is refused
+ *
+ * @return the time domain, or nullopt with why set
+ */
+std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &json, std::string &why) {
+  measure::TimeDomainSpec spec;
+  if (!json.is_object()) {
+    why = "time_domain is not an object";
+    return std::nullopt;
+  }
+  if (!read_string(json, "mode", spec.mode) || !read_string(json, "window", spec.window)) {
+    why = "time_domain mode or window is not a string";
+    return std::nullopt;
+  }
+  if (!read_number(json, "kaiser_beta", spec.kaiser_beta) ||
+      !read_number(json, "velocity_factor", spec.velocity_factor) ||
+      !read_number(json, "dtf_threshold", spec.dtf_threshold)) {
+    why = "time_domain kaiser_beta, velocity_factor or dtf_threshold is not a number";
+    return std::nullopt;
+  }
+  auto const optional_number = [&json](char const *key, std::optional<double> &out) {
+    auto const found = json.find(key);
+    if (found == json.end() || found->is_null()) {
+      return true;
+    }
+    if (!found->is_number()) {
+      return false;
+    }
+    out = found->get<double>();
+    return true;
+  };
+  if (!optional_number("start", spec.start) || !optional_number("stop", spec.stop)) {
+    why = "time_domain start or stop is not a number";
+    return std::nullopt;
+  }
+  if (auto const points = json.find("points"); points != json.end()) {
+    if (!points->is_number_integer()) {
+      why = "time_domain points is not an integer";
+      return std::nullopt;
+    }
+    std::int64_t const value = points->get<std::int64_t>();
+    if (value < 2 || std::cmp_greater(value, measure::max_time_domain_points)) {
+      why = "time_domain points is not within 2-10001";
+      return std::nullopt;
+    }
+    spec.points = static_cast<std::uint32_t>(value);
+  }
+  if (auto const gate = json.find("gate"); gate != json.end() && !gate->is_null()) {
+    if (!gate->is_object()) {
+      why = "time_domain gate is not an object";
+      return std::nullopt;
+    }
+    measure::TimeGateSpec parsed_gate;
+    if (!read_bool(*gate, "on", parsed_gate.on) || !read_number(*gate, "start", parsed_gate.start) ||
+        !read_number(*gate, "stop", parsed_gate.stop) || !read_string(*gate, "shape", parsed_gate.shape) ||
+        !read_string(*gate, "type", parsed_gate.type)) {
+      why = "time_domain gate is not an object of the fields of doc/protocol.md#layer-2";
+      return std::nullopt;
+    }
+    spec.gate = parsed_gate;
+  }
+  return spec;
 }
 
 /**
@@ -1226,6 +1300,13 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       }
       settings.ripple.push_back(std::move(table.value()));
     }
+  }
+  if (auto const time_domain = params.find("time_domain"); time_domain != params.end() && !time_domain->is_null()) {
+    auto const spec = parse_time_domain(*time_domain, why);
+    if (!spec.has_value()) {
+      return std::nullopt;
+    }
+    settings.time_domain = spec.value();
   }
   if (!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
     why = "stop_on_fail is not a boolean";
@@ -1401,8 +1482,43 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 }
 
 /**
- * The `limits`, `ripple`, `delay` and `unwrap` fields of the `measure` header (doc/protocol.md#layer-2): the verdicts
- * of the limit lines and of the ripple tables, and the group delay and the unwrapped phase of every complex channel.
+ * The `time_domain` field of the `measure` header (doc/protocol.md#layer-2): the mode, the reason and warnings the
+ * transform carried, the time grid, the distance grid per channel kind, one response array per complex channel id and
+ * the distance-to-fault list per reflection channel, every number with six significant digits like `delay`.
+ *
+ * @param time_domain_result the time domain's result
+ *
+ * @return the object
+ */
+nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_result) {
+  nlohmann::json out{{"mode", time_domain_result.mode}, {"reason", time_domain_result.reason}, {"warnings", time_domain_result.warnings}};
+  out["time"] = limited_array(time_domain_result.time);
+  nlohmann::json distance = nlohmann::json::object();
+  for (auto const &[kind, values] : time_domain_result.distance) {
+    distance[kind] = limited_array(values);
+  }
+  out["distance"] = std::move(distance);
+  nlohmann::json channels = nlohmann::json::object();
+  for (auto const &[id, values] : time_domain_result.values) {
+    channels[id] = limited_array(values);
+  }
+  out["channels"] = std::move(channels);
+  nlohmann::json faults = nlohmann::json::object();
+  for (auto const &[id, list] : time_domain_result.faults) {
+    nlohmann::json entries = nlohmann::json::array();
+    for (auto const &fault : list) {
+      entries.push_back(nlohmann::json{{"distance", limited_json(fault.distance)}, {"level_db", limited_json(fault.level_db)}});
+    }
+    faults[id] = std::move(entries);
+  }
+  out["faults"] = std::move(faults);
+  return out;
+}
+
+/**
+ * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header (doc/protocol.md#layer-2):
+ * the verdicts of the limit lines and of the ripple tables, the group delay and the unwrapped phase of every complex
+ * channel, and the time domain's result with its gate.
  *
  * @param result the processor's result
  *
@@ -1412,6 +1528,14 @@ nlohmann::json vna_json(measure::Result const &result) {
   nlohmann::json out = nlohmann::json::object();
   if (result.limits.has_value()) {
     out["limits"] = limits_json(result.limits.value());
+  }
+  if (result.time_domain.has_value()) {
+    out["time_domain"] = time_domain_json(result.time_domain.value());
+    if (result.time_domain->gate.has_value()) {
+      // The gate is on: the header carries its interval so the readout corner badges it and the time view draws it.
+      out["time_gate"] =
+          nlohmann::json{{"start", result.time_domain->gate->start}, {"stop", result.time_domain->gate->stop}};
+    }
   }
   if (!result.delay.empty()) {
     // The group delay of every complex channel id, in seconds (doc/measurement.md#group-delay).

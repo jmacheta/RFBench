@@ -50,6 +50,17 @@
 
   const scheme_choices: SchemeChoice[] = ["auto", "light", "dark"];
   let cards = $derived(railCards(tiles, devices));
+  // The device's first Time domain tile, by address: its Distance switch and channel decide the unit and the distance
+  // rule the card's time boxes are typed in (doc/webui.md#vna-views).
+  const timeTiles = $derived.by(() => {
+    const out = new Map<string, Tile>();
+    for (const tile of tiles) {
+      if (tile.view === "vna_time" && !out.has(tile.device)) {
+        out.set(tile.device, tile); // the first in reading order
+      }
+    }
+    return out;
+  });
   // The address whose Open button is in flight and the refusal of one open, named by its address so that one card's
   // state never shows in another's.
   let opening = $state<string | null>(null);
@@ -129,7 +140,7 @@
       {#if card.open && card.id !== null}
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
-          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} />
+          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)} />
         {/key}
       {:else}
         <section class="card closed" class:rung={focusedAddress === card.address} data-address={card.address} aria-label="Device {card.name}">

@@ -213,6 +213,108 @@ trace processing, before the measurement, the trace math, the markers, the limit
 arrays — so all of them read the smoothed data, and a memory stores the smoothed frame. A smoothing other than 0 keeps
 layer 2 active like a marker does.
 
+## Time domain
+
+An S-parameter stream can be transformed into the time domain (the survey's "Time domain transform (TDR/TDT)" and
+"Time gating" rows, [research/measurements.md](research/measurements.md), whose algorithm column is the spec): with
+`time_domain` on, layer 2 transforms every complex channel of the processed frame and the frame's `measure` header
+carries the result (`time_domain`). The transform runs after the trace processing and before the smoothing, the
+measurement, the trace math, the markers, the limit lines, the ripple tables and the delay arrays, and a gate replaces
+the channel's S for all of them, as the ZNB's gate does. A `time_domain` mode other than `off` keeps layer 2 active
+like a marker does.
+
+`time_domain` is a stream setting: `{"mode", "window", "kaiser_beta", "start", "stop", "points",
+"velocity_factor", "dtf_threshold", "gate"}`, default off (`mode` `off`). A transform the grid refuses, and a gate the
+frame refuses, compute no response and carry their reason in `time_domain.reason`; the view shows that reason as its
+empty-state text ([web UI](webui.md#vna-views)), and the gate reaches the header and the provenance only once it is
+validated and applied.
+
+- **Mode.** `off`, `lowpass_impulse`, `lowpass_step` or `bandpass`.
+  - **Band-pass** transforms the windowed S over the measured band: the windowed spectrum, zero-padded to the next
+    power of two at least `max(4·N, points)`, inverse FFT, and the result is the magnitude of the complex impulse
+    response, linear, unit `""`, with a time resolution of about 1/span. The four times N — not the two a bare inverse
+    FFT needs — is what samples the impulse's main lobe eight times across, so the interpolation onto the output grid
+    reads a peak that falls between two samples of the transform's grid within 0.25 % (0.022 dB); the worst measured
+    over 20 sub-bin offsets was 0.206 % (0.018 dB) with the rectangular window, the other windows ≤ 0.07 %. The
+    spectrum starts at the sweep's first frequency, so the impulse of a delay τ appears at t = τ (the constant phase of
+    the first point does not move it).
+  - **Low-pass** needs a harmonic grid, f_k = k·Δf with the sweep's start equal to the step within 1 % of the step
+    (LibreVNA cannot sweep from 0, [research/measurements.md](research/measurements.md)'s gap row "Equal frequency
+    steps from DC-ish for TDR low-pass"); a grid that is not harmonic is refused with `low-pass needs start equal to
+    the frequency step`, never resampled silently. The DC point is extrapolated from the first two samples as the
+    VNAs do, in magnitude and phase apart: the magnitude linearly, max(0, 2·|S(Δf)| − |S(2Δf)|), the phase linearly
+    and then snapped to the nearest multiple of π, because the DC point is real — a complex-plane extrapolation of a
+    rotating phasor ramps the step for any cable longer than about 0.7 m at 10 MHz steps. The spectrum holds the
+    harmonics 1…N and their conjugate mirrors at the grid's end, zero-padded to the next power of two at least
+    `max(8·N, points)`, and the result is real: `lowpass_impulse` is the impulse response and `lowpass_step` its
+    cumulative sum, unit `""` — ρ for a reflection, 1 = full reflection. The eight times N oversamples the mirrored
+    spectrum the way the band-pass's four do the measured one: a reflection between two bins of the transform's grid
+    reads within 2 % (measured 1.7 % with the rectangular window), and the step of an open or a short holds ±ρ from
+    one point past its edge to the end of the range within 5 % for every window. The step's final value *is* the
+    extrapolated DC point, so it stays the reflection coefficient for any window.
+- **Window.** `rect`, `hamming`, `hann` or `kaiser` (with `kaiser_beta`, default 6), applied over the measured band
+  (low-pass: over 0…f_max as the right half of the symmetric window — weight 1 at DC, falling to the window's edge
+  value at the band edge, so the window never dips at the first harmonic). The inverse FFT is normalised by the sum of
+  the window's weights over the grid it feeds (band-pass: the N windowed bins; low-pass: the DC point once and each
+  harmonic with its mirror twice), so an impulse of |S| = 1 aligned with an output sample peaks at 1 for any window; a
+  rectangular window's weights are all 1, so its sum is the bin count and the result needs no further scaling. The
+  gate acts on the unwindowed response, so no window distorts the S it replaces.
+- **Time axis.** `start` and `stop` in s, default 0 to the alias-free range; `points` (2–10001, default 1001) the
+  grid's count. The alias-free range is 1/Δf = (N − 1)/span in both modes — the inverse FFT's period — and the grid
+  may start below 0, down to −1/(2Δf): the bins past the middle of the transform's grid map to negative times by the
+  periodicity (t + 1/Δf), so a grid that starts below 0 shows the left half of a response at t ≈ 0 whole. A time
+  outside [−1/(2Δf), 1/Δf] is refused with `time outside the alias-free range`. The result is evaluated on the grid by
+  a zero-padded FFT and a quadratic interpolation through the three samples of the transform's grid around each output
+  point, clamped at the grid's ends; the low-pass impulse of a causal system lies in [0, 1/(2Δf)). A reflection whose
+  delay falls between two output points is read where the grid puts it — the output grid is the user's, and a `points`
+  too small for the span shows a peak between two of its points as a low one.
+- **Distance.** `velocity_factor` (0 < vf ≤ 1, default 1): the distance is t·vf·c/2 for a reflection (S11, S22) and
+  t·vf·c for a transmission (S21, S12), c = 299792458 m/s. The header carries both distance grids and the UI chooses.
+- **Gate.** `time_domain.gate`: `{"on", "start", "stop", "shape", "type"}`. The gate is a window in the time domain on
+  the transformed response — on the **unwindowed** one: the unwindowed spectrum is inverse-FFTed, gated, and
+  transformed back to frequency, which replaces the channel's S for every later step, so no transform window distorts
+  the S the gate leaves. `shape` `rect` (hard edges), `normal` (weight 1 over the whole interval, tapering beyond each
+  edge with a rescaled Kaiser half-window, β = 6, of half the interval's width) or `wide` (the same, of the interval's
+  width); `type` `bandpass` keeps the interval, `notch` removes it. The gate may start below 0, down to −1/(2Δf), and
+  keeps the bins past the middle of the transform's grid at their negative times, the weight being the larger of the
+  positive-time and the negative-time window, so a tapered shape keeps its representative even where its taper gives a
+  small non-zero positive-time weight: a gate from −1 ns to +1 ns keeps a
+  reflection at t = 0 whole. A gate with stop ≤ start is refused with `the gate's stop is not above its start`, one
+  outside [−1/(2Δf), 1/Δf] with `the gate is outside the time range`; a refused gate replaces no channel and reaches
+  neither the header's `time_gate` nor the frame's provenance, which carry the gate only once it is applied. The
+  gate's edges decide what it keeps, not the bins: a reflection whose delay falls between two samples of the
+  transform's grid is kept or removed whole, its response back in frequency matching the ungated one of the reflection
+  it leaves within 0.2 dB over the middle 80 % of the band for every window and shape (measured worst 0.13 dB, the
+  rect shape), and a reflection 1 ns off-centre inside a 4 ns `normal` gate loses under 0.1 dB. The back transform's
+  edge effects: a hard-edged (rect) gate rings in frequency (its spectrum is a sinc); the `normal` and `wide` shapes
+  taper the edges to keep the back-transformed response free of that ringing, at the cost of a transition band at the
+  band edges (the research's "Kaiser-like edge shape").
+- **Distance to fault.** With `bandpass` on a reflection channel, the local maxima of the impulse magnitude on the
+  transform's own grid at or above `dtf_threshold` (dB re full reflection, default −30) inside [max(start, 0),
+  min(stop, 1/Δf − 3/span)] are listed in `time_domain.faults` per channel with their distance and level, up to ten,
+  highest first, and drawn as labelled marks on the time view. The list holds real reflections only: a candidate
+  within 10 resolution cells (10/span) of a stronger local maximum of the grid — in range or not, above the threshold
+  or not — is that one's window sidelobe unless it stands above the
+  stronger one's level by the window's peak sidelobe level — rect −13.3 dB, hamming −42.7, hann −31.5, Kaiser
+  −13.3 − 5.1·β re their peaks — plus a 0.5 dB tolerance for the grid's sampling of the sidelobe; the distance is
+  measured across the grid's wrap, so the negative-time sidelobes of the t ≈ 0 response — wrapped to the cells before
+  1/Δf, a few ns from the peak across the wrap — stay masked by that peak even when the search starts past it, and the
+  last three cells before 1/Δf are never searched at all. With the default threshold and every window, one reflection lists one fault, two reflections
+  20 dB apart and 1 m apart list two, and a reflection at t ≈ 0 lists itself and none of its wrap.
+  Each is refined by the parabola through the maximum and its two neighbours, so a fault between two samples of the
+  transform's grid reads at the parabola's vertex: its distance within 1 cm of the true delay's distance and its level
+  within 0.05 dB, where reading the higher sample alone would put it up to half a bin away and up to 0.5 dB low.
+
+A NaN point of a channel is treated as 0 after the window and the result warns `the channel <id> holds NaN points,
+treated as 0`; no NaN or Inf reaches the JSON. |S| slightly above 1 (the LibreVNA's noise) is carried as it is.
+
+The cost: the transform's FFTs per complex channel per frame — measured on this tree by calling it on a 4501-point
+channel 50 times, in the Debug build whose `-O0 -ftrivial-auto-var-init=pattern` dominates: 6.0 ms per channel for the
+band-pass with a rectangular window and 6.2 ms with a Kaiser one, 10.8 ms for the low-pass (its 8·N grid is the
+band-pass's twice over), and 15.2 ms for the band-pass with the gate on, whose second inverse FFT and forward FFT run
+beside the display's — under the server's mutex like the rest of layer 2; a VNA's four channels multiply it, and a VNA
+sweep runs at the IF bandwidth's rate, not a spectrum analyzer's.
+
 ## Memory traces
 
 A memory is a slot that holds a copy of one processed trace: the frame layer 2 processed for the client — after
@@ -325,13 +427,14 @@ without `dx` and `dy` (the last rule of [Markers](#markers)).
 ## Measurements
 
 A measurement is a function from the frames and its parameters to a result and warnings; it never changes device
-settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes ten — the analyzers' spectrum measurements
-and the zero-span measurements of the [survey](research/measurements.md), whose algorithm column is the spec — each one
-an `id` with its settings and result fields ([protocol](protocol.md#layer-2)): `channel_power` (channel power and its
-density), `aclr` (the adjacent channel leakage ratio), `obw` (the occupied bandwidth, in x % power or x dB down), `cnr`
-(C/N and C/N0), `harmonics` (the harmonics and THD), `toi` (the third-order intercept from two tones), `peak_table` (the
-N highest peaks), `burst` (the burst power and power versus time), `gate` (the mean, peak and minimum power inside a
-time gate) and `am` (the AM modulation depth).
+settings ([Rules that are fixed](#rules-that-are-fixed)). Layer 2 computes eleven — the analyzers' spectrum
+measurements, the zero-span measurements and the cable loss of the [survey](research/measurements.md), whose algorithm
+column is the spec — each one an `id` with its settings and result fields ([protocol](protocol.md#layer-2)):
+`channel_power` (channel power and its density), `aclr` (the adjacent channel leakage ratio), `obw` (the occupied
+bandwidth, in x % power or x dB down), `cnr` (C/N and C/N0), `harmonics` (the harmonics and THD), `toi` (the
+third-order intercept from two tones), `peak_table` (the N highest peaks), `burst` (the burst power and power versus
+time), `gate` (the mean, peak and minimum power inside a time gate), `am` (the AM modulation depth) and `cable_loss`
+(the one-way loss of a cable from its return loss).
 
 **The frame and the channel a measurement reads.** Every measurement reads the processed frame's first channel — the
 delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
@@ -464,6 +567,16 @@ modulation depth" ([research/measurements.md](research/measurements.md)); their 
   An envelope with fewer than two crossings carries no `frequency` and the warning `the envelope holds no two peaks`.
   `vmax` and `vmin` are the envelope's highest and lowest level in the channel's unit; an envelope of no level
   (Vmax + Vmin = 0) carries no `value` and the warning `the envelope is zero`.
+- **Cable loss** (`cable_loss`): the one-way loss of a cable ended in a short or open, read from its reflection S11
+  (or S22) — the survey's "Cable loss" row. The return loss RL = −20·log10|S11| dB, and a round trip loses twice the
+  cable loss, so the one-way loss is loss(f) = −10·log10|S11| dB, half the return loss. It reads the frame's first
+  channel like every measurement but needs a **complex** reflection channel — S11 or S22 — so it runs before the
+  real-channel and power-unit guards; any other channel carries `not a reflection`. A window of `start` and `stop`
+  both 0 reads as the whole span; a window outside the span carries `the window is outside the span`, and one that
+  lies partly outside it is clipped to the span — only the points inside the window carry a loss. `value` is the
+  mean loss over the window in dB, `start_loss` and `stop_loss` the loss at the window's first and last points, and
+  `per_metre` the mean loss per metre when `length` (above 0) is given. A zero or non-finite point carries no loss; a
+  window holding none carries `no points in the window`.
 
 ## Limit lines
 
@@ -715,11 +828,12 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 
 A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a
 [measurement](#measurements), a trace math, a [limit line](#limit-lines), a [ripple table](#ripple-limits), a
-[smoothing](#smoothing) other than 0 or a [delay aperture](#group-delay) other than the default ±2 points on a stream
+[smoothing](#smoothing) other than 0, a [time domain](#time-domain) other than `off` or a
+[delay aperture](#group-delay) other than the default ±2 points on a stream
 receives, for every used frame, its own frame in place of the device's: the
 [processed frame](#traces) and a `measure` field in the header with one entry per non-blank trace — its number, source,
 mode, average count and counts ("k of n sweeps") — the device trace mode, the trace math, the marker readouts, the
-`delay` and `unwrap` arrays and the `ripple` verdicts (protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
+`delay` and `unwrap` arrays, the `ripple` verdicts and, on a stream with a [time domain](#time-domain) other than `off`, the `time_domain` arrays and faults (protocol below). The top-level `trace_mode`, `average_count`, `count` and `sweeps` mirror the lowest-numbered non-blank
 trace. The readouts
 travel with the trace they were computed on, so a `latest` delivery that drops a frame drops its readouts with it. Every
 other client receives the device's frame as encoded once for all — an S-parameter stream is the exception: it processes
@@ -733,7 +847,8 @@ Processing runs in the device's frame event, for every frame the runner delivers
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
 of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, one
 per [limit line](#limit-lines), one per [ripple table](#ripple-limits), one per complex channel for the
-[smoothing](#smoothing) and the group delay when a processor runs, and one frame encoding. The `delay` arrays of a VNA
+[smoothing](#smoothing) and the group delay when a processor runs, one zero-padded FFT per complex channel for the
+[time domain](#time-domain) when its mode is other than `off`, and one frame encoding. The `delay` arrays of a VNA
 client add one JSON array per complex channel id to every used frame — at 4501 points and four channels they are the
 binary data's size in text; VNA sweeps run at the IF bandwidth's rate, not at a spectrum analyzer's. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
 device that carries a maximum, computed once for all clients. At 10001 points, one processing trace, average, three markers and the trace math stay within the

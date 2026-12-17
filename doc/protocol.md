@@ -42,7 +42,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "smoothing", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -176,9 +176,10 @@ without a `measure` header.
 | `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
 | `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
-| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": ..., ...}` with `id` one of `channel_power`, `aclr`, `obw`, `cnr`, `harmonics`, `toi`, `peak_table`, `burst`, `gate` or `am`, and that kind's fields — `start`, `stop` (the window's two edges in the frame's x unit, `channel_power`, `aclr` and `cnr`; a missing one reads as 0), `gate_start`, `gate_stop` (the gate's two edges in seconds for `gate`, a missing one reading as the whole window), `adjacent` (`aclr`: up to 4 `{"offset", "bandwidth"}` pairs, the offset the distance in the frame's x unit from the main channel's centre to the adjacent channel's centre, the bandwidth above 0), `mode` (`obw`: `percent` — the default — or `db_down`), `percent` (`obw`: within 0–100, default 99), `db_down` (`obw`: above 0, default 3), `noise_offset`, `noise_bandwidth` (`cnr`: the noise band's centre offset from the carrier's centre in the frame's x unit and its width in the same unit, above 0), `fundamental` (`harmonics`: the given fundamental in the frame's x unit; absent, the highest point), `count` (`harmonics`: within 2–10, default 5), `window` (`harmonics`, `toi`: the search half-width in the frame's x unit, at least 0, default 0: the point nearest the expected frequency), `tone1`, `tone2` (`toi`: the given tones in the frame's x unit; absent, the two highest peaks), `peaks` (`peak_table`: within 1–100, default 10), `threshold` (`peak_table`, `burst`: the level in the channel's unit; `peak_table`: absent, no threshold; `burst`: the absolute on/off threshold when present, else the level `db` below the peak), `db` (`burst`: the on/off threshold's drop below the peak in dB, a number of at least 0, default 3). A field that is no number, an `id` the server does not compute, or a value outside its kind's rule is refused with `bad_request` ([measurement](measurement.md#measurements)) |
+| `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": ..., ...}` with `id` one of `channel_power`, `aclr`, `obw`, `cnr`, `harmonics`, `toi`, `peak_table`, `burst`, `gate`, `am` or `cable_loss`, and that kind's fields — `start`, `stop` (the window's two edges in the frame's x unit, `channel_power`, `aclr`, `cnr` and `cable_loss`; a missing one reads as 0), `gate_start`, `gate_stop` (the gate's two edges in seconds for `gate`, a missing one reading as the whole window), `adjacent` (`aclr`: up to 4 `{"offset", "bandwidth"}` pairs, the offset the distance in the frame's x unit from the main channel's centre to the adjacent channel's centre, the bandwidth above 0), `mode` (`obw`: `percent` — the default — or `db_down`), `percent` (`obw`: within 0–100, default 99), `db_down` (`obw`: above 0, default 3), `noise_offset`, `noise_bandwidth` (`cnr`: the noise band's centre offset from the carrier's centre in the frame's x unit and its width in the same unit, above 0), `fundamental` (`harmonics`: the given fundamental in the frame's x unit; absent, the highest point), `count` (`harmonics`: within 2–10, default 5), `window` (`harmonics`, `toi`: the search half-width in the frame's x unit, at least 0, default 0: the point nearest the expected frequency), `tone1`, `tone2` (`toi`: the given tones in the frame's x unit; absent, the two highest peaks), `peaks` (`peak_table`: within 1–100, default 10), `threshold` (`peak_table`, `burst`: the level in the channel's unit; `peak_table`: absent, no threshold; `burst`: the absolute on/off threshold when present, else the level `db` below the peak), `db` (`burst`: the on/off threshold's drop below the peak in dB, a number of at least 0, default 3), `length` (`cable_loss`: the cable's length in m, above 0; absent, no per-metre result). A field that is no number, an `id` the server does not compute, or a value outside its kind's rule is refused with `bad_request` ([measurement](measurement.md#measurements)) |
 | `limits` | array, default empty: the stream's [limit lines](measurement.md#limit-lines), up to 8; each `{"id", "name", "kind", "points", "interp", "format", "unit", "channel", "trace_no", "relative", "reference"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `kind` `upper` or `lower`; `points` at least 2 `{"x", "y"}` numbers, the x strictly ascending and all finite; `interp` `lin` or `log` (linear in x, or in log x — `log` needs every x above 0), default `lin`; `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`: what an absolute line on a complex channel is evaluated in, in that format's unit — dB, °, s or none ([measurement](measurement.md#limit-lines)); `unit` the unit of the y values: the channel's unit for an absolute line on a real channel, `dB` for a relative one, the format's unit for a format line; `channel` (a channel of the stream; absent, the line applies to trace `trace_no`'s channel); `trace_no` (integer 1–6, default 1); `relative` (boolean, default false); `reference` (`ref_level` or the id of a marker of the stream, needed by a relative line) |
 | `smoothing` | number within 0–100, default 0: the moving average's aperture in % of the span on the complex points, 0 off ([measurement](measurement.md#smoothing)) |
+| `time_domain` | the stream's [time domain](measurement.md#time-domain) transform, or absent/`null` for none: `{"mode", "window", "kaiser_beta", "start", "stop", "points", "velocity_factor", "dtf_threshold", "gate"}` — `mode` `off` (the default), `lowpass_impulse`, `lowpass_step` or `bandpass`; `window` `rect` (the default), `hamming`, `hann` or `kaiser`; `kaiser_beta` a number of at least 0, default 6 (the `kaiser` window's β); `start`, `stop` the time grid's edges in s (default 0 to the alias-free range 1/Δf; `start` may go below 0, down to −1/(2Δf)); `points` an integer within 2–10001, default 1001; `velocity_factor` above 0 and at most 1, default 1 (for the distance); `dtf_threshold` a number, default −30 (the distance-to-fault threshold, dB re full reflection); `gate` `{"on", "start", "stop", "shape", "type"}` or `null`: `on` a boolean, `start`/`stop` the gate's edges in s (the gate may start below 0, down to −1/(2Δf)), `shape` `rect` (the default), `normal` (1 over the interval, rescaled Kaiser half-window edges of half the interval beyond each edge) or `wide` (the same, of the interval's width), `type` `bandpass` (the default) or `notch` ([measurement](measurement.md#time-domain)) |
 | `delay_aperture` | number above 0, default 2: the group delay aperture — points either side of each point, or with `delay_aperture_unit` `hz` a frequency span in Hz centered on each point; a `pts` aperture must be an integer of at least 1, a non-integer one refused with `delay_aperture is not an integer of at least 1`, and an `hz` aperture narrower than one point step is clamped to ±1 point ([measurement](measurement.md#group-delay)) |
 | `delay_aperture_unit` | `pts` (the default) or `hz`: what `delay_aperture` counts |
 | `ripple` | array, default empty: the stream's [ripple tables](measurement.md#ripple-limits), up to 8; each `{"id", "name", "trace_no", "format", "bands"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `trace_no` (integer 1–6, default 1); `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`; `bands` 1–64 `{"f1", "f2", "max"}` numbers, `f1 < f2` and all finite, the band's edges in the frame's x unit and `max` the ripple limit in the format's unit, at least 0 |
@@ -215,7 +216,7 @@ min_hold, view or blank`, `trace N: count is not within 2-10000`, `trace N: math
 MEM1–MEM4`, `trace N: the math names its own trace` and `marker M1: trace_no is not within 1-6` (N the
 trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
 for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power, aclr, obw,
-cnr, harmonics, toi, peak_table, burst, gate or am` (an unknown `id` and a field that is no number), `measurement: start is not a
+cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss` (an unknown `id` and a field that is no number), `measurement: start is not a
 number`, `measurement: stop is not a number`, `measurement: the channel's start is above its stop`,
 `measurement: gate_start is not a number`, `measurement: gate_stop is not a number`, `measurement:
 adjacent is not an array`, `measurement: an adjacent channel is not {offset, bandwidth} numbers`, `measurement: more
@@ -223,8 +224,8 @@ than 4 adjacent channels`, `measurement: an adjacent bandwidth is not above 0`, 
 channel`, `measurement: mode is not percent or db_down`, `measurement: percent is not within 0-100`, `measurement:
 db_down is not above 0`, `measurement: the noise bandwidth is not above 0`, `measurement: the noise band overlaps the
 carrier`, `measurement: count is not within 2-10`, `measurement: window is not a number of at least 0`,
-`measurement: toi needs both tones or none`, `measurement: peaks is not within 1-100` and `measurement: db is not a
-number of at least 0`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
+`measurement: toi needs both tones or none`, `measurement: peaks is not within 1-100`, `measurement: length is not above
+0` and `measurement: db is not a number of at least 0`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
 `a limit is not an object of the fields of doc/protocol.md#layer-2`, `limit L1: kind is not upper or lower`,
 `limit L1: interp is not lin or log`, `limit L1: a line needs at least 2 points`, `limit L1: a line holds more than
 256 points`, `limit L1: points are not {x, y} numbers`, `limit L1: the points are not ascending in x`, `limit L1: log interpolation needs points above 0`,
@@ -240,18 +241,31 @@ fields of doc/protocol.md#layer-2`, `ripple R1: trace_no is not within 1-6`, `ri
 delay, swr, mag, re, im or unwrap`, `ripple R1: a table needs at least one band`, `ripple R1: a table holds more than 64 bands`,
 `ripple R1: bands are not {f1, f2, max} numbers`, `ripple R1: a band needs f1 below f2`, `ripple R1: the max ripple is
 not a number of at least 0` and `ripple R1: band 1 is outside the span` (a band that does not overlap the device's last
-frame's x range, when that frame is known; R1 the table's id). The legacy fields keep their pre-Q7m checks: a `trace_mode` outside the four
+frame's x range, when that frame is known; R1 the table's id). The time_domain refusals read `time_domain is not an
+object`, `time_domain mode or window is not a string`, `time_domain kaiser_beta, velocity_factor or dtf_threshold is not
+a number`, `time_domain start or stop is not a number`, `time_domain points is not an integer`, `time_domain gate is not
+an object`, `time_domain gate is not an object of the fields of doc/protocol.md#layer-2`, `time_domain mode is not off,
+lowpass_impulse, lowpass_step or bandpass`, `time_domain window is not rect, hamming, hann or kaiser`, `time_domain
+kaiser_beta is not a number of at least 0`, `time_domain points is not within 2-10001`, `time_domain velocity_factor is
+not above 0 and at most 1`, `time_domain dtf_threshold is not a number`, `time_domain gate shape is not rect, normal or
+wide`, `time_domain gate type is not bandpass or notch` and `time_domain gate start or stop is not a number`. A frame
+the transform cannot carry — `low-pass needs start equal to the frequency step`, `time outside the alias-free range`,
+`the time stop is below its start`, `the gate's stop is not above its start`, `the gate is outside the time range` — is
+no refusal: it travels as the
+result's `reason` and the frame keeps its untransformed channels ([measurement](measurement.md#time-domain)). The legacy
+fields keep their pre-Q7m checks: a `trace_mode` outside the four
 names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
 instead. Settings whose traces are all `clear_write` or `blank`, without markers, without limit lines, without ripple
-tables, without a measurement, without `memory_math`, with a smoothing of 0 and the default delay aperture, end
-the processing: the client receives the
+tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
+delay aperture, end the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`,
 `next_peak`, `ndb`) still loads, one saved before Q6 (no `trace`, no `memory_math`) still loads, one saved before
-Q7m (no `traces`, no `trace_no`) still loads — its `trace_mode` and `average_count` set trace 1 — and one saved before
+Q7m (no `traces`, no `trace_no`) still loads — its `trace_mode` and `average_count` set trace 1 — one saved before
 Q9d (no `format`, no `ripple`, no `smoothing`, no `delay_aperture`) still loads — every line reads `logmag` and the
-delay aperture the default ±2 points.
+delay aperture the default ±2 points, and one saved before Q9i (no `time_domain`, no `cable_loss`) still loads — the
+time domain reads `off` and the measurement list has no `cable_loss`.
 
 ### Limit files
 
@@ -354,6 +368,10 @@ The header field `measure` of a processed frame:
               "warnings": []}],
  "delay": {"s11": [1.19e-9, 1.2e-9]},
  "unwrap": {"s11": [486.9, 487.2]},
+ "time_domain": {"mode": "bandpass", "reason": "", "warnings": [], "time": [0.0, 1.0e-9],
+                 "distance": {"reflection": [0.0, 0.15], "transmission": [0.0, 0.30]},
+                 "channels": {"s11": [0.0, 1.0]}, "faults": {"s11": [{"distance": 0.15, "level_db": -3.2}]}},
+ "time_gate": {"start": 0.2e-9, "stop": 0.6e-9},
  "limits": {"passed": false, "lines": [{"id": "L1", "name": "CISPR B QP", "passed": false, "worst_margin": -2.3,
                                         "worst_x": 100000000.0, "ranges": [[99800000.0, 100200000.0]], "unit": "dBm",
                                         "reason": ""},
@@ -390,7 +408,8 @@ The header field `measure` of a processed frame:
   `rise_points` and `fall_points` (one `{"x", "level"}` per 10 % and 90 % point of the first burst's rise and fall, the
   level in the channel's unit); `gate` — `peak` and `min`, the highest and the lowest level inside the gate, in the
   channel's unit; `am` — `frequency` (the modulation frequency, in Hz) and `vmax`, `vmin` (the envelope's highest and
-  lowest level, in the channel's unit).
+  lowest level, in the channel's unit); `cable_loss` — `start_loss` and `stop_loss` (the one-way loss at the window's
+  first and last points, in dB) and `per_metre` (the mean loss per metre, in dB/m, present only when `length` is given).
 - `count`: frames in the result since the restart; `sweeps`: sweeps since the restart by the sweep counter; `count` <
   `sweeps` means sweeps were missed. Both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, present only when it is not
@@ -415,6 +434,19 @@ The header field `measure` of a processed frame:
   complex channel id — the first channel with that id — the Phase view's unwrapped-phase data and what the `unwrap`
   limit and ripple lines evaluate; every number is written with six significant digits, and a point whose complex value
   is non-finite reads `"nan"`.
+- `time_domain`: present only when the settings carry a [time domain](measurement.md#time-domain) whose mode is other
+  than `off`; `mode` the mode that produced it, `reason` why the transform refused (empty when it computed — e.g.
+  `low-pass needs start equal to the frequency step`, `time outside the alias-free range`, `the time stop is below its
+  start`, `the gate's stop is not above its start`, `the gate is outside the time range`), `warnings` the reasons it
+  carried (e.g. `the channel s11
+  holds NaN points, treated as 0`), `time` the time grid in s (one per output point), `distance` the distance grid in m
+  keyed `reflection` and `transmission`, `channels` one response array per complex channel id and `faults` the
+  distance-to-fault list per reflection channel, each `{distance, level_db}` with the level in dB re full reflection.
+  Every number is written with six significant digits, like `delay`.
+- `time_gate`: present only when the time domain's gate validated and was applied — a gate the frame refuses reaches
+  neither this field nor the provenance; `start` and `stop` the gate's two edges in s. The readout corner badges it and
+  the time view draws it, and the frame's provenance carries the same interval as a `time_gate` table entry with the
+  columns `start` and `stop` ([measurement](measurement.md#time-domain)).
 - `ripple`: present only when the settings carry [ripple tables](measurement.md#ripple-limits); `passed` the overall
   verdict — true when every evaluated band passes — and `tables` one entry per table in order: `id`, `name`, and for an
   evaluated table `passed`, `unit` (the format's unit or the channel's) and `bands`, one entry per band in order with

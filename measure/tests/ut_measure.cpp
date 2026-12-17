@@ -1524,7 +1524,7 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   settings.traces[0].math = "";
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "sem", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
-            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate or am");
+            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
@@ -3120,6 +3120,687 @@ TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {
   ASSERT_TRUE(kept.has_value());
   auto const &untouched = std::get<std::vector<std::complex<float>>>(kept->frame->channels.front().data);
   EXPECT_DOUBLE_EQ(untouched[2].real(), 4.0);
+}
+
+// A frame of one complex channel on a harmonic grid f_k = (k+1)·Δf (k = 0..count−1), for the time domain's low-pass.
+std::shared_ptr<Frame const> harmonic_frame(std::vector<std::complex<float>> values, double delta_f,
+                                            std::string id = "s21") {
+  auto out = std::make_shared<Frame>();
+  out->stream = "spectrum";
+  out->sequence = 1;
+  out->settings_sequence = 1;
+  auto const count = static_cast<std::uint32_t>(values.size());
+  out->x = device::Axis{.points = device::Grid{.start = delta_f, .stop = delta_f * static_cast<double>(count),
+                                               .count = count},
+                        .unit = "Hz"};
+  out->channels.push_back(device::Channel{.id = std::move(id), .unit = "", .data = std::move(values)});
+  return out;
+}
+
+// The S of a delay line on the harmonic grid f_k = (k+1)·Δf: S_k = ρ·exp(−j·2π·mult·f_k·τ). mult 1 is a
+// transmission's one-way delay, mult 2 a reflection's round trip.
+std::vector<std::complex<float>> delay_line(double delta_f, double mult, double tau, double rho, std::size_t count) { // NOLINT(bugprone-easily-swappable-parameters): the four doubles are the grid step, the round-trip multiplier, the delay and the reflection coefficient
+  std::vector<std::complex<float>> values;
+  for (auto index : std::views::iota(0U, static_cast<std::uint32_t>(count))) {
+    double const freq = static_cast<double>(index + 1) * delta_f;
+    double const phase = -2.0 * std::numbers::pi * mult * freq * tau;
+    values.emplace_back(static_cast<float>(rho * std::cos(phase)), static_cast<float>(rho * std::sin(phase)));
+  }
+  return values;
+}
+
+// The Processor's result on a harmonic frame under a time domain setting.
+std::optional<rfbench::measure::Result> run_time_domain(rfbench::measure::TimeDomainSpec spec,
+                                                        std::shared_ptr<Frame const> const &input) {
+  Settings settings;
+  settings.time_domain = std::move(spec);
+  Processor processor{std::move(settings)};
+  return processor.process(input, schema(), 1);
+}
+
+TEST(Measure, ABandpassTransformOfADelayLinePeaksAtItsDelayWithBothDistances) {
+  // S21 = e^(−jωτ), τ = 25 ns on a 10 MHz harmonic grid: the band-pass impulse peaks at t = τ (output index 250
+  // of the 0…100 ns grid) with height 1, and the distance grid carries τ·c for the transmission and τ·c/2 for the
+  // reflection at that peak.
+  auto const delta_f = 1e7;
+  auto const tau = 25e-9;
+  auto const speed_of_light = 299792458.0;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at("s21");
+  auto const &time = result->time_domain->time;
+  auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
+  EXPECT_EQ(argmax, 250U);
+  EXPECT_NEAR(time[argmax], tau, 1e-10);
+  EXPECT_NEAR(values[argmax], 1.0, 1e-3);
+  EXPECT_NEAR(result->time_domain->distance.at("transmission")[argmax], tau * speed_of_light, 1e-6);
+  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], tau * speed_of_light / 2.0, 1e-6);
+}
+
+TEST(Measure, ABandpassPeakOfADelayBetweenTwoBinsReadsItsDelayAndLevel) {
+  // S21 = e^(−jωτ), τ = 20.1 ns: the transform's grid step is 12.2 ps, so the peak sits 0.6 of a bin past a sample.
+  // The displayed peak reads τ within one output point and its height within the half percent the quadratic
+  // interpolation states for a reflection between two bins.
+  auto const delta_f = 1e7;
+  auto const tau = 20.1e-9;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at("s21");
+  auto const &time = result->time_domain->time;
+  auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
+  EXPECT_EQ(argmax, 201U);
+  EXPECT_NEAR(time[argmax], tau, 1e-10);
+  EXPECT_NEAR(values[argmax], 1.0, 5e-3);
+}
+
+TEST(Measure, AMismatchOnAMatchedLinePeaksInBandpassAtTheRoundTrip) {
+  // S11 = Γ·e^(−j2ωτ) with Γ = 0.3 and the round trip 2τ = 2 ns, which falls 163.84 points into the transform's grid:
+  // the band-pass magnitude peaks at 2τ with height Γ and the distance grid carries 2τ·c/2 there. (The low-pass step
+  // settling at Γ is ALowpassStepOfAnOpenShortAndMismatchSettlesAtTheReflection.)
+  auto const delta_f = 1e7;
+  auto const tau = 1e-9;
+  auto const speed_of_light = 299792458.0;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at("s11");
+  auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
+  EXPECT_EQ(argmax, 20U);
+  EXPECT_NEAR(values[argmax], 0.3, 1.5e-3);
+  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], 2.0 * tau * speed_of_light / 2.0, 0.01);
+}
+
+TEST(Measure, AVelocityFactorScalesTheDistanceGrid) {
+  // With vf = 0.66 the transmission distance is τ·0.66·c and the reflection distance τ·0.66·c/2 — the factor 2
+  // between them the brief's S11/S21 distance rule.
+  auto const delta_f = 1e7;
+  auto const tau = 25e-9;
+  auto const speed_of_light = 299792458.0;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.velocity_factor = 0.66;
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const argmax = 250U;
+  EXPECT_NEAR(result->time_domain->distance.at("transmission")[argmax], tau * 0.66 * speed_of_light, 1e-6);
+  EXPECT_NEAR(result->time_domain->distance.at("reflection")[argmax], tau * 0.66 * speed_of_light / 2.0, 1e-6);
+}
+
+TEST(Measure, ALowpassImpulseOfAnOpenLinePeaksAtTheRoundTripDelay) {
+  // S11 = e^(−j2ωτ), τ = 1 ns: the low-pass impulse peaks at the round trip 2τ = 2 ns (output index 20) with
+  // height 1, the doc's normalisation.
+  auto const delta_f = 1e7;
+  auto const tau = 1e-9;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "lowpass_impulse";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 1.0, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at("s11");
+  auto const &time = result->time_domain->time;
+  auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
+  EXPECT_EQ(argmax, 20U);
+  EXPECT_NEAR(time[argmax], 2.0 * tau, 1e-10);
+  EXPECT_NEAR(values[argmax], 1.0, 1e-2);
+}
+
+TEST(Measure, ALowpassStepOfAnOpenShortAndMismatchSettlesAtTheReflection) {
+  // S11 = ρ·e^(−j2ωτ), τ = 1 ns: the step response settles at ρ — +1 for an open, −1 for a short, Γ for a
+  // mismatch. The linear DC extrapolation leaves it within a few percent for so small a Δf·τ.
+  auto const delta_f = 1e7;
+  auto const tau = 1e-9;
+  for (auto [rho, expected] : {std::pair{1.0, 1.0}, {-1.0, -1.0}, {0.3, 0.3}}) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "lowpass_step";
+    auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, rho, 2000), delta_f, "s11"));
+    ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const &values = result->time_domain->values.at("s11");
+    EXPECT_NEAR(values.back(), expected, 0.05);
+  }
+}
+
+TEST(Measure, ALowpassStepSettlesAtTheReflectionForEveryWindow) {
+  // The step's final value is the DC reflection ρ for every window: window[0] = 1 makes the un-normalised response's
+  // sum the DC point, so the window scales the impulse's peak but not where the step settles.
+  auto const delta_f = 1e7;
+  auto const tau = 1e-9;
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "lowpass_step";
+    spec.window = window;
+    auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
+    ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const &values = result->time_domain->values.at("s11");
+    EXPECT_NEAR(values.back(), 0.3, 0.05);
+  }
+}
+
+TEST(Measure, AWindowKeepsThePeakAndRectLeaksMoreThanHannOrKaiser) {
+  // A delay line in band-pass with each window: the peak stays at its delay with height 1, and the rectangular
+  // window's sidelobe skirt far from the peak stands above Hann's and Kaiser's. 25 ns falls on a point of the
+  // transform's grid and 20.1 ns between two of them, so every window is read between bins too.
+  auto const delta_f = 1e7;
+  auto sidelobe = [&](std::string window, double tau, std::size_t index, double height_tol) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "bandpass";
+    spec.window = std::move(window);
+    auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
+    EXPECT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const &values = result->time_domain->values.at("s21");
+    auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
+    EXPECT_EQ(argmax, index);
+    EXPECT_NEAR(values[argmax], 1.0, height_tol);
+    double max_side = 0;  // the skirt beyond the main lobe, in the far half of the range
+    for (std::size_t j = 500; j < values.size(); ++j) {
+      max_side = std::max(max_side, values[j]);
+    }
+    return max_side;
+  };
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    sidelobe(window, 25e-9, 250U, 1e-3);    // the delay on a point of the transform's grid
+    sidelobe(window, 20.1e-9, 201U, 5e-3);  // the delay between two of them
+  }
+  EXPECT_GT(sidelobe("rect", 25e-9, 250U, 1e-3), sidelobe("hann", 25e-9, 250U, 1e-3));
+  EXPECT_GT(sidelobe("rect", 25e-9, 250U, 1e-3), sidelobe("kaiser", 25e-9, 250U, 1e-3));
+}
+
+TEST(Measure, ANonHarmonicGridIsRefusedForLowpassButAcceptedForBandpass) {
+  // A grid whose start is not the step is refused for low-pass with its reason, and computed for band-pass.
+  auto const delta_f = 1e7;
+  auto const values = delay_line(delta_f, 1.0, 25e-9, 1.0, 2000);
+  auto const non_harmonic = [&](std::string id) {
+    auto out = std::make_shared<Frame>();
+    out->stream = "spectrum";
+    out->sequence = 1;
+    out->settings_sequence = 1;
+    auto const count = static_cast<std::uint32_t>(values.size());
+    out->x = device::Axis{.points = device::Grid{.start = 5e7, .stop = 5e7 + (delta_f * (count - 1)), .count = count},
+                          .unit = "Hz"};
+    out->channels.push_back(device::Channel{.id = std::move(id), .unit = "", .data = values});
+    return out;
+  };
+  rfbench::measure::TimeDomainSpec lowpass;
+  lowpass.mode = "lowpass_impulse";
+  auto refused = run_time_domain(lowpass, non_harmonic("s11"));
+  ASSERT_TRUE(refused.has_value() && refused->time_domain.has_value());
+  EXPECT_EQ(refused->time_domain->reason, "low-pass needs start equal to the frequency step");
+  EXPECT_TRUE(refused->time_domain->values.empty());
+  rfbench::measure::TimeDomainSpec bandpass;
+  bandpass.mode = "bandpass";
+  auto accepted = run_time_domain(bandpass, non_harmonic("s21"));
+  ASSERT_TRUE(accepted.has_value() && accepted->time_domain.has_value());
+  EXPECT_EQ(accepted->time_domain->reason, "");
+  EXPECT_FALSE(accepted->time_domain->values.empty());
+}
+
+TEST(Measure, ATimeBeyondTheAliasFreeRangeIsRefused) {
+  // A time grid whose stop is past the alias-free range 1/Δf = 100 ns is refused with its reason.
+  auto const delta_f = 1e7;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.stop = 2e-7;
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.0, 2000), delta_f, "s21"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  EXPECT_EQ(result->time_domain->reason, "time outside the alias-free range");
+  EXPECT_TRUE(result->time_domain->values.empty());
+}
+
+TEST(Measure, ATimeGridPastTheRangeOrDescendingIsRefused) {
+  // A start past the alias-free range 1/Δf = 100 ns is refused as out of range; a start above its stop with both inside
+  // the range is refused as an invalid interval.
+  auto const delta_f = 1e7;
+  auto const frame = harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.0, 2000), delta_f, "s21");
+  rfbench::measure::TimeDomainSpec past;
+  past.mode = "bandpass";
+  past.start = 2e-7; // past the 100 ns range, the stop defaults to it
+  auto first = run_time_domain(past, frame);
+  ASSERT_TRUE(first.has_value() && first->time_domain.has_value());
+  EXPECT_EQ(first->time_domain->reason, "time outside the alias-free range");
+  rfbench::measure::TimeDomainSpec descending;
+  descending.mode = "bandpass";
+  descending.start = 8e-8;
+  descending.stop = 2e-8; // both inside the range, but the start is above the stop
+  auto second = run_time_domain(descending, frame);
+  ASSERT_TRUE(second.has_value() && second->time_domain.has_value());
+  EXPECT_EQ(second->time_domain->reason, "the time stop is below its start");
+}
+
+TEST(Measure, ACableLossOfAHalfReflectionIsThreeDbAndPerMetreWithALength) {
+  // |S11| = 0.5 at every point: the one-way loss is −10·log10(0.5) = 3.01 dB over the whole span, and with a
+  // length the mean loss per metre.
+  auto const delta_f = 1e7;
+  auto const values = delay_line(delta_f, 1.0, 10e-9, 0.5, 2000);
+  Settings settings;
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0};
+  Processor processor{std::move(settings)};
+  auto result = processor.process(harmonic_frame(values, delta_f, "s11"), schema(), 1);
+  ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+  ASSERT_TRUE(result->measurement->value.has_value());
+  EXPECT_NEAR(*result->measurement->value, 3.0103, 1e-3);
+  EXPECT_NEAR(*result->measurement->start_loss, 3.0103, 1e-3);
+  EXPECT_NEAR(*result->measurement->stop_loss, 3.0103, 1e-3);
+  EXPECT_FALSE(result->measurement->per_metre.has_value());
+  Settings with_length;
+  with_length.measurement =
+      rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0, .length = 2.0};
+  Processor lengthened{std::move(with_length)};
+  auto per = lengthened.process(harmonic_frame(delay_line(delta_f, 1.0, 10e-9, 0.5, 2000), delta_f, "s11"), schema(), 1);
+  ASSERT_TRUE(per.has_value() && per->measurement.has_value());
+  ASSERT_TRUE(per->measurement->per_metre.has_value());
+  EXPECT_NEAR(*per->measurement->per_metre, 1.50515, 1e-3);
+}
+
+TEST(Measure, ACableLossOnATransmissionOrOutsideWindowCarriesAReason) {
+  // A transmission channel is not a reflection, and a window past the span holds no point: each carries its reason
+  // and no value.
+  auto const delta_f = 1e7;
+  auto const values = delay_line(delta_f, 1.0, 10e-9, 0.5, 2000);
+  Settings settings;
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0};
+  Processor processor{std::move(settings)};
+  auto result = processor.process(harmonic_frame(values, delta_f, "s21"), schema(), 1);
+  ASSERT_TRUE(result.has_value() && result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  ASSERT_FALSE(result->measurement->warnings.empty());
+  EXPECT_EQ(result->measurement->warnings.front(), "not a reflection");
+  Settings outside;
+  outside.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 1e12, .stop = 2e12};
+  Processor outside_proc{std::move(outside)};
+  auto out = outside_proc.process(harmonic_frame(values, delta_f, "s11"), schema(), 1);
+  ASSERT_TRUE(out.has_value() && out->measurement.has_value());
+  EXPECT_FALSE(out->measurement->value.has_value());
+  ASSERT_FALSE(out->measurement->warnings.empty());
+  EXPECT_EQ(out->measurement->warnings.front(), "the window is outside the span");
+}
+
+TEST(Measure, ACableLossLengthIsRefusedWhenNotAboveZero) {
+  Settings settings;
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "cable_loss", .start = 0, .stop = 0, .length = 0};
+  auto const why = rfbench::measure::check(settings, {"s11"});
+  ASSERT_TRUE(why.has_value());
+  EXPECT_EQ(*why, "measurement: length is not above 0");
+}
+
+TEST(Measure, TheTimeDomainFieldsAreChecked) {
+  // doc/protocol.md#layer-2: the settings check's refusal for each time_domain field; a band-pass with the default
+  // fields is valid.
+  Settings settings;
+  auto const refuse = [&](rfbench::measure::TimeDomainSpec const &time_domain) {
+    settings.time_domain = time_domain;
+    return rfbench::measure::check(settings, {"s11"}).value_or("");
+  };
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass"}), "");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bogus"}),
+            "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .window = "bogus"}),
+            "time_domain window is not rect, hamming, hann or kaiser");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .kaiser_beta = -1}),
+            "time_domain kaiser_beta is not a number of at least 0");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .points = 1}),
+            "time_domain points is not within 2-10001");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .points = 10002}),
+            "time_domain points is not within 2-10001");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .velocity_factor = 0}),
+            "time_domain velocity_factor is not above 0 and at most 1");
+  EXPECT_EQ(refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .velocity_factor = 2}),
+            "time_domain velocity_factor is not above 0 and at most 1");
+  EXPECT_EQ(
+    refuse(rfbench::measure::TimeDomainSpec{.mode = "bandpass", .dtf_threshold = std::numeric_limits<double>::quiet_NaN()}),
+    "time_domain dtf_threshold is not a number");
+  auto gated = rfbench::measure::TimeDomainSpec{.mode = "bandpass"};
+  gated.gate = rfbench::measure::TimeGateSpec{.shape = "bogus"};
+  EXPECT_EQ(refuse(gated), "time_domain gate shape is not rect, normal or wide");
+  gated.gate = rfbench::measure::TimeGateSpec{.type = "bogus"};
+  EXPECT_EQ(refuse(gated), "time_domain gate type is not bandpass or notch");
+}
+
+TEST(Measure, TwoFaultsAreListedByDistanceAndLevel) {
+  // S11 = 0.5·e^(−j2ωτ1) + 0.25·e^(−j2ωτ2) with the round trips 2τ1 = 20 ns and 2τ2 = 60 ns, both between two points
+  // of the transform's grid: the band-pass distance-to-fault lists the two impulses, highest level first, at their
+  // reflection distance 2τ·c/2 and level 20·log10|Γ|, each refined by the parabola through its peak.
+  auto const delta_f = 1e7;
+  auto const speed_of_light = 299792458.0;
+  auto first = delay_line(delta_f, 2.0, 10e-9, 0.5, 2000);
+  auto second = delay_line(delta_f, 2.0, 30e-9, 0.25, 2000);
+  for (std::size_t k = 0; k < first.size(); ++k) {
+    first[k] += second[k];
+  }
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.dtf_threshold = -13;
+  auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const found = result->time_domain->faults.find("s11");
+  ASSERT_TRUE(found != result->time_domain->faults.end());
+  ASSERT_EQ(found->second.size(), 2U);
+  EXPECT_GT(found->second[0].level_db, found->second[1].level_db);
+  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[1].distance, 60e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
+  EXPECT_NEAR(found->second[1].level_db, 20.0 * std::log10(0.25), 0.05);
+}
+
+TEST(Measure, ANanPointIsTreatedAsZeroAndWarned) {
+  // A NaN point does not poison the transform: it is 0 after the window, the result warns, and no NaN reaches the
+  // response.
+  auto const delta_f = 1e7;
+  auto values = delay_line(delta_f, 1.0, 25e-9, 1.0, 2000);
+  values[1000] = {std::numeric_limits<float>::quiet_NaN(), 0.0F};
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(values, delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  bool warned = false;
+  for (auto const &warning : result->time_domain->warnings) {
+    warned = warned || warning.find("NaN") != std::string::npos;
+  }
+  EXPECT_TRUE(warned);
+  auto const &values_out = result->time_domain->values.at("s11");
+  for (auto const value : values_out) {
+    EXPECT_TRUE(std::isfinite(value));
+  }
+}
+
+TEST(Measure, AnOverOneReflectionIsCarriedAsItIs) {
+  // The LibreVNA's noise can put |S11| slightly above 1; the transform carries it, not clamps it: the impulse of
+  // |S11| = 1.2 peaks at 1.2.
+  auto const delta_f = 1e7;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.2, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at("s11");
+  auto const peak = *std::ranges::max_element(values);
+  EXPECT_NEAR(peak, 1.2, 1e-2);
+}
+
+TEST(Measure, ABandpassGateKeepsOneReflectionAndANotchRemovesIt) {
+  // S11 = e^(−j2ωτ1) + e^(−j2ωτ2) with the round trips 2τ1 = 20 ns and 2τ2 = 60 ns, both between two points of the
+  // transform's grid: a band-pass gate on the first reflection leaves, back in frequency, the S of the first alone
+  // away from the band edges, and a notch gate removes the first, leaving the second's magnitude. The gate's edges,
+  // not the bins, decide what it keeps.
+  auto const delta_f = 1e7;
+  auto const first_reflection = delay_line(delta_f, 2.0, 10e-9, 1.0, 2000);  // the first reflection alone
+  auto const second_reflection = delay_line(delta_f, 2.0, 30e-9, 1.0, 2000);  // the second
+  auto input = first_reflection;
+  for (std::size_t k = 0; k < input.size(); ++k) {
+    input[k] += second_reflection[k];
+  }
+  auto const kept = [&input, delta_f](bool notch) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "bandpass";
+    spec.gate = rfbench::measure::TimeGateSpec{.on = true,
+                                               .start = 18e-9,
+                                               .stop = 22e-9,
+                                               .shape = "wide",
+                                               .type = notch ? "notch" : "bandpass"};
+    Settings settings;
+    settings.time_domain = spec;
+    Processor processor{std::move(settings)};
+    return processor.process(harmonic_frame(input, delta_f, "s11"), schema(), 1);
+  };
+  auto const bandpass_gated = kept(false);
+  ASSERT_TRUE(bandpass_gated.has_value());
+  auto const &bandpass_s = std::get<std::vector<std::complex<float>>>(bandpass_gated->frame->channels.front().data);
+  // Away from the band edges (the middle of the span), the gated S is the first reflection alone.
+  for (std::size_t k = 700; k < 1300; ++k) {
+    EXPECT_NEAR(bandpass_s[k].real(), first_reflection[k].real(), 0.01);
+    EXPECT_NEAR(bandpass_s[k].imag(), first_reflection[k].imag(), 0.01);
+  }
+  auto const notch_gated = kept(true);
+  ASSERT_TRUE(notch_gated.has_value());
+  auto const &notch_s = std::get<std::vector<std::complex<float>>>(notch_gated->frame->channels.front().data);
+  // The notch removed the first reflection: what is left is the second, |notch_s| ≈ |second_reflection| = 1.
+  for (std::size_t k = 700; k < 1300; ++k) {
+    EXPECT_NEAR(std::abs(notch_s[k]), 1.0, 0.05);
+  }
+}
+
+TEST(Measure, ALowpassStepOfAnOpenAndAShortHoldsAtTheReflectionForEveryWindow) {
+  // The low-pass step of an open (+1) and a short (−1) whose round trip is 20.3 ns — between two points of the
+  // transform's grid — holds the reflection for every window: within 5 % of ±1 from one point after the edge to the
+  // end of the range, and near 0 before it. Reading only the last sample cannot fail for a wrong window or DC
+  // extrapolation, so the whole trace is read (doc/measurement.md#time-domain).
+  auto const delta_f = 1e7;
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    for (auto [rho, expected] : {std::pair{1.0, 1.0}, {-1.0, -1.0}}) {
+      rfbench::measure::TimeDomainSpec spec;
+      spec.mode = "lowpass_step";
+      spec.window = window;
+      auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, rho, 2000), delta_f, "s11"));
+      ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+      auto const &values = result->time_domain->values.at("s11");
+      // The round trip 20.3 ns is output index 203 of the 0.1 ns grid; index 204 is one point past the edge.
+      for (std::size_t index = 0; index <= 202; ++index) {
+        EXPECT_NEAR(values[index], 0.0, 0.05) << window << " rho=" << rho << " index=" << index;
+      }
+      for (std::size_t index = 204; index < values.size(); ++index) {
+        EXPECT_NEAR(values[index], expected, 0.05) << window << " rho=" << rho << " index=" << index;
+      }
+    }
+  }
+}
+
+TEST(Measure, ALowpassImpulseBetweenTwoBinsReadsItsLevel) {
+  // A low-pass impulse whose round trip 2.0125 ns falls between two points of the transform's grid reads its level
+  // within 2 % for every window: the mirrored spectrum is zero-padded to four times its bins, as the band-pass is,
+  // so the quadratic interpolation reads a between-bin peak (doc/measurement.md#time-domain). The two-times padding
+  // the low-pass had read a half-bin reflection up to 26 % low.
+  auto const delta_f = 1e7;
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "lowpass_impulse";
+    spec.window = window;
+    spec.points = 10001;
+    auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 1.00625e-9, 1.0, 2000), delta_f, "s11"));
+    ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const &values = result->time_domain->values.at("s11");
+    auto const peak = *std::ranges::max_element(values);
+    EXPECT_NEAR(peak, 1.0, 0.02) << window;
+  }
+}
+
+TEST(Measure, ABandpassGateKeepsOneReflectionForEveryWindowAndShape) {
+  // The gate acts on the unwindowed response, so a band-pass gate around one reflection leaves, back in frequency,
+  // the S of that reflection alone for every window and every gate shape, within 0.2 dB over the middle 80 % of the
+  // band (doc/measurement.md#time-domain). With the transform window left in the gated S, a Hann or Kaiser window
+  // distorted it down to −32 dB at the band edges.
+  auto const delta_f = 1e7;
+  auto const first_reflection = delay_line(delta_f, 2.0, 10e-9, 1.0, 2000); // the round trip 20 ns, |S| = 1
+  auto input = first_reflection;
+  auto const second_reflection = delay_line(delta_f, 2.0, 30e-9, 1.0, 2000); // the round trip 60 ns
+  for (std::size_t k = 0; k < input.size(); ++k) {
+    input[k] += second_reflection[k];
+  }
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    for (const auto *const shape : {"rect", "normal", "wide"}) {
+      rfbench::measure::TimeDomainSpec spec;
+      spec.mode = "bandpass";
+      spec.window = window;
+      spec.gate = rfbench::measure::TimeGateSpec{
+          .on = true, .start = 18e-9, .stop = 22e-9, .shape = shape, .type = "bandpass"};
+      auto result = run_time_domain(spec, harmonic_frame(input, delta_f, "s11"));
+      ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+      ASSERT_TRUE(result->time_domain->gate.has_value()) << window << " " << shape; // the gate validated and applied
+      auto const &gated_s = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+      for (std::size_t k = 200; k < 1800; ++k) {
+        double const gated_db = 20.0 * std::log10(static_cast<double>(std::abs(gated_s[k])));
+        double const alone_db = 20.0 * std::log10(static_cast<double>(std::abs(first_reflection[k])));
+        EXPECT_NEAR(gated_db, alone_db, 0.2) << window << " " << shape << " k=" << k;
+      }
+    }
+  }
+}
+
+TEST(Measure, ANormalGateKeepsAReflectionOneNsOffCentre) {
+  // The `normal` gate shape is flat over its interval with Kaiser half-window edges beyond it, so a reflection 1 ns
+  // off-centre inside a 4 ns gate loses under 0.1 dB; the full Kaiser bell the shape was attenuated it 6.3 dB
+  // (doc/measurement.md#time-domain).
+  auto const delta_f = 1e7;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.gate =
+      rfbench::measure::TimeGateSpec{.on = true, .start = 18e-9, .stop = 22e-9, .shape = "normal", .type = "bandpass"};
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 9.5e-9, 1.0, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &gated_s = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  for (std::size_t k = 200; k < 1800; ++k) {
+    EXPECT_GE(20.0 * std::log10(static_cast<double>(std::abs(gated_s[k]))), -0.1) << "k=" << k;
+  }
+}
+
+TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
+  // Decision 5: the distance-to-fault list shows real reflections only — no window sidelobe of a stronger peak and
+  // nothing from the wrapped t < 0 response. One reflection at the default -30 dB threshold lists one fault for
+  // every window (doc/measurement.md#time-domain).
+  auto const delta_f = 1e7;
+  auto const speed_of_light = 299792458.0;
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "bandpass";
+    spec.window = window;
+    auto result =
+        run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, 0.5, 2000), delta_f, "s11"));
+    ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const found = result->time_domain->faults.find("s11");
+    ASSERT_TRUE(found != result->time_domain->faults.end()) << window;
+    ASSERT_EQ(found->second.size(), 1U) << window;
+    EXPECT_NEAR(found->second[0].distance, 20.3e-9 * speed_of_light / 2.0, 0.01) << window;
+    EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05) << window;
+  }
+}
+
+TEST(Measure, ATimeDomainListsBothFaultsTwentyDbApart) {
+  // Two reflections 20 dB apart and 1 m apart at the default threshold: both are listed (the second sits above the
+  // first's sidelobe floor plus the 0.5 dB tolerance), highest level first (doc/measurement.md#time-domain).
+  auto const delta_f = 1e7;
+  auto const speed_of_light = 299792458.0;
+  auto first = delay_line(delta_f, 2.0, 10e-9, 0.5, 2000); // the round trip 20 ns
+  auto second = delay_line(delta_f, 2.0, 13.335e-9, 0.05, 2000); // the round trip 26.67 ns, 1 m further
+  for (std::size_t k = 0; k < first.size(); ++k) {
+    first[k] += second[k];
+  }
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const found = result->time_domain->faults.find("s11");
+  ASSERT_TRUE(found != result->time_domain->faults.end());
+  ASSERT_EQ(found->second.size(), 2U);
+  EXPECT_GT(found->second[0].level_db, found->second[1].level_db);
+  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[1].distance, 26.67e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
+  EXPECT_NEAR(found->second[1].level_db, 20.0 * std::log10(0.05), 0.15);
+}
+
+TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
+  // The band-pass impulse of a reflection at t ≈ 0 — a connector, the sim's stopband — rings across the band edges,
+  // and its negative-time side wraps to the cells before 1/Δf. The skirt rule measures the distance across the grid's
+  // wrap, so those wrapped sidelobes stay masked by the t ≈ 0 peak: the list holds the reflection and nothing from
+  // its wrap (doc/measurement.md#time-domain). Before the wrap distance the same input listed six wrapped faults
+  // at 99.6–99.8 ns, −23…−29.5 dB.
+  auto const delta_f = 1e7;
+  auto const speed_of_light = 299792458.0;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 0.025e-9, 1.0, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const found = result->time_domain->faults.find("s11");
+  ASSERT_TRUE(found != result->time_domain->faults.end());
+  ASSERT_EQ(found->second.size(), 1U);
+  EXPECT_NEAR(found->second[0].distance, 0.05e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[0].level_db, 0.0, 0.05);
+}
+
+TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
+  // A reflection at exactly t = 0 — an open at the port plane, |S| = 1 over the band — peaks at the transform's
+  // first grid point. The candidate search admits it with the grid's wrap as its left neighbour, so the skirt rule
+  // masks the lobe's sidelobes, positive side and wrapped, and the list holds the reflection alone for every window
+  // (doc/measurement.md#time-domain). Before the fix the rectangular window listed ten faults and the other windows
+  // listed none, missing the reflection.
+  auto const delta_f = 1e7;
+  for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
+    rfbench::measure::TimeDomainSpec spec;
+    spec.mode = "bandpass";
+    spec.window = window;
+    auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 0.0, 1.0, 2000), delta_f, "s11"));
+    ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+    auto const found = result->time_domain->faults.find("s11");
+    ASSERT_TRUE(found != result->time_domain->faults.end()) << window;
+    ASSERT_EQ(found->second.size(), 1U) << window;
+    EXPECT_NEAR(found->second[0].distance, 0.0, 0.01);
+    EXPECT_NEAR(found->second[0].level_db, 0.0, 0.05);
+  }
+}
+
+TEST(Measure, AGateAcrossZeroKeepsAReflectionAtZeroWhole) {
+  // Decision 3: the gate may start below 0, down to -1/(2 Δf), and the bins past the middle of the transform map to
+  // negative time, so a gate from -1 ns to +1 ns keeps a reflection at t = 0 whole (doc/measurement.md#time-domain).
+  auto const delta_f = 1e7;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.gate = rfbench::measure::TimeGateSpec{
+      .on = true, .start = -1e-9, .stop = 1e-9, .shape = "rect", .type = "bandpass"};
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 0.0, 1.0, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  EXPECT_EQ(result->time_domain->reason, "");
+  ASSERT_TRUE(result->time_domain->gate.has_value());
+  auto const &gated_s = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  for (std::size_t k = 200; k < 1800; ++k) {
+    EXPECT_NEAR(20.0 * std::log10(static_cast<double>(std::abs(gated_s[k]))), 0.0, 0.3) << "k=" << k;
+  }
+}
+
+TEST(Measure, ATimeDomainMasksTheWrappedSkirtWhenTheSearchStartsPastTheTZeroLobe) {
+  // The skirt rule masks a candidate against every stronger local maximum of the grid, in range or not: with the
+  // search starting at 1 ns the t≈0 lobe's own peak — the grid's first point — is out of range, yet its wrapped
+  // skirt, the cells before 1/Δf, stays masked by it (doc/measurement.md#time-domain). Before the fix the same
+  // input listed eight faults: the 20 ns reflection plus seven phantom skirt peaks at −20.8…−29.4 dB.
+  auto const delta_f = 1e7;
+  auto const speed_of_light = 299792458.0;
+  auto values = delay_line(delta_f, 1.0, 0.0, 1.0, 2000); // a full reflection at t = 0, the port plane
+  auto fault = delay_line(delta_f, 2.0, 10e-9, 0.5, 2000); // a 0.5 reflection at the 20 ns round trip
+  for (std::size_t k = 0; k < values.size(); ++k) {
+    values[k] += fault[k];
+  }
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.start = 1e-9;
+  auto result = run_time_domain(spec, harmonic_frame(values, delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  EXPECT_EQ(result->time_domain->reason, "");
+  auto const found = result->time_domain->faults.find("s11");
+  ASSERT_TRUE(found != result->time_domain->faults.end());
+  ASSERT_EQ(found->second.size(), 1U);
+  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
+}
+
+TEST(Measure, ATaperedGateWithANegativeStartKeepsTheNegativeTimeRepresentative) {
+  // A gate that starts below 0 keeps the bins past the middle of the grid at their negative times, and the weight is
+  // the max of both windows: a wide gate's taper reaches past the middle with a small non-zero positive-time weight,
+  // and that weight alone would lose the negative-time representative inside the gate (doc/measurement.md#time-domain).
+  // A reflection at the 52 ns round trip — its negative-time representative −48 ns sits inside the wide gate
+  // [−49, +2] ns — comes back whole; before the max the same input lost it to −68.9…−38.9 dB.
+  auto const delta_f = 1e7;
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = "bandpass";
+  spec.gate = rfbench::measure::TimeGateSpec{
+      .on = true, .start = -49e-9, .stop = 2e-9, .shape = "wide", .type = "bandpass"};
+  auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 26e-9, 1.0, 2000), delta_f, "s11"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  EXPECT_EQ(result->time_domain->reason, "");
+  ASSERT_TRUE(result->time_domain->gate.has_value());
+  auto const &gated_s = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  for (std::size_t k = 700; k < 1300; ++k) {
+    EXPECT_NEAR(20.0 * std::log10(static_cast<double>(std::abs(gated_s[k]))), 0.0, 0.3) << "k=" << k;
+  }
 }
 
 TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {

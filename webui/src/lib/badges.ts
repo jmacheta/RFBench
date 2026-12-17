@@ -21,10 +21,11 @@ export interface BadgeState {
   input: InputBadge | null;
   limits: LimitsReport | null; // the newest frame's limit verdict, null when no frame carried one
   ripple: RippleReport | null; // the newest frame's ripple verdict, null when no frame carried one
+  gated: { start: number; stop: number } | null; // the newest frame's time gate interval in s, null when the gate is off
 }
 
 /** No badges at all. */
-export const no_badges: BadgeState = { overload: false, input: null, limits: null, ripple: null };
+export const no_badges: BadgeState = { overload: false, input: null, limits: null, ripple: null, gated: null };
 
 /** The hold of doc/webui.md#screens: a badge stays this long after the last frame that carried its flag. */
 export const badge_hold_ms = 1000;
@@ -71,6 +72,11 @@ function sameRipple(a: RippleReport | null, b: RippleReport | null): boolean {
   });
 }
 
+// Two gate intervals are the same when both edges match.
+function sameGate(a: { start: number; stop: number } | null, b: { start: number; stop: number } | null): boolean {
+  return a === b || (a !== null && b !== null && a.start === b.start && a.stop === b.stop);
+}
+
 /**
  * The badge state machine of one stream: `note` feeds it a frame header, the state shows while a deadline stands in
  * the future, and a timer re-checks the earliest deadline so a badge clears without a new frame.
@@ -81,6 +87,7 @@ export class BadgeHold {
   #input: InputBadge | null = null;
   #limits: LimitsReport | null = null;
   #ripple: RippleReport | null = null;
+  #gated: { start: number; stop: number } | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #emitted: BadgeState = no_badges;
   #emit: (state: BadgeState) => void;
@@ -115,6 +122,11 @@ export class BadgeHold {
     if (ripple !== null) {
       this.#ripple = ripple;
     }
+    const measure = (header as { measure?: { time_gate?: { start: number; stop: number } | null } }).measure;
+    if (measure !== undefined) {
+      // The server writes `time_gate` only while the gate is on, so a processed frame without it turns the badge off.
+      this.#gated = measure.time_gate ?? null;
+    }
     this.refresh();
   }
 
@@ -131,6 +143,7 @@ export class BadgeHold {
       input: now < this.#inputUntil ? this.#input : null,
       limits: this.#limits,
       ripple: this.#ripple,
+      gated: this.#gated,
     };
   }
 
@@ -141,7 +154,8 @@ export class BadgeHold {
       next.overload !== this.#emitted.overload ||
       !sameInput(next.input, this.#emitted.input) ||
       !sameLimits(next.limits, this.#emitted.limits) ||
-      !sameRipple(next.ripple, this.#emitted.ripple)
+      !sameRipple(next.ripple, this.#emitted.ripple) ||
+      !sameGate(next.gated, this.#emitted.gated)
     ) {
       this.#emitted = next;
       this.#emit(next);

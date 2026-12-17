@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
 import { SessionPool } from "./session.svelte";
+import { timeBoxRule } from "./vna";
 
 /** A frame header with the given extra fields. */
 function frame(extra: Record<string, unknown> = {}): DecodedFrame {
@@ -550,7 +551,16 @@ describe("measure header", () => {
     expect(parsed?.measurement?.value).toBeUndefined();
   });
   it("lists the measurements layer 2 computes, with their settings fields", () => {
-    expect(measurements.map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"]);
+    expect(measurements.map((descriptor) => descriptor.id)).toEqual([
+      "channel_power",
+      "aclr",
+      "obw",
+      "cnr",
+      "harmonics",
+      "toi",
+      "peak_table",
+      "cable_loss",
+    ]);
     expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
     expect(measurements.find((descriptor) => descriptor.id === "cnr")?.fields.map((field) => field.id)).toEqual([
       "start",
@@ -563,6 +573,14 @@ describe("measure header", () => {
       "count",
       "window",
     ]);
+    // The cable loss reads a complex reflection channel, so only an S-parameter stream lists it.
+    expect(measurements.find((descriptor) => descriptor.id === "cable_loss")?.fields.map((field) => field.id)).toEqual([
+      "start",
+      "stop",
+      "length",
+    ]);
+    expect(measurementsFor("Hz").map((descriptor) => descriptor.id)).not.toContain("cable_loss");
+    expect(measurementsFor("Hz", true).map((descriptor) => descriptor.id)).toContain("cable_loss");
   });
 });
 
@@ -1005,5 +1023,64 @@ describe("S-parameter formats and ripple", () => {
         tables: [{ id: "R3", name: "", reason: "", passed: false, unit: "", bands: [{ ...band(), passed: false, reason: "", measured: "inf" }] }],
       }),
     ).toBe("band 1 of R3 fails ∞");
+  });
+});
+
+describe("the time domain's distance and the cable loss", () => {
+  it("converts a typed distance to seconds with the velocity factor, and back", () => {
+    // A reflection's round trip 2·d/(vf·c) and a transmission's one-way d/(vf·c); vf 0.66, a 1 m cable.
+    expect(secondsOfDistance(1, 0.66)).toBeCloseTo((2 * 1) / (0.66 * speed_of_light), 15);
+    expect(secondsOfDistance(1, 0.66, false)).toBeCloseTo(1 / (0.66 * speed_of_light), 15);
+    expect(distanceOfSeconds(secondsOfDistance(1, 0.66), 0.66)).toBeCloseTo(1, 12);
+    expect(distanceOfSeconds(secondsOfDistance(2.5, 1, false), 1, false)).toBeCloseTo(2.5, 12);
+  });
+  it("converts the typed start and stop with the rule the Distance switch and channel give", () => {
+    // The boxes in metres follow the tile's Distance switch, and the rule the shown channel's kind gives: a 2 m
+    // reflection is the round trip 2·d/(vf·c), the same text on an S21 tile the one-way delay, half the seconds.
+    const reflection = timeBoxRule(true, "s11");
+    const transmission = timeBoxRule(true, "s21");
+    expect(secondsOfDistance(2, 0.66, reflection.reflection)).toBeCloseTo((2 * 2) / (0.66 * speed_of_light), 15);
+    expect(secondsOfDistance(2, 0.66, transmission.reflection)).toBeCloseTo(2 / (0.66 * speed_of_light), 15);
+    expect(distanceOfSeconds((2 * 2) / (0.66 * speed_of_light), 0.66, reflection.reflection)).toBeCloseTo(2, 12);
+  });
+  it("reads the time domain view's notice from the frame header", () => {
+    // The reason reads as the view's empty-state text, the warnings in the readout corner; a header without a time
+    // domain result reads empty (doc/webui.md#vna-views).
+    const readout: TimeDomainReadout = {
+      mode: "bandpass",
+      reason: "",
+      warnings: [],
+      time: [0, 1e-8],
+      distance: {},
+      channels: {},
+      faults: {},
+    };
+    const withTd = (time_domain: TimeDomainReadout | null): MeasureHeader => ({ traces: [], markers: [], time_domain });
+    expect(timeDomainNotice(null)).toEqual({ reason: "", warnings: [] });
+    expect(timeDomainNotice(undefined)).toEqual({ reason: "", warnings: [] });
+    expect(timeDomainNotice(withTd(null))).toEqual({ reason: "", warnings: [] });
+    expect(timeDomainNotice(withTd(readout))).toEqual({ reason: "", warnings: [] });
+    expect(timeDomainNotice(withTd({ ...readout, reason: "the gate's stop is not above its start" }))).toEqual({
+      reason: "the gate's stop is not above its start",
+      warnings: [],
+    });
+    expect(timeDomainNotice(withTd({ ...readout, warnings: ["a NaN point is treated as 0"] }))).toEqual({
+      reason: "",
+      warnings: ["a NaN point is treated as 0"],
+    });
+  });
+  it("shows the cable loss's result rows: the loss at both ends of the window and the loss per metre", () => {
+    expect(measurementRows(readout({ id: "cable_loss", unit: "dB", value: 3.0103, start_loss: 2.8, stop_loss: 3.2 }), "Hz", "dBm")).toEqual([
+      { label: "Loss at start", value: "2,80 dB" },
+      { label: "Loss at stop", value: "3,20 dB" },
+    ]);
+    expect(
+      measurementRows(readout({ id: "cable_loss", unit: "dB", value: 3.0103, start_loss: 2.8, stop_loss: 3.2, per_metre: 1.50515 }), "Hz", "dBm"),
+    ).toEqual([
+      { label: "Loss at start", value: "2,80 dB" },
+      { label: "Loss at stop", value: "3,20 dB" },
+      { label: "Loss per metre", value: "1,51 dB/m" },
+    ]);
+    expect(measurementRows(readout({ id: "cable_loss", unit: "dB", warnings: ["not a reflection"] }), "Hz", "dBm")).toEqual([]);
   });
 });

@@ -61,6 +61,12 @@ describe("parseQuantity", () => {
     expect(parsed("5µs", "s")).toBeCloseTo(5e-6, 15);
   });
 
+  it("re-commits the minus sign the UI renders", () => {
+    // commaNumber and formatSI render a minus as U+2212, so a box's own rendered value parses back.
+    expect(parsed("−30", "dBm")).toBe(-30);
+    expect(parsed("−1,5 ns", "s")).toBeCloseTo(-1.5e-9, 20);
+  });
+
   it("refuses text that is no quantity with its reason", () => {
     expect(refused("", "Hz")).toBe("not a number");
     expect(refused("abc", "Hz")).toBe("not a number");

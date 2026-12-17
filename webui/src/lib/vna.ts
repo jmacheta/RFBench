@@ -4,6 +4,7 @@
  * no Svelte, no canvas; complex data is re and im back to back, as `DecodedChannel` holds it.
  */
 
+import type { TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 
 /** The reference impedance the Smith chart and the impedance readout are normalised to. */
@@ -75,6 +76,20 @@ export function shownChannels(settings: Record<string, JsonValue>, channels: str
   }
   const fallback = channels.find((id) => isTransmission(id) === transmission) ?? channels[0];
   return fallback === undefined ? [] : [fallback];
+}
+
+/**
+ * The rule the time domain's boxes follow: the unit they are typed in and the distance rule that converts it. The unit
+ * is metres when the tile's Time domain view shows distance, else seconds; the rule is the reflection's round trip or
+ * the transmission's one-way delay from the shown channel's kind (doc/webui.md#vna-views, doc/measurement.md#time-domain).
+ *
+ * @param timeDistance whether the tile's time view shows distance
+ * @param channel the shown channel's id
+ *
+ * @return the unit and the rule
+ */
+export function timeBoxRule(timeDistance: boolean, channel: string): { unit: "s" | "m"; reflection: boolean } {
+  return { unit: timeDistance ? "m" : "s", reflection: !isTransmission(channel) };
 }
 
 /**
@@ -289,4 +304,42 @@ export function delayRange(delays: ArrayLike<number>, magnitudes: ArrayLike<numb
   const max = Math.max(...kept);
   const margin = (max - min) * 0.1 || 1;
   return { min, max: max + margin };
+}
+
+/**
+ * The x grid of the time domain view (doc/webui.md#vna-views): the server's time grid in s, or — when the view shows
+ * distance — the server's distance grid in m of the drawn channel's kind, the reflection grid for S11/S22 and the
+ * transmission grid for S21/S12. The browser computes no transform of its own.
+ *
+ * @param readout the frame's time domain result
+ * @param id the channel the tile draws
+ * @param distance whether the view shows metres
+ *
+ * @return the grid's values as the server wrote them, `"nan"` for a non-finite one
+ */
+export function timeAxis(readout: TimeDomainReadout, id: string, distance: boolean): (number | string)[] {
+  if (!distance) {
+    return readout.time;
+  }
+  return readout.distance[isTransmission(id) ? "transmission" : "reflection"] ?? readout.time;
+}
+
+/**
+ * The y values of the time domain view: the server's response of one channel, linear, or in dB re full reflection for
+ * a band-pass (doc/measurement.md#time-domain). A non-finite point reads NaN, and a dB of a non-positive response
+ * reads −∞, so neither reaches the plot as a number.
+ *
+ * @param readout the frame's time domain result
+ * @param id the channel the tile draws
+ * @param db whether the response is in dB
+ *
+ * @return the values, one per point of the time grid
+ */
+export function timeResponse(readout: TimeDomainReadout, id: string, db: boolean): Float64Array {
+  return Float64Array.from(readout.channels[id] ?? [], (value) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return Number.NaN;
+    }
+    return db ? (value > 0 ? 20 * Math.log10(value) : Number.NEGATIVE_INFINITY) : value;
+  });
 }

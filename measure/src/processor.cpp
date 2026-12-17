@@ -51,20 +51,6 @@ bool same_axis(device::Axis const &held, device::Axis const &other) {
 }
 
 /**
- * The number of points an x axis holds.
- *
- * @param axis the x axis
- *
- * @return the point count
- */
-std::uint64_t axis_points(device::Axis const &axis) {
-  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
-    return points->size();
-  }
-  return std::get<device::Grid>(axis.points).count;
-}
-
-/**
  * The channel set of a frame as one text: id, unit and complex or not of each channel.
  *
  * @param frame the frame
@@ -493,8 +479,59 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
 }
 
 /**
- * The checks of the VNA settings (doc/measurement.md#smoothing, #group-delay, #ripple-limits): the smoothing share, the
- * delay aperture with its span rule, and the ripple tables.
+ * The checks of the time domain settings (doc/measurement.md#time-domain): the mode, the window, the time grid's point
+ * count, the velocity factor and the gate's shape and type. The harmonic grid and the alias-free range depend on the
+ * frame and the transform refuses them per frame, not here.
+ *
+ * @param spec the time domain settings
+ *
+ * @return the first refusal, or nullopt
+ */
+std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
+  constexpr std::array modes{"off", "lowpass_impulse", "lowpass_step", "bandpass"};
+  constexpr std::array windows{"rect", "hamming", "hann", "kaiser"};
+  constexpr std::array shapes{"rect", "normal", "wide"};
+  constexpr std::array types{"bandpass", "notch"};
+  if (std::ranges::find(modes, std::string_view{spec.mode}) == modes.end()) {
+    return "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass";
+  }
+  if (std::ranges::find(windows, std::string_view{spec.window}) == windows.end()) {
+    return "time_domain window is not rect, hamming, hann or kaiser";
+  }
+  if (!std::isfinite(spec.kaiser_beta) || spec.kaiser_beta < 0) {
+    return "time_domain kaiser_beta is not a number of at least 0";
+  }
+  if ((spec.start.has_value() && !std::isfinite(spec.start.value())) ||
+      (spec.stop.has_value() && !std::isfinite(spec.stop.value()))) {
+    return "time_domain start or stop is not a number";
+  }
+  if (spec.points < 2 || spec.points > max_time_domain_points) {
+    return "time_domain points is not within 2-10001";
+  }
+  if (!std::isfinite(spec.velocity_factor) || spec.velocity_factor <= 0 || spec.velocity_factor > 1) {
+    return "time_domain velocity_factor is not above 0 and at most 1";
+  }
+  if (!std::isfinite(spec.dtf_threshold)) {
+    return "time_domain dtf_threshold is not a number";
+  }
+  if (spec.gate.has_value()) {
+    TimeGateSpec const &gate = spec.gate.value();
+    if (std::ranges::find(shapes, std::string_view{gate.shape}) == shapes.end()) {
+      return "time_domain gate shape is not rect, normal or wide";
+    }
+    if (std::ranges::find(types, std::string_view{gate.type}) == types.end()) {
+      return "time_domain gate type is not bandpass or notch";
+    }
+    if (!std::isfinite(gate.start) || !std::isfinite(gate.stop)) {
+      return "time_domain gate start or stop is not a number";
+    }
+  }
+  return std::nullopt;
+}
+
+/**
+ * The checks of the VNA settings (doc/measurement.md#smoothing, #group-delay, #ripple-limits, #time-domain): the
+ * smoothing share, the delay aperture with its span rule, the ripple tables and the time domain.
  *
  * @param settings the settings to check
  * @param window the device's last frame window, nullopt when none is known
@@ -515,6 +552,11 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
   if (settings.delay_aperture.hz && window.has_value() &&
       settings.delay_aperture.value > (window->second - window->first)) {
     return "delay aperture is wider than the span";
+  }
+  if (settings.time_domain.has_value()) {
+    if (auto const why = check_time_domain(settings.time_domain.value()); why.has_value()) {
+      return why;
+    }
   }
   return check_ripple(settings.ripple, window);
 }
@@ -595,9 +637,11 @@ bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
     return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty();
   });
+  bool const time_domain_on =
+      settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
          !settings.limits.empty() || settings.smoothing > 0 || !settings.ripple.empty() ||
-         settings.delay_aperture != DelayAperture{};
+         settings.delay_aperture != DelayAperture{} || time_domain_on;
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -759,6 +803,34 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       }
     }
     result.frame = std::move(processed);
+  }
+  // The time domain transform and gate (doc/measurement.md#time-domain): the transform's result for the header's
+  // `time_domain`, and — with the gate on — the gated response back in frequency, replacing each complex channel's S
+  // before the smoothing, the measurement, the math, the markers, the limit lines, the ripple tables and the memory read
+  // them, as the ZNB's gate does.
+  if (current.time_domain.has_value() && current.time_domain->mode != "off") {
+    std::vector<std::optional<std::vector<std::complex<float>>>> gated;
+    TimeDomainResult const time_domain_result = time_domain_of(*result.frame, *current.time_domain, gated);
+    if (time_domain_result.gate.has_value()) {
+      auto gated_frame = std::make_shared<device::Frame>(*result.frame);
+      std::size_t complex_index = 0;
+      for (auto &channel : gated_frame->channels) {
+        if (!std::holds_alternative<std::vector<std::complex<float>>>(channel.data)) {
+          continue;
+        }
+        if (complex_index < gated.size() && gated[complex_index].has_value()) {
+          channel.data = gated[complex_index].value();
+        }
+        ++complex_index;
+      }
+      // The frame's provenance says the gate is on: a `time_gate` entry carrying the gate's two edges in seconds,
+      // as the task and doc/measurement.md#time-domain ask (doc/protocol.md#layer-2).
+      TimeGateSpec const &gate = time_domain_result.gate.value();
+      gated_frame->provenance.emplace_back("time_gate",
+                                           device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});
+      result.frame = std::move(gated_frame);
+    }
+    result.time_domain = time_domain_result;
   }
   // The smoothing rewrites every complex channel before the measurement, the math, the markers, the limit lines, the
   // ripple tables and the delay arrays read them (doc/measurement.md#smoothing).

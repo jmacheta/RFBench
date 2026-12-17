@@ -64,7 +64,8 @@ export type QuantityResult = { ok: true; value: number } | { ok: false; reason: 
  * @return the value, or the reason the text is no quantity of this unit
  */
 export function parseQuantity(text: string, unit: string): QuantityResult {
-  const trimmed = text.trim().replaceAll(",", ".");
+  // U+2212 as well: the UI renders a minus as U+2212 (commaNumber), so a rendered value re-commits.
+  const trimmed = text.trim().replaceAll(",", ".").replaceAll("−", "-");
   const match = quantity_number.exec(trimmed);
   if (match === null) {
     return { ok: false, reason: "not a number" };
