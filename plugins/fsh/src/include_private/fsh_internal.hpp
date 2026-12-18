@@ -148,6 +148,19 @@ inline std::vector<std::string_view> split(std::string_view text, char separator
   }
 }
 
+/**
+ * Whether a FORM ASC trace reply holds all 631 values: an empty or short reply is the trace register not
+ * filled yet — the first sweep after INIT:CONT ON or a settings change fills it over about a second (M42, M43) —
+ * and the network analyzer's watch asks again (§2d).
+ *
+ * @param reply the trace reply without its terminator
+ *
+ * @return true when the reply holds exactly 631 comma-separated values
+ */
+inline bool nan_trace_complete(std::string_view reply) {
+  return !trim(reply).empty() && split(reply, ',').size() == static_cast<std::size_t>(trace_points);
+}
+
 // A number the way the FSH's SCPI answers it, without a leading '+'; nullopt when the text is no number.
 inline std::optional<double> parse_number(std::string_view text) {
   text = trim(text);
@@ -573,7 +586,7 @@ private:
   device::Result<void> start_nan_measurement(device::Sink &sink);
   device::Result<void> poll_nan_continuous(device::Sink &sink);
   device::Result<void> poll_nan_status(device::Sink &sink);
-  std::optional<device::Result<std::string>> ask_nan_trace(device::Sink &sink, char const *query);
+  std::optional<device::Result<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);
   device::Result<void> finish_nan_measurement(device::Sink &sink, Pending &measurement, std::string const &reply_text);
   [[nodiscard]] static device::Result<device::Frame> nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes,
                                                                   std::vector<float> phases, WallTime start, WallTime end);

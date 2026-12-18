@@ -826,11 +826,20 @@ constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
 // The network analyzer's continuous watch: the FSH sweeps with INIT:CONT ON and every pass reads its newest
 // magnitudes and phases; the mode check ran in acquire.
-// The network analyzer's trace query: an empty reply is the trace register not filled yet after INIT:CONT ON or a
-// settings change (the spectrum watch's degenerate-block rule, §2d step 4, M42); ask again within the reply limit.
-// Nothing ends the pass with the call; a close error fails it.
-std::optional<Result<std::string>> FshDevice::ask_nan_trace(Sink &sink, char const *query) {
+/**
+ * The frame's two traces of §2d, asked until both are complete: an empty or short reply is the trace register
+ * not filled yet after INIT:CONT ON or a settings change (§2d step 4's rule for the spectrum watch, M42, M43),
+ * and when TRACE2 comes back short the magnitudes go too, so one frame's two traces come from one fill of the
+ * register, within the one 5 s limit of the pair.
+ *
+ * @param sink the pass's sink; its stop reasons end the call, and nothing ends the pass with an error
+ *
+ * @return nullopt when a stop ended the pass, the TRACE1 and TRACE2 replies when both are complete, otherwise
+ * the error of the query or the timeout of the pair's 5 s limit
+ */
+std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
   auto const start = std::chrono::steady_clock::now();
+  std::optional<std::string> magnitudes;
   for (;;) {
     if (auto const stop = continuous_stop(sink); stop.has_value()) {
       if (!stop->has_value()) {
@@ -838,13 +847,29 @@ std::optional<Result<std::string>> FshDevice::ask_nan_trace(Sink &sink, char con
       }
       return std::nullopt; // the stop ended the pass; the call ends with Ok
     }
-    auto reply = scpi.query(query);
+    if (!magnitudes.has_value()) {
+      auto reply = scpi.query("TRAC:DATA? TRACE1");
+      if (!reply.has_value()) {
+        return std::unexpected(lift(reply.error()));
+      }
+      if (nan_trace_complete(*reply)) {
+        magnitudes = std::move(*reply);
+      } else if (std::chrono::steady_clock::now() - start >= reply_limit) {
+        return std::unexpected(Error{.code = Code::timeout, .message = "fsh: no trace within 5 s", .id = ""});
+      } else {
+        std::this_thread::sleep_for(poll_interval);
+        continue;
+      }
+    }
+    auto reply = scpi.query("TRAC:DATA? TRACE2");
     if (!reply.has_value()) {
       return std::unexpected(lift(reply.error()));
     }
-    if (!trim(*reply).empty()) {
-      return *reply;
+    if (nan_trace_complete(*reply)) {
+      return std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)};
     }
+    // The register was cleared after the magnitudes were read: the pair must come from one fill, so both are asked again.
+    magnitudes.reset();
     if (std::chrono::steady_clock::now() - start >= reply_limit) {
       return std::unexpected(Error{.code = Code::timeout, .message = "fsh: no trace within 5 s", .id = ""});
     }
@@ -877,25 +902,18 @@ Result<void> FshDevice::acquire_nan_continuous(Sink &sink) {
     if (auto const waited = wait_sweep_window(sink, nan_settings.sweep_time_s); waited.has_value()) {
       return *waited;
     }
-    auto magnitudes = ask_nan_trace(sink, "TRAC:DATA? TRACE1");
-    if (!magnitudes.has_value()) {
+    auto traces = ask_nan_trace_pair(sink);
+    if (!traces.has_value()) {
       return {}; // the stop ended the pass (§2d)
     }
-    if (!magnitudes->has_value()) {
-      return fail_acquire(magnitudes->error(), sink);
+    if (!traces->has_value()) {
+      return fail_acquire(traces->error(), sink);
     }
-    auto phases = ask_nan_trace(sink, "TRAC:DATA? TRACE2");
-    if (!phases.has_value()) {
-      return {}; // the stop ended the pass (§2d)
-    }
-    if (!phases->has_value()) {
-      return fail_acquire(phases->error(), sink);
-    }
-    auto mag = parse_fsh_trace(**magnitudes);
+    auto mag = parse_fsh_trace(traces->value().first);
     if (!mag.has_value()) {
       return fail_acquire(mag.error(), sink);
     }
-    auto phase = parse_fsh_trace(**phases);
+    auto phase = parse_fsh_trace(traces->value().second);
     if (!phase.has_value()) {
       return fail_acquire(phase.error(), sink);
     }

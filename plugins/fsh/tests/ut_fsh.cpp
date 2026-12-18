@@ -448,6 +448,7 @@ struct FakeState {
   std::string mode = "SAN";
   std::map<std::string, std::string> answers; // the reply by command, with its newline
   bool real32 = false;
+  std::deque<std::string> trace1_script; // replies TRAC:DATA? TRACE1 gives before the default one, with newlines
 };
 
 // 631 values of one text, comma separated, as the ASCII trace answers.
@@ -486,7 +487,12 @@ public:
     } else if (line == "SYST:ERR?") {
       replies.emplace_back("0,\"No error\"\n");
     } else if (line == "TRAC:DATA? TRACE1") {
-      replies.push_back(state->real32 ? real32_block() : ascii_trace("-10"));
+      if (!state->trace1_script.empty()) {
+        replies.push_back(state->trace1_script.front());
+        state->trace1_script.pop_front();
+      } else {
+        replies.push_back(state->real32 ? real32_block() : ascii_trace("-10"));
+      }
     } else if (line == "TRAC:DATA? TRACE2") {
       replies.push_back(ascii_trace("0"));
     } else if (auto const found = state->answers.find(line); found != state->answers.end()) {
@@ -3458,6 +3464,34 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   EXPECT_EQ(done.error().code, Code::device_error) << done.error().message;
   EXPECT_NE(done.error().message.find("TRACE1"), std::string::npos) << done.error().message;
   EXPECT_NE(done.error().message.find("the no-value sentinel"), std::string::npos) << done.error().message;
+}
+
+// A short TRACE1 reply — the trace register still filling after INIT:CONT ON (M43) — is asked again and the
+// watch delivers a complete frame, not the device error the short reply used to end the call with (§2d).
+TEST(Fsh, ANetworkAnalyzerWatchAsksAgainAfterAShortTraceReply) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  std::string short_trace;
+  for (int i = 0; i < 212; ++i) {
+    short_trace += (i == 0 ? "-90.5" : ",-90.5");
+  }
+  short_trace += "\n";
+  state->trace1_script = {std::move(short_trace)}; // the first reply is the partial fill, the next the complete one
+  auto const mark = session.log().size();
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << (done.has_value() ? "" : done.error().message);
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames[0].stream, "s_parameters");
+  EXPECT_EQ(frames[0].channels[0].id, Id{"s12"});
+  auto const &data = std::get<std::vector<std::complex<float>>>(frames[0].channels[0].data);
+  ASSERT_EQ(data.size(), 631U);
+  EXPECT_EQ(session.log().count_writes("TRAC:DATA? TRACE1\n", "", mark), 2) << "the short reply was asked again";
+  EXPECT_EQ(session.log().count_writes("TRAC:DATA? TRACE2\n", "", mark), 1);
 }
 
 // ---- P7b review fixes: the mode flows on a scripted FSH ----

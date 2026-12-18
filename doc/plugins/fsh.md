@@ -525,8 +525,9 @@ at the watch's start, the wait of one sweep time + 100 ms, the `stamp`), one mea
 - The status poll (the watch): `STAT:QUES?;:STAT:QUES:POW?` and the 11 fields of the network analyzer settings query in one line — 13 values (§2). The flags go to `last_flags`,
   the settings to the plugin's copy and, when they differ, to `sink.changed` with the sequence raised for the `shapes_data` ones. A front-panel change of
   `MEAS:FUNC:SEL` changes the channel set: the schema rebuilds and `sink.schema_changed()` follows, as a unit change does in `SAN`.
-- The frame: `TRAC:DATA? TRACE1` (the 631 magnitudes in dB) then `TRAC:DATA? TRACE2` (the 631 phases in degrees), both parsed by `parse_fsh_trace`; an empty reply is
-  the trace register not filled yet after `INIT:CONT ON` or a settings change (M42) — the watch asks again within the 5 s reply limit, as the spectrum watch's step 4 does;
+- The frame: `TRAC:DATA? TRACE1` (the 631 magnitudes in dB) then `TRAC:DATA? TRACE2` (the 631 phases in degrees), both parsed by `parse_fsh_trace`; an empty or short reply is
+  the trace register not filled yet after `INIT:CONT ON` or a settings change (M42, M43) — the watch asks again within the 5 s reply limit, as the spectrum watch's step 4 does;
+  when `TRACE2` comes back short the magnitudes go with it and both are asked again, so one frame's two traces come from one fill of the register;
   a value with |v| above 1e37 — the no-value sentinel (M33) — is `Error{Code::device_error}` naming it. The channel is the selection's: `s12` or `s22`, the data
   `std::polar(10^(magnitude/20), phase·π/180)` per point — the complex linear S-parameter of device model §5, unit `""` — and `x` the window at the start
   (`Grid{center − span/2, center + span/2, 631}` in Hz; a zero span from the front panel: `Grid{0, sweep_time, 631}` in s, as in `SAN`). The stream is `s_parameters`.
@@ -797,7 +798,21 @@ and `TRAC:DATA? TRACE2`. Per write: the entries' commands and one network analyz
   measurement in between and probe 5's continuous-state write left the window; whether the measurement or the selection re-derives it was not isolated. The
   plugin reads the settings back after every write, so its copy, the schema and the frames follow the device. At the moved window the watch's first
   `TRAC:DATA? TRACE1` answered empty lines for about 1.1 s — five empty replies over six queries, within the 5 s limit's re-ask, as the spectrum watch's step 4 does — before the data
-  arrived (M42).
+  arrived (M42). The trigger was isolated on 2026-12-18 (M44): the window re-derives on every `SOUR:TG:AUTO ON` write — the plugin writes it unchecked at every
+  measurement and watch start (§2d) — while bare `*CLS;:INIT;*OPC` cycles and the other measurement-start writes leave it.
+- **The first sweep fills the trace register** (bench FSH20 V3.50, 2026-12-18, raw-SCPI probes; M43). After `INIT:CONT ON` in `NAN` the register answers empty
+  for about 0.6 s and then short non-empty replies whose count follows the fill, and the fill runs over about 2 s whatever the reported `SWE:TIME`: at the
+  span 3.22 GHz window with 0.403 s reported, 0 values at t=0 and 0.55 s, 422 at 0.87 s and 631 at 2.17 s; the failing frame test's watch queried at T + 0.1 s
+  and got 212 values (211 in the second failing run of the same day). Each short reply is a single `\n`-terminated line holding exactly the filled values — a
+  raw capture read 5461 bytes with its one newline at the last byte, holding the 422 filled values — so the device answers the partial trace and no read cuts
+  it. After the first fill the register stays at 631 and updates in place — no further short reply in 80 s of queries — and a short reply therefore only ever
+  means the register is filling.
+- **The thru's depression at ≈1563.5 MHz** (bench FSH20 V3.50, 2026-12-18, raw-SCPI and plugin probes; M45). The `fsh_input_10db` thru carries a smooth
+  depression centred at ≈1563.5 MHz — fixed in absolute frequency over four different measurement windows and both the raw-SCPI and the plugin paths
+  (48 single measurements, minimum ≈−15.7 dB against medians of −9.5 to −9.9 dB, 5.8–6.2 dB deep, the extent below 1 dB of the run's median 260–490 MHz as
+  the window gives, the phase passing smoothly through it). A measurement shows it only when its window contains the frequency: the thru test's spread reads
+  over 6 dB when the re-derived window (M44) contains it and 0.27–0.51 dB when it does not; M37's 0.27 dB spread of 2026-12-15 shows no depression, its
+  window not recorded. Whether the depression is the cabling, the instrument or a signal from outside is the owner's to check.
 - **The calibration state** (bench FSH20 V3.50, 2026-12-15, raw-SCPI probes; M37, M38). The bench unit runs its
   factory calibration: `CAL:MODE?` answers `0` (no user calibration) in every state; `CAL:STAT?` answers `NORM` after a
   sweep in the current settings, the session log has it answer ~10 s after a mode switch without one, and probe 5's
@@ -952,6 +967,9 @@ of a marker action there is rejected with §2c's message; `mode`, `options`, `po
 | M40 | The continuous sweep in `NAN`: `INIT:CONT ON` and the trace updated between reads; `INIT:CONT OFF` when already off is accepted and logs nothing (the −200 reads that followed it in probes 4–5 were stale entries of the preceding lines, M32) (raw-SCPI probes, bench 2026-12-15) | `AFshDeliversANetworkAnalyzerFrame` | §3, §5 |
 | M41 | The window after a single measurement: the read-back after the `MEAS:FUNC:SEL S22` write showed a moved window in the frame test's two runs (100 kHz–2.05 GHz and 449.95 MHz–1.55 GHz); the S22 writes with no measurement in between left it (raw hardware-test recordings, bench 2026-12-15) | `AFshDeliversANetworkAnalyzerFrame`, `AFshWritesAndReadsBackTheNetworkAnalyzerSettings` (their select writes run it; the read-back follows the device) | §3 |
 | M42 | The trace right after `INIT:CONT ON` in `NAN`: five empty `TRAC:DATA? TRACE1` replies over six queries and about 1.1 s before the data arrived, at the 5 s limit's re-ask (raw hardware-test recording, bench 2026-12-15) | `AFshDeliversANetworkAnalyzerFrame` (its watch runs the re-ask) | §2d, §3 |
+| M43 | The trace register during the first sweep after `INIT:CONT ON` in `NAN` (raw-SCPI probes, bench 2026-12-18): empty replies for ~0.6 s, then short non-empty ones whose count follows the fill — at the span 3.22 GHz window with `SWE:TIME` 0.403 s reported: 0 values at t=0 and 0.55 s, 422 at 0.87 s, 631 at 2.17 s; the failing frame test's watch queried at T + 0.1 s and got 212 values (211 in another run). Each short reply is one `\n`-terminated line holding exactly the filled values (a raw capture read 5461 bytes with its one newline at the last byte, holding the 422 filled values), so the device answers the partial trace, not a read that cuts it; after the first fill the register stays at 631 and updates in place (no short reply in 80 s of queries) | `AFshDeliversANetworkAnalyzerFrame` (its watch re-asks) | §2d, §3 |
+| M44 | The NAN window re-derives on every `SOUR:TG:AUTO ON` write (raw-SCPI probes, bench 2026-12-18): the plugin writes it unchecked at every measurement and watch start (§2d), so each measurement runs under a re-derived window — across consecutive cycles the span toggled between the full range and 100 MHz around the unchanged center, while twelve bare `*CLS;:INIT;*OPC` cycles left it and `FORM ASC`, `MEAS:FORM MPH` and `INIT:CONT OFF` each left it alone; this isolates M41's open question | the NAN tests (their measurements run the write) | §2d, §3 |
+| M45 | The thru's depression at ≈1563.5 MHz (raw-SCPI and plugin probes, bench 2026-12-18): a smooth depression centred at ≈1563.5 MHz, fixed in absolute frequency over four measurement windows and both paths (48 single measurements; minimum ≈−15.7 dB against medians of −9.5 to −9.9 dB, 5.8–6.2 dB deep, the extent below 1 dB of the run's median 260–490 MHz as the window gives, the phase passing smoothly through it); a measurement shows it only when its window contains the frequency — the thru test's spread reads over 6 dB when the re-derived window (M44) contains it and 0.27–0.51 dB when it does not; M37's 0.27 dB spread of 2026-12-15 shows no depression, its window not recorded; the owner checks the cabling | `AFshMeasuresTheThruOfTheTrackingGenerator` (its spread depends on the re-derived window) | §3, §5 |
 
 ### Unit tests (suite `Fsh`, `rfbench_ut_fsh`)
 
