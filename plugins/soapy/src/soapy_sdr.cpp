@@ -6,7 +6,6 @@
 #include <SoapySDR/Errors.h>
 #include <SoapySDR/Types.hpp>
 
-#include <array>
 #include <atomic>
 #include <complex>
 #include <exception>
@@ -334,11 +333,10 @@ public:
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: deactivateStream failed: "} + failure.what(), .id = ""}};
     }
   }
-  StreamRead read_stream(void *stream, void *buffer, std::size_t num_elems, long timeout_us) override { // NOLINT(bugprone-easily-swappable-parameters): the two void* parameters are the stream handle and the read buffer; the interface of soapy_api.hpp fixes them and every call names them
-    std::array<void *, 1> buffs = {buffer}; // NOLINT(misc-const-correctness): readStream takes void** and writes the samples into the buffers
+  StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) override { // NOLINT(bugprone-easily-swappable-parameters): the two pointer parameters are the stream handle and the buffer list; the interface of soapy_api.hpp fixes them and every call names them
     int flags = 0;
     long long time_ns = 0;
-    int const result = device->readStream(static_cast<SoapySDR::Stream *>(stream), buffs.data(), num_elems, flags, time_ns, timeout_us);
+    int const result = device->readStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, time_ns, timeout_us);
     return StreamRead{.result = static_cast<long>(result), .flags = flags, .time_ns = time_ns};
   }
   long long stream_time_ns(void *stream) override {

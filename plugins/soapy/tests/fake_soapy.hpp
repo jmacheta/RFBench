@@ -25,16 +25,23 @@ namespace rfbench::plugins::soapy::fake {
 
 namespace s = rfbench::plugins::soapy;
 
-// One logged call: the method name and the direction it was made with (-1 when the method takes none).
+// The channel value a call that takes none carries.
+inline constexpr std::size_t no_channel = ~std::size_t{0};
+
+// One logged call: the method name, the direction it was made with (-1 when the method takes none) and the channel
+// argument it was made with (no_channel when the method takes none).
 struct Call {
   std::string method;
   int direction;
+  std::size_t channel = no_channel;
 };
 
-// The format and kwargs one setup_stream call carried, so a test can check skipCal and the wire format.
+// The format, kwargs and channel set one setup_stream call carried, so a test can check skipCal, the wire format and
+// the channels the stream runs on.
 struct SetupCall {
   std::string format;
   std::map<std::string, std::string> kwargs;
+  std::vector<std::size_t> channels;
 };
 
 struct Fake {
@@ -115,6 +122,16 @@ struct Fake {
   int activate_count = 0;         // activate_stream calls so far
   std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
   bool cs16_stream = false;       // set by the latest setup_stream, so read() fills the buffer the way the module does
+  // The channel set of the latest setup_stream: read() fills one buffer per channel, each with its own tone.
+  std::vector<std::size_t> stream_channels;
+  // The second stream channel's own tone (MIMO): a different bin and amplitude, so a test can tell the two channels'
+  // frames apart. The first channel keeps tone_bin/tone_amplitude; set_gain/set_antenna do not touch the answers below.
+  std::int64_t second_tone_bin = 8;
+  double second_tone_amplitude = 0.5;
+  // Per-channel answers for the MIMO read-back check: a channel without an entry answers the shared value, so a test
+  // can make the two channels' read-backs differ (a write then reads back coerced with the first channel's value).
+  std::map<std::size_t, double> gain_answers;
+  std::map<std::size_t, std::string> antenna_answers;
   long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
 
   void reset() {
@@ -183,6 +200,11 @@ struct Fake {
     activate_count = 0;
     last_setup_format.clear();
     cs16_stream = false;
+    stream_channels.clear();
+    second_tone_bin = 8;
+    second_tone_amplitude = 0.5;
+    gain_answers.clear();
+    antenna_answers.clear();
     stream_time_ns = 1000000000;
   }
 
@@ -240,13 +262,18 @@ struct Fake {
     iio_attrs.clear();
   }
 
-  void log(std::string method, int direction) {
+  void log(std::string method, int direction, std::size_t channel = no_channel) {
     std::scoped_lock const lock{mutex};
-    call_log.push_back(Call{.method = std::move(method), .direction = direction});
+    call_log.push_back(Call{.method = std::move(method), .direction = direction, .channel = channel});
   }
   [[nodiscard]] std::vector<Call> calls() const {
     std::scoped_lock const lock{mutex};
     return call_log;
+  }
+  // The setup_stream calls recorded, in order.
+  [[nodiscard]] std::vector<SetupCall> setup_calls() const {
+    std::scoped_lock const lock{mutex};
+    return setups;
   }
   // True when any logged call was made with the transmit direction.
   [[nodiscard]] bool saw_tx() const {
@@ -272,15 +299,17 @@ struct Fake {
     }
     return true;
   }
-  void record_setup(std::string const &format, std::map<std::string, std::string> const &kwargs) {
+  void record_setup(std::string const &format, std::map<std::string, std::string> const &kwargs,
+                    std::vector<std::size_t> const &channels) {
     std::scoped_lock const lock{mutex};
-    setups.push_back(SetupCall{.format = format, .kwargs = kwargs});
+    setups.push_back(SetupCall{.format = format, .kwargs = kwargs, .channels = channels});
     last_setup_format = format;
     cs16_stream = format == "CS16"; // the module's CS16 path memcpy's raw int16 I/Q pairs (PlutoSDR_Streaming.cpp:401-404)
+    stream_channels = channels;
   }
 
-  // read_stream: fills the buffer with the generated tone, or scripts an overflow or a blocked read.
-  s::StreamRead read(void *buffer, std::size_t num_elems, long timeout_us) {
+  // read_stream: fills every channel's buffer with the generated tone, or scripts an overflow or a blocked read.
+  s::StreamRead read(void *const *buffs, std::size_t num_elems, long timeout_us) {
     std::unique_lock lock{mutex};
     ++read_count;
     int const count = read_count;
@@ -299,34 +328,43 @@ struct Fake {
     double const block_start_s = static_cast<double>(stream_time_ns) / 1e9;
     double const rate = sample_rate > 0 ? sample_rate : 1.0;
     bool const burst_on = burst_reads == 0 || count <= static_cast<int>(burst_reads);
-    auto amplitude_at = [&](std::size_t sample) {
+    auto amplitude_at = [&](std::size_t sample, double base) {
       double const envelope = tone_amplitude_mod > 0
                                   ? 1.0 + tone_amplitude_mod * std::cos(two_pi * tone_mod_rate_hz *
                                                                         (block_start_s + static_cast<double>(sample) / rate))
                                   : 1.0;
-      return tone_amplitude * (burst_on ? envelope : 0.0);
+      return base * (burst_on ? envelope : 0.0);
     };
     if (cs16_stream) {
       // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
-      auto *out16 = static_cast<std::int16_t *>(buffer);
+      auto *out16 = static_cast<std::int16_t *>(buffs[0]);
       double const dc = dc_amplitude * full_scale;
       for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
         double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-        double const amplitude = amplitude_at(sample);
+        double const amplitude = amplitude_at(sample, tone_amplitude);
         out16[2 * sample] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::cos(phase) + dc + ni * full_scale));
         out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::sin(phase) + nq * full_scale));
       }
     } else {
-      auto *out = static_cast<std::complex<float> *>(buffer);
-      for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
-        double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
-        double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
-        double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-        double const amplitude = amplitude_at(sample);
-        out[sample] = std::complex<float>(static_cast<float>(amplitude * std::cos(phase) + dc_amplitude + ni),
-                                          static_cast<float>(amplitude * std::sin(phase) + nq));
+      std::size_t const buffers = stream_channels.empty() ? 1 : stream_channels.size();
+      for (std::size_t const channel : std::views::iota(std::size_t{0}, buffers)) {
+        if (buffs[channel] == nullptr) {
+          continue; // the plugin passed no buffer for this channel
+        }
+        auto *out = static_cast<std::complex<float> *>(buffs[channel]);
+        // Each channel carries its own tone: the first the script's, the second its own, so a test can tell them apart.
+        std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
+        double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
+        for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
+          double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
+          double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
+          double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
+          double const amplitude = amplitude_at(sample, base);
+          out[sample] = std::complex<float>(static_cast<float>(amplitude * std::cos(phase) + dc_amplitude + ni),
+                                            static_cast<float>(amplitude * std::sin(phase) + nq));
+        }
       }
     }
     // The fake's stream clock: every block covers num_elems samples at the current sample rate.
@@ -376,95 +414,97 @@ public:
     fake().log("num_channels", direction);
     return fake().num_channels;
   }
-  s::SoapyRangeList frequency_range(int direction, std::size_t) override {
-    fake().log("frequency_range", direction);
+  s::SoapyRangeList frequency_range(int direction, std::size_t channel) override {
+    fake().log("frequency_range", direction, channel);
     return fake().frequency_range;
   }
-  s::SoapyRangeList sample_rate_range(int direction, std::size_t) override {
-    fake().log("sample_rate_range", direction);
+  s::SoapyRangeList sample_rate_range(int direction, std::size_t channel) override {
+    fake().log("sample_rate_range", direction, channel);
     return fake().sample_rate_range;
   }
-  s::SoapyRangeList bandwidth_range(int direction, std::size_t) override {
-    fake().log("bandwidth_range", direction);
+  s::SoapyRangeList bandwidth_range(int direction, std::size_t channel) override {
+    fake().log("bandwidth_range", direction, channel);
     return fake().bandwidth_range;
   }
-  s::SoapyRange gain_range(int direction, std::size_t) override {
-    fake().log("gain_range", direction);
+  s::SoapyRange gain_range(int direction, std::size_t channel) override {
+    fake().log("gain_range", direction, channel);
     return fake().gain_range;
   }
-  s::SoapyRange gain_range(int direction, std::size_t, std::string const &element) override {
-    fake().log("gain_range_element", direction);
+  s::SoapyRange gain_range(int direction, std::size_t channel, std::string const &element) override {
+    fake().log("gain_range_element", direction, channel);
     auto const found = fake().gain_element_ranges.find(element);
     return found != fake().gain_element_ranges.end() ? found->second : s::SoapyRange{};
   }
   std::vector<std::string> list_gains(int direction, std::size_t channel) override {
-    fake().log("list_gains", direction);
+    fake().log("list_gains", direction, channel);
     return channel == 0 ? fake().gain_elements : fake().other_gain_elements;
   }
   std::vector<std::string> list_antennas(int direction, std::size_t channel) override {
-    fake().log("list_antennas", direction);
+    fake().log("list_antennas", direction, channel);
     return channel == 0 ? fake().antennas : fake().other_antennas;
   }
-  double get_frequency(int direction, std::size_t) override {
-    fake().log("get_frequency", direction);
+  double get_frequency(int direction, std::size_t channel) override {
+    fake().log("get_frequency", direction, channel);
     return fake().frequency;
   }
-  device::Result<void> set_frequency(int direction, std::size_t, double frequency_hz) override {
-    fake().log("set_frequency", direction);
+  device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
+    fake().log("set_frequency", direction, channel);
     fake().frequency = frequency_hz;
     fake().frequency_writes.push_back(frequency_hz);
     return {};
   }
-  double get_sample_rate(int direction, std::size_t) override {
-    fake().log("get_sample_rate", direction);
+  double get_sample_rate(int direction, std::size_t channel) override {
+    fake().log("get_sample_rate", direction, channel);
     return fake().sample_rate;
   }
-  device::Result<void> set_sample_rate(int direction, std::size_t, double rate_hz) override {
-    fake().log("set_sample_rate", direction);
+  device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
+    fake().log("set_sample_rate", direction, channel);
     fake().sample_rate = rate_hz;
     return {};
   }
-  double get_bandwidth(int direction, std::size_t) override {
-    fake().log("get_bandwidth", direction);
+  double get_bandwidth(int direction, std::size_t channel) override {
+    fake().log("get_bandwidth", direction, channel);
     return fake().bandwidth;
   }
-  device::Result<void> set_bandwidth(int direction, std::size_t, double bandwidth_hz) override {
-    fake().log("set_bandwidth", direction);
+  device::Result<void> set_bandwidth(int direction, std::size_t channel, double bandwidth_hz) override {
+    fake().log("set_bandwidth", direction, channel);
     fake().bandwidth = bandwidth_hz;
     return {};
   }
-  double get_gain(int direction, std::size_t) override {
-    fake().log("get_gain", direction);
-    return fake().gain;
+  double get_gain(int direction, std::size_t channel) override {
+    fake().log("get_gain", direction, channel);
+    auto const answered = fake().gain_answers.find(channel);
+    return answered != fake().gain_answers.end() ? answered->second : fake().gain;
   }
-  device::Result<void> set_gain(int direction, std::size_t, double gain_db) override {
-    fake().log("set_gain", direction);
+  device::Result<void> set_gain(int direction, std::size_t channel, double gain_db) override {
+    fake().log("set_gain", direction, channel);
     fake().gain = gain_db;
     return {};
   }
-  double get_gain(int direction, std::size_t, std::string const &element) override {
-    fake().log("get_gain_element", direction);
+  double get_gain(int direction, std::size_t channel, std::string const &element) override {
+    fake().log("get_gain_element", direction, channel);
     auto const found = fake().element_gains.find(element);
     return found != fake().element_gains.end() ? found->second : 0;
   }
-  device::Result<void> set_gain(int direction, std::size_t, std::string const &element, double gain_db) override {
-    fake().log("set_gain_element", direction);
+  device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
+    fake().log("set_gain_element", direction, channel);
     fake().element_gains[element] = gain_db;
     return {};
   }
-  std::string get_antenna(int direction, std::size_t) override {
-    fake().log("get_antenna", direction);
-    return fake().antenna;
+  std::string get_antenna(int direction, std::size_t channel) override {
+    fake().log("get_antenna", direction, channel);
+    auto const answered = fake().antenna_answers.find(channel);
+    return answered != fake().antenna_answers.end() ? answered->second : fake().antenna;
   }
-  device::Result<void> set_antenna(int direction, std::size_t, std::string const &name) override {
-    fake().log("set_antenna", direction);
+  device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) override {
+    fake().log("set_antenna", direction, channel);
     fake().antenna = name;
     return {};
   }
-  device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &,
+  device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
     fake().log("setup_stream", direction);
-    fake().record_setup(format, kwargs);
+    fake().record_setup(format, kwargs, channels);
     ++fake().setup_count;
     return reinterpret_cast<void *>(&fake()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a non-null sentinel handle for the opaque stream pointer
   }
@@ -477,9 +517,9 @@ public:
     fake().log("deactivate_stream", -1);
     return {};
   }
-  s::StreamRead read_stream(void *, void *buffer, std::size_t num_elems, long timeout_us) override {
+  s::StreamRead read_stream(void *, void *const *buffs, std::size_t num_elems, long timeout_us) override {
     fake().log("read_stream", -1);
-    return fake().read(buffer, num_elems, timeout_us);
+    return fake().read(buffs, num_elems, timeout_us);
   }
   long long stream_time_ns(void *) override {
     std::scoped_lock const lock{fake().mutex};
@@ -488,55 +528,55 @@ public:
   void close_stream(void *) override { fake().log("close_stream", -1); }
 
   // The receive-control seam methods: each logs its call and answers the fake's scripted state.
-  bool has_dc_offset_mode(int direction, std::size_t) override {
-    fake().log("has_dc_offset_mode", direction);
+  bool has_dc_offset_mode(int direction, std::size_t channel) override {
+    fake().log("has_dc_offset_mode", direction, channel);
     return fake().has_dc_offset_mode;
   }
-  bool get_dc_offset_mode(int direction, std::size_t) override {
-    fake().log("get_dc_offset_mode", direction);
+  bool get_dc_offset_mode(int direction, std::size_t channel) override {
+    fake().log("get_dc_offset_mode", direction, channel);
     return fake().dc_offset_mode_auto;
   }
-  device::Result<void> set_dc_offset_mode(int direction, std::size_t, bool automatic) override {
-    fake().log("set_dc_offset_mode", direction);
+  device::Result<void> set_dc_offset_mode(int direction, std::size_t channel, bool automatic) override {
+    fake().log("set_dc_offset_mode", direction, channel);
     fake().dc_offset_mode_auto = automatic;
     return {};
   }
-  bool has_dc_offset(int direction, std::size_t) override {
-    fake().log("has_dc_offset", direction);
+  bool has_dc_offset(int direction, std::size_t channel) override {
+    fake().log("has_dc_offset", direction, channel);
     return fake().has_dc_offset;
   }
-  std::complex<double> get_dc_offset(int direction, std::size_t) override {
-    fake().log("get_dc_offset", direction);
+  std::complex<double> get_dc_offset(int direction, std::size_t channel) override {
+    fake().log("get_dc_offset", direction, channel);
     return fake().dc_offset;
   }
-  device::Result<void> set_dc_offset(int direction, std::size_t, std::complex<double> offset) override {
-    fake().log("set_dc_offset", direction);
+  device::Result<void> set_dc_offset(int direction, std::size_t channel, std::complex<double> offset) override {
+    fake().log("set_dc_offset", direction, channel);
     fake().dc_offset = offset;
     return {};
   }
-  bool has_iq_balance(int direction, std::size_t) override {
-    fake().log("has_iq_balance", direction);
+  bool has_iq_balance(int direction, std::size_t channel) override {
+    fake().log("has_iq_balance", direction, channel);
     return fake().has_iq_balance;
   }
-  std::complex<double> get_iq_balance(int direction, std::size_t) override {
-    fake().log("get_iq_balance", direction);
+  std::complex<double> get_iq_balance(int direction, std::size_t channel) override {
+    fake().log("get_iq_balance", direction, channel);
     return fake().iq_balance;
   }
-  device::Result<void> set_iq_balance(int direction, std::size_t, std::complex<double> balance) override {
-    fake().log("set_iq_balance", direction);
+  device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) override {
+    fake().log("set_iq_balance", direction, channel);
     fake().iq_balance = balance;
     return {};
   }
-  bool has_gain_mode(int direction, std::size_t) override {
-    fake().log("has_gain_mode", direction);
+  bool has_gain_mode(int direction, std::size_t channel) override {
+    fake().log("has_gain_mode", direction, channel);
     return fake().has_gain_mode;
   }
-  bool get_gain_mode(int direction, std::size_t) override {
-    fake().log("get_gain_mode", direction);
+  bool get_gain_mode(int direction, std::size_t channel) override {
+    fake().log("get_gain_mode", direction, channel);
     return fake().gain_mode_auto;
   }
-  device::Result<void> set_gain_mode(int direction, std::size_t, bool automatic) override {
-    fake().log("set_gain_mode", direction);
+  device::Result<void> set_gain_mode(int direction, std::size_t channel, bool automatic) override {
+    fake().log("set_gain_mode", direction, channel);
     fake().gain_mode_auto = automatic;
     return {};
   }
@@ -566,16 +606,16 @@ public:
     fake().log("get_master_clock_rate", -1);
     return fake().master_clock_rate;
   }
-  std::optional<std::string> read_setting(int direction, std::size_t, std::string const &key) override {
-    fake().log("read_setting", direction);
+  std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
+    fake().log("read_setting", direction, channel);
     if (fake().driver_key == "PlutoSDR") {
       return std::nullopt; // the module's readSetting is empty (PlutoSDR_Settings.cpp:316-321)
     }
     auto const found = fake().channel_settings.find(key);
     return found == fake().channel_settings.end() ? std::nullopt : std::optional<std::string>{found->second};
   }
-  device::Result<void> write_setting(int direction, std::size_t, std::string const &key, std::string const &value) override {
-    fake().log("write_setting", direction);
+  device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) override {
+    fake().log("write_setting", direction, channel);
     fake().setting_writes.emplace_back(key, value);
     if (key == "ENABLE_GFIR_LPF") {
       fake().channel_settings[key] = value;
@@ -602,8 +642,8 @@ public:
     fake().log("list_sensors", -1);
     return fake().sensors;
   }
-  std::vector<std::string> list_sensors(int direction, std::size_t) override {
-    fake().log("list_sensors_channel", direction);
+  std::vector<std::string> list_sensors(int direction, std::size_t channel) override {
+    fake().log("list_sensors_channel", direction, channel);
     return fake().channel_sensors;
   }
   s::SoapySensorInfo sensor_info(std::string const &key) override {
@@ -611,8 +651,8 @@ public:
     auto const found = fake().sensor_infos.find(key);
     return found == fake().sensor_infos.end() ? s::SoapySensorInfo{} : found->second;
   }
-  s::SoapySensorInfo sensor_info(int direction, std::size_t, std::string const &key) override {
-    fake().log("sensor_info_channel", direction);
+  s::SoapySensorInfo sensor_info(int direction, std::size_t channel, std::string const &key) override {
+    fake().log("sensor_info_channel", direction, channel);
     auto const found = fake().channel_sensor_infos.find(key);
     return found == fake().channel_sensor_infos.end() ? s::SoapySensorInfo{} : found->second;
   }
@@ -621,8 +661,8 @@ public:
     auto const found = fake().sensor_values.find(key);
     return found == fake().sensor_values.end() ? std::nullopt : std::optional<std::string>{found->second};
   }
-  std::optional<std::string> read_sensor(int direction, std::size_t, std::string const &key) override {
-    fake().log("read_sensor_channel", direction);
+  std::optional<std::string> read_sensor(int direction, std::size_t channel, std::string const &key) override {
+    fake().log("read_sensor_channel", direction, channel);
     auto const found = fake().channel_sensor_values.find(key);
     return found == fake().channel_sensor_values.end() ? std::nullopt : std::optional<std::string>{found->second};
   }

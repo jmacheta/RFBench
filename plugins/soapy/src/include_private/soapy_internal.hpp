@@ -192,6 +192,7 @@ struct WriteState {
   bool rbw_touched = false;
   std::size_t new_channel = 0;
   bool channel_changed = false;
+  bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
   bool trace_changed = false;
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
@@ -209,6 +210,15 @@ public:
 
   // The maximum safe input level of the driver's SDR in dBm; nothing for a driver without a documented one.
   [[nodiscard]] std::optional<double> max_input_level_dbm() const;
+
+  // rf.mimo is offered on the Lime with two RX channels: the driver gate the schema uses for max_input_level and the
+  // channel count the feature needs.
+  [[nodiscard]] bool offers_mimo() const;
+
+  // The RX channels the stream runs on: both {0, 1} when rf.mimo is on, the selected channel otherwise.
+  [[nodiscard]] std::vector<std::size_t> stream_channels() const {
+    return mimo ? std::vector<std::size_t>{0, 1} : std::vector<std::size_t>{channel};
+  }
 
   device::Schema schema() override { return built_schema; }
   device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
@@ -231,6 +241,8 @@ private:
   [[nodiscard]] device::Result<void> apply_stream_settings();
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
+  // The read's buffer list: one entry per stream channel, the unused second entry null.
+  [[nodiscard]] std::array<void *, 2> read_buffers();
   void prepare_trace();
   // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump, the stale drop, the frames.
   void deliver_block(device::Sink &sink, StreamRead const &read);
@@ -243,6 +255,9 @@ private:
   void refresh_sensors();
   void poll_sensors(device::Sink &sink);
   [[nodiscard]] device::Result<void> switch_channel(std::size_t new_channel);
+  // The stream rebuild a channel write and the rf.mimo toggle run: the stream is set up again on the channels it now
+  // runs on and everything the new channel set reports is re-read.
+  [[nodiscard]] device::Result<void> rebuild_stream();
   // The schema and the values (schema.cpp).
   void build_schema();
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
@@ -262,6 +277,7 @@ private:
   [[nodiscard]] device::WriteResult write_element_gain(device::Id const &id, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_antenna(device::Value const &value, WriteState &state);
   device::Result<device::WriteResult> write_channel(device::Value const &value, WriteState &state);
+  device::Result<device::WriteResult> write_mimo(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_trace_window(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_points(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_detector(device::Value const &value);
@@ -300,16 +316,16 @@ private:
   void fill_rbw_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                         std::string const &derive_error);
   void fill_points_results(WriteState const &state, std::vector<device::WriteResult> &results);
-  void report_changes(device::WriteReport &report, device::Values const &before, bool channel_changed);
-  // The trace hold, average and frames (acquire.cpp).
+  void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
+  // The trace hold, average and frames (acquire.cpp). The hold and average state has one slot per stream channel.
   void clear_trace_hold();
-  void apply_trace_mode(std::vector<float> &values);
-  void average_frame(std::vector<float> &values);
+  void apply_trace_mode(std::vector<float> &values, std::size_t slot);
+  void average_frame(std::vector<float> &values, std::size_t slot);
   [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap);
   [[nodiscard]] device::Frame make_trace_frame(std::size_t count, bool gap);
   // The block's FFT magnitude in dBFS: window, radix-2, fft-shift — the front half of the trace frame, shared with the
   // zero-span sweep's envelope.
-  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count);
+  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count, std::span<std::complex<float> const> samples);
   // The blocks one zero-span sweep accumulates: the sweep time in blocks of the current rate and FFT size.
   [[nodiscard]] std::size_t zero_span_blocks() const;
   // One fresh block's delivery of the zero-span run: its level at the center feeds the sweep's envelope, and at the
@@ -327,8 +343,8 @@ private:
   // appended to the frame's bins, the step's progress to the sink. `dropped` says a stop ended the step; the error
   // carries set_frequency's or the read's failure.
   [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink,
-                                                std::vector<float> &bins, bool &dropped);
-  [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<float> bins);
+                                                std::vector<std::vector<float>> &bins, bool &dropped);
+  [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;
 
@@ -429,14 +445,14 @@ private:
   std::string trace_mode = "clear_write";
   std::int64_t average_count = 10;
 
-  // The hold and average state, restarted with the settings sequence or a mode write
+  // The hold and average state, restarted with the settings sequence or a mode write; one slot per stream channel
   std::uint64_t held_sequence = 0;
-  std::vector<double> max_hold;
-  std::vector<double> min_hold;
-  std::deque<std::vector<double>> power_ring; // the last average_count frames' power, for the average mode
+  std::array<std::vector<double>, 2> max_hold;
+  std::array<std::vector<double>, 2> min_hold;
+  std::array<std::deque<std::vector<double>>, 2> power_ring; // the last average_count frames' power per channel, for the average mode
 
   // The zero-span sweep's accumulated block levels and the gap seen in them; both restart with the settings sequence
-  std::vector<float> zero_span_levels;
+  std::array<std::vector<float>, 2> zero_span_levels; // one envelope per stream channel
   bool zero_span_gap = false;
 
   // The clipping flags: the last read block's, and the ones the zero-span and the stepped sweeps accumulate over their
@@ -448,8 +464,10 @@ private:
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
   bool stream_active = false;
+  bool mimo = false; // rf.mimo: the stream runs on both RX channels {0, 1} as one stream
   std::size_t read_block = 0; // samples read per read_stream call, == fft_size
-  std::vector<std::complex<float>> read_buffer;
+  std::vector<std::complex<float>> read_buffer;  // the first stream channel's block
+  std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when rf.mimo is on
   std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once

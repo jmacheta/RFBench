@@ -80,7 +80,9 @@ public:
                                               std::map<std::string, std::string> const &kwargs) = 0;
   virtual device::Result<void> activate_stream(void *stream) = 0;
   virtual device::Result<void> deactivate_stream(void *stream) = 0;
-  virtual StreamRead read_stream(void *stream, void *buffer, std::size_t num_elems, long timeout_us) = 0;
+  // The buffer list as SoapySDR's readStream takes it: one buffer per stream channel, each num_elems samples of its
+  // channel.
+  virtual StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) = 0;
   // The stream's time now, in ns; 0 when the driver reports none.
   virtual long long stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;

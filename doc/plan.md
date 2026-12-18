@@ -36,8 +36,12 @@ written. Needs the FSH.
 
 ### LimeSDR MIMO
 
-Both LimeSDR receive channels at once as one stream with two channels. A first implementation with unit tests on the
-fake; verified on the LimeSDR when it is attached again.
+Verify on the LimeSDR: the implementation — both receive channels at once as one stream with two channels — is built
+and unit-tested on the fake; run `ALimeSdrMimoDeliversBothChannels` when the device is attached again and drop the
+"not yet verified" marks in [soapy.md](plugins/soapy.md). Still open from this step: the full plain test run
+(`ctest -LE "hardware|hardware_rf|hw_long"`) was not re-run after the last clang-tidy fixes (the soapy suite is green),
+and the SoapyLMS7 chip behaviour the implementation assumes — whether the LMS7002M's RX channels share a synthesizer,
+so one LO write serves both — has no source on this machine and stays unverified until the device confirms it.
 
 ### P5g — Data path throughput
 
