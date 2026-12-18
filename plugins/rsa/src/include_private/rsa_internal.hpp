@@ -124,7 +124,7 @@ constexpr std::array<Named, 4> reference_time_sources = {{{.id = "none", .label 
                                                           {.id = "system", .label = "System clock", .value = v::RTSRC_SYSTEM},
                                                           {.id = "gnss", .label = "GNSS", .value = v::RTSRC_GNSS},
                                                           {.id = "user", .label = "User", .value = v::RTSRC_USER}}};
-// The position.fix: `none` until a GGA sentence reports a fix quality above 0, then the NMEA quality of that sentence,
+// `position.fix`: `none` until a GGA sentence reports a fix quality above 0, then the NMEA quality of that sentence,
 // the value being the quality number.
 constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fix", .value = 0, .tag_value = "none"},
                                                   {.id = "gps", .label = "GPS", .value = 1, .tag_value = "vendor:gps"},
@@ -561,8 +561,7 @@ public:
 
   /**
    * Reads the device's state after the connect: the identity, the installed functions, the limits and the whole
-   * read-back list, and builds the schema. It changes nothing — no preset, no default, no output
-   * switched off.
+   * read-back list, and builds the schema. It changes nothing — no preset, no default, no output switched off.
    *
    * @return why the open failed, or nothing
    */
@@ -581,8 +580,8 @@ private:
 
   // The read-back (read.cpp).
   /**
-   * Calls the Gets of the groups in the order of the read-back list. An unavailable status of a GNSS Get reads
-   * as "not on".
+   * Calls the Gets of the groups in the order of the read-back list. An unavailable status of a GNSS Get reads as "not
+   * on".
    *
    * @param groups the bits of the groups to read
    *

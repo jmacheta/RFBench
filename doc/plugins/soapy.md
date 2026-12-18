@@ -107,12 +107,12 @@ SoapyLMS7/Settings.cpp:1026-1034), which calls `lms7Device->Calibrate(false, cha
 `rf.bandwidth` clamped into the `CALIBRATE` setting's range 2.5–120 MHz (SoapyLMS7/Settings.cpp:976-979; the floor is
 the one `activateStream` itself uses, Streaming.cpp:249).
 Whether the calibration emits on a TX port: the SoapyLMS7 sources only show the call into the LimeSuite core, whose
-`Calibrate` is not in the module's source tree; the RX calibration of the LMS7002M runs over the chip's
-internal TX-to-RX loopback (§2b above), so nothing leaves the chip — **unverified on the bench**:
-the bench tests never run the action (the LimeSDR's TX ports are not cabled), and this document marks it so. The action is
-not cancellable (it finishes in well under a second) and returns no values. The LibreSDR's `calib_mode` is **not
-offered**: its name and trigger semantics come only from the AD wiki, which could not be fetched, so they are
-**unverified**, and the module carries no calibration code — whether the LibreSDR offers a calibration is an open question.
+`Calibrate` is not in the module's source tree; the RX calibration of the LMS7002M runs over the chip's internal
+TX-to-RX loopback (§2b above), so nothing leaves the chip — **unverified on the bench**: the bench tests never run the
+action (the LimeSDR's TX ports are not cabled), and this document marks it so. The action is not cancellable (it
+finishes in well under a second) and returns no values. The LibreSDR's `calib_mode` is **not offered**: its name and
+trigger semantics come only from the AD wiki, which could not be fetched, so they are **unverified**, and the module
+carries no calibration code — whether the LibreSDR offers a calibration is an open question.
 
 ### 2c. Open and close
 
@@ -254,12 +254,13 @@ restarts (§3, the trace settings).
 
 ### 3b. The sweep window: LO placement and derivation
 
-The plugin turns the SDR into an analyzer (the consistency rule of device model §5): `sweep.start`, `sweep.stop`, `sweep.center`,
-`sweep.span` and `rbw` (§4) are the settings a user writes; `rf.frequency` and `trace.fft_size` are read-only results of
-them, and `rf.sample_rate` and `rf.bandwidth` are results while their autos are on and settings when they are off (step 4
-below). A window wider than one capture is swept in LO steps and stitched into one trace frame (step 8). One derivation runs per write of any `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth`,
-`rf.sample_rate.auto` or `rf.bandwidth.auto` entry, after all entries of the write are applied, and at open host-side only
-(§2c step 4: the open places the default window around the LO it reads and writes nothing):
+The plugin turns the SDR into an analyzer (the consistency rule of device model §5): `sweep.start`, `sweep.stop`,
+`sweep.center`, `sweep.span` and `rbw` (§4) are the settings a user writes; `rf.frequency` and `trace.fft_size` are
+read-only results of them, and `rf.sample_rate` and `rf.bandwidth` are results while their autos are on and settings
+when they are off (step 4 below). A window wider than one capture is swept in LO steps and stitched into one trace frame
+(step 8). One derivation runs per write of any `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth`, `rf.sample_rate.auto`
+or `rf.bandwidth.auto` entry, after all entries of the write are applied, and at open host-side only (§2c step 4: the
+open places the default window around the LO it reads and writes nothing):
 
 1. **Coupling and collapse.** The window entries act in request order on the plugin's (center, span), as on the FSH
    (fsh.md §2c): `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center. A written
@@ -472,12 +473,13 @@ Rules of the rows:
   finds the serial by enumeration (§1), so the address and the `Found` carry it even though `info.serial` does not.
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
 - **Consciously not offered.** LimeSDR: test signals (the SoapyLMS7 settings `RXTSP_CONST`, `TSP_CONST`, `RXTSG_NCO`,
-  `TXTSG_NCO` — factory/test tones, unverified), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the host),
-  register access (`writeRegister`, `readRegister` — debug), GPIO (board hardware-specific), MIMO (both RX channels at
-  once — the plugin runs one channel at a time through `channel`). LibreSDR: RX FIR decimation filters (set inside
-  libad9361 by `setSampleRate`), antenna/port select (the module offers the single `A_BALANCED` choice; the AD9363's other
-  inputs are unreachable through it), external clock (hardware only, not in the module), second RX channel (the module
-  reports one channel).
+  `TXTSG_NCO` — factory/test tones, unverified), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the
+  host), register access (`writeRegister`, `readRegister` — debug), GPIO (board hardware-specific), hardware time
+  (`hasHardwareTime`, `getHardwareTime` — stream timestamps for sync), MIMO (both RX channels at once — the plugin runs
+  one channel at a time through `channel`). LibreSDR: RX FIR decimation filters (set inside libad9361 by
+  `setSampleRate`), antenna/port select (the module offers the single `A_BALANCED` choice; the AD9363's other inputs are
+  unreachable through it), loopback/BIST (`loopback`, `bist_*`, unverified — self test; the TX is open, so a safe
+  self-check), external clock (hardware only, not in the module), second RX channel (the module reports one channel).
 
 ## 5. Tests
 
@@ -716,12 +718,12 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
 
 ## 6. The `plutosdr` driver (LibreSDR)
 
-The `plutosdr` driver (SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR 0.8.1) is in the plugin's driver list (§1). The
-bench unit is a **LibreSDR** (AD9363, Pluto-compatible firmware, USB `0456:b673`), attached over USB and over Ethernet
+The `plutosdr` driver (SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR 0.8.1) is in the plugin's driver list (§1). The bench
+unit is a **LibreSDR** (AD9363, Pluto-compatible firmware, USB `0456:b673`), attached over USB and over Ethernet
 (`libre.local` = 192.168.1.10, host side 192.168.1.20/24). Everything of §1–§5 holds: the same seam (§2a), the same
-receive-only rule (§2b), the same schema ids, labels, units and tags (§4, the consistency rule of device model §5), the same
-streams and acquire (§3). This section lists what differs. The module facts are cited from the installed module's sources;
-a fact that only a measurement can settle is in "Bench measurements" below.
+receive-only rule (§2b), the same schema ids, labels, units and tags (§4, the consistency rule of device model §5), the
+same streams and acquire (§3). This section lists what differs. The module facts are cited from the installed module's
+sources; a fact that only a measurement can settle is in "Bench measurements" below.
 
 ### 6a. Address and discovery
 
@@ -878,11 +880,12 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrStatusSensorsAreRead` | basic | reads every `status.*` sensor the schema carries (the chip and board temperatures, the xadc supply sensors) and prints the values and their units; the `adm1177` pair the module's fixed list names but the device does not have prints as carrying no value (§7); read-only, nothing to restore; the same list over both transports — the sensors travel through the module, not libiio |
 | `APlutoSdrRssiAgainstTheFftLevel` | `hardware_rf`, `libresdr_antenna` | over `ip:` only — the `usb` variant skips naming §6f (`rf.rssi` needs the libiio context): with the antenna on RX1A and a clear station in the band (else the test skips, as `APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis` does), it compares `rf.rssi` against the `trace` frame's level at the station and at the noise floor and prints the offsets; the bench (2026-12-14) found no fixed relation holds and §7 records why — the RSSI's unit is the device's own (§6f) |
 
-Manual bench checks: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
-web UI — Playwright script `webui/e2e/manual/libresdr-trace.ts`. The fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at
-RBW 10 kHz) and the LibreSDR's 2 MHz window — are `webui/e2e/manual/sdr-windows.ts`; the LimeSDR's wide swept window
-(70–1000 MHz at RBW 100 kHz) is `webui/e2e/manual/lime-wide-sweep.ts`; and the LimeSDR in max hold (the FM window 88–108 MHz at
-RBW 10 kHz, `trace[1].mode` max hold, set through the panel's Trace mode select) is `webui/e2e/manual/lime-max-hold.ts`.
+Manual bench checks: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the web UI —
+Playwright script `webui/e2e/manual/libresdr-trace.ts`. The fixed-axis plots — the LimeSDR's FM band window (96–104 MHz
+at RBW 10 kHz) and the LibreSDR's 2 MHz window — are `webui/e2e/manual/sdr-windows.ts`; the LimeSDR's wide swept window
+(70–1000 MHz at RBW 100 kHz) is `webui/e2e/manual/lime-wide-sweep.ts`; and the LimeSDR in max hold (the FM window 88–108
+MHz at RBW 10 kHz, `trace[1].mode` max hold, set through the panel's Trace mode select) is
+`webui/e2e/manual/lime-max-hold.ts`.
 
 ### 6f. libiio attribute access
 
@@ -959,11 +962,11 @@ Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR
 
 ## 7. Bench answers (2026-12-14)
 
-What each bench unit answers for the receive-control, clocking and sensor rows of §4. The hardware tests of §5 print these answers and the run of 2026-12-14
-fills the cells below — the advanced-tier assertions (the DC-offset mode against the centre bin, the RSSI against the
-FFT level) state the measure and the tolerance this table records, so a cell stays `—` until its test has run. The
-LimeSDR-USB is 9070602503135 (LimeSuite 23.11, SoapySDR 0.8.1); the LibreSDR is the AD9363 unit on USB (`usb:…`) and
-on Ethernet (`ip:libre.local`).
+What each bench unit answers for the receive-control, clocking and sensor rows of §4. The hardware tests of §5 print
+these answers and the run of 2026-12-14 fills the cells below — the advanced-tier assertions (the DC-offset mode against
+the centre bin, the RSSI against the FFT level) state the measure and the tolerance this table records, so a cell stays
+`—` until its test has run. The LimeSDR-USB is 9070602503135 (LimeSuite 23.11, SoapySDR 0.8.1); the LibreSDR is the
+AD9363 unit on USB (`usb:…`) and on Ethernet (`ip:libre.local`).
 
 | Row | LimeSDR-USB | LibreSDR usb | LibreSDR ip |
 | --- | --- | --- | --- |

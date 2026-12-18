@@ -30,8 +30,8 @@ constexpr std::string_view settings_query =
 // The five marker values a marker result action saves before it changes anything and puts back after it.
 constexpr std::string_view marker_save_query =
     "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
-// The no-value sentinel the marker result queries answer when the FSH finds no value (99.1e+36),
-// as the battery query does.
+// The no-value sentinel the marker result queries answer when the FSH finds no value (99.1e+36), as the battery query
+// does.
 constexpr double marker_no_value = 9.9e37;
 constexpr auto counter_reask_delay = std::chrono::milliseconds(500); // the count lands about 0.5 s after the sweep
 constexpr std::string_view transducer_dir = "\\Public\\Transducers"; // the factor directory

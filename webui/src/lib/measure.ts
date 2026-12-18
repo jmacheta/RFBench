@@ -1,6 +1,6 @@
 /**
- * Layer 2 in the web UI: the settings a client sends with `measure.set`, the marker list edits, and
- * the texts of the `measure` header of a processed frame. Pure functions, no Svelte.
+ * Layer 2 in the web UI: the settings a client sends with `measure.set`, the marker list edits, and the texts of the
+ * `measure` header of a processed frame. Pure functions, no Svelte.
  */
 
 import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
@@ -165,9 +165,9 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
 ];
 
 /**
- * The measurements the Measure chip's select lists for a view's x axis: the zero-span
- * measurements on a view whose x axis is in s, the spectrum ones on any other axis, and the cable loss only on a
- * stream whose channels are S-parameters — it reads a complex reflection channel.
+ * The measurements the Measure chip's select lists for a view's x axis: the zero-span measurements on a view whose x
+ * axis is in s, the spectrum ones on any other axis, and the cable loss only on a stream whose channels are
+ * S-parameters — it reads a complex reflection channel.
  *
  * @param xUnit the frame's x unit, `s` for a zero span
  * @param sParameter whether the stream is an S-parameter stream
@@ -180,8 +180,8 @@ export function measurementsFor(xUnit: string, sParameter = false): MeasurementD
 }
 
 /**
- * The settings a measurement starts with when it is picked: the window from the schema's
- * current one, and the kind's defaults around it.
+ * The settings a measurement starts with when it is picked: the window from the schema's current one, and the kind's
+ * defaults around it.
  *
  * @param id the measurement's id
  * @param start the schema's current start, in the frame's x unit
@@ -351,8 +351,8 @@ export interface StreamSettings {
 }
 
 /**
- * Every format of one complex S point, as the readout carries it: a finite number, or the
- * texts `nan`, `inf` and `-inf` for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
+ * Every format of one complex S point, as the readout carries it: a finite number, or the texts `nan`, `inf` and `-inf`
+ * for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
  */
 export interface PointFormats {
   logmag: number | string;
@@ -536,8 +536,8 @@ export function measurementValue(readout: MeasurementReadout | null): string {
 }
 
 /**
- * The rows of the measurement's result table: one row per result field of the
- * kind, the headline value itself staying in the chip's value row.
+ * The rows of the measurement's result table: one row per result field of the kind, the headline value itself staying
+ * in the chip's value row.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param xUnit the frame's x unit, for the x values
@@ -759,8 +759,8 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
 }
 
 /**
- * The measurement's geometry on the plot: shaded bands, vertical and horizontal lines
- * and labelled marks, the x in the frame's x unit.
+ * The measurement's geometry on the plot: shaded bands, vertical and horizontal lines and labelled marks, the x in the
+ * frame's x unit.
  */
 export interface MeasurementArt {
   bands: { from: number; to: number }[];
@@ -781,11 +781,10 @@ function atLevel(base: number, dbC: number, unit: string): number {
 }
 
 /**
- * The geometry a measurement draws beside the trace: the channel bands of channel power,
- * ACLR and CNR, the OBW edges as lines, and the fundamental, the harmonics in the span, the tones, the IM3 products
- * in the span and the peaks as labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and
- * rise and fall points, the gate's edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry;
- * the numbers are the server's.
+ * The geometry a measurement draws beside the trace: the channel bands of channel power, ACLR and CNR, the OBW edges as
+ * lines, and the fundamental, the harmonics in the span, the tones, the IM3 products in the span and the peaks as
+ * labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and rise and fall points, the gate's
+ * edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry; the numbers are the server's.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param setting the stream's measurement settings, or undefined when none is set
@@ -962,8 +961,7 @@ export const speed_of_light = 299792458;
 
 /**
  * The seconds a distance along a cable covers: a reflection's round trip 2·d/(vf·c) or a transmission's one-way
- * d/(vf·c). The time domain's settings are typed in metres only here; the server
- * always gets seconds.
+ * d/(vf·c). The time domain's settings are typed in metres only here; the server always gets seconds.
  *
  * @param distance the distance in m
  * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
@@ -1019,8 +1017,8 @@ export interface MeasureHeader {
 }
 
 /**
- * The time domain view's notice: the transform's reason, for the view's empty-state text, and
- * its warnings, for the readout corner; empty when the header carries no time domain result.
+ * The time domain view's notice: the transform's reason, for the view's empty-state text, and its warnings, for the
+ * readout corner; empty when the header carries no time domain result.
  *
  * @param header the frame's measure header, or null
  *
@@ -1046,8 +1044,8 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
 ];
 
 /**
- * The trace list with a new server trace at the lowest free number, and that number: the free
- * number's blank placeholder is replaced, never appended to, so no id goes out twice.
+ * The trace list with a new server trace at the lowest free number, and that number: the free number's blank
+ * placeholder is replaced, never appended to, so no id goes out twice.
  *
  * @param traces the effective traces
  *
@@ -1467,8 +1465,8 @@ export function devTraces(schema: SchemaJson | null, channels: string[]): DevTra
 }
 
 /**
- * The detector parameter of a channel: the parameter tagged `spectrum.detector` whose id is the
- * channel's own `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
+ * The detector parameter of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own
+ * `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
  *
  * @param schema the device schema
  * @param channel the channel's id
@@ -1679,9 +1677,9 @@ export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[
 /**
  * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
  * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
- * new `x` marker is added when the stream has none. A placed marker keeps its channel and trace
- * number; a new one takes the channel and trace number passed, the stream's default trace when none is (a trace view's
- * click keeps the marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
+ * new `x` marker is added when the stream has none. A placed marker keeps its channel and trace number; a new one takes
+ * the channel and trace number passed, the stream's default trace when none is (a trace view's click keeps the
+ * marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
  *
  * @param markers the markers
  * @param activeId the active marker's id, or "" for none
@@ -1823,8 +1821,8 @@ export function writableParameter(schema: SchemaJson | null, tag: string): Schem
 }
 
 /**
- * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control.
- * The value itself comes from the active marker's readout, which the caller reads.
+ * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control. The
+ * value itself comes from the active marker's readout, which the caller reads.
  *
  * @param parameter the writable parameter, or undefined
  * @param hasControl whether this client controls the device
@@ -1955,8 +1953,8 @@ function clockOf(frame: DecodedFrame): string {
 }
 
 /**
- * The compact provenance line under every trace: device, time, sweep, layer-2 state, each shown
- * memory with its time, calibration.
+ * The compact provenance line under every trace: device, time, sweep, layer-2 state, each shown memory with its time,
+ * calibration.
  *
  * @param frame the shown frame
  * @param schema the device schema
@@ -2065,8 +2063,8 @@ export function cornerNumber(value: number, digits = 2): string {
 }
 
 /**
- * The corner's y of a complex readout in the tile's format: the server's `formats` of the
- * point — the browser computes no format; an em dash when the frame carries none.
+ * The corner's y of a complex readout in the tile's format: the server's `formats` of the point — the browser computes
+ * no format; an em dash when the frame carries none.
  *
  * @param formats the readout's formats, or null or undefined
  * @param format the tile's format — logmag, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
@@ -2106,9 +2104,8 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
 
 /**
  * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
- * marker with its Δ values and a marker the frame did not find with its warnings. The numbers
- * carry the decimal comma of the UI's readouts; a complex readout shows the tile's format of the server's point
- * formats.
+ * marker with its Δ values and a marker the frame did not find with its warnings. The numbers carry the decimal comma
+ * of the UI's readouts; a complex readout shows the tile's format of the server's point formats.
  *
  * @param readouts the frame's marker readouts to list
  * @param xUnit the frame's x unit, `Hz` or `s`
@@ -2180,9 +2177,9 @@ function partsText(parts: { mantissa: string; unit: string }): string {
 }
 
 /**
- * The frame channel index a live marker's readout sits on: its `channel` by id, else the
- * delivered channel of its trace — the header entry's position — else the first channel with its trace's source id,
- * which is what a `trace_no` naming a blank trace reads.
+ * The frame channel index a live marker's readout sits on: its `channel` by id, else the delivered channel of its trace
+ * — the header entry's position — else the first channel with its trace's source id, which is what a `trace_no` naming
+ * a blank trace reads.
  *
  * @param readout the readout
  * @param setting the marker's setting, when the frame's readouts have one

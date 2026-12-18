@@ -1,7 +1,7 @@
 /**
- * The device session store: everything the screen knows about one open device (schema, values,
- * control, busy state, operations, frames) in one object that every panel of the device shares, so the device is
- * watched once however many tiles show it. `SessionPool` counts the panels that hold a session.
+ * The device session store: everything the screen knows about one open device (schema, values, control, busy state,
+ * operations, frames) in one object that every panel of the device shares, so the device is watched once however many
+ * tiles show it. `SessionPool` counts the panels that hold a session.
  */
 
 import { errorMessage, formatValue } from "./format";
@@ -316,8 +316,8 @@ export class DeviceSession {
   }
 
   /**
-   * A closed device may open again under the same id: this watches it anew and clears the closed state;
-   * a refused watch means it is not open yet, and the session stays closed.
+   * A closed device may open again under the same id: this watches it anew and clears the closed state; a refused watch
+   * means it is not open yet, and the session stays closed.
    */
   revive(): void {
     if (!this.closed) {

@@ -214,9 +214,9 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
 }
 
 /**
- * The noise power density at a point of a trace: N = P − 10·log10(RBW · ENBW ratio)
- * + C, P the level in the channel's dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and
- * names the reason in `warnings`; the ENBW ratio falls back to 1 with a warning.
+ * The noise power density at a point of a trace: N = P − 10·log10(RBW · ENBW ratio) + C, P the level in the channel's
+ * dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and names the reason in `warnings`;
+ * the ENBW ratio falls back to 1 with a warning.
  *
  * @param trace the trace
  * @param index the point

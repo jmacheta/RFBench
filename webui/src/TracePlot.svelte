@@ -209,9 +209,9 @@
   }
 
   /**
-   * Paints the measurement's geometry beside the trace: the channel bands as shaded spans of
-   * the plot area, the OBW and gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as
-   * horizontal lines, and the harmonic, IM3, peak and burst-edge positions as labelled diamonds.
+   * Paints the measurement's geometry beside the trace: the channel bands as shaded spans of the plot area, the OBW and
+   * gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as horizontal lines, and the
+   * harmonic, IM3, peak and burst-edge positions as labelled diamonds.
    *
    * @param u the plot
    */

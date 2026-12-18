@@ -266,8 +266,8 @@ inline std::optional<double> number_of(device::Frame const &frame, device::Schem
 }
 
 /**
- * The detector of a channel: the parameter tagged `spectrum.detector` whose id is
- * the channel's own `<id>.detector` when the schema carries one, else the stream's `detector`.
+ * The detector of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own `<id>.detector`
+ * when the schema carries one, else the stream's `detector`.
  *
  * @param frame the frame
  * @param schema the schema
@@ -286,8 +286,8 @@ inline std::string detector_of(device::Frame const &frame, device::Schema const 
 }
 
 /**
- * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio,
- * the stream's detector, the device trace mode and the averaging domain, by their tags.
+ * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio, the stream's detector, the device
+ * trace mode and the averaging domain, by their tags.
  *
  * @param frame the frame
  * @param schema the schema
@@ -346,8 +346,8 @@ inline std::size_t data_points(device::Channel const &channel) {
 [[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
 
 /**
- * The value of one complex point in a format. The delay and unwrapped-phase levels
- * are the callers' own arrays (group_delay, unwrapped_phase), so format_level returns nullopt for both.
+ * The value of one complex point in a format. The delay and unwrapped-phase levels are the callers' own arrays
+ * (group_delay, unwrapped_phase), so format_level returns nullopt for both.
  *
  * @param value the point's value
  * @param format the format
@@ -358,8 +358,8 @@ inline std::size_t data_points(device::Channel const &channel) {
 [[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
 
 /**
- * The reference impedance Z0 of a frame's formats: the parameter tagged
- * `vna.impedance` in the provenance, else 50 Ω — no plugin carries the tag today.
+ * The reference impedance Z0 of a frame's formats: the parameter tagged `vna.impedance` in the provenance, else 50 Ω —
+ * no plugin carries the tag today.
  *
  * @param frame the frame
  * @param schema the device's schema, for the tag
@@ -448,9 +448,8 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
 inline constexpr double log_average_correction = 2.51;
 
 /**
- * The noise density correction C: the detector, the
- * device trace mode and averaging and the layer-2 trace mode decide it; the reasons it carries no correction go to
- * `warnings` in the order the rules name them.
+ * The noise density correction C: the detector, the device trace mode and averaging and the layer-2 trace mode decide
+ * it; the reasons it carries no correction go to `warnings` in the order the rules name them.
  *
  * @param prov the frame's provenance inputs
  * @param mode the layer-2 trace mode of the trace whose channel is read
@@ -500,8 +499,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 [[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
 
 /**
- * The measurement's result on one frame: the ten kinds read the processed
- * frame's first channel, before the trace math.
+ * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the tags of the provenance
@@ -515,10 +513,9 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
                                                      MeasurementSpec const &spec, TraceMode mode, double excursion);
 
 /**
- * The time domain of one frame's complex channels: the low-pass or band-pass
- * transform for the header's `time_domain`, and — when the gate is on — the gated response transformed back to
- * frequency. The gated S of each complex channel, in the frame's channel order, replaces the channel's data for every
- * later step; a channel the gate leaves holds nullopt.
+ * The time domain of one frame's complex channels: the low-pass or band-pass transform for the header's `time_domain`,
+ * and — when the gate is on — the gated response transformed back to frequency. The gated S of each complex channel, in
+ * the frame's channel order, replaces the channel's data for every later step; a channel the gate leaves holds nullopt.
  *
  * @param frame the processed frame, its complex channels the transform's input
  * @param spec the time domain settings, mode not off and already checked

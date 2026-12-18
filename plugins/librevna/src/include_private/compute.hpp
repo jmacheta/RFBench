@@ -80,8 +80,8 @@ struct ExcitedPort {
 void apply_trace_hold(std::string_view mode, std::span<double const> current, std::vector<float> &held);
 
 /**
- * The axis of a frame: a uniform grid from the first to the last frequency when the points lie on one within 1 Hz,
- * the explicit list otherwise.
+ * The axis of a frame: a uniform grid from the first to the last frequency when the points lie on one within 1 Hz, the
+ * explicit list otherwise.
  *
  * @param frequencies the point frequencies in Hz
  *

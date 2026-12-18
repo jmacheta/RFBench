@@ -51,8 +51,8 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
   target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
   # The hardware rules: the label, the time limit, and hw_long on the 60 s runner test; the advanced tier carries
-  # hardware_rf and is registered separately below gtest splits the filter at the first '-': everything after it is the
-  # negative list, its patterns separated by ':'
+  # hardware_rf and is registered separately below
+  # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
     PROPERTIES LABELS hardware TIMEOUT 120)

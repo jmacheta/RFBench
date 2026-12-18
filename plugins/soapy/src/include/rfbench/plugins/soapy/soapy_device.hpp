@@ -46,18 +46,16 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
 [[nodiscard]] std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver);
 
 /**
- * Opens an SDR through an already built Soapy interface. The unit tests pass the fake; the driver
- * passes a SoapySdr.
+ * Opens an SDR through an already built Soapy interface. The unit tests pass the fake; the driver passes a SoapySdr.
  *
  * @param sdr the device's Soapy interface; the device owns it
  * @param host where to log
  * @param progress reports the busy states of the open
  * @param clock the time source of every interval of the plugin
- * @param stream_format the wire format of the RX stream the driver uses; "CF32" — the
- * measurements found no format that beats it on either driver
- * @param driver the SoapySDR driver the device was made with
- * ("lime", "plutosdr"); it selects the maximum safe input level,
- * and a driver without a documented one carries none
+ * @param stream_format the wire format of the RX stream the driver uses; "CF32" — the measurements found no format that
+ * beats it on either driver
+ * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input
+ * level, and a driver without a documented one carries none
  *
  * @return the open device, or why it could not be opened
  */

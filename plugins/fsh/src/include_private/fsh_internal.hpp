@@ -149,9 +149,9 @@ inline std::vector<std::string_view> split(std::string_view text, char separator
 }
 
 /**
- * Whether a FORM ASC trace reply holds all 631 values: an empty or short reply is the trace register not
- * filled yet — the first sweep after INIT:CONT ON or a settings change fills it over about a second —
- * and the network analyzer's watch asks again.
+ * Whether a FORM ASC trace reply holds all 631 values: an empty or short reply is the trace register not filled yet —
+ * the first sweep after INIT:CONT ON or a settings change fills it over about a second — and the network analyzer's
+ * watch asks again.
  *
  * @param reply the trace reply without its terminator
  *
@@ -411,8 +411,8 @@ public:
         scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "SYST:ERR?",
                                                        .errors = transport::ScpiErrors::queue,
                                                        .timeout = std::chrono::milliseconds(5000)},
-             // A pause or idle waits for the reply in flight:
-             // an aborted query's late reply would become the next one's.
+             // A pause or idle waits for the reply in flight: an aborted query's late reply would become the next
+             // one's.
              [this] {
                if (current == nullptr) {
                  return false;

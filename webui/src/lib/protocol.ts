@@ -1,6 +1,6 @@
 /**
- * The protocol client: one WebSocket, `hello` first, one promise per request, events and decoded
- * binary frames to subscribers.
+ * The protocol client: one WebSocket, `hello` first, one promise per request, events and decoded binary frames to
+ * subscribers.
  */
 
 /** The result of `hello`. */
@@ -103,8 +103,8 @@ function axisCount(axis: Axis | undefined): number {
 }
 
 /**
- * Decodes one binary frame message as the server lays it out: a little-endian uint32 header
- * length, the JSON header, 0–3 zero padding bytes and the channels back to back as float32 little endian.
+ * Decodes one binary frame message as the server lays it out: a little-endian uint32 header length, the JSON header,
+ * 0–3 zero padding bytes and the channels back to back as float32 little endian.
  *
  * @param buffer the bytes of one binary WebSocket message
  *

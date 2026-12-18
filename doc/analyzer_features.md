@@ -1,9 +1,9 @@
 # Spectrum analyzer features: survey
 
-This document lists what spectrum analyzers offer over
-remote control, grouped as on their front panels, and says whether the
-[device model](device_model.md) can express it today. What each plugin offers is in the plugin documents' §4 tables and in
-[device model §5](device_model.md#5-semantic-tags). It ends with a proposed order of the next plugin steps.
+This document lists what spectrum analyzers offer over remote control, grouped as on their front panels, and says
+whether the [device model](device_model.md) can express it. What each plugin offers is in the plugin documents' §4
+tables and in [device model §5](device_model.md#5-semantic-tags). It ends with a proposed order of the next plugin
+steps.
 
 ## Sources and how to read the tables
 
@@ -141,8 +141,8 @@ delta markers and channel power at the marker are not exposed on the device.
 ## 7. Measurements
 
 Channel power, ACLR, OBW and SEM are computable from the trace and are layer 2 ([architecture](architecture.md)); a
-device's native result is a device result (read-only parameter or action) shown by layer 2. Our plugins have none of
-them today; fsh.md §4 lists the FSH's native measurement rows as future work.
+device's native result is a device result (read-only parameter or action) shown by layer 2; the FSH's native measurement
+rows are in fsh.md §4.
 
 | Function | FSH | Siglent | Rigol | FieldFox | tinySA | RSA | Model | Layer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -224,7 +224,8 @@ plus a pass/fail result: untagged parameters and a read-only value today.
   (`:DLOGging:*`), channel scanner (`:CHSCanner:*`), map and GPS display (`:SYSTem:MAP:*`), tune-and-listen and audio
   capture (`:SENSe:TAListen:*`, `:SENSe:AUDio:CAPTure:*`).
 - **Model note**: capture and streaming need the `iq` stream kind, which exists (device_model.md §6.3); a list or table
-  result needs the `table` type, which exists (§2). Nothing here forces a model change; a plugin that needs one adds tags.
+  result needs the `table` type, which exists (§2). Nothing here forces a model change; a plugin that needs one adds
+  tags.
 
 ## Units
 
@@ -283,11 +284,11 @@ What the FSH stores and how it is reached remotely:
   not hold creates a new factor (K40). The `STAT?` and `UNIT?` queries are sent only when a factor is selected: with
   none selected the FSH leaves them unanswered and the connection hangs (fsh.md §3).
 - What the model needs: nothing new. `correction.transducer[1].state` (boolean), `correction.transducer[1].select`
-  (choices from the catalog), `correction.transducer[1].unit` (read-only text), and the same for `[2]`; all `shapes_data`
-  (they move every level and the frame unit). A factor table would fit the `table` type (device_model.md §2) but the FSH
-  reports no factor over a documented query, so a table stays empty on this device. Siglent and Rigol do report their
-  correction points (`:CORRection:CSET<n>:DATA?`, RIG/SIG), so their plugins can fill a table parameter; FieldFox loads
-  antenna factors from files (`MMEM:LOAD:ANTenna`, FF) which the bench rules do not forbid there.
+  (choices from the catalog), `correction.transducer[1].unit` (read-only text), and the same for `[2]`; all
+  `shapes_data` (they move every level and the frame unit). A factor table would fit the `table` type (device_model.md
+  §2) but the FSH reports no factor over a documented query, so a table stays empty on this device. Siglent and Rigol do
+  report their correction points (`:CORRection:CSET<n>:DATA?`, RIG/SIG), so their plugins can fill a table parameter;
+  FieldFox loads antenna factors from files (`MMEM:LOAD:ANTenna`, FF) which the bench rules do not forbid there.
 
 ## GPS / position
 
@@ -307,8 +308,7 @@ What the FSH stores and how it is reached remotely:
   no position today, so untagged ids suffice; if a tag is wanted it should be one new tag `device.position` on
   `position.fix` only. A single `table` or text value would pack the five into one parameter but makes polling and
   display coarser; the scalars are proposed.
-- The RSA has GNSS hardware on the bench unit but its seam (`GNSS_*`: antenna power only, rsa.md §2b) reports no
-  position; a later step adds the Api members if the header offers them.
+- The RSA has GNSS hardware on the bench unit; its `GNSS_*` seam and the `position.*` values are documented in rsa.md.
 
 ## Proposed next steps
 
@@ -316,8 +316,8 @@ The unscheduled steps of the survey. Each ends with its bench check (read-only q
 the rule allows) and its unit/hardware tests.
 
 5. **Units and corrections of the other analyzers** (unscheduled). Siglent `:UNIT:POWer` + `:CORRection:CSET<n>` table,
-   Rigol `:UNIT:POWer` + `:CORRection:CSET<n>`, FieldFox `:SENSe:AMPLitude:UNIT` + antenna corrections + `:POWer:EXTGain`,
-   tinySA `ext_gain`. Model change: the Units rule covers all of them; the CSET points fit a `table` parameter.
+   Rigol `:UNIT:POWer` + `:CORRection:CSET<n>`, FieldFox `:SENSe:AMPLitude:UNIT` + antenna corrections +
+   `:POWer:EXTGain`. Model change: the Units rule covers all of them; the CSET points fit a `table` parameter.
 6. **RBW filter type and VBW where missing** (unscheduled). Siglent `:FILTer:TYPE`, Rigol `:EMIFilter:STATe`, FieldFox
    RBW/VBW auto rows; untagged choices. Model change: none, or one tag
    `spectrum.rbw_filter` if layer 2 wants the ENBW of the window.

@@ -62,8 +62,8 @@ enum class PacketType : std::uint8_t {
 [[nodiscard]] std::string_view packet_name(PacketType type);
 
 /**
- * Tells whether a packet type is on the never-send list: the firmware update packets, the writes of the
- * stored calibration and correction tables, and the manual hardware control. Every send passes the guard.
+ * Tells whether a packet type is on the never-send list: the firmware update packets, the writes of the stored
+ * calibration and correction tables, and the manual hardware control. Every send passes the guard.
  *
  * @param type the packet type
  *

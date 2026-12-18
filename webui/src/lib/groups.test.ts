@@ -4,8 +4,8 @@ import { chip_order, chips } from "./groups";
 import type { SchemaJson } from "./panel";
 
 /**
- * A schema with the tags of the analyzer mode of the sim and a few untagged parameters, and the
- * transducer parameters of the FSH.
+ * A schema with the tags of the analyzer mode of the sim and a few untagged parameters, and the transducer parameters
+ * of the FSH.
  *
  * @return the schema
  */
@@ -65,7 +65,7 @@ describe("chips", () => {
   });
 
   it("lets the device's own group place a parameter, ahead of its tag", () => {
-    // The tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency.
+    // tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency.
     const list = chips({ parameters: [{ id: "sweep.points", tag: "spectrum.points", group: "sweep" }, { id: "rbw", tag: "spectrum.rbw" }] });
     expect(chipOf(list, "sweep.points")).toBe("sweep");
     expect(chipOf(list, "rbw")).toBe("bandwidth");

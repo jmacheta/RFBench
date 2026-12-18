@@ -1,6 +1,6 @@
 /**
- * The chips of a device card: the parameters and actions of a schema mapped by their tags and
- * their schema groups onto the common chips, in a fixed chip order. Pure functions, no Svelte.
+ * The chips of a device card: the parameters and actions of a schema mapped by their tags and their schema groups onto
+ * the common chips, in a fixed chip order. Pure functions, no Svelte.
  */
 
 import type { SchemaJson } from "./panel";

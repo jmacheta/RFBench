@@ -1,7 +1,7 @@
 /**
- * The network analyzer views: which streams carry S-parameters (from the `vna.parameters`
- * tag), the formats of a complex reflection or transmission coefficient and the Smith chart geometry. Pure functions,
- * no Svelte, no canvas; complex data is re and im back to back, as `DecodedChannel` holds it.
+ * The network analyzer views: which streams carry S-parameters (from the `vna.parameters` tag), the formats of a
+ * complex reflection or transmission coefficient and the Smith chart geometry. Pure functions, no Svelte, no canvas;
+ * complex data is re and im back to back, as `DecodedChannel` holds it.
  */
 
 import type { TimeDomainReadout } from "./measure";
@@ -307,9 +307,9 @@ export function delayRange(delays: ArrayLike<number>, magnitudes: ArrayLike<numb
 }
 
 /**
- * The x grid of the time domain view: the server's time grid in s, or — when the view shows
- * distance — the server's distance grid in m of the drawn channel's kind, the reflection grid for S11/S22 and the
- * transmission grid for S21/S12. The browser computes no transform of its own.
+ * The x grid of the time domain view: the server's time grid in s, or — when the view shows distance — the server's
+ * distance grid in m of the drawn channel's kind, the reflection grid for S11/S22 and the transmission grid for
+ * S21/S12. The browser computes no transform of its own.
  *
  * @param readout the frame's time domain result
  * @param id the channel the tile draws
@@ -325,9 +325,9 @@ export function timeAxis(readout: TimeDomainReadout, id: string, distance: boole
 }
 
 /**
- * The y values of the time domain view: the server's response of one channel, linear, or in dB re full reflection for
- * a band-pass. A non-finite point reads NaN, and a dB of a non-positive response
- * reads −∞, so neither reaches the plot as a number.
+ * The y values of the time domain view: the server's response of one channel, linear, or in dB re full reflection for a
+ * band-pass. A non-finite point reads NaN, and a dB of a non-positive response reads −∞, so neither reaches the plot as
+ * a number.
  *
  * @param readout the frame's time domain result
  * @param id the channel the tile draws

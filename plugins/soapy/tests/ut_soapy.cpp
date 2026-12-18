@@ -1756,7 +1756,7 @@ TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
   EXPECT_EQ(tracking.results[0].outcome, Outcome::applied);
   EXPECT_TRUE(std::get<bool>(*find(values(), "rf.iq_tracking")));
   EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.quadrature_tracking_en"], "true");
-  // The rf.rssi reads the libiio rssi of ad9361-phy voltage0 and a write to it is rejected read-only
+  // `rf.rssi` reads the libiio rssi of ad9361-phy voltage0 and a write to it is rejected read-only
   EXPECT_DOUBLE_EQ(real(values(), "rf.rssi"), -50.0);
   auto const rssi = write({{Id{"rf.rssi"}, Value{-40.0}}});
   ASSERT_TRUE(rssi.has_value());
@@ -1839,8 +1839,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
 
 TEST_F(Soapy, ASoapyCalibrateRxAction) {
   open();
-  // The run("calibrate_rx") writes CALIBRATE_RX on the current channel
-  // with the current bandwidth clamped to 2.5–120 MHz
+  // `run("calibrate_rx")` writes CALIBRATE_RX on the current channel with the current bandwidth clamped to 2.5–120 MHz
   auto const run = dev().run("calibrate_rx", {}, probe);
   ASSERT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
   ASSERT_EQ(fake::fake().setting_writes.size(), 1U);
@@ -1859,7 +1858,7 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   EXPECT_FALSE(pluto_run.has_value());
 }
 
-// The max_input_level follows the driver the device was made with: +10 dBm for the lime, +2.5 dBm for the plutosdr, and
+// `max_input_level` follows the driver the device was made with: +10 dBm for the lime, +2.5 dBm for the plutosdr, and
 // no parameter for any other driver.
 TEST_F(Soapy, ASoapyReportsTheMaximumInputOfItsDriver) {
   struct Case {

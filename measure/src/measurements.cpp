@@ -193,8 +193,7 @@ void run_channel_power(MeasurementResult &out, Prepared const &prepared, Measure
 }
 
 /**
- * The ACLR: the main channel's power and the power and ratio of every adjacent
- * channel's two sides.
+ * The ACLR: the main channel's power and the power and ratio of every adjacent channel's two sides.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -230,8 +229,8 @@ void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
 }
 
 /**
- * The OBW of the whole frame: the x % power edges from the two running sums, or
- * the x dB down edges interpolated from the highest point.
+ * The OBW of the whole frame: the x % power edges from the two running sums, or the x dB down edges interpolated from
+ * the highest point.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -292,8 +291,7 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
 }
 
 /**
- * The CNR: the carrier power, the noise band's power and density, and C/N and
- * C/N0 in dB.
+ * The CNR: the carrier power, the noise band's power and density, and C/N and C/N0 in dB.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -340,8 +338,8 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
 }
 
 /**
- * The harmonics and THD: the fundamental by peak search or as given, every
- * harmonic searched at n · f0, and the THD of the harmonics in the span.
+ * The harmonics and THD: the fundamental by peak search or as given, every harmonic searched at n · f0, and the THD of
+ * the harmonics in the span.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -413,8 +411,8 @@ void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const
 }
 
 /**
- * The TOI: the two tones — given or the two highest peaks — the IM3 products at
- * 2f1 − f2 and 2f2 − f1 and the TOI per side and their mean.
+ * The TOI: the two tones — given or the two highest peaks — the IM3 products at 2f1 − f2 and 2f2 − f1 and the TOI per
+ * side and their mean.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -471,8 +469,8 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
 }
 
 /**
- * The peak table: the local maxima that stand out by the excursion and reach the
- * threshold, the first `peaks` of them, highest first.
+ * The peak table: the local maxima that stand out by the excursion and reach the threshold, the first `peaks` of them,
+ * highest first.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -547,10 +545,10 @@ std::optional<double> rise_ninety_x(Prepared const &prepared, std::size_t first,
 }
 
 /**
- * The first burst's rise and fall: the 10 % and 90 % points of the linear power step
- * from the off level to the burst's mean on-level power, interpolated between the points, and the rise and fall times
- * between them; the fall is searched from the burst's end — backwards inside it when its last on-point is already
- * below the 90 % point — so ripple on the top is not taken as the fall.
+ * The first burst's rise and fall: the 10 % and 90 % points of the linear power step from the off level to the burst's
+ * mean on-level power, interpolated between the points, and the rise and fall times between them; the fall is searched
+ * from the burst's end — backwards inside it when its last on-point is already below the 90 % point — so ripple on the
+ * top is not taken as the fall.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -626,8 +624,8 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t f
 }
 
 /**
- * The mean of the linear power over the off-points outside the rise and fall ramp intervals:
- * the points between the 10 % and 90 % crossings of each edge are ramp, not off level.
+ * The mean of the linear power over the off-points outside the rise and fall ramp intervals: the points between the 10
+ * % and 90 % crossings of each edge are ramp, not off level.
  *
  * @param prepared the prepared channel
  * @param off_points the off-points' indices
@@ -720,9 +718,9 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
 }
 
 /**
- * The burst / power versus time measurement: the on/off threshold, the burst power
- * over the on-periods, the off level, the first burst's rise and fall and width, and the period, repetition frequency
- * and duty cycle when at least two bursts are in the window.
+ * The burst / power versus time measurement: the on/off threshold, the burst power over the on-periods, the off level,
+ * the first burst's rise and fall and width, and the period, repetition frequency and duty cycle when at least two
+ * bursts are in the window.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -805,8 +803,8 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
 }
 
 /**
- * The time gate: the mean, peak and minimum power inside `gate_start`…`gate_stop`,
- * a missing edge reading as the whole window.
+ * The time gate: the mean, peak and minimum power inside `gate_start`…`gate_stop`, a missing edge reading as the whole
+ * window.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -843,8 +841,8 @@ void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
 }
 
 /**
- * The AM modulation depth: m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope
- * in %, and the modulation frequency from the envelope's period.
+ * The AM modulation depth: m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope in %, and the modulation frequency
+ * from the envelope's period.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -1035,10 +1033,10 @@ std::optional<std::string> check_cable_loss(MeasurementSpec const &spec) {
 }
 
 /**
- * The cable loss: from the S11 (or S22) of a cable ended in a short or open, the
- * one-way loss loss(f) = −10·log10|S11| dB — half the return loss RL = −20·log10|S11|, the round trip losing twice
- * the cable loss. The result is the mean loss over the window in dB, the loss at the window's first and last points,
- * and the loss per metre when `length` is given. A window of start and stop both 0 reads as the whole span.
+ * The cable loss: from the S11 (or S22) of a cable ended in a short or open, the one-way loss loss(f) = −10·log10|S11|
+ * dB — half the return loss RL = −20·log10|S11|, the round trip losing twice the cable loss. The result is the mean
+ * loss over the window in dB, the loss at the window's first and last points, and the loss per metre when `length` is
+ * given. A window of start and stop both 0 reads as the whole span.
  *
  * @param out the result to fill
  * @param frame the processed frame, for the x axis

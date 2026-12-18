@@ -284,8 +284,8 @@ TEST_F(TinySaHardware, ATinySaIsDiscovered) {
     bool const tinysa_org_id = port.vendor_id == 0x1781 && port.product_id == 0x0a44;
     EXPECT_TRUE(stm32_id || tinysa_org_id) << std::hex << port.vendor_id << ":" << port.product_id;
     EXPECT_TRUE(port.product.starts_with("tinySA"));
-    // Under the STM32 ID the USB serial is 400 on every unit and is not reported;
-    // the tinysa.org ID carries a unit serial.
+    // Under the STM32 ID the USB serial is 400 on every unit and is not reported; the tinysa.org ID carries a unit
+    // serial.
     EXPECT_EQ(found[0].serial, tinysa_org_id ? port.serial : "");
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Repeated discovery of the device list: one `devices.discover` at a time, the next one a fixed
- * interval after the previous ended, and none once the list page is left.
+ * Repeated discovery of the device list: one `devices.discover` at a time, the next one a fixed interval after the
+ * previous ended, and none once the list page is left.
  */
 
 /**

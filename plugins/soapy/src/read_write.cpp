@@ -18,8 +18,8 @@ using namespace rfbench::device;
 
 namespace {
 
-// Numbers are equal when |lhs - rhs| <= value_tolerance_abs + value_tolerance_rel * |lhs|
-// (the same tolerance as the fsh plugin).
+// Numbers are equal when |lhs - rhs| <= value_tolerance_abs + value_tolerance_rel * |lhs| (the same tolerance as the
+// fsh plugin).
 constexpr double value_tolerance_abs = 1e-6;
 constexpr double value_tolerance_rel = 1e-9;
 
@@ -969,8 +969,8 @@ void SoapyDevice::fill_window_results(WriteState const &state, std::vector<Write
   }
 }
 
-// The RBW results: the entry applies when the resolved RBW is the request,
-// and is coerced to the resolved one otherwise.
+// The RBW results: the entry applies when the resolved RBW is the request, and is coerced to the resolved one
+// otherwise.
 void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                    std::string const &derive_error) {
   double const resolved_rbw = sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0;

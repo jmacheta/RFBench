@@ -721,9 +721,9 @@ struct InputWarning {
 };
 
 /**
- * The input level warning of one frame: the maximum of the frame's `dBm` real
- * channels against the value of the schema parameter tagged `device.max_input_level`; `over` at or above the maximum,
- * `near` within 10 dB below it. Channels in any other unit are skipped, not converted.
+ * The input level warning of one frame: the maximum of the frame's `dBm` real channels against the value of the schema
+ * parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within 10 dB below it. Channels in
+ * any other unit are skipped, not converted.
  *
  * @param frame the device's raw frame
  * @param schema the device's schema, for the tag
@@ -776,10 +776,10 @@ struct InputWarning {
                                          double unwrap = NAN);
 
 /**
- * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase:
- * the slope between the points `value` either side of each point, or, for a Hz
- * aperture, between the first and last point within ±value / 2 of it, the window clipped to the trace and, narrower
- * than one point step, widened to ±1 point. A frequency axis that does not ascend has no slope: every delay is NaN.
+ * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase: the slope between the points
+ * `value` either side of each point, or, for a Hz aperture, between the first and last point within ±value / 2 of it,
+ * the window clipped to the trace and, narrower than one point step, widened to ±1 point. A frequency axis that does
+ * not ascend has no slope: every delay is NaN.
  *
  * @param channel the complex channel
  * @param freqs the frequency of each point, in Hz; a size other than the channel's gives no delay
@@ -805,9 +805,8 @@ struct InputWarning {
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
 
 /**
- * Applies the peak chain rule: on one trace, the first marker of the tracking peak
- * chain stays as it is and each further tracking `peak` or `next_peak` marker becomes a `next_peak` of the marker
- * before it in the chain.
+ * Applies the peak chain rule: on one trace, the first marker of the tracking peak chain stays as it is and each
+ * further tracking `peak` or `next_peak` marker becomes a `next_peak` of the marker before it in the chain.
  *
  * @param settings the settings, changed in place
  */

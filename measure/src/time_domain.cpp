@@ -198,9 +198,9 @@ std::uint64_t next_pow2(std::uint64_t bound) {
 }
 
 /**
- * The gate window's weight at a time, for the `rect`, `normal` and `wide` shapes.
- * `normal` and `wide` are 1 over the whole interval and taper with a Kaiser half-window (β = 6) beyond each edge,
- * of half the interval's and the interval's width.
+ * The gate window's weight at a time, for the `rect`, `normal` and `wide` shapes. `normal` and `wide` are 1 over the
+ * whole interval and taper with a Kaiser half-window (β = 6) beyond each edge, of half the interval's and the
+ * interval's width.
  *
  * @param shape `rect`, `normal` or `wide`
  * @param time the time in s
@@ -287,10 +287,9 @@ std::vector<std::size_t> local_peaks(std::vector<double> const &mag) {
 }
 
 /**
- * The distance-to-fault list of a band-pass reflection channel's impulse magnitude:
- * the in-range local maxima at or above the threshold inside [t_lo, t_hi] that no stronger local maximum of the grid
- * masks as its window sidelobe, each refined by the parabola through it and its two neighbours, highest first, up to
- * ten.
+ * The distance-to-fault list of a band-pass reflection channel's impulse magnitude: the in-range local maxima at or
+ * above the threshold inside [t_lo, t_hi] that no stronger local maximum of the grid masks as its window sidelobe, each
+ * refined by the parabola through it and its two neighbours, highest first, up to ten.
  *
  * @param mag the impulse magnitude on the transform's grid, linear
  * @param grid_t the transform's grid's times, s
@@ -376,8 +375,8 @@ struct GridInfo {
 };
 
 /**
- * The time domain's grid checks: the low-pass's harmonic grid, the time grid's
- * range — it may start below 0, down to −1/(2Δf) — and the gate's interval.
+ * The time domain's grid checks: the low-pass's harmonic grid, the time grid's range — it may start below 0, down to
+ * −1/(2Δf) — and the gate's interval.
  *
  * @param axis the frame's x axis, the frequency grid
  * @param spec the time domain settings
@@ -566,10 +565,10 @@ struct ChannelTransform {
 };
 
 /**
- * One complex channel's transform: the spectra, the inverse FFT to the time
- * response, the display response on the output grid — the magnitude for the band-pass, the real response for the
- * low-pass impulse, its cumulative sum for the step — the distance-to-fault list of a band-pass reflection channel,
- * and, with the gate on, the gated S back in frequency.
+ * One complex channel's transform: the spectra, the inverse FFT to the time response, the display response on the
+ * output grid — the magnitude for the band-pass, the real response for the low-pass impulse, its cumulative sum for the
+ * step — the distance-to-fault list of a band-pass reflection channel, and, with the gate on, the gated S back in
+ * frequency.
  *
  * @param points_f the channel's complex points, NaN still in them
  * @param channel_id the channel's id

@@ -112,8 +112,8 @@ public:
    *
    * @param plugin_dirs the directories to search for rfbench_plugin_*.so
    * @param configured the addresses discovery is given (DiscoveryContext::configured)
-   * @param watchdog the watchdog spans of every device's runner; a test
-   * lowers them so that an unresponsive device reports within milliseconds
+   * @param watchdog the watchdog spans of every device's runner; a test lowers them so that an unresponsive device
+   * reports within milliseconds
    */
   DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
                 device::WatchdogTiming watchdog = {});

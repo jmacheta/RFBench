@@ -694,7 +694,7 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
   EXPECT_DOUBLE_EQ(vbw->ranges.at(0).max, 10e6);
 }
 
-// The trace[2] and trace[3] are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's channels
+// `trace[2]` and `trace[3]` are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's channels
 // follow, and a frame carries exactly the enabled traces, each read by its own SPECTRUM_GetTrace.
 TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   open();
@@ -751,7 +751,7 @@ TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   EXPECT_EQ(result_for(bad, "trace[3].detector").outcome, Outcome::rejected);
 }
 
-// The unit.power sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the reference level converts
+// `unit.power` sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the reference level converts
 // between dBm (the API) and the unit at 50 ohm; the frame channel carries the unit symbol.
 TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsTheFrame) {
   open();
@@ -819,7 +819,7 @@ TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsThe
   EXPECT_NEAR(real(values({"display.range"}), "display.range"), 100.0, 0) << "dB values stay dB";
 }
 
-// The generator.frequency is the read-only center frequency, present with the generator only.
+// `generator.frequency` is the read-only center frequency, present with the generator only.
 TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) {
   open();
   EXPECT_DOUBLE_EQ(real(values({"generator.frequency"}), "generator.frequency"), 1.5e9);
@@ -1106,8 +1106,8 @@ TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWri
   EXPECT_DOUBLE_EQ(fake().attenuator, -10.0);
 }
 
-// The max_input_level is the data sheet's rule of the attenuation and the center the device holds; a write that moves
-// the rule's inputs reports the new value.
+// `max_input_level` is the data sheet's rule of the attenuation and the center the device holds; a write that moves the
+// rule's inputs reports the new value.
 TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
   open();
   auto const maximum = [&] { return std::get<double>(values({Id{"max_input_level"}}).at(0).second); };
