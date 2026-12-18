@@ -1072,8 +1072,22 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
 // library holds, by the data sheet's rule, and the writes report the new value in `changed`.
 TEST_F(RsaHardware, ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter) {
   open();
-  GeneratorOff const off{*device};
-  RestoreOnExit const restore{*device, {{Id{"attenuation.auto"}, Value{true}}, {Id{"sweep.center"}, Value{1e9}}}};
+  // Everything the test writes comes back as the test found it: `attenuation` is rejected while `attenuation.auto` is
+  // true, so the restore switches auto off and writes the attenuation, then puts auto back with the window. The guards
+  // run in reverse order, the attenuation's first; two guards keep one entry per id in each write.
+  Values const start = current_values(*device, {"attenuation", "attenuation.auto", "sweep.center", "sweep.span", "rbw"});
+  ASSERT_NE(find(start, "attenuation"), nullptr);
+  ASSERT_NE(find(start, "attenuation.auto"), nullptr);
+  ASSERT_NE(find(start, "sweep.center"), nullptr);
+  ASSERT_NE(find(start, "sweep.span"), nullptr);
+  ASSERT_NE(find(start, "rbw"), nullptr);
+  RestoreOnExit const restore_window{*device,
+                                     {{Id{"attenuation.auto"}, *find(start, "attenuation.auto")},
+                                      {Id{"sweep.center"}, *find(start, "sweep.center")},
+                                      {Id{"sweep.span"}, *find(start, "sweep.span")},
+                                      {Id{"rbw"}, *find(start, "rbw")}}};
+  RestoreOnExit const restore_attenuation{
+      *device, {{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, *find(start, "attenuation")}}};
   auto const maximum = [&] {
     BenchSink quiet;
     auto const read = device->read(std::vector<Id>{"max_input_level"}, quiet);
@@ -1191,7 +1205,7 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
         ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
         ASSERT_TRUE(ready || std::chrono::steady_clock::now() < deadline) << "no trace within 5 s";
       }
-      std::println("[overload] acquisition {}: trace ready after {:.0} ms of the 5 s deadline", index + 1,
+      std::println("[overload] acquisition {}: trace ready after {:.1f} ms of the 5 s deadline", index + 1,
                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
       std::vector<float> data(801);
       int out = 0;
@@ -1277,7 +1291,7 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
           return false;
         }
       }
-      std::println("[trigger] acquisition {}: trace ready after {:.0} ms of the 5 s deadline", index + 1,
+      std::println("[trigger] acquisition {}: trace ready after {:.1f} ms of the 5 s deadline", index + 1,
                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
       std::vector<float> data(801);
       int out = 0;
