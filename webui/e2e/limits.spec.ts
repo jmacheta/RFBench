@@ -82,8 +82,10 @@ test("an added line fails under the tone, passes above it, and is drawn on the p
   await setPoint(page, "L1", 2, "y", "-50");
   await expect(badge(page)).toHaveText("FAIL");
   await expect(badge(page)).toHaveAttribute("data-passed", "false");
-  const margin = (await page.getByTestId("limits-corner").first().locator(".num").textContent()) ?? "";
-  expect(Number.parseFloat(margin.replaceAll(",", ".").replaceAll("−", "-"))).toBeLessThan(0);
+  const margin = page.getByTestId("limits-corner").first().locator(".num");
+  await expect
+    .poll(async () => Number.parseFloat(((await margin.textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-")))
+    .toBeLessThan(0);
   // Above the tone again: PASS, and the drawn line follows the edited points.
   await setPoint(page, "L1", 1, "y", "-30");
   await setPoint(page, "L1", 2, "y", "-30");
