@@ -91,7 +91,7 @@ test("a unit write moves the reference level unit and the y axis label with it",
   await refLevel.fill("-20");
   await refLevel.press("Enter");
   // The field splits into the value box and the unit column, with the readouts' minus sign (doc/webui.md#screens).
-  expect(await boxOf(page, "Reference level")).toEqual({ value: "−20", unit: "dBm" });
+  await expect.poll(() => boxOf(page, "Reference level")).toEqual({ value: "−20", unit: "dBm" });
   await unit.selectOption("dBµV");
   // The write is a schema change: the device.schema event re-renders the field's unit and the converted reference
   // level, and the next frame carries dBµV on the y axis (device model §5 Units).
