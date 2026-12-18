@@ -14,10 +14,10 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { all_channels, delayRange, groupDelay, isTransmission, magnitudeDb, phaseDeg, roundedRange, shownChannels, timeAxis, timeResponse, unwrapDeg, vswr } from "./lib/vna";
+  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
-  // The cartesian S-parameter views of doc/webui.md#vna-views: log magnitude, phase, magnitude with phase on a second
-  // axis, VSWR, group delay and the time domain of the tile's channel(s); the format is the view id.
+  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, group delay and
+  // the time domain of the tile's channel(s); the format is the view id.
   let {
     session,
     stream,
@@ -34,16 +34,7 @@
     view: string;
   } = $props();
 
-  type Format = "logmag" | "phase" | "magphase" | "vswr" | "delay" | "time";
-  /** One drawn line: its label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
-  interface Line {
-    label: string;
-    scale: "y" | "y2";
-    unit: string;
-    values: Float64Array;
-    dashed?: boolean;
-  }
-  /** The gate's drawn interval and the faults' marks of the time domain view (doc/webui.md#vna-views). */
+  /** The gate's drawn interval and the faults' marks of the time domain view. */
   interface GateArt {
     start: number;
     stop: number;
@@ -67,7 +58,7 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
-  // between two such changes a drag-zoomed window survives the frames that follow (doc/webui.md#vna-views).
+  // between two such changes a drag-zoomed window survives the frames that follow.
   let fittedX: [number, number] | null = null;
   let observer: ResizeObserver | null = null;
   // The ranges the scales take on the next redraw; the range functions of the plot read them.
@@ -77,35 +68,35 @@
   let memoryNames: { slot: string; x: number; y: number }[] = [];
   let xValues = new Float64Array(0);
   let xUnit = "";
-  // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so the
-  // readout, the fault marks and the specs' x attributes keep the server's unit (doc/webui.md#vna-views).
+  // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so
+  // the readout, the fault marks and the specs' x attributes keep the server's unit.
   let timeAxisScale = { factor: 1, unit: "" };
   let readout = $state("");
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
-  // The layer-2 markers of this stream and the plot interaction (doc/webui.md#layer-2, #vna-views): a click places the
-  // active marker, the keyboard moves it; the plot's corner lists the stream's markers beside the cursor readout, in
-  // the view's format of the server's point formats.
+  // The layer-2 markers of this stream and the plot interaction: a click places the active marker, the keyboard moves
+  // it; the plot's corner lists the stream's markers beside the cursor readout, in the view's format of the server's
+  // point formats.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
   const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), format));
-  // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers (doc/webui.md#vna-views).
+  // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The time domain view's notice: the transform's refusal as the view's empty-state text under the plot, and its
-  // warnings in the readout corner (doc/webui.md#vna-views).
+  // warnings in the readout corner.
   const timeNotice = $derived(format === "time" ? timeDomainNotice(measureOfFrame(frame)) : { reason: "", warnings: [] });
-  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
+  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
-  // The drawn limit lines and ripple brackets of the view's format, rebuilt with every frame (doc/webui.md#vna-views).
+  // The drawn limit lines and ripple brackets of the view's format, rebuilt with every frame.
   let limitArt: { id: string; values: number[]; color: string }[] = [];
   let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
-  // The time domain view's gate interval and fault marks, rebuilt with every frame (doc/webui.md#vna-views).
+  // The time domain view's gate interval and fault marks, rebuilt with every frame.
   let gateArt: GateArt | null = null;
   let faultArt: FaultArt[] = [];
-  // Whether a corner badge stands over the plot's top-left, so the fault labels' rows start below it (doc/webui.md#screens).
+  // Whether a corner badge stands over the plot's top-left, so the fault labels' rows start below it.
   let badgesShown = $state(false);
 
   /**
@@ -151,7 +142,7 @@
       return "";
     }
     const spacing = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
-    // A marker is a vertical line, so only x matters; the hit area is at least 8 px wide (doc/webui.md#layer-2).
+    // A marker is a vertical line, so only x matters; the hit area is at least 8 px wide.
     const hit = Math.max((8 * (xs[xs.length - 1] - xs[0])) / plot.bbox.width, spacing);
     let best = "";
     let bestDistance = hit;
@@ -199,7 +190,7 @@
       }
       return;
     }
-    // The cursor shows a marker under the pointer is draggable (doc/webui.md#layer-2).
+    // The cursor shows a marker under the pointer is draggable.
     if (container !== null) {
       container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
@@ -290,8 +281,8 @@
     const time = format === "time" ? (header?.time_domain ?? null) : null;
     if (time !== null) {
       // The time domain view draws the server's transform, not the frame's channels: its x is the server's time or
-      // distance grid and its y the response. It draws no marker, memory, limit line or ripple band — those live on
-      // the frequency axis — and computes no transform of its own (doc/webui.md#vna-views).
+      // distance grid and its y the response. It draws no marker, memory, limit line or ripple band — those live on the
+      // frequency axis — and computes no transform of its own.
       xValues = Float64Array.from(timeAxis(time, shown[0] ?? "", timeDistance), (value) =>
         typeof value === "number" ? value : Number.NaN,
       );
@@ -300,7 +291,7 @@
       lines = shown.flatMap((id) =>
         time.channels[id] === undefined
           ? []
-          : [{ label: id.toUpperCase(), scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, id, timeDb) }],
+          : [{ name: id.toUpperCase(), label: id.toUpperCase(), scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, id, timeDb) }],
       );
       memoryLines = [];
       memoryNames = [];
@@ -316,10 +307,10 @@
       const scaled = scaleFrequency(hz, current.header.x.unit ?? "");
       xValues = Float64Array.from(scaled.values);
       xUnit = scaled.unit;
-      // A tile draws the markers of its channel (doc/webui.md#vna-views); the table below lists all of the stream's.
+      // A tile draws the markers of its channel; the table below lists all of the stream's.
       const tile = shown[0] ?? "";
-      // The shown memories drawn beside the live trace (doc/webui.md#vna-views): a dashed line at the tile's channel's
-      // format, when the memory's x axis equals the frame's; none under an applied math, which replaces the trace.
+      // The shown memories drawn beside the live trace: a dashed line at the tile's channel's format, when the memory's
+      // x axis equals the frame's; none under an applied math, which replaces the trace.
       const applied = header?.memory_math != null && header.memory_math.reason === "";
       const drawn: { slot: string; frame: DecodedFrame }[] = [];
       if (!applied) {
@@ -335,7 +326,7 @@
         if (!readout.found || readout.x === undefined || readout.channel !== tile) {
           return [];
         }
-        // A marker on a memory is drawn on that memory's line when the memory is drawn (doc/webui.md#vna-views).
+        // A marker on a memory is drawn on that memory's line when the memory is drawn.
         if (readout.trace !== undefined && !drawn.some((memory) => memory.slot === readout.trace)) {
           return [];
         }
@@ -356,14 +347,14 @@
       });
       limitArt = limitArtOf(current);
       rippleArt = rippleArtOf(current);
-      // The ripple brackets' x in the plot's unit, for the specs that check a band is drawn (doc/webui.md#tests).
+      // The ripple brackets' x in the plot's unit, for the specs that check a band is drawn.
       el.dataset.bands = rippleArt.map((table) => `${table.id}:${table.bands.map((band) => `${band.from}|${band.to}`).join(",")}`).join(";");
       gateArt = null;
       faultArt = [];
     }
     const drawnLines = [...lines, ...memoryLines];
-    // The drawn limit lines join the ranges, so a line above the trace still shows (doc/webui.md#vna-views).
-    const ranged = [...lines, ...limitArt.map((line) => ({ label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
+    // The drawn limit lines join the ranges, so a line above the trace still shows.
+    const ranged = [...lines, ...limitArt.map((line) => ({ name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
     ranges = rangesOf(ranged, format, unwrap);
     const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
     const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
@@ -392,13 +383,13 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it (doc/webui.md#tests); a VNA marker
-    // is a vertical line, so it carries no y.
+    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it; a VNA marker is a vertical line,
+    // so it carries no y.
     const canvas = plot;
     el.dataset.markerPos = markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
     el.dataset.channels = lines.map((line) => line.label).join(",");
-    // The time domain view's peak and fault marks in the plot's x unit, for the specs that check what it draws
-    // (doc/webui.md#tests); empty on every other view.
+    // The time domain view's peak and fault marks in the plot's x unit, for the specs that check what it draws; empty
+    // on every other view.
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
     el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
@@ -429,7 +420,7 @@
 
   /**
    * The gate's drawn interval of the time domain view: the frame's `time_gate` edges in the view's x unit, and whether
-   * that interval is the removed notch or the kept band, from the stream's gate setting (doc/measurement.md#time-domain).
+   * that interval is the removed notch or the kept band, from the stream's gate setting.
    *
    * @param header the frame's measure header, or null
    *
@@ -445,7 +436,7 @@
 
   /**
    * The fault marks of the time domain view: every listed fault of a shown reflection channel, at its distance in the
-   * view's x unit and labelled with it (doc/measurement.md#time-domain).
+   * view's x unit and labelled with it.
    *
    * @param time the frame's time domain result
    *
@@ -481,66 +472,6 @@
     }
     const vf = timeDomain?.velocity_factor ?? 1;
     return (vf * speed_of_light) / (isTransmission(shown[0] ?? "") ? 1 : 2);
-  }
-
-  /**
-   * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one. The
-   * unwrapped phase and the group delay take the frame's server values when it carries them; a frame without them
-   * (a memory, an unprocessed frame) falls back to the browser's own unwrap and ±2-point slope.
-   *
-   * @param current the frame
-   * @param hz the frame's x values in Hz
-   * @param shownFormat the format
-   * @param ids the channels to draw
-   * @param unwrapped whether the phase is unwrapped
-   * @param delays the header's group delay of every complex channel, in seconds, or null
-   * @param unwraps the header's unwrapped phase of every complex channel, in °, or null
-   *
-   * @return the lines
-   */
-  function buildLines(
-    current: DecodedFrame,
-    hz: number[],
-    shownFormat: Format,
-    ids: string[],
-    unwrapped: boolean,
-    delays: Record<string, (number | string)[]> | null,
-    unwraps: Record<string, (number | string)[]> | null,
-  ): Line[] {
-    const result: Line[] = [];
-    for (const id of ids) {
-      const channel = current.channels.find((candidate) => candidate.id === id && candidate.complex);
-      if (channel === undefined) {
-        continue;
-      }
-      const name = id.toUpperCase();
-      const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
-      const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
-      // An unwrapping tile draws the server's unwrapped phase when the frame carries one (doc/measurement.md#vna-formats).
-      const headerUnwrap = unwraps?.[id];
-      const phase =
-        unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
-          ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
-          : browserPhase;
-      if (shownFormat === "logmag" || shownFormat === "magphase") {
-        result.push({ label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
-      }
-      if ((shownFormat === "phase" || shownFormat === "magphase") && phase !== null) {
-        result.push({ label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
-      }
-      if (shownFormat === "vswr") {
-        result.push({ label: name, scale: "y", unit: "", values: vswr(channel.values) });
-      }
-      if (shownFormat === "delay" && browserPhase !== null) {
-        const server = delays?.[id];
-        const values =
-          server === undefined || server === null
-            ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
-            : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
-        result.push({ label: name, scale: "y", unit: "ns", values });
-      }
-    }
-    return result;
   }
 
   /**
@@ -639,7 +570,7 @@
 
   /**
    * The limit lines whose format the view draws, sampled on the plot's x in the view's y unit — the delay line's seconds
-   * become the view's nanoseconds — coloured by the frame's verdict (doc/webui.md#vna-views).
+   * become the view's nanoseconds — coloured by the frame's verdict.
    *
    * @param current the frame
    *
@@ -656,7 +587,7 @@
       if (line.relative === true || (line.format ?? "logmag") !== wanted || !measure.lineShown(streamId, line.id)) {
         continue;
       }
-      // The line draws only on tiles that show its channel and trace (doc/webui.md#vna-views).
+      // The line draws only on tiles that show its channel and trace.
       if (!shown.includes(ruleChannel(line.channel, line.trace_no))) {
         continue;
       }
@@ -673,7 +604,7 @@
 
   /**
    * The ripple tables whose format the view draws, as bracket bands in the plot's x with the frame's per-band verdict,
-   * null while the frame carries none (doc/webui.md#vna-views).
+   * null while the frame carries none.
    *
    * @param current the frame
    *
@@ -689,7 +620,7 @@
       if ((table.format ?? "logmag") !== wanted) {
         return [];
       }
-      // The brackets draw only on tiles that show the table's trace channel (doc/webui.md#vna-views).
+      // The brackets draw only on tiles that show the table's trace channel.
       if (!shown.includes(ruleChannel(undefined, table.trace_no))) {
         return [];
       }
@@ -738,8 +669,8 @@
       return fixed === null ? [min, max] : [fixed.min, fixed.max];
     };
     const yUnit = lines.find((line) => line.scale === "y")?.unit ?? "";
-    // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view labels
-    // it with the frame's unit and lets uPlot format the ticks (doc/webui.md#vna-views).
+    // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
+    // labels it with the frame's unit and lets uPlot format the ticks.
     const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor } };
     if (format === "time") {
       xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
@@ -771,7 +702,7 @@
 
   /**
    * Paints the view's drawn art under the markers: the ripple bands filled between their edges with the table's name,
-   * then the limit lines dashed in the verdict's colour, both clipped to the plot area (doc/webui.md#vna-views).
+   * then the limit lines dashed in the verdict's colour, both clipped to the plot area.
    *
    * @param u the plot
    */
@@ -836,8 +767,7 @@
 
   /**
    * Paints the time domain view's art under the lines: the gate's interval shaded between its two edges — the kept
-   * band in the trace's colour, a removed notch in amber — and the distance-to-fault marks as labelled dashed lines
-   * (doc/webui.md#vna-views).
+   * band in the trace's colour, a removed notch in amber — and the distance-to-fault marks as labelled dashed lines.
    *
    * @param u the plot
    */
@@ -874,9 +804,9 @@
     ctx.strokeStyle = "#b28600";
     ctx.setLineDash([3 * ratio, 3 * ratio]);
     // The labels of faults close together would overlap on one line, so each takes the first row (down from the top)
-    // whose placed labels it does not horizontally collide with (doc/webui.md#vna-views). The rows start below the
-    // corner-badge row while a badge stands, and each label is clamped into the plot, on a background box, so a fault
-    // near an edge keeps its whole text instead of losing its half to the clip.
+    // whose placed labels it does not horizontally collide with. The rows start below the corner-badge row while a
+    // badge stands, and each label is clamped into the plot, on a background box, so a fault near an edge keeps its
+    // whole text instead of losing its half to the clip.
     const placed: { row: number; x1: number; x2: number }[] = [];
     const rowStep = 13 * ratio;
     const rowTop = u.bbox.top + (badgesShown ? 26 : 14) * ratio;
@@ -913,7 +843,7 @@
 
   /**
    * Paints the layer-2 markers: a vertical line at each marker's x with its name at the top, the marker's frequency on
-   * every format (doc/webui.md#vna-views).
+   * every format.
    *
    * @param u the plot
    */
@@ -926,7 +856,7 @@
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    // The name of each drawn memory at its line's last point (doc/webui.md#vna-views).
+    // The name of each drawn memory at its line's last point.
     for (const name of memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
       const cy = u.valToPos(name.y, "y", true);
@@ -1018,13 +948,13 @@
       onpointerleave={() => (dragId = "")}
       onkeydown={onKeyDown}
     ></div>
-    <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
+    <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
     <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} />
   </div>
-  <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->
+  <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>
-  <!-- The time domain view's refusal reads as the view's empty-state text (doc/webui.md#vna-views). -->
+  <!-- The time domain view's refusal reads as the view's empty-state text. -->
   {#if timeNotice.reason !== ""}
     <p class="message" data-time-reason>{timeNotice.reason}</p>
   {/if}

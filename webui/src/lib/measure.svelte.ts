@@ -1,10 +1,11 @@
 /**
- * The layer-2 settings of one device session (doc/webui.md#layer-2): per trace stream, held in the browser and sent whole
- * with `measure.set` on every change, and the marker the user picked. One state per session, so a session the pool
- * starts again starts with none. The stored settings hold the server's traces; the device's own traces are derived
- * from the schema and merged into every send.
+ * The layer-2 settings of one device session: per trace stream, held in the browser and sent whole with `measure.set`
+ * on every change, and the marker the user picked. One state per session, so a session the pool starts again starts
+ * with none. The stored settings hold the server's traces; the device's own traces are derived from the schema and
+ * merged into every send.
  */
 
+import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
 import {
   activeMarker,
@@ -30,15 +31,9 @@ import type { DeviceSession } from "./session.svelte";
 /** The memory files of one stream, per slot; a slot without a file holds none. */
 type SlotFiles = Record<string, DecodedFrame | undefined>;
 
-// ponytail: a download is an anchor click; the browser keeps no copy of the file
+// The base64 becomes a Blob; the click and the deferred revoke live in lib/download.
 function download(base64: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([decodeBytes(base64).buffer as ArrayBuffer]));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  // The URL lives until the next task: Firefox and Safari read the blob after the click returns.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
 }
 
 /** The settings of a stream nobody changed yet: no server trace, the device's traces derived from the schema. */
@@ -66,7 +61,7 @@ export class MeasureState {
   }
 
   /**
-   * The device's own traces of a stream, from the schema (doc/webui.md#layer-2).
+   * The device's own traces of a stream, from the schema.
    *
    * @param stream the stream id
    *
@@ -78,8 +73,7 @@ export class MeasureState {
   }
 
   /**
-   * The settings of a stream: the stored server traces with the device's traces merged in at their channel numbers
-   * (doc/webui.md#layer-2).
+   * The settings of a stream: the stored server traces with the device's traces merged in at their channel numbers.
    *
    * @param stream the stream id
    *
@@ -129,7 +123,7 @@ export class MeasureState {
   }
 
   /**
-   * Adds a server trace at the lowest free number (doc/webui.md#layer-2); it stays blank-free until the user sets it.
+   * Adds a server trace at the lowest free number; it stays blank-free until the user sets it.
    *
    * @param stream the stream id
    *
@@ -145,7 +139,7 @@ export class MeasureState {
   }
 
   /**
-   * Removes a server trace: its number goes back to the pool (doc/webui.md#layer-2).
+   * Removes a server trace: its number goes back to the pool.
    *
    * @param stream the stream id
    * @param id the trace number
@@ -192,7 +186,7 @@ export class MeasureState {
 
   /**
    * Changes the settings of a stream and sends them; the answer's marker list — the server's effective list after the
-   * chain rule (doc/protocol.md#layer-2) — replaces the stored markers.
+   * chain rule — replaces the stored markers.
    *
    * @param stream the stream id
    * @param patch the fields that change
@@ -211,7 +205,7 @@ export class MeasureState {
 
   /**
    * The stored settings of a stream: the server's traces only — the device's traces are derived from the schema and
-   * merged into every send (doc/webui.md#layer-2).
+   * merged into every send.
    *
    * @param stream the stream id
    * @param settings the effective settings
@@ -293,8 +287,8 @@ export class MeasureState {
   }
 
   /**
-   * Adds an upper limit line across `from`…`to` (the window's ends, in the frame's x unit) in `unit`
-   * (doc/webui.md#layer-2); the server refuses more than eight lines and the refusal shows on the card.
+   * Adds an upper limit line across `from`…`to` (the window's ends, in the frame's x unit) in `unit`; the server
+   * refuses more than eight lines and the refusal shows on the card.
    *
    * @param stream the stream id
    * @param from the window's first x
@@ -328,7 +322,7 @@ export class MeasureState {
   }
 
   /**
-   * Imports a limit line file (doc/protocol.md#limit-files); the answer's effective line list replaces the stored ones.
+   * Imports a limit line file; the answer's effective line list replaces the stored ones.
    *
    * @param stream the stream id
    * @param file the file the Import input gave
@@ -360,7 +354,7 @@ export class MeasureState {
   }
 
   /**
-   * Imports ripple tables (doc/protocol.md#ripple-files); the answer's effective table list replaces the stored ones.
+   * Imports ripple tables; the answer's effective table list replaces the stored ones.
    *
    * @param stream the stream id
    * @param file the file the Import input gave
@@ -392,7 +386,7 @@ export class MeasureState {
   }
 
   /**
-   * Stores a trace's last processed frame into the first slot that holds none, and shows it (doc/webui.md#layer-2).
+   * Stores a trace's last processed frame into the first slot that holds none, and shows it.
    *
    * @param stream the stream id
    * @param trace the layer-2 trace the store is from, 1–6

@@ -1,11 +1,11 @@
 /**
- * Plot data of doc/webui.md#screens: a decoded frame becomes the x values, the axis units and one series per channel,
- * the provenance becomes one line, and a frame is stale while its settings sequence is older than the last write's.
- * Pure functions, no Svelte and no uPlot.
+ * Plot data: a decoded frame becomes the x values, the axis units and one series per channel, the provenance becomes
+ * one line, and a frame is stale while its settings sequence is older than the last write's. Pure functions, no Svelte
+ * and no uPlot.
  */
 
 import { formatQuantity, formatValue } from "./format";
-import type { MeasurementArt, Readout } from "./measure";
+import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
 
@@ -14,6 +14,7 @@ export interface PlotSeries {
   id: string;
   unit: string;
   values: Float64Array;
+  raw?: boolean; // true when the values are the channel's own float32 data (a real channel); a complex channel's magnitude is computed
   dashed?: boolean;
   color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
   stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
@@ -37,7 +38,7 @@ export interface PlotMarker {
   unit?: string;
 }
 
-/** One plot of a trace view (doc/webui.md#layer-2): what it draws and what a click or a key on it acts on. */
+/** One plot of a trace view: what it draws and what a click or a key on it acts on. */
 export interface PlotUnit {
   key: string; // its identity across frames and layouts
   trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
@@ -50,7 +51,7 @@ export interface PlotUnit {
   readouts: Readout[]; // the drawn frame's marker readouts
 }
 
-/** The SI prefixes a Hz axis scales to, smallest first (doc/webui.md#screens). */
+/** The SI prefixes a Hz axis scales to, smallest first. */
 const frequency_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "Hz" },
   { factor: 1e3, unit: "kHz" },
@@ -108,7 +109,7 @@ export function scaleFrequency(values: number[], unit: string): { values: number
   return { values: values.map((value) => value / largest.factor), unit: largest.unit };
 }
 
-/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first (doc/webui.md#screens). */
+/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first. */
 const time_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "s" },
   { factor: 1e-3, unit: "ms" },
@@ -128,7 +129,7 @@ const length_scales: { factor: number; unit: string }[] = [
  * `0`. The seconds' prefixes are 1000× apart and the metres' 100× then 10×, so the chosen unit lands the mantissa at
  * least 1. The plot's values stay in the raw
  * unit — only the ticks and the label take this prefix, because the readout, the fault marks and the specs' x attributes
- * read the raw seconds or metres (doc/webui.md#screens, #layer-2). Any other unit passes through unscaled.
+ * read the raw seconds or metres. Any other unit passes through unscaled.
  *
  * @param values the axis values in the given unit
  * @param unit the axis unit, `s` or `m`
@@ -175,8 +176,7 @@ export function channelValues(channel: DecodedChannel): Float64Array {
 }
 
 /**
- * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and wait for P6
- * (doc/webui.md#screens).
+ * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and are not plotted.
  *
  * @param frame the decoded frame
  *
@@ -190,8 +190,56 @@ export function frameToPlotData(frame: DecodedFrame): PlotData | null {
   return {
     x: Float64Array.from(scaled.values),
     xUnit: scaled.unit,
-    series: frame.channels.map((channel) => ({ id: channel.id, unit: channel.unit, values: channelValues(channel) })),
+    series: frame.channels.map((channel) => ({ id: channel.id, unit: channel.unit, values: channelValues(channel), raw: !channel.complex })),
   };
+}
+
+/**
+ * The overlay's series selection: every shown trace's delivered channel in trace order, then the frame's raw
+ * channels — the ones the processed frame appended — minus the hidden device traces' channels. A shown trace's series
+ * carries its trace number as its colour, the raw channels cycle the colours from `cycleStart`, and `next` is the
+ * colour the line after them (a memory's) takes. Without a processed frame the device's channels go as they are,
+ * uncoloured, and `traceIds` is empty. The overlay plot draws these series and the CSV export heads its columns with
+ * them.
+ *
+ * @param data the frame's plot data
+ * @param header the frame's measure header, or null without a processed frame
+ * @param shown the shown trace numbers
+ * @param hiddenDev the channels of the device traces the tiles do not draw
+ * @param cycleStart the colour the appended raw channels start at
+ *
+ * @return the selected series, the trace numbers whose channels they are, and the next free colour
+ */
+export function overlaySelection(
+  data: PlotData,
+  header: MeasureHeader | null,
+  shown: number[],
+  hiddenDev: Set<string>,
+  cycleStart: number,
+): { series: PlotSeries[]; traceIds: number[]; next: number } {
+  const series: PlotSeries[] = [];
+  const traceIds: number[] = [];
+  if (header === null) {
+    series.push(...data.series.filter((candidate) => !hiddenDev.has(candidate.id)));
+    return { series, traceIds, next: cycleStart };
+  }
+  const entries = header.traces;
+  for (const id of shown) {
+    const index = entries.findIndex((entry) => entry.id === id);
+    if (index >= 0 && data.series[index] !== undefined) {
+      series.push({ ...data.series[index], color: id });
+      traceIds.push(id);
+    }
+  }
+  let next = cycleStart;
+  for (const raw of data.series.slice(entries.length)) {
+    if (hiddenDev.has(raw.id)) {
+      continue;
+    }
+    series.push({ ...raw, color: next });
+    next = (next % 6) + 1;
+  }
+  return { series, traceIds, next };
 }
 
 /**
@@ -219,7 +267,7 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
 }
 
 /**
- * A frame is stale while its settings sequence is older than the last write's (doc/webui.md#screens).
+ * A frame is stale while its settings sequence is older than the last write's.
  *
  * @param frameSettingsSequence the frame's settings sequence
  * @param lastWriteSequence the settings sequence of the last write
@@ -236,8 +284,8 @@ function levelNumber(value: JsonValue | undefined): number | null {
 }
 
 /**
- * The fixed level axis of a plot (doc/webui.md#screens): `ref_level − display_range … ref_level`, from the device
- * values whose parameters carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
+ * The fixed level axis of a plot: `ref_level − display_range … ref_level`, from the device values whose parameters
+ * carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
  *
  * @param values the device values by id
  * @param schema the device schema
@@ -261,8 +309,8 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
 }
 
 /**
- * The stable level axis of a plot on a device without the level tags (doc/webui.md#screens, P5s1): the range of the
- * frame's values, rounded out to whole 10 dB steps, so the axis does not rescale on every frame.
+ * The stable level axis of a plot on a device without the level tags: the range of the frame's values, rounded out to
+ * whole 10 dB steps, so the axis does not rescale on every frame.
  *
  * @param data the plot data of the frame the axis is taken from
  *

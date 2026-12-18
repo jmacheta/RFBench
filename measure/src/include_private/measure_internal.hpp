@@ -16,8 +16,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/measure.hpp"
 
-// The level scales of doc/measurement.md#trace-processing and the provenance tag lookups of
-// doc/measurement.md#noise-marker, shared by the processing and the markers.
+// The level scales of the trace processing and the provenance tag lookups of the noise marker, shared by the processing
+// and the markers.
 
 namespace rfbench::measure {
 
@@ -266,8 +266,8 @@ inline std::optional<double> number_of(device::Frame const &frame, device::Schem
 }
 
 /**
- * The detector of a channel (doc/measurement.md#noise-marker): the parameter tagged `spectrum.detector` whose id is
- * the channel's own `<id>.detector` when the schema carries one, else the stream's `detector`.
+ * The detector of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own `<id>.detector`
+ * when the schema carries one, else the stream's `detector`.
  *
  * @param frame the frame
  * @param schema the schema
@@ -286,8 +286,8 @@ inline std::string detector_of(device::Frame const &frame, device::Schema const 
 }
 
 /**
- * What the noise density reads from a frame's provenance (doc/measurement.md#noise-marker): the RBW, the ENBW ratio,
- * the stream's detector, the device trace mode and the averaging domain, by their tags.
+ * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio, the stream's detector, the device
+ * trace mode and the averaging domain, by their tags.
  *
  * @param frame the frame
  * @param schema the schema
@@ -303,7 +303,7 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
 }
 
 /**
- * Checks the limit lines against the rules of doc/measurement.md#limit-lines.
+ * Checks the limit lines against the limit-line rules.
  *
  * @param limits the lines
  * @param markers the stream's markers, for a line referenced to one
@@ -316,7 +316,7 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
                                                       std::vector<device::Id> const &channels);
 
 /**
- * Checks the ripple tables against the rules of doc/measurement.md#ripple-limits.
+ * Checks the ripple tables against the ripple rules.
  *
  * @param tables the tables
  * @param window the device's last frame's x range (first, last); nullopt: the span rule is not checked
@@ -337,7 +337,7 @@ inline std::size_t data_points(device::Channel const &channel) {
 /**
  * The unwrapped phase of a complex channel in degrees: every step between neighbours larger than 180° is taken as the
  * short way round, so the result is continuous and starts at the first finite value; a non-finite point is NaN at that
- * point only and the unwrap continues from the last finite one (doc/measurement.md#group-delay).
+ * point only and the unwrap continues from the last finite one.
  *
  * @param channel the channel
  *
@@ -346,8 +346,8 @@ inline std::size_t data_points(device::Channel const &channel) {
 [[nodiscard]] std::vector<double> unwrapped_phase(device::Channel const &channel);
 
 /**
- * The value of one complex point in a format (doc/measurement.md#vna-formats). The delay and unwrapped-phase levels
- * are the callers' own arrays (group_delay, unwrapped_phase), so format_level returns nullopt for both.
+ * The value of one complex point in a format. The delay and unwrapped-phase levels are the callers' own arrays
+ * (group_delay, unwrapped_phase), so format_level returns nullopt for both.
  *
  * @param value the point's value
  * @param format the format
@@ -358,8 +358,8 @@ inline std::size_t data_points(device::Channel const &channel) {
 [[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
 
 /**
- * The reference impedance Z0 of a frame's formats (doc/measurement.md#vna-formats): the parameter tagged
- * `vna.impedance` in the provenance, else 50 Ω — no plugin carries the tag today.
+ * The reference impedance Z0 of a frame's formats: the parameter tagged `vna.impedance` in the provenance, else 50 Ω —
+ * no plugin carries the tag today.
  *
  * @param frame the frame
  * @param schema the device's schema, for the tag
@@ -382,7 +382,7 @@ inline bool is_reflection_id(std::string_view id) {
   return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2];
 }
 
-// A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower (doc/measurement.md#markers).
+// A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower.
 struct Peak {
   std::size_t first = 0;
   std::size_t last = 0;
@@ -419,7 +419,7 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
 
 /**
  * Whether a peak stands out by the excursion: on each side the level falls at least `excursion` dB below it before it
- * rises above it again or the trace ends (doc/measurement.md#markers); a side without points does not count.
+ * rises above it again or the trace ends; a side without points does not count.
  *
  * @param levels the levels in the unit's dB scale, one per point
  * @param peak the peak
@@ -443,14 +443,13 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
   return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) && falls(iota(peak.last + 1, levels.size()));
 }
 
-// The log-averaging correction of doc/measurement.md#rules-that-are-fixed: the mean of the logarithm of an
-// exponentially distributed power sits 2.51 dB below the logarithm of its mean.
+// The log-averaging correction: the mean of the logarithm of an exponentially distributed power sits 2.51 dB below the
+// logarithm of its mean.
 inline constexpr double log_average_correction = 2.51;
 
 /**
- * The noise density correction C of doc/measurement.md#rules-that-are-fixed and #noise-marker: the detector, the
- * device trace mode and averaging and the layer-2 trace mode decide it; the reasons it carries no correction go to
- * `warnings` in the order the rules name them.
+ * The noise density correction C: the detector, the device trace mode and averaging and the layer-2 trace mode decide
+ * it; the reasons it carries no correction go to `warnings` in the order the rules name them.
  *
  * @param prov the frame's provenance inputs
  * @param mode the layer-2 trace mode of the trace whose channel is read
@@ -491,7 +490,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 }
 
 /**
- * Checks the measurement against the rules of doc/measurement.md#measurements and doc/protocol.md#layer-2.
+ * Checks the measurement against the measurement and layer-2 rules.
  *
  * @param spec the measurement
  *
@@ -500,8 +499,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 [[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
 
 /**
- * The measurement's result on one frame (doc/measurement.md#measurements): the ten kinds read the processed
- * frame's first channel, before the trace math.
+ * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the tags of the provenance
@@ -515,10 +513,9 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
                                                      MeasurementSpec const &spec, TraceMode mode, double excursion);
 
 /**
- * The time domain of one frame's complex channels (doc/measurement.md#time-domain): the low-pass or band-pass
- * transform for the header's `time_domain`, and — when the gate is on — the gated response transformed back to
- * frequency. The gated S of each complex channel, in the frame's channel order, replaces the channel's data for every
- * later step; a channel the gate leaves holds nullopt.
+ * The time domain of one frame's complex channels: the low-pass or band-pass transform for the header's `time_domain`,
+ * and — when the gate is on — the gated response transformed back to frequency. The gated S of each complex channel, in
+ * the frame's channel order, replaces the channel's data for every later step; a channel the gate leaves holds nullopt.
  *
  * @param frame the processed frame, its complex channels the transform's input
  * @param spec the time domain settings, mode not off and already checked

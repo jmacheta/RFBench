@@ -13,7 +13,7 @@
   listed.
 - 115200 baud (the value is ignored by USB CDC). Address: `tinysa:<tty path>`, e.g. `tinysa:/dev/ttyACM1`;
   `?record=<file>` records the session.
-- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-347-gb87432b` (2026-12-10; the P3 recordings hold the earlier build
+- Bench unit: tinySA ULTRA+ ZS407, firmware `tinySA4_v1.4-347-gb87432b` (2026-12-10; the recordings hold the earlier build
   `tinySA4_v1.4-200-g26fc821`), hardware V0.5.4 (MAX2871). `version` prints the
   firmware and hardware lines; the first line of `info` is the model (`tinySA ULTRA+ ZS407`).
 
@@ -28,15 +28,15 @@
 - The device processes one command at a time and reads nothing while a command runs.
 - `scan` prints levels of −100 dBm as `-:.000000e+01`; `scanraw`, which the plugin reads (§2b), gives −100 dBm as the uint16 2368.
 - The plugin waits at most 2 s for the prompt after a command (sweeps excepted, §2b).
-- Known replies (bench unit, P3 recording; between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` (the
+- Known replies (bench unit; between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` (the
   2026-12-10 build answers `tinySA4_v1.4-347-gb87432b`, §1) / `HW Version:V0.5.4
   max2871`; `info` → `tinySA ULTRA+ ZS407` then copyright and version lines; `rbw` → `usage: rbw 0.2..850|auto` / `30kHz`
   (unit Hz, kHz or MHz); `attenuate` → `usage: attenuate 0..31|auto` / `   0`; `vbat` → `4248 mV`; `sweep` →
-  `85957684 105957684 450`; `sweeptime` → `usage: sweeptime 0.003..60` / ` 500ms` (recorded P3: milliseconds below 1 s, seconds at
+  `85957684 105957684 450`; `sweeptime` → `usage: sweeptime 0.003..60` / ` 500ms` (recorded: milliseconds below 1 s, seconds at
   or above 1 s (` 500ms`, `    2s`, `   30s`, `23.31s`); a written time below the span's minimum is raised and prints the
   raised value: `sweeptime 0.5` at 88–108 MHz with RBW 10 kHz read back `4.159s`); `status` →
-  `Resumed` (recorded P3, while the device runs); `trace` → one line per configured trace (`1:`, `2:`, …), each of the form
-  `1: dBm -20.000000000 10.000000000 ` (bench, 2026-12-11; the Q7a re-recording prints `1:`, `2:` and `4:` with the same
+  `Resumed` (recorded, while the device runs); `trace` → one line per configured trace (`1:`, `2:`, …), each of the form
+  `1: dBm -20.000000000 10.000000000 ` (bench, 2026-12-11; a re-recording prints `1:`, `2:` and `4:` with the same
   values): trace number, unit dBm, then the reference level in dBm (the top of the screen) and the scale in dB per
   division, plain decimals with nine digits; the plugin reads the first line, trace 1.
 - `trace reflevel <dBm>` and `trace scale <dB/div>` write the two values; numbers go as plain decimals (`-20`, `10`), never
@@ -46,9 +46,9 @@
   no other `trace` form: `trace store`, `trace clear`, `trace subtract` and a unit change are not offered. Each command
   costs ~120 ms.
 
-### Q7a commands (bench 2026-12-14, tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b`)
+### Further commands (bench 2026-12-14, tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b`)
 
-The answers of the commands Q7a adds, as probed through the shell (queries first; every write restored after):
+The answers of the commands, as probed through the shell (queries first; every write restored after):
 
 | Command | Answer and behaviour |
 | --- | --- |
@@ -64,7 +64,7 @@ The answers of the commands Q7a adds, as probed through the shell (queries first
 | `agc` | `usage: agc 0..7\|auto`; no current value; `agc 7` raised the levels ≈ 23 dB (measured); `agc 8`, `agc foo` accepted |
 | `ultra` | `usage: ultra off\|on\|auto\|start\|harm {freq}`; no current value; not on the wiki's command list — the purpose is unverified |
 | `ultra off`, `ultra on`, `ultra auto`, `ultra harm <f>` | accepted silently; `ultra start` and `ultra foo` answer the usage — rejected |
-| `avoid` | `usage: avoid auto\|off\|on\|dump`; no current value; the audit's "spur avoid" is this command (`spur avoid` answers the `spur` usage) |
+| `avoid` | `usage: avoid auto\|off\|on\|dump`; no current value; this is the device's spur-avoid command (`spur avoid` answers the `spur` usage) |
 | `avoid auto`, `avoid off`, `avoid on` | accepted silently; `avoid dump` is accepted and prints nothing; `avoid foo` answers the usage |
 | `calc 1` | the usage line and the current mode in caps (`OFF`, `MAXH`) — readable |
 | `calc 1 off\|minh\|maxh\|maxd\|aver4\|aver16\|aver\|quasi\|log\|lin` | the usage lists these ten; probed: `off`, `maxh`, `aver4`, `log`, `lin` — accepted silently (`log` and `lin` on the Ultra); `calc 1 foo` answers the usage and the current mode |
@@ -84,7 +84,7 @@ Ultras, ZS407 when the first line of `info` contains `ZS407`. Any other reply is
 | Basic | 0.1–350 MHz (low input) | 290 | 3, 10, 30, 100, 300, 600 |
 
 The RBW values are the plugin's `allowed` list; the device rounds other values. Ranges are those of the low input; the
-plugin does not offer the Basic's high input in P3.
+plugin does not offer the Basic's high input.
 
 ## 2b. Open and acquire
 
@@ -143,7 +143,7 @@ uint16 little endian whose value / 32 − 174 is the level in dBm, equal to `sca
 2026-12-10). One frame is one `scanraw` and nothing else, unless a setting changed. The estimate is the duration of the last scan with the same settings sequence plus 20 %; before that scan it is the
 plugin's copy of the device's `sweeptime` (which the device raises to what the span and RBW need) × 1.2 + 0.5 s. Bench
 unit: `sweeptime` 23.31 s took 27.5 s, 2 s took 2.19 s, 462 ms took 0.45–0.57 s, and 4.159 s at 88–108 MHz took 8.3 s
-(recorded P3; the extensions cover that one). When it exceeds 2 s the plugin calls
+(recorded; the extensions cover that one). When it exceeds 2 s the plugin calls
 `busy_until(now + estimate)` before the `scanraw`; when a scan runs past `now + max(estimate, 2 s)` the plugin calls `busy_until`
 with 50 % more, and again each time. The read waits up to 10 min; then the plugin returns `Error{Code::timeout}`. When the output of a scan for which
 `busy_until` was called has been read, the plugin calls `not_busy` unless it sends the next scan with `busy_until` at once.
@@ -160,7 +160,7 @@ drops it. On `close` the plugin returns at once and the destructor does not read
 the scan's end (up to 10 min) and calls `busy_until(time_point::max(), "waiting for a running scan")` on the open `Progress`
 after 2 s without a prompt.
 
-**Trigger and the scan (Q7a).** `trigger.mode` and `trigger.level` are written with `trigger auto|normal|single` and
+**Trigger and the scan.** `trigger.mode` and `trigger.level` are written with `trigger auto|normal|single` and
 `trigger <dBm>`; the device reports neither, so both hold no value until a write sets them (§3). The trigger gates a
 zero-span scan only:
 
@@ -178,7 +178,7 @@ zero-span scan only:
   for acquisition.
 - A span scan ignores the trigger: `scanraw` with start ≠ stop printed its points in 0.06 s under `normal` at a level no
   signal reaches (bench 2026-12-14). The plugin writes the trigger settings in every mode; in a span scan they reach the
-  device's own sweep engine and its display, and RFBench's frames keep coming — the decision: the trigger gates
+  device's own sweep engine and its display, and RFBench's frames keep coming: the trigger gates
   acquisition in zero span only.
 - A command sent while a zero-span scan waits is answered seconds later (the firmware ends the wait when it processes
   the command) and its reply may carry the aborted scan's `{}` block — on its own line or prefixed to the next value.
@@ -210,16 +210,16 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 | `wait` | blocks the shell until a sweep condition; observed to leave the device unresponsive over USB |
 | `scanraw` other than `scanraw <start> <stop> <points>` | starts an endless binary stream; the device then answers no command (bench, 2026-12-10) |
 
-## 2c. Commands per frame and per write (P5e audit)
+## 2c. Commands per frame and per write
 
-Measured on the bench through `rfb serve --log-level trace` (P5d); tinySA ULTRA+ ZS407, 90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s. Each command costs
+Measured on the bench through `rfb serve --log-level trace`; tinySA ULTRA+ ZS407, 90–110 MHz, 450 points, RBW 100 kHz, sweep time 0.2 s. Each command costs
 ~120 ms (echo + prompt), so the 10 % target is measured against a bare `scanraw` through the plugin's stream, not against the sweep time alone.
 
-| | Before (P5d) | After (P5e) | After (P5x) | After (P5y) | After (P5z) | After (Q7a) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Per frame | `scan <start> <stop> <points> 2`: 1 command, 1 round trip, 0.55–0.86 s; the frame interval was 0.67 s | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5) | unchanged | unchanged | unchanged | unchanged: one `scanraw`; a zero-span scan under `trigger.mode` `normal`/`single` waits for its trigger and reports `busy_until(max, "waiting for trigger")` once no output has come within max(estimate, 2 s) (§2b) |
-| Per write | window: `sweep start` + `sweep stop`, plus a `sweeptime` read-back when the write carries no `sweep_time` entry (the device raises a sweep time that fell under the new span's minimum, §2b); `rbw`, `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command | unchanged | mode: 1 command (`mode low input`, `mode low output`); `generator.frequency`, `generator.level`, `generator.output`: 1 command each (`freq`, `level`, `output`) — every generator entry rejected outside the generator mode (§4) | unchanged for the P3–P5z entries; new: `ext_gain`: 1 command (`ext_gain <dB>`) + 1 read-back (`ext_gain`); `trace[1].mode`: 1 command (`calc 1 <m>`) + 1 read-back (`calc 1`); `trigger.mode`, `trigger.level`, `lna2`, `agc`, `avoid`, `ultra`: 1 command each (`trigger auto\|normal\|single`, `trigger <dBm>`, `lna2 …`, `agc …`, `avoid …`, `ultra …`), no read-back — the device reports none (§2) |
-| Per open | sync (`\r`, read to the prompt), then `version`, `info`, 7 setup commands, `sweep`, 6 value queries | the drain reads the pending input first and sends `\r` (no device command), then the sequence is unchanged | unchanged | the drain reads the pending input and sends `\r` (no device command), then `version`, `info`, `output off`, `mode low input`, `sweep` and 6 value queries: 11 device commands (12 writes with the sync `\r`) — the two setup commands are `output off` (safety) and `mode low input` (required, §2b); no RBW, attenuation, LNA, spur or run-state command | the drain reads the pending input and sends `\r` (no device command), then `version`, `info`, `sweep` and 6 value queries: 10 device commands (11 writes with the sync `\r`) — every one a read (§2b); no state-changing command; the first acquisition sends `mode low input` once (§2b) | unchanged: the open reads neither `ext_gain` nor `calc 1` — a read of those ids queries them (§2b, `read` re-queries the readable values like `rbw`) |
+| | Commands |
+| --- | --- |
+| Per frame | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5). A zero-span scan under `trigger.mode` `normal`/`single` waits for its trigger and reports `busy_until(max, "waiting for trigger")` once no output has come within max(estimate, 2 s) (§2b) |
+| Per write | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command; `mode`: 1 command (`mode low input`, `mode low output`); `generator.frequency`, `generator.level`, `generator.output`: 1 command each (`freq`, `level`, `output`) — every generator entry rejected outside the generator mode (§4); `ext_gain`: 1 command (`ext_gain <dB>`) + 1 read-back (`ext_gain`); `trace[1].mode`: 1 command (`calc 1 <m>`) + 1 read-back (`calc 1`); `trigger.mode`, `trigger.level`, `lna2`, `agc`, `avoid`, `ultra`: 1 command each, no read-back — the device reports none (§2) |
+| Per open | the drain reads the pending input and sends `\r` (no device command), then `version`, `info`, `sweep` and the six value queries (`rbw`, `attenuate`, `sweeptime`, `trace`, `vbat`, `status`) — nine device commands, every one a read (§2b); no state-changing command; the first acquisition sends `mode low input` once (§2b). The open reads neither `ext_gain` nor `calc 1` — a read of those ids queries them (§2b, `read` re-queries the readable values like `rbw`) |
 
 The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
 `trace` read-back; the per-frame cost stays one `scanraw`.
@@ -227,17 +227,17 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
 ## 3. Quirks
 
 - **Deaf during a scan.** `scan` and `scanraw` sweep and then print the points; with a low RBW and a wide
-  span it takes minutes (the previous driver allowed 10 min), and the device answers nothing until the scan ends. An
+  span it takes minutes, and the device answers nothing until the scan ends. An
   abandoned scan keeps running; the next command is answered only after it ends. The firmware under the tinysa.org USB ID
   (bench, 2026-12-10) ends an abandoned scan when the port is reopened: the next open succeeds within about 1 s.
 - **Stale input at open.** After a power-up the device prints a `tinySA Shell` banner, and bytes left from an earlier session
   — scan output, even a running binary stream — can be pending; it showed as "unknown model, version answered '-9.95e+01
   0.0'" (bench, 2026-12-10). Open drains before its first command (§2b): read until 300 ms pass without a prompt
   (cap 3 s), send `\r`, read to `ch> `, drain again.
-- **Generator mode.** Offered since P5z (§4): `mode` takes `analyzer` and `generator`; the three `generator.*` entries write
-  `freq`, `level` and `output` and are rejected outside the generator mode. At the bench the generator stays off — the port
+- **Generator mode.** `mode` takes `analyzer` and `generator`; the three `generator.*` entries write
+  `freq`, `level` and `output` and are rejected outside the generator mode (§4). At the bench the generator stays off — the port
   carries an antenna ([bench rules](../development/hardware_bench.md)) — so no hardware test enters the generator mode; on a
-  change to it the firmware starts the generator at its highest level (P3).
+  change to it the firmware starts the generator at its highest level.
 - **No overload flag.** The tinySA's firmware reports no overload: none of the answers its shell gives (§2) says anything
   about an overloaded input — `status` answers the run state — so there is nothing the plugin could read without a
   command of the never-send list or an unprobed one. Its frames therefore never carry `overload` (device model §6), and
@@ -255,56 +255,56 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
 - `sweep` without arguments printed `0 900000000 450` while `frequencies` listed 432.92–434.92 MHz on the bench unit. The
   plugin uses its own window for the scans (§2b), so this does not affect frames. The display follows `sweep start/stop` and
   the window survives close and reopen: the open `sweep` of `ATinySaRunsInARunnerForSixtySeconds.jsonl` printed the window a
-  previous session left — `100000000 100000000 450` in the Q7a re-recording (the zero span the trigger wait test left) and
-  `90000000 110000000 450` in the P5e recording, just after the frame-interval test's window write (bench unit).
+  previous session left — `100000000 100000000 450` in the trigger-wait re-recording (the zero span the trigger wait test left) and
+  `90000000 110000000 450` in the frame-interval recording, just after the frame-interval test's window write (bench unit).
 - RBW filter shape is not documented; the plugin reports `spectrum.enbw_ratio` 1.065 (Gaussian) and says so in the
   parameter description.
 
 ## 4. Schema
 
-MVP (step P3) implements the rows marked **P3**; the rest is listed so coverage is visible. Commands are shown as sent.
-Since W4 the schema declares the groups `sweep`, `amplitude` and `setup` — group ids in the web UI's chip vocabulary
-(doc/webui.md#screens): `sweep.points` names the device's sweep settings, `ext_gain`, `lna2` and `agc` the LEVEL menu's
-gain controls (Amplitude), and `spur`, `battery`, `status`, `avoid` and `ultra` the CONFIG menu's items (Setup). The
-parameter order stays as it is: `read({})` issues the device's commands in schema order and the replay recordings
-(`tests/data/`) encode that order, so a reorder would break them; the chips' contents follow the schema order within a
-chip.
+The table lists the plugin's schema; commands are shown as sent. Rows whose Status is *later* are not yet implemented;
+they stay listed so coverage is visible. The schema declares the groups `sweep`, `amplitude` and `setup` — group ids in
+the web UI's chip vocabulary (doc/webui.md#screens): `sweep.points` names the device's sweep settings, `ext_gain`, `lna2`
+and `agc` the LEVEL menu's gain controls (Amplitude), and `spur`, `battery`, `status`, `avoid` and `ultra` the CONFIG
+menu's items (Setup). The parameter order stays as it is: `read({})` issues the device's commands in schema order and the
+replay recordings (`tests/data/`) encode that order, so a reorder would break them; the chips' contents follow the schema
+order within a chip.
 
-| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `mode` | choice | `analyzer` (low input); `generator` (low output) | rw | yes | `device.mode` | no value until the plugin knows it — the device prints none (§2b); a write sends `mode low input` / `mode low output`, answers the plugin copy and changes the schema (device model §5); the high input is not offered: the bench Ultra rejects `mode high input` and `mode input` is the low input (§2), the Basic's high input is unverified (no Basic on the bench) | P3 (read-only), P5z (rw) |
-| `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | P3 |
-| `sweep.center`, `sweep.span` | real, Hz | center: the model range; span: 0 to the model's width | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | P3 |
-| `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | P3 |
-| `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (the resolved value in auto and manual alike) / `rbw <kHz>`, `rbw auto`; `rbw.auto` holds no value until a write (§3) | P3 |
-| `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto`; `attenuation.auto` holds no value until a write (§3) | P3 |
-| `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>`; in zero span it shapes the frame's `x` (§2b) | P3 |
-| `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off`; no value until a write (§3) | P3, P5t-r1 |
-| `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto`; no value until a write (§3) | P3 |
-| `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | P5f |
-| `display.range` | real, dB | 5–200, coerced to the nearest limit outside (device model §4.2); the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | P5f |
-| `trace[1].mode` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) — the id is the one device model §5 fixes for the tag; the P3 row called it `trace[1].calc`, the device's command name | `calc 1` (the usage line and the current mode in caps) / `calc 1 <m>`; the device's display mode — `scanraw` output is unaffected (bench 2026-12-14, §2); no value until the first read or a write (§2c) | P3 row, Q7a |
-| `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | P3 |
-| `max_input_level` | real, dBm | 6 (Ultra, Ultra+), 10 (Basic); §3 | r | no | `device.max_input_level` | the model's constant | Q17b |
-| `battery` | real, V | | r | no | | `vbat` (mV) | P3 |
-| `status` | text | | r | no | | `status` | P3 |
-| `continuous` | boolean | default true | rw | no | `spectrum.continuous` | plugin copy; false: `acquire` scans only when armed | P3 |
-| action `single_sweep` | | | | | `spectrum.single_sweep` | arms one scan | P3 |
-| stream `spectrum` | trace, channel `trace[1]` dBm vs Hz | | | | | `scanraw <start> <stop> <points>` | P3 |
-| `ext_gain` | real, dB | −100–100, step 0; a written value outside is `coerced` to the nearest limit (the device takes any number and reports it back, §2) | rw | yes | | `ext_gain` (the usage line and the value) / `ext_gain <dB>`; the device applies it to the measured levels (§2), so the frames and the provenance carry it; no value until the first read of the id or a write — the open reads neither (§2c) | Q7a |
-| `lna2` | choice | `auto`, `0`–`7` (the firmware's ladder; it silently takes more, §2 — the plugin offers the ladder) | rw | yes | | — (the device prints none, §2) / `lna2 <v>`; no value until a write (§3); `lna2 0` ≈ +32 dB on the levels (measured) | Q7a |
-| `agc` | choice | `auto`, `0`–`7` (as `lna2`) | rw | yes | | — / `agc <v>`; no value until a write (§3); `agc 7` ≈ +23 dB (measured) | Q7a |
-| `avoid` | choice | `off`, `on`, `auto` (the audit's "spur avoid"; `dump` is not offered — it prints nothing, §2) | rw | yes | | — / `avoid <v>`; no value until a write (§3); the purpose is unverified | Q7a |
-| `ultra` | choice | `off`, `on`, `auto` (`start` is rejected by the firmware and `harm {freq}` is not offered — the purpose is unverified, §2) | rw | yes | | — / `ultra <v>`; no value until a write (§3) | Q7a |
+| `mode` | choice | `analyzer` (low input); `generator` (low output) | rw | yes | `device.mode` | no value until the plugin knows it — the device prints none (§2b); a write sends `mode low input` / `mode low output`, answers the plugin copy and changes the schema (device model §5); the high input is not offered: the bench Ultra rejects `mode high input` and `mode input` is the low input (§2), the Basic's high input is unverified (no Basic on the bench) | |
+| `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | |
+| `sweep.center`, `sweep.span` | real, Hz | center: the model range; span: 0 to the model's width | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | |
+| `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | |
+| `rbw`, `rbw.auto` | real, Hz; boolean | `allowed` from §2a | rw | yes | `spectrum.rbw` | `rbw` (the resolved value in auto and manual alike) / `rbw <kHz>`, `rbw auto`; `rbw.auto` holds no value until a write (§3) | |
+| `attenuation`, `attenuation.auto` | real, dB; bool | 0–31, step 1 | rw | yes | `spectrum.attenuation` | `attenuate` / `attenuate <n>`, `attenuate auto`; `attenuation.auto` holds no value until a write (§3) | |
+| `sweep_time` | real, s | 0.003–60 | rw | yes | `spectrum.sweep_time` | `sweeptime` / `sweeptime <s>`; in zero span it shapes the frame's `x` (§2b) | |
+| `preamp` | boolean | | rw | yes | `spectrum.preamp` | — / `lna on`, `lna off`; no value until a write (§3) | |
+| `spur_removal` | choice | off, on, auto | rw | yes | | — / `spur off`, `spur on`, `spur auto`; no value until a write (§3) | |
+| `ref_level` | real, dBm | | rw | no | `spectrum.ref_level` | `trace` / `trace reflevel <dBm>` | |
+| `display.range` | real, dB | 5–200, coerced to the nearest limit outside (device model §4.2); the device rounds the written scale up to its ladder {0.5, 1, 2, 5, 10, 20} dB/div and clamps it at 20 (§2), so read-backs land on 5, 10, 20, 50, 100, 200 | rw | no | `spectrum.display_range` | `trace`, read as the scale × 10 divisions / `trace scale <range / 10>` | |
+| `trace[1].mode` | choice | off, minh, maxh, maxd, aver4, aver16, aver, quasi, log, lin | rw | yes | `spectrum.trace_mode` (off→clear_write, maxh→max_hold, minh→min_hold, aver4/aver16/aver→average, others `vendor:<name>`) — the id is the one device model §5 fixes for the tag | `calc 1` (the usage line and the current mode in caps) / `calc 1 <m>`; the device's display mode — `scanraw` output is unaffected (bench 2026-12-14, §2); no value until the first read or a write (§2c) | |
+| `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` | constant | |
+| `max_input_level` | real, dBm | 6 (Ultra, Ultra+), 10 (Basic); §3 | r | no | `device.max_input_level` | the model's constant | |
+| `battery` | real, V | | r | no | | `vbat` (mV) | |
+| `status` | text | | r | no | | `status` | |
+| `continuous` | boolean | default true | rw | no | `spectrum.continuous` | plugin copy; false: `acquire` scans only when armed | |
+| action `single_sweep` | | | | | `spectrum.single_sweep` | arms one scan | |
+| stream `spectrum` | trace, channel `trace[1]` dBm vs Hz | | | | | `scanraw <start> <stop> <points>` | |
+| `ext_gain` | real, dB | −100–100, step 0; a written value outside is `coerced` to the nearest limit (the device takes any number and reports it back, §2) | rw | yes | | `ext_gain` (the usage line and the value) / `ext_gain <dB>`; the device applies it to the measured levels (§2), so the frames and the provenance carry it; no value until the first read of the id or a write — the open reads neither (§2c) | |
+| `lna2` | choice | `auto`, `0`–`7` (the firmware's ladder; it silently takes more, §2 — the plugin offers the ladder) | rw | yes | | — (the device prints none, §2) / `lna2 <v>`; no value until a write (§3); `lna2 0` ≈ +32 dB on the levels (measured) | |
+| `agc` | choice | `auto`, `0`–`7` (as `lna2`) | rw | yes | | — / `agc <v>`; no value until a write (§3); `agc 7` ≈ +23 dB (measured) | |
+| `avoid` | choice | `off`, `on`, `auto` (the device's spur-avoid command; `dump` is not offered — it prints nothing, §2) | rw | yes | | — / `avoid <v>`; no value until a write (§3); the purpose is unverified | |
+| `ultra` | choice | `off`, `on`, `auto` (`start` is rejected by the firmware and `harm {freq}` is not offered — the purpose is unverified, §2) | rw | yes | | — / `ultra <v>`; no value until a write (§3) | |
 | `direct` | | see usage | rw | yes | | | later |
-| `trigger.mode` | choice | `auto`, `normal`, `single` — the shared ids and `tag_value`s of device model §5 Trigger | rw | yes | `spectrum.trigger` | — (the device prints none, §2) / `trigger auto\|normal\|single`; no value until a write; with `normal`/`single` a zero-span scan waits for its trigger and `acquire` reports `busy_until(max, "waiting for trigger")` (§2b); a span scan ignores it (§2b) | Q7a |
-| `trigger.level` | real, dBm | no range: the device takes any number (§2) | rw | yes | `spectrum.trigger` | — / `trigger <dBm>`; no value until a write; the threshold of the zero-span trigger (§2b) | Q7a |
+| `trigger.mode` | choice | `auto`, `normal`, `single` — the shared ids and `tag_value`s of device model §5 Trigger | rw | yes | `spectrum.trigger` | — (the device prints none, §2) / `trigger auto\|normal\|single`; no value until a write; with `normal`/`single` a zero-span scan waits for its trigger and `acquire` reports `busy_until(max, "waiting for trigger")` (§2b); a span scan ignores it (§2b) | |
+| `trigger.level` | real, dBm | no range: the device takes any number (§2) | rw | yes | `spectrum.trigger` | — / `trigger <dBm>`; no value until a write; the threshold of the zero-span trigger (§2b) | |
 | `marker[n].*` | | | rw | no | | `marker` | later |
-| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency: 0.1–900 MHz (ZS407) / 0.1–800 MHz (other Ultra) / 0.1–350 MHz (Basic); level: −115 to −19 dBm (Ultra) / −76 to −7 dBm (Basic); the schema carries the model's range (§4) | rw | yes | `generator.frequency`, `generator.level`, `generator.output` | `freq <f>`, `level <dBm>`, `output on`/`output off` — every entry rejected outside the generator mode (§4); the device reports none of them, so the plugin answers what it wrote | P5z |
+| `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency: 0.1–900 MHz (ZS407) / 0.1–800 MHz (other Ultra) / 0.1–350 MHz (Basic); level: −115 to −19 dBm (Ultra) / −76 to −7 dBm (Basic); the schema carries the model's range (§4) | rw | yes | `generator.frequency`, `generator.level`, `generator.output` | `freq <f>`, `level <dBm>`, `output on`/`output off` — every entry rejected outside the generator mode (§4); the device reports none of them, so the plugin answers what it wrote | |
 | `modulation.*` | | | rw | | `modulation.*` | `modulation` | later (output never switched on at the bench) |
 | `line` (display line), `text`, `remark`, `color` | | | w | no | | | later |
 
-Coverage: P3 aims at the rows marked P3; every later row stays in this table until implemented.
+Every later row stays in this table until implemented.
 
 ## 5. Tests
 
@@ -312,14 +312,14 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   `ref_level` −30 and `display.range` 80, reads back −30 and 100 (the device rounds the scale 8 up to 10, §2), restores
   what it read at the start and reads the restored values back; `ATinySaCoercesAWindowWithStartAboveStop` writes
   `sweep.start` above `sweep.stop` and `sweep.stop` below `sweep.start`, both `coerced` onto the written edge with span 0
-  (§2b), and restores the window. Both are new recordings: the display writes and the coerced window writes replay on them
-  in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaZeroSpanScanHasATimeAxis` (Q3) replays
+  (§2b), and restores the window. Both have recordings: the display writes and the coerced window writes replay on them
+  in the unit tests, and the `trace` parse itself is a pure-function test. `ATinySaZeroSpanScanHasATimeAxis` replays
   the zero-span session of the same name: the frame's `x` is `Grid{0, 0.2, 50}` in `s` and the provenance carries the
   sweep's settings (§2b). `ATinySaCoercesAPointCountOutsideItsRange`
-  (P5u) writes `sweep.points` above the model's maximum: the result is `coerced` with the limit applied and no device
+  writes `sweep.points` above the model's maximum: the result is `coerced` with the limit applied and no device
   command is sent; the window, attenuation, sweep-time and display-range coercions need device answers no recording holds
   (device model §4.2). `ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime` and
-  `ATinySaRbwWriteReportsTheRecomputedSweepTime` (P5x) replay the session
+  `ATinySaRbwWriteReportsTheRecomputedSweepTime` replay the session
   `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` records: the narrow window write in RBW auto reports the
   `rbw` and `sweep_time` the device recomputed in `changed`, the `rbw` write reports the new `sweep_time` (§2b). Every
   file in `tests/data/` is recorded by its
@@ -328,7 +328,7 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   `ATinySaRunsInARunnerForSixtySeconds`) are `scanraw` sessions, and the `quiet`-line edits hang on them.
   `ATinySaDrainsPendingInputAtOpen` runs on a fake stream: pending garbage, then an endless binary stream that stops at the
   first `\r`; the open succeeds.
-- P5z: `ATinySaOpenSendsNoResetCommand` opens `ATinySaOpens` through a spy stream and asserts the open's writes are exactly
+- `ATinySaOpenSendsNoResetCommand` opens `ATinySaOpens` through a spy stream and asserts the open's writes are exactly
   the classified sequence (§2b) — the sync `\r`, `version`, `info`, `sweep` and the six value queries — every one a read, with
   no `output off`, `mode low input`, `rbw auto`, `attenuate auto`, `lna off`, `spur auto` or `resume`.
   `ATinySaAcquireSendsTheModeOnce` opens, writes the session's window, acquires one frame and asserts the acquisition sent
@@ -336,12 +336,12 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   test: the port carries an antenna): a generator entry written in the analyzer mode is rejected without a device command,
   the mode write sends `mode low output` and reports the schema change (device model §5), the three entries then reach the
   device, and a level above the range is coerced to its limit (device model §4.2).
-- P5y: `ATinySaOpenReadsTheUnreportedStatesAsNoValue` reads every value after open: the values the device reports (window, `rbw`,
+- `ATinySaOpenReadsTheUnreportedStatesAsNoValue` reads every value after open: the values the device reports (window, `rbw`,
   `attenuation`, `sweep_time`, `ref_level`, `display.range`, `battery`, `status`) hold what the open read, and `rbw.auto`,
-  `attenuation.auto`, `preamp` and `spur_removal` hold no value (§3). Q7a extends it: `trigger.mode`, `trigger.level`,
+  `attenuation.auto`, `preamp` and `spur_removal` hold no value (§3); `trigger.mode`, `trigger.level`,
   `lna2`, `agc`, `avoid` and `ultra` hold no value either (§3), while `ext_gain` and `trace[1].mode` — which the open
   reads neither (§2c) — hold what this read queried (§2).
-- Q7a: `ATinySaWritesAndReadsBackTheQ7aSettings` (hardware, records its session) writes every new setting — `ext_gain`
+- `ATinySaWritesAndReadsBackTheControlSettings` (hardware, records its session) writes every setting — `ext_gain`
   5, then 150 (coerced to 100 and read back), `lna2` 3 and `auto`, `agc` 2 and `auto`, `avoid` on and `auto`, `ultra`
   on and `off`, `trace[1].mode` `maxh` (read back) and `off`, `trigger.level` −30, `trigger.mode` `normal` and `auto` —
   and reads each back. It records every value it finds at its start and the fixture's `restore_settings` write them back
@@ -370,15 +370,15 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
   and `AParseScanrawIgnoresBytesBeforeTheDataBlock` (the pure function takes the block by its length; it needs no
   recording). Three more need no new recording: `ATinySaStripsTheFlushedEmptyBlockFromAReply` (a scripted
   stream whose version, info and sweep replies carry the `{}` ahead of a value or on its own line; the open parses them
-  all as usual), `ATinySaRejectsTheQ7aWritesWithoutSendingAnything` (a wrong type, an unknown choice and a non-finite
-  number are rejected client-side with their messages and send nothing) and `ATinySaTheQ7aParametersCarryTheirTags`
+  all as usual), `ATinySaRejectsTheControlWritesWithoutSendingAnything` (a wrong type, an unknown choice and a non-finite
+  number are rejected client-side with their messages and send nothing) and `ATinySaTheControlParametersCarryTheirTags`
   (the two trigger parameters carry `spectrum.trigger`, the trace mode `spectrum.trace_mode`, the other five no tag).
   The advanced `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` (below) replays nothing: it measures.
 - Hardware tests open `<address>?record=$RFBENCH_RECORD_DIR/<test>.jsonl` when `RFBENCH_RECORD_DIR` is set; the unit-test
   recordings in `tests/data/` are copies of these files, edited only by adding `quiet` lines. The fixture's teardown closes
   the device and runs `open_tinysa` once more (its open changes nothing, §2b). `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen`
-  (P5y) sets RBW 30 kHz and attenuation 10 dB through the plugin, closes, opens again and reads them back as the device's
-  (§2b): the open resets neither. `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` (P5z) records that reopen and
+  sets RBW 30 kHz and attenuation 10 dB through the plugin, closes, opens again and reads them back as the device's
+  (§2b): the open resets neither. `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` records that reopen and
   asserts every write of it is one of the open's reads (§2b).
 - Tests of a scan in progress insert `{"dir":"quiet"}` lines before the scan's output in a copy of a recording; each makes
   one 50 ms read time out. The pending-frame tests (`write`/`read` during a scan) let `Progress` return `pause` at the
@@ -406,7 +406,7 @@ Coverage: P3 aims at the rows marked P3; every later row stays in this table unt
 
 The basic tier (label `hardware`) needs only the tinySA attached; a run whose tinySA is not found skips with a message
 naming it. The advanced tier (label `hardware_rf`) needs the setup `tinysa_antenna` and skips unless `RFBENCH_RF_SETUP`
-names it (plan P5h2, [bench rules](../development/hardware_bench.md)).
+names it ([bench rules](../development/hardware_bench.md)).
 
 | Test | Tier |
 | --- | --- |
@@ -426,6 +426,6 @@ names it (plan P5h2, [bench rules](../development/hardware_bench.md)).
 | `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | basic |
 | `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | basic |
 | `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | basic |
-| `ATinySaWritesAndReadsBackTheQ7aSettings` | basic |
+| `ATinySaWritesAndReadsBackTheControlSettings` | basic |
 | `ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait` | basic |
 | `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |

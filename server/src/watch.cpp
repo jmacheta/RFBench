@@ -1,6 +1,6 @@
-// Watch and the frame fan-out (doc/server.md#watch): device.watch adds a client to the watcher set and queues the cached
-// schema, values and busy state; the runner's data events update the cache and push schema, values, frames and the busy
-// and unresponsive state to the watchers.
+// Watch and the frame fan-out: device.watch adds a client to the watcher set and queues the cached schema, values and
+// busy state; the runner's data events update the cache and push schema, values, frames and the busy and unresponsive
+// state to the watchers.
 
 #include <algorithm>
 #include <chrono>
@@ -47,7 +47,7 @@ void count_frame(FrameStats &stats, steady_time now) {
   stats.acquire_begin = now; // the next frame of the same acquire measures from here
 }
 
-// The `input_warning` header field of one frame's warning (doc/measurement.md#input-warning).
+// The `input_warning` header field of one frame's warning.
 nlohmann::json input_warning_json(measure::InputWarning const &warning) {
   return nlohmann::json{{"input_warning",
                          {{"state", warning.state == measure::InputState::over ? "over" : "near"},
@@ -227,14 +227,14 @@ void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &va
   push_to_watchers(entry, values_event(entry, values, entry.cache.settings_sequence));
 }
 
-// An acquire call began: its frames are timed from here (doc/server.md#logging).
+// An acquire call began: its frames are timed from here.
 void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
   std::scoped_lock const lock{mutex};
   entry.stats.acquire_begin = clock.now();
 }
 
 // One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
-// settings on it gets its own processed frame instead (doc/server.md#threads).
+// settings on it gets its own processed frame instead.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame) {
   std::scoped_lock const lock{mutex};
   if (entry.watchers.empty()) {

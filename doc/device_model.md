@@ -323,7 +323,7 @@ Detector `tag_value`s describe **what the trace data contains**, not the vendor'
 `average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
 channels of one frame). The R&S FSH "Auto Peak"
 trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
-has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added with the steps that need them.
+has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added as they are needed.
 
 **Device traces.** A device that delivers several detector traces — the RSA's `trace[2]`/`trace[3]` (rsa.md §4), the
 sim's `trace[2]` (sim.md) — carries, per channel `trace[n]` (n ≥ 2), the switch `trace[n].enabled` tagged
@@ -333,7 +333,7 @@ no switch, and its detector is the parameter `detector` tagged `spectrum.detecto
 beside its own traces as the device's (webui.md#layer-2); a write of one is an ordinary `device.write` — layer 2's
 measurement never changes device settings (measurement.md).
 
-**One spelling per function.** The consistency rule of [plan](plan.md) P5p: the same function has the same tag, parameter
+**One spelling per function.** The consistency rule: the same function has the same tag, parameter
 id, label, unit and behaviour on every plugin. The table fixes, per tag, the id, the label, the unit and `shapes_data` the
 parameter carries; the id is the one most plugins use and a tie goes to the tinySA's or the FSH's, the other columns follow
 the same rule where the plugins differed. A plugin without the function has no parameter and no row to fill; a tag no
@@ -446,14 +446,14 @@ The trigger is per acquisition, not per trace: every layer-2 trace of a stream (
 same triggered acquisition, as on the R&S and Keysight instruments where the trigger belongs to the measurement
 channel.
 
-**Device marker results (Q7k).** A device that computes a marker result of its own — a frequency counter, a noise
+**Device marker results.** A device that computes a marker result of its own — a frequency counter, a noise
 marker, N dB down — offers it as an **action**, not as a layer-2 marker and not as a polled value: the action places
 the marker, switches the function on, runs one sweep synchronised to its end (the manuals' condition for a valid
 result), reads the result and puts the marker and the function back as it found them; open and close change nothing,
 and the device's markers are switched on by a user write or by that action only. The action is `long_running` and
 `cancellable`; a result the device reports no value for carries `std::monostate`. The ids, the arguments and the
-results are fixed once here and carry no tag — no layer-2 consumer keys on them yet, and a tag comes with the step
-that offers them in the UI (the consistency rule above):
+results are fixed once here and carry no tag — no layer-2 consumer keys on them yet, and a tag comes when the UI
+offers them (the consistency rule above):
 
 | Action | Arguments | Results |
 | --- | --- | --- |
@@ -465,9 +465,9 @@ The R&S FSH carries the three (fsh.md §4); a device without one of the function
 take arguments, and the web UI runs them from the Markers chip (webui.md#screens) with the active marker's position as
 `frequency` and, for `ndb_down`, its `db`; the API and the tests run them too.
 
-**Receiver controls of the SDRs (Q7f).** The two SDR drivers of the soapy plugin carry these functions on both units
+**Receiver controls of the SDRs.** The two SDR drivers of the soapy plugin carry these functions on both units
 where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are
-untagged — no layer-2 consumer needs them yet (the IQ tags come with P8). A function one driver does not carry has no
+untagged — no layer-2 consumer needs them yet. A function one driver does not carry has no
 parameter on that device; the per-device rows, ranges and the device calls behind them are in
 [doc/plugins/soapy.md](plugins/soapy.md).
 
@@ -489,10 +489,9 @@ device-specific status values the Lime does not carry — `status.board_temperat
 `status.ad9361_phy_voltage2`); they are defined in soapy.md §4, not here, because no second device shares the
 function.
 
-**Reference of the instruments (Q7d).** The frequency-reference choice is the shared id `clock.source` (owner,
-2026-12-14: the FSH, the RSA and the SDRs use it; the LibreVNA joins with the same id), fixed once here (the
-consistency rule above) and untagged, like the Q7f rows. The per-device choices, labels and the calls behind them are
-in the plugin documents; the LibreVNA's 10 MHz reference output is `reference.output`, defined here for the first time.
+**Reference of the instruments.** The frequency-reference choice is the shared id `clock.source`, fixed once here
+(the consistency rule above) and untagged, like the receiver-control rows. The per-device choices, labels and the calls
+behind them are in the plugin documents; the LibreVNA's 10 MHz reference output is `reference.output`.
 
 | id | Type, unit | Label | shapes_data | Carried by |
 | --- | --- | --- | --- | --- |
@@ -566,8 +565,8 @@ without a value carrying `std::monostate`.
 
 A stream of kind `iq` delivers consecutive blocks of complex samples (`std::complex<float>`). The channel's unit states the scale: unit `""` is full scale 1.0, `V` is volts at 50 Ω (the RSA). `x` is a `Grid`
 in `s` measured from the start of the stream, so the position of every block is exact; the center frequency and the sample
-rate are `shapes_data` parameters in the provenance (tags come with step P8). When the settings sequence changes, the stream
-restarts and `x` starts again at 0. Clients receive IQ frames only when they ask for them (protocol `device.watch`).
+rate are `shapes_data` parameters in the provenance (their tags are not defined yet). When the settings sequence
+changes, the stream restarts and `x` starts again at 0. Clients receive IQ frames only when they ask for them (protocol `device.watch`).
 
 ## 7. Schema changes
 
@@ -746,7 +745,7 @@ struct Found { std::string address; std::string label; std::string serial; bool 
 
 ## 11. Serialization
 
-`rfbench/device/json.hpp` (in `rfbench_device`, step P4a1; nlohmann_json becomes a PUBLIC dependency of `rfbench_device`)
+`rfbench/device/json.hpp` (in `rfbench_device`, with nlohmann_json as a PUBLIC dependency)
 converts the types of this document as [the protocol](protocol.md#json-encoding-of-model-types) describes. The server, the
 process host and the relay use this one codec.
 
@@ -765,13 +764,13 @@ std::string_view enum_name(Code code);                                          
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time);   // ISO 8601 UTC with microseconds
 ```
 
-## 12. Later additions (additive, not implemented before their step)
+## 12. Later additions (additive, not implemented yet)
 
-- **Transmit (step not scheduled).** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
+- **Transmit.** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
   `std::shared_ptr<Frame const> Sink::take(Id const &stream)` (nullptr when none); `DeviceRunner::send(stream, frame)`
   returns `false` when its bounded queue is full; the runner keeps `acquire` running while input is queued. The protocol gets
   a binary frame from the controller to the server and a credit event.
-- **Process host (P10b).** `rfb-plugin-host` runs `Driver::discover` and `open` as well as the `Device` in its own process;
+- **Process host.** `rfb-plugin-host` runs `Driver::discover` and `open` as well as the `Device` in its own process;
   `stop_requested()` reads a flag the server pushes to the host.
 - **Recording of any device.** A `Device` decorator that records calls and `Sink` output with the codec of §11, and a replay
   `Device`, for plugins without a byte stream (SoapySDR, RSA).

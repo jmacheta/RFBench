@@ -1,5 +1,5 @@
-// The shell protocol of the tinySA plugin (doc/plugins/tinysa.md §2): a command line ending with `\r`, the echo, the
-// output lines and the prompt `ch> `; the reply text the plugin parses and the numbers its commands take.
+// The shell protocol of the tinySA plugin: a command line ending with `\r`, the echo, the output lines and the prompt
+// `ch> `; the reply text the plugin parses and the numbers its commands take.
 
 #include "tinysa_internal.hpp"
 
@@ -19,11 +19,11 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto command_timeout = std::chrono::milliseconds(2000); // the prompt wait after a command (§2)
-constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait (§2b)
-constexpr auto sync_deaf_after = std::chrono::milliseconds(2000); // open: no prompt this long means a scan runs (§2b)
-constexpr auto drain_gap = std::chrono::milliseconds(300);        // the drain ends when this long passes without input (§3)
-constexpr auto drain_cap = std::chrono::seconds(3);               // the drain never runs longer than this (§3)
+constexpr auto command_timeout = std::chrono::milliseconds(2000); // the prompt wait after a command
+constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait
+constexpr auto sync_deaf_after = std::chrono::milliseconds(2000); // open: no prompt this long means a scan runs
+constexpr auto drain_gap = std::chrono::milliseconds(300);        // the drain ends when this long passes without input
+constexpr auto drain_cap = std::chrono::seconds(3);               // the drain never runs longer than this
 
 constexpr std::string_view spaces = " \t\r\n";
 
@@ -85,7 +85,7 @@ std::optional<double> parse_with_unit(std::string_view text) {
   return std::nullopt;
 }
 
-// The last non-empty line of a reply: the value line the device prints below its usage line (§2).
+// The last non-empty line of a reply: the value line the device prints below its usage line.
 std::string_view value_line(std::string_view body) {
   std::string_view last;
   std::size_t start = 0;
@@ -123,7 +123,7 @@ std::string format_hz(double frequency_hz) {
   return std::to_string(std::llround(frequency_hz));
 }
 
-// The RBW in kHz as the ladder spells it: `0.2`, `10`, `850` (§4 sends `rbw <kHz>`).
+// The RBW in kHz as the ladder spells it: `0.2`, `10`, `850` (the command sends `rbw <kHz>`).
 std::string format_khz(double rbw_hz) {
   const double khz = rbw_hz / 1e3;
   if (khz == std::floor(khz)) {
@@ -144,7 +144,7 @@ std::string format_seconds(double seconds) {
   return text;
 }
 
-// A number as the trace commands take it: a plain decimal with at most six decimals, never `e` notation (§2).
+// A number as the trace commands take it: a plain decimal with at most six decimals, never `e` notation.
 std::string format_plain(double value) {
   std::string text = std::format("{:.6f}", value);
   while (text.ends_with('0')) {
@@ -171,7 +171,7 @@ Result<std::string> TinySaDevice::read_prompt(Progress &progress, std::chrono::m
       return std::string{*got}; // the raw reply: echo, output lines, prompt
     }
     if (got.error().status == transport::Status::timeout) {
-      continue; // the bytes read so far stay in the stream (§4.1)
+      continue; // the bytes read so far stay in the stream
     }
     return std::unexpected(to_device_error(got.error()));
   }
@@ -183,7 +183,7 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
     return std::unexpected(to_device_error(written.error()));
   }
   // The first reply after a discarded trigger wait may take the firmware's seconds to come: it ends the wait and its
-  // reply carries the flushed `{}` (tinysa.md §2b).
+  // reply carries the flushed `{}`.
   auto const timeout = slow_reply ? first_reply_timeout : command_timeout;
   slow_reply = false;
   auto const raw = read_prompt(progress, timeout);
@@ -194,11 +194,11 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   if (body.ends_with(prompt)) {
     body.remove_suffix(prompt.size());
   }
-  const auto echo_end = body.find('\n'); // the device echoes the command line first (§2)
+  const auto echo_end = body.find('\n'); // the device echoes the command line first
   body = echo_end == std::string_view::npos ? std::string_view{} : body.substr(echo_end + 1);
   body = trim(body);
   // A scan the previous session left waiting flushes its empty `{}` block onto the first reply it rides, ahead of that
-  // reply's value; the flush is stale and never part of a value, so it is stripped here (tinysa.md §2b).
+  // reply's value; the flush is stale and never part of a value, so it is stripped here.
   if (body.starts_with("{}")) {
     body = trim(body.substr(2));
   }
@@ -208,7 +208,7 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   return std::string{body};
 }
 
-// The stale-input drain (§2b, §3): read until drain_gap pass without a read returning, at most drain_cap.
+// The stale-input drain: read until drain_gap pass without a read returning, at most drain_cap.
 Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
   auto const start = std::chrono::steady_clock::now();
   auto last = start;
@@ -224,7 +224,7 @@ Result<void> TinySaDevice::drain_stale_input(Progress &progress) {
     if (got.has_value()) {
       last = std::chrono::steady_clock::now();
     } else if (got.error().status == transport::Status::timeout) {
-      continue; // the bytes read stay for the `\r` read below (§2b)
+      continue; // the bytes read stay for the `\r` read below
     } else {
       return std::unexpected(to_device_error(got.error()));
     }
@@ -235,11 +235,11 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
   if (auto const ok = drain_stale_input(progress); !ok.has_value()) {
     return ok;
   }
-  auto const written = stream->write(std::string{"\r"}); // no device command: the shell answers the empty line with `?` (§2b)
+  auto const written = stream->write(std::string{"\r"}); // no device command: the shell answers the empty line with `?`
   if (!written.has_value()) {
     return std::unexpected(to_device_error(written.error()));
   }
-  // Read to the prompt; a running scan leaves the device deaf, so this waits up to scan_wait and announces busy (§2b).
+  // Read to the prompt; a running scan leaves the device deaf, so this waits up to scan_wait and announces busy.
   auto const start = std::chrono::steady_clock::now();
   auto waiting_for_scan = false;
   for (;;) {
@@ -256,7 +256,7 @@ Result<void> TinySaDevice::sync_input(Progress &progress) {
     auto const got = stream->read_until(prompt, slice);
     if (got.has_value()) {
       if (waiting_for_scan) {
-        progress.not_busy(); // the abandoned scan's output has been read (§2b)
+        progress.not_busy(); // the abandoned scan's output has been read
       }
       break;
     }

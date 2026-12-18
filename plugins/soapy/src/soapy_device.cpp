@@ -1,5 +1,5 @@
-// The device and discovery seam of the soapy plugin (doc/plugins/soapy.md): the SoapyDevice construction and open, the
-// read-back of the identity, ranges and settings, the channel switch, and the driver.
+// The device and discovery seam of the soapy plugin: the SoapyDevice construction and open, the read-back of the
+// identity, ranges and settings, the channel switch, and the driver.
 
 #include "soapy_internal.hpp"
 
@@ -47,7 +47,7 @@ bool in_range(double value, double low, double high) {
   return value >= low && value <= high; // false for NaN
 }
 
-// The sensor ids of the Q7f rows (§4): the mapped ones, the rest the device's name sanitized like the gain elements'.
+// The sensor ids of the status rows: the mapped ones, the rest the device's name sanitized like the gain elements'.
 std::string sensor_id_of(std::string const &name) {
   if (name == "lms7_temp" || name == "ad9361-phy_temp0") {
     return "status.temperature";
@@ -64,8 +64,8 @@ std::string sensor_id_of(std::string const &name) {
   return "status." + sanitize_id(name);
 }
 
-// The value of one sensor read (§4): a lock flag as a boolean, the rest as a real; nothing when the read failed or the
-// text is not a number.
+// The value of one sensor read: a lock flag as a boolean, the rest as a real; nothing when the read failed or the text
+// is not a number.
 Value sensor_value_of(SoapySensorInfo const &info, std::optional<std::string> const &raw) {
   if (!raw.has_value()) {
     return Value{};
@@ -77,7 +77,7 @@ Value sensor_value_of(SoapySensorInfo const &info, std::optional<std::string> co
   return number.has_value() ? Value{*number} : Value{};
 }
 
-// The equality of two sensor values (§3a): the same alternative and the same value; monostate reads as no value.
+// The equality of two sensor values: the same alternative and the same value; monostate reads as no value.
 bool sensor_values_equal(Value const &lhs, Value const &rhs) {
   if (lhs.index() != rhs.index()) {
     return false;
@@ -104,9 +104,9 @@ double fit(double value, SoapyRangeList const &ranges, double fallback) {
   return std::clamp(fallback, bounds->min, bounds->max);
 }
 
-// The Found entry one enumerated kwargs map describes: the address from the driver, serial and uri, and the label, which
-// is the enumeration's name plus the serial, or its label when it carries no name — the plutosdr module's, which shows
-// the transport in it (§6a).
+// The Found entry one enumerated kwargs map describes: the address from the driver, serial and uri, and the label,
+// which is the enumeration's name plus the serial, or its label when it carries no name — the plutosdr module's, which
+// shows the transport in it.
 Found found_entry(std::map<std::string, std::string> const &info, std::string const &driver) {
   auto const driver_it = info.find("driver");
   std::string const found_driver = driver_it != info.end() ? driver_it->second : driver;
@@ -149,7 +149,7 @@ SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, 
   : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)), clock(host_clock) {}
 
 SoapyDevice::~SoapyDevice() {
-  // No blocking wait: deactivate and close the stream and let the Soapy interface release the device (§2c).
+  // No blocking wait: deactivate and close the stream and let the Soapy interface release the device.
   if (stream != nullptr) {
     (void)sdr->deactivate_stream(stream); // NOLINT(bugprone-unused-return-value): the destructor ends the session; a failed deactivate has no caller to report to
     sdr->close_stream(stream);
@@ -158,7 +158,7 @@ SoapyDevice::~SoapyDevice() {
   }
 }
 
-// §2c: identity, ranges, lists, the stream, the read-back.
+// Identity, ranges, lists, the stream, the read-back.
 Result<void> SoapyDevice::initialize(Progress &progress) {
   if (progress.stop_requested() != StopReason::none) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: the open was cancelled", .id = ""}};
@@ -170,7 +170,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   serial = info_serial != info.end() ? info_serial->second : std::string{};
   auto const info_name = info.find("name");
   name = info_name != info.end() ? info_name->second : hardware_key;
-  // The libiio context info the module's getHardwareInfo carries (§6a): the parameters exist only when the keys are there.
+  // The libiio context info the module's getHardwareInfo carries: the parameters exist only when the keys are there.
   auto const info_hw_serial = info.find("hw_serial");
   if (info_hw_serial != info.end()) {
     hw_serial = info_hw_serial->second;
@@ -185,11 +185,11 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
     return std::unexpected{Error{.code = Code::device_error, .message = "the SDR reports no RX channel", .id = ""}};
   }
   read_ranges();
-  read_sensors(); // the lists and their info (§4); the values come with the first read or poll
+  read_sensors(); // the lists and their info; the values come with the first read or poll
 
-  // The open writes nothing (device model §4): it reads the LO the device holds and places the default window so
-  // that the derivation's LO is exactly it (§3b step 3: lo = start − guard), so no setFrequency goes out and the LO
-  // stays where the device holds it across open and close.
+  // The open writes nothing: it reads the LO the device holds and places the default window so that the derivation's LO
+  // is exactly it (lo = start − guard), so no setFrequency goes out and the LO stays where the device holds it across
+  // open and close.
   frequency = fit(sdr->get_frequency(soapysdr_rx, channel), frequency_range, default_frequency_hz);
   double const open_guard = lo_guard_hz + (lo_guard_bins * default_rbw_hz / enbw_of(Window::rectangle));
   center_hz = frequency + open_guard + (default_span_hz / 2);
@@ -206,18 +206,18 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   read_block = static_cast<std::size_t>(fft_size);
   prepare_trace();
 
-  if (progress.stop_requested() != StopReason::none) { // a stop is seen between the open's steps (§2c)
+  if (progress.stop_requested() != StopReason::none) { // a stop is seen between the open's steps
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: the open was cancelled", .id = ""}};
   }
 
-  // Read every setting back (§4); the settings sequence starts at 1.
+  // Read every setting back; the settings sequence starts at 1.
   read_settings();
   build_schema();
   stream_sequence = settings_sequence;
   return {};
 }
 
-// Reads every setting of the current channel back from the device (§4).
+// Reads every setting of the current channel back from the device.
 void SoapyDevice::read_settings() {
   frequency = sdr->get_frequency(soapysdr_rx, channel);
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
@@ -232,7 +232,7 @@ void SoapyDevice::read_settings() {
   provenance_valid = false;
 }
 
-// Reads the sensors the device lists with their info (§4): the global list and the current RX channel's.
+// Reads the sensors the device lists with their info: the global list and the current RX channel's.
 void SoapyDevice::read_sensors() {
   sensors.clear();
   for (std::string const &name : sdr->list_sensors()) {
@@ -251,9 +251,9 @@ void SoapyDevice::read_sensors() {
   }
 }
 
-// Reads the Q7f receive controls the device carries (§3a, §4): the corrections, the gain mode, the clocking, the
-// settings and the libiio attributes. Each parameter exists when the device answers its read, so an attribute the
-// device does not carry makes its parameter absent (§6f).
+// Reads the receive controls the device carries: the corrections, the gain mode, the clocking, the settings and the
+// libiio attributes. Each parameter exists when the device answers its read, so an attribute the device does not carry
+// makes its parameter absent.
 void SoapyDevice::read_receive_controls() {
   has_dc_offset_mode = sdr->has_dc_offset_mode(soapysdr_rx, channel);
   if (has_dc_offset_mode) {
@@ -288,10 +288,10 @@ void SoapyDevice::read_receive_controls() {
   if (has_gfir) {
     gfir_on = parse_number(*gfir_setting).value_or(-1) >= 0;
   }
-  // The calibrate_rx action (§2b): offered when the device carries the CALIBRATE setting. The Lime module answers it for
+  // The calibrate_rx action: offered when the device carries the CALIBRATE setting. The Lime module answers it for
   // every channel; the plutosdr module's readSetting is empty, so the action stays absent there.
   has_calibrate_rx = sdr->read_setting(soapysdr_rx, channel, "CALIBRATE").has_value();
-  // The libiio rows (Pluto over ip:, §6f): each parameter exists when its attribute reads.
+  // The libiio rows (Pluto over ip:): each parameter exists when its attribute reads.
   auto const bb_dc = sdr->iio_device_attr_read("ad9361-phy", "bb_dc_offset_tracking_en");
   pluto_dc_offset_mode = bb_dc.has_value();
   if (pluto_dc_offset_mode) {
@@ -316,18 +316,18 @@ void SoapyDevice::read_receive_controls() {
   }
 }
 
-// Reads every sensor's value into the cache (§4): what read() refreshes before it answers.
+// Reads every sensor's value into the cache: what read() refreshes before it answers.
 void SoapyDevice::refresh_sensors() {
   for (Sensor &sensor : sensors) {
     auto const raw = sensor.is_channel ? sdr->read_sensor(soapysdr_rx, channel, sensor.name) : sdr->read_sensor(sensor.name);
     Value const value = sensor_value_of(sensor.info, raw);
-    if (value.index() != 0) { // a failed read keeps the last value, as the poll does (§3a)
+    if (value.index() != 0) { // a failed read keeps the last value, as the poll does
       sensor.value = value;
     }
   }
 }
 
-// The sensor poll of §3a: at most one read of every sensor per second of host clock; the values that differ go to
+// The sensor poll: at most one read of every sensor per second of host clock; the values that differ go to
 // Sink::changed, and no settings sequence rises (the sensors are not shapes_data).
 void SoapyDevice::poll_sensors(device::Sink &sink) {
   auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
@@ -355,7 +355,7 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
   }
 }
 
-// Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back (§2c, §4).
+// Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back.
 void SoapyDevice::read_ranges() {
   frequency_range = sdr->frequency_range(soapysdr_rx, channel);
   sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel);
@@ -381,7 +381,7 @@ void SoapyDevice::read_ranges() {
   }
 }
 
-// Rebuilds the stream on another channel and re-reads what that channel reports (§4): the ranges, the gain elements, the
+// Rebuilds the stream on another channel and re-reads what that channel reports: the ranges, the gain elements, the
 // antennas and the settings, so the schema describes the new channel. An idle device stays idle across it.
 Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
   bool const was_active = stream_active;
@@ -394,9 +394,9 @@ Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
   }
   stream_sequence = 0; // the iq run restarts on the new channel
   read_ranges();
-  read_sensors(); // the channel's sensor list can differ (§4)
+  read_sensors(); // the channel's sensor list can differ
   read_settings();
-  // The window the plugin holds is placed on the new channel too (§4): the derivation runs again on the new ranges.
+  // The window the plugin holds is placed on the new channel too: the derivation runs again on the new ranges.
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if (!derived.ok) {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
@@ -440,9 +440,9 @@ std::vector<Found> SoapyDriver::discover(DiscoveryContext const &context) {
   std::vector<Found> found;
   for (std::string const &driver : drivers) {
     if (clock.now() >= context.deadline) {
-      break; // discovery returns by the deadline with what it has (device model §10)
+      break; // discovery returns by the deadline with what it has
     }
-    // Only the drivers in the list are enumerated, so no other module opens a device (§1).
+    // Only the drivers in the list are enumerated, so no other module opens a device.
     for (auto const &info : enumeration(driver)) {
       Found entry = found_entry(info, driver);
       entry.in_use = std::ranges::find(context.open, entry.address) != context.open.end();
@@ -465,7 +465,7 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   if (!parsed->options.empty()) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy has no address option " + parsed->options.begin()->first, .id = ""}};
   }
-  // The locator is "driver=<driver>[,serial=<serial>][,uri=<uri>]" (doc/plugins/soapy.md §1, §6a).
+  // The locator is "driver=<driver>[,serial=<serial>][,uri=<uri>]".
   std::string driver;
   std::optional<std::string> serial;
   std::optional<std::string> uri;
@@ -498,7 +498,7 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   if (driver.empty()) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: the address names no driver", .id = ""}};
   }
-  // Only the drivers the plugin lists are opened, so an address cannot reach another module's device (§1).
+  // Only the drivers the plugin lists are opened, so an address cannot reach another module's device.
   if (std::ranges::find(drivers, driver) == drivers.end()) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: the plugin does not open the driver " + driver, .id = ""}};
   }
@@ -506,7 +506,7 @@ Result<std::unique_ptr<Device>> SoapyDriver::open(std::string_view address, Host
   if (!sdr.has_value()) {
     return std::unexpected(sdr.error());
   }
-  // The RX wire format this driver keeps, decided by the measurements of soapy.md §5 and §6d.
+  // The RX wire format this driver keeps, decided by the measurements.
   auto const format_it = stream_formats.find(driver);
   std::string const stream_format = format_it != stream_formats.end() ? format_it->second : std::string{"CF32"};
   return open_soapy(std::move(*sdr), host, progress, clock, stream_format, driver);

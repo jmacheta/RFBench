@@ -1,5 +1,4 @@
-// The value codec of doc/protocol.md (doc/device_model.md §11): one Value, a Values object, the Scalar and Table forms a
-// table cell takes, and the base64 of Bytes.
+// The value codec: one Value, a Values object, the Scalar and Table forms a table cell takes, and the base64 of Bytes.
 #include <array>
 #include <cmath>
 #include <cstdint>

@@ -1,7 +1,7 @@
-# The web UI (doc/webui.md#build): a Vite + Svelte 5 project that npm builds into ${CMAKE_BINARY_DIR}/$<CONFIG>/webui,
-# the placeholder page when Node.js is not available, and Vitest and Playwright as CTest tests.
-# A CMake project like every component (doc/architecture.md#project-layout); it compiles no C++, and its tests keep the
-# npm layout (Vitest in src/lib/, Playwright in e2e/) because the npm scripts and their configs name those paths.
+# The web UI: a Vite + Svelte 5 project that npm builds into ${CMAKE_BINARY_DIR}/$<CONFIG>/webui, the placeholder page
+# when Node.js is not available, and Vitest and Playwright as CTest tests. A CMake project like every component; it
+# compiles no C++, and its tests keep the npm layout (Vitest in src/lib/, Playwright in e2e/) because the npm scripts
+# and their configs name those paths.
 project(rfbench_webui NONE)
 
 option(RFBENCH_WEBUI "Build the web UI with Node.js" ON)
@@ -29,12 +29,11 @@ if (RFBENCH_WEBUI)
 endif ()
 
 if (RFBENCH_WEBUI AND npm AND webui_node_ok)
-  # npm ci only when the lockfile is newer than the installed one (doc/webui.md#build).
+  # Run npm ci only when the lockfile is newer than the installed one.
   add_custom_target(
     rfbench_webui ALL
     COMMAND
-      sh -c "if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json
-        ]; then '${npm}' ci; fi"
+      sh -c "if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then '${npm}' ci; fi"
     COMMAND ${CMAKE_COMMAND} -E env "RFBENCH_WEBUI_OUT_DIR=${RFBENCH_WEBUI_OUT}" "${npm}" run build
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     VERBATIM
@@ -64,7 +63,7 @@ if (RFBENCH_TESTS AND RFBENCH_WEBUI AND npm AND webui_node_ok)
       ENVIRONMENT "RFBENCH_RFB=$<TARGET_FILE:rfb>"
   )
 
-  # The end-to-end tests only when the Playwright CLI answers (doc/webui.md#build); its Chromium is installed by hand.
+  # The end-to-end tests only when the Playwright CLI answers; its Chromium is installed by hand.
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E env npm_config_yes=true npx playwright --version
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

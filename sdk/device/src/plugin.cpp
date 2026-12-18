@@ -20,7 +20,7 @@ Error unsupported(std::filesystem::path const &path, std::string message) {
   return Error{.code = Code::unsupported, .message = path.string() + ": " + std::move(message), .id = ""};
 }
 
-// A refusal naming a record field and both values, as the checks of §9 require.
+// A refusal naming a record field and both values, as the checks require.
 Error mismatch(std::filesystem::path const &path, std::string_view field, std::uint64_t plugin_value, std::uint64_t host_value) {
   return unsupported(path, std::string(field) + ": plugin " + std::to_string(plugin_value) + ", server " + std::to_string(host_value));
 }
@@ -42,7 +42,7 @@ Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path
   if (record == nullptr) {
     return std::unexpected(unsupported(path, "rfbench_plugin_entry returned no record"));
   }
-  // A refused module stays mapped too: a load never unloads (device_model.md §9).
+  // A refused module stays mapped too: a load never unloads.
   auto refuse = [&path](std::string_view field, std::uint64_t plugin_value, std::uint64_t host_value) {
     return Result<std::shared_ptr<PluginLibrary>>(std::unexpected(mismatch(path, field, plugin_value, host_value)));
   };

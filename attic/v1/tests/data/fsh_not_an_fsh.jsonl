@@ -1,3 +1,0 @@
-{"rfbench_serial_recording": 1}
-{"t": 0.001, "dir": "tx", "data": "*IDN?\n"}
-{"t": 0.002, "dir": "rx", "data": "Keysight Technologies,N9320B,CN0000,A.01\n"}

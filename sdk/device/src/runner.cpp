@@ -1,5 +1,5 @@
-// The DeviceRunner (doc/device_model.md §8): one thread per open device, the command queue, the acquire loop and the
-// watchdog that reports an unresponsive device.
+// The DeviceRunner: one thread per open device, the command queue, the acquire loop and the watchdog that reports an
+// unresponsive device.
 
 #include <algorithm>
 #include <chrono>
@@ -20,7 +20,7 @@
 namespace rfbench::device {
 namespace {
 
-// Every timed wait of the runner advances at most this much real time per pass, so that a command or close wakes it (§8).
+// Every timed wait of the runner advances at most this much real time per pass, so that a command or close wakes it.
 constexpr auto wait_pass = std::chrono::milliseconds(10);
 // An acquire that returned without a stop is called again after this, doubling on repeated errors.
 constexpr auto retry_first = std::chrono::seconds(1);
@@ -28,7 +28,7 @@ constexpr auto retry_max = std::chrono::seconds(10);
 
 using SteadyTime = std::chrono::steady_clock::time_point;
 
-// Runs a Device call; an exception becomes Error{device_error} (§4.1).
+// Runs a Device call; an exception becomes Error{device_error}.
 template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   try {
     return std::forward<F>(call)(); // a T becomes a Result<T>; a Result<T> passes through
@@ -113,7 +113,7 @@ public:
   }
 
   void cancel(OperationId operation) {
-    if (operation == 0) { // 0 is the acquire loop; run() never hands it out (§8)
+    if (operation == 0) { // 0 is the acquire loop; run() never hands it out
       return;
     }
     {
@@ -143,7 +143,7 @@ public:
         read.kind = Command::Kind::internal_read;
         read.operation = next_op_locked();
         queue.push_back(std::move(read));
-        // A request-stop acquire may be finishing right now and would re-arm a 1 s deadline over ours (§8).
+        // A request-stop acquire may be finishing right now and would re-arm a 1 s deadline over ours.
         acquire_now = true;
         pending_idle_acquire = false;
       }
@@ -175,7 +175,7 @@ private:
     std::move_only_function<void(Result<WriteReport>)> done_write;
   };
 
-  // The Progress of a queued command; report is ignored in read and write (§4).
+  // The Progress of a queued command; report is ignored in read and write.
   class CallProgress final : public Progress {
   public:
     CallProgress(Impl &owner, OperationId operation, bool reports_progress)
@@ -201,7 +201,7 @@ private:
     bool reports_progress;
   };
 
-  // The Sink of acquire: operation 0, report is sweep progress (§8).
+  // The Sink of acquire: operation 0, report is sweep progress.
   class AcquireSink final : public Sink {
   public:
     explicit AcquireSink(Impl &owner) : owner(owner) {}
@@ -245,7 +245,7 @@ private:
     condition.notify_all();
   }
 
-  // The first stop that holds: close, cancel (the running command), idle then pause (in acquire), else none (§8).
+  // The first stop that holds: close, cancel (the running command), idle then pause (in acquire), else none.
   [[nodiscard]] StopReason stop_for(OperationId operation, bool in_acquire) {
     std::scoped_lock const lock{mutex};
     if (closing) {
@@ -262,7 +262,7 @@ private:
         reason = StopReason::pause;
       }
       if (reason != StopReason::none) {
-        acquire_last_stop = reason; // the runner learns what the plugin last returned on (§8)
+        acquire_last_stop = reason; // the runner learns what the plugin last returned on
       }
       return reason;
     }
@@ -349,7 +349,7 @@ private:
     std::scoped_lock const lock{mutex};
     running_op = operation;
     call_active = true;
-    heartbeat_locked(); // the call start counts as the first heartbeat (§8)
+    heartbeat_locked(); // the call start counts as the first heartbeat
   }
 
   void end_call() {
@@ -471,7 +471,7 @@ private:
     }
   }
 
-  // Stops and joins the watchdog; the closed event must be last, so nothing may follow it (§8).
+  // Stops and joins the watchdog; the closed event must be last, so nothing may follow it.
   void halt_watchdog() {
     {
       std::scoped_lock const lock{mutex};
@@ -483,7 +483,7 @@ private:
     }
   }
 
-  // On start: schema() and read({}); a failure there emits closed(error) and no schema event (§8).
+  // On start: schema() and read({}); a failure there emits closed(error) and no schema event.
   void emit_initial_state() {
     auto schema = call_schema();
     std::optional<Error> start_error;
@@ -509,7 +509,7 @@ private:
         }
       }
       if (emit_closed) {
-        halt_watchdog(); // closed is the last event (§8)
+        halt_watchdog(); // closed is the last event
         events.closed(start_error);
       }
     } else {
@@ -517,7 +517,7 @@ private:
     }
   }
 
-  // One acquire call; then the waits, re-reads and outcomes of §8.
+  // One acquire call; then the waits, re-reads and outcomes around it.
   void acquire_once() {
     {
       std::scoped_lock const lock{mutex};
@@ -542,31 +542,31 @@ private:
       const bool returned_on_pause = acquire_last_stop == StopReason::pause || schema_pending_now;
       if (result.has_value() && returned_on_pause) {
         // When the watch count reaches 0 before the next acquire, it is called once more with the idle request already
-        // in place before the runner goes idle (§8); the next acquire consumes this otherwise.
+        // in place before the runner goes idle; the next acquire consumes this otherwise.
         pending_idle_acquire = true;
       }
       if (result.has_value()) {
         acquire_backoff = retry_first;
-        // A call that ran into a pause is taken up again at once; one that returned without a stop (a device that waits,
-        // or that saw idle) after 1 s (§4.5, §8).
+        // A call that ran into a pause is taken up again at once; one that returned without a stop (a device that
+        // waits, or that saw idle) after 1 s.
         acquire_deadline = clock.now() + (returned_on_pause ? std::chrono::nanoseconds::zero() : retry_first);
       } else if (result.error().code == Code::disconnected) {
         disconnected = true;
         disconnect_error = result.error();
         fatal = true;
-      } else if (!closing) { // the error of an acquire that close() stopped is no failure (§8)
+      } else if (!closing) { // the error of an acquire that close() stopped is no failure
         error_log = "acquire failed: " + result.error().message;
         acquire_deadline = clock.now() + acquire_backoff;
         acquire_backoff = std::min(acquire_backoff * 2, std::chrono::nanoseconds{retry_max});
       }
     }
     if (error_log.has_value()) {
-      log(Level::error, std::move(*error_log)); // never under the runner's lock (§8)
+      log(Level::error, std::move(*error_log)); // never under the runner's lock
     }
     if (disconnected) {
-      device.reset(); // the runner closes the device; the Host stays until close() (§8)
+      device.reset(); // the runner closes the device; the Host stays until close()
       closed_emitted = true;
-      halt_watchdog(); // closed is the last event (§8)
+      halt_watchdog(); // closed is the last event
       events.closed(disconnect_error);
       return;
     }
@@ -606,14 +606,14 @@ private:
       if (!queue.empty()) {
         Command command = std::move(queue.front());
         queue.pop_front();
-        running_op = command.operation; // a cancel arriving before the call starts must already find it running (§8)
+        running_op = command.operation; // a cancel arriving before the call starts must already find it running
         lock.unlock();
         execute(command);
         continue;
       }
       if (watch_count == 0 && pending_idle_acquire) {
         lock.unlock();
-        acquire_once(); // stop_requested() is already idle; the plugin cleans up and returns (§8)
+        acquire_once(); // stop_requested() is already idle; the plugin cleans up and returns
         continue;
       }
       if (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline)) {
@@ -625,7 +625,7 @@ private:
     device.reset();
     host.reset();
     if (!closed_emitted) {
-      halt_watchdog(); // closed is the last event (§8)
+      halt_watchdog(); // closed is the last event
       events.closed(std::nullopt);
     }
   }
@@ -634,8 +634,8 @@ private:
     return !queue.empty() || pending_idle_acquire || (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline));
   }
 
-  // The watchdog thread: only it emits unresponsive (§8). It polls on the 10 ms pass and never sleeps past it; the
-  // predicate stays false while it works, so an active call does not turn the poll into a spin.
+  // The watchdog thread: only it emits unresponsive. It polls on the 10 ms pass and never sleeps past it; the predicate
+  // stays false while it works, so an active call does not turn the poll into a spin.
   void watchdog_loop() {
     for (;;) {
       std::unique_lock lock{mutex};
@@ -643,7 +643,7 @@ private:
       if (watchdog_stop) {
         return;
       }
-      if (closing || fatal) { // no unresponsive event during a close or after closed(error): closed is the last event (§8)
+      if (closing || fatal) { // no unresponsive event during a close or after closed(error): closed is the last event
         continue;
       }
       if (unresponsive_reported && (!call_active || heartbeat_sequence != reported_heartbeat_sequence)) {
@@ -682,7 +682,7 @@ private:
   bool watchdog_stop = false;
   int watch_count = 0;
   bool pending_idle_acquire = false;
-  bool acquire_now = false; // watch() took the count 0→1: start acquire as soon as the queued read is done (§8)
+  bool acquire_now = false; // watch() took the count 0→1: start acquire as soon as the queued read is done
   bool schema_pending = false;
   std::optional<StopReason> acquire_last_stop; // the stop the acquire's plugin saw last
   SteadyTime acquire_deadline;

@@ -5,7 +5,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Stack
 
-- Svelte 5 with TypeScript, built by Vite into static files (owner decision, 2026-12-09).
+- Svelte 5 with TypeScript, built by Vite into static files.
 - Plots: uPlot (canvas, fast for traces of tens of thousands of points).
 - Tests: Vitest for units, Playwright with headless Chromium for end-to-end tests against `rfb serve` and the sim plugin.
 
@@ -28,7 +28,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 - The page has no title bar and no header controls: the colour scheme switch (auto, light, dark) sits in the General
   card of the device rail (Workspace below). Auto follows the system's `prefers-color-scheme` and is the default;
-  a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
+  a choice the user made is kept in `localStorage`.
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
 - **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each as "this window" or "another client", never a client id.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
@@ -42,10 +42,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (doc/protocol.md); the page never reorders them, and rows are keyed by address.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
-  - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
+  - Every row names its device by the display name (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the workspace of doc/plan.md#p5l: the tile grid fills the page and the device rail stands hidden beside
+- **Device**: the workspace: the tile grid fills the page and the device rail stands hidden beside
   it — one ☰ at the top left brings it as an overlay over the plots (Workspace below); the tiles are views only and
   carry no device chrome.
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
@@ -65,7 +65,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot;
-  - the card is built from the schema (`lib/groups.ts`): the keys are the common chips of the owner's review —
+  - the card is built from the schema (`lib/groups.ts`): the keys are the common chips —
     Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
     order, and a chip appears only for a schema that fills it. A parameter's place is decided by its schema group when
     the group's id names a chip (the plugin declares the groups; the FSH's `frequency`, `amplitude`, `setup`, `position`
@@ -89,9 +89,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (logarithmic when `log_scale`; a continuous `log_scale` range steps through 1-3-10 with its ends, as an
     analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
     `integer` slider sends whole numbers; the field still takes any value, which the device may coerce — and a value
-    committed into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
+    entered into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
     staying; `choice` select; `text` field; `table`, arrays and bytes
-    read-only views (editors come after M1). An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
+    read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
     no allowed-list select, SI-prefixed text only. A parameter with `auto_of` draws its label on its own line with an
     indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
     and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
@@ -162,7 +162,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
-  stable level axis (P5s1): the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
+  stable level axis: the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
   on or the frame's x window changes — generic, no device-specific code.
   The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
@@ -354,7 +354,7 @@ Nothing is device-specific: it works on every trace stream.
   measurement's label, `value` and `unit` (`lib/measure.ts`, `measurementHeadline`) — a measurement without a value
   showing its warnings instead of a number; when the frame carries `limits`, one `Limits` line stands under the
   markers: the smallest worst margin of the evaluated lines with its unit (`−2,3 dB`), red while the verdict fails. The corner is
-  pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.
+  pointer-transparent, so markers stay draggable under it.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
   `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view` (a view segment carries no count — its frozen count stays
@@ -405,11 +405,42 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
 - **Tiles**: every tile is a view only. It has a header: the device list — a button showing the readable display name
   (ellipsized when long, the full name on hover) with a ▾ arrow; pressing it opens a popup that lists the open devices
   by their display names and points the tile at the chosen one, and a press outside it or Escape closes the popup again,
-  Escape returning the focus to the button — then the view select, split side by side, split stacked,
-  maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
+  Escape returning the focus to the button — then the view select, the export actions (below), split side by side, split
+  stacked, maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
   Alt+1 … 9 focuses a tile; the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
   its card rings — the ring, with a scroll into view, is the only mark of the active device. Pointing a tile at another
   device keeps its view when that device offers it. A maximized tile is the only one mounted, so the others do not draw.
+- **Tile exports** (`lib/export.ts`, `lib/screenshot.ts`): the header's export actions are all client-side — the
+  browser holds each frame's decoded data, so no server method is involved and every file downloads through a Blob.
+  Their name is `<device>_<stream>_<yyyymmdd-hhmmss>` with the extension, filesystem-safe: every run of characters
+  outside `[A-Za-z0-9._-]` in the device's display name reads as one `_`, and the time is the frame's UTC time.
+  **Export CSV** — a tile showing a trace view, a spectrum or an S-parameter stream; disabled with its reason until a
+  frame arrives, or when the frame has no data columns (2-D channels, or a time-domain view without the server's
+  transform) — writes the frame on screen: a `# ` comment block naming the device, the stream, the frame's UTC time and
+  the settings its provenance carries (`sweep.center`, `sweep.span`, `rbw`, …), then one row per point. The x column
+  heads `frequency_Hz`, or `time_s` in zero span and on a time-domain view (`distance_m` when it shows metres), and
+  then one column per trace the plot draws and each shown memory trace heads `<name>_<unit>` in the unit the plot
+  shows: a layer-2 trace by the trace number the UI shows (`T1_dBm`, `T2_dBm` — two traces can share one source
+  channel, and their columns are named by their numbers), an unprocessed frame's channels by their ids, a memory
+  trace by its slot (`MEM1_dBm`), a VNA tile's channels in the format shown (`S11_dB`, `S11_deg`, `S11_ns`; the Smith
+  and polar charts, whose plane carries no scalar unit, the raw `S11_re`/`S11_im`), a memory line prefixed with its
+  slot (`MEM1 S11_dB`). Numbers are comma-separated with a `.` decimal point, no thousands separator: a raw float32
+  value writes as the shortest text that reads back as the same float32 (`toPrecision` from one to nine significant
+  digits until `Math.fround` of it equals the value), a computed value as its plain `String`. **Export Touchstone** —
+  an S-parameter tile — writes the frame's raw complex data as layer 2 delivered it, not the display format, as
+  Touchstone 1.1: the browser holds the frame after smoothing, a time gate, memory math and averaging may have
+  changed it, so behind the `!` comment naming the device and the time, `!` lines name the processing that is active —
+  `! smoothing <n> %`, `! time gate <start>..<stop> s`, `! memory math <slot>`, `! averaging <n>` — then the option
+  line `# Hz S RI R 50`, one line per frequency with the re and im of every parameter. The file is `.s2p` in the
+  spec's column order S11 S21 S12 S22 when the frame holds all four S-parameters, `.s1p` with the one reflection
+  channel when the frame holds one on a Hz x axis (a one-port file holds one column; the transmissions of such a
+  frame are left out, and the tooltip names them), and otherwise — or when the x axis is not Hz — the action is
+  disabled with the reason in its tooltip and its accessible label: the channels the frame lacks, or the axis's unit.
+  **Save PNG** — every tile — composes the tile's plot canvases onto one canvas at their on-screen sizes with a
+  header line, the device name, the stream and the UTC time, and under the plot the tile's DOM texts as lines — the
+  provenance line, the waterfall's frequency-axis end labels and colour-bar range, the badges (the plot's and the
+  `uncalibrated` one), the readout corner's lines — the markers, the measurement headline, the Limits line and the
+  warnings — in the current theme's colours.
 - **Control per device**: control belongs to the device's session, so every tile of a device shares it. Each card
   carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
   card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
@@ -464,7 +495,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   point.
 - Under every view a readout line shows the point under the cursor: the frequency and the values on the cartesian
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
-  markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
+  markers of the stream (doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
   in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
   the readout corner lists them beside the cursor readout — a marker reads the server's point formats in its tile's
   format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, degrees on phase, the ratio on VSWR, the
@@ -551,7 +582,17 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   switches, sliders (allowed and 1-3-10 stops, whole numbers for an integer), an action's prompt and flags, text
   conversion with the snapping of a value into its `allowed` list) and `protocol.test.ts` the protocol client (hello
   first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
-  of their name even when one handler throws, binary frames, the perf counters behind the flag).
+  of their name even when one handler throws, binary frames, the perf counters behind the flag), `export.test.ts` the
+  tile exports (the CSV text — the comment block, newline-safe, the x header per unit, one column per shown trace named
+  by its trace number and each shown memory, two traces on one source getting columns of their own, the hidden trace
+  and the applied math's memories left out, the VNA formats in dB, degrees, ns, the
+  unitless VSWR and the raw re and im of a Γ-plane chart with its first-memory rule, the cartesian memory columns and
+  their suppression under an applied math, the time domain view against the
+  server's grid in seconds, metres and linear, the raw values' shortest round-trip text —, the CSV plan's columns and
+  its no-data reason, the Touchstone
+  plan and text — s1p with the transmissions it leaves out, s2p in the spec's column order whatever the frame's
+  channels order is, the refusal naming the missing channels or a non-Hz x axis, the processing lines appearing exactly
+  when each processing is on and standing in the header — and the file name, filesystem-safe).
 - Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100` MHz in the
   field's box and unit column and sends 100000000; typing `1,1g` reads back `1,1` GHz; typing `1g` into Stop sets the
   window's stop to 1 GHz; typing `abc` shows the message
@@ -586,13 +627,13 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
   default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, a chip opens its
   fields and another chip replaces them with its own, the same chip and Escape close them (Escape closing the chip
-  first and leaving the rail standing), the Details chip is gone, the page has no vertical scroll at 1280×800,
+  first and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
   scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
   follows its Start/Stop fields, each measurement selected shows a value, the channel power in a narrow window is
-  within 0.5 dB of the sim's tone level, and the screenshots `test-results/q9c-aclr-*.png`, `q9c-obw-*.png` and
-  `q9c-harmonics-*.png` are made at 1920×1080 and 1366×768 with the Measure chip open, a marker that does not track
+  within 0.5 dB of the sim's tone level, and the screenshots `test-results/aclr-*.png`, `obw-*.png` and
+  `harmonics-*.png` are made at 1920×1080 and 1366×768 with the Measure chip open, a marker that does not track
   stays at its frequency, a window change restarts the
   layer-2 hold and the 2×2 preset shows the readout corner in both trace tiles;
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — three added markers chain onto
@@ -621,8 +662,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   100 Hz ± 2 %, and the burst measurement shows a value on the same signal;
   `badges.spec.ts`, on its own server (port 18950) — the sim's overloaded frames show the `OVLD` badge and it clears
   when clean again, and the input warning shows the amber `INPUT` and the red `INPUT MAX` badges with the level and
-  the maximum in their tooltips, with the screenshots `test-results/q17-ovld.png`, `q17-input-near.png` and
-  `q17-input-over.png`;
+  the maximum in their tooltips, with the screenshots `test-results/ovld.png`, `input-near.png` and
+  `input-over.png`;
   `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
   line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
   imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
@@ -633,9 +674,16 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   at 1920×1080 and 1366×768;
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
-  the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.
-- `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not
-  part of CTest.
+  the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out;
+  `export.spec.ts`, on its own server (`RFBENCH_PORT` + 100) — the analyzer tile's CSV download: the comment block, one
+  column per drawn trace named by its trace number, the x range against the plot's up to its display prefix and one
+  value against the marker
+  readout; the VNA tile's CSV in the format shown and its Touchstone — `.s1p` from the forward channels, `.s2p` once
+  all four S-parameters are measured, the raw re and im against the marker's magnitude and phase — with the sweep
+  stopped first, so the readout and the files hold one frozen frame; and the PNG
+  screenshots of the trace and the waterfall tiles, at the canvases' on-screen sizes and with ink inside the plot
+  rectangles and in the text band under them: the decoded PNG's pixels against its background.
+- `webui/e2e/manual/device-panel.ts` makes the design screenshots by hand; it is not part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
   they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
   redraw rate.

@@ -1,5 +1,5 @@
-// The protocol over WebSocket (doc/server.md#tests P4b): the server in-process on port 0, clients with civetweb's
-// WebSocket client API, the sim plugin on real time.
+// The protocol over WebSocket: the server in-process on port 0, clients with civetweb's WebSocket client API, the sim
+// plugin on real time.
 
 #include <gtest/gtest.h>
 

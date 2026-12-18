@@ -15,7 +15,7 @@
 namespace rfbench::conformance {
 
 /**
- * Check 1: the schema of the device against device model §3, §5 and §7; schema() sends no command.
+ * Check 1: the schema of the device against the device model's rules; schema() sends no command.
  *
  * @param fixture the offline device
  */

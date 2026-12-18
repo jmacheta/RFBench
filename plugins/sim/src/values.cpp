@@ -1,5 +1,5 @@
-// The values and the parameter table that read and write interpret (doc/plugins/sim.md): the Value conversions, the
-// id table, the log-scale coercion and the window plan of a write.
+// The values and the parameter table that read and write interpret: the Value conversions, the id table, the log-scale
+// coercion and the window plan of a write.
 
 #include "sim_internal.hpp"
 
@@ -21,7 +21,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// One row of the sim.md parameter table: the id, its type, whether it shapes data, and in which modes it exists.
+// One row of the parameter table: the id, its type, whether it shapes data, and in which modes it exists.
 struct Spec {
   std::string_view id;
   Type type;
@@ -126,13 +126,13 @@ bool value_equals(Value const &first, Value const &second) {
       first);
 }
 
-// The entries of one write that move the sweep window; an inverted window is coerced onto the written edge (sim.md).
+// The entries of one write that move the sweep window; an inverted window is coerced onto the written edge.
 bool is_window_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
 }
 
 /**
- * Returns the nearest allowed value on a log scale; sim.md coerces RBW this way.
+ * Returns the nearest allowed value on a log scale; the simulator coerces RBW this way.
  *
  * @param wanted the requested value; a non-positive one gives the smallest allowed
  * @param allowed the ladder, ascending
@@ -167,9 +167,8 @@ IdInfo inspect(std::string_view id, Mode mode) {
 
 /**
  * The window a write would end with: its window entries applied in request order on the current window; entries the
- * branches reject move nothing. A written edge outside the range is clamped to the nearest limit first (device model
- * §4.2). An edge entry that would invert the window wins and the other edge collapses onto it — the sim's smallest
- * span is 0 (sim.md, device model §4.2).
+ * branches reject move nothing. A written edge outside the range is clamped to the nearest limit first. An edge entry
+ * that would invert the window wins and the other edge collapses onto it — the sim's smallest span is 0.
  *
  * @param changes the requested values, in request order
  * @param current_start the window the device holds now, in Hz
@@ -183,7 +182,7 @@ WindowPlan plan_window(Values const &changes, double current_start, double curre
   for (auto const &[id, value] : changes) {
     auto const wanted = as_real(value);
     if (id == "sweep.span" && wanted.has_value() && *wanted < 0) {
-      plan.rejected = true; // device model §4.2: the write inverts without a written edge entry
+      plan.rejected = true; // the write inverts without a written edge entry
       continue;
     }
     if (!is_window_id(id) || !wanted.has_value()) {

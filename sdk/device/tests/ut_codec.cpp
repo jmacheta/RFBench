@@ -1,4 +1,4 @@
-// The codec of doc/device_model.md §11: values, schema, errors and binary frames, as doc/protocol.md describes them.
+// The codec: values, schema, errors and binary frames, as the protocol describes them.
 #include "rfbench/device/json.hpp"
 
 #include <gtest/gtest.h>

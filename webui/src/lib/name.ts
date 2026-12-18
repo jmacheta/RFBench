@@ -1,5 +1,5 @@
 /**
- * The display name of a device (doc/plan.md#p5n): a readable name instead of the session id. Pure function, no Svelte.
+ * The display name of a device: a readable name instead of the session id. Pure function, no Svelte.
  */
 
 /** The characters of the serial a display name keeps. */
@@ -29,7 +29,7 @@ export function displayName(label: string | undefined, serial: string | undefine
 
 /**
  * Names the client that controls a device: "this window" for the viewer's own client, else "another client"; the
- * protocol gives no client's name to the others, and a client id never shows (doc/protocol.md).
+ * protocol gives no client's name to the others, and a client id never shows.
  *
  * @param controller the controlling client's id, or null/undefined when nobody controls
  * @param own the id `hello` gave this client
@@ -49,7 +49,7 @@ const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007
 /**
  * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card.
  *
- * @param deviceId the device id the server assigns (doc/protocol.md)
+ * @param deviceId the device id the server assigns
  *
  * @return a CSS colour
  */

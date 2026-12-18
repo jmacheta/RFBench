@@ -11,8 +11,8 @@
   import type { PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // One plot of a trace view (doc/webui.md#layer-2): the uPlot instance of one PlotUnit, the markers drawn on it, and
-  // the pointer and keyboard interaction; the view computes the units and applies what a click or a key asks for.
+  // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and the pointer and keyboard
+  // interaction; the view computes the units and applies what a click or a key asks for.
   let {
     session,
     unit,
@@ -51,7 +51,7 @@
     register?: (plot: uPlot | null) => void;
   } = $props();
 
-  // The readout corner: every marker of the stream, one aligned line each (doc/webui.md#layer-2).
+  // The readout corner: every marker of the stream, one aligned line each.
   const corner = $derived(cornerRows(unit.readouts, frameXUnit, activeId));
 
   let container = $state<HTMLDivElement | null>(null);
@@ -59,8 +59,8 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   let plotXUnit = "";
-  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the
-  // zoom; between two such changes a drag-zoomed window survives the frames that follow (doc/webui.md#layer-2).
+  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
+  // between two such changes a drag-zoomed window survives the frames that follow.
   let fittedX: [number, number] | null = null;
   let dragId = "";
   let downClientX = 0;
@@ -128,12 +128,12 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // The markers' drawn points in canvas pixels, for the specs that drag a marker to it (doc/webui.md#tests).
+    // The markers' drawn points in canvas pixels, for the specs that drag a marker to it.
     const drawn = plot;
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.slot).join(",");
     el.dataset.series = String(current.data.series.length);
-    el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests of doc/webui.md#tests
+    el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests
   });
 
   /**
@@ -153,7 +153,7 @@
   /**
    * The uPlot options of one unit: the x axis with the scaled unit as its label, the y axis with the channel unit and,
    * when the level axis holds one, the fixed display range, and one series per channel in its colour slot. The grid,
-   * axis and trace colours come from the CSS custom properties of the current scheme (doc/plan.md#p5l).
+   * axis and trace colours come from the CSS custom properties of the current scheme.
    *
    * @param current the plot unit
    * @param width the container width in CSS pixels
@@ -171,8 +171,7 @@
     const axis_color = plotColor("--uplot-axis", "#5a6068");
     const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawArt, drawMarkers] };
     if (onScale !== undefined) {
-      // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom
-      // (doc/webui.md#layer-2, #tests).
+      // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom.
       hooks.setScale = [(u, key) => {
         if (key === "x") {
           if (container !== null) {
@@ -210,9 +209,9 @@
   }
 
   /**
-   * Paints the measurement's geometry beside the trace (doc/webui.md#layer-2): the channel bands as shaded spans of
-   * the plot area, the OBW and gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as
-   * horizontal lines, and the harmonic, IM3, peak and burst-edge positions as labelled diamonds.
+   * Paints the measurement's geometry beside the trace: the channel bands as shaded spans of the plot area, the OBW and
+   * gate edges as vertical lines, the burst threshold and the AM envelope's Vmax/Vmin as horizontal lines, and the
+   * harmonic, IM3, peak and burst-edge positions as labelled diamonds.
    *
    * @param u the plot
    */
@@ -303,7 +302,7 @@
     ctx.fillStyle = plotColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
-    // The name of each drawn memory ends at its line's last point, inside the plot (doc/webui.md#layer-2).
+    // The name of each drawn memory ends at its line's last point, inside the plot.
     ctx.textAlign = "right";
     for (const name of unit.memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
@@ -338,7 +337,7 @@
       ctx.closePath();
       ctx.fill();
       ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
-      // A noise marker carries its density under the point (doc/webui.md#layer-2).
+      // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
         ctx.fillText(formatQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
       }
@@ -369,7 +368,7 @@
 
   /**
    * The id of the drawn marker the pointer is on: within 8 px of its point in x, and from 16 px above to 8 px below
-   * in y — the triangle and its name sit above the point (doc/webui.md#layer-2).
+   * in y — the triangle and its name sit above the point.
    *
    * @param event the pointer event
    *
@@ -435,7 +434,7 @@
       }
       return;
     }
-    // The cursor shows a marker under the pointer is draggable (doc/webui.md#layer-2).
+    // The cursor shows a marker under the pointer is draggable.
     if (container !== null) {
       container.style.cursor = markerAt(event) === "" ? "" : "grab";
     }
@@ -490,7 +489,7 @@
     onpointerleave={() => (dragId = "")}
     onkeydown={onKeyDown}
   ></div>
-  <!-- The overload and input badges sit past the y axis, in the plot's top-left corner (doc/webui.md#screens). -->
+  <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
   <PlotBadges {session} streamId={streamId} left="84px" />
   <ReadoutCorner rows={corner} limits={limits} measurement={measurement} />
 </div>
@@ -504,7 +503,7 @@
   }
   .plot-canvas {
     width: 100%;
-    /* The spectrum plot is the centre of the device view (doc/plan.md#p5l): it fills the space the layout leaves it. */
+    /* The spectrum plot is the centre of the device view: it fills the space the layout leaves it. */
     flex: 1;
     min-height: 0;
   }

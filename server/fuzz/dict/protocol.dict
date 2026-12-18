@@ -1,4 +1,4 @@
-# Tokens of doc/protocol.md for the request fuzz targets (libFuzzer -dict).
+# Tokens of the protocol for the request fuzz targets (libFuzzer -dict).
 "\"id\""
 "\"method\""
 "\"params\""

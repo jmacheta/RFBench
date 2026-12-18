@@ -1,7 +1,7 @@
 /**
- * The device session store of doc/webui.md#workspace: everything the screen knows about one open device (schema, values,
- * control, busy state, operations, frames) in one object that every panel of the device shares, so the device is
- * watched once however many tiles show it. `SessionPool` counts the panels that hold a session.
+ * The device session store: everything the screen knows about one open device (schema, values, control, busy state,
+ * operations, frames) in one object that every panel of the device shares, so the device is watched once however many
+ * tiles show it. `SessionPool` counts the panels that hold a session.
  */
 
 import { errorMessage, formatValue } from "./format";
@@ -19,7 +19,7 @@ interface ValuesEvent {
   values: Record<string, JsonValue>;
 }
 
-/** The params of the `device.busy` event (doc/protocol.md). */
+/** The params of the `device.busy` event. */
 interface BusyEvent {
   device: string;
   busy: boolean;
@@ -27,13 +27,13 @@ interface BusyEvent {
   note?: string;
 }
 
-/** The params of the `device.control` event (doc/protocol.md). */
+/** The params of the `device.control` event. */
 interface ControlEvent {
   device: string;
   controller: string | null;
 }
 
-/** One entry of `devices.list` (doc/protocol.md). */
+/** One entry of `devices.list`. */
 interface ListEntry {
   address: string;
   label?: string;
@@ -41,14 +41,14 @@ interface ListEntry {
   controller: string | null;
 }
 
-/** The params of the `operation.progress` event (doc/protocol.md). */
+/** The params of the `operation.progress` event. */
 interface ProgressEvent {
   operation: string;
   fraction: number | null;
   note?: string;
 }
 
-/** The params of the `operation.done` event (doc/protocol.md). */
+/** The params of the `operation.done` event. */
 interface DoneEvent {
   operation: string;
   result?: Record<string, JsonValue>;
@@ -94,16 +94,16 @@ export class DeviceSession {
   units = $state<Record<string, string>>({});
   error = $state<string | null>(null);
   refreshing = $state(false);
-  // The `devices.list` entry; its address, label and serial name the device by the display name of doc/plan.md#p5n.
+  // The `devices.list` entry; its address, label and serial give the device its display name.
   listed = $state<ListEntry | null>(null);
-  // The settings sequence of the last write; frames older than it are drawn greyed (doc/webui.md#screens).
+  // The settings sequence of the last write; frames older than it are drawn greyed.
   lastWriteSequence = $state(0);
   busy = $state<{ until: string | null; note: string } | null>(null);
   now = $state(Date.now());
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The one open key of the device's card, closed by default: a chip's id, or measure or traces (doc/webui.md#workspace).
+  // The one open key of the device's card, closed by default: a chip's id, or measure or traces.
   openKey = $state<string | null>(null);
   readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
   readonly measureOpen = $derived(this.openKey === "measure");
@@ -115,8 +115,8 @@ export class DeviceSession {
   // Assigned in the constructor, after the ids they read.
   readonly hasControl: boolean;
   readonly deviceName: string;
-  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the Run/Stop
-  // and Single buttons exist only for a schema that has them (doc/webui.md#workspace).
+  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the
+  // Run/Stop and Single buttons exist only for a schema that has them.
   readonly runParameter = $derived(
     (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous" && candidate.type === "boolean" && candidate.access !== "read") ?? null,
   );
@@ -132,7 +132,7 @@ export class DeviceSession {
       return "";
     }
     if (this.busy.until === null) {
-      // No end in sight: the device waits for an external event and the note says which (doc/webui.md#screens).
+      // No end in sight: the device waits for an external event and the note says which.
       return this.busy.note !== "" ? this.busy.note : "busy";
     }
     const end = Date.parse(this.busy.until);
@@ -217,7 +217,7 @@ export class DeviceSession {
         }
         this.units = next;
         this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
-        // Every trace stream gets its frames ("latest"), every other stream none (doc/protocol.md#delivery).
+        // Every trace stream gets its frames ("latest"), every other stream none.
         const streams: Record<string, string> = {};
         for (const stream of event.schema.streams ?? []) {
           streams[stream.id] = (stream.kind ?? "trace") === "trace" ? "latest" : "none";
@@ -316,8 +316,8 @@ export class DeviceSession {
   }
 
   /**
-   * A closed device may open again under the same id (doc/protocol.md): this watches it anew and clears the closed state;
-   * a refused watch means it is not open yet, and the session stays closed.
+   * A closed device may open again under the same id: this watches it anew and clears the closed state; a refused watch
+   * means it is not open yet, and the session stays closed.
    */
   revive(): void {
     if (!this.closed) {
@@ -477,7 +477,7 @@ export class DeviceSession {
     }
   }
 
-  /** Reads every value from the device (doc/webui.md#screens). */
+  /** Reads every value from the device. */
   async refresh(): Promise<void> {
     this.refreshing = true;
     this.error = null;

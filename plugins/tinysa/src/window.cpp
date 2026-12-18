@@ -1,5 +1,5 @@
-// The sweep window of a write (doc/plugins/tinysa.md §2b, device model §4.2): the start/stop/center/span entries
-// plan one candidate window, the two edges go to the device in a safe order, and the entries report what landed.
+// The sweep window of a write: the start/stop/center/span entries plan one candidate window, the two edges go to the
+// device in a safe order, and the entries report what landed.
 
 #include "tinysa_internal.hpp"
 
@@ -15,14 +15,14 @@ using namespace rfbench::device;
 
 namespace {
 
-// The entries of one write that move the sweep window (device model §4.2).
+// The entries of one write that move the sweep window.
 bool is_window_id(Id const &id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
 }
 
 } // namespace
 
-// The entries of a write whose window cannot be applied stay rejected with the reason (device model §4.2).
+// The entries of a write whose window cannot be applied stay rejected with the reason.
 void reject_window_entries(Values const &changes, WindowPlan const &window, std::vector<WriteResult> &results) {
   std::string message;
   if (!window.valid_types) {
@@ -34,12 +34,12 @@ void reject_window_entries(Values const &changes, WindowPlan const &window, std:
   }
   for (std::size_t const index : window.indices) {
     results[index] = WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{},
-                                 .message = message}; // stays rejected (§4.2)
+                                 .message = message}; // stays rejected
   }
 }
 
 // Sends the window's two edges, reordered so no intermediate window is invalid, and lands them in the copies; on a
-// failed edge the window is read back so the copy does not stay on the pre-write value (§2b, §4.2).
+// failed edge the window is read back so the copy does not stay on the pre-write value.
 Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progress) {
   auto const send_edge = [&](bool stop_first) -> Result<void> {
     auto const body =
@@ -56,7 +56,7 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   }
   if (!applied.has_value()) {
     // The first edge may have reached the device: read the window back so the copy does not stay on the pre-write
-    // value (§2b source of truth, §4.2 read-back). A failed re-read keeps the original error.
+    // value. A failed re-read keeps the original error.
     if (auto const back = ask("sweep", progress); back.has_value()) {
       if (auto const read_back = parse_window(value_line(*back)); read_back.has_value()) {
         start_hz = (*read_back)[0];
@@ -70,14 +70,14 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   return Result<void>{};
 }
 
-// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center
-// keeps the span; a value outside the model range is clamped to the nearest limit and tracked in the plan (device
-// model §4.2). An entry that would invert the window collapses it onto the written edge — the device's own rule (§2b).
+// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center keeps
+// the span; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry that
+// would invert the window collapses it onto the written edge — the device's own rule.
 void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t index, WindowPlan &plan) const {
   ModelInfo const model = info();
   if (id == "sweep.span") {
     if (wanted < 0) {
-      plan.rejected = true; // a negative span: there is no edge to keep (§2b, device model §4.2)
+      plan.rejected = true; // a negative span: there is no edge to keep
       return;
     }
     double const middle = (plan.start_hz + plan.stop_hz) / 2;
@@ -115,7 +115,7 @@ void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t i
       plan.start_hz = plan.stop_hz;
       plan.coerced = true;
     } else {
-      plan.rejected = true; // a negative span: there is no edge to keep (§2b)
+      plan.rejected = true; // a negative span: there is no edge to keep
     }
   } else if (id == "sweep.start" || id == "sweep.stop") {
     plan.coerced = false; // a later edge entry that lands as written ends the collapse
@@ -141,7 +141,7 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
       continue;
     }
     if (!std::isfinite(*wanted)) {
-      plan.nonfinite = true; // device model §4.2: a non-finite number is rejected, never clamped or sent
+      plan.nonfinite = true; // a non-finite number is rejected, never clamped or sent
       continue;
     }
     place_window_entry(id, *wanted, index, plan);
@@ -149,8 +149,8 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
   return plan;
 }
 
-// The entries of an applied window report the window the device holds; an entry clamped into the model range is
-// coerced with the value applied (§2b, device model §4.2).
+// The entries of an applied window report the window the device holds; an entry clamped into the model range is coerced
+// with the value applied.
 void TinySaDevice::report_window_entry(Id const &id, std::size_t index, WindowPlan const &window, WriteState &state) {
   bool const collapsed = window.coerced;
   bool const clamped = std::ranges::find(window.clamped, index) != window.clamped.end();

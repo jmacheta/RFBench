@@ -1,4 +1,4 @@
-// The runner's time sources (doc/device_model.md §8).
+// The runner's time sources.
 
 #include <utility>
 

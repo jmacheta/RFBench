@@ -1,5 +1,5 @@
-// The ripple tables of doc/measurement.md#ripple-limits: the settings check and the per-frame evaluation — the
-// peak-to-peak of each band's points in the table's format.
+// The ripple tables: the settings check and the per-frame evaluation — the peak-to-peak of each band's points in the
+// table's format.
 
 #include <cmath>
 #include <complex>
@@ -58,7 +58,7 @@ std::optional<double> ripple_level(device::Channel const &channel, std::size_t p
 
 /**
  * The result of one ripple band: the peak-to-peak of the points inside its edges in the format's level, passed when it
- * stays at or below the max (doc/measurement.md#ripple-limits).
+ * stays at or below the max.
  *
  * @param band the band
  * @param coords the frame's x values
@@ -95,8 +95,7 @@ std::pair<RippleBandResult, bool> ripple_band(RippleBandSpec const &band, std::v
     entry.reason = "the band holds no points";
     return {entry, false};
   }
-  // A band holding an SWR of +∞ measures an infinite ripple, even when every one of its points is +∞
-  // (doc/measurement.md#ripple-limits).
+  // A band holding an SWR of +∞ measures an infinite ripple, even when every one of its points is +∞.
   entry.measured = high == infinity ? infinity : high - low;
   entry.passed = entry.measured.value() <= band.max;
   return {entry, true};
@@ -168,8 +167,7 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     }
     out.unit = complex_channel ? std::string{s_format_unit(table.format)} : channel.unit;
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
-    // A `delay` table measures the stream's group delay, an `unwrap` table the channel's unwrapped phase
-    // (doc/measurement.md#group-delay, #ripple-limits).
+    // A `delay` table measures the stream's group delay, an `unwrap` table the channel's unwrapped phase.
     std::vector<double> levels;
     if (complex_channel && table.format == SFormat::delay) {
       levels = group_delay(channel, coords, aperture);

@@ -25,8 +25,7 @@
   `src/`, `src/include/<ns>/` (public headers), `src/include_private/` (private headers: inline helpers, the
   using-declarations, internal types), `tests/` (recordings in `tests/data/`), and `cmake/` only when the project needs
   its own helpers. A package one component uses is declared in its `CMakeLists.txt`, one several use in
-  `cmake/requirements.cmake`; the sim plugin is the
-  first project in the layout and the others move to it one by one ([plan.md](../plan.md) P5v).
+  `cmake/requirements.cmake`; the sim plugin is the example of the layout.
 - A plugin is split by concern, not by size: one file per concern. The sim plugin (`plugins/sim/src/`) is the example:
   `schema.cpp` (the schema building), `values.cpp` (the parameter table, the Value conversions and the window plan of a
   write), `read_write.cpp` (read, write, run), `acquire.cpp` (the acquire loops and the frame building),
@@ -36,7 +35,11 @@
 ## Comments and documents
 
 - Describe the current state only. No history ("was", "no longer", "now"), no comparisons with earlier designs.
-- A comment is at most two sentences and says why, not what.
+- A comment is at most two sentences and says why, not what. It explains the code in place: it does not refer to a file
+  in doc/, to a plan step id or to a working convention (a document's section number, a measurement row id like M37).
+- A document describes the current state only: no plan step ids, no commit hashes, no decision dates or authors, no
+  history, no paths outside the repository. A decision is written as the rule it set, in the present tense.
+  Cross-references between documents (links and section anchors inside doc/) stay.
 - Documents state facts precisely: names, numbers with units, file paths. A missing fact is written as an open question.
 
 ## Tests
@@ -52,9 +55,9 @@
   ([building and testing](building_and_testing.md)).
 - Test code relaxes only the checks that fight it, in the project's own `tests/.clang-tidy` (`InheritParentConfig: true`),
   each disabled check named with a one-line reason in that file's header; the sim plugin's file is the pattern the other
-  projects copy ([plan.md](../plan.md) P5v).
-- clang-format, cmake-format and cspell run once, in the final step of [the plan](../plan.md). Steps before it do not
-  spend time on them; they keep code readable and consistent with the surrounding code.
+  projects copy.
+- clang-format, cmake-format and cspell run once, at the end of the project. The work before them keeps code readable
+  and consistent with the surrounding code.
 
 ## Commits
 

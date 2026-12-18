@@ -1,10 +1,10 @@
 #ifndef RFBENCH_TEST_SUPPORT_HW_TIERS_HPP
 #define RFBENCH_TEST_SUPPORT_HW_TIERS_HPP
 
-// The two tiers of the hardware tests (plan P5h2, doc/development/hardware_bench.md): a basic test (CTest label
-// `hardware`) needs only the device attached and asserts nothing about what its RF input sees; an advanced test (label
-// `hardware_rf`) measures over a known RF path and runs only when RFBENCH_RF_SETUP, a comma-separated list of setup
-// names, names the one it needs. Every hardware test uses these functions for its skip checks.
+// The two tiers of the hardware tests: a basic test (CTest label `hardware`) needs only the device attached and asserts
+// nothing about what its RF input sees; an advanced test (label `hardware_rf`) measures over a known RF path and runs
+// only when RFBENCH_RF_SETUP, a comma-separated list of setup names, names the one it needs. Every hardware test uses
+// these functions for its skip checks.
 
 #include <charconv>
 #include <cstddef>

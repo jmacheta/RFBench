@@ -1,10 +1,11 @@
-// The hardware tests of the fsh plugin: the FSH20 on this bench at RFBENCH_FSH_HOST, with
-// recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not
-// answer *IDN? within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
-// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; the network analyzer tests run the tracking generator at -20 dBm
-// while a sweep runs, and the fixture's teardown switches the instrument back to SAN with a mode write after its reopen, where the
-// generator is off. The advanced tests AFshSweepsOnceSeesTheNoiseFloor and AFshMeasuresTheThruOfTheTrackingGenerator (label
-// hardware_rf) skip unless RFBENCH_RF_SETUP names the setup fsh_input_10db.
+// The hardware tests of the fsh plugin: the FSH20 on this bench at RFBENCH_FSH_HOST, with recordings for the unit
+// tests. They skip unless RFBENCH_HARDWARE=1 and RFBENCH_FSH_HOST are set, and a test whose FSH does not answer *IDN?
+// within 5 s of the fixture's probe skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to
+// <dir>/<test>.jsonl. Port 2 is cabled through 10 dB to port 1; the network analyzer tests run the tracking generator
+// at -20 dBm while a sweep runs, and the fixture's teardown switches the instrument back to SAN with a mode write after
+// its reopen, where the generator is off. The advanced tests AFshSweepsOnceSeesTheNoiseFloor and
+// AFshMeasuresTheThruOfTheTrackingGenerator (label hardware_rf) skip unless RFBENCH_RF_SETUP names the setup
+// fsh_input_10db.
 
 #include <algorithm>
 #include <array>
@@ -492,7 +493,8 @@ TEST_F(FshHardware, AFshOpens) {
 }
 
 TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
-  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers it.
+  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers
+  // it.
   {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
@@ -526,8 +528,8 @@ TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
   EXPECT_EQ(device->schema().streams.front().id, Id{"s_parameters"});
 }
 
-// The basic tier: one continuous sweep, the frame's shape only — the noise floor at the input is the
-// advanced test AFshSweepsOnceSeesTheNoiseFloor below.
+// The basic tier: one continuous sweep, the frame's shape only — the noise floor at the input is the advanced test
+// AFshSweepsOnceSeesTheNoiseFloor below.
 TEST_F(FshHardware, AFshSweepsOnce) {
   open();
   write_ok(standard_write(), "standard");
@@ -994,9 +996,9 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheDisplayRange) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "display.range")), range0);
 }
 
-// The open reads the instrument's settings and resets none of them — a non-default
-// RBW and attenuation set through the plugin survive the close and the next open, which reads them back as the
-// instrument's. The settings stay as the test left them: keeping them is the behaviour under test.
+// The open reads the instrument's settings and resets none of them — a non-default RBW and attenuation set through the
+// plugin survive the close and the next open, which reads them back as the instrument's. The settings stay as the test
+// left them: keeping them is the behaviour under test.
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   open();
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
@@ -1018,9 +1020,9 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*after, "attenuation")), 15.0) << "the next open reset the attenuation";
 }
 
-// The open changes nothing — the non-default RBW and attenuation of the previous
-// write survive the close and the next open, and the recording of that open holds no state-changing command: none of
-// the commands the open does not send is in it.
+// The open changes nothing — the non-default RBW and attenuation of the previous write survive the close and the next
+// open, and the recording of that open holds no state-changing command: none of the commands the open does not send is
+// in it.
 TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   open();
   write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"attenuation"}, Value{15.0}}}, "RBW 10 kHz, attenuation 15 dB");
@@ -1046,8 +1048,8 @@ TEST_F(FshHardware, AFshKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   }
 }
 
-// The level unit writes and reads back, the schema and the frames follow it, and the instrument
-// converts the reference level; the unit found at the start goes back.
+// The level unit writes and reads back, the schema and the frames follow it, and the instrument converts the reference
+// level; the unit found at the start goes back.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   open();
   write_ok(standard_write(), "standard");
@@ -1117,8 +1119,8 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheLevelUnit) {
   EXPECT_EQ(show(*find(*back, "unit.power")), unit0);
 }
 
-// The transducer selection, state and unit; the field-strength factor moves the axis and
-// the frame unit; the test restores the selection, the state and the unit it found.
+// The transducer selection, state and unit; the field-strength factor moves the axis and the frame unit; the test
+// restores the selection, the state and the unit it found.
 TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
   open();
   // The found transducer values, through the targeted read (the state queries, no new catalog).
@@ -1271,8 +1273,8 @@ TEST_F(FshHardware, AFshSelectsAndSwitchesATransducerFactor) {
                show(*find(restored.value(), "ref_level")));
 }
 
-// An edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the
-// smallest span the FSH accepts; the window goes back to what the session found.
+// An edge entry that would leave the span negative collapses the window onto the written edge, 10 Hz the smallest span
+// the FSH accepts; the window goes back to what the session found.
 TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
@@ -1306,13 +1308,13 @@ TEST_F(FshHardware, AFshCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "sweep.stop")), stop0);
 }
 
-// The continuous status poll reads the flags, the two display values and the unit in one round trip; a
-// front-panel change reaches the plot through changed, the sequence raised by one (ref_level and unit.power are
-// shapes_data), and a unit change is a schema change. The test writes DBUV from the DBM it writes first.
+// The continuous status poll reads the flags, the two display values and the unit in one round trip; a front-panel
+// change reaches the plot through changed, the sequence raised by one (ref_level and unit.power are shapes_data), and a
+// unit change is a schema change. The test writes DBUV from the DBM it writes first.
 TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   open(300ms);
-  // The test reads the display values as found, then writes the unit its conversion assertions need;
-  // the teardown puts the found unit and values back.
+  // The test reads the display values as found, then writes the unit its conversion assertions need; the teardown puts
+  // the found unit and values back.
   auto const found = device->read({Id{"ref_level"}, Id{"display.range"}, Id{"unit.power"}}, progress);
   ASSERT_TRUE(found.has_value()) << found.error().message;
   double const ref0 = std::get<double>(*find(*found, "ref_level"));
@@ -1372,9 +1374,9 @@ TEST_F(FshHardware, AFshContinuousStatusPollSeesADisplayChange) {
   ASSERT_EQ(third.frames().size(), 1U);
 }
 
-// The receiver state read at the open, the switch to the opposite of the
-// found state and back with its read-back, and what the bench's receiver gives. The found state goes back
-// in the body and in the fixture's restore_lines, also when an assert fails.
+// The receiver state read at the open, the switch to the opposite of the found state and back with its read-back, and
+// what the bench's receiver gives. The found state goes back in the body and in the fixture's restore_lines, also when
+// an assert fails.
 TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
   open(1h);
   auto const gps_ids = std::array<Id, 7>{Id{"gps.receiver"}, Id{"gps.correction"}, Id{"position.fix"}, Id{"position.latitude"},
@@ -1398,9 +1400,9 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
   auto const read_back = device->read(wanted, progress);
   ASSERT_TRUE(read_back.has_value()) << read_back.error().message;
   EXPECT_EQ(show(*find(*read_back, "gps.receiver")), show(*find(*found, "gps.receiver")));
-  // What the bench's receiver gives: with no GPS receiver connected the fix is none and the coordinates and
-  // the satellites carry no value; with a fix all three coordinates and the satellite count carry a value. The
-  // report must be consistent either way, and what it holds is logged, not failed on.
+  // What the bench's receiver gives: with no GPS receiver connected the fix is none and the coordinates and the
+  // satellites carry no value; with a fix all three coordinates and the satellite count carry a value. The report must
+  // be consistent either way, and what it holds is logged, not failed on.
   auto const fix = std::get<std::string>(*find(*read_back, "position.fix"));
   bool const has_coordinates = find(*read_back, "position.latitude")->index() != 0U;
   if (fix == "none") {
@@ -1418,9 +1420,9 @@ TEST_F(FshHardware, AFshSwitchesTheGpsReceiverAndReadsBackItsState) {
                show(*find(*read_back, "position.latitude")), show(*find(*read_back, "position.satellites")));
 }
 
-// The four settings — trigger source, slope, impedance and reference source — written in one
-// combined write in the reverse of the plugin's command order, all applied with their read-backs, and the found values back. The
-// bench's reference state is logged.
+// The four settings — trigger source, slope, impedance and reference source — written in one combined write in the
+// reverse of the plugin's command order, all applied with their read-backs, and the found values back. The bench's
+// reference state is logged.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReference) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
@@ -1474,8 +1476,8 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheTriggerAndTheImpedanceAndTheReferen
   EXPECT_EQ(show(*find(*read_back, "clock.source")), reference0);
 }
 
-// The 75 Ω setting corrects the levels: the two frames' medians differ by more than 1 dB and
-// the second frame's provenance carries the impedance. The impedance found at the start goes back.
+// The 75 Ω setting corrects the levels: the two frames' medians differ by more than 1 dB and the second frame's
+// provenance carries the impedance. The impedance found at the start goes back.
 TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
   open();
   write_ok(standard_write(), "standard");
@@ -1508,10 +1510,10 @@ TEST_F(FshHardware, AFshWritesTheImpedanceAndTheLevelsFollow) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*back, "input_impedance")), impedance0);
 }
 
-// The wait for an external trigger that never comes ends with the user's cancel: the
-// continuous watch writes no query while it waits and reports "waiting for trigger"; the single measurement runs
-// under the user's source and its only writes while waiting are the *ESR? polls; the next read answers with the
-// connection still working. The found four go back in the body and in the fixture's restore_lines, also on failure.
+// The wait for an external trigger that never comes ends with the user's cancel: the continuous watch writes no query
+// while it waits and reports "waiting for trigger"; the single measurement runs under the user's source and its only
+// writes while waiting are the *ESR? polls; the next read answers with the connection still working. The found four go
+// back in the body and in the fixture's restore_lines, also on failure.
 TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   open(1h);
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"},
@@ -1597,8 +1599,8 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   ASSERT_TRUE(restored.has_value()) << restored.error().message;
   EXPECT_EQ(show(*find(*restored, "trigger.source")), source0);
 
-  // The recording: no query between the watch's start and its end, and after the measurement's INIT only the
-  // *ESR? polls — no trace query anywhere, and the measurement ran under the user's source.
+  // The recording: no query between the watch's start and its end, and after the measurement's INIT only the *ESR?
+  // polls — no trace query anywhere, and the measurement ran under the user's source.
   if (auto const dir = record_dir(); dir.has_value()) {
     auto const sent = recording_tx(*dir / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} +
                                            ".jsonl"));
@@ -1623,9 +1625,9 @@ TEST_F(FshHardware, AFshWaitsForAnExternalTriggerAndIsCancelled) {
   }
 }
 
-// The five minor settings write and read back; the sequence rises for the two shapes_data
-// ones alone; an out-of-range write is rejected with the queue message and keeps its value; the found values go back
-// in the body and in the fixture's restore_lines, also on failure.
+// The five minor settings write and read back; the sequence rises for the two shapes_data ones alone; an out-of-range
+// write is rejected with the queue message and keeps its value; the found values go back in the body and in the
+// fixture's restore_lines, also on failure.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   open(1h);
   std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"},
@@ -1755,10 +1757,10 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheMinorSettings) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*read_back, "trigger.level")), level0);
 }
 
-// The three device marker results read through their actions: each runs one synchronised
-// sweep under marker 1 and puts the device back as it was — the raw connection reads the save line back as it was
-// found before it. Over the floor the results carry no value; logged. Under zero span the action is refused with
-// invalid_argument naming the frequency window, and the span goes back in the body (the recording holds the writes).
+// The three device marker results read through their actions: each runs one synchronised sweep under marker 1 and puts
+// the device back as it was — the raw connection reads the save line back as it was found before it. Over the floor the
+// results carry no value; logged. Under zero span the action is refused with invalid_argument naming the frequency
+// window, and the span goes back in the body (the recording holds the writes).
 TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
   open(1h);
   write_ok(standard_write(), "standard");
@@ -1830,9 +1832,9 @@ TEST_F(FshHardware, AFshReadsTheDeviceMarkerResults) {
   write_ok({{Id{"sweep.span"}, Value{2e6}}}, "the span back");
 }
 
-// The mode switch both ways — into the network analyzer with one write, a read({}) that holds every
-// readable id and no spectrum id, and back to the spectrum schema. The switch is logged within the mode_switch_limit;
-// the teardown reopens and writes the analyzer mode (SAN, the generator off).
+// The mode switch both ways — into the network analyzer with one write, a read({}) that holds every readable id and no
+// spectrum id, and back to the spectrum schema. The switch is logged within the mode_switch_limit; the teardown reopens
+// and writes the analyzer mode (SAN, the generator off).
 TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
   open();
   auto const start = std::chrono::steady_clock::now();
@@ -1868,9 +1870,9 @@ TEST_F(FshHardware, AFshSwitchesToTheNetworkAnalyzerAndBack) {
   EXPECT_EQ(show((*read_back)[0].second), "analyzer");
 }
 
-// The standard NAN write with every entry applied or coerced with the read-back, the 50 kHz start
-// rejected with the queue message, -23.5 dBm coerced to -24 and the reflection selection a schema change
-// with the stream's channels following. The found values go back and read back; the teardown reopens and writes the analyzer mode.
+// The standard NAN write with every entry applied or coerced with the read-back, the 50 kHz start rejected with the
+// queue message, -23.5 dBm coerced to -24 and the reflection selection a schema change with the stream's channels
+// following. The found values go back and read back; the teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   open();
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -1945,9 +1947,9 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
-// The network analyzer's frames — the single measurement's s12 and s22 frames with the setup writes,
-// the *ESR? polls, the flags line, CAL:STAT? and the two trace queries, and the continuous watch's frame with
-// the 13-value poll due at once. The teardown reopens and writes the analyzer mode.
+// The network analyzer's frames — the single measurement's s12 and s22 frames with the setup writes, the *ESR? polls,
+// the flags line, CAL:STAT? and the two trace queries, and the continuous watch's frame with the 13-value poll due at
+// once. The teardown reopens and writes the analyzer mode.
 TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   open(300ms);
   write_ok({{Id{"mode"}, Value{std::string{"network_analyzer"}}}}, "mode network_analyzer");
@@ -1999,11 +2001,11 @@ TEST_F(FshHardware, AFshDeliversANetworkAnalyzerFrame) {
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
-// The advanced tier: the tracking generator through the 10 dB attenuator into port 1 — the thru's S12 reads back at
-// the attenuator's loss, flat over the window (median -9.92 dB, spread 0.27 dB on the bench). A reading of the level
-// minus ~10 dB is not runnable: the tracking generator is NAN-only and the FSH reports the
-// factory-corrected ratio, level-independent — this test asserts the corrected ratio instead. It runs only
-// when RFBENCH_RF_SETUP names the setup fsh_input_10db.
+// The advanced tier: the tracking generator through the 10 dB attenuator into port 1 — the thru's S12 reads back at the
+// attenuator's loss, flat over the window (median -9.92 dB, spread 0.27 dB on the bench). A reading of the level minus
+// ~10 dB is not runnable: the tracking generator is NAN-only and the FSH reports the factory-corrected ratio,
+// level-independent — this test asserts the corrected ratio instead. It runs only when RFBENCH_RF_SETUP names the setup
+// fsh_input_10db.
 TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
   if (!test_support::rf_setup("fsh_input_10db")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set (port 2 through the 10 dB attenuator into port 1)";

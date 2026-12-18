@@ -11,13 +11,13 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The tinySA Basic and Ultra of doc/plugins/tinysa.md: a spectrum analyzer behind a serial shell. The device itself is
-// private to the plugin's sources; tests reach it through open_tinysa with a replay stream and the Device interface.
+// The tinySA Basic and Ultra: a spectrum analyzer behind a serial shell. The device itself is private to the plugin's
+// sources; tests reach it through open_tinysa with a replay stream and the Device interface.
 
 namespace rfbench::plugins::tinysa {
 
 /**
- * Takes the `trace` reply apart (tinysa.md §2).
+ * Takes the `trace` reply apart.
  *
  * @param text the reply body `<n>: dBm <reflevel> <scale> `, plain decimals
  *
@@ -26,9 +26,8 @@ namespace rfbench::plugins::tinysa {
 [[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
 
 /**
- * Takes the `scanraw` reply apart (tinysa.md §2b): the data block located by its length — the `{` exactly `points`·3 + 1
- * bytes before the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is
- * ignored.
+ * Takes the `scanraw` reply apart: the data block located by its length — the `{` exactly `points`·3 + 1 bytes before
+ * the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
  *
  * @param output the reply the device printed for one `scanraw`
  * @param points the points the scan asked for
@@ -39,7 +38,7 @@ namespace rfbench::plugins::tinysa {
 
 /**
  * Opens a tinySA over a stream the caller chose: the real device through Driver::open, a test through transport::replay.
- * Brings the device into a known state and reads all values (tinysa.md §2b).
+ * Brings the device into a known state and reads all values.
  *
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log

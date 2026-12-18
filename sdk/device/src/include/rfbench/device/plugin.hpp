@@ -8,12 +8,12 @@
 
 #include "rfbench/device/device.hpp"
 
-// The plugin module interface (doc/device_model.md §9): a shared library rfbench_plugin_<name>.so with one exported entry
-// point, checked against the server before its driver is used.
+// The plugin module interface: a shared library rfbench_plugin_<name>.so with one exported entry point, checked against
+// the server before its driver is used.
 
 namespace rfbench::device {
 
-// The version of the types of this document; the server refuses a module built against another one.
+// The version of these types; the server refuses a module built against another one.
 inline constexpr std::uint32_t abi_version = 1;
 
 // What rfbench_plugin_entry() returns; fields are only appended, abi_version stays first.

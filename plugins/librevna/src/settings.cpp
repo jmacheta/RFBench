@@ -1,5 +1,5 @@
-// The settings of the three modes and the packets they build: the copies the device cannot report (librevna.md §2b,
-// §2c) and the status flags the device does report (§2e).
+// The settings of the three modes and the packets they build: the copies the device cannot report and the status flags
+// the device does report.
 
 #include "librevna_internal.hpp"
 
@@ -19,7 +19,7 @@ constexpr unsigned port2_stage_shift = 6;
 constexpr unsigned port3_stage_shift = 9;
 constexpr unsigned port4_stage_shift = 12;
 
-// What a fresh GUI held (recorded 2026-12-12, librevna.md §2b); the copies start at these.
+// What a fresh GUI held (recorded 2026-12-12); the copies start at these.
 constexpr double vna_stop_hz = 6e9;
 constexpr std::int64_t vna_points = 501;
 constexpr double vna_stimulus_dbm = -40;
@@ -93,14 +93,14 @@ Packet LibreVnaDevice::sweep_packet() const {
     }
     settings.points = static_cast<std::uint16_t>(held.points);
     settings.if_bandwidth = static_cast<std::uint32_t>(std::llround(held.if_bandwidth_hz));
-    settings.log_sweep = held.log_spacing; // the standby bit stays 0: the standby flow was not adopted (librevna.md §2d)
+    settings.log_sweep = held.log_spacing; // the standby bit stays 0: the bench rejected the firmware's standby flow
     // The GUI derives the fixed power bit as its adjust setting or unequal excitation levels (GUI
-    // librevnadriver.cpp:513); the plugin derives it as the parameter and the two levels' equality, the same bit at
-    // the GUI's defaults (librevna.md §2e).
+    // librevnadriver.cpp:513); the plugin derives it as the parameter and the two levels' equality, the same bit at the
+    // GUI's defaults.
     settings.fixed_power = held.fixed_power && settings.cdbm_excitation_start == settings.cdbm_excitation_stop;
     settings.suppress_peaks = held.suppress_peaks;
-    // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159, librevna.md §3), so the plugin
-    // clamps the packet's to the device's limit.
+    // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159), so the plugin clamps the packet's
+    // to the device's limit.
     settings.dwell_time_us =
         static_cast<std::uint16_t>(std::llround(std::min(held.dwell_time_s * 1e6, static_cast<double>(info.max_dwell_time_us))));
     settings.stages_word = stages_word();
@@ -115,7 +115,7 @@ Packet LibreVnaDevice::sweep_packet() const {
   settings.detector = static_cast<std::uint8_t>(option_by_id(detectors, held.detector)->code);
   settings.signal_id = held.signal_id;
   // The GUI computes the DFT bit as its setting with the tracking generator off, a non-zero span and the RBW at most
-  // the limit (GUI librevnadriver.cpp:568); the plugin derives it the same way from the copies (librevna.md §2e).
+  // the limit (GUI librevnadriver.cpp:568); the plugin derives it the same way from the copies.
   settings.use_dft = held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.start_hz != held.stop_hz;
   settings.apply_receiver_correction = held.arc;
   settings.apply_source_correction = held.asc;
@@ -135,7 +135,7 @@ Packet LibreVnaDevice::reference_packet() const {
   } else if (reference_output == "10") {
     settings.output_freq_hz = output_10_mhz;
   }
-  // internal sets both bits to 0, external forces the external input, auto sets the automatic switch (librevna.md §2e).
+  // Internal sets both bits to 0, external forces the external input, auto sets the automatic switch.
   settings.automatic_switch = clock_source == "auto";
   settings.use_external_ref = clock_source == "external";
   return Packet{.type = PacketType::Reference, .payload = build_reference(settings)};
@@ -147,12 +147,12 @@ Packet LibreVnaDevice::generator_packet() const {
   settings.frequency = static_cast<std::uint64_t>(std::llround(held.frequency_hz));
   settings.cdbm_level = static_cast<std::int16_t>(std::llround(held.level_dbm * 100));
   settings.active_port = held.output ? static_cast<std::uint8_t>(held.port) : 0; // 0 is off
-  settings.apply_amplitude_correction = true; // the device adds its source correction (librevna.md §2e)
+  settings.apply_amplitude_correction = true; // the device adds its source correction
   return Packet{.type = PacketType::Generator, .payload = build_generator(settings)};
 }
 
 void LibreVnaDevice::apply_status(DeviceStatus const &status, device::Sink *sink) {
-  // The three temperatures update with every status packet and carry no changed event (librevna.md §2d).
+  // The three temperatures update with every status packet and carry no changed event.
   temp_source_c = static_cast<double>(status.temp_source);
   temp_lo_c = static_cast<double>(status.temp_lo);
   temp_cpu_c = static_cast<double>(status.temp_mcu);

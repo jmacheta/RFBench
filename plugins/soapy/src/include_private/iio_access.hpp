@@ -5,33 +5,33 @@
 #include <optional>
 #include <string>
 
-// The libiio attribute access of the soapy plugin (doc/plugins/soapy.md §6f): a context the plugin owns, reached over
-// dlopen/dlsym because the build machine carries no libiio development package, opened for a plutosdr device on the
-// Ethernet transport only (over USB a second context resets the pipes the SoapyPlutoSDR module's own context holds).
-// Created at open, then used from the plugin's one runner thread only; no locks.
+// The libiio attribute access of the soapy plugin: a context the plugin owns, reached over dlopen/dlsym because the
+// build machine carries no libiio development package, opened for a plutosdr device on the Ethernet transport only
+// (over USB a second context resets the pipes the SoapyPlutoSDR module's own context holds). Created at open, then used
+// from the plugin's one runner thread only; no locks.
 
 namespace rfbench::plugins::soapy {
 
 // One libiio context and the few functions the plugin needs from it; open() resolves the functions and creates it, a
-// read of an absent attribute answers nullopt and a write of it false (§6f). The destructor closes the context; the
-// libiio types stay behind the pimpl, so this header names none of them.
+// read of an absent attribute answers nullopt and a write of it false. The destructor closes the context; the libiio
+// types stay behind the pimpl, so this header names none of them.
 class IioAccess {
 public:
   /**
    * Opens a libiio context from `uri` and resolves the libiio functions the plugin uses.
    *
-   * @param uri the libiio context URI, e.g. "ip:libre.local" (§6a)
+   * @param uri the libiio context URI, e.g. "ip:libre.local"
    *
    * @return the access, or nothing when libiio cannot be loaded or the context cannot be created — the libiio-backed
-   * parameters are then absent from the schema, not an error (§6f)
+   * parameters are then absent from the schema, not an error
    */
   [[nodiscard]] static std::optional<IioAccess> open(std::string const &uri);
 
   ~IioAccess();
   IioAccess(IioAccess const &) = delete;
   IioAccess &operator=(IioAccess const &) = delete;
-  // Movable through the pimpl's unique_ptr, so the caller can hold the access in an optional (§6f); the definitions sit
-  // in iio_access.cpp, where Impl is complete.
+  // Movable through the pimpl's unique_ptr, so the caller can hold the access in an optional; the definitions sit in
+  // iio_access.cpp, where Impl is complete.
   IioAccess(IioAccess &&);
   IioAccess &operator=(IioAccess &&);
 

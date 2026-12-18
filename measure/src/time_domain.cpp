@@ -1,5 +1,5 @@
-// The VNA time domain of doc/measurement.md#time-domain: the low-pass and band-pass transform of the S-parameter
-// channels over pocketfft, the windows, the time gate and the distance-to-fault list.
+// The VNA time domain: the low-pass and band-pass transform of the S-parameter channels over pocketfft, the windows,
+// the time gate and the distance-to-fault list.
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +31,7 @@ constexpr double two_pi = 2.0 * std::numbers::pi;
 // The byte stride of a contiguous std::complex<double>: pocketfft's strides are in bytes, so 1 would read misaligned.
 constexpr std::ptrdiff_t complex_stride = static_cast<std::ptrdiff_t>(sizeof(std::complex<double>));
 
-// The Kaiser beta of the `normal` and `wide` gate shapes' edges (doc/measurement.md#time-domain).
+// The Kaiser beta of the `normal` and `wide` gate shapes' edges.
 constexpr double gate_kaiser_beta = 6.0;
 
 // The Hamming window's coefficients, the standard 0.54 and 0.46 of w = 0.54 − 0.46·cos(2π·u).
@@ -56,8 +56,8 @@ constexpr double lowpass_start_tolerance = 0.01;
 
 // The distance-to-fault skirt: a local maximum within this many resolution cells (1/span) of a stronger peak is its
 // window sidelobe unless it stands above the stronger one's level plus the window's peak sidelobe level. The distance
-// is measured across the grid's wrap, so the negative-time sidelobes of the t≈0 response — wrapped to the cells
-// before 1/Δf — stay masked by that peak (doc/measurement.md#time-domain).
+// is measured across the grid's wrap, so the negative-time sidelobes of the t≈0 response — wrapped to the cells before
+// 1/Δf — stay masked by that peak.
 constexpr double dtf_skirt_cells = 10.0;
 
 // The distance-to-fault wrap guard: the wrapped t≈0 response sits in the last cells before 1/Δf, not faults.
@@ -121,7 +121,7 @@ double window_value(std::string_view name, double band_pos, double kaiser_beta) 
 
 /**
  * The low-pass window: the right half of the symmetric window over 0…f_max, weight 1 at DC and falling to the band
- * edge (doc/measurement.md#time-domain).
+ * edge.
  *
  * @param name `rect`, `hamming`, `hann` or `kaiser`
  * @param count the grid's harmonic count
@@ -140,7 +140,7 @@ std::vector<double> lowpass_window(std::string_view name, std::size_t count, dou
 
 /**
  * The DC point of the low-pass spectrum, extrapolated from the first two samples: the magnitude linearly, the phase
- * linearly and snapped to the nearest multiple of π because the DC point is real (doc/measurement.md#time-domain).
+ * linearly and snapped to the nearest multiple of π because the DC point is real.
  *
  * @param samples the channel's points, NaN already 0
  *
@@ -198,9 +198,9 @@ std::uint64_t next_pow2(std::uint64_t bound) {
 }
 
 /**
- * The gate window's weight at a time, for the `rect`, `normal` and `wide` shapes (doc/measurement.md#time-domain).
- * `normal` and `wide` are 1 over the whole interval and taper with a Kaiser half-window (β = 6) beyond each edge,
- * of half the interval's and the interval's width.
+ * The gate window's weight at a time, for the `rect`, `normal` and `wide` shapes. `normal` and `wide` are 1 over the
+ * whole interval and taper with a Kaiser half-window (β = 6) beyond each edge, of half the interval's and the
+ * interval's width.
  *
  * @param shape `rect`, `normal` or `wide`
  * @param time the time in s
@@ -269,7 +269,7 @@ double interpolate(std::vector<double> const &grid_t, std::vector<double> const 
  * The impulse magnitude's local maxima on the transform's grid: every point above both its neighbours across the
  * grid's wrap, in range or not, above the threshold or not. The search's candidates are the in-range ones above the
  * threshold; the skirt rule masks against all of them, because the t≈0 lobe's peak masks its wrapped skirt even
- * when the search starts past it (doc/measurement.md#time-domain).
+ * when the search starts past it.
  *
  * @param mag the impulse magnitude on the transform's grid
  *
@@ -287,10 +287,9 @@ std::vector<std::size_t> local_peaks(std::vector<double> const &mag) {
 }
 
 /**
- * The distance-to-fault list of a band-pass reflection channel's impulse magnitude (doc/measurement.md#time-domain):
- * the in-range local maxima at or above the threshold inside [t_lo, t_hi] that no stronger local maximum of the grid
- * masks as its window sidelobe, each refined by the parabola through it and its two neighbours, highest first, up to
- * ten.
+ * The distance-to-fault list of a band-pass reflection channel's impulse magnitude: the in-range local maxima at or
+ * above the threshold inside [t_lo, t_hi] that no stronger local maximum of the grid masks as its window sidelobe, each
+ * refined by the parabola through it and its two neighbours, highest first, up to ten.
  *
  * @param mag the impulse magnitude on the transform's grid, linear
  * @param grid_t the transform's grid's times, s
@@ -368,7 +367,7 @@ std::vector<TimeDomainFault> dtf_faults(std::vector<double> const &mag, std::vec
   return faults;
 }
 
-// The frequency grid's quantities the transform reads off the frame (doc/measurement.md#time-domain).
+// The frequency grid's quantities the transform reads off the frame.
 struct GridInfo {
   double delta_f = 0.0;    // the grid's frequency step, Hz
   double alias_free = 0.0; // the alias-free range 1/Δf, the inverse FFT's period, s
@@ -376,8 +375,8 @@ struct GridInfo {
 };
 
 /**
- * The time domain's grid checks (doc/measurement.md#time-domain): the low-pass's harmonic grid, the time grid's
- * range — it may start below 0, down to −1/(2Δf) — and the gate's interval.
+ * The time domain's grid checks: the low-pass's harmonic grid, the time grid's range — it may start below 0, down to
+ * −1/(2Δf) — and the gate's interval.
  *
  * @param axis the frame's x axis, the frequency grid
  * @param spec the time domain settings
@@ -496,7 +495,7 @@ Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::s
 
 /**
  * The low-pass step response: the cumulative sum of the un-normalised impulse response, whose sum is the DC point,
- * so the step settles at the reflection for every window (doc/measurement.md#time-domain).
+ * so the step settles at the reflection for every window.
  *
  * @param time_response the transform's un-normalised time response
  * @param grid_len the grid's length
@@ -513,7 +512,7 @@ void step_of(std::vector<std::complex<double>> const &time_response, std::size_t
 /**
  * The gated S of one channel: the unwindowed spectrum transformed to time, gated, and transformed back to frequency.
  * The gate acts on the unwindowed response, so no window distorts the S it replaces, and the gate's own shape sets
- * the edge effects (doc/measurement.md#time-domain).
+ * the edge effects.
  *
  * @param raw the unwindowed spectrum on the transform's grid
  * @param grid_len the grid's length
@@ -566,10 +565,10 @@ struct ChannelTransform {
 };
 
 /**
- * One complex channel's transform (doc/measurement.md#time-domain): the spectra, the inverse FFT to the time
- * response, the display response on the output grid — the magnitude for the band-pass, the real response for the
- * low-pass impulse, its cumulative sum for the step — the distance-to-fault list of a band-pass reflection channel,
- * and, with the gate on, the gated S back in frequency.
+ * One complex channel's transform: the spectra, the inverse FFT to the time response, the display response on the
+ * output grid — the magnitude for the band-pass, the real response for the low-pass impulse, its cumulative sum for the
+ * step — the distance-to-fault list of a band-pass reflection channel, and, with the gate on, the gated S back in
+ * frequency.
  *
  * @param points_f the channel's complex points, NaN still in them
  * @param channel_id the channel's id
@@ -645,8 +644,8 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     out.reason = why.value();
     return out;
   }
-  // Echoed only once the grid validated and the transform runs: the badge and the provenance say the gate is on
-  // because it is applied (doc/measurement.md#time-domain).
+  // Echoed only once the grid validated and the transform runs: the badge and the provenance say the gate is on because
+  // it is applied.
   if (spec.gate.has_value() && spec.gate->on) {
     out.gate = spec.gate;
   }

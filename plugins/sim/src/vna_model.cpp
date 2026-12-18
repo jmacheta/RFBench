@@ -1,5 +1,5 @@
-// The device under test of the simulated network analyzer (doc/plugins/sim.md): a band-pass filter whose S-parameters
-// come from one ABCD matrix, so magnitude, phase, Smith chart and VSWR describe the same physical network.
+// The device under test of the simulated network analyzer: a band-pass filter whose S-parameters come from one ABCD
+// matrix, so magnitude, phase, Smith chart and VSWR describe the same physical network.
 
 #include "sim_internal.hpp"
 

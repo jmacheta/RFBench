@@ -6,15 +6,15 @@
 #include <span>
 #include <vector>
 
-// The trace stream's FFT (doc/plugins/soapy.md §3): a small radix-2 FFT for power-of-two sizes, the window and the dBFS
-// conversion. No library dependency (the sizes are powers of two, so radix-2 is enough).
+// The trace stream's FFT: a small radix-2 FFT for power-of-two sizes, the window and the dBFS conversion. No library
+// dependency (the sizes are powers of two, so radix-2 is enough).
 
 namespace rfbench::plugins::soapy {
 
 enum class Window { rectangle, hann, blackman_harris };
 
 /**
- * The window's coefficients for one FFT size, the table a stream applies to every block (doc/plugins/soapy.md §3).
+ * The window's coefficients for one FFT size, the table a stream applies to every block.
  *
  * @param window the window
  * @param count the number of samples (the FFT size)

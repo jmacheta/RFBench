@@ -1,10 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, OwnServer } from "./helpers";
 
-// Q3: the sim analyzer in zero span shows a time axis and a marker reads seconds (device model §6, doc/webui.md): the
-// zero-span frame's x is in s from 0 to the sweep time, the plot's axis follows it through the frame's unit only (no
-// per-device code), and the marker readouts format with the frame's x unit. The spec runs its own server; every test
-// fails on a console error, a page error or an error banner.
+// The sim analyzer in zero span shows a time axis and a marker reads seconds: the zero-span frame's x is in s from 0 to
+// the sweep time, the plot's axis follows it through the frame's unit only (no per-device code), and the marker
+// readouts format with the frame's x unit. The spec runs its own server; every test fails on a console error, a page
+// error or an error banner.
 
 const server = new OwnServer(18450);
 const address = "sim:analyzer";
@@ -55,7 +55,7 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("0.1");
   await sweepTime.press("Enter");
-  // The plot's x axis is time from 0 to the sweep time, through the frame's unit only (doc/webui.md#screens).
+  // The plot's x axis is time from 0 to the sweep time, through the frame's unit only.
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-min", "0", { timeout: 10_000 });

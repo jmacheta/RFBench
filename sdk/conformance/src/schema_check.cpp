@@ -1,4 +1,4 @@
-// Check 1: the schema of the device against device model §3, §5 and §7, and the call that reads its level unit.
+// Check 1: the schema of the device against the device model's rules, and the call that reads its level unit.
 
 #include <algorithm>
 #include <optional>
@@ -20,13 +20,13 @@ using device::Parameter;
 using device::Schema;
 using device::Type;
 
-// One id of a tag and its unit (device model §5): "*" when the unit varies, "" when the id has none.
+// One id of a tag and its unit: "*" when the unit varies, "" when the id has none.
 struct IdRow {
   std::string_view id;
   std::string_view unit;
 };
 
-// One row of device model §5: the tag, the ids it may carry (indices are written [n], except the fixed trace[1]), and its
+// One row of the tag table: the tag, the ids it may carry (indices are written [n], except the fixed trace[1]), and its
 // shapes_data (1 yes, 0 no, -1 set by the fixture, as ref_level is).
 struct TagRow {
   std::string_view tag;
@@ -35,7 +35,7 @@ struct TagRow {
 };
 
 /**
- * The rows of device model §5, one per tag.
+ * The rows of the tag table, one per tag.
  *
  * @return the table, built once
  */
@@ -86,7 +86,7 @@ std::vector<TagRow> const &tag_table() {
 
 /**
  * The id with each index written as [n], so that trace[2].mode matches trace[n].mode. The index of trace[1] stays, because
- * device model §5 fixes that channel's ids.
+ * the device model fixes that channel's ids.
  *
  * @param id the parameter's or action's id
  *
@@ -113,11 +113,11 @@ std::string normalized(std::string_view id) {
 }
 
 /**
- * Checks the ranges, choices and columns of a parameter against its type (device model §3).
+ * Checks the ranges, choices and columns of a parameter against its type.
  *
  * @param parameter the parameter to check
  */
-void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-function-cognitive-complexity): one check per field and type rule of device model §3, read top to bottom
+void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-function-cognitive-complexity): one check per field and type rule of the device model, read top to bottom
   bool const numeric = parameter.type == Type::integer || parameter.type == Type::real;
   if (!numeric) {
     EXPECT_TRUE(parameter.ranges.empty()) << parameter.id << ": ranges on a non-numeric parameter";
@@ -160,7 +160,7 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   }
   auto values = session.read({"unit.power"});
   if (!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
-    // a replay holds no read of unit.power: the fixture's level unit stands in (the plugin document states it)
+    // A replay holds no read of unit.power: the fixture's level unit stands in
     return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
   }
   auto const &current = std::get<std::string>(values->front().second);
@@ -174,7 +174,7 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
 
 } // namespace
 
-void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per schema rule of device model §3 and §5, sharing one session and one schema
+void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per schema rule of the device model, sharing one session and one schema
   Session session{fixture, Check::schema};
   if (!session.opened()) {
     return;
@@ -215,13 +215,13 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
     }
     auto const row = std::ranges::find(table, parameter.tag, &TagRow::tag);
     if (row == table.end()) {
-      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << ", which device model §5 does not define";
+      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << ", which the device model does not define";
       continue;
     }
     auto const id = normalized(parameter.id);
     auto const entry = std::ranges::find(row->ids, id, &IdRow::id);
     if (entry == row->ids.end()) {
-      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << " but its id is not one §5 names";
+      ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << " but its id is not one the tag table names";
       continue;
     }
     if (parameter.tag == "spectrum.ref_level") {
@@ -252,11 +252,11 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
     }
     auto const row = std::ranges::find(table, action.tag, &TagRow::tag);
     if (row == table.end()) {
-      ADD_FAILURE() << action.id << " carries tag " << action.tag << ", which device model §5 does not define";
+      ADD_FAILURE() << action.id << " carries tag " << action.tag << ", which the device model does not define";
       continue;
     }
     bool const named = std::ranges::any_of(row->ids, [&](IdRow const &entry) { return entry.id == action.id; });
-    EXPECT_TRUE(named) << action.id << " carries tag " << action.tag << " but its id is not one §5 names";
+    EXPECT_TRUE(named) << action.id << " carries tag " << action.tag << " but its id is not one the tag table names";
   }
 
   std::set<std::string> action_ids;

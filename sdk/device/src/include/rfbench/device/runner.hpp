@@ -12,17 +12,17 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/plugin.hpp"
 
-// The DeviceRunner (doc/device_model.md §8): one thread per open device, the only way the server calls a Device. Commands
-// are queued and run in arrival order; results and events come back on the runner thread.
+// The DeviceRunner: one thread per open device, the only way the server calls a Device. Commands are queued and run in
+// arrival order; results and events come back on the runner thread.
 
 namespace rfbench::device {
 
 // Names a queued or running call for cancel() and the progress event; 0 means "the acquire loop".
 using OperationId = std::uint64_t;
 
-// The watchdog's two spans (doc/device_model.md §8): a heartbeat moves the expected end to at least now +
-// heartbeat_span, and a call past expected_end + unresponsive_after is reported unresponsive. The defaults are the
-// document's; a test lowers both so that a call that runs long reports within milliseconds of real time.
+// The watchdog's two spans: a heartbeat moves the expected end to at least now + heartbeat_span, and a call past
+// expected_end + unresponsive_after is reported unresponsive. A test lowers both spans so that a call that runs long
+// reports within milliseconds of real time.
 struct WatchdogTiming {
   std::chrono::milliseconds heartbeat_span{30'000};
   std::chrono::milliseconds unresponsive_after{10'000};
@@ -58,7 +58,7 @@ public:
    */
   virtual void frame(std::shared_ptr<Frame const> frame) = 0;
 
-  /** Says that an acquire call has begun; the owner times the frames it delivers against it (§8). */
+  /** Says that an acquire call has begun; the owner times the frames it delivers against it. */
   virtual void acquire_started() {}
 
   /**
@@ -93,8 +93,8 @@ public:
   virtual void closed(std::optional<Error> reason) = 0;
 };
 
-// Owns one open Device and its thread; every call into the device comes from that thread. Calls return at once and their
-// done callbacks run on the runner thread (§8).
+// Owns one open Device and its thread; every call into the device comes from that thread. Calls return at once and
+// their done callbacks run on the runner thread.
 class DeviceRunner {
 public:
   /**
@@ -106,7 +106,7 @@ public:
    * @param host where to log; the runner owns it and it outlives the device
    * @param events where to report; must outlive the runner
    * @param clock the time source for waits, busy states and the watchdog; must outlive the runner
-   * @param watchdog the watchdog's two spans; the default is doc/device_model.md §8's
+   * @param watchdog the watchdog's two spans
    */
   DeviceRunner(std::shared_ptr<PluginLibrary> library,
                std::unique_ptr<Device> device,

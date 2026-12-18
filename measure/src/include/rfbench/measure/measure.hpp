@@ -15,14 +15,14 @@
 
 #include "rfbench/device/device.hpp"
 
-// Layer 2 of doc/measurement.md: trace processing and markers on the frames of one trace stream, for one client.
+// Layer 2: trace processing and markers on the frames of one trace stream, for one client.
 
 namespace rfbench::measure {
 
 // The layer-2 trace mode; the names but `blank` are the device model's spectrum.trace_mode tag_values.
 enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold, view, blank };
 
-// One layer-2 trace (doc/measurement.md#traces); its number is its position in Settings::traces plus one.
+// One layer-2 trace; its number is its position in Settings::traces plus one.
 struct TraceSpec {
   device::Id source;                 // "" = the stream's first channel
   TraceMode mode = TraceMode::clear_write;
@@ -52,7 +52,7 @@ struct TraceSpec {
   return traces;
 }
 
-// Where a marker is placed (doc/measurement.md#markers).
+// Where a marker is placed.
 enum class MarkerKind : std::uint8_t { x, peak, min, next_peak, peak_left, peak_right, ndb, noise };
 
 // One marker rule; it refers only to markers before it in the list.
@@ -67,7 +67,7 @@ struct MarkerSpec {
   double db = 3;                          // ndb: how far below `of`, dB
   std::string reference;                  // "" or an earlier marker: the readout adds dx and dy to it
   bool track = true;                      // peak, next_peak: search every frame, or once and then stay at that x
-  bool enabled = true;                    // false: not evaluated, no readout, not drawn (doc/measurement.md#markers)
+  bool enabled = true;                    // false: not evaluated, no readout, not drawn
 
   /**
    * Whether two markers are the same rule.
@@ -79,8 +79,8 @@ struct MarkerSpec {
   bool operator==(MarkerSpec const &other) const = default;
 };
 
-// One adjacent channel of an ACLR setting (doc/measurement.md#measurements): the distance in Hz from the main
-// channel's centre to the adjacent channel's centre, and the adjacent channel's bandwidth.
+// One adjacent channel of an ACLR setting: the distance in Hz from the main channel's centre to the adjacent channel's
+// centre, and the adjacent channel's bandwidth.
 struct AclrBandSpec {
   double offset = 0;
   double bandwidth = 0;
@@ -95,7 +95,7 @@ struct AclrBandSpec {
   bool operator==(AclrBandSpec const &other) const = default;
 };
 
-// The measurement of one client and stream (doc/measurement.md#measurements); each kind reads the fields named there.
+// The measurement of one client and stream; each kind reads the fields its id names.
 struct MeasurementSpec {
   std::string id;                         // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"
   double start = 0;                      // the window's low edge, in the frame's x unit (channel_power, aclr, cnr)
@@ -128,7 +128,7 @@ struct MeasurementSpec {
   bool operator==(MeasurementSpec const &other) const = default;
 };
 
-// One adjacent channel's result of an ACLR measurement (doc/measurement.md#measurements).
+// One adjacent channel's result of an ACLR measurement.
 struct AclrBandResult {
   double offset = 0;                     // from the main channel's centre, in the frame's x unit
   double bandwidth = 0;
@@ -147,7 +147,7 @@ struct AclrBandResult {
   bool operator==(AclrBandResult const &other) const = default;
 };
 
-// One harmonic of a harmonics result (doc/measurement.md#measurements).
+// One harmonic of a harmonics result.
 struct HarmonicResult {
   std::uint32_t n = 0;
   std::optional<double> x = std::nullopt; // the point the level was read at; nullopt: outside the span
@@ -164,7 +164,7 @@ struct HarmonicResult {
   bool operator==(HarmonicResult const &other) const = default;
 };
 
-// One IM3 product and its TOI of a TOI result (doc/measurement.md#measurements).
+// One IM3 product and its TOI of a TOI result.
 struct ToiSide {
   std::optional<double> x = std::nullopt; // the point the product was read at; nullopt: outside the span
   std::optional<double> power = std::nullopt; // the product's level, in the channel's unit; nullopt: outside the span
@@ -181,7 +181,7 @@ struct ToiSide {
   bool operator==(ToiSide const &other) const = default;
 };
 
-// One peak of a peak table result (doc/measurement.md#measurements).
+// One peak of a peak table result.
 struct PeakEntry {
   double x = 0;                          // in the frame's x unit
   double y = 0;                          // the level, in the channel's unit
@@ -196,8 +196,7 @@ struct PeakEntry {
   bool operator==(PeakEntry const &other) const = default;
 };
 
-// One on-period of a burst measurement (doc/measurement.md#measurements): the x range where the level stands at or
-// above the on/off threshold.
+// One on-period of a burst measurement: the x range where the level stands at or above the on/off threshold.
 struct BurstPeriod {
   double start = 0; // the first on-point's x, in the frame's x unit (s)
   double end = 0;   // the last on-point's x
@@ -212,7 +211,7 @@ struct BurstPeriod {
   bool operator==(BurstPeriod const &other) const = default;
 };
 
-// One 10 % or 90 % point of a burst's rise or fall (doc/measurement.md#measurements).
+// One 10 % or 90 % point of a burst's rise or fall.
 struct BurstPoint {
   double x = 0;     // in the frame's x unit (s)
   double level = 0; // the level at the crossing, in the channel's unit
@@ -227,8 +226,7 @@ struct BurstPoint {
   bool operator==(BurstPoint const &other) const = default;
 };
 
-// One measurement's result on one frame (doc/measurement.md#measurements); each kind fills the fields named there
-// and in doc/protocol.md#layer-2.
+// One measurement's result on one frame; each kind fills the fields its id names.
 struct MeasurementResult {
   std::string id = {};
   std::optional<double> value = std::nullopt; // the headline result; nullopt when the frame gives none
@@ -283,12 +281,12 @@ struct MeasurementResult {
   bool operator==(MeasurementResult const &other) const = default;
 };
 
-// The display formats a complex S point or a line can be evaluated in (doc/measurement.md#vna-formats); the names are
-// the protocol's (doc/protocol.md#layer-2). `unwrap` is the phase unwrapped over the trace, `phase` the wrapped one.
+// The display formats a complex S point or a line can be evaluated in; the names are the protocol's. `unwrap` is the
+// phase unwrapped over the trace, `phase` the wrapped one.
 enum class SFormat : std::uint8_t { logmag, phase, delay, swr, mag, re, im, unwrap };
 
-// Every format of one complex point (doc/measurement.md#vna-formats): with Γ the point's value and Z0 the reference
-// impedance in ohms. The non-finite values are the formats' own (−inf at Γ = 0, inf in SWR at |Γ| ≥ 1).
+// Every format of one complex point: with Γ the point's value and Z0 the reference impedance in ohms. The non-finite
+// values are the formats' own (−inf at Γ = 0, inf in SWR at |Γ| ≥ 1).
 struct PointFormats {
   double logmag = 0;  // 20·log10|Γ|, dB
   double mag = 0;     // |Γ|
@@ -316,8 +314,7 @@ struct PointFormats {
   bool operator==(PointFormats const &other) const = default;
 };
 
-// The group delay aperture of a stream (doc/measurement.md#group-delay): points either side of each point, or a
-// frequency span in Hz centered on it.
+// The group delay aperture of a stream: points either side of each point, or a frequency span in Hz centered on it.
 struct DelayAperture {
   double value = 2; // above 0
   bool hz = false;  // false: `value` points either side; true: `value` Hz of span
@@ -332,8 +329,7 @@ struct DelayAperture {
   bool operator==(DelayAperture const &other) const = default;
 };
 
-// One band of a ripple table (doc/measurement.md#ripple-limits): the edges in the frame's x unit and the limit in the
-// format's unit.
+// One band of a ripple table: the edges in the frame's x unit and the limit in the format's unit.
 struct RippleBandSpec {
   double f1 = 0;
   double f2 = 0;
@@ -349,7 +345,7 @@ struct RippleBandSpec {
   bool operator==(RippleBandSpec const &other) const = default;
 };
 
-// One ripple table of a stream (doc/measurement.md#ripple-limits).
+// One ripple table of a stream.
 struct RippleTableSpec {
   std::string id;
   std::string name;                  // the display name
@@ -406,7 +402,7 @@ struct RippleTableResult {
   bool operator==(RippleTableResult const &other) const = default;
 };
 
-// The ripple tables' result of one frame (doc/measurement.md#ripple-limits).
+// The ripple tables' result of one frame.
 struct RippleReport {
   bool passed = true; // every evaluated band passed
   std::vector<RippleTableResult> tables;
@@ -421,8 +417,8 @@ struct RippleReport {
   bool operator==(RippleReport const &other) const = default;
 };
 
-// The time gate of a stream's time domain (doc/measurement.md#time-domain): a window in the time domain on the
-// transformed response; `type` `bandpass` keeps the interval, `notch` removes it.
+// The time gate of a stream's time domain: a window in the time domain on the transformed response; `type` `bandpass`
+// keeps the interval, `notch` removes it.
 struct TimeGateSpec {
   bool on = false;                  // false: the gate does not apply
   double start = 0;                 // the gate's low edge, s
@@ -440,12 +436,11 @@ struct TimeGateSpec {
   bool operator==(TimeGateSpec const &other) const = default;
 };
 
-// The time grid's point count limit (doc/measurement.md#time-domain): the settings check and the server's parser both
-// refuse a count above it.
+// The time grid's point count limit: the settings check and the server's parser both refuse a count above it.
 constexpr std::uint32_t max_time_domain_points = 10001;
 
-// The time domain of a stream (doc/measurement.md#time-domain): the low-pass or band-pass transform of the S-parameter
-// channels, with its window, time grid, velocity factor, distance-to-fault threshold and gate.
+// The time domain of a stream: the low-pass or band-pass transform of the S-parameter channels, with its window, time
+// grid, velocity factor, distance-to-fault threshold and gate.
 struct TimeDomainSpec {
   std::string mode = "off";              // `off`, `lowpass_impulse`, `lowpass_step` or `bandpass`
   std::string window = "rect";           // `rect`, `hamming`, `hann` or `kaiser`
@@ -467,7 +462,7 @@ struct TimeDomainSpec {
   bool operator==(TimeDomainSpec const &other) const = default;
 };
 
-// One distance-to-fault of a reflection channel's band-pass transform (doc/measurement.md#time-domain).
+// One distance-to-fault of a reflection channel's band-pass transform.
 struct TimeDomainFault {
   double distance = 0; // the fault's distance, m
   double level_db = 0; // the fault's impulse magnitude, dB re full reflection
@@ -482,8 +477,8 @@ struct TimeDomainFault {
   bool operator==(TimeDomainFault const &other) const = default;
 };
 
-// The time domain's result of one frame (doc/measurement.md#time-domain): the time grid, the distance grid per channel
-// kind, one response array per complex channel id and the distance-to-fault list per reflection channel.
+// The time domain's result of one frame: the time grid, the distance grid per channel kind, one response array per
+// complex channel id and the distance-to-fault list per reflection channel.
 struct TimeDomainResult {
   std::string mode;                                      // the mode that produced it
   std::string reason = {};                               // why the transform refused, "" when it computed
@@ -504,7 +499,7 @@ struct TimeDomainResult {
   bool operator==(TimeDomainResult const &other) const = default;
 };
 
-// How a limit line fails (doc/measurement.md#limit-lines).
+// How a limit line fails.
 enum class LimitKind : std::uint8_t { upper, lower };
 
 // How a limit line interpolates between its points, in x.
@@ -525,7 +520,7 @@ struct LimitPoint {
   bool operator==(LimitPoint const &other) const = default;
 };
 
-// One limit line (doc/measurement.md#limit-lines).
+// One limit line.
 struct LimitSpec {
   std::string id;
   std::string name;                       // the display name
@@ -586,7 +581,7 @@ struct LimitResult {
   bool operator==(LimitResult const &other) const = default;
 };
 
-// The limit lines' result of one frame (doc/measurement.md#limit-lines).
+// The limit lines' result of one frame.
 struct LimitsReport {
   bool passed = true;                    // every evaluated line passed
   std::vector<LimitResult> lines;
@@ -644,7 +639,7 @@ struct Readout {
   std::vector<std::string> warnings;
 };
 
-// What the noise density reads from a frame's provenance and the layer-2 mode (doc/measurement.md#noise-marker).
+// What the noise density reads from a frame's provenance and the layer-2 mode.
 struct Provenance {
   std::optional<double> rbw = std::nullopt;    // the parameter tagged spectrum.rbw, Hz
   std::optional<double> enbw_ratio = std::nullopt; // the parameter tagged spectrum.enbw_ratio; nullopt when absent
@@ -659,9 +654,8 @@ struct MarkerPlace {
   TraceMode mode = TraceMode::clear_write;
 };
 
-// The memory of one client and trace stream (doc/measurement.md#memory-traces): the slots MEM1–MEM4 and the last
-// frame layer 2 processed for the client. The server holds one per (client, stream) and drops it with the client's
-// processors on unwatch or disconnect.
+// The memory of one client and trace stream: the slots MEM1–MEM4 and the last frame layer 2 processed for the client.
+// The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
 struct Memory {
   static constexpr std::size_t slot_count = 4;
 
@@ -689,7 +683,7 @@ struct Memory {
   [[nodiscard]] static std::optional<std::size_t> slot_of(std::string const &name);
 };
 
-// One non-blank trace's entry in the result (doc/protocol.md#layer-2).
+// One non-blank trace's entry in the result.
 struct TraceResult {
   std::uint32_t id = 0;              // the trace's number, 1–6
   device::Id source;                 // the resolved source channel's id
@@ -716,7 +710,7 @@ struct Result {
   std::optional<TimeDomainResult> time_domain;      // the time domain's result, when the settings turn it on
 };
 
-// The state of an input level warning (doc/measurement.md#input-warning).
+// The state of an input level warning.
 enum class InputState : std::uint8_t { near, over };
 
 // One input level warning: the frame's highest level against the device's maximum safe input, both in dBm.
@@ -727,9 +721,9 @@ struct InputWarning {
 };
 
 /**
- * The input level warning of one frame (doc/measurement.md#input-warning): the maximum of the frame's `dBm` real
- * channels against the value of the schema parameter tagged `device.max_input_level`; `over` at or above the maximum,
- * `near` within 10 dB below it. Channels in any other unit are skipped, not converted.
+ * The input level warning of one frame: the maximum of the frame's `dBm` real channels against the value of the schema
+ * parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within 10 dB below it. Channels in
+ * any other unit are skipped, not converted.
  *
  * @param frame the device's raw frame
  * @param schema the device's schema, for the tag
@@ -769,7 +763,7 @@ struct InputWarning {
 [[nodiscard]] std::string_view s_format_unit(SFormat format);
 
 /**
- * Every format of one complex S point (doc/measurement.md#vna-formats).
+ * Every format of one complex S point.
  *
  * @param gamma the point's value
  * @param reference_ohm the reference impedance in ohms, for Z and Y
@@ -782,10 +776,10 @@ struct InputWarning {
                                          double unwrap = NAN);
 
 /**
- * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase
- * (doc/measurement.md#group-delay): the slope between the points `value` either side of each point, or, for a Hz
- * aperture, between the first and last point within ±value / 2 of it, the window clipped to the trace and, narrower
- * than one point step, widened to ±1 point. A frequency axis that does not ascend has no slope: every delay is NaN.
+ * The group delay −dφ/dω of a complex channel over the aperture, from the unwrapped phase: the slope between the points
+ * `value` either side of each point, or, for a Hz aperture, between the first and last point within ±value / 2 of it,
+ * the window clipped to the trace and, narrower than one point step, widened to ±1 point. A frequency axis that does
+ * not ascend has no slope: every delay is NaN.
  *
  * @param channel the complex channel
  * @param freqs the frequency of each point, in Hz; a size other than the channel's gives no delay
@@ -798,7 +792,7 @@ struct InputWarning {
                                               DelayAperture const &aperture);
 
 /**
- * Checks settings against the rules of doc/protocol.md#layer-2.
+ * Checks settings against the layer-2 rules.
  *
  * @param settings the settings
  * @param channels the channel ids of the stream
@@ -811,9 +805,8 @@ struct InputWarning {
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
 
 /**
- * Applies the peak chain rule of doc/measurement.md#markers: on one trace, the first marker of the tracking peak
- * chain stays as it is and each further tracking `peak` or `next_peak` marker becomes a `next_peak` of the marker
- * before it in the chain.
+ * Applies the peak chain rule: on one trace, the first marker of the tracking peak chain stays as it is and each
+ * further tracking `peak` or `next_peak` marker becomes a `next_peak` of the marker before it in the chain.
  *
  * @param settings the settings, changed in place
  */
@@ -830,7 +823,7 @@ void chain_markers(Settings &settings);
 [[nodiscard]] bool active(Settings const &settings);
 
 /**
- * The marker readouts of one frame (doc/measurement.md#markers).
+ * The marker readouts of one frame.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the tags of the provenance
@@ -847,7 +840,7 @@ void chain_markers(Settings &settings);
                                                     DelayAperture const &aperture = {});
 
 /**
- * The limit lines' results of one frame (doc/measurement.md#limit-lines).
+ * The limit lines' results of one frame.
  *
  * @param frame the (processed) frame
  * @param schema the device's schema, for the reference level's tag
@@ -865,7 +858,7 @@ void chain_markers(Settings &settings);
                                                           DelayAperture const &aperture = {});
 
 /**
- * The ripple tables' results of one frame (doc/measurement.md#ripple-limits).
+ * The ripple tables' results of one frame.
  *
  * @param frame the (processed) frame
  * @param tables the ripple tables, already checked
@@ -928,7 +921,7 @@ public:
   [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
 
 private:
-  // The processing state of one trace (doc/measurement.md#traces).
+  // The processing state of one trace.
   struct TraceState {
     std::uint64_t count = 0;         // frames since the restart; 0: no frame yet
     std::uint64_t sweeps = 0;

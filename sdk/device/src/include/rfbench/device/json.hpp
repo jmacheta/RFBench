@@ -9,8 +9,8 @@
 
 #include "rfbench/device/device.hpp"
 
-// Serialization of the device model types, as doc/protocol.md describes it (doc/device_model.md §11). The server, the
-// process host and the relay use this one codec; a plugin never includes it.
+// Serialization of the device model types, as the protocol describes it. The server, the process host and the relay use
+// this one codec; a plugin never includes it.
 
 namespace rfbench::device {
 
@@ -113,8 +113,8 @@ std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
 /**
  * Converts one frame into the protocol's binary message: uint32 little-endian header length, the compact JSON header,
  * 0–3 zero pad bytes, then the channels' float32 little-endian data (complex: re, im). Each channel's data must hold
- * x.count values, or x.count × y.count when the frame carries y (device model §6); decode_frame refuses a message whose
- * data size does not match.
+ * x.count values, or x.count × y.count when the frame carries y; decode_frame refuses a message whose data size does
+ * not match.
  *
  * @param frame the frame
  * @param device the device id that goes into the header

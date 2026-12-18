@@ -1,7 +1,7 @@
 /**
- * The colour scheme of the UI (doc/plan.md#p5l): the choice kept in localStorage, else the system
- * preference. It lives as the `data-scheme` attribute of <html>, which the CSS of src/styles.css reads. Pure of
- * Svelte; the caller re-renders on change.
+ * The colour scheme of the UI: the choice kept in localStorage, else the system preference. It lives as the
+ * `data-scheme` attribute of <html>, which the CSS of src/styles.css reads. Pure of Svelte; the caller re-renders on
+ * change.
  */
 
 /** The colour schemes: the system preference, or a choice kept in localStorage. */

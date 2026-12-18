@@ -10,8 +10,8 @@
 
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// The packet links of the plugin (librevna.md §2): the USB link over libusb-1.0, the recorder and the replay of a
-// recorded session, and the trace wrapper of a log at Level::trace.
+// The packet links of the plugin: the USB link over libusb-1.0, the recorder and the replay of a recorded session, and
+// the trace wrapper of a log at Level::trace.
 
 namespace rfbench::plugins::librevna {
 
@@ -30,7 +30,7 @@ namespace rfbench::plugins::librevna {
 /**
  * Wraps a link so that every packet sent and every packet received goes to a JSON Lines file: the header line
  * `{"rfbench_packet_recording":1}`, then one line per packet `{"t":<seconds>,"dir":"tx"|"rx","hex":<the bytes>}`, and
- * "eof"/"error" lines for a link that is gone (librevna.md §5).
+ * "eof"/"error" lines for a link that is gone.
  *
  * @param inner the link to record
  * @param file the file to create

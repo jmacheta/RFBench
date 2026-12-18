@@ -1,5 +1,4 @@
-// The schema of the simulated device (doc/plugins/sim.md): the groups, parameters, actions and streams of the
-// current mode.
+// The schema of the simulated device: the groups, parameters, actions and streams of the current mode.
 
 #include "sim_internal.hpp"
 
@@ -112,7 +111,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     Parameter unit_power = param("unit.power", "Unit", Type::choice, "", "spectrum");
     unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
     unit_power.tag = "spectrum.level_unit";
-    unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep (sim.md)
+    unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep
     unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
     add(unit_power);
     Parameter ref_level = param("ref_level", "Reference level", Type::real, unit, "spectrum");
@@ -125,7 +124,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     display_range.tag = "spectrum.display_range";
     add(display_range);
     Parameter max_input = param("max_input_level", "Max input level", Type::real, "dBm", "");
-    max_input.description = "The maximum safe input level of the device, a plugin-side constant (sim.md).";
+    max_input.description = "The maximum safe input level of the device, a plugin-side constant.";
     max_input.access = Access::read;
     max_input.tag = "device.max_input_level";
     add(max_input);
@@ -162,7 +161,7 @@ Schema SimDevice::schema_for(Mode mode) const {
         parameter.ranges = {{0, max_frequency_hz, 0}};
       }
       parameter.tag = tag;
-      parameter.shapes_data = true; // the generated signal shapes what a measurement sees (device model §5)
+      parameter.shapes_data = true; // the generated signal shapes what a measurement sees
       add(parameter);
     }
     Parameter output = param("generator.output", "Output", Type::boolean, "", "generator");

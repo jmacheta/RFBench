@@ -12,8 +12,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The R&S FSH4, FSH8, FSH13 and FSH20 in the spectrum analyzer and the network analyzer mode, over
-// SCPI on a TCP socket. The device is private to the plugin's sources; tests reach it through open_fsh with a replay stream.
+// The R&S FSH4, FSH8, FSH13 and FSH20 in the spectrum analyzer and the network analyzer mode, over SCPI on a TCP
+// socket. The device is private to the plugin's sources; tests reach it through open_fsh with a replay stream.
 
 namespace rfbench::plugins::fsh {
 
@@ -103,8 +103,8 @@ struct FshGpsState {
   double correction = 0;
 };
 
-// The position line: the fix and what it carries. While no fix is valid the coordinates and
-// the satellite count hold nothing and `fix` is `none`; the coordinates are in decimal degrees.
+// The position line: the fix and what it carries. While no fix is valid the coordinates and the satellite count hold
+// nothing and `fix` is `none`; the coordinates are in decimal degrees.
 struct FshGpsPosition {
   bool valid = false;
   std::optional<double> latitude;
@@ -114,8 +114,8 @@ struct FshGpsPosition {
   std::string fix = "none";
 };
 
-// One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers`: the name and the
-// extension, `pritrd` for a primary factor, `sectrd` for a secondary, `isotrd` for an isotropic one.
+// One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers`: the name and the extension, `pritrd` for
+// a primary factor, `sectrd` for a secondary, `isotrd` for an isotropic one.
 struct FshTransducerFile {
   std::string name;
   std::string extension;

@@ -1,5 +1,5 @@
-// The schema of the current mode and the values the plugin holds for it (librevna.md §4): the ids, kinds, units, tags
-// and streams are the ones the GUI-era plugin had, so the web UI and its tests change nothing.
+// The schema of the current mode and the values the plugin holds for it: the ids, kinds, units, tags and streams are
+// the ones the GUI-era plugin had, so the web UI and its tests change nothing.
 
 #include "compute.hpp"
 #include "librevna_internal.hpp"
@@ -116,8 +116,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level", false),
                 "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
 
-  // The Q7d/Q7e values and settings every mode carries (librevna.md §4): the three temperatures of every status
-  // packet, the reference in and out, and the stored corrections the reads fetch.
+  // The values and settings every mode carries: the three temperatures of every status packet, the reference in and
+  // out, and the stored corrections the reads fetch.
   add(read_only(param("temperature.source", "Source temperature", Type::real, "°C", "", false), "The temperature of the source PLL."));
   add(read_only(param("temperature.lo", "LO temperature", Type::real, "°C", "", false), "The temperature of LO1."));
   add(read_only(param("temperature.cpu", "CPU temperature", Type::real, "°C", "", false), "The temperature of the MCU."));
@@ -165,8 +165,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     bandwidth.ranges = {Range{.min = static_cast<double>(info.min_ifbw_hz), .max = static_cast<double>(info.max_ifbw_hz), .step = 0}};
     bandwidth.log_scale = true;
     add(bandwidth);
-    // The Q7d/Q7e network analyzer settings (librevna.md §4): the log and power sweep, the dwell time and the two
-    // GUI-derived bits; the defaults are the GUI's startup ones.
+    // The network analyzer settings: the log and power sweep, the dwell time and the two GUI-derived bits; the defaults
+    // are the GUI's startup ones.
     Parameter spacing = described(param("sweep.spacing", "Spacing", Type::choice, "", "", true), "How the point frequencies run.");
     spacing.choices = {Choice{.id = "linear", .label = "Linear", .tag_value = ""}, Choice{.id = "log", .label = "Log", .tag_value = ""}};
     add(spacing);
@@ -211,8 +211,8 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
                                      "How the plugin holds the trace across sweeps.");
     trace_mode.choices = choices_of(trace_modes);
     add(trace_mode);
-    // The Q7d/Q7e analyzer settings (librevna.md §4): the signal ID and DFT defaults are the GUI's, the two
-    // correction bits the GUI's ARC and ASC, and the PORT2 trace off until asked.
+    // The analyzer settings: the signal ID and DFT defaults are the GUI's, the two correction bits the GUI's ARC and
+    // ASC, and the PORT2 trace off until asked.
     add(described(param("signal_id", "Signal ID", Type::boolean, "", "", true),
                   "The device samples every point with six to eight LO and prescaler combinations and keeps the smallest."));
     add(described(param("dft_mode", "DFT mode", Type::boolean, "", "", true),
@@ -272,7 +272,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
                       Choice{.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"}};
     add(select);
     add(read_only(param("calibration.active", "Calibration", Type::text, "", "vna.calibration", true),
-                  "The active error correction; the plugin applies none, so it reads None until Q8."));
+                  "The active error correction; the plugin applies none, so it reads None."));
   }
   if (target != Mode::gen) {
     add(described(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous", false),
@@ -309,7 +309,7 @@ bool LibreVnaDevice::known_in_any_mode(Id const &id) const {
 }
 
 // The measurement shape values: the window, the points, the bandwidths, the detector, the DFT window, the trace mode,
-// the sweep count and the Q7d/Q7e sweep and analyzer settings they join; monostate for every other id.
+// the sweep count and the sweep and analyzer settings they join; monostate for every other id.
 Value LibreVnaDevice::shape_value(Id const &id) const {
   ModeSettings const &held = active();
   auto const span_hz = held.stop_hz - held.start_hz;
@@ -388,9 +388,9 @@ Value LibreVnaDevice::shape_value(Id const &id) const {
   return std::monostate{};
 }
 
-// The Q7d/Q7e values of the device state the copies do not hold (librevna.md §4): the temperatures, the reference,
-// the fetched corrections and tables and the acquisition limit; nothing for every other id.
-std::optional<Value> LibreVnaDevice::q7d_value(Id const &id) const {
+// The values of the device state the copies do not hold: the temperatures, the reference, the fetched corrections and
+// tables and the acquisition limit; nothing for every other id.
+std::optional<Value> LibreVnaDevice::state_value(Id const &id) const {
   if (id == "temperature.source") {
     return temp_source_c;
   }
@@ -425,8 +425,8 @@ Value LibreVnaDevice::value_of(Id const &id) const {
   if (auto const shape = shape_value(id); !std::holds_alternative<std::monostate>(shape)) {
     return shape;
   }
-  if (auto const q7d = q7d_value(id); q7d.has_value()) {
-    return *q7d;
+  if (auto const state = state_value(id); state.has_value()) {
+    return *state;
   }
   ModeSettings const &held = active();
   if (id == "mode") {
@@ -478,7 +478,7 @@ Value LibreVnaDevice::value_of(Id const &id) const {
     return held.sparameters;
   }
   if (id == "calibration.active") {
-    return std::string{"None"}; // the plugin applies no error correction (librevna.md §4)
+    return std::string{"None"}; // the plugin applies no error correction
   }
   if (id == "continuous") {
     return continuous;

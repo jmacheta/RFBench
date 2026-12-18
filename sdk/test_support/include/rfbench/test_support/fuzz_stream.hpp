@@ -1,4 +1,4 @@
-// The fake stream of the fuzz targets: its replies are the fuzzer's bytes (doc/development/building_and_testing.md#fuzzing).
+// The fake stream of the fuzz targets: its replies are the fuzzer's bytes.
 #ifndef RFBENCH_TEST_SUPPORT_FUZZ_STREAM_HPP
 #define RFBENCH_TEST_SUPPORT_FUZZ_STREAM_HPP
 

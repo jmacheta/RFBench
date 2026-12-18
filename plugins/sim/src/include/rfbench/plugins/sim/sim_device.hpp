@@ -9,13 +9,14 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 
-// The simulated analyzer, generator and IQ receiver, and the simulated network analyzer, of doc/plugins/sim.md. It stands in for hardware in the tests of the
-// server and the web UI: long sweeps, busy periods, mode changes and coerced values all behave as an instrument's would.
-// The device itself is private to the plugin's sources; tests reach it through make_sim_analyzer and the Device interface.
+// The simulated analyzer, generator and IQ receiver, and the simulated network analyzer. It stands in for hardware in
+// the tests of the server and the web UI: long sweeps, busy periods, mode changes and coerced values all behave as an
+// instrument's would. The device itself is private to the plugin's sources; tests reach it through make_sim_analyzer
+// and the Device interface.
 
 namespace rfbench::plugins::sim {
 
-// The address options of the simulated device (doc/plugins/sim.md).
+// The address options of the simulated device.
 struct SimOptions {
   std::uint64_t seed = 1;              // seed of the random source
   double speed = 1;                    // time runs this many times faster than the clock
@@ -28,7 +29,7 @@ struct SimOptions {
  * Creates the simulated device the server and the tests drive through a DeviceRunner.
  *
  * @param clock the time source for sweep and action waits; must outlive the device
- * @param options the address options of sim.md
+ * @param options the address options of the simulated device
  *
  * @return the device
  */
@@ -38,7 +39,7 @@ struct SimOptions {
  * Creates the simulated network analyzer sim:vna; only speed, seed and calibrated of the options apply.
  *
  * @param clock the time source for sweeps; must outlive the device
- * @param options the address options of sim.md
+ * @param options the address options of the simulated device
  *
  * @return the device
  */

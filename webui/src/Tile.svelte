@@ -7,9 +7,14 @@
   import type { SessionPool } from "./lib/session.svelte";
   import { offersOf, views, viewsFor } from "./lib/views";
   import { viewComponents } from "./view_components";
+  import type { DecodedFrame } from "./lib/protocol";
+  import { measureOf } from "./lib/measure.svelte";
+  import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
+  import { downloadBlob } from "./lib/download";
+  import { tilePngBlob } from "./lib/screenshot";
 
-  // One tile of the workspace (doc/webui.md#workspace): a header with its controls, and the tile's view of the tile's
-  // stream. It holds a share of its device's session for as long as it lives.
+  // One tile of the workspace: a header with its controls, and the tile's view of the tile's stream. It holds a share
+  // of its device's session for as long as it lives.
   let {
     tile,
     scheme,
@@ -61,15 +66,99 @@
   /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
   const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
 
-  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag (doc/webui.md#vna-views).
+  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag; the last frame itself is what
+  // the export actions write out — the frame on screen.
   let uncalibrated = $state(false);
+  let frame = $state<DecodedFrame | null>(null);
   $effect(() => {
     const id = tile.stream;
     uncalibrated = false;
-    return session.onFrame(id, (frame) => {
-      uncalibrated = frame.header.uncalibrated;
+    frame = null;
+    return session.onFrame(id, (next) => {
+      uncalibrated = next.header.uncalibrated;
+      frame = next;
     });
   });
+
+  const isVna = $derived(tile.view.startsWith("vna_"));
+  const csvTile = $derived(tile.view === "trace" || isVna);
+  const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
+  // Why the Touchstone action cannot run: no frame, or a frame that fits no kind. Empty when it can run.
+  const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");
+  const touchstoneTitle = $derived(
+    touchstoneReason !== ""
+      ? `Export Touchstone — ${touchstoneReason}`
+      : touchstone.kind === "s1p" && touchstone.leftOut.length > 0
+        ? `Export Touchstone (.s1p) — ${touchstone.leftOut.join(" and ")} ${touchstone.leftOut.length === 1 ? "is" : "are"} left out`
+        : `Export Touchstone (.${touchstone.kind === "s2p" ? "s2p" : "s1p"})`,
+  );
+
+  // The tile's element, for the screenshot's canvases.
+  let tileEl = $state<HTMLElement | null>(null);
+
+  /** The CSV input of the frame on screen: the memories and the stream settings the export reads. */
+  function csvInput(frame: DecodedFrame): CsvInput {
+    const measure = measureOf(session);
+    const memories: { slot: string; frame: DecodedFrame }[] = [];
+    for (const slot of measure.shownSlots(tile.stream)) {
+      const file = measure.fileOf(tile.stream, slot);
+      if (file !== undefined) {
+        memories.push({ slot, frame: file });
+      }
+    }
+    const settings = measure.of(tile.stream);
+    return {
+      frame,
+      device: session.deviceName,
+      stream: tile.stream,
+      view: tile.view,
+      channels: stream?.channels ?? [],
+      schema: session.schema,
+      traces: settings.traces,
+      hidden: measure.hidden[tile.stream] ?? [],
+      memories,
+      settings: tile.settings,
+      unwrap: tile.settings.unwrap === true,
+      timeDb: tile.settings.time_db === true && settings.time_domain?.mode === "bandpass",
+      timeDistance: tile.settings.time_distance === true,
+    };
+  }
+
+  // The CSV plan of the frame on screen: null without a frame or on a tile that exports none. The action disables
+  // itself on its reason, which the wrapper's title shows and the button's label names for assistive technology.
+  const csv = $derived(csvTile && frame !== null ? csvPlan(csvInput(frame)) : null);
+  const csvReason = $derived(frame === null ? "no frame yet" : (csv?.reason ?? ""));
+  const csvTitle = $derived(csvReason === "" ? "Export CSV" : `Export CSV — ${csvReason}`);
+  const csvDisabled = $derived(csvReason !== "");
+
+  /** The CSV of the frame on screen: the columns the tile draws under a comment block naming device, stream and time. */
+  function exportCsv(): void {
+    if (frame === null) {
+      return;
+    }
+    downloadBlob(new Blob([tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
+  }
+
+  /** The Touchstone of the frame on screen: the raw complex data as layer 2 delivered it, .s1p or .s2p as the frame's channels allow, with the active processing named in its `!` header. */
+  function exportTouchstone(): void {
+    if (frame === null || touchstone.kind === null) {
+      return;
+    }
+    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream)));
+    downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
+  }
+
+  /** The tile's screenshot: its plot canvases with a header line and the readout corner's text, as a PNG. */
+  async function exportPng(): Promise<void> {
+    if (tileEl === null) {
+      return;
+    }
+    const time = frame?.header.time ?? new Date().toISOString();
+    const blob = await tilePngBlob(tileEl, { device: session.deviceName, stream: tile.stream, time });
+    if (blob !== null) {
+      downloadBlob(blob, exportFileName(session.deviceName, tile.stream, time, "png"));
+    }
+  }
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
@@ -109,7 +198,7 @@
   };
 </script>
 
-<section class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
+<section bind:this={tileEl} class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
   <header class="thead">
     <span class="index">{ops.index}</span>
     <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
@@ -173,6 +262,31 @@
       <span class="in-control" title="You control {session.deviceName}">in control</span>
     {/if}
     <span class="spacer"></span>
+    {#if csvTile}
+      <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
+      <span title={csvTitle}>
+        <button
+          aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`}
+          disabled={csvDisabled}
+          onclick={exportCsv}
+        >
+          CSV
+        </button>
+      </span>
+    {/if}
+    {#if isVna}
+      <!-- The title sits on the wrapper: a disabled button shows no tooltip of its own; the label carries the reason, and the title the s1p note on what it leaves out. -->
+      <span title={touchstoneTitle}>
+        <button
+          aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`}
+          disabled={touchstone.kind === null}
+          onclick={exportTouchstone}
+        >
+          {touchstone.kind === null ? "TS" : touchstone.kind.toUpperCase()}
+        </button>
+      </span>
+    {/if}
+    <button aria-label={`Save PNG of tile ${ops.index}`} title="Save PNG" onclick={() => void exportPng()}>PNG</button>
     <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
     <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
     <button
@@ -251,7 +365,7 @@
     max-width: 11rem;
   }
   /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
-     hover; the arrow makes it read as a list (doc/webui.md#workspace). */
+     hover; the arrow makes it read as a list. */
   .devlist {
     position: relative;
     min-width: 0;

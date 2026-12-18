@@ -9,8 +9,9 @@ Device support comes from plugins, one per device family, written in C++ against
 
 ## Status
 
-Rebuilding to the architecture in [doc/architecture.md](doc/architecture.md); progress follows [doc/plan.md](doc/plan.md).
-Linux only for now. Devices: tinySA, R&S FSH, Tektronix RSA, LibreVNA (device protocol over USB) and SoapySDR receivers (LimeSDR, LibreSDR) are implemented.
+The architecture in [doc/architecture.md](doc/architecture.md) is implemented; the open work is [doc/plan.md](doc/plan.md).
+Linux only. Devices: tinySA, R&S FSH, Tektronix RSA, LibreVNA (device protocol over USB) and SoapySDR receivers (LimeSDR,
+LibreSDR) are implemented; the sim plugin provides simulated devices for the tests.
 
 ## Build
 

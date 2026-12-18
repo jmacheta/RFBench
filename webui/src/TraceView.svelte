@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import uPlot from "uplot";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -12,9 +12,8 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The trace view of doc/webui.md#workspace and #layer-2: the overlay draws every shown trace on one plot, the split
-  // layout one plot per shown trace stacked, sharing the x scale; the session gives the frames, the schema and the
-  // values it reads the level axis from.
+  // The trace view: the overlay draws every shown trace on one plot, the split layout one plot per shown trace stacked,
+  // sharing the x scale; the session gives the frames, the schema and the values it reads the level axis from.
   let {
     session,
     stream,
@@ -31,7 +30,7 @@
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
   const lastWriteSequence = $derived(session.lastWriteSequence);
-  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#layer-2).
+  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
 
   /** The last frame of this stream; the plot shows it until the next one arrives. */
@@ -39,9 +38,9 @@
   const frameXUnit = $derived(frame?.header.x.unit ?? "");
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  // The limit lines' smallest worst margin for the readout corner (doc/measurement.md#limit-lines).
+  // The limit lines' smallest worst margin for the readout corner.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
-  // The measurement's headline for the readout corner (doc/webui.md#layer-2).
+  // The measurement's headline for the readout corner.
   const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null));
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
@@ -76,7 +75,7 @@
       memoryNotes = [];
       return;
     }
-    // The plot mark counts the effect runs that reach the data (the plot's update rate) and times them (doc/webui.md).
+    // The plot mark counts the effect runs that reach the data (the plot's update rate) and times them.
     const counter = perf("plot");
     const begin = counter === null ? 0 : performance.now();
     const data = frameToPlotData(current);
@@ -85,8 +84,8 @@
     }
     const header = measureOfFrame(current);
     const applied = header?.memory_math != null && header.memory_math.reason === "";
-    // The shown memories drawn beside the live trace (doc/webui.md#layer-2): a dashed line per memory whose x axis equals
-    // the frame's; none under an applied math, whose result the plot scales to instead.
+    // The shown memories drawn beside the live trace: a dashed line per memory whose x axis equals the frame's; none
+    // under an applied math, whose result the plot scales to instead.
     const drawn: { slot: string; frame: DecodedFrame }[] = [];
     if (!applied) {
       for (const slot of measure.shownSlots(streamId)) {
@@ -100,7 +99,7 @@
     const entries = header?.traces ?? [];
     const channelIds = data.series.map((series) => series.id);
     const shown = shownTraces(traceSettings.traces, hidden);
-    // The device's traces the tiles do not draw: their channels are not drawn raw either (doc/webui.md#layer-2).
+    // The device's traces the tiles do not draw: their channels are not drawn raw either.
     const hiddenDev = new Set(
       measure.devTraces(streamId)
         .filter((dev) => hidden.includes(dev.number))
@@ -110,13 +109,13 @@
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
     // The colour the appended raw channels and the memory lines start at: the one after the highest-numbered shown
-    // trace's, colour 1 when no trace is shown, wrapping within the six (doc/webui.md#layer-2).
+    // trace's, colour 1 when no trace is shown, wrapping within the six.
     const highest = shown.length === 0 ? 0 : Math.max(...shown);
     const cycleStart = highest === 0 ? 1 : (highest % 6) + 1;
 
-    // The measurement's geometry on the plot (doc/webui.md#layer-2): the bands, lines and marks of the frame's
-    // measurement result, in the plot's x unit; a split plot draws them only on the plot of the trace the measurement
-    // reads — the lowest-numbered non-blank one, the first delivered channel's trace.
+    // The measurement's geometry on the plot: the bands, lines and marks of the frame's measurement result, in the
+    // plot's x unit; a split plot draws them only on the plot of the trace the measurement reads — the lowest-numbered
+    // non-blank one, the first delivered channel's trace.
     const frameX = current.header.x;
     const frameStart = frameX.points?.[0] ?? frameX.start;
     const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;
@@ -154,7 +153,7 @@
         return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, unit: readout.unit, ...ends }];
       });
 
-    /** A memory marker is drawn where its memory is drawn (doc/webui.md#layer-2). */
+    /** A memory marker is drawn where its memory is drawn. */
     const memoryDrawn = (readout: Readout): boolean => readout.trace === undefined || readout.trace === "" || drawn.some((memory) => memory.slot === readout.trace);
 
     /** The drawn memories as dashed series, coloured on from `cursor`. */
@@ -171,7 +170,7 @@
 
     /**
      * A relative line's reference offsets: the reference level's value, or the marker's x and level; null when the
-     * reference is missing, and the line is not drawn then (doc/measurement.md#limit-lines).
+     * reference is missing, and the line is not drawn then.
      */
     const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
       if (line.relative !== true) {
@@ -191,7 +190,7 @@
 
     /**
      * The drawn limit lines as dashed series whose stroke is the verdict's colour; the browser draws the geometry,
-     * the verdict is the server's (doc/webui.md#layer-2).
+     * the verdict is the server's.
      */
     const limitSeries = (keeps: (line: LimitSetting) => boolean): PlotSeries[] =>
       (traceSettings.limits ?? []).flatMap((line) => {
@@ -218,8 +217,8 @@
         return [{ slot: memory.slot, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
       });
 
-    // A device without the level tags keeps a stable axis: the unit's first frame's range, taken once per x window
-    // (doc/webui.md#screens, P5s1); Autoscale releases the axis, a window change re-takes it.
+    // A device without the level tags keeps a stable axis: the unit's first frame's range, taken once per x window;
+    // Autoscale releases the axis, a window change re-takes it.
     const axisFor = (key: string, unitData: PlotData): { min: number; max: number } | null => {
       if (autoscale || applied) {
         return null;
@@ -237,26 +236,9 @@
 
     /** The overlay: one series per shown trace's delivered channel in its trace's colour, then the appended raw ones. */
     const overlayUnit = (): PlotUnit => {
-      const series: PlotSeries[] = [];
-      const cursor = { next: cycleStart };
-      if (header === null) {
-        series.push(...data.series.filter((candidate) => !hiddenDev.has(candidate.id))); // no processed frame: the device's channels, cycling the colours
-      } else {
-        for (const id of shown) {
-          const index = entries.findIndex((entry) => entry.id === id);
-          if (index >= 0 && data.series[index] !== undefined) {
-            series.push({ ...data.series[index], color: id });
-          }
-        }
-        for (const raw of data.series.slice(entries.length)) {
-          if (hiddenDev.has(raw.id)) {
-            continue;
-          }
-          series.push({ ...raw, color: cursor.next });
-          cursor.next = (cursor.next % 6) + 1;
-        }
-      }
-      series.push(...memorySeries(cursor)); // drawn without a processed frame too: the memories need no measure header
+      const selection = overlaySelection(data, header, shown, hiddenDev, cycleStart);
+      const series = selection.series;
+      series.push(...memorySeries({ next: selection.next })); // drawn without a processed frame too: the memories need no measure header
       series.push(...limitSeries(() => true)); // the overlay draws every shown line
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
       return {
@@ -272,7 +254,7 @@
     };
 
     if (layout === "overlay" || shown.length === 0) {
-      // With no trace shown the split layout draws on one plot what the overlay draws (doc/webui.md#layer-2).
+      // With no trace shown the split layout draws on one plot what the overlay draws.
       units = [overlayUnit()];
     } else {
       // One plot per shown trace; the raw channels go on the first plot, the memories on every plot.
@@ -307,7 +289,7 @@
           axis: axisFor(`split-${id}`, unitData),
           markers: points((readout, _setting, channelIndex) => {
             // A marker on a memory is drawn on every plot's memory line; a live one on the plot its channel resolves
-            // to, and the raw channels' on the first plot (doc/webui.md#layer-2).
+            // to, and the raw channels' on the first plot.
             if (readout.trace !== undefined && readout.trace !== "") {
               return memoryDrawn(readout);
             }
@@ -350,7 +332,7 @@
 
   /**
    * The click placement of one plot: the active marker keeps its channel and trace number, and a new one sits on the
-   * plot's trace in the split layout, on the stream's default trace in the overlay (doc/webui.md#layer-2).
+   * plot's trace in the split layout, on the stream's default trace in the overlay.
    *
    * @param traceNo the plot's trace, undefined in the overlay
    *
@@ -366,7 +348,7 @@
     };
   }
 
-  /** The x-scale sync of the split plots: a zoom of one moves the others (doc/webui.md#layer-2). */
+  /** The x-scale sync of the split plots: a zoom of one moves the others. */
   function onScale(source: uPlot): void {
     const min = source.scales.x.min;
     const max = source.scales.x.max;
@@ -428,7 +410,7 @@
     {/each}
   </div>
   <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
-  <!-- The full provenance line lives behind the caption's toggle, closed by default (doc/webui.md#layer-2). -->
+  <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}

@@ -1,9 +1,9 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, openGroup, OwnServer, showRail } from "./helpers";
 
-// The S-parameter views of doc/webui.md#vna-views on the simulated network analyzer: the 2×2 preset, every view
-// drawing, a channel and a view per tile, a window write reaching every tile, the calibration chips and the Smith
-// cursor readout. The spec runs its own server on 18400. Every test fails on a console error, a page error or an error banner.
+// The S-parameter views on the simulated network analyzer: the 2×2 preset, every view drawing, a channel and a view per
+// tile, a window write reaching every tile, the calibration chips and the Smith cursor readout. The spec runs its own
+// server on 18400. Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18400);
 

@@ -1,7 +1,6 @@
-# The sim plugin: simulated devices that stand in for hardware (doc/plugins/sim.md). The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
-# (doc/architecture.md#project-layout): schema, read/write, acquire/frames, the device and driver seam, and the
-# network analyzer with its device under test.
+# The sim plugin: simulated devices that stand in for hardware. The device is a static library so the module and the
+# tests share it; no source file is compiled into two targets. The sources are split by concern: schema, read/write,
+# acquire/frames, the device and driver seam, and the network analyzer with its device under test.
 project(sim LANGUAGES CXX)
 
 add_library(rfbench_sim STATIC
@@ -33,7 +32,7 @@ if (RFBENCH_TESTS)
   target_compile_definitions(rfbench_ut_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")
   gtest_discover_tests(rfbench_ut_sim)
 
-  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline devices, label conformance
+  # The conformance suite on the offline devices, label conformance
   add_executable(rfbench_conformance_sim tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_sim PRIVATE rfbench_sim rfbench_conformance GTest::gtest_main)
   target_compile_definitions(rfbench_conformance_sim PRIVATE RFBENCH_UT_MODULE_SIM="$<TARGET_FILE:rfbench_plugin_sim>")

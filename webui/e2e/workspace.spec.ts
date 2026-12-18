@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset as preset, openAndTakeControl, openGroup, pickTileDevice, showRail } from "./helpers";
 
-// The workspace of doc/webui.md#workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus,
-// persistence and the layout file. The presets and the layout actions live in the General card of the rail, which the
-// specs show first. Every wait stays within 10 s (playwright.config.ts).
+// The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus, persistence and the
+// layout file. The presets and the layout actions live in the General card of the rail, which the specs show first.
+// Every wait stays within 10 s (playwright.config.ts).
 
 const tiles = (page: Page) => page.locator("section.tile");
 
@@ -15,7 +15,7 @@ async function widthOf(page: Page, index: number): Promise<number> {
 
 /**
  * Opens a second sim device through a WebSocket of the page and returns its id; the address differs by its seed, so the
- * server makes a second device of it (doc/plugins/sim.md).
+ * server makes a second device of it.
  */
 async function openSecondDevice(page: Page): Promise<string> {
   return page.evaluate(
@@ -254,7 +254,7 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   await preset(page, "2×2");
   await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const file = await download;
   const text = await (await import("node:fs/promises")).readFile((await file.path())!, "utf8");
   const exported = JSON.parse(text);
@@ -276,7 +276,7 @@ test("a tile whose view its stream does not offer takes a view that does", async
   await preset(page, "2×2");
   await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
   const edited = { ...exported, tabs: [{ name: "Stale", root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };

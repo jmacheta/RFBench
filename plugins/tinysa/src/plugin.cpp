@@ -1,4 +1,4 @@
-// The module entry of the tinysa plugin (doc/device_model.md §9).
+// The module entry of the tinysa plugin.
 
 #include "rfbench/device/plugin.hpp"
 

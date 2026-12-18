@@ -1,8 +1,8 @@
-// The hardware tests of doc/plugins/tinysa.md §5 and doc/development/hardware_bench.md: the tinySA on this bench, found by
-// discovery, with recordings for the unit tests. They skip unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found
-// skips with a message naming it; with RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an
-// antenna: the generator stays off and nothing here transmits; ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips
-// unless RFBENCH_RF_SETUP names the setup tinysa_antenna.
+// The hardware tests: the tinySA on this bench, found by discovery, with recordings for the unit tests. They skip
+// unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found skips with a message naming it; with
+// RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an antenna: the generator stays off and
+// nothing here transmits; ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips unless RFBENCH_RF_SETUP names the
+// setup tinysa_antenna.
 
 #include <print>
 #include <algorithm>
@@ -73,7 +73,7 @@ bool value_equals(Value const &left, Value const &right) {
 using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 
-// The commands the open reads with (tinysa.md §2b); a recording of an open may hold nothing else.
+// The commands the open reads with; a recording of an open may hold nothing else.
 constexpr std::array<std::string_view, 10> open_reads{
     "\r", "version\r", "info\r", "sweep\r", "rbw\r", "attenuate\r", "sweeptime\r", "trace\r", "vbat\r", "status\r"};
 
@@ -216,7 +216,7 @@ protected:
     if (!port_path.has_value()) {
       return;
     }
-    // The reopen of tinysa.md §5: its open changes nothing (P5z) and shows the port answers again.
+    // The reopen: its open changes nothing and shows the port answers again.
     auto reopened = open_device(false);
     EXPECT_TRUE(reopened.has_value()) << (reopened.has_value() ? "" : reopened.error().message);
   }
@@ -228,7 +228,7 @@ protected:
     return driver.discover(context);
   }
 
-  // Opens through the driver; with RFBENCH_RECORD_DIR set and `record` asked, to <dir>/<test>.jsonl (§5).
+  // Opens through the driver; with RFBENCH_RECORD_DIR set and `record` asked, to <dir>/<test>.jsonl.
   Result<std::unique_ptr<Device>> open_recorded(char const *test_name) {
     std::string address = "tinysa:" + port_path.value();
     if (auto const dir = record_dir(); dir.has_value()) {
@@ -271,7 +271,7 @@ protected:
 };
 
 TEST_F(TinySaHardware, ATinySaIsDiscovered) {
-  auto const found = discover_tinysa(); // discovery opens no port (§10); the identity is sysfs'
+  auto const found = discover_tinysa(); // discovery opens no port; the identity is sysfs'
   ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found[0].address, "tinysa:" + port_path.value());
   EXPECT_TRUE(found[0].label.starts_with("tinySA")) << found[0].label;
@@ -284,7 +284,8 @@ TEST_F(TinySaHardware, ATinySaIsDiscovered) {
     bool const tinysa_org_id = port.vendor_id == 0x1781 && port.product_id == 0x0a44;
     EXPECT_TRUE(stm32_id || tinysa_org_id) << std::hex << port.vendor_id << ":" << port.product_id;
     EXPECT_TRUE(port.product.starts_with("tinySA"));
-    // Under the STM32 ID the USB serial is 400 on every unit and is not reported; the tinysa.org ID carries a unit serial (§1).
+    // Under the STM32 ID the USB serial is 400 on every unit and is not reported; the tinysa.org ID carries a unit
+    // serial.
     EXPECT_EQ(found[0].serial, tinysa_org_id ? port.serial : "");
   }
 }
@@ -293,7 +294,7 @@ TEST_F(TinySaHardware, ATinySaOpens) {
   open();
   auto const schema = device->schema();
   EXPECT_NE(schema.device_label.find("tinySA"), std::string::npos) << schema.device_label;
-  EXPECT_NE(schema.device_label.find('('), std::string::npos) << "model (firmware)" << schema.device_label; // §2b
+  EXPECT_NE(schema.device_label.find('('), std::string::npos) << "model (firmware)" << schema.device_label;
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.points", "rbw", "attenuation", "sweep_time",
                          "preamp", "spur_removal", "ref_level", "display.range", "battery", "status", "continuous"}) {
     EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; }))
@@ -304,7 +305,7 @@ TEST_F(TinySaHardware, ATinySaOpens) {
   ASSERT_EQ(schema.actions.size(), 1U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
 
-  auto const values = device->read({}, progress); // read({}) after open answers the full schema (§4.2)
+  auto const values = device->read({}, progress); // read({}) after open answers the full schema
   ASSERT_TRUE(values.has_value()) << values.error().message;
   // A pointer, not a default Value: a missing id fails this test, it does not abort the binary on std::get.
   auto find = [&](char const *id) -> Value const * {
@@ -316,8 +317,8 @@ TEST_F(TinySaHardware, ATinySaOpens) {
     ADD_FAILURE() << "no value " << id;
     return nullptr;
   };
-  // P5z: the device prints no mode, so after the open the plugin does not know it (tinysa.md §2b); the first
-  // acquisition sends the mode it needs and the value appears from then on.
+  // The device prints no mode, so after the open the plugin does not know it; the first acquisition sends the mode it
+  // needs and the value appears from then on.
   if (auto const *mode = find("mode"); mode != nullptr) {
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*mode)) << "mode is no monostate after the open";
   }
@@ -346,7 +347,7 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
   {
     auto const values = device->read({Id{"attenuation"}, Id{"rbw"}}, progress);
     ASSERT_TRUE(values.has_value()) << values.error().message;
-    EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 6.0); // the device itself answers 6 (§4.2 read-back)
+    EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 6.0); // the device itself answers 6
     EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 3000.0);
   }
   expect_write_ok({{Id{"attenuation.auto"}, Value{true}}, {Id{"rbw.auto"}, Value{true}}}, "back to auto");
@@ -356,8 +357,8 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
   EXPECT_GT(std::get<double>(values->at(1).second), 0.0);
 
   // The side effect of the model: a window change raises a sweep time that fell under the new span's minimum, and the
-  // window-only write reports the raised value in changed (§4.2). RBW is pinned so both raises are sure: at 3 kHz the
-  // device needs about 2 ms per span/RBW step, so 1 MHz holds a fraction of a second and 20 MHz needs seconds.
+  // window-only write reports the raised value in changed. RBW is pinned so both raises are sure: at 3 kHz the device
+  // needs about 2 ms per span/RBW step, so 1 MHz holds a fraction of a second and 20 MHz needs seconds.
   expect_write_ok({{Id{"rbw"}, Value{3000.0}}}, "rbw 3 kHz for the raise");
   auto const narrow = device->write({{Id{"sweep.span"}, Value{1e6}}, {Id{"sweep_time"}, Value{0.003}}}, progress);
   ASSERT_TRUE(narrow.has_value()) << narrow.error().message;
@@ -384,15 +385,15 @@ TEST_F(TinySaHardware, ATinySaReadsBackAttenuationAndRbw) {
       EXPECT_GT(widened_time, narrow_time) << "changed carries the raised sweep time, not the old one";
     }
   }
-  EXPECT_TRUE(side_effect_reported) << "the window write did not report the raised sweep time it caused (§4.2)";
-  auto const reread = device->read({Id{"sweep_time"}}, progress); // the copy is the read truth after the raise (§2b)
+  EXPECT_TRUE(side_effect_reported) << "the window write did not report the raised sweep time it caused";
+  auto const reread = device->read({Id{"sweep_time"}}, progress); // the copy is the read truth after the raise
   ASSERT_TRUE(reread.has_value()) << reread.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(reread->at(0).second), widened_time);
 }
 
-// P5y (device model §4, tinysa.md §2b): the open reads the device's settings and resets none of them — a non-default
-// RBW and attenuation set through the plugin survive the close and the next open, which reads them back as the device's.
-// The settings stay as the test left them: keeping them is the behaviour under test, and a write back would reset them.
+// The open reads the device's settings and resets none of them — a non-default RBW and attenuation set through the
+// plugin survive the close and the next open, which reads them back as the device's. The settings stay as the test left
+// them: keeping them is the behaviour under test, and a write back would reset them.
 TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   open();
   expect_write_ok({{Id{"rbw"}, Value{30e3}}, {Id{"attenuation"}, Value{10.0}}}, "RBW 30 kHz, attenuation 10 dB");
@@ -402,7 +403,7 @@ TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   EXPECT_DOUBLE_EQ(std::get<double>(before->at(0).second), 30e3);
   EXPECT_DOUBLE_EQ(std::get<double>(before->at(1).second), 10.0);
 
-  device.reset(); // close: the open changed no setting to put back (tinysa.md §2b)
+  device.reset(); // close: the open changed no setting to put back
   auto reopened = open_device(false);
   ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
   device = std::move(*reopened);
@@ -414,15 +415,15 @@ TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen) {
   EXPECT_DOUBLE_EQ(std::get<double>(after->at(1).second), 10.0) << "the next open reset the attenuation";
 }
 
-// P5z (device model §4, tinysa.md §2b): the open changes nothing — the non-default RBW and attenuation of the previous
-// write survive the close and the next open, and the recording of that open holds no state-changing command: every
-// write of it is one of the reads of §2b.
+// The open changes nothing — the non-default RBW and attenuation of the previous write survive the close and the next
+// open, and the recording of that open holds no state-changing command: every write of it is one of the reads of the
+// open sequence.
 TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing) {
   open();
   expect_write_ok({{Id{"rbw"}, Value{30e3}}, {Id{"attenuation"}, Value{10.0}}}, "RBW 30 kHz, attenuation 10 dB");
-  device.reset(); // close: the open changed no setting to put back (tinysa.md §2b)
+  device.reset(); // close: the open changed no setting to put back
 
-  std::filesystem::path const recording = std::filesystem::temp_directory_path() / "p5z_tinysa_open_recording.jsonl";
+  std::filesystem::path const recording = std::filesystem::temp_directory_path() / "tinysa_open_recording.jsonl";
   std::filesystem::remove(recording);
   TinySaDriver driver;
   auto reopened = driver.open("tinysa:" + port_path.value() + "?record=" + recording.string(), host, progress);
@@ -440,16 +441,16 @@ TEST_F(TinySaHardware, ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing)
   }
 }
 
-// The advanced tier (plan P5h2): the FM band assertion needs the antenna on the RF port, the setup tinysa_antenna.
+// The advanced tier: the FM band assertion needs the antenna on the RF port, the setup tinysa_antenna.
 TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   if (!test_support::rf_setup("tinysa_antenna")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
   }
   open();
-  // The write carries every P3 parameter once, so the unit tests replay this session byte-exactly. The front end is
-  // pinned - the auto attenuator flips between 0 and 30 dB across sessions on the bench unit. At RBW 10 kHz and 0 dB
-  // (manual) the FM stations stand 18-25 dB over the -111 dBm median with the deepest points at ~-116 dBm: inside the
-  // -120..-10 window and clear of the 15 dB assertion. The LNA stays off: its floor would dip below -120 dBm.
+  // The write carries every parameter once, so the unit tests replay this session byte-exactly. The front end is pinned
+  // - the auto attenuator flips between 0 and 30 dB across sessions on the bench unit. At RBW 10 kHz and 0 dB (manual)
+  // the FM stations stand 18-25 dB over the -111 dBm median with the deepest points at ~-116 dBm: inside the -120..-10
+  // window and clear of the 15 dB assertion. The LNA stays off: its floor would dip below -120 dBm.
   expect_write_ok({{Id{"sweep.start"}, Value{88e6}},
                    {Id{"sweep.stop"}, Value{108e6}},
                    {Id{"sweep.center"}, Value{98e6}},
@@ -465,7 +466,7 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
                    {Id{"continuous"}, Value{true}}},
                   "the parameter matrix and the FM front end");
   BenchSink sink;
-  sink.pause_after_frames(1); // one scan, then acquire returns (§4.5)
+  sink.pause_after_frames(1); // one scan, then acquire returns
   auto const acquired = device->acquire(sink);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = sink.frames();
@@ -483,7 +484,7 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   ASSERT_TRUE(data != nullptr);
   ASSERT_EQ(data->size(), grid->count);
 
-  std::vector<float> levels = *data; // levels plausible: finite, inside -120..-10 dBm (§5)
+  std::vector<float> levels = *data; // levels plausible: finite, inside -120..-10 dBm
   for (float const level : levels) {
     ASSERT_TRUE(std::isfinite(level)) << level;
     EXPECT_GE(level, -120.0F);
@@ -495,10 +496,10 @@ TEST_F(TinySaHardware, ATinySaSweepsTheFmBand) {
   EXPECT_GE(highest, median + 15.0F) << "no FM station 15 dB above the median of 88-108 MHz";
 }
 
-// tinysa.md §5: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads
-// back 100 (§2). The unit test of the same name replays this session.
-// Q3: the zero-span window (start equal to stop) gives the level at the center frequency against time: the frame's x is
-// in s from 0 to the sweep time the device holds (device model §6). The unit test of the same name replays this session.
+// The display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads back 100. The
+// unit test of the same name replays this session. The zero-span window (start equal to stop) gives the level at the
+// center frequency against time: the frame's x is in s from 0 to the sweep time the device holds. The unit test of the
+// same name replays this session.
 TEST_F(TinySaHardware, ATinySaZeroSpanScanHasATimeAxis) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}},
@@ -534,7 +535,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanScanHasATimeAxis) {
   sink.pause_after_frames(1);
   auto const start = std::chrono::steady_clock::now();
   auto const acquired = device->acquire(sink);
-  std::println("[M6] a zero-span scan of {} s took {:.3f} s", held_s,
+  std::println("[M] a zero-span scan of {} s took {:.3f} s", held_s,
                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = sink.frames();
@@ -554,10 +555,10 @@ TEST_F(TinySaHardware, ATinySaZeroSpanScanHasATimeAxis) {
   for (float const level : *data) {
     EXPECT_TRUE(std::isfinite(level)) << level;
   }
-  std::println("[M3] zero-span axis 0 to {:.3f} s, {} points", grid->stop, grid->count);
+  std::println("[M] zero-span axis 0 to {:.3f} s, {} points", grid->stop, grid->count);
 }
 
-// Q3 advanced tier (tinysa_antenna): at an FM station's frequency the zero-span level agrees with the same device's
+// Advanced tier (tinysa_antenna): at an FM station's frequency the zero-span level agrees with the same device's
 // spectrum peak. The 300 kHz RBW holds the whole ±75 kHz deviation, so the station's envelope is flat and the zero-span
 // median reads its power; a 10 kHz RBW sees the carrier swing in and out and its median sits ~17 dB low. 4 dB covers
 // the spectrum's bin quantization and the station's level drift (median 0.5–2.5 dB off, measured 2026-12-13). The
@@ -568,7 +569,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
   }
   open();
   // The settings the test writes, as the session found them (bench rules: leave them as found); the auto states hold no
-  // value until a write sets them (§3), so they are not read back here.
+  // value until a write sets them, so they are not read back here.
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
                                     Id{"sweep_time"}},
                                    progress);
@@ -632,10 +633,11 @@ TEST_F(TinySaHardware, ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
   EXPECT_LE(std::abs(median_dbm - peak_dbm), 4.0) << "the zero-span median and the spectrum peak disagree by more than 4 dB";
 }
 
-// Q7a advanced tier (tinysa.md §5): a video trigger just below an FM station's level fires the zero-span scan. The band
-// counts as a station only when two trigger.auto scans peak within 200 kHz (one FM channel), both peaks reach −90 dBm
-// and lie within 6 dB — a noise peak moves between scans, a station does not. The trigger sits 5 dB below the peak, so the condition
-// holds when the scan starts and the first frame arrives at once. Skips when the antenna shows no clear station.
+// Advanced tier: a video trigger just below an FM station's level fires the zero-span scan. The band counts as a
+// station only when two trigger.auto scans peak within 200 kHz (one FM channel), both peaks reach −90 dBm and lie
+// within 6 dB — a noise peak moves between scans, a station does not. The trigger sits 5 dB below the peak, so the
+// condition holds when the scan starts and the first frame arrives at once. Skips when the antenna shows no clear
+// station.
 TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
   if (!test_support::rf_setup("tinysa_antenna")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
@@ -695,7 +697,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
   }
   double const peak_hz = first.freq_hz;
   double const peak_dbm = std::max(first.dbm, second.dbm);
-  // The zero span at the peak, the trigger 5 dB below it, mode normal: the condition holds when the scan starts (§2b).
+  // The zero span at the peak, the trigger 5 dB below it, mode normal: the condition holds when the scan starts.
   expect_write_ok({{Id{"sweep.center"}, Value{peak_hz}},
                    {Id{"sweep.span"}, Value{0.0}},
                    {Id{"trigger.level"}, Value{peak_dbm - 5.0}},
@@ -710,7 +712,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
   ASSERT_TRUE(run.has_value()) << run.error().message;
   ASSERT_EQ(sink.frames().size(), 1U) << "the triggered zero-span scan delivered no frame";
   EXPECT_LE(elapsed, 10.0) << "the trigger did not fire within 10 s";
-  // The test body ends with trigger.mode auto, so no later zero-span test waits (§2b).
+  // The test body ends with trigger.mode auto, so no later zero-span test waits.
   expect_write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "trigger back to auto");
 }
 
@@ -741,11 +743,10 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheDisplayValues) {
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), range0);
 }
 
-// Q7a (tinysa.md §4, §5): every new setting written and read back, the unit tests replaying it one setting at a time.
-// The session records; the fixture's restore_settings writes the found values (and the safe defaults the device reports
-// none of) back in its teardown, also after a failed assertion or a skip — a leftover ext_gain 100 would shift every
-// later scan by −100 dB (§2).
-TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheQ7aSettings) {
+// Every setting written and read back, the unit tests replaying it one setting at a time. The session records; the
+// fixture's restore_settings writes the found values (and the safe defaults the device reports none of) back in its
+// teardown, also after a failed assertion or a skip — a leftover ext_gain 100 would shift every later scan by −100 dB.
+TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheControlSettings) {
   open();
   auto const before = device->read({Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"}, Id{"trace[1].mode"},
                                     Id{"trigger.level"}},
@@ -767,7 +768,7 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheQ7aSettings) {
     EXPECT_TRUE(value_equals(back->at(0).second, back_wanted)) << id << " reads back differently";
   };
   check(Id{"ext_gain"}, Value{5.0}, Outcome::applied, Value{5.0});
-  check(Id{"ext_gain"}, Value{150.0}, Outcome::coerced, Value{100.0}); // the device takes any number; the plugin clamps (§4)
+  check(Id{"ext_gain"}, Value{150.0}, Outcome::coerced, Value{100.0}); // the device takes any number; the plugin clamps
   check(Id{"lna2"}, Value{"3"}, Outcome::applied, Value{"3"});
   check(Id{"lna2"}, Value{"auto"}, Outcome::applied, Value{"auto"});
   check(Id{"agc"}, Value{"2"}, Outcome::applied, Value{"2"});
@@ -783,8 +784,8 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheQ7aSettings) {
   check(Id{"trigger.mode"}, Value{"auto"}, Outcome::applied, Value{"auto"});
 }
 
-// tinysa.md §5: a window entry that would leave start above stop is coerced onto the written edge with span 0 (§2b).
-// The unit test of the same name replays this session.
+// A window entry that would leave start above stop is coerced onto the written edge with span 0. The unit test of the
+// same name replays this session.
 TEST_F(TinySaHardware, ATinySaCoercesAWindowWithStartAboveStop) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
@@ -824,8 +825,8 @@ TEST_F(TinySaHardware, ATinySaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
 }
 
-// tinysa.md §2b: the device recomputes the auto RBW from the span and the sweep time from the span and RBW; the writes
-// read them back and they land in changed (device model §4.2). The unit tests replay the recorded session.
+// The device recomputes the auto RBW from the span and the sweep time from the span and RBW; the writes read them back
+// and they land in changed. The unit tests replay the recorded session.
 TEST_F(TinySaHardware, ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime) {
   open();
   // The wide window with RBW auto: the device picks 100 kHz. The shortest sweep time hands it to the device, which runs
@@ -868,16 +869,16 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   auto const scan_seconds = std::chrono::duration<double>(frames[0]->time - frames[0]->time_start).count();
   EXPECT_GT(scan_seconds, 10.0) << "the scan was " << scan_seconds << " s: not longer than ten seconds";
   auto const busy_ends = sink.busy_ends();
-  ASSERT_FALSE(busy_ends.empty()) << "a long scan reports busy (§4.5)";
-  EXPECT_GE(busy_ends[0] - start, 20s) << "the first busy_until is the estimate from the device's sweeptime (§2b)";
+  ASSERT_FALSE(busy_ends.empty()) << "a long scan reports busy";
+  EXPECT_GE(busy_ends[0] - start, 20s) << "the first busy_until is the estimate from the device's sweeptime";
   EXPECT_LE(busy_ends[0] - start, 40s);
   auto const furthest = *std::ranges::max_element(busy_ends);
   EXPECT_GT(std::chrono::duration<double>(furthest - start).count(), 10.0) << "busy ended too early";
   auto const not_busy_after_long = sink.not_busy_count();
-  EXPECT_GT(not_busy_after_long, 0U) << "the scan's end clears busy (§2b)";
+  EXPECT_GT(not_busy_after_long, 0U) << "the scan's end clears busy";
 
   // A short scan after the long one: new settings, so its estimate is the device's sweeptime 462 ms × 1.2 + 0.5 s, not
-  // the long scan's duration (§2b).
+  // the long scan's duration.
   expect_write_ok({{Id{"sweep.center"}, Value{98e6}},
                    {Id{"sweep.span"}, Value{1e6}},
                    {Id{"sweep.points"}, Value{std::int64_t{200}}},
@@ -910,13 +911,13 @@ TEST_F(TinySaHardware, ATinySaScansOnceWhenArmed) {
   }};
   auto const stopped = device->acquire(sink);
   ASSERT_TRUE(stopped.has_value()) << stopped.error().message;
-  EXPECT_EQ(sink.frame_count(), 0U) << "stopped: acquire returns without a scan (§4.5)";
+  EXPECT_EQ(sink.frame_count(), 0U) << "stopped: acquire returns without a scan";
   auto const armed = device->run("single_sweep", {}, progress);
   ASSERT_TRUE(armed.has_value()) << armed.error().message;
   auto const scanned = device->acquire(sink);
   guard.request_stop();
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
-  EXPECT_EQ(sink.frame_count(), 1U) << "an armed acquire delivers exactly one frame and returns (§4.5)";
+  EXPECT_EQ(sink.frame_count(), 1U) << "an armed acquire delivers exactly one frame and returns";
 }
 
 TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNextOpenWaits) {
@@ -935,29 +936,29 @@ TEST_F(TinySaHardware, ACloseDuringAThirtySecondScanReturnsWithin200MsAndTheNext
   scanner.join();
   auto const close_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - close_start).count();
   EXPECT_LE(close_ms, 200) << "close took " << close_ms << " ms";
-  ASSERT_FALSE(acquired.has_value()) << "acquire on close answers cancelled (§4.1)";
+  ASSERT_FALSE(acquired.has_value()) << "acquire on close answers cancelled";
   EXPECT_EQ(acquired.error().code, Code::cancelled);
 
-  device.reset(); // the destructor does not read and does not wait for the deaf device (§4)
+  device.reset(); // the destructor does not read and does not wait for the deaf device
   auto const reopen_start = std::chrono::steady_clock::now();
   auto reopened = open_device(false);
   auto const reopen_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - reopen_start).count();
   ASSERT_TRUE(reopened.has_value()) << reopened.error().message;
   std::println("reopen after close during a scan: {:.2f} s", reopen_seconds);
-  // Firmware that stays deaf until the scan ends makes the open wait; then it reports busy_until(max) after 2 s without a
-  // prompt (§2b). Firmware that answers at once (tinysa.org ID, 2026-12) opens within 2 s.
+  // Firmware that stays deaf until the scan ends makes the open wait; then it reports busy_until(max) after 2 s without
+  // a prompt. Firmware that answers at once (tinysa.org ID, 2026-12) opens within 2 s.
   if (reopen_seconds > 2.5) {
     EXPECT_GT(reopen_seconds, 15.0) << "the next open neither answered at once nor waited for the scan to end";
     auto const ends = progress.busy_ends();
     EXPECT_TRUE(std::ranges::find(ends, SteadyTime::max()) != ends.end())
         << "the waiting open did not report busy_until(max)";
   }
-  auto const battery = reopened.value()->read({Id{"battery"}}, progress); // and the reopened device answers (§2b)
+  auto const battery = reopened.value()->read({Id{"battery"}}, progress); // and the reopened device answers
   EXPECT_TRUE(battery.has_value()) << battery.error().message;
   device = std::move(*reopened);
 }
 
-// What the runner reports, watched for frames, values and the absence of unresponsive (§8).
+// What the runner reports, watched for frames, values and the absence of unresponsive.
 class RunnerRecorder final : public RunnerEvents {
 public:
   void schema([[maybe_unused]] Schema schema, [[maybe_unused]] Values values,
@@ -1012,7 +1013,7 @@ public:
     return received_frames;
   }
 
-  // The gaps between the arrivals of consecutive frames, in seconds (§5).
+  // The gaps between the arrivals of consecutive frames, in seconds.
   [[nodiscard]] std::vector<double> frame_intervals() {
     std::scoped_lock const lock{mutex};
     std::vector<double> out;
@@ -1046,8 +1047,8 @@ public:
     return false;
   }
 
-  // The number of "waiting for trigger" busy events with no end (time_point::max), so a test can see the wait announce
-  // (§5). No lock: a wait_for predicate runs under the recorder's mutex and must not re-lock it (the runner's §8).
+  // The number of "waiting for trigger" busy events with no end (time_point::max), so a test can see the wait announce.
+  // No lock: a wait_for predicate runs under the recorder's mutex and must not re-lock it.
   [[nodiscard]] std::size_t trigger_wait_count_locked() {
     std::size_t count = 0;
     for (auto const &[until, note] : busy_log) {
@@ -1076,7 +1077,7 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
   expect_write_ok({{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{110e6}},
                    {Id{"sweep.points"}, Value{std::int64_t{450}}}, {Id{"sweep_time"}, Value{0.2}}},
                   "the 90-110 MHz window at 0.2 s");
-  // One bare scanraw through the plugin: its frame lasts from the command's write to the output's read (§2c).
+  // One bare scanraw through the plugin: its frame lasts from the command's write to the output's read.
   BenchSink sink;
   sink.pause_after_frames(1);
   auto const acquired = device->acquire(sink);
@@ -1087,7 +1088,7 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
   ASSERT_GT(bare_s, 0.0);
   std::println("[M] one bare scanraw took {:.3f} s", bare_s);
 
-  // Then 10 frames in a runner: the mean interval is at most 1.1 × that time (§5).
+  // Then 10 frames in a runner: the mean interval is at most 1.1 × that time.
   RunnerRecorder recorder;
   SteadyClock const clock;
   auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
@@ -1105,7 +1106,8 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
 TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   open();
   // Keep every scan of the 60 s short and order-independent: a 100 kHz window needs 0.4 s even at RBW 1 kHz, so the
-  // manual 2 s sweep time rules and no scan can run past the test's timeout. (§2b: the device takes max(sweeptime, span/RBW).)
+  // manual 2 s sweep time rules and no scan can run past the test's timeout. (the device takes max(sweeptime,
+  // span/RBW).)
   expect_write_ok({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}, {Id{"rbw"}, Value{3000.0}},
                    {Id{"sweep_time"}, Value{2.0}}},
                   "the bounded scan setup");
@@ -1117,7 +1119,7 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   runner->watch();
   ASSERT_TRUE(recorder.wait_frames(1, 15000ms)) << "no frame while watched";
 
-  // A write during a scan: it pauses acquire, waits for the scan's end and brings its values (§8, §4.2).
+  // A write during a scan: it pauses acquire, waits for the scan's end and brings its values.
   std::atomic<int> write_state{0}; // 0 pending, 1 ok, 2 failed
   runner->write({{Id{"rbw"}, Value{1000.0}}},
                 [&](Result<WriteReport> report) { write_state.store(report.has_value() ? 1 : 2); });
@@ -1127,7 +1129,7 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   auto const elapsed_at = [&] {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   };
-  // Continuous off for the last 45 s of the 60 s run (plan P3): after 15 s acquire scans only when armed (§4).
+  // Continuous off for the last 45 s of the 60 s run: after 15 s acquire scans only when armed.
   while (elapsed_at() < 15.0) {
     std::this_thread::sleep_for(100ms);
   }
@@ -1137,23 +1139,23 @@ TEST_F(TinySaHardware, ATinySaRunsInARunnerForSixtySeconds) {
   ASSERT_TRUE(recorder.wait_for([&] { return off_state.load() != 0; }, 30000ms)) << "the continuous write never finished";
   ASSERT_EQ(off_state.load(), 1);
 
-  while (elapsed_at() < 55.0) { // the off stretch: no new frames come (§4)
+  while (elapsed_at() < 55.0) { // the off stretch: no new frames come
     std::this_thread::sleep_for(100ms);
   }
   EXPECT_GE(recorder.frame_count(), 2U) << "frames during the watched run";
   EXPECT_FALSE(recorder.unresponsive_reported.load()) << "the runner reported the device unresponsive";
   EXPECT_TRUE(recorder.saw_value(Id{"rbw"}, Value{1000.0})) << "the write's values did not arrive";
-  std::this_thread::sleep_for(3000ms); // let a scan that was pending when continuous went off finish and deliver (§2b)
+  std::this_thread::sleep_for(3000ms); // let a scan that was pending when continuous went off finish and deliver
   auto const frames_after_off = recorder.frame_count();
-  std::this_thread::sleep_for(4000ms); // stopped: acquire brings no new frames (§4)
+  std::this_thread::sleep_for(4000ms); // stopped: acquire brings no new frames
   EXPECT_EQ(recorder.frame_count(), frames_after_off) << "frames come after continuous off";
   runner->close();
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.close_events >= 1; }, 5000ms)) << "close did not end the runner";
 }
 
-// Q7a (tinysa.md §2b, §5): a zero-span scan under trigger.mode normal waits for its trigger, the wait is reported as
-// busy_until(max, "waiting for trigger"), a write during the wait discards the scan, and a close during the wait returns
-// at once. The unit tests replay this session; the fixture's restore_settings writes trigger.mode auto back (§2b).
+// A zero-span scan under trigger.mode normal waits for its trigger, the wait is reported as busy_until(max, "waiting
+// for trigger"), a write during the wait discards the scan, and a close during the wait returns at once. The unit tests
+// replay this session; the fixture's restore_settings writes trigger.mode auto back.
 TEST_F(TinySaHardware, ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait) {
   open();
   auto const before = device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
@@ -1167,7 +1169,7 @@ TEST_F(TinySaHardware, ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait) {
                       {Id{"attenuation"}, before->at(4).second},
                       {Id{"sweep_time"}, before->at(5).second},
                       {Id{"trigger.mode"}, Value{"auto"}}}; // the device reports no trigger state: the restore writes auto
-  // The zero span at 100 MHz, a trigger level above every level the antenna can bring, and mode normal (§2b).
+  // The zero span at 100 MHz, a trigger level above every level the antenna can bring, and mode normal.
   expect_write_ok({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.1}},
                    {Id{"trigger.level"}, Value{60.0}}, {Id{"trigger.mode"}, Value{"normal"}}},
                   "the zero span waiting for its trigger");

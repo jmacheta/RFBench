@@ -24,7 +24,7 @@ using rfbench::server::DeviceManager;
 
 constexpr int inputs_per_manager = 2000;
 
-// The methods of doc/protocol.md with the device and measure requests the layer-2 parsers read.
+// The protocol's methods, with the device and measure requests the layer-2 parsers read.
 constexpr std::array<std::string_view, 21> methods{
     "hello", "devices.discover", "devices.list", "device.open", "device.close", "device.watch", "device.unwatch",
     "device.take_control", "device.release_control", "device.read", "device.write", "device.run", "operation.cancel",

@@ -3,8 +3,8 @@
   import type { SchemaJson } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
 
-  // Under a trace plot (doc/webui.md#layer-2): the compact provenance line of the shown frame; the shown memories are
-  // named in the line with their times. The markers read out in the plot's corner (ReadoutCorner.svelte).
+  // Under a trace plot: the compact provenance line of the shown frame; the shown memories are named in the line with
+  // their times. The markers read out in the plot's corner (ReadoutCorner.svelte).
   let { frame, schema, deviceName, memories = [] }: {
     frame: DecodedFrame | null;
     schema: SchemaJson;

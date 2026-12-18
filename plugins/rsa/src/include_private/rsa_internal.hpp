@@ -35,13 +35,13 @@ namespace v = vendor;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
-// The fixed ranges of rsa.md §2c that the library does not report: the reference level in dBm, the attenuation and the
-// plugin-side display range in dB.
+// The fixed ranges that the library does not report: the reference level in dBm, the attenuation and the plugin-side
+// display range in dB.
 constexpr double min_ref_level_dbm = -130.0;
 constexpr double max_ref_level_dbm = 30.0;
 constexpr double max_attenuation_db = 51.0;
-// The maximum safe input power of the RSA500A data sheet (rsa.md §3): +33 dBm from 20 dB attenuation up, +20 dBm below it,
-// and +13 dBm below 10 MHz whatever the attenuation.
+// The maximum safe input power of the RSA500A data sheet: +33 dBm from 20 dB attenuation up, +20 dBm below it, and +13
+// dBm below 10 MHz whatever the attenuation.
 constexpr double safe_input_high_dbm = 33.0;
 constexpr double safe_input_low_attenuation_dbm = 20.0;
 constexpr double safe_input_low_frequency_dbm = 13.0;
@@ -49,12 +49,12 @@ constexpr double safe_input_min_attenuation_db = 20.0;
 constexpr double safe_input_min_center_hz = 10e6;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
-// The axes of the position (device model §5 Position), in degrees.
+// The axes of the position, in degrees.
 constexpr double max_latitude_deg = 90.0;
 constexpr double max_longitude_deg = 180.0;
 
 // A name of one of the tables below: the id the schema shows, its label, the vendor's value and the choice's tag_value
-// ("" when the tables below do not carry one; the trigger tables do, device model §5).
+// ("" when the tables below do not carry one; the trigger tables do).
 struct Named {
   char const *id;
   char const *label;
@@ -62,7 +62,7 @@ struct Named {
   char const *tag_value = "";
 };
 
-// The FFT windows and the detectors of the schema, in schema order (rsa.md §4).
+// The FFT windows and the detectors of the schema, in schema order.
 constexpr std::array<Named, 6> windows = {{{.id = "kaiser", .label = "Kaiser", .value = v::SpectrumWindow_Kaiser},
                                            {.id = "mil_6db", .label = "MIL 6 dB", .value = v::SpectrumWindow_Mil6dB},
                                            {.id = "blackman_harris", .label = "Blackman-Harris", .value = v::SpectrumWindow_BlackmanHarris},
@@ -73,8 +73,8 @@ constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive p
                                              {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
                                              {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS},
                                              {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
-// The trigger choices of Q7h (rsa.md §4): the shared ids of device model §5 Trigger, the vendor's enum and the
-// choice's tag_value — the ids that are not a shared tag_value carry `vendor:`.
+// The trigger choices: the shared ids, the vendor's enum and the choice's tag_value — the ids that are not a shared
+// tag_value carry `vendor:`.
 constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
                                                  {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
 constexpr std::array<Named, 3> trigger_sources = {{{.id = "external", .label = "External", .value = v::TriggerSourceExternal,
@@ -89,15 +89,15 @@ constexpr std::array<Named, 3> trigger_transitions = {{{.id = "rising", .label =
                                                        {.id = "either", .label = "Either", .value = v::TriggerTransitionEither,
                                                         .tag_value = "vendor:either"}}};
 
-// The vertical units of the schema's unit.power (rsa.md §4): id, label and tag_value are the unit symbol.
+// The vertical units of the schema's unit.power: id, label and tag_value are the unit symbol.
 constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = v::SpectrumVerticalUnit_dBm, .tag_value = "dBm"},
                                          {.id = "W", .label = "W", .value = v::SpectrumVerticalUnit_Watt, .tag_value = "W"},
                                          {.id = "V", .label = "V", .value = v::SpectrumVerticalUnit_Volt, .tag_value = "V"},
                                          {.id = "A", .label = "A", .value = v::SpectrumVerticalUnit_Amp, .tag_value = "A"},
                                          {.id = "dBmV", .label = "dBmV", .value = v::SpectrumVerticalUnit_dBmV, .tag_value = "dBmV"}}};
 
-// The reference, GNSS, time and power choices of Q7i (rsa.md §4): the ids, the vendor's enum and the tag_values (the
-// ones that are no shared id carry `vendor:`).
+// The reference, GNSS, time and power choices: the ids, the vendor's enum and the tag_values (the ones that are no
+// shared id carry `vendor:`).
 constexpr std::array<Named, 4> clock_sources = {{{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
                                                  {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
                                                  {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
@@ -124,8 +124,8 @@ constexpr std::array<Named, 4> reference_time_sources = {{{.id = "none", .label 
                                                           {.id = "system", .label = "System clock", .value = v::RTSRC_SYSTEM},
                                                           {.id = "gnss", .label = "GNSS", .value = v::RTSRC_GNSS},
                                                           {.id = "user", .label = "User", .value = v::RTSRC_USER}}};
-// position.fix (device model §5 Position): `none` until a GGA sentence reports a fix quality above 0, then the NMEA
-// quality of that sentence, the value being the quality number.
+// `position.fix`: `none` until a GGA sentence reports a fix quality above 0, then the NMEA quality of that sentence,
+// the value being the quality number.
 constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fix", .value = 0, .tag_value = "none"},
                                                   {.id = "gps", .label = "GPS", .value = 1, .tag_value = "vendor:gps"},
                                                   {.id = "dgps", .label = "DGPS", .value = 2, .tag_value = "vendor:dgps"},
@@ -136,7 +136,7 @@ constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fi
                                                   {.id = "manual", .label = "Manual", .value = 7, .tag_value = "vendor:manual"},
                                                   {.id = "simulation", .label = "Simulation", .value = 8, .tag_value = "vendor:simulation"}}};
 
-// The load the levels of the linear units refer to, in ohm (rsa.md §4).
+// The load the levels of the linear units refer to, in ohm.
 constexpr double load_ohm = 50.0;
 // dBmV = dBm + 10 log10(load) + 30 dB.
 inline double dbmv_offset_db() { return (10.0 * std::log10(load_ohm)) + 30.0; }
@@ -204,21 +204,21 @@ inline std::string_view text_of(char const *field) {
   return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)};
 }
 
-// The zero span (rsa.md §4): the sweep time's range and default; the longest IQ block is 2.25 s at every bandwidth (bench).
+// The zero span: the sweep time's range and default; the longest IQ block is 2.25 s at every bandwidth (bench).
 constexpr double min_sweep_time_s = 0.001;
 constexpr double max_sweep_time_s = 2.2;
 constexpr double default_sweep_time_s = 0.1;
-// The IQ samples are volts across 50 ohm: the power of a sample is (I² + Q²) / (2 · 50) W (bench 2026-12-15, rsa.md §4).
+// The IQ samples are volts across 50 ohm: the power of a sample is (I² + Q²) / (2 · 50) W (bench 2026-12-15).
 constexpr double iq_load_ohm = 50.0;
 constexpr int min_iq_length = 2; // the shortest record the library took on the bench
-// The IQ stream (rsa.md §4 IQ mode): the rate is 56 MS/s / 2^N, N 0 to 12, and the widest bandwidth of a rate is 5/7 of it; a
-// block's timestamp counts ticks of the 112 MHz sample clock.
+// The IQ stream: the rate is 56 MS/s / 2^N, N 0 to 12, and the widest bandwidth of a rate is 5/7 of it; a block's
+// timestamp counts ticks of the 112 MHz sample clock.
 constexpr double stream_max_rate_hz = 56e6;
 constexpr int stream_rate_steps = 13;
 constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
 constexpr double stream_tick_hz = 112e6;
 
-// The vendor status sets of rsa.md §2g (library.cpp).
+// The vendor status sets (library.cpp).
 enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, rejecting, unavailable, other };
 
 [[nodiscard]] Kind classify(int status);
@@ -227,7 +227,7 @@ enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, r
 [[nodiscard]] std::string status_text(Api const &api, std::string_view function, int status);
 [[nodiscard]] device::Error status_error(Api const &api, std::string_view function, int status, device::Id id = {});
 
-// The read-back groups of rsa.md §2e: one bit per group of Gets; a read asks for the groups its ids need.
+// The read-back groups: one bit per group of Gets; a read asks for the groups its ids need.
 using GroupFlags = std::uint32_t;
 constexpr GroupFlags center_group = 1U << 0;
 constexpr GroupFlags settings_group = 1U << 1;
@@ -242,8 +242,8 @@ constexpr GroupFlags warmup_group = 1U << 9;
 constexpr GroupFlags alignment_group = 1U << 10;
 constexpr GroupFlags gnss_group = 1U << 11;
 constexpr GroupFlags trigger_group = 1U << 12;
-// Q7i: the reference source and rate, the receiver switch and satellite system, the position, the two GNSS corrections,
-// the reference time source and the power status.
+// The reference source and rate, the receiver switch and satellite system, the position, the two GNSS corrections, the
+// reference time source and the power status.
 constexpr GroupFlags clock_group = 1U << 13;
 constexpr GroupFlags receiver_group = 1U << 14;
 constexpr GroupFlags position_group = 1U << 15;
@@ -344,8 +344,8 @@ inline bool values_equal(device::Value const &first, device::Value const &second
   return true; // monostate
 }
 
-// What one GGA sentence says (NMEA 0183; rsa.md §4 Position): the fix quality, and with a fix the coordinates in degrees
-// (south and west negative), the altitude above mean sea level in m and the satellites in use.
+// What one GGA sentence says (NMEA 0183): the fix quality, and with a fix the coordinates in degrees (south and west
+// negative), the altitude above mean sea level in m and the satellites in use.
 struct Gga {
   int quality = 0;
   double latitude_deg = 0;
@@ -358,7 +358,7 @@ struct Gga {
 // for another sentence or a malformed one (nmea.cpp).
 [[nodiscard]] std::optional<Gga> parse_gga(std::string_view line);
 
-// The position the receiver reports: no value while no fix is valid (device model §5 Position).
+// The position the receiver reports: no value while no fix is valid.
 struct Position {
   int fix = 0; // the NMEA quality; 0 = none
   std::optional<double> latitude_deg;
@@ -367,7 +367,7 @@ struct Position {
   std::optional<std::int64_t> satellites;
 };
 
-// The last read-back of everything the library reports (rsa.md §2e).
+// The last read-back of everything the library reports.
 struct ReadBack {
   double center_hz = 0;
   v::Spectrum_Settings settings{};
@@ -401,19 +401,19 @@ struct ReadBack {
   bool time_aligned = false;
   v::REFTIME_SRC reference_time = v::RTSRC_NONE;
   v::POWER_INFO power{};
-  // The IQ block's settings for the zero span (rsa.md §4): the bandwidth range read at open, and the bandwidth, rate and
-  // record length the last zero-span write set.
+  // The IQ block's settings for the zero span: the bandwidth range read at open, and the bandwidth, rate and record
+  // length the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
   double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
-  // The IQ stream of the IQ mode (rsa.md §4): the bandwidth range read at open, and the bandwidth and rate the library holds.
+  // The IQ stream of the IQ mode: the bandwidth range read at open, and the bandwidth and rate the library holds.
   double stream_min_bandwidth_hz = 0;
   double stream_max_bandwidth_hz = 0;
   double stream_bandwidth_hz = 0;
   double stream_rate_hz = 0;
-  // The flags of the last frame's acqDataStatus and the event status polled after it (rsa.md §2f).
+  // The flags of the last frame's acqDataStatus and the event status polled after it.
   bool adc_overrange = false;
   bool ref_osc_unlock = false;
   bool low_supply = false;
@@ -423,13 +423,13 @@ struct ReadBack {
   bool event_1pps = false;
 };
 
-// The ids the acquisition updates by itself and reports with Sink::changed (rsa.md §2f).
+// The ids the acquisition updates by itself and reports with Sink::changed.
 constexpr std::array<char const *, 7> acquisition_flag_ids = {"status.adc_overrange", "status.ref_osc_unlock", "status.low_supply",
                                                               "status.data_lost",     "status.event_overrange", "status.event_trigger",
                                                               "status.event_1pps"};
 
-// One acquisition started and not yet delivered (rsa.md §2f): when it began on both clocks, under which settings
-// sequence, and the grid and provenance its frame carries.
+// One acquisition started and not yet delivered: when it began on both clocks, under which settings sequence, and the
+// grid and provenance its frame carries.
 struct Pending {
   SteadyTime start;
   WallTime time_start;
@@ -439,7 +439,7 @@ struct Pending {
   device::Values provenance;
   std::vector<v::SpectrumTraces> traces; // the enabled traces, trace 1 first, and the unit of their channels
   std::string unit;
-  // A zero-span acquisition (rsa.md §4) is one IQ block of iq_length samples; the frame holds the grid's count of points.
+  // A zero-span acquisition is one IQ block of iq_length samples; the frame holds the grid's count of points.
   bool zero_span = false;
   int iq_length = 0;
   std::array<v::SpectrumDetectors, 3> detectors{}; // the detector of each trace, for the reduction of the block
@@ -449,7 +449,7 @@ struct Pending {
 // What a ready wait ended with (acquire.cpp).
 enum class Wait : std::uint8_t { ready, stopped, waiting_for_trigger };
 
-// One vendor call a write sends, with the request entries it settles (rsa.md §2e step 3).
+// One vendor call a write sends, with the request entries it settles.
 enum class WriteCallKind : std::uint8_t {
   center,
   settings,
@@ -493,8 +493,8 @@ inline bool has_call(WriteCallKind kind) {
 
 // What a write accumulates as it validates, sends and reads back (write.cpp).
 struct WriteState {
-  // The working values of §2e step 1: the read-back moved by the entries before this one; a rejected sweep window
-  // goes back to the initial center and span.
+  // The working values: the read-back moved by the entries before this one; a rejected sweep window goes back to the
+  // initial center and span.
   double start_hz = 0;
   double stop_hz = 0;
   double center_hz = 0;
@@ -510,22 +510,21 @@ struct WriteState {
   v::SpectrumVerticalUnits unit = v::SpectrumVerticalUnit_dBm;
   std::array<bool, 3> trace_enabled{};
   std::array<v::SpectrumDetectors, 3> trace_detector{};
-  std::array<std::optional<std::size_t>, 3> trace_call; // the call index of traces 2 and 3 (§2e step 3)
+  std::array<std::optional<std::size_t>, 3> trace_call; // the call index of traces 2 and 3
   bool auto_attenuation = false;
   bool generator_on = false;
   std::optional<double> level_dbm;
   // One rejection message per requested entry, in request order; no value when the entry was accepted.
   std::vector<std::optional<std::string>> rejected;
-  // The vendor calls of step 3, in request order, and the indices of the sweep entries of the request.
+  // The vendor calls in request order, and the indices of the sweep entries of the request.
   std::vector<WriteCall> calls;
   std::vector<std::size_t> sweep_entries;
   // Set when the derived window fails a range check; it rejects every sweep entry and sends no sweep call.
   std::string sweep_problem;
-  bool window_coerced = false; // an edge entry collapsed the window onto the written edge (§2e)
-  bool zero_span = false;      // the working span is 0 (rsa.md §4)
+  bool window_coerced = false; // an edge entry collapsed the window onto the written edge
+  bool zero_span = false;      // the working span is 0
   bool generator_failed = false;
-  // The two shared calls of §2e step 3, created at their first entry; the indices address calls that validation does
-  // not erase.
+  // The two shared calls, created at their first entry; the indices address calls that validation does not erase.
   bool center_call = false;
   std::size_t center_call_index = 0;
   bool settings_call = false;
@@ -537,7 +536,7 @@ struct WriteState {
 };
 
 // One open analyzer. Every method runs on the runner's one thread; the only thread besides it is the detached close of
-// the destructor (§2d).
+// the destructor.
 class RsaDevice final : public device::Device {
 public:
   /**
@@ -552,7 +551,7 @@ public:
 
   /**
    * Ends the session only: the claim goes to "disconnecting" and a detached thread stops the device's own running
-   * acquisition and disconnects, so close returns at once (§2d). It switches no output off (device model §4).
+   * acquisition and disconnects, so close returns at once. It switches no output off.
    */
   ~RsaDevice() override;
   RsaDevice(RsaDevice const &) = delete;
@@ -562,8 +561,7 @@ public:
 
   /**
    * Reads the device's state after the connect: the identity, the installed functions, the limits and the whole
-   * read-back list, and builds the schema (§2d steps 5 to 11). It changes nothing — no preset, no default, no output
-   * switched off (device model §4).
+   * read-back list, and builds the schema. It changes nothing — no preset, no default, no output switched off.
    *
    * @return why the open failed, or nothing
    */
@@ -582,8 +580,8 @@ private:
 
   // The read-back (read.cpp).
   /**
-   * Calls the Gets of the groups in the order of the read-back list (§2e). An unavailable status of a GNSS Get reads
-   * as "not on".
+   * Calls the Gets of the groups in the order of the read-back list. An unavailable status of a GNSS Get reads as "not
+   * on".
    *
    * @param groups the bits of the groups to read
    *
@@ -670,20 +668,20 @@ private:
   double max_center_hz = 0;
   bool generator_installed = false;
   bool gnss_installed = false;
-  bool power_installed = false; // POWER_GetStatus answered at open (rsa.md §2d)
+  bool power_installed = false; // POWER_GetStatus answered at open
   std::string nmea_pending;     // the bytes of GNSS_GetNavMessageData after the last complete line
   device::Values acquisition_flags_reported;
 
   ReadBack read_back;
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
-  double display_range_db = 100;              // the plugin-side display range; the library has none (rsa.md §4)
+  double display_range_db = 100;              // the plugin-side display range; the library has none
   bool continuous = true;
-  bool iq_mode = false;                       // the mode is iq: the IQ stream, no spectrum (rsa.md §4)
+  bool iq_mode = false;                       // the mode is iq: the IQ stream, no spectrum
   bool streaming = false;                     // IQSTREAM_Start is in effect
   bool stream_origin_set = false;             // the timestamp of the settings sequence's first block
   std::uint64_t stream_origin_ticks = 0;
   std::uint64_t stream_origin_sequence = 0;
-  bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks (rsa.md §4)
+  bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
   bool armed = false;
   bool spectrum_enabled = false;
@@ -694,7 +692,7 @@ private:
   std::uint64_t settings_sequence = 1;
 
   std::optional<Pending> pending;
-  std::optional<device::Frame> held_frame; // a frame finished by read or run, delivered by the next acquire (§2f)
+  std::optional<device::Frame> held_frame; // a frame finished by read or run, delivered by the next acquire
   std::optional<std::chrono::steady_clock::duration> last_duration;
   std::uint64_t last_duration_sequence = 0;
   SteadyTime last_poll;

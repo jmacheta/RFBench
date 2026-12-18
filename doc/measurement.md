@@ -2,7 +2,7 @@
 
 Layer 2 computes from frames: markers, trace processing, measurements, and the [VNA formats](#vna-formats),
 [smoothing](#smoothing) and [ripple limits](#ripple-limits) of the S-parameter channels. The split between device and layer 2 is in
-[architecture](architecture.md#layer-2-measurement). It runs in the server (owner, 2026-12-13): the library `measure/`
+[architecture](architecture.md#layer-2-measurement). It runs in the server: the library `measure/`
 (`rfbench_measure`, namespace `rfbench::measure`) computes, the server keeps the state and speaks
 [the protocol](protocol.md#layer-2), the web UI shows the results ([web UI](webui.md#layer-2)). Nothing in it is
 device-specific: it reads the frame, the schema's tags and the provenance.
@@ -56,7 +56,7 @@ A trace has:
 - an **average count** — 2–10000, per trace, used by `average`;
 - a **colour slot** — the trace number: the web UI draws trace n in the n-th trace colour.
 
-The per-stream trace mode of Q6 becomes trace 1's mode: the protocol keeps `trace_mode` and `average_count` as trace 1's
+The per-stream trace mode becomes trace 1's mode: the protocol keeps `trace_mode` and `average_count` as trace 1's
 fields (doc/protocol.md#layer-2), and a request that carries them and no `traces` sets trace 1 and leaves traces 2–6
 blank.
 
@@ -353,7 +353,7 @@ a reload and a server restart, the slot does not — after a reload the user loa
   load round trip is byte-exact. It is lossless for
   the slot — the trace as delivered (float32, the x axis, the channels, the provenance and the times in the header),
   the layer-2 trace mode, the trace number and the server's group delay — so a memory survives a reload and a server
-  restart through the file; CSV and Touchstone export stay Q11. `measure.save` answers with the slot's file (base64);
+  restart through the file. `measure.save` answers with the slot's file (base64);
   `measure.load` parses the file — the mode, the trace number and the delay from the header JSON, an absent `trace`
   reading as 1 and an absent `delay` as none, the frame with the
   frame decoder — stores them
@@ -582,7 +582,7 @@ modulation depth" ([research/measurements.md](research/measurements.md)); their 
 
 A limit line is a rule evaluated on every used frame beside the markers, with a pass/fail verdict, a margin and the x
 ranges where the trace fails it — the analyzers' limit lines and limit test (the FSH's `CALC:LIM<k>` lines with their
-limit-check message, Operating Manual §3.2.8, [audit/fsh.md](audit/fsh.md); the survey's rows "Limit lines", "Relative
+limit-check message, Operating Manual §3.2.8; the survey's rows "Limit lines", "Relative
 limit lines" and "Limit lines on S-parameters", [research/measurements.md](research/measurements.md)). Up to **8 lines
 per stream**; a request with more is refused. Each line has:
 
@@ -758,7 +758,7 @@ gives the formula or the detector correction**. The formula below is ours, from 
 rule: N = P − 10·log10(RBW · ENBW ratio) + C. The correction C = 2.51 dB for a sample detector with no averaging or a
 log-domain average is the log-averaging correction — the mean of the logarithm of an exponentially distributed power sits
 2.51 dB below the logarithm of its mean — not a number the manuals state; the exact correction the device applies is
-measured against the FSH's own noise marker by the Q7k advanced-tier test (setup `fsh_input_10db`, quiet band, sample
+measured against the FSH's own noise marker by the advanced-tier test (setup `fsh_input_10db`, quiet band, sample
 and RMS detectors, [fsh.md](plugins/fsh.md) §5; on the 2026-12-14 bench −0.85 ± 1.20 dB with the sample detector and
 +0.76 ± 0.80 dB with RMS, so the 2.51 dB stands): it compares the layer-2 density with the FSH's
 `CALC:MARK1:FUNCtion:NOISe:RESult?` over pairs taken at the same frequency and settings and reports the mean and the
@@ -810,7 +810,7 @@ noise marker on a channel whose provenance the schema does not tag carries the w
 
 ## Frequency counter
 
-Q5 does not offer a frequency counter of its own: the server's interpolated peak is the marker's own x readout
+Layer 2 does not offer a frequency counter of its own: the server's interpolated peak is the marker's own x readout
 (refined by the parabola, [Markers](#markers)), and a separate field named "counter" would only repeat that readout —
 the precision a counter implies is the device's 0.1 Hz, not the trace's, so offering the trace's estimate as a counter
 would be fake precision. The counter is a device result, and the R&S FSH offers its own through the

@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-// CTest passes the rfb binary and the built web UI directory (doc/webui.md#build); the webServer serves the UI on
-// port 18080. Every wait, the test itself included, stays within 10 s.
+// CTest passes the rfb binary and the built web UI directory; the webServer serves the UI on port 18080. Every wait,
+// the test itself included, stays within 10 s.
 export default defineConfig({
   testDir: "./e2e",
   // One sim device serves every spec and control of it is exclusive, so the files run one after another.
