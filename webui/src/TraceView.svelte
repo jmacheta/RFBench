@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import uPlot from "uplot";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -236,26 +236,9 @@
 
     /** The overlay: one series per shown trace's delivered channel in its trace's colour, then the appended raw ones. */
     const overlayUnit = (): PlotUnit => {
-      const series: PlotSeries[] = [];
-      const cursor = { next: cycleStart };
-      if (header === null) {
-        series.push(...data.series.filter((candidate) => !hiddenDev.has(candidate.id))); // no processed frame: the device's channels, cycling the colours
-      } else {
-        for (const id of shown) {
-          const index = entries.findIndex((entry) => entry.id === id);
-          if (index >= 0 && data.series[index] !== undefined) {
-            series.push({ ...data.series[index], color: id });
-          }
-        }
-        for (const raw of data.series.slice(entries.length)) {
-          if (hiddenDev.has(raw.id)) {
-            continue;
-          }
-          series.push({ ...raw, color: cursor.next });
-          cursor.next = (cursor.next % 6) + 1;
-        }
-      }
-      series.push(...memorySeries(cursor)); // drawn without a processed frame too: the memories need no measure header
+      const selection = overlaySelection(data, header, shown, hiddenDev, cycleStart);
+      const series = selection.series;
+      series.push(...memorySeries({ next: selection.next })); // drawn without a processed frame too: the memories need no measure header
       series.push(...limitSeries(() => true)); // the overlay draws every shown line
       const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
       return {

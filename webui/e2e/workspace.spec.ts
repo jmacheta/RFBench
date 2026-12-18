@@ -254,7 +254,7 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   await preset(page, "2×2");
   await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const file = await download;
   const text = await (await import("node:fs/promises")).readFile((await file.path())!, "utf8");
   const exported = JSON.parse(text);
@@ -276,7 +276,7 @@ test("a tile whose view its stream does not offer takes a view that does", async
   await preset(page, "2×2");
   await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
   const edited = { ...exported, tabs: [{ name: "Stale", root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };

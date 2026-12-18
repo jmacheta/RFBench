@@ -5,6 +5,7 @@
  * from the schema and merged into every send.
  */
 
+import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
 import {
   activeMarker,
@@ -30,15 +31,9 @@ import type { DeviceSession } from "./session.svelte";
 /** The memory files of one stream, per slot; a slot without a file holds none. */
 type SlotFiles = Record<string, DecodedFrame | undefined>;
 
-// ponytail: a download is an anchor click; the browser keeps no copy of the file
+// The base64 becomes a Blob; the click and the deferred revoke live in lib/download.
 function download(base64: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([decodeBytes(base64).buffer as ArrayBuffer]));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  // The URL lives until the next task: Firefox and Safari read the blob after the click returns.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
 }
 
 /** The settings of a stream nobody changed yet: no server trace, the device's traces derived from the schema. */
