@@ -25,6 +25,22 @@ fixed on the spot: they go to the reviewer for a decision. Runs between larger s
 Only the steps that are not done are listed; each stands alone: what is to be built, its dependencies on other open
 steps and its open questions.
 
+### Waterfall for several channels
+
+The waterfall draws every channel of a multi-channel stream (today the first channel only), with the channel shown in
+its legend and readout. No hardware needed (the sim).
+
+### FSH network analyzer: scalar formats and trace mathematics
+
+The FSH's scalar transmission and reflection measurements and its trace mathematics (`CALC:MATH`, memory) in the
+network analyzer mode, beside the vector `s_parameters` stream; the device's calibration is still never run or written.
+Needs the FSH.
+
+### LimeSDR MIMO
+
+Both LimeSDR receive channels at once as one stream with two channels. A first implementation with unit tests on the
+fake; verified on the LimeSDR when it is attached again.
+
 ### P5g — Data path throughput
 
 A benchmark executable (`bench/`, not in CTest by default) drives the sim's `iq` stream, the LimeSDR's and a large trace
@@ -189,5 +205,4 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - Two RSA hardware-test deadlines set by a review are not yet run on the device.
 - The `device.max_input_level` of the real devices (the RSA and the FSH follow the attenuation) is not yet seen on the
   hardware.
-- The waterfall draws the first channel only.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.
