@@ -880,7 +880,9 @@ Result<void> FshDevice::acquire_nan_continuous(Sink &sink) {
   // The setup the flow needs, written unchecked when the watch starts.
   std::ignore = scpi.write("FORM ASC");
   real32 = false; // the flag mirrors the format last sent
-  std::ignore = scpi.write("SOUR:TG:AUTO ON");
+  if (auto const ok = ensure_tg_auto(); !ok.has_value()) {
+    return fail_acquire(ok.error(), sink);
+  }
   std::ignore = scpi.write("MEAS:FORM MPH");
   for (;;) {
     if (auto const stop = continuous_stop(sink); stop.has_value()) {
@@ -989,7 +991,9 @@ Result<void> FshDevice::start_nan_measurement(Sink &sink) {
   // one keeps the state it holds.
   std::ignore = scpi.write("FORM ASC");
   real32 = false; // the flag mirrors the format last sent
-  std::ignore = scpi.write("SOUR:TG:AUTO ON");
+  if (auto const ok = ensure_tg_auto(); !ok.has_value()) {
+    return ok;
+  }
   std::ignore = scpi.write("MEAS:FORM MPH");
   std::ignore = scpi.write("INIT:CONT OFF");
   if (auto const sent = scpi.write("*CLS;:INIT;*OPC"); !sent.has_value()) {
@@ -1015,6 +1019,37 @@ Result<void> FshDevice::start_nan_measurement(Sink &sink) {
   awaiting = Await::none;
   reply.reset();
   sink.report(0, "sweep");
+  return {};
+}
+
+/**
+ * Keeps the tracking generator tracking without moving the user's window: `SOUR:TG:AUTO?` answers `1` when the
+ * generator tracks and `0` when it does not, and `SOUR:TG:AUTO ON` is written only when it does not. That write
+ * re-derives the window, so the window the settings copy holds goes back after it (`FREQ:STAR`, `FREQ:STOP`) and
+ * the settings query reads back what the device holds.
+ *
+ * @return an error when the settings cannot be read back or the FSH does not hold the window
+ */
+Result<void> FshDevice::ensure_tg_auto() {
+  auto const reply = scpi.query("SOUR:TG:AUTO?");
+  if (reply.has_value() && trim(*reply) == "1") {
+    return {}; // the generator tracks; the write would move the window
+  }
+  std::ignore = scpi.write("SOUR:TG:AUTO ON");
+  auto const center_hz = nan_settings.center_hz;
+  auto const span_hz = nan_settings.span_hz;
+  std::ignore = scpi.write("FREQ:STAR " + format("%.0f", center_hz - (span_hz / 2)));
+  std::ignore = scpi.write("FREQ:STOP " + format("%.0f", center_hz + (span_hz / 2)));
+  if (auto const ok = read_nan_settings(); !ok.has_value()) {
+    return ok;
+  }
+  if (!same_value(Value{center_hz}, Value{nan_settings.center_hz}) ||
+      !same_value(Value{span_hz}, Value{nan_settings.span_hz})) {
+    return std::unexpected(device_error("the FSH did not hold the window back after the tracking generator's auto write: " +
+                        std::to_string(center_hz) + " Hz center and " + std::to_string(span_hz) + " Hz span asked, " +
+                        std::to_string(nan_settings.center_hz) + " Hz center and " + std::to_string(nan_settings.span_hz) +
+                        " Hz span held"));
+  }
   return {};
 }
 

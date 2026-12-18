@@ -390,7 +390,11 @@ protected:
     if (!report.has_value()) {
       return {};
     }
-    EXPECT_LT(seconds_since(start), 15.0) << what << ": a write takes more than 15 s";
+    // A mode write switches the instrument's mode: the bench's switch takes up to 13.3 s and the plugin's
+    // mode-switch limit is 18 s; every other write is a settings write.
+    bool const mode_write = std::ranges::any_of(changes, [](auto const &entry) { return entry.first == Id{"mode"}; });
+    EXPECT_LT(seconds_since(start), mode_write ? 18.0 : 15.0)
+        << what << (mode_write ? ": a mode write takes more than 18 s" : ": a write takes more than 15 s");
     for (auto const &result : report->results) {
       std::println("[M] {:<28} {:<26} {:<8} -> {} {}", what, result.id, std::string{outcome_name(result.outcome)}, show(result.value),
                    result.message);

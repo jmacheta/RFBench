@@ -448,6 +448,11 @@ struct FakeState {
   std::map<std::string, std::string> answers; // the reply by command, with its newline
   bool real32 = false;
   std::deque<std::string> trace1_script; // replies TRAC:DATA? TRACE1 gives before the default one, with newlines
+  std::string tg_auto = "1";             // what SOUR:TG:AUTO? answers: the generator tracks
+  bool tg_auto_rederives_window = false; // SOUR:TG:AUTO ON and the window writes move the window, as the bench's device does
+  bool refuse_window_writes = false;     // the FREQ:STAR/FREQ:STOP writes change nothing the fake holds
+  double nan_start_hz = 950e6;           // the window the settings query answers
+  double nan_stop_hz = 1.05e9;
 };
 
 // 631 values of one text, comma separated, as the ASCII trace answers.
@@ -494,10 +499,41 @@ public:
       }
     } else if (line == "TRAC:DATA? TRACE2") {
       replies.push_back(ascii_trace("0"));
+    } else if (line == "SOUR:TG:AUTO?") {
+      replies.push_back(state->tg_auto + "\n");
+    } else if (line == "SOUR:TG:AUTO ON") {
+      state->tg_auto = "1";
+      if (state->tg_auto_rederives_window) {
+        // The window the bench's device re-derives to on the write (probe 2026-12-18).
+        state->nan_start_hz = 949990700.0;
+        state->nan_stop_hz = 1050009000.0;
+        refresh_nan_window();
+      }
+    } else if (state->tg_auto_rederives_window && line.starts_with("FREQ:STAR ")) {
+      if (!state->refuse_window_writes) {
+        state->nan_start_hz = std::stod(line.substr(10));
+        refresh_nan_window();
+      }
+    } else if (state->tg_auto_rederives_window && line.starts_with("FREQ:STOP ")) {
+      if (!state->refuse_window_writes) {
+        state->nan_stop_hz = std::stod(line.substr(10));
+        refresh_nan_window();
+      }
     } else if (auto const found = state->answers.find(line); found != state->answers.end()) {
       replies.push_back(found->second);
     }
     return {};
+  }
+
+  // The settings answers follow the window the fake holds, so a read-back sees what the writes left.
+  void refresh_nan_window() {
+    std::string const fields = std::to_string((state->nan_start_hz + state->nan_stop_hz) / 2) + ";" +
+                               std::to_string(state->nan_stop_hz - state->nan_start_hz) +
+                               ";10000.000000;0.010000;1;1;WRIT;S12;-20.000000;0;1\n";
+    state->answers[std::string{nan_settings_query_text}.substr(0, std::string_view{nan_settings_query_text}.size() - 1)] =
+        fields;
+    state->answers[std::string{nan_status_poll_text}.substr(0, std::string_view{nan_status_poll_text}.size() - 1)] =
+        "0;0;" + fields;
   }
   transport::Result<std::string> read_until(std::string_view /*delimiter*/, std::chrono::milliseconds timeout) override {
     if (replies.empty()) {
@@ -3348,13 +3384,13 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   auto const done1 = session.device().acquire(sink1);
   ASSERT_TRUE(done1.has_value()) << done1.error().message;
   auto const sent1 = session.log().writes_from(mark1);
-  ASSERT_GE(sent1.size(), 19U);
+  ASSERT_GE(sent1.size(), 18U);
   EXPECT_EQ(sent1[0], "INST?\n") << "the call checks the mode first";
   EXPECT_EQ(sent1[1], nan_settings_query_text) << "the status poll when due: the settings query and the two power queries";
   EXPECT_EQ(sent1[2], "SYST:POW:SOUR?\n");
   EXPECT_EQ(sent1[3], "SYST:POW:STAT?\n");
   EXPECT_EQ(sent1[4], "FORM ASC\n") << "the setup the flow needs, written unchecked";
-  EXPECT_EQ(sent1[5], "SOUR:TG:AUTO ON\n");
+  EXPECT_EQ(sent1[5], "SOUR:TG:AUTO?\n") << "the query says whether the tracking generator tracks";
   EXPECT_EQ(sent1[6], "MEAS:FORM MPH\n");
   EXPECT_EQ(sent1[7], "INIT:CONT OFF\n");
   EXPECT_EQ(sent1[8], "*CLS;:INIT;*OPC\n");
@@ -3425,7 +3461,7 @@ TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   ASSERT_GE(sent3.size(), 14U);
   EXPECT_EQ(sent3[0], "INST?\n") << "the call checks the mode first";
   EXPECT_EQ(sent3[1], "FORM ASC\n");
-  EXPECT_EQ(sent3[2], "SOUR:TG:AUTO ON\n");
+  EXPECT_EQ(sent3[2], "SOUR:TG:AUTO?\n") << "the query says whether the tracking generator tracks";
   EXPECT_EQ(sent3[3], "MEAS:FORM MPH\n");
   EXPECT_EQ(sent3[4], nan_status_poll_text) << "the 13-value poll, due at once";
   EXPECT_EQ(sent3[5], "INIT:CONT ON\n");
@@ -3490,6 +3526,99 @@ TEST(Fsh, ANetworkAnalyzerWatchAsksAgainAfterAShortTraceReply) {
   ASSERT_EQ(data.size(), 631U);
   EXPECT_EQ(session.log().count_writes("TRAC:DATA? TRACE1\n", "", mark), 2) << "the short reply was asked again";
   EXPECT_EQ(session.log().count_writes("TRAC:DATA? TRACE2\n", "", mark), 1);
+}
+
+// The tracking generator's auto write re-derives the window, as the bench's device does it on every write; the
+// measurement still runs under the window the user set: the query says the generator does not track, the write
+// runs, the window goes back before the sweep and the frame carries it.
+TEST(Fsh, ANetworkAnalyzerMeasurementKeepsTheWrittenWindowWhenTheTrackingGeneratorWriteReDerivesIt) {
+  auto state = fake_state();
+  state->tg_auto = "0";
+  state->tg_auto_rederives_window = true;
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  session.write(standard_nan_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  auto const mark = session.log().size();
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &grid = std::get<Grid>(frames[0].x.points);
+  EXPECT_DOUBLE_EQ(grid.start, 950e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
+  // The device holds the window the user set: the re-derivation went back before the sweep.
+  auto const after = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  ASSERT_NE(find(after, "sweep.start"), nullptr);
+  ASSERT_NE(find(after, "sweep.stop"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.start")), 950e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.stop")), 1.05e9);
+  auto const sent = session.log().writes_from(mark);
+  ASSERT_GE(sent.size(), 10U);
+  EXPECT_EQ(sent[0], "INST?\n") << "the call checks the mode first";
+  EXPECT_EQ(sent[1], "FORM ASC\n");
+  EXPECT_EQ(sent[2], "SOUR:TG:AUTO?\n") << "the query says whether the generator tracks";
+  EXPECT_EQ(sent[3], "SOUR:TG:AUTO ON\n") << "the generator does not track: the write runs";
+  EXPECT_EQ(sent[4], "FREQ:STAR 950000000\n") << "the window the user set goes back";
+  EXPECT_EQ(sent[5], "FREQ:STOP 1050000000\n");
+  EXPECT_EQ(sent[6], nan_settings_query_text) << "the settings are read back before the sweep";
+  EXPECT_EQ(sent[7], "MEAS:FORM MPH\n");
+  EXPECT_EQ(sent[8], "INIT:CONT OFF\n");
+  EXPECT_EQ(sent[9], "*CLS;:INIT;*OPC\n");
+}
+
+// The generator already tracks: every measurement queries it and none writes SOUR:TG:AUTO ON, whose write would
+// move the window.
+TEST(Fsh, ANetworkAnalyzerMeasurementsSkipTheTrackingGeneratorWriteWhenItAlreadyTracks) {
+  auto state = fake_state();
+  state->tg_auto_rederives_window = true; // if a write ran, the window would move and the read below would show it
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  session.write(standard_nan_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  for (int measurement = 0; measurement < 2; ++measurement) {
+    auto const mark = session.log().size();
+    ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+    auto sink = session.fresh_sink();
+    sink.idle_after_frames(1);
+    auto const done = session.device().acquire(sink);
+    ASSERT_TRUE(done.has_value()) << done.error().message;
+    ASSERT_EQ(sink.frames().size(), 1U);
+    EXPECT_EQ(session.log().count_writes("SOUR:TG:AUTO?\n", "", mark), 1) << "every measurement queries the generator";
+    EXPECT_EQ(session.log().count_writes("SOUR:TG:AUTO ON\n", "", mark), 0) << "the generator tracks: no write";
+  }
+  auto const after = session.read({Id{"sweep.start"}, Id{"sweep.stop"}});
+  ASSERT_NE(find(after, "sweep.start"), nullptr);
+  ASSERT_NE(find(after, "sweep.stop"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.start")), 950e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(after, "sweep.stop")), 1.05e9);
+}
+
+// The tracking generator's auto write re-derives the window and the FSH does not hold the window back: the
+// measurement fails with a device error naming the window instead of running under a window it did not set.
+TEST(Fsh, ANetworkAnalyzerMeasurementFailsWhenTheFSHDoesNotHoldTheWindowBack) {
+  auto state = fake_state();
+  state->tg_auto = "0";
+  state->tg_auto_rederives_window = true;
+  state->refuse_window_writes = true; // the restore writes change nothing the fake holds
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});
+  session.write(standard_nan_write());
+  session.write({{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  auto const done = session.device().acquire(sink);
+  ASSERT_FALSE(done.has_value());
+  EXPECT_EQ(done.error().code, Code::device_error);
+  EXPECT_NE(done.error().message.find("did not hold the window back"), std::string::npos) << done.error().message;
+  EXPECT_EQ(sink.frames().size(), 0U) << "no frame under a window the device did not hold";
 }
 
 // ---- the mode flows on a scripted FSH ----
@@ -3640,7 +3769,7 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
   std::vector<std::string> const exact{"*IDN?", "*OPT?", "*CLS", "INST?", "INST SAN", "INST NAN", "INIT:CONT OFF", "INIT:CONT ON",
                                        "FORM ASC", "FORM REAL,32", "FREQ:MODE SWE", "TRIG:SOUR IMM",
                                        "*CLS;:INIT;*OPC", "*ESR?", "STAT:QUES?;:STAT:QUES:POW?", "TRAC:DATA? TRACE1", "TRAC:DATA? TRACE2",
-                                       "CAL:STAT?", "MEAS:FORM MPH", "SOUR:TG:AUTO ON", "ABOR",
+                                       "CAL:STAT?", "MEAS:FORM MPH", "SOUR:TG:AUTO?", "SOUR:TG:AUTO ON", "ABOR",
                                        "SYST:POW:SOUR?", "SYST:POW:STAT?", "SYST:ERR?",
                                        "MMEM:CDIR?", "MMEM:CAT?", "CORR:TRAN1:SEL?", "CORR:TRAN2:SEL?",
                                        "CORR:TRAN1:STAT?", "CORR:TRAN2:STAT?",
@@ -3682,8 +3811,10 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
       bool const known = std::ranges::find(exact, command) != exact.end() ||
                          std::ranges::any_of(with_argument, [&](auto const &prefix) { return command.starts_with(prefix) && command.size() > prefix.size(); });
       EXPECT_TRUE(known) << entry.path().filename() << " sends '" << command << "'";
-      // The tracking generator's two commands are the exception to the never-send list.
-      bool const tg_command = command.starts_with("SOUR:TG:POW ") || command.starts_with("SOUR:TG:AUTO ON");
+      // The tracking generator's commands are the exception to the never-send list: the level write, the auto
+      // write and the auto query, which reads the state the write would change.
+      bool const tg_command =
+          command.starts_with("SOUR:TG:POW ") || command.starts_with("SOUR:TG:AUTO ON") || command == "SOUR:TG:AUTO?";
       for (auto const *never : {"*RST", "SYST:PRES", "SYST:COMM"}) {
         EXPECT_FALSE(command.starts_with(never)) << "a forbidden command: " << command;
       }
