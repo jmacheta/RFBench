@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Linux x86_64, GCC 14 or newer (CI: 14, the bench machine: 16; code must build with 14), CMake ≥ 3.30, Ninja. The web UI needs Node.js ≥ 22. Dependencies are fetched by CPM into `.cpm-cache/`;
+Linux x86_64, GCC 15 or newer (CI: the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain), the bench machine: 16; code must build with both), CMake ≥ 3.30, Ninja. The web UI needs Node.js ≥ 22. Dependencies are fetched by CPM into `.cpm-cache/`;
 a package one project uses is declared in that project's `CMakeLists.txt`, one several use in `cmake/requirements.cmake` ([architecture §Project layout](../architecture.md#project-layout)).
 
 ## Commands

@@ -1,6 +1,8 @@
 // TcpSocket on POSIX: a non-blocking socket without Nagle's delay, poll for the timeouts.
 #include <array>
 #include <cerrno>
+#include <chrono>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -49,34 +51,50 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
   }
   std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> const addresses{found, ::freeaddrinfo};
   std::string const where = host + ":" + std::to_string(port);
-  int const descriptor = ::socket(found->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if(descriptor < 0) {
-    return posix::system_error("socket");
+  // Connects to one address in the time left; a host name can resolve to an IPv6 address the service does not listen on.
+  auto const connect_to = [&where](addrinfo const &address, std::chrono::milliseconds left) -> Result<std::unique_ptr<Impl>> {
+    int const descriptor = ::socket(address.ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if(descriptor < 0) {
+      return posix::system_error("socket");
+    }
+    auto impl = std::make_unique<Impl>(descriptor); // closes the socket on every error return below
+    int const nodelay = 1;
+    if(::setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) != 0) {
+      return posix::system_error("configure the connection to " + where);
+    }
+    if(::connect(descriptor, address.ai_addr, address.ai_addrlen) != 0) {
+      if(errno != EINPROGRESS) {
+        return posix::system_error("connect to " + where);
+      }
+      auto const ready = posix::wait_for(descriptor, POLLOUT, left);
+      if(!ready.has_value()) {
+        return std::unexpected{ready.error()};
+      }
+      if(!ready.value()) {
+        return std::unexpected{Error{.status = Status::timeout, .message = where + " does not answer"}};
+      }
+      int code = 0;
+      socklen_t size = sizeof(code);
+      if(::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
+        errno = code;
+        return posix::system_error("connect to " + where);
+      }
+    }
+    return impl;
+  };
+  auto const deadline = std::chrono::steady_clock::now() + timeout;
+  Result<std::unique_ptr<Impl>> connected = std::unexpected{Error{.status = Status::timeout, .message = where + " does not answer"}};
+  for(addrinfo const *address = found; address != nullptr; address = address->ai_next) {
+    auto const left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+    if(left <= std::chrono::milliseconds::zero()) {
+      break;
+    }
+    connected = connect_to(*address, left);
+    if(connected.has_value()) {
+      return TcpSocket{std::move(connected.value())};
+    }
   }
-  auto impl = std::make_unique<Impl>(descriptor); // closes the socket on every return below
-  int const nodelay = 1;
-  if(::setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) != 0) {
-    return posix::system_error("configure the connection to " + where);
-  }
-  if(::connect(descriptor, found->ai_addr, found->ai_addrlen) != 0) {
-    if(errno != EINPROGRESS) {
-      return posix::system_error("connect to " + where);
-    }
-    auto const ready = posix::wait_for(descriptor, POLLOUT, timeout);
-    if(!ready.has_value()) {
-      return std::unexpected{ready.error()};
-    }
-    if(!ready.value()) {
-      return std::unexpected{Error{.status = Status::timeout, .message = where + " does not answer"}};
-    }
-    int code = 0;
-    socklen_t size = sizeof(code);
-    if(::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) != 0 || code != 0) {
-      errno = code;
-      return posix::system_error("connect to " + where);
-    }
-  }
-  return TcpSocket{std::move(impl)};
+  return std::unexpected{connected.error()};
 }
 
 Result<void> TcpSocket::write(std::string_view data) {

@@ -41,10 +41,10 @@ test("two tiles of one device: take control from the card, write RBW there, both
   await expect(scope.getByRole("button", { name: "Release control" })).toBeVisible();
   await expect(page.locator("section.tile .in-control")).toHaveCount(2);
   await writeRbw(page, "sim:analyzer", "3000");
-  await expect(await boxOf(page, "RBW", scope)).toEqual({ value: "3", unit: "kHz" });
+  await expect.poll(() => boxOf(page, "RBW", scope)).toEqual({ value: "3", unit: "kHz" });
   await tiles(page).nth(0).click();
   await showRail(page); // the tile press hid the rail again
-  await expect(await boxOf(page, "RBW", scope)).toEqual({ value: "3", unit: "kHz" });
+  await expect.poll(() => boxOf(page, "RBW", scope)).toEqual({ value: "3", unit: "kHz" });
   // RBW auto goes back on: the sim is shared with the other specs.
   await scope.getByLabel("RBW auto").click();
   await expect(scope.getByLabel("RBW auto")).toBeChecked();
@@ -77,8 +77,8 @@ test("a mixed tab: the ring follows the focused tile and control stays on its ca
     await expect(tiles(page).nth(0).locator(".in-control")).toHaveCount(0);
     const before = await rbwOf(page, first);
     await writeRbw(page, "sim:analyzer?seed=3", "3000");
-    await expect(await boxOf(page, "RBW", card(page, "sim:analyzer?seed=3"))).toEqual({ value: "3", unit: "kHz" });
-    expect(await rbwOf(page, second)).toBe(3000);
+    await expect.poll(() => boxOf(page, "RBW", card(page, "sim:analyzer?seed=3"))).toEqual({ value: "3", unit: "kHz" });
+    await expect.poll(() => rbwOf(page, second)).toBe(3000);
     expect(await rbwOf(page, first)).toBe(before);
     await page.screenshot({ path: "test-results/control-tile2-in-control-1920x1080.png" });
     await openGroup(page, "Frequency", card(page, "sim:analyzer?seed=3"));
