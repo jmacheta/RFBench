@@ -149,16 +149,23 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
-  (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). Its canvas has one canvas pixel per device pixel across and as many
-  rows as the tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto
-  itself. A row is the first channel resampled to the width (the maximum of the bins in a pixel), coloured by the palette
-  between two levels, with a colour bar and the x window's two ends under it. A change of the x window (unit, first or last
-  value, point count) or of the canvas size clears it. It greys while the shown frame is stale. The canvas keeps the trace
-  view's left margin and right margin (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of
-  equal width lines up with its plot area. The Display button of the tile opens a popup with the tile's settings: follow the
-  level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the row count
-  (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level axis item
-  below when the device has no level tags.
+  (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). It draws one waterfall per channel of the stream, stacked
+  vertically in the tile at equal heights, each labelled with the channel's name as the trace legend names it; a
+  single-channel stream shows no label strip. A tile too short for all of them keeps a minimum height of 120 px per
+  waterfall and the stack scrolls. Every canvas has one canvas pixel per device pixel across and as many rows as the
+  tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto itself.
+  A row is that channel resampled to the width (the maximum of the bins in a pixel), coloured by the palette between two
+  levels; every channel of the tile draws with one shared level scale and palette, with the colour bar and the x window's
+  two ends under the stack. A change of the x window (unit, first or last value, point count) or of the canvas size
+  clears it. It greys while the shown frame is stale. The canvases keep the trace view's left margin and right margin
+  (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of equal width lines up with its
+  plot area. The Display button of the tile opens a popup with the tile's settings, which every channel draws with:
+  follow the level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the
+  row count (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level
+  axis item below when the device has no level tags. Under the cursor a readout names the channel, the frequency of the
+  bin the column's maximum came from, the time of the row's frame and the row's own level — the resampled value its
+  pixels were coloured from, so a level outside the scale reads back its true one; it follows the rows that scroll under
+  the pointer and shows only where a drawn row is.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
@@ -571,7 +578,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change, the `limits` and `ripple` verdicts show without a hold), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
-  the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
+  the window key, the tile settings with their defaults and limits, the palettes, the row ring of the cursor's readout,
+  the canvas cell under a pointer, the frequency a column marks — the x of the bin its maximum came from — and the
+  readout's text),
+  `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
   Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
   `lib/fixtures/`, that every parameter and action lands in exactly one chip; `name.test.ts` the display name (label with the
@@ -607,7 +617,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
   frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the "2 stacked" preset shows the canvas aligned to the plot area, rows fill it with more than one colour, a
   reload keeps it, the "1" preset hides it, a span write clears it, the Display popup sets rows, palette and scale and a
-  reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made;
+  reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made; on the sim with its
+  second trace enabled, one labelled waterfall per channel at equal heights, a tile too short for them keeping the
+  minimum height per waterfall and scrolling, both filling with colours, the cursor readout naming the channel it stands
+  on, naming the true level of a pixel clamped outside the scale and keeping the same level over a stopped row when the
+  palette changes, and the screenshots `test-results/waterfall-channels-light.png` and `-dark.png`;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
   two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with

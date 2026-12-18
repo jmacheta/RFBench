@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { colorIndex, colorRow, palette, palette_size, palettes, resampleMax, rows_limits, waterfallSettings, windowKey } from "./waterfall";
+import {
+  colorIndex,
+  colorRow,
+  cursorCell,
+  cursorFrequency,
+  cursorText,
+  palette,
+  palette_size,
+  palettes,
+  pushRow,
+  resampleMax,
+  rowClock,
+  rows_limits,
+  waterfallSettings,
+  windowKey,
+  type WaterfallRow,
+} from "./waterfall";
 
 describe("colorIndex", () => {
   it("maps the axis bottom..top onto the whole palette", () => {
@@ -99,3 +115,80 @@ describe("palettes", () => {
     expect(row[0]).toBe(palettes.gray[255]);
   });
 });
+
+describe("pushRow", () => {
+  const row = (time: string): WaterfallRow => ({ time, unit: "dBm", levels: Float32Array.from([-120]) });
+  it("keeps the newest row first and trims the ring to the limit", () => {
+    const ring: WaterfallRow[] = [];
+    pushRow(ring, row("a"), 3);
+    pushRow(ring, row("b"), 3);
+    expect(ring.map((entry) => entry.time)).toEqual(["b", "a"]);
+    pushRow(ring, row("c"), 3);
+    pushRow(ring, row("d"), 3);
+    expect(ring.map((entry) => entry.time)).toEqual(["d", "c", "b"]);
+  });
+});
+
+describe("cursorCell", () => {
+  it("maps a pointer position onto the canvas cell of a drawn row", () => {
+    // A 200×100 CSS canvas of 400×200 pixels: the pointer at (100, 50) stands on column 200, row 100.
+    expect(cursorCell(100, 50, 200, 100, 400, 200, 200)).toEqual({ col: 200, row: 100 });
+  });
+  it("is null where no drawn row is", () => {
+    expect(cursorCell(100, 90, 200, 100, 400, 200, 50)).toBeNull(); // row 180 of 50 drawn rows
+    expect(cursorCell(100, 25, 200, 100, 400, 200, 50)).toBeNull(); // row 50: the first row without data
+    expect(cursorCell(100, 50, 200, 100, 400, 200, 0)).toBeNull();
+  });
+  it("is null for a canvas without a size", () => {
+    expect(cursorCell(10, 10, 0, 100, 400, 200, 10)).toBeNull();
+    expect(cursorCell(10, 10, 200, 100, 0, 200, 10)).toBeNull();
+  });
+  it("clamps the column inside the canvas", () => {
+    expect(cursorCell(200, 10, 200, 100, 400, 200, 200)?.col).toBe(399);
+    expect(cursorCell(-5, 10, 200, 100, 400, 200, 200)?.col).toBe(0);
+  });
+});
+
+describe("cursorFrequency", () => {
+  it("names the x of the bin the column's maximum came from", () => {
+    // 4 bins over 2 columns: column 0 covers bins 0..1, column 1 covers bins 2..3.
+    const x = [88, 98, 108, 118];
+    const values = [-100, -50, -60, -70];
+    expect(cursorFrequency(0, 2, 4, x, values)).toBe(98);
+    expect(cursorFrequency(1, 2, 4, x, values)).toBe(108);
+  });
+  it("maps several columns onto one bin when the trace is shorter than the canvas", () => {
+    // 2 bins over 6 columns: columns 0..2 cover bin 0, columns 3..5 cover bin 1.
+    const x = [10, 20];
+    const values = [-30, -40];
+    expect(cursorFrequency(0, 6, 2, x, values)).toBe(10);
+    expect(cursorFrequency(2, 6, 2, x, values)).toBe(10);
+    expect(cursorFrequency(3, 6, 2, x, values)).toBe(20);
+    expect(cursorFrequency(5, 6, 2, x, values)).toBe(20);
+  });
+  it("takes the first bin on a tie and keeps a column without numbers in its range", () => {
+    expect(cursorFrequency(0, 1, 2, [7, 8], [-5, -5])).toBe(7);
+    expect(cursorFrequency(0, 1, 2, [7, 8], [Number.NaN, Number.NaN])).toBe(7);
+  });
+});
+
+describe("rowClock", () => {
+  it("shows a valid date as its clock time", () => {
+    expect(rowClock("2026-12-13T10:20:30.500Z")).toMatch(/^\d\d:\d\d:\d\d$/);
+  });
+  it("shows nothing for a text that is no date", () => {
+    expect(rowClock("")).toBe("");
+    expect(rowClock("not a date")).toBe("");
+  });
+});
+
+describe("cursorText", () => {
+  it("names the channel, the frequency, the time and the level", () => {
+    const text = cursorText("trace[2]", 98.5, "MHz", "2026-12-13T10:20:30.500Z", -72.25, "dBm");
+    expect(text).toMatch(/^trace\[2\] · 98\.5 MHz · \d\d:\d\d:\d\d · -72\.25 dBm$/);
+  });
+  it("leaves the time out when the row carries no valid one", () => {
+    expect(cursorText("trace[1]", 100, "MHz", "", -30, "dBm")).toBe("trace[1] · 100 MHz · -30 dBm");
+  });
+});
+

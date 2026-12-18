@@ -25,11 +25,6 @@ fixed on the spot: they go to the reviewer for a decision. Runs between larger s
 Only the steps that are not done are listed; each stands alone: what is to be built, its dependencies on other open
 steps and its open questions.
 
-### Waterfall for several channels
-
-The waterfall draws every channel of a multi-channel stream (today the first channel only), with the channel shown in
-its legend and readout. No hardware needed (the sim).
-
 ### FSH network analyzer: scalar formats and trace mathematics
 
 The FSH's scalar transmission and reflection measurements and its trace mathematics (`CALC:MATH`, memory) in the
