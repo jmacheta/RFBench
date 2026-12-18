@@ -46,8 +46,8 @@
     };
   });
 
-  // The hash `#/device/<id>` is the whole router; the {#key} on the screen makes a hash
-  // change from one device to another recreate it, so its watch follows the new id.
+  // The hash `#/device/<id>` is the whole router; the {#key} on the screen makes a hash change from one device to
+  // another recreate it, so its watch follows the new id.
   const deviceId = $derived(
     route.startsWith("#/device/") ? decodeURIComponent(route.slice("#/device/".length)) : null,
   );

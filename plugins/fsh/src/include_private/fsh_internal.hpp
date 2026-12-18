@@ -45,9 +45,9 @@ constexpr std::int64_t trace_points = 631;
 // The longest wait without a stop check; an awaited reply older than this is abandoned.
 constexpr auto slice = std::chrono::milliseconds(50);
 constexpr auto reply_limit = std::chrono::milliseconds(5000);
-// The sweep polls: *ESR? every 20 ms and a progress report every 200 ms, the estimate T adds 0.3 s to
-// every sweep, and the progress never reaches 1 before the frame or the result; the error bits are *ESR? query,
-// device, execution and command error.
+// The sweep polls: *ESR? every 20 ms and a progress report every 200 ms, the estimate T adds 0.3 s to every sweep, and
+// the progress never reaches 1 before the frame or the result; the error bits are *ESR? query, device, execution and
+// command error.
 constexpr auto poll_interval = std::chrono::milliseconds(20);
 constexpr auto progress_interval = std::chrono::milliseconds(200);
 constexpr unsigned error_bits = 0x3CU;
@@ -65,20 +65,20 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 5> detectors
     {{"APE", "auto_peak"}, {"POS", "peak"}, {"NEG", "neg_peak"}, {"SAMP", "sample"}, {"RMS", "rms"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trace_modes{
     {{"WRIT", "clear_write"}, {"MAXH", "max_hold"}, {"MINH", "min_hold"}, {"AVER", "average"}}};
-// The trigger source, slope and reference source as the manual spells them, with the id the schema shows;
-// the bench refuses VID outside zero span, where the instrument answers -221 and the entry is rejected.
+// The trigger source, slope and reference source as the manual spells them, with the id the schema shows; the bench
+// refuses VID outside zero span, where the instrument answers -221 and the entry is rejected.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 4> trigger_sources{
     {{"IMM", "free_run"}, {"EXT", "external"}, {"INT", "internal"}, {"VID", "video"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> trigger_slopes{{{"POS", "rising"}, {"NEG", "falling"}}};
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> reference_sources{{{"INT", "internal"}, {"EXT", "external"}}};
 // The Y scale as the manual spells it, with the id the schema shows.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> display_scales{{{"LOG", "log"}, {"LIN", "linear"}}};
-// The measured S-parameter as the manual spells it, with the choice id the schema shows; the settings
-// query's field 8 also answers S11 and S21 on an instrument whose port allows them.
+// The measured S-parameter as the manual spells it, with the choice id the schema shows; the settings query's field 8
+// also answers S11 and S21 on an instrument whose port allows them.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> nan_selects{
     {{"S12", "transmission"}, {"S22", "reflection"}}};
-// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows. Which of them the
-// schema offers follows the axis unit (unit_names).
+// The units of UNIT:POW as the manual spells them, with the symbol the instrument shows. Which of them the schema
+// offers follows the axis unit (unit_names).
 constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
     {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
      {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
@@ -101,15 +101,15 @@ constexpr std::array<std::string_view, 12> nan_readable{
     "s_parameters.select", "generator.level",   "calibration.active", "continuous",
     "options",            "power_source",       "battery_percent"};
 
-// The network analyzer settings query and the status poll of the network analyzer flow: the poll holds the two
-// status numbers before the eleven fields, one round trip. Every query in them answers in `NAN`.
+// The network analyzer settings query and the status poll of the network analyzer flow: the poll holds the two status
+// numbers before the eleven fields, one round trip. Every query in them answers in `NAN`.
 inline constexpr std::string_view nan_settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
 inline constexpr std::string_view nan_status_poll =
     "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
 
-// Whether a trigger source waits for a signal trigger the FSH may never see: the external input or the video
-// trigger; the immediate and the internal source start their sweep on their own.
+// Whether a trigger source waits for a signal trigger the FSH may never see: the external input or the video trigger;
+// the immediate and the internal source start their sweep on their own.
 inline bool waits_for_trigger(std::string_view scpi) { return scpi == "EXT" || scpi == "VID"; }
 
 // The errors of the plugin; every message starts with "fsh: ".
@@ -262,9 +262,9 @@ inline std::string nan_channel_id(std::string_view scpi) {
   return out;
 }
 
-// The `calibration.active` value from the two queries: `approximated` when CAL:STAT? answers an approximation
-// of the manual's names, else `user` with a user calibration, else `factory`. The reply matches a name case-
-// insensitively as a prefix of at least three letters, as the GPS quality does.
+// The `calibration.active` value from the two queries: `approximated` when CAL:STAT? answers an approximation of the
+// manual's names, else `user` with a user calibration, else `factory`. The reply matches a name case- insensitively as
+// a prefix of at least three letters, as the GPS quality does.
 inline std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
   auto const prefix = [](std::string_view reply, std::string_view name) {
     if (reply.size() < 3 || reply.size() > name.size()) {
@@ -316,8 +316,8 @@ struct Pending {
   std::string channel;           // the network analyzer measurement's stream channel, captured at the start
 };
 
-// A trace read in progress in continuous mode: the query written, the bytes of its block read so far, and the
-// window, sequence and provenance the frame carries.
+// A trace read in progress in continuous mode: the query written, the bytes of its block read so far, and the window,
+// sequence and provenance the frame carries.
 struct TraceRead {
   SteadyTime query_time;
   std::string bytes;
@@ -329,9 +329,9 @@ struct TraceRead {
   device::Values provenance;
 };
 
-// The plugin's copy of one transducer: the selection, the state and the unit the last read holds.
-// `select` is "" while no factor is selected, a file name the catalog holds or — when the device's label matches no
-// catalog name — the label as the device answered it.
+// The plugin's copy of one transducer: the selection, the state and the unit the last read holds. `select` is "" while
+// no factor is selected, a file name the catalog holds or — when the device's label matches no catalog name — the label
+// as the device answered it.
 struct TransducerState {
   std::string select;
   bool state = false;
@@ -347,12 +347,12 @@ struct MarkerState {
   double ndb_distance_db = 0;
 };
 
-// The query whose reply the acquire loop awaits; the network analyzer flow adds its calibration state and the
-// second trace's stages.
+// The query whose reply the acquire loop awaits; the network analyzer flow adds its calibration state and the second
+// trace's stages.
 enum class Await : std::uint8_t { none, esr, flags, cal, trace, phase };
 
-// What a network analyzer frame carries when its two traces are read: the window, sequence and provenance at
-// the query and the flags of the last poll.
+// What a network analyzer frame carries when its two traces are read: the window, sequence and provenance at the query
+// and the flags of the last poll.
 struct NanTrace {
   double center_hz = 0;
   double span_hz = 0;
@@ -411,7 +411,8 @@ public:
         scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "SYST:ERR?",
                                                        .errors = transport::ScpiErrors::queue,
                                                        .timeout = std::chrono::milliseconds(5000)},
-             // A pause or idle waits for the reply in flight: an aborted query's late reply would become the next one's.
+             // A pause or idle waits for the reply in flight:
+             // an aborted query's late reply would become the next one's.
              [this] {
                if (current == nullptr) {
                  return false;

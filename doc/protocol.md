@@ -226,7 +226,7 @@ db_down is not above 0`, `measurement: the noise bandwidth is not above 0`, `mea
 carrier`, `measurement: count is not within 2-10`, `measurement: window is not a number of at least 0`,
 `measurement: toi needs both tones or none`, `measurement: peaks is not within 1-100`, `measurement: length is not above
 0` and `measurement: db is not a number of at least 0`. The limit refusals read `a limit id is empty or used twice`, `more than 8 limit lines`,
-`a limit is not an object of the fields of doc/protocol.md#layer-2`, `limit L1: kind is not upper or lower`,
+`a limit must be an object with the limit fields`, `limit L1: kind is not upper or lower`,
 `limit L1: interp is not lin or log`, `limit L1: a line needs at least 2 points`, `limit L1: a line holds more than
 256 points`, `limit L1: points are not {x, y} numbers`, `limit L1: the points are not ascending in x`, `limit L1: log interpolation needs points above 0`,
 `limit L1: trace_no is not within 1-6`, `limit L1: the stream has no channel X` (X the channel id), `limit L1: a
@@ -236,15 +236,15 @@ object carries its line's refusal too. The VNA refusals read `smoothing is not w
 above 0`, `delay_aperture is not an integer of at least 1`, `delay_aperture_unit is not pts or hz`, `delay aperture is
 wider than the span` (a `hz` aperture wider than
 the device's last frame's x range, when that frame is known), `limit L1: format is not logmag, phase, delay, swr, mag,
-re, im or unwrap`, `more than 8 ripple tables`, `a ripple id is empty or used twice`, `a ripple table is not an object of the
-fields of doc/protocol.md#layer-2`, `ripple R1: trace_no is not within 1-6`, `ripple R1: format is not logmag, phase,
+re, im or unwrap`, `more than 8 ripple tables`, `a ripple id is empty or used twice`, `a ripple table must be an object with the
+ripple table fields`, `ripple R1: trace_no is not within 1-6`, `ripple R1: format is not logmag, phase,
 delay, swr, mag, re, im or unwrap`, `ripple R1: a table needs at least one band`, `ripple R1: a table holds more than 64 bands`,
 `ripple R1: bands are not {f1, f2, max} numbers`, `ripple R1: a band needs f1 below f2`, `ripple R1: the max ripple is
 not a number of at least 0` and `ripple R1: band 1 is outside the span` (a band that does not overlap the device's last
 frame's x range, when that frame is known; R1 the table's id). The time_domain refusals read `time_domain is not an
 object`, `time_domain mode or window is not a string`, `time_domain kaiser_beta, velocity_factor or dtf_threshold is not
 a number`, `time_domain start or stop is not a number`, `time_domain points is not an integer`, `time_domain gate is not
-an object`, `time_domain gate is not an object of the fields of doc/protocol.md#layer-2`, `time_domain mode is not off,
+an object`, `a time_domain gate must be an object with the gate fields`, `time_domain mode is not off,
 lowpass_impulse, lowpass_step or bandpass`, `time_domain window is not rect, hamming, hann or kaiser`, `time_domain
 kaiser_beta is not a number of at least 0`, `time_domain points is not within 2-10001`, `time_domain velocity_factor is
 not above 0 and at most 1`, `time_domain dtf_threshold is not a number`, `time_domain gate shape is not rect, normal or

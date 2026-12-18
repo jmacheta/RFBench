@@ -32,10 +32,10 @@
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
 
-// The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source file
-// shares, and the constants; everything else stays file-local. The sources are split by concern:
-// device_manager.cpp (the clients and the request dispatch), discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
+// file shares, and the constants; everything else stays file-local. The sources are split by concern:
+// device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
+// write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 

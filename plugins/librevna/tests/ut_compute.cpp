@@ -1,6 +1,5 @@
-// The computations the plugin makes from the raw packets, against hand-computed numbers
-// from the GUI's formulas. The fake device the other unit tests use is scripted from the document, not recorded; no
-// hardware is touched here.
+// The computations the plugin makes from the raw packets, against hand-computed numbers from the GUI's formulas. The
+// fake device the other unit tests use is scripted from the document, not recorded; no hardware is touched here.
 
 #include <cmath>
 #include <complex>
@@ -190,8 +189,8 @@ TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
   EXPECT_TRUE(std::holds_alternative<std::vector<double>>(log_spaced.points));
 }
 
-// The power sweep's axis: the per-point excitation in dBm, a Grid while the points lie on one within 0.02 dB
-// (FW VNA.cpp:226).
+// The power sweep's axis: the per-point excitation in dBm, a Grid while the points lie on one within 0.02 dB (FW
+// VNA.cpp:226).
 TEST(LibreVna, APowerAxisCarriesTheExcitationInDbm) {
   auto const uniform = power_axis({-30.0, -25.0, -20.0});
   EXPECT_EQ(uniform.unit, "dBm");

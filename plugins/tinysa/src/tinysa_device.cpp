@@ -1,5 +1,5 @@
-// The device and the discovery seam of the tinySA plugin: the open sequence that reads
-// the device's settings and changes nothing, and the driver that finds and opens the ports.
+// The device and the discovery seam of the tinySA plugin: the open sequence that reads the device's settings and
+// changes nothing, and the driver that finds and opens the ports.
 
 #include "tinysa_internal.hpp"
 
@@ -102,8 +102,8 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->device_label = info_first + " (" + version_first + ")"; // info line and firmware version
   device->current_schema = device->build_schema();
 
-  // The open sends no state-changing command: it reads the window and the values and leaves the
-  // device's mode, output and settings as the device holds them; the acquisition sends the mode it needs.
+  // The open sends no state-changing command: it reads the window and the values and leaves the device's mode, output
+  // and settings as the device holds them; the acquisition sends the mode it needs.
 
   auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window
   if (!sweep.has_value()) {

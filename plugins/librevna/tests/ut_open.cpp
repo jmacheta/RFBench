@@ -1,6 +1,6 @@
-// The open and close of the plugin: open reads and changes nothing, the version check
-// refuses a stale device, the observation sets the mode, and close sends nothing. The fake device is scripted from the
-// document, not recorded; no hardware is touched here.
+// The open and close of the plugin: open reads and changes nothing, the version check refuses a stale device, the
+// observation sets the mode, and close sends nothing. The fake device is scripted from the document, not recorded; no
+// hardware is touched here.
 
 #include <string>
 #include <vector>

@@ -8,8 +8,8 @@
 
 #include "rfbench/device/device.hpp"
 
-// The plugin module interface: a shared library rfbench_plugin_<name>.so with one exported entry
-// point, checked against the server before its driver is used.
+// The plugin module interface: a shared library rfbench_plugin_<name>.so with one exported entry point, checked against
+// the server before its driver is used.
 
 namespace rfbench::device {
 

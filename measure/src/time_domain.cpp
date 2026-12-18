@@ -1,5 +1,5 @@
-// The VNA time domain: the low-pass and band-pass transform of the S-parameter
-// channels over pocketfft, the windows, the time gate and the distance-to-fault list.
+// The VNA time domain: the low-pass and band-pass transform of the S-parameter channels over pocketfft, the windows,
+// the time gate and the distance-to-fault list.
 
 #include <algorithm>
 #include <cmath>
@@ -56,8 +56,8 @@ constexpr double lowpass_start_tolerance = 0.01;
 
 // The distance-to-fault skirt: a local maximum within this many resolution cells (1/span) of a stronger peak is its
 // window sidelobe unless it stands above the stronger one's level plus the window's peak sidelobe level. The distance
-// is measured across the grid's wrap, so the negative-time sidelobes of the t≈0 response — wrapped to the cells
-// before 1/Δf — stay masked by that peak.
+// is measured across the grid's wrap, so the negative-time sidelobes of the t≈0 response — wrapped to the cells before
+// 1/Δf — stay masked by that peak.
 constexpr double dtf_skirt_cells = 10.0;
 
 // The distance-to-fault wrap guard: the wrapped t≈0 response sits in the last cells before 1/Δf, not faults.
@@ -645,8 +645,8 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     out.reason = why.value();
     return out;
   }
-  // Echoed only once the grid validated and the transform runs: the badge and the provenance say the gate is on
-  // because it is applied.
+  // Echoed only once the grid validated and the transform runs: the badge and the provenance say the gate is on because
+  // it is applied.
   if (spec.gate.has_value() && spec.gate->on) {
     out.gate = spec.gate;
   }

@@ -1,5 +1,5 @@
-// The derivation of the soapy plugin: the window, the LO placed outside it, the sample
-// rate and bandwidth that hold it, the FFT size the RBW sets, and the crop arithmetic the frames and the schema read.
+// The derivation of the soapy plugin: the window, the LO placed outside it, the sample rate and bandwidth that hold it,
+// the FFT size the RBW sets, and the crop arithmetic the frames and the schema read.
 
 #include "soapy_internal.hpp"
 
@@ -19,9 +19,9 @@ namespace {
 constexpr int fft_size_min_exp = 8;  // 256
 constexpr int fft_size_max_exp = 14; // 16384
 
-// The step rate of the plutosdr driver's wide windows: its data link sustains 8 MS/s, and at the
-// device's highest rate the driver buffer overflows between steps and corrupts the blocks (measured 2026-12-12), so it
-// steps at the sustained rate; every other driver steps at its highest sample rate.
+// The step rate of the plutosdr driver's wide windows: its data link sustains 8 MS/s, and at the device's highest rate
+// the driver buffer overflows between steps and corrupts the blocks (measured 2026-12-12), so it steps at the sustained
+// rate; every other driver steps at its highest sample rate.
 constexpr double plutosdr_step_rate_hz = 8e6;
 
 } // namespace
@@ -39,16 +39,16 @@ std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
   return bounds;
 }
 
-// The derivation: the window, the LO outside it, the sample rate that holds the window in the
-// usable band (or the step rate when it is wider than one capture), the bandwidth that follows the rate and the FFT size
-// the RBW sets within the point cap.
+// The derivation: the window, the LO outside it, the sample rate that holds the window in the usable band (or the step
+// rate when it is wider than one capture), the bandwidth that follows the rate and the FFT size the RBW sets within the
+// point cap.
 Derivation SoapyDevice::derive_window(double center, double span, double rbw) const { // NOLINT(bugprone-easily-swappable-parameters): the three doubles are the window's center, span and the requested RBW; every call names them
   Derivation derived;
   derived.center = center;
   derived.span = span;
   double const enbw = enbw_of(window);
   double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
-  // the smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate
+  // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate
   double const rbw_rate = static_cast<double>(1U << static_cast<unsigned>(fft_size_min_exp)) * rbw / enbw;
   if (!derive_rate(derived, guard, rbw_rate)) {
     return derived;
@@ -62,13 +62,12 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   return derived;
 }
 
-// The sample rate the window needs: the device's highest rate when the window is wider than one
-// capture — swept in LO steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44
-// MS/s capture (measured 2026-12-12); else the smallest achievable rate at or above f_min, which holds the window and
-// lets the smallest FFT resolve the RBW, so a rate inside a range gap moves to the next range above it. With the rate's
-// auto off, the fixed rate is written whatever the span and the window never steps: a span wider than the usable
-// band holds is coerced to one capture around the same center. False with the rejection when no range holds
-// the window.
+// The sample rate the window needs: the device's highest rate when the window is wider than one capture — swept in LO
+// steps — except the plutosdr (driver key "PlutoSDR"), whose 8 MS/s link cannot drain a 61.44 MS/s capture (measured
+// 2026-12-12); else the smallest achievable rate at or above f_min, which holds the window and lets the smallest FFT
+// resolve the RBW, so a rate inside a range gap moves to the next range above it. With the rate's auto off, the fixed
+// rate is written whatever the span and the window never steps: a span wider than the usable band holds is coerced to
+// one capture around the same center. False with the rejection when no range holds the window.
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const { // NOLINT(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
   auto const rate_bounds = bounds_of(sample_rate_range);
   if (!sample_rate_auto) {
@@ -115,9 +114,9 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
   return true;
 }
 
-// The bandwidth that follows the rate: the smallest achievable value at or above it, else the device's highest.
-// With the bandwidth's auto off, the fixed bandwidth is written instead — the receive filter the user picks, with
-// no coupling to the window or the rate.
+// The bandwidth that follows the rate: the smallest achievable value at or above it, else the device's highest. With
+// the bandwidth's auto off, the fixed bandwidth is written instead — the receive filter the user picks, with no
+// coupling to the window or the rate.
 void SoapyDevice::derive_bandwidth(Derivation &derived) const {
   if (!bandwidth_auto) {
     derived.bandwidth = fixed_bandwidth;
@@ -143,9 +142,9 @@ void SoapyDevice::derive_bandwidth(Derivation &derived) const {
   }
 }
 
-// The LO sits outside the window, at start − lo_dist or stop + lo_dist, inside the device's frequency range;
-// for a stepped window lo_dist is the 6 MHz near-LO strip, so derived.lo is the first step's LO, the one
-// rf.frequency reads back. False with the rejection when neither side fits the range.
+// The LO sits outside the window, at start − lo_dist or stop + lo_dist, inside the device's frequency range; for a
+// stepped window lo_dist is the 6 MHz near-LO strip, so derived.lo is the first step's LO, the one rf.frequency reads
+// back. False with the rejection when neither side fits the range.
 bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   double const start = derived.center - (derived.span / 2);
   double const stop = derived.center + (derived.span / 2);
@@ -169,9 +168,9 @@ bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   return false;
 }
 
-// The FFT size: the power of two closest to ENBW · rate / rbw on a log scale, within the limits. An RBW
-// that would give more than max_trace_points points is coerced up, which lowers the FFT size to the largest power of two
-// whose span · fft_size / rate still fits.
+// The FFT size: the power of two closest to ENBW · rate / rbw on a log scale, within the limits. An RBW that would give
+// more than max_trace_points points is coerced up, which lowers the FFT size to the largest power of two whose span ·
+// fft_size / rate still fits.
 void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) {
   int const exponent = std::clamp(static_cast<int>(std::lround(std::log2(enbw * derived.rate / rbw))), fft_size_min_exp,
                                   fft_size_max_exp);
@@ -185,8 +184,8 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
   }
 }
 
-// Writes the derivation's LO, sample rate and bandwidth to the device and reads them back; the FFT size and
-// the buffers are committed by the caller. False with the device's message when a Set fails.
+// Writes the derivation's LO, sample rate and bandwidth to the device and reads them back; the FFT size and the buffers
+// are committed by the caller. False with the device's message when a Set fails.
 bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error_message) {
   if (auto const set = sdr->set_frequency(soapysdr_rx, channel, derived.lo); !set.has_value()) {
     error_message = set.error().message;
@@ -208,9 +207,9 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
   return true;
 }
 
-// The FFT bin indices of one crop: the indices whose centres lie inside [edge_start, edge_stop] for one LO,
-// or the single index nearest the start when the window holds no bin centre. The caller guarantees a positive rate and
-// FFT size.
+// The FFT bin indices of one crop: the indices whose centres lie inside [edge_start, edge_stop] for one LO, or the
+// single index nearest the start when the window holds no bin centre. The caller guarantees a positive rate and FFT
+// size.
 CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double edge_stop) const { // NOLINT(bugprone-easily-swappable-parameters): the three doubles are the LO and the window's two edges; every call names them
   double const bin_hz = sample_rate / static_cast<double>(fft_size);
   double const lowest_bin_hz = lo_hz - (sample_rate / 2); // the frequency of index 0 after the fft-shift
@@ -226,8 +225,8 @@ CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double ed
   return {.first = index, .last = index};
 }
 
-// The number of bins the current window's trace frame carries before the detector: the crop for one
-// capture, the sum of the per-step crops of a stepped sweep.
+// The number of bins the current window's trace frame carries before the detector: the crop for one capture, the sum of
+// the per-step crops of a stepped sweep.
 std::size_t SoapyDevice::frame_bin_count() const {
   if (sample_rate <= 0 || fft_size <= 0) {
     return 0;

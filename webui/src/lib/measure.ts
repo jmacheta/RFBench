@@ -758,7 +758,10 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
   };
 }
 
-/** The measurement's geometry on the plot: shaded bands, vertical and horizontal lines and labelled marks, the x in the frame's x unit. */
+/**
+ * The measurement's geometry on the plot: shaded bands, vertical and horizontal lines
+ * and labelled marks, the x in the frame's x unit.
+ */
 export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];

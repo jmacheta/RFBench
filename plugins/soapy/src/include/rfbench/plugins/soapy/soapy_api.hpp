@@ -10,9 +10,9 @@
 
 #include "rfbench/device/device.hpp"
 
-// The thin interface over the few SoapySDR calls the plugin uses: one real implementation
-// (SoapySdr, over SoapySDR::Device) and one fake for the unit tests, so the tests need neither SoapySDR nor hardware.
-// Every method carries the SoapySDR direction and channel as the library does; the plugin only ever passes soapysdr_rx.
+// The thin interface over the few SoapySDR calls the plugin uses: one real implementation (SoapySdr, over
+// SoapySDR::Device) and one fake for the unit tests, so the tests need neither SoapySDR nor hardware. Every method
+// carries the SoapySDR direction and channel as the library does; the plugin only ever passes soapysdr_rx.
 
 namespace rfbench::plugins::soapy {
 
@@ -37,8 +37,8 @@ struct StreamRead {
   long long time_ns = 0;
 };
 
-// The metadata one sensor carries: the device's getSensorInfo answer, copied out so the
-// interface does not leak SoapySDR's ArgInfo.
+// The metadata one sensor carries: the device's getSensorInfo answer, copied out so the interface does not leak
+// SoapySDR's ArgInfo.
 struct SoapySensorInfo {
   bool is_bool = false;    // the sensor reads as a boolean (a lock flag) rather than a real
   std::string unit;        // the device's unit string ("C", "V", "A", …); "" when none
@@ -85,8 +85,8 @@ public:
   virtual long long stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;
 
-  // Frontend corrections: the DC offset mode, the manual DC offset and the IQ balance,
-  // each behind the device's has_* answer. The offsets and balances are complex, as SoapySDR carries them.
+  // Frontend corrections: the DC offset mode, the manual DC offset and the IQ balance, each behind the device's has_*
+  // answer. The offsets and balances are complex, as SoapySDR carries them.
   virtual bool has_dc_offset_mode(int direction, std::size_t channel) = 0;
   virtual bool get_dc_offset_mode(int direction, std::size_t channel) = 0;
   virtual device::Result<void> set_dc_offset_mode(int direction, std::size_t channel, bool automatic) = 0;
@@ -110,16 +110,16 @@ public:
   virtual device::Result<void> set_reference_clock_rate(double hz) = 0;
   virtual double get_master_clock_rate() = 0;
 
-  // Settings: the channel-level and the device-level read/write; a read answers
-  // std::nullopt when the driver throws or carries no such setting.
+  // Settings: the channel-level and the device-level read/write; a read answers std::nullopt when the driver throws or
+  // carries no such setting.
   virtual std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) = 0;
   virtual device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key,
                                              std::string const &value) = 0;
   virtual std::optional<std::string> read_device_setting(std::string const &key) = 0;
   virtual device::Result<void> write_device_setting(std::string const &key, std::string const &value) = 0;
 
-  // Sensors: the global and the per-channel lists, their info and their values; a read
-  // that throws answers std::nullopt.
+  // Sensors: the global and the per-channel lists, their info and their values; a read that throws answers
+  // std::nullopt.
   virtual std::vector<std::string> list_sensors() = 0;
   virtual std::vector<std::string> list_sensors(int direction, std::size_t channel) = 0;
   virtual SoapySensorInfo sensor_info(std::string const &key) = 0;
@@ -127,9 +127,9 @@ public:
   virtual std::optional<std::string> read_sensor(std::string const &key) = 0;
   virtual std::optional<std::string> read_sensor(int direction, std::size_t channel, std::string const &key) = 0;
 
-  // libiio attributes: the plugin's own context, present for a plutosdr device over
-  // the Ethernet transport only. A read answers std::nullopt and a write an Error{Code::unsupported} when there is no
-  // context or the attribute is absent.
+  // The libiio attributes: the plugin's own context, present for a plutosdr device over the Ethernet transport only. A
+  // read answers std::nullopt and a write an Error{Code::unsupported} when there is no context or the attribute is
+  // absent.
   virtual std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) = 0;
   virtual device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
                                                      std::string const &value) = 0;

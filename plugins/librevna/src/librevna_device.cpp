@@ -30,8 +30,8 @@ LibreVnaDevice::~LibreVnaDevice() {
 }
 
 bool LibreVnaDevice::stop_requested() const {
-  // Only close and cancel end a running call; pause and idle belong to acquire, which handles them
-  // itself, and a read or write passes them.
+  // Only close and cancel end a running call; pause and idle belong to acquire, which handles them itself, and a read
+  // or write passes them.
   auto const stop = current != nullptr ? current->stop_requested() : StopReason::none;
   return stop == StopReason::close || stop == StopReason::cancel;
 }

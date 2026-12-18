@@ -8,8 +8,8 @@
   import { offersOf, views, viewsFor } from "./lib/views";
   import { viewComponents } from "./view_components";
 
-  // One tile of the workspace: a header with its controls, and the tile's view of the tile's
-  // stream. It holds a share of its device's session for as long as it lives.
+  // One tile of the workspace: a header with its controls, and the tile's view of the tile's stream. It holds a share
+  // of its device's session for as long as it lives.
   let {
     tile,
     scheme,

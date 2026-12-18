@@ -1,11 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { openAndTakeControl, openGroup, OwnServer } from "./helpers";
 
-// The sim's overloaded frames show the OVLD badge in the plot's top-left corner and it clears when clean again;
-// the input warning shows the INPUT (near) or INPUT MAX (over) badge beside it. The sim's maximum safe input is
-// +20 dBm, its frames overload while the
-// tone stands more than 10 dB above the reference level. The spec runs its own server; every test fails on a console
-// error, a page error or an error banner.
+// The sim's overloaded frames show the OVLD badge in the plot's top-left corner and it clears when clean again; the
+// input warning shows the INPUT (near) or INPUT MAX (over) badge beside it. The sim's maximum safe input is +20 dBm,
+// its frames overload while the tone stands more than 10 dB above the reference level. The spec runs its own server;
+// every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18950);
 

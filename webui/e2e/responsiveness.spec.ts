@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { boxOf, openAndTakeControl, openGroup } from "./helpers";
 
-// The UI stays responsive while a fast stream runs. The sim's sweeps reach their
-// 10 ms floor at sweep time 0.01, so the spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
+// The UI stays responsive while a fast stream runs. The sim's sweeps reach their 10 ms floor at sweep time 0.01, so the
+// spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
 
 /** The page globals the tests read: the app's debug marks and the test's own rAF counter. */
 interface MarkedWindow {

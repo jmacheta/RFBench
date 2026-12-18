@@ -5,8 +5,8 @@
   import type { TileOps } from "./tile_ops";
   import { divider_size, minSize, resizeSizes, tile_min, type LayoutNode } from "./lib/layout";
 
-  // A node of the layout tree: a split lays its children out by their weights with a divider
-  // between neighbours, a tile shows its view. A divider drags with the pointer and moves with the arrow keys.
+  // A node of the layout tree: a split lays its children out by their weights with a divider between neighbours, a tile
+  // shows its view. A divider drags with the pointer and moves with the arrow keys.
   let {
     node,
     path = [],

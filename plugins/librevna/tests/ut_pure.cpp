@@ -1,5 +1,5 @@
-// The librevna plugin's pure functions, discovery and module. The fake device the
-// other unit tests use is scripted from the document, not recorded; no hardware is touched here.
+// The librevna plugin's pure functions, discovery and module. The fake device the other unit tests use is scripted from
+// the document, not recorded; no hardware is touched here.
 
 #include <cstdint>
 #include <cstring>
@@ -207,8 +207,8 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
   }
 }
 
-// A DeviceInfo payload too short for the identity bytes is a device error, never a throw out of the plugin; the
-// replay path is the trust boundary that can carry one.
+// A DeviceInfo payload too short for the identity bytes is a device error, never a throw out of the plugin; the replay
+// path is the trust boundary that can carry one.
 TEST(LibreVna, AShortDeviceInfoPayloadIsAnErrorNotAThrow) {
   std::vector<std::uint8_t> const payload{0x0E, 0x00, 0x01, 0x06, 0x05, 0x01}; // six bytes: the version and four of the five identity bytes
   auto const info = parse_device_info(payload);

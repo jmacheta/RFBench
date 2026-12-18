@@ -1,7 +1,7 @@
-// The libiio attribute access of the soapy plugin: the plugin's own libiio context for a
-// plutosdr device over the Ethernet transport, reached over dlopen/dlsym because the build machine carries no libiio
-// development package — only the runtime library the SoapyPlutoSDR module already loads. The prototypes below are the
-// libiio 0.26 public API (iio.h); a symbol that is missing makes the attributes unavailable, never the open fail.
+// The libiio attribute access of the soapy plugin: the plugin's own libiio context for a plutosdr device over the
+// Ethernet transport, reached over dlopen/dlsym because the build machine carries no libiio development package — only
+// the runtime library the SoapyPlutoSDR module already loads. The prototypes below are the libiio 0.26 public API
+// (iio.h); a symbol that is missing makes the attributes unavailable, never the open fail.
 
 #include "iio_access.hpp"
 

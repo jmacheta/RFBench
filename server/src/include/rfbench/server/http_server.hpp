@@ -9,8 +9,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/server/device_manager.hpp"
 
-// The server's network face: civetweb in-process, the protocol on the WebSocket /ws over the
-// DeviceManager and the web UI's files from the webui directory.
+// The server's network face: civetweb in-process, the protocol on the WebSocket /ws over the DeviceManager and the web
+// UI's files from the webui directory.
 
 namespace rfbench::server {
 

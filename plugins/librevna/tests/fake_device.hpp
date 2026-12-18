@@ -1,11 +1,11 @@
 #ifndef RFBENCH_LIBREVNA_FAKE_DEVICE_HPP
 #define RFBENCH_LIBREVNA_FAKE_DEVICE_HPP
 
-// The scripted stand-in for the LibreVNA of the unit tests: a stateful fake, scripted from the
-// document, not recorded. It keeps the settings the plugin sent, answers the requests with Ack/DeviceInfo/DeviceStatus
-// packets, and generates VNADatapoint/SpectrumAnalyzerResult packets for the sweeps it is told to run. FakeLink
-// implements PacketLink over it, so a test keeps an inspectable handle while the device lives; the fake logs every
-// packet it receives and flags a packet type it does not list or that is on the never-send list.
+// The scripted stand-in for the LibreVNA of the unit tests: a stateful fake, scripted from the document, not recorded.
+// It keeps the settings the plugin sent, answers the requests with Ack/DeviceInfo/DeviceStatus packets, and generates
+// VNADatapoint/SpectrumAnalyzerResult packets for the sweeps it is told to run. FakeLink implements PacketLink over it,
+// so a test keeps an inspectable handle while the device lives; the fake logs every packet it receives and flags a
+// packet type it does not list or that is on the never-send list.
 
 #include <chrono>
 #include <cmath>

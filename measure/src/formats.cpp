@@ -1,5 +1,5 @@
-// The VNA formats: the protocol names, the formats of one complex point, the
-// unwrapped phase and the group delay over an aperture.
+// The VNA formats: the protocol names, the formats of one complex point, the unwrapped phase and the group delay over
+// an aperture.
 
 #include <algorithm>
 #include <array>
@@ -78,8 +78,8 @@ std::vector<double> unwrapped_phase(device::Channel const &channel) {
   bool started = false;
   for (auto [index, value] : enumerate(*values)) {
     if (!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
-      // A non-finite point is NaN at that point only; the unwrap continues from the last finite one, so the phases
-      // and the delays after it stay finite.
+      // A non-finite point is NaN at that point only; the unwrap continues from the last finite one, so the phases and
+      // the delays after it stay finite.
       out[static_cast<std::size_t>(index)] = NAN;
       continue;
     }
@@ -122,8 +122,8 @@ std::optional<double> format_level(std::complex<double> const &value, SFormat fo
     // A single point holds neither an unwrapped phase nor a group delay; the callers read the trace's arrays.
     return std::nullopt;
   }
-  // SWR at |Γ| ≥ 1 is +∞, a level that takes part and fails every upper limit and ripple max; every other
-  // non-finite value stays out.
+  // SWR at |Γ| ≥ 1 is +∞, a level that takes part and fails every upper limit and ripple max; every other non-finite
+  // value stays out.
   if (format == SFormat::swr && out == infinity) {
     return std::optional<double>{infinity};
   }

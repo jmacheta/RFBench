@@ -18,8 +18,8 @@
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The tinysa plugin's internal interface: the TinySaDevice class, the shell constants, the model table and the
-// helpers that more than one source file shares; everything else stays file-local.
+// The tinysa plugin's internal interface: the TinySaDevice class, the shell constants, the model table and the helpers
+// that more than one source file shares; everything else stays file-local.
 
 namespace rfbench::plugins::tinysa {
 
@@ -134,8 +134,8 @@ inline std::optional<double> parse_scalar_real(device::Value const &value) {
 [[nodiscard]] std::vector<device::Id> readable_ids(device::Schema const &schema);
 [[nodiscard]] device::Parameter const *find_parameter(device::Schema const &schema, device::Id const &id);
 
-// A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels are parsed from the
-// complete `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it.
+// A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels are parsed from the complete
+// `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it.
 struct Scan {
   bool active = false;
   std::uint64_t sequence = 1;  // the settings sequence when the scan was sent

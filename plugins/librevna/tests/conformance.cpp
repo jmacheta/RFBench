@@ -56,7 +56,7 @@ std::vector<Fixture> fixtures() {
     }
     return log;
   };
-  // device protocol requests only: the device answers them and changes nothing
+  // Device protocol requests only: the device answers them and changes nothing
   fixture.read_only = {
       {"RequestDeviceInfo", "the device answers it and changes nothing"},
       {"RequestDeviceStatus", "the device answers it and changes nothing"},
@@ -68,8 +68,8 @@ std::vector<Fixture> fixtures() {
   fixture.x_units = {{"s_parameters", "Hz"}, {"spectrum", "Hz"}};
   fixture.safe_writes = {
       {"sweep.points", Value{std::int64_t{51}}, Value{std::int64_t{0}}, "the device accepts it and coerces out-of-range values"},
-      {"if_bandwidth", Value{2000.0}, std::nullopt, "the device accepts it and coerces out-of-range values"},
-      {"reference.output", Value{std::string{"10"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"if_bandwidth", Value{2000.0}, std::nullopt, "an in-range write the device accepts"},
+      {"reference.output", Value{std::string{"10"}}, std::nullopt, "an in-range write the device accepts"},
   };
   fixture.opt_outs = {{Check::stop, "cancel", "its only action, single_sweep, arms a sweep and returns"}};
   return {fixture};

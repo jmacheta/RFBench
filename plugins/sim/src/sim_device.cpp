@@ -1,5 +1,5 @@
-// The device and the driver seam of the sim plugin: the constructor, Driver::open with the address
-// options, and the factory the tests use.
+// The device and the driver seam of the sim plugin: the constructor, Driver::open with the address options, and the
+// factory the tests use.
 
 #include "sim_internal.hpp"
 

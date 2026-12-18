@@ -19,10 +19,10 @@
   import type { Tile } from "./lib/layout";
   import { shownChannels, timeBoxRule } from "./lib/vna";
 
-  // The Traces chip of a device card: the device's own traces as sections set up by the
-  // schema's trace parameters, "+ Add trace" for the server-computed traces up to T6 in total, and the memory
-  // sections under them. The stream select is shared with the Measure key. `timeTile` is the device's first Time
-  // domain tile: its Distance switch and channel decide the unit and the distance rule the time boxes follow.
+  // The Traces chip of a device card: the device's own traces as sections set up by the schema's trace parameters, "+
+  // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The stream select
+  // is shared with the Measure key. `timeTile` is the device's first Time domain tile: its Distance switch and channel
+  // decide the unit and the distance rule the time boxes follow.
   let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
   const measure = $derived(measureOf(session));
@@ -241,8 +241,8 @@
     void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: unit === "hz" ? "hz" : "pts" });
   }
 
-  // The Data section's time domain: the stream's transform settings, every field at
-  // its default until the user changes it, and sent whole so the server's defaults and the chip's agree.
+  // The Data section's time domain: the stream's transform settings, every field at its default until the user changes
+  // it, and sent whole so the server's defaults and the chip's agree.
   const time_defaults: TimeDomainSetting = {
     mode: "off",
     window: "rect",
@@ -255,8 +255,8 @@
   const time = $derived(settings.time_domain ?? time_defaults);
   const gate = $derived(time.gate ?? gate_defaults);
   // The unit the group's four time boxes are typed in and the distance rule that converts it: the device's first Time
-  // domain tile's Distance switch and shown channel, the same resolution the view follows.
-  // A UI preference only — the server's time domain always takes seconds.
+  // domain tile's Distance switch and shown channel, the same resolution the view follows. A UI preference only — the
+  // server's time domain always takes seconds.
   const shownTimeChannel = $derived(
     shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
   );

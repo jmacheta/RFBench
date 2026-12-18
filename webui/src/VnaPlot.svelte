@@ -16,8 +16,8 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { all_channels, delayRange, groupDelay, isTransmission, magnitudeDb, phaseDeg, roundedRange, shownChannels, timeAxis, timeResponse, unwrapDeg, vswr } from "./lib/vna";
 
-  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second
-  // axis, VSWR, group delay and the time domain of the tile's channel(s); the format is the view id.
+  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, group delay and
+  // the time domain of the tile's channel(s); the format is the view id.
   let {
     session,
     stream,
@@ -77,17 +77,17 @@
   let memoryNames: { slot: string; x: number; y: number }[] = [];
   let xValues = new Float64Array(0);
   let xUnit = "";
-  // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so the
-  // readout, the fault marks and the specs' x attributes keep the server's unit.
+  // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so
+  // the readout, the fault marks and the specs' x attributes keep the server's unit.
   let timeAxisScale = { factor: 1, unit: "" };
   let readout = $state("");
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
-  // The layer-2 markers of this stream and the plot interaction: a click places the
-  // active marker, the keyboard moves it; the plot's corner lists the stream's markers beside the cursor readout, in
-  // the view's format of the server's point formats.
+  // The layer-2 markers of this stream and the plot interaction: a click places the active marker, the keyboard moves
+  // it; the plot's corner lists the stream's markers beside the cursor readout, in the view's format of the server's
+  // point formats.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
   const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), format));
@@ -290,8 +290,8 @@
     const time = format === "time" ? (header?.time_domain ?? null) : null;
     if (time !== null) {
       // The time domain view draws the server's transform, not the frame's channels: its x is the server's time or
-      // distance grid and its y the response. It draws no marker, memory, limit line or ripple band — those live on
-      // the frequency axis — and computes no transform of its own.
+      // distance grid and its y the response. It draws no marker, memory, limit line or ripple band — those live on the
+      // frequency axis — and computes no transform of its own.
       xValues = Float64Array.from(timeAxis(time, shown[0] ?? "", timeDistance), (value) =>
         typeof value === "number" ? value : Number.NaN,
       );
@@ -318,8 +318,8 @@
       xUnit = scaled.unit;
       // A tile draws the markers of its channel; the table below lists all of the stream's.
       const tile = shown[0] ?? "";
-      // The shown memories drawn beside the live trace: a dashed line at the tile's channel's
-      // format, when the memory's x axis equals the frame's; none under an applied math, which replaces the trace.
+      // The shown memories drawn beside the live trace: a dashed line at the tile's channel's format, when the memory's
+      // x axis equals the frame's; none under an applied math, which replaces the trace.
       const applied = header?.memory_math != null && header.memory_math.reason === "";
       const drawn: { slot: string; frame: DecodedFrame }[] = [];
       if (!applied) {
@@ -392,13 +392,13 @@
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
     el.dataset.yMax = String(plot.scales.y.max ?? "");
-    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it; a VNA marker
-    // is a vertical line, so it carries no y.
+    // The markers' drawn x in canvas pixels, for the specs that drag a marker to it; a VNA marker is a vertical line,
+    // so it carries no y.
     const canvas = plot;
     el.dataset.markerPos = markerPoints.map((marker) => `${marker.id}:${Math.round(canvas.valToPos(marker.x, "x", true))}`).join(";");
     el.dataset.channels = lines.map((line) => line.label).join(",");
-    // The time domain view's peak and fault marks in the plot's x unit, for the specs that check what it draws;
-    // empty on every other view.
+    // The time domain view's peak and fault marks in the plot's x unit, for the specs that check what it draws; empty
+    // on every other view.
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
     el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
@@ -738,8 +738,8 @@
       return fixed === null ? [min, max] : [fixed.min, fixed.max];
     };
     const yUnit = lines.find((line) => line.scale === "y")?.unit ?? "";
-    // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view labels
-    // it with the frame's unit and lets uPlot format the ticks.
+    // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
+    // labels it with the frame's unit and lets uPlot format the ticks.
     const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor } };
     if (format === "time") {
       xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
@@ -873,9 +873,9 @@
     ctx.strokeStyle = "#b28600";
     ctx.setLineDash([3 * ratio, 3 * ratio]);
     // The labels of faults close together would overlap on one line, so each takes the first row (down from the top)
-    // whose placed labels it does not horizontally collide with. The rows start below the
-    // corner-badge row while a badge stands, and each label is clamped into the plot, on a background box, so a fault
-    // near an edge keeps its whole text instead of losing its half to the clip.
+    // whose placed labels it does not horizontally collide with. The rows start below the corner-badge row while a
+    // badge stands, and each label is clamped into the plot, on a background box, so a fault near an edge keeps its
+    // whole text instead of losing its half to the clip.
     const placed: { row: number; x1: number; x2: number }[] = [];
     const rowStep = 13 * ratio;
     const rowTop = u.bbox.top + (badgesShown ? 26 : 14) * ratio;

@@ -5,16 +5,16 @@
 #include <optional>
 #include <string>
 
-// The libiio attribute access of the soapy plugin: a context the plugin owns, reached over
-// dlopen/dlsym because the build machine carries no libiio development package, opened for a plutosdr device on the
-// Ethernet transport only (over USB a second context resets the pipes the SoapyPlutoSDR module's own context holds).
-// Created at open, then used from the plugin's one runner thread only; no locks.
+// The libiio attribute access of the soapy plugin: a context the plugin owns, reached over dlopen/dlsym because the
+// build machine carries no libiio development package, opened for a plutosdr device on the Ethernet transport only
+// (over USB a second context resets the pipes the SoapyPlutoSDR module's own context holds). Created at open, then used
+// from the plugin's one runner thread only; no locks.
 
 namespace rfbench::plugins::soapy {
 
 // One libiio context and the few functions the plugin needs from it; open() resolves the functions and creates it, a
-// read of an absent attribute answers nullopt and a write of it false. The destructor closes the context; the
-// libiio types stay behind the pimpl, so this header names none of them.
+// read of an absent attribute answers nullopt and a write of it false. The destructor closes the context; the libiio
+// types stay behind the pimpl, so this header names none of them.
 class IioAccess {
 public:
   /**
@@ -30,8 +30,8 @@ public:
   ~IioAccess();
   IioAccess(IioAccess const &) = delete;
   IioAccess &operator=(IioAccess const &) = delete;
-  // Movable through the pimpl's unique_ptr, so the caller can hold the access in an optional; the definitions sit
-  // in iio_access.cpp, where Impl is complete.
+  // Movable through the pimpl's unique_ptr, so the caller can hold the access in an optional; the definitions sit in
+  // iio_access.cpp, where Impl is complete.
   IioAccess(IioAccess &&);
   IioAccess &operator=(IioAccess &&);
 

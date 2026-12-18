@@ -1,5 +1,5 @@
-// The ripple tables: the settings check and the per-frame evaluation — the
-// peak-to-peak of each band's points in the table's format.
+// The ripple tables: the settings check and the per-frame evaluation — the peak-to-peak of each band's points in the
+// table's format.
 
 #include <cmath>
 #include <complex>

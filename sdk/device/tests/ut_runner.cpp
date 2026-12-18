@@ -35,8 +35,8 @@ TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
   harness.start();
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
-  // The next acquire comes one second after one that saw no stop; the runner sets that deadline after the call, so
-  // the clock moves until the second call arrives.
+  // The next acquire comes one second after one that saw no stop; the runner sets that deadline after the call, so the
+  // clock moves until the second call arrives.
   auto const end = std::chrono::steady_clock::now() + 5s;
   while (harness.acquire_calls() < 2 && std::chrono::steady_clock::now() < end) {
     harness.clock.advance(1s);
@@ -74,7 +74,7 @@ TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   auto const stop = harness.rec->last("stop");
   ASSERT_TRUE(stop.has_value());
   EXPECT_EQ(stop->text, "pause"); // the acquire stopped for the command
-  // values(report.changed, seq) comes before done; the watch's own read produced the first values event.
+  // The values(report.changed, seq) comes before done; the watch's own read produced the first values event.
   auto const values_at = harness.rec->index_of("values", 1);
   auto const done_at = harness.rec->index_of("done_write", 0);
   ASSERT_LT(values_at, done_at);
@@ -122,8 +122,8 @@ TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
   auto const stop = harness.rec->last("stop");
   ASSERT_TRUE(stop.has_value());
   EXPECT_EQ(stop->text, "pause"); // the queued command paused the deaf acquire
-  // The busy event carries exactly the expected end the plugin reported and was seen while the command waited;
-  // not_busy cleared it.
+  // The busy event carries exactly the expected end the plugin reported and was seen while the command waited; not_busy
+  // cleared it.
   auto const busy_end = harness.rec->last("busy");
   ASSERT_TRUE(busy_end.has_value());
   EXPECT_FALSE(busy_end->time.has_value());
@@ -446,7 +446,7 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_cancelled") >= 1; }));
   EXPECT_EQ(harness.rec->last("done_cancelled")->text, "cancelled");
   EXPECT_EQ(harness.rec->count("run"), 1U); // the second action was not run
-  // done runs on the runner thread: the same thread that entered the device.
+  // Done runs on the runner thread: the same thread that entered the device.
   EXPECT_EQ(harness.rec->last("done_cancelled")->thread, harness.rec->last("run")->thread);
   harness.runner->cancel(first); // already finished: does nothing
 }
@@ -498,9 +498,9 @@ TEST(DeviceRunner, AnEventHandlerMayCallTheRunner) {
     return {};
   };
 
-  // The frame handler itself calls the runner, on the runner thread: it may only enqueue; no deadlock.
-  // The handler is stored in the recorder, so it holds the recorder only by raw pointer (the test's shared_ptr and the
-  // runner outlive it; a strong capture here would leak the recorder).
+  // The frame handler itself calls the runner, on the runner thread: it may only enqueue; no deadlock. The handler is
+  // stored in the recorder, so it holds the recorder only by raw pointer (the test's shared_ptr and the runner outlive
+  // it; a strong capture here would leak the recorder).
   auto const called = std::make_shared<std::atomic<bool>>(false);
   Harness *self = &harness; // the runner only exists once start() has run; the handler reads it when it executes
   Recorder *raw = harness.rec.get();
@@ -635,8 +635,8 @@ TEST(DeviceRunner, AnAcquireReportIsSweepProgressAndAHeartbeat) {
 }
 
 TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
-  // The sink's changed() emits its values with the sequence it carries; the runner keeps that sequence for
-  // the values it emits with none of their own, such as the read when a watch starts.
+  // The sink's changed() emits its values with the sequence it carries; the runner keeps that sequence for the values
+  // it emits with none of their own, such as the read when a watch starts.
   Harness harness;
   harness.dev->read_fn = [](std::span<const Id>, Progress &) -> Result<Values> {
     return Values{{Id{"x"}, Value{1.0}}};

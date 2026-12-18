@@ -10,8 +10,8 @@
 
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// The packet links of the plugin: the USB link over libusb-1.0, the recorder and the replay of a
-// recorded session, and the trace wrapper of a log at Level::trace.
+// The packet links of the plugin: the USB link over libusb-1.0, the recorder and the replay of a recorded session, and
+// the trace wrapper of a log at Level::trace.
 
 namespace rfbench::plugins::librevna {
 

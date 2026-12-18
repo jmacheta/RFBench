@@ -1,5 +1,5 @@
-// The conformance suite on the sim plugin's two offline devices, the analyzer and the network analyzer.
-// Both are in-process: no command goes to a device, so there is no call log and check 2 is opted out.
+// The conformance suite on the sim plugin's two offline devices, the analyzer and the network analyzer. Both are
+// in-process: no command goes to a device, so there is no call log and check 2 is opted out.
 
 #include <memory>
 #include <vector>
@@ -38,10 +38,10 @@ std::vector<Fixture> fixtures() {
   analyzer.safe_writes = {
       {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "the device accepts it and coerces out-of-range values"},
       {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
-      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
-      {"continuous", rfbench::device::Value{false}, std::nullopt, "the device accepts it and coerces out-of-range values"},
-      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
-      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "an in-range write the device accepts"},
+      {"continuous", rfbench::device::Value{false}, std::nullopt, "an in-range write the device accepts"},
+      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "an in-range write the device accepts"},
+      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "an in-range write the device accepts"},
   };
   analyzer.shapes_data_deviations = {{"ref_level", false, "ref_level is a display value, shapes_data no"}};
   analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};

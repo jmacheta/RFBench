@@ -1,7 +1,7 @@
-// The manual check on the bench: the tinySA in the web UI, a sweep at the FM
-// band and at a 10 MHz span, with screenshots in build/tinysa/. Not part of CTest: run it with
-// `node webui/e2e/manual/tinysa.ts` from the repository root. The script starts `rfb serve` on 18090 itself and stops
-// it by its PID, because one shell command cannot reach a server started by another.
+// The manual check on the bench: the tinySA in the web UI, a sweep at the FM band and at a 10 MHz span, with
+// screenshots in build/tinysa/. Not part of CTest: run it with `node webui/e2e/manual/tinysa.ts` from the repository
+// root. The script starts `rfb serve` on 18090 itself and stops it by its PID, because one shell command cannot reach a
+// server started by another.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -80,8 +80,8 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in
-  // the device card.
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in the
+  // device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();

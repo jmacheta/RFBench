@@ -1,11 +1,11 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// The Markers chip and the plot's markers: "+ Add marker" with the server's chain rule —
-// three markers landing on three different peaks —, a marker's section with its kind, trace, delta reference, track and
-// peak functions, "Clear all", the drag (an 8 px hit area, the cursor showing it, a dragged tracking marker turning
-// fixed), the keyboard, the noise marker, the Marker → Center write, and the corner's empty state without a marker.
-// The spec runs its own server; every test fails on a console error, a page error or an error banner.
+// The Markers chip and the plot's markers: "+ Add marker" with the server's chain rule — three markers landing on three
+// different peaks —, a marker's section with its kind, trace, delta reference, track and peak functions, "Clear all",
+// the drag (an 8 px hit area, the cursor showing it, a dragged tracking marker turning fixed), the keyboard, the noise
+// marker, the Marker → Center write, and the corner's empty state without a marker. The spec runs its own server; every
+// test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18650);
 const address = "sim:analyzer";

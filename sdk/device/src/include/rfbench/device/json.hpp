@@ -9,8 +9,8 @@
 
 #include "rfbench/device/device.hpp"
 
-// Serialization of the device model types, as the protocol describes it. The server, the
-// process host and the relay use this one codec; a plugin never includes it.
+// Serialization of the device model types, as the protocol describes it. The server, the process host and the relay use
+// this one codec; a plugin never includes it.
 
 namespace rfbench::device {
 

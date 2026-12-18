@@ -1,6 +1,6 @@
-// The server core: the plugin loader, the client table, the request dispatch and the worker pool that
-// runs discovery, Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// The server core: the plugin loader, the client table, the request dispatch and the worker pool that runs discovery,
+// Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp, open_close.cpp,
+// watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 #include <algorithm>
 #include <filesystem>

@@ -12,9 +12,8 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The trace view: the overlay draws every shown trace on one plot, the split
-  // layout one plot per shown trace stacked, sharing the x scale; the session gives the frames, the schema and the
-  // values it reads the level axis from.
+  // The trace view: the overlay draws every shown trace on one plot, the split layout one plot per shown trace stacked,
+  // sharing the x scale; the session gives the frames, the schema and the values it reads the level axis from.
   let {
     session,
     stream,
@@ -85,8 +84,8 @@
     }
     const header = measureOfFrame(current);
     const applied = header?.memory_math != null && header.memory_math.reason === "";
-    // The shown memories drawn beside the live trace: a dashed line per memory whose x axis equals
-    // the frame's; none under an applied math, whose result the plot scales to instead.
+    // The shown memories drawn beside the live trace: a dashed line per memory whose x axis equals the frame's; none
+    // under an applied math, whose result the plot scales to instead.
     const drawn: { slot: string; frame: DecodedFrame }[] = [];
     if (!applied) {
       for (const slot of measure.shownSlots(streamId)) {
@@ -114,9 +113,9 @@
     const highest = shown.length === 0 ? 0 : Math.max(...shown);
     const cycleStart = highest === 0 ? 1 : (highest % 6) + 1;
 
-    // The measurement's geometry on the plot: the bands, lines and marks of the frame's
-    // measurement result, in the plot's x unit; a split plot draws them only on the plot of the trace the measurement
-    // reads — the lowest-numbered non-blank one, the first delivered channel's trace.
+    // The measurement's geometry on the plot: the bands, lines and marks of the frame's measurement result, in the
+    // plot's x unit; a split plot draws them only on the plot of the trace the measurement reads — the lowest-numbered
+    // non-blank one, the first delivered channel's trace.
     const frameX = current.header.x;
     const frameStart = frameX.points?.[0] ?? frameX.start;
     const frameStop = frameX.points?.[frameX.points.length - 1] ?? frameX.stop;

@@ -85,7 +85,7 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
   auto const started = Clock::now();
   while (true) {
     auto result = session.acquire(fixture.first_frame_limit, arm);
-    // a close ends the call with cancelled; any other error is a failure
+    // A close ends the call with cancelled; any other error is a failure
     bool const closed_by_stop = !result.has_value() && result.error().code == device::Code::cancelled && session.probe.requested_at().has_value();
     if (!result.has_value() && !closed_by_stop) {
       ADD_FAILURE() << "acquire failed: " << result.error().message;

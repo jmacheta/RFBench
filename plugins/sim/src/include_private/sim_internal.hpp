@@ -54,8 +54,8 @@ constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
 // The ENBW ratio the noise floor uses and enbw_ratio reports.
 constexpr double enbw_ratio = 1.065;
-// The maximum safe input level max_input_level reports: a plugin-side constant, so that the server and e2e
-// tests reach the input warning.
+// The maximum safe input level max_input_level reports: a plugin-side constant, so that the server and e2e tests reach
+// the input warning.
 constexpr double max_input_level_dbm = 20.0;
 // A frame carries overload while the tone's level stands more than this above the reference level in dBm.
 constexpr double overload_margin_db = 10.0;
@@ -101,8 +101,8 @@ inline std::vector<double> const &rbw_ladder() {
 // The sample-rate choices of iq mode.
 inline const std::vector<double> iq_sample_rates = {1e6, 2e6, 4e6};
 
-// A level in the sim's unit back to dBm and a dBm level into the unit: 0 dBm is 223.6 mV at 50 Ω, so
-// dBµV = dBm + 106.99, dBmV = dBm + 46.99, V and W linear.
+// A level in the sim's unit back to dBm and a dBm level into the unit: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm +
+// 106.99, dBmV = dBm + 46.99, V and W linear.
 inline double to_dbm(std::string_view unit, double value) {
   if (unit == "dBµV") {
     return value - 106.99;
@@ -311,8 +311,8 @@ private:
   [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value,
                                                  WindowPlan const &window);
 
-  // The write of one entry, dispatched by what the entry is: the mode switch, a real with
-  // its coercion and clamping, a window entry, an integer, a boolean, a choice. Each returns what the device did.
+  // The write of one entry, dispatched by what the entry is: the mode switch, a real with its coercion and clamping, a
+  // window entry, an integer, a boolean, a choice. Each returns what the device did.
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value,
                                                WindowPlan const &window);

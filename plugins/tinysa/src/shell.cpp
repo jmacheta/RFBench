@@ -1,5 +1,5 @@
-// The shell protocol of the tinySA plugin: a command line ending with `\r`, the echo, the
-// output lines and the prompt `ch> `; the reply text the plugin parses and the numbers its commands take.
+// The shell protocol of the tinySA plugin: a command line ending with `\r`, the echo, the output lines and the prompt
+// `ch> `; the reply text the plugin parses and the numbers its commands take.
 
 #include "tinysa_internal.hpp"
 

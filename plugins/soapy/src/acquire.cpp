@@ -1,5 +1,5 @@
-// The acquire loop and the frames of the soapy plugin: the RX stream's setup and teardown, the
-// iq and trace frames, the detector and the trace modes, and the stepped sweep that stitches a wide window from captures.
+// The acquire loop and the frames of the soapy plugin: the RX stream's setup and teardown, the iq and trace frames, the
+// detector and the trace modes, and the stepped sweep that stitches a wide window from captures.
 
 #include "soapy_internal.hpp"
 
@@ -32,13 +32,13 @@ constexpr long soapysdr_not_supported = -5;
 constexpr long read_timeout_us = 50000;
 
 // The native RX full scale of the plutosdr module's CS16 stream (SoapyPlutoSDR getNativeStreamFormat,
-// PlutoSDR_Streaming.cpp:26-35); the plugin's CS16 path converts the module's int16 I/Q pairs by this.
-// LimeSDR keeps CF32, so no other full scale is needed.
+// PlutoSDR_Streaming.cpp:26-35); the plugin's CS16 path converts the module's int16 I/Q pairs by this. LimeSDR keeps
+// CF32, so no other full scale is needed.
 constexpr float cs16_full_scale = 2048.0F;
 
-// The clipping threshold: a sample at 0.99 of full scale in the converted float buffer
-// clips the ADC. CF32 is normalised to 1.0 and the CS16 path divides by the module's full scale 2048, so the one
-// threshold covers both wire formats.
+// The clipping threshold: a sample at 0.99 of full scale in the converted float buffer clips the ADC. CF32 is
+// normalised to 1.0 and the CS16 path divides by the module's full scale 2048, so the one threshold covers both wire
+// formats.
 constexpr float clip_threshold = 0.99F;
 
 /**
@@ -54,8 +54,8 @@ bool block_clips(std::span<std::complex<float> const> samples) {
   });
 }
 
-// The device error a readStream result code maps to: stream and corruption are I/O, not-supported is unsupported,
-// the rest device errors.
+// The device error a readStream result code maps to: stream and corruption are I/O, not-supported is unsupported, the
+// rest device errors.
 Code error_code_of(long result) {
   if (result == soapysdr_stream_error || result == soapysdr_corruption) {
     return Code::io_error;
@@ -107,9 +107,9 @@ std::vector<float> detect_points(std::span<float const> bins, std::string const 
 
 } // namespace
 
-// The rate and the bandwidth the current window derives, written before the stream runs: the acquisition is
-// their moment — SoapyLMS7 needs the sample rate configured before activateStream — and the open writes neither.
-// The LO is not written: the window was placed around the LO the device holds.
+// The rate and the bandwidth the current window derives, written before the stream runs: the acquisition is their
+// moment — SoapyLMS7 needs the sample rate configured before activateStream — and the open writes neither. The LO is
+// not written: the window was placed around the LO the device holds.
 Result<void> SoapyDevice::apply_stream_settings() {
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if (!derived.ok) {
@@ -128,8 +128,8 @@ Result<void> SoapyDevice::apply_stream_settings() {
   return {};
 }
 
-// Sets up the RX stream on the current channel and activates it when asked; a rebuild while idle does not
-// activate, so an idle device stays idle.
+// Sets up the RX stream on the current channel and activates it when asked; a rebuild while idle does not activate, so
+// an idle device stays idle.
 Result<void> SoapyDevice::setup_and_activate(bool activate) {
   auto const handle = sdr->setup_stream(soapysdr_rx, stream_format, std::vector<std::size_t>{channel}, {{"skipCal", "true"}});
   if (!handle.has_value()) {
@@ -164,8 +164,8 @@ Result<void> SoapyDevice::teardown_stream() {
   return {};
 }
 
-// Re-sizes the read and FFT buffers and recomputes the window table and its coherent gain: only when the FFT size or the
-// window changes, never per block.
+// Re-sizes the read and FFT buffers and recomputes the window table and its coherent gain: only when the FFT size or
+// the window changes, never per block.
 void SoapyDevice::prepare_trace() {
   read_buffer.assign(read_block, std::complex<float>{});
   if (cs16) {
@@ -187,9 +187,9 @@ void SoapyDevice::clear_trace_hold() {
   power_ring.clear();
 }
 
-// Runs the trace mode over one frame's detected points: max/min hold keep the running per-point extreme, the
-// average mode delivers the mean of the power of the last average_count frames. Hold and average restart with the
-// settings sequence.
+// Runs the trace mode over one frame's detected points: max/min hold keep the running per-point extreme, the average
+// mode delivers the mean of the power of the last average_count frames. Hold and average restart with the settings
+// sequence.
 void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
   if (held_sequence != settings_sequence) {
     held_sequence = settings_sequence;
@@ -217,8 +217,8 @@ void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
   // clear_write: the frame passes through.
 }
 
-// The average mode's frame: the power of every point, the mean over the last average_count frames' power, back to
-// dBFS; a point-count change restarts the ring.
+// The average mode's frame: the power of every point, the mean over the last average_count frames' power, back to dBFS;
+// a point-count change restarts the ring.
 void SoapyDevice::average_frame(std::vector<float> &values) {
   if (!power_ring.empty() && power_ring.front().size() != values.size()) {
     power_ring.clear();
@@ -275,8 +275,8 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time;
   std::vector<float> magnitude = trace_magnitude(count);
-  // The FFT is cropped to the sweep window: the frame's x axis is exactly start…stop, the window itself; a
-  // window that holds no bin centre — one narrower than a bin — delivers the single bin centre nearest start.
+  // The FFT is cropped to the sweep window: the frame's x axis is exactly start…stop, the window itself; a window that
+  // holds no bin centre — one narrower than a bin — delivers the single bin centre nearest start.
   double const start = center_hz - (span_hz / 2);
   double const stop = center_hz + (span_hz / 2);
   std::size_t first = 0;
@@ -307,9 +307,9 @@ std::size_t SoapyDevice::zero_span_blocks() const {
   return std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(blocks)));
 }
 
-// One fresh block's delivery of the zero-span run: the level of the block's bin at the center frequency
-// feeds the sweep's envelope, and at the sweep's end the frame goes out: the envelope
-// decimated to the points by the detector, the trace mode over it, `x` in s from 0 to the sweep time.
+// One fresh block's delivery of the zero-span run: the level of the block's bin at the center frequency feeds the
+// sweep's envelope, and at the sweep's end the frame goes out: the envelope decimated to the points by the detector,
+// the trace mode over it, `x` in s from 0 to the sweep time.
 void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) {
   std::vector<float> magnitude = trace_magnitude(count);
   CropIndices const crop = crop_indices(frequency, center_hz, center_hz);
@@ -355,7 +355,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       continue; // no data yet or samples were lost: retry within the stop slices
     }
     if (read.result < 0) {
-      // map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
+      // Map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
       return std::unexpected{Error{.code = error_code_of(read.result),
                                    .message = "soapy: readStream failed with code " + std::to_string(read.result),
                                    .id = ""}};
@@ -381,8 +381,8 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
   }
 }
 
-// The stop's end of a run: close ends it with the cancellation, idle stops the hardware stream
-// (the next acquire re-activates it), pause keeps the stream running without aborting it.
+// The stop's end of a run: close ends it with the cancellation, idle stops the hardware stream (the next acquire
+// re-activates it), pause keeps the stream running without aborting it.
 Result<void> SoapyDevice::finish_run(StopReason stop) {
   if (stop == StopReason::close) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: acquire was ended by close", .id = ""}};
@@ -396,9 +396,9 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
   return {};
 }
 
-// The geometry one stepped sweep runs with: the LO sits at least the near-LO strip below its sub-window
-// when that strip fits the step rate, keeping the biased near-LO region out of the frame; a step rate too low for the
-// strip keeps the ordinary guard. The step count is the window in sub-window widths.
+// The geometry one stepped sweep runs with: the LO sits at least the near-LO strip below its sub-window when that strip
+// fits the step rate, keeping the biased near-LO region out of the frame; a step rate too low for the strip keeps the
+// ordinary guard. The step count is the window in sub-window widths.
 SweepPlan SoapyDevice::sweep_plan() const {
   double const enbw = enbw_of(window);
   double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
@@ -413,9 +413,9 @@ SweepPlan SoapyDevice::sweep_plan() const {
                    .lo_dist = lo_dist};
 }
 
-// One step of the sweep: the LO placed outside the sub-window, below it when that is inside the range, else
-// above it; then the step's block read and its FFT, cropped to the sub-window and
-// appended to the frame's bins — a sub-window that holds no bin centre delivers the single bin centre nearest its start.
+// One step of the sweep: the LO placed outside the sub-window, below it when that is inside the range, else above it;
+// then the step's block read and its FFT, cropped to the sub-window and appended to the frame's bins — a sub-window
+// that holds no bin centre delivers the single bin centre nearest its start.
 Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Sink &sink, std::vector<float> &bins,
                                      bool &dropped) {
   StopReason const step_stop = sink.stop_requested(); // the stop is seen between the steps
@@ -458,9 +458,9 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   return {};
 }
 
-// One acquire of a window wider than one capture: the window in equal sub-windows, each on its own LO,
-// stitched into one trace frame. The iq stream delivers nothing while the LO jumps between steps. A write or a stop drops
-// the partial sweep — no frame is delivered — and the next acquire starts the sweep again.
+// One acquire of a window wider than one capture: the window in equal sub-windows, each on its own LO, stitched into
+// one trace frame. The iq stream delivers nothing while the LO jumps between steps. A write or a stop drops the partial
+// sweep — no frame is delivered — and the next acquire starts the sweep again.
 Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
   for (;;) {
     StopReason const stop = sink.stop_requested();
@@ -511,16 +511,16 @@ Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vect
   return frame;
 }
 
-// One block's delivery of the iq run: the cs16 conversion, the driver clock's jump check, the stale drop, the iq
-// frame and, at the trace rate, the trace frame. The caller has seen the stop and checked the read's result.
+// One block's delivery of the iq run: the cs16 conversion, the driver clock's jump check, the stale drop, the iq frame
+// and, at the trace rate, the trace frame. The caller has seen the stop and checked the read's result.
 void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   auto const count = static_cast<std::size_t>(read.result);
   if (count == 0) {
     return;
   }
   if (cs16) {
-    // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to full-scale complex floats, so the frames
-    // and the FFT see the same buffer as on a CF32 stream.
+    // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to full-scale complex floats, so the frames and the
+    // FFT see the same buffer as on a CF32 stream.
     for (std::size_t const sample : iota(std::size_t{0}, count)) {
       read_buffer[sample] = std::complex<float>(static_cast<float>(cs16_buffer[2 * sample]) / cs16_full_scale,
                                                 static_cast<float>(cs16_buffer[(2 * sample) + 1]) / cs16_full_scale);
@@ -547,8 +547,8 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   bool const gap = gap_pending;
   gap_pending = false;
   if (span_hz == 0) {
-    // The zero-span run: the block feeds the sweep's envelope at the center frequency instead of an iq or a trace frame;
-    // a partial block cannot be transformed, so it only moves the stream time on.
+    // The zero-span run: the block feeds the sweep's envelope at the center frequency instead of an iq or a trace
+    // frame; a partial block cannot be transformed, so it only moves the stream time on.
     zero_span_clipped = zero_span_clipped || block_clipped; // the sweep's frame carries overload when any block clipped
     if (std::cmp_equal(count, fft_size)) {
       accumulate_zero_span(sink, count, gap);
@@ -567,8 +567,8 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
 
 Result<void> SoapyDevice::acquire(Sink &sink) {
   if (stream == nullptr || !stream_active) {
-    // The rate and the bandwidth the window derives go with the stream's moment: SoapyLMS7 needs the rate
-    // configured before activateStream, and the open wrote neither.
+    // The rate and the bandwidth the window derives go with the stream's moment: SoapyLMS7 needs the rate configured
+    // before activateStream, and the open wrote neither.
     if (auto const ok = apply_stream_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
@@ -617,7 +617,7 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       continue; // no data yet; retry within the stop slices
     }
     if (read.result < 0) {
-      // map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
+      // Map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
       return std::unexpected{Error{.code = error_code_of(read.result),
                                    .message = "soapy: readStream failed with code " + std::to_string(read.result),
                                    .id = ""}};

@@ -35,13 +35,13 @@ namespace v = vendor;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
-// The fixed ranges that the library does not report: the reference level in dBm, the attenuation and the
-// plugin-side display range in dB.
+// The fixed ranges that the library does not report: the reference level in dBm, the attenuation and the plugin-side
+// display range in dB.
 constexpr double min_ref_level_dbm = -130.0;
 constexpr double max_ref_level_dbm = 30.0;
 constexpr double max_attenuation_db = 51.0;
-// The maximum safe input power of the RSA500A data sheet: +33 dBm from 20 dB attenuation up, +20 dBm below it,
-// and +13 dBm below 10 MHz whatever the attenuation.
+// The maximum safe input power of the RSA500A data sheet: +33 dBm from 20 dB attenuation up, +20 dBm below it, and +13
+// dBm below 10 MHz whatever the attenuation.
 constexpr double safe_input_high_dbm = 33.0;
 constexpr double safe_input_low_attenuation_dbm = 20.0;
 constexpr double safe_input_low_frequency_dbm = 13.0;
@@ -73,8 +73,8 @@ constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive p
                                              {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
                                              {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS},
                                              {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
-// The trigger choices: the shared ids, the vendor's enum and the
-// choice's tag_value — the ids that are not a shared tag_value carry `vendor:`.
+// The trigger choices: the shared ids, the vendor's enum and the choice's tag_value — the ids that are not a shared
+// tag_value carry `vendor:`.
 constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
                                                  {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
 constexpr std::array<Named, 3> trigger_sources = {{{.id = "external", .label = "External", .value = v::TriggerSourceExternal,
@@ -96,8 +96,8 @@ constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = 
                                          {.id = "A", .label = "A", .value = v::SpectrumVerticalUnit_Amp, .tag_value = "A"},
                                          {.id = "dBmV", .label = "dBmV", .value = v::SpectrumVerticalUnit_dBmV, .tag_value = "dBmV"}}};
 
-// The reference, GNSS, time and power choices: the ids, the vendor's enum and the tag_values (the
-// ones that are no shared id carry `vendor:`).
+// The reference, GNSS, time and power choices: the ids, the vendor's enum and the tag_values (the ones that are no
+// shared id carry `vendor:`).
 constexpr std::array<Named, 4> clock_sources = {{{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
                                                  {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
                                                  {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
@@ -124,8 +124,8 @@ constexpr std::array<Named, 4> reference_time_sources = {{{.id = "none", .label 
                                                           {.id = "system", .label = "System clock", .value = v::RTSRC_SYSTEM},
                                                           {.id = "gnss", .label = "GNSS", .value = v::RTSRC_GNSS},
                                                           {.id = "user", .label = "User", .value = v::RTSRC_USER}}};
-// position.fix: `none` until a GGA sentence reports a fix quality above 0, then the NMEA
-// quality of that sentence, the value being the quality number.
+// The position.fix: `none` until a GGA sentence reports a fix quality above 0, then the NMEA quality of that sentence,
+// the value being the quality number.
 constexpr std::array<Named, 9> position_fixes = {{{.id = "none", .label = "No fix", .value = 0, .tag_value = "none"},
                                                   {.id = "gps", .label = "GPS", .value = 1, .tag_value = "vendor:gps"},
                                                   {.id = "dgps", .label = "DGPS", .value = 2, .tag_value = "vendor:dgps"},
@@ -211,8 +211,8 @@ constexpr double default_sweep_time_s = 0.1;
 // The IQ samples are volts across 50 ohm: the power of a sample is (I² + Q²) / (2 · 50) W (bench 2026-12-15).
 constexpr double iq_load_ohm = 50.0;
 constexpr int min_iq_length = 2; // the shortest record the library took on the bench
-// The IQ stream: the rate is 56 MS/s / 2^N, N 0 to 12, and the widest bandwidth of a rate is 5/7 of it; a
-// block's timestamp counts ticks of the 112 MHz sample clock.
+// The IQ stream: the rate is 56 MS/s / 2^N, N 0 to 12, and the widest bandwidth of a rate is 5/7 of it; a block's
+// timestamp counts ticks of the 112 MHz sample clock.
 constexpr double stream_max_rate_hz = 56e6;
 constexpr int stream_rate_steps = 13;
 constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
@@ -242,8 +242,8 @@ constexpr GroupFlags warmup_group = 1U << 9;
 constexpr GroupFlags alignment_group = 1U << 10;
 constexpr GroupFlags gnss_group = 1U << 11;
 constexpr GroupFlags trigger_group = 1U << 12;
-// The reference source and rate, the receiver switch and satellite system, the position, the two GNSS corrections,
-// the reference time source and the power status.
+// The reference source and rate, the receiver switch and satellite system, the position, the two GNSS corrections, the
+// reference time source and the power status.
 constexpr GroupFlags clock_group = 1U << 13;
 constexpr GroupFlags receiver_group = 1U << 14;
 constexpr GroupFlags position_group = 1U << 15;
@@ -344,8 +344,8 @@ inline bool values_equal(device::Value const &first, device::Value const &second
   return true; // monostate
 }
 
-// What one GGA sentence says (NMEA 0183): the fix quality, and with a fix the coordinates in degrees
-// (south and west negative), the altitude above mean sea level in m and the satellites in use.
+// What one GGA sentence says (NMEA 0183): the fix quality, and with a fix the coordinates in degrees (south and west
+// negative), the altitude above mean sea level in m and the satellites in use.
 struct Gga {
   int quality = 0;
   double latitude_deg = 0;
@@ -401,8 +401,8 @@ struct ReadBack {
   bool time_aligned = false;
   v::REFTIME_SRC reference_time = v::RTSRC_NONE;
   v::POWER_INFO power{};
-  // The IQ block's settings for the zero span: the bandwidth range read at open, and the bandwidth, rate and
-  // record length the last zero-span write set.
+  // The IQ block's settings for the zero span: the bandwidth range read at open, and the bandwidth, rate and record
+  // length the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
   double iq_bandwidth_hz = 0;
@@ -428,8 +428,8 @@ constexpr std::array<char const *, 7> acquisition_flag_ids = {"status.adc_overra
                                                               "status.data_lost",     "status.event_overrange", "status.event_trigger",
                                                               "status.event_1pps"};
 
-// One acquisition started and not yet delivered: when it began on both clocks, under which settings
-// sequence, and the grid and provenance its frame carries.
+// One acquisition started and not yet delivered: when it began on both clocks, under which settings sequence, and the
+// grid and provenance its frame carries.
 struct Pending {
   SteadyTime start;
   WallTime time_start;
@@ -493,8 +493,8 @@ inline bool has_call(WriteCallKind kind) {
 
 // What a write accumulates as it validates, sends and reads back (write.cpp).
 struct WriteState {
-  // The working values: the read-back moved by the entries before this one; a rejected sweep window
-  // goes back to the initial center and span.
+  // The working values: the read-back moved by the entries before this one; a rejected sweep window goes back to the
+  // initial center and span.
   double start_hz = 0;
   double stop_hz = 0;
   double center_hz = 0;
@@ -524,8 +524,7 @@ struct WriteState {
   bool window_coerced = false; // an edge entry collapsed the window onto the written edge
   bool zero_span = false;      // the working span is 0
   bool generator_failed = false;
-  // The two shared calls, created at their first entry; the indices address calls that validation does
-  // not erase.
+  // The two shared calls, created at their first entry; the indices address calls that validation does not erase.
   bool center_call = false;
   std::size_t center_call_index = 0;
   bool settings_call = false;

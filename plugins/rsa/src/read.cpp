@@ -1,5 +1,5 @@
-// The read of the rsa plugin: the read-back list the Gets run in, and read(ids), which reads
-// the groups its ids need after finishing a pending acquisition.
+// The read of the rsa plugin: the read-back list the Gets run in, and read(ids), which reads the groups its ids need
+// after finishing a pending acquisition.
 
 #include "rsa_internal.hpp"
 
@@ -14,8 +14,8 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// Calls the Gets of the groups in the order of the read-back list: the settings first, then the trigger, then
-// the generator, then the status readings.
+// Calls the Gets of the groups in the order of the read-back list: the settings first, then the trigger, then the
+// generator, then the status readings.
 Result<void> RsaDevice::refresh(GroupFlags groups) {
   if (auto const settings = refresh_settings(groups); !settings.has_value()) {
     return std::unexpected{settings.error()};
@@ -183,8 +183,8 @@ constexpr std::size_t max_pending_nmea_bytes = 4096; // a stream without a line 
 
 } // namespace
 
-// The frequency reference: the source and, while the library says the external reference is not enabled
-// (3010), no rate.
+// The frequency reference: the source and, while the library says the external reference is not enabled (3010), no
+// rate.
 Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   if ((groups & clock_group) == 0) {
     return {};
@@ -205,8 +205,8 @@ Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   return {};
 }
 
-// The GNSS receiver: the switch, the satellite system and the position while it is on, then the two
-// corrections. The Gets of a unit without GNSS are never called.
+// The GNSS receiver: the switch, the satellite system and the position while it is on, then the two corrections. The
+// Gets of a unit without GNSS are never called.
 Result<void> RsaDevice::refresh_gnss(GroupFlags groups) {
   if (!gnss_installed) {
     return {};

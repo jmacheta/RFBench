@@ -1,12 +1,12 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, OwnServer } from "./helpers";
 
-// Several simulated devices at once: the rail's one card per device of the tab, presets on
-// each, mixed tabs, the ring that follows the focus, control per card, Run/Stop, stale layouts after a server restart,
-// the order of the lists and the "All devices" button. The rail is hidden by default and a tile press hides it again,
-// so the specs show it (☰) before they touch a card. The specs run their own server so that the device ids are known:
-// sim:analyzer takes its serial (sim_sim-1), the other addresses the sim plugin's counter ids (sim_1, sim_2 in the order
-// they are opened). Every test fails on a console error, a page error or an error banner.
+// Several simulated devices at once: the rail's one card per device of the tab, presets on each, mixed tabs, the ring
+// that follows the focus, control per card, Run/Stop, stale layouts after a server restart, the order of the lists and
+// the "All devices" button. The rail is hidden by default and a tile press hides it again, so the specs show it (☰)
+// before they touch a card. The specs run their own server so that the device ids are known: sim:analyzer takes its
+// serial (sim_sim-1), the other addresses the sim plugin's counter ids (sim_1, sim_2 in the order they are opened).
+// Every test fails on a console error, a page error or an error banner.
 
 const addresses = ["sim:analyzer", "sim:analyzer?seed=2", "sim:analyzer?seed=3"];
 const server = new OwnServer();

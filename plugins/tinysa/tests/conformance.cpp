@@ -1,5 +1,5 @@
-// The conformance suite on the tinySA's replayed sessions. A replay refuses any command the recording
-// does not hold next, so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
+// The conformance suite on the tinySA's replayed sessions. A replay refuses any command the recording does not hold
+// next, so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
 
 #include <filesystem>
 #include <memory>
@@ -77,20 +77,20 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::tinysa::open_tinysa(std::move(spy), host, progress);
   };
   fixture.sent = [harness] { return commands_of(*harness->writes); };
-  // the open's commands: every one a read, and the bare line end that syncs the shell
+  // The open's commands: every one a read, and the bare line end that syncs the shell
   fixture.read_only = {
-      {"", ""},
-      {"version", ""},
-      {"info", ""},
-      {"sweep", ""},
-      {"rbw", ""},
-      {"attenuate", ""},
-      {"sweeptime", ""},
-      {"trace", ""},
-      {"vbat", ""},
-      {"status", ""},
-      {"calc 1", ""},
-      {"ext_gain", ""},
+      {"", "the bare line end that syncs the shell; it changes nothing"},
+      {"version", "the firmware version query; it changes nothing"},
+      {"info", "the device's info query; it changes nothing"},
+      {"sweep", "the sweep window query (start, stop, points); it changes nothing"},
+      {"rbw", "the resolution bandwidth query; it changes nothing"},
+      {"attenuate", "the input attenuation query; it changes nothing"},
+      {"sweeptime", "the sweep time query; it changes nothing"},
+      {"trace", "the trace display query (unit, reference level, scale); it changes nothing"},
+      {"vbat", "the battery voltage query; it changes nothing"},
+      {"status", "the device status query; it changes nothing"},
+      {"calc 1", "the trace 1 calc mode query; it changes nothing"},
+      {"ext_gain", "the external gain query; it changes nothing"},
   };
   // the scan's write: the recording holds it between the open and the scan (the values of ut_tinysa.cpp's short_window)
   fixture.running = rfbench::conformance::Running{

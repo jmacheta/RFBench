@@ -1,6 +1,6 @@
-// The acquire cycle of the plugin: one frame per cycle in each mode, the averaging,
-// the arming, the stops, the stall, the status changes, the missing points and the zero-span time axis. The fake
-// device is scripted from the document, not recorded; no hardware is touched here.
+// The acquire cycle of the plugin: one frame per cycle in each mode, the averaging, the arming, the stops, the stall,
+// the status changes, the missing points and the zero-span time axis. The fake device is scripted from the document,
+// not recorded; no hardware is touched here.
 
 #include <chrono>
 #include <cmath>
@@ -112,8 +112,8 @@ TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
   ASSERT_TRUE(session.run("single_sweep").has_value());
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
-  // The armed sweep runs on the flow every sweep uses: no standby bit, no InitiateSweep, SetIdle at the cycle end
-  // (the bench rejected the firmware's standby flow).
+  // The armed sweep runs on the flow every sweep uses: no standby bit, no InitiateSweep, SetIdle at the cycle end (the
+  // bench rejected the firmware's standby flow).
   EXPECT_FALSE(session.fake->standby);
   EXPECT_TRUE(sent_of_type(session, PacketType::InitiateSweep).empty());
   EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
@@ -297,8 +297,8 @@ TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {
   EXPECT_TRUE(std::ranges::all_of(*s11, [](std::complex<float> point) { return std::isfinite(point.real()); }));
 }
 
-// The acquisition limit: a continuous run delivers its frames and then stops; a write of the limit or `continuous`,
-// a mode switch and an arm start the count over.
+// The acquisition limit: a continuous run delivers its frames and then stops; a write of the limit or `continuous`, a
+// mode switch and an arm start the count over.
 TEST(LibreVna, AnAcquisitionLimitStopsTheContinuousRun) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -365,7 +365,7 @@ TEST(LibreVna, ALogSweepFrameCarriesTheDeviceFrequencies) {
   EXPECT_TRUE(session.fake->log_sweep);
 }
 
-// trace[2] carries the port 2 level of the same results, written fresh.
+// The trace[2] carries the port 2 level of the same results, written fresh.
 TEST(LibreVna, APort2TraceCarriesTheSecondChannel) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -384,8 +384,8 @@ TEST(LibreVna, APort2TraceCarriesTheSecondChannel) {
   EXPECT_NEAR(levels2->front(), -6.02F, 0.01F); // 20·log10(0.5)
 }
 
-// The analyzer frame says uncalibrated while the receiver correction is off: the device applies its stored table
-// only with the bit.
+// The analyzer frame says uncalibrated while the receiver correction is off: the device applies its stored table only
+// with the bit.
 TEST(LibreVna, AnAnalyzerFrameWithoutReceiverCorrectionIsUncalibrated) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

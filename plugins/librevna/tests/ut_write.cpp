@@ -1,7 +1,6 @@
-// The read, write and run of the plugin: the window as before, the coercions where the
-// GUI's setter clamps, the refusals, the mode switch, the one generator packet, the tracking generator as a copy and
-// the shapes_data write that drops the pending cycle. The fake device is scripted from the document, not recorded; no
-// hardware is touched here.
+// The read, write and run of the plugin: the window as before, the coercions where the GUI's setter clamps, the
+// refusals, the mode switch, the one generator packet, the tracking generator as a copy and the shapes_data write that
+// drops the pending cycle. The fake device is scripted from the document, not recorded; no hardware is touched here.
 
 #include <chrono>
 #include <cstdint>
@@ -278,8 +277,8 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   auto const overloaded = session.read({"status.adc_overload"});
   ASSERT_TRUE(overloaded.has_value());
   EXPECT_TRUE(std::get<bool>(overloaded.value().front().second));
-  // read({}) asks for the status, both stored tables and the frequency correction, and an unknown
-  // id is refused without a packet.
+  // The read({}) asks for the status, both stored tables and the frequency correction, and an unknown id is refused
+  // without a packet.
   auto const everything = session.read_all();
   ASSERT_TRUE(everything.has_value());
   EXPECT_EQ(session.fake->sent_packets().size(), before + 6U);
@@ -331,9 +330,9 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_EQ(find_parameter(session.device->schema(), "sweep.spacing"), nullptr);
 }
 
-// The bits the plugin derives go out as the GUI derives them: the fixed power bit with the two
-// excitation levels' equality, the DFT bit with the tracking generator off, a non-zero span and the RBW at most
-// 3 kHz, the signal ID, ARC and ASC bits with their copies.
+// The bits the plugin derives go out as the GUI derives them: the fixed power bit with the two excitation levels'
+// equality, the DFT bit with the tracking generator off, a non-zero span and the RBW at most 3 kHz, the signal ID, ARC
+// and ASC bits with their copies.
 TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -396,7 +395,7 @@ TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
   EXPECT_EQ(fake.reference_freq, 100000000U);
 }
 
-// trace[2].enabled is a schema change: the stream's channels follow, as the sim's does.
+// The trace[2].enabled is a schema change: the stream's channels follow, as the sim's does.
 TEST(LibreVna, ATrace2EnableChangesTheSchemaAndTheChannels) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

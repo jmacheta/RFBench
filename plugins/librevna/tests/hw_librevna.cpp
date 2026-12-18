@@ -1,8 +1,8 @@
-// The hardware tests: the LibreVNA on this bench, spoken to over its device protocol on
-// USB. They skip unless RFBENCH_HARDWARE=1 and discovery lists the LibreVNA; with RFBENCH_RECORD_DIR set each test
-// records to <dir>/<test>.jsonl. Every test writes the state it needs first and the fixture switches the outputs off
-// at its end, also when it fails. The advanced tier (label hardware_rf) skips unless RFBENCH_RF_SETUP names
-// librevna_thru (port 1 through 3 dB to port 2).
+// The hardware tests: the LibreVNA on this bench, spoken to over its device protocol on USB. They skip unless
+// RFBENCH_HARDWARE=1 and discovery lists the LibreVNA; with RFBENCH_RECORD_DIR set each test records to
+// <dir>/<test>.jsonl. Every test writes the state it needs first and the fixture switches the outputs off at its end,
+// also when it fails. The advanced tier (label hardware_rf) skips unless RFBENCH_RF_SETUP names librevna_thru (port 1
+// through 3 dB to port 2).
 
 #include <algorithm>
 #include <atomic>
@@ -332,7 +332,8 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   settle();
 }
 
-// The bench rules allow the generator on; its level stays at −30 dBm, within the −20 dBm limit; the fixture switches it off.
+// The bench rules allow the generator on; its level stays at −30 dBm,
+// within the −20 dBm limit; the fixture switches it off.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheGeneratorAndLeavesItOff) {
   ASSERT_TRUE(open());
   write_ok({{"mode", Value{std::string{"generator"}}}, {"generator.frequency", 433.92e6}, {"generator.level", stimulus_dbm},
@@ -364,9 +365,9 @@ TEST_F(LibreVnaHardware, ALibreVnaCloseDuringASweepReturnsWithin200Ms) {
   device.reset();
   std::println("[M] the destructor took {:.3f} s", seconds_since(closing));
   EXPECT_LT(seconds_since(closing), 0.2);
-  // Close sends nothing, so the sweep still runs: take the device over again and stop it. Two mode switches each
-  // send SetIdle, whatever the open observed, and the device rests in the analyzer mode with no output. The re-open
-  // gets a sink that does not ask for close, or the open ends cancelled.
+  // Close sends nothing, so the sweep still runs: take the device over again and stop it. Two mode switches each send
+  // SetIdle, whatever the open observed, and the device rests in the analyzer mode with no output. The re-open gets a
+  // sink that does not ask for close, or the open ends cancelled.
   sink.request(StopReason::none);
   ASSERT_TRUE(open());
   write_ok({{"mode", Value{std::string{"generator"}}}}, "the mode away");
@@ -486,8 +487,8 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
   EXPECT_TRUE(recorder.wait_for([&] { return recorder.ended; }, 5s));
 }
 
-// Every setting written, read back and restored: the read-back is the copy, and the device
-// state the test changes (the reference output) goes back to its power-on state.
+// Every setting written, read back and restored: the read-back is the copy, and the device state the test changes (the
+// reference output) goes back to its power-on state.
 TEST_F(LibreVnaHardware, ALibreVnaWritesBackEveryNewSetting) {
   ASSERT_TRUE(open());
   standard_network_analyzer_write();
@@ -610,8 +611,8 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsTemperaturesAndCorrectionAndTables) {
   }
 }
 
-// The armed single sweeps on the flow every sweep uses (the bench rejected the firmware's standby flow): the
-// median duration and the baseline of the same bench run.
+// The armed single sweeps on the flow every sweep uses (the bench rejected the firmware's standby flow): the median
+// duration and the baseline of the same bench run.
 TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
   ASSERT_TRUE(open());
   standard_network_analyzer_write();
@@ -639,8 +640,8 @@ TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
   EXPECT_FALSE(read_bool("sweeping"));
 }
 
-// Advanced tier: the thru is linear, so the power sweep's S21 stays flat over −40…−20 dBm within the tolerance
-// the run states; the stimulus endpoints stay at or below −20 dBm (the bench's level rule).
+// Advanced tier: the thru is linear, so the power sweep's S21 stays flat over −40…−20 dBm within the tolerance the run
+// states; the stimulus endpoints stay at or below −20 dBm (the bench's level rule).
 TEST_F(LibreVnaHardware, ALibreVnaPowerSweepOfTheThruStaysFlat) {
   if (!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
@@ -668,9 +669,9 @@ TEST_F(LibreVnaHardware, ALibreVnaPowerSweepOfTheThruStaysFlat) {
   settle();
 }
 
-// Advanced tier: signal ID on vs off with the tracking generator into the thru. The stimulus arrives at the
-// port-2 receiver through the thru — the port-1 receiver sees only the return path — so the measure is on trace[2];
-// the run states the measure.
+// Advanced tier: signal ID on vs off with the tracking generator into the thru. The stimulus arrives at the port-2
+// receiver through the thru — the port-1 receiver sees only the return path — so the measure is on trace[2]; the run
+// states the measure.
 TEST_F(LibreVnaHardware, ALibreVnaSignalIdMovesTheImageLines) {
   if (!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";

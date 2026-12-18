@@ -1,8 +1,8 @@
-// The test-only plugin of the server's event tests: devices that report open progress, log at
-// trace and warning while the open runs, report sweep progress from acquire, run an action long past the watchdog's
-// expected end, and fail reads, writes and one action with a device error — so that the server events and error paths
-// the sim cannot raise are reachable offline. The module is built for the tests and stays in their
-// directory, never in a plugin directory `rfb` loads.
+// The test-only plugin of the server's event tests: devices that report open progress, log at trace and warning while
+// the open runs, report sweep progress from acquire, run an action long past the watchdog's expected end, and fail
+// reads, writes and one action with a device error — so that the server events and error paths the sim cannot raise are
+// reachable offline. The module is built for the tests and stays in their directory, never in a plugin directory `rfb`
+// loads.
 
 #include <algorithm>
 #include <array>

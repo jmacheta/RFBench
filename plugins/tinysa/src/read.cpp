@@ -1,5 +1,5 @@
-// The read of the tinySA device: the values as read, the shaping
-// values a read re-queries on the device, and the frame a finished scan keeps.
+// The read of the tinySA device: the values as read, the shaping values a read re-queries on the device, and the frame
+// a finished scan keeps.
 
 #include "tinysa_internal.hpp"
 

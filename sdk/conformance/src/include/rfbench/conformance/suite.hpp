@@ -1,8 +1,8 @@
 #ifndef RFBENCH_CONFORMANCE_SUITE_HPP
 #define RFBENCH_CONFORMANCE_SUITE_HPP
 
-// The plugin conformance suite: the fixture a plugin describes for its offline
-// device, and the macro that expands the eight checks over the fixtures.
+// The plugin conformance suite: the fixture a plugin describes for its offline device, and the macro that expands the
+// eight checks over the fixtures.
 
 #include <chrono>
 #include <filesystem>

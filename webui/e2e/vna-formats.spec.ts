@@ -1,9 +1,9 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// The VNA formats of the UI: smoothing changing the drawn trace, a phase limit
-// line's PASS/FAIL badge, a ripple band's brackets and result, and the marker's impedance in the Smith chart's corner.
-// The spec runs its own server on 18980. Every test fails on a console error, a page error or an error banner.
+// The VNA formats of the UI: smoothing changing the drawn trace, a phase limit line's PASS/FAIL badge, a ripple band's
+// brackets and result, and the marker's impedance in the Smith chart's corner. The spec runs its own server on 18980.
+// Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18980);
 const address = "sim:vna?speed=5";

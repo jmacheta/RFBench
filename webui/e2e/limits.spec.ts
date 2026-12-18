@@ -1,10 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// Limit lines on the sim analyzer: a line drawn on the plot with
-// the PASS/FAIL badge of the server's verdict, the worst margin in the readout corner, a CSV file imported through the
-// Measure chip, and "stop on fail" stopping the device's continuous run the way the Stop key does. The spec runs its
-// own server; every test fails on a console error, a page error or an error banner.
+// Limit lines on the sim analyzer: a line drawn on the plot with the PASS/FAIL badge of the server's verdict, the worst
+// margin in the readout corner, a CSV file imported through the Measure chip, and "stop on fail" stopping the device's
+// continuous run the way the Stop key does. The spec runs its own server; every test fails on a console error, a page
+// error or an error banner.
 
 const server = new OwnServer(18970);
 const address = "sim:analyzer";

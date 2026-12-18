@@ -1,8 +1,8 @@
-// The screenshots on the bench: the LimeSDR's FM band window (96–104 MHz at
-// RBW 10 kHz, antenna on LNAW) and the LibreSDR's 2 MHz window (99–101 MHz) in the web UI, each showing the fixed
-// level axis, in build/p5s1/. Not part of CTest: run it with `node webui/e2e/manual/p5s1.ts` from the repository root.
-// The script starts `rfb serve` on 18094 itself, sets the windows through the panel's fields, waits for trace frames
-// and screenshots; it stops the server by PID at the end. Receive only: nothing transmits.
+// The screenshots on the bench: the LimeSDR's FM band window (96–104 MHz at RBW 10 kHz, antenna on LNAW) and the
+// LibreSDR's 2 MHz window (99–101 MHz) in the web UI, each showing the fixed level axis, in build/sdr-windows/. Not
+// part of CTest: run it with `node webui/e2e/manual/sdr-windows.ts` from the repository root. The script starts `rfb
+// serve` on 18094 itself, sets the windows through the panel's fields, waits for trace frames and screenshots; it stops
+// the server by PID at the end. Receive only: nothing transmits.
 import { chromium, type Page } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18094";
-const shots = fileURLToPath(new URL("../../../build/p5s1/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/sdr-windows/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5s1_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/sdr-windows_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Release/rfb`,
@@ -136,10 +136,9 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
-  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 96–104 MHz window at the default
-  // RBW 10 kHz. The center goes first: a single edge written onto whatever window the device happens to hold would
-  // clamp or collapse. The level axis is fixed by the schema's ref_level 0 dBFS and display.range
-  // 100 dB: −100…0.
+  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 96–104 MHz window at the default RBW
+  // 10 kHz. The center goes first: a single edge written onto whatever window the device happens to hold would clamp or
+  // collapse. The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
@@ -190,7 +189,7 @@ try {
   console.log(`LibreSDR 2 MHz window: screenshot in ${shots}libresdr-2mhz-window.png`);
 
   await browser.close();
-  console.log(`server statistics in build/p5s1_serve.log`);
+  console.log(`server statistics in build/sdr-windows_serve.log`);
 } catch (error) {
   await debugPage?.screenshot({ path: `${shots}debug.png`, fullPage: true }).catch(() => {});
   throw error;

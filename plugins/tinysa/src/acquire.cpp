@@ -1,5 +1,5 @@
-// The scan and acquire loop of the tinySA plugin: the scanraw command, the deaf
-// read in slices with its busy states, the scan left pending by a stop, and the frames the scans build.
+// The scan and acquire loop of the tinySA plugin: the scanraw command, the deaf read in slices with its busy states,
+// the scan left pending by a stop, and the frames the scans build.
 
 #include "tinysa_internal.hpp"
 
@@ -33,9 +33,9 @@ std::chrono::steady_clock::duration seconds_duration(double seconds) {
 constexpr float level_divisor = 32.0F;   // a scanraw level is the uint16 divided by this
 constexpr float level_offset_dbm = 174.0F; // and this subtracted to get dBm
 
-// The levels of a scanraw reply: the data block located by its length — the `{` exactly `points`·3 + 1 bytes
-// before the last `}` — and its `points` groups of three bytes: the `x` byte skipped and a uint16 little endian whose
-// value / 32 − 174 is the level in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
+// The levels of a scanraw reply: the data block located by its length — the `{` exactly `points`·3 + 1 bytes before the
+// last `}` — and its `points` groups of three bytes: the `x` byte skipped and a uint16 little endian whose value / 32 −
+// 174 is the level in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
 Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) {
   const auto block = (static_cast<std::size_t>(points) * 3) + 1;
   const auto close = output.rfind('}');
@@ -137,8 +137,8 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
     return std::unexpected(done.error());
   }
   if (!*done) {
-    // A stop ended the wait and the scan stays pending: the device may still be deaf, so the calling read, write or
-    // run ends too instead of sending commands whose answers would desync the stream.
+    // A stop ended the wait and the scan stays pending: the device may still be deaf, so the calling read, write or run
+    // ends too instead of sending commands whose answers would desync the stream.
     return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the wait for the pending scan was ended", .id = ""});
   }
   scan.active = false;
@@ -271,9 +271,9 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
   return Result<void>{};
 }
 
-// The mode the acquisition needs: the device cannot scan in another mode and prints no mode to read, so the
-// plugin sends `mode low input` when it does not know the device is in it — once after open, and after a mode write
-// left it in the generator mode.
+// The mode the acquisition needs: the device cannot scan in another mode and prints no mode to read, so the plugin
+// sends `mode low input` when it does not know the device is in it — once after open, and after a mode write left it in
+// the generator mode.
 Result<void> TinySaDevice::ensure_low_input(Progress &progress) {
   if (mode.has_value() && *mode == "analyzer") {
     return Result<void>{};

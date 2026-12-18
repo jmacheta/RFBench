@@ -1,5 +1,5 @@
-// The rfb command line's tests: the built rfb binary as a child process — `devices` through popen,
-// `serve` through posix_spawn, a WebSocket client and plain HTTP against it, on port 18081.
+// The rfb command line's tests: the built rfb binary as a child process — `devices` through popen, `serve` through
+// posix_spawn, a WebSocket client and plain HTTP against it, on port 18081.
 
 #include <gtest/gtest.h>
 

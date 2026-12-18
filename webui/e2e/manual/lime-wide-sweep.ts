@@ -1,8 +1,8 @@
-// The screenshot on the bench: the LimeSDR's wide sweep — the 70–1000 MHz window at
-// RBW 100 kHz, antenna on LNAW, swept in LO steps and stitched into one trace frame — in the web UI, showing the fixed
-// level axis, in build/p5s2/. Not part of CTest: run it with `node webui/e2e/manual/p5s2.ts` from the repository root.
-// The script starts `rfb serve` on 18095 itself, sets the window through the panel's fields, waits for trace frames
-// and screenshots; it stops the server by PID at the end. Receive only: nothing transmits.
+// The screenshot on the bench: the LimeSDR's wide sweep — the 70–1000 MHz window at RBW 100 kHz, antenna on LNAW, swept
+// in LO steps and stitched into one trace frame — in the web UI, showing the fixed level axis, in
+// build/lime-wide-sweep/. Not part of CTest: run it with `node webui/e2e/manual/lime-wide-sweep.ts` from the repository
+// root. The script starts `rfb serve` on 18095 itself, sets the window through the panel's fields, waits for trace
+// frames and screenshots; it stops the server by PID at the end. Receive only: nothing transmits.
 import { chromium, type Page } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18095";
-const shots = fileURLToPath(new URL("../../../build/p5s2/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/lime-wide-sweep/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5s2_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/lime-wide-sweep_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Release/rfb`,
@@ -106,9 +106,9 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
-  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 70–1000 MHz window at RBW 100 kHz.
-  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it.
-  // The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
+  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 70–1000 MHz window at RBW 100 kHz. The
+  // center goes first: a single edge written onto whatever window the device happens to hold would collapse it. The
+  // level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
@@ -127,7 +127,7 @@ try {
   await waitFixedAxis(page, "trace", "0.07", "1", "-100");
   await page.keyboard.press("Escape"); // the open chip closes first…
   await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
-  await page.screenshot({ path: `${shots}lime-wide-sweep-fixed.png`, fullPage: true });
+  await page.screenshot({ path: `${shots}lime-wide-sweep.png`, fullPage: true });
   const limeAxis = await page
     .locator('[data-stream="trace"]')
     .evaluate(
@@ -135,10 +135,10 @@ try {
         `x ${el.getAttribute("data-x-min")}..${el.getAttribute("data-x-max")}, y ${el.getAttribute("data-y-min")}..${el.getAttribute("data-y-max")} ${el.getAttribute("data-y-unit")}`,
     )
     .catch(() => "");
-  console.log(`LimeSDR 70–1000 MHz wide sweep: screenshot in ${shots}lime-wide-sweep-fixed.png (axis ${limeAxis})`);
+  console.log(`LimeSDR 70–1000 MHz wide sweep: screenshot in ${shots}lime-wide-sweep.png (axis ${limeAxis})`);
 
   await browser.close();
-  console.log(`server statistics in build/p5s2_serve.log`);
+  console.log(`server statistics in build/lime-wide-sweep_serve.log`);
 } catch (error) {
   await debugPage?.screenshot({ path: `${shots}debug.png`, fullPage: true }).catch(() => {});
   throw error;

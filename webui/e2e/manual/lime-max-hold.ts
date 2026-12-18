@@ -1,8 +1,8 @@
-// The screenshot on the bench: the LimeSDR in max hold — the FM window 88–108 MHz at
-// RBW 10 kHz, antenna on LNAW, trace[1].mode set through the panel's Trace mode select — in the web UI, showing the fixed
-// level axis, in build/p5s3/. Not part of CTest: run it with `node webui/e2e/manual/p5s3.ts` from the repository root.
-// The script starts `rfb serve` on 18096 itself, sets the window through the panel's fields, waits for trace frames
-// and screenshots; it stops the server by PID at the end. Receive only: nothing transmits.
+// The screenshot on the bench: the LimeSDR in max hold — the FM window 88–108 MHz at RBW 10 kHz, antenna on LNAW,
+// trace[1].mode set through the panel's Trace mode select — in the web UI, showing the fixed level axis, in
+// build/lime-max-hold/. Not part of CTest: run it with `node webui/e2e/manual/lime-max-hold.ts` from the repository
+// root. The script starts `rfb serve` on 18096 itself, sets the window through the panel's fields, waits for trace
+// frames and screenshots; it stops the server by PID at the end. Receive only: nothing transmits.
 import { chromium, type Page } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18096";
-const shots = fileURLToPath(new URL("../../../build/p5s3/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/lime-max-hold/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5s3_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/lime-max-hold_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Release/rfb`,
@@ -106,9 +106,9 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
-  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 88–108 MHz window at RBW 10 kHz.
-  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it.
-  // The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
+  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 88–108 MHz window at RBW 10 kHz. The
+  // center goes first: a single edge written onto whatever window the device happens to hold would collapse it. The
+  // level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
@@ -123,8 +123,8 @@ try {
   await write(page, "Stop", "108M");
   await openGroup(page, "Bandwidth");
   await write(page, "RBW", "10k");
-  // The trace mode through the Traces chip's select (tag spectrum.trace_mode): the
-  // screenshot shows the max hold, which keeps the FM stations' peaks across frames while the floor averages down.
+  // The trace mode through the Traces chip's select (tag spectrum.trace_mode): the screenshot shows the max hold, which
+  // keeps the FM stations' peaks across frames while the floor averages down.
   await openGroup(page, "Traces");
   await page.getByLabel("Trace mode", { exact: true }).selectOption({ label: "Max hold" });
   // The 20 MHz window scales the x axis to MHz, so the plot shows 88…108.
@@ -142,7 +142,7 @@ try {
   console.log(`LimeSDR 88–108 MHz max hold: screenshot in ${shots}lime-max-hold.png (axis ${limeAxis})`);
 
   await browser.close();
-  console.log(`server statistics in build/p5s3_serve.log`);
+  console.log(`server statistics in build/lime-max-hold_serve.log`);
 } catch (error) {
   await debugPage?.screenshot({ path: `${shots}debug.png`, fullPage: true }).catch(() => {});
   throw error;

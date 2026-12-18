@@ -33,8 +33,8 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
 
-  // The workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep
-  // the full width beside, and the focused tile's device the one its card rings.
+  // The workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep the full width beside, and
+  // the focused tile's device the one its card rings.
   let {
     client,
     pool,

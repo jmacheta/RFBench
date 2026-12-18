@@ -3,8 +3,8 @@
   import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch
-  // under its label, and the message under the box.
+  // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
+  // message under the box.
   let {
     client,
     deviceId,
@@ -59,8 +59,8 @@
   // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
   // stays focusable and copyable, read-only instead.
   const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
-  // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the
-  // display prefix rule. Either way the mantissa sits in the box and the unit in its column.
+  // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the display
+  // prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
   const digits = $derived(parameter.readOnly ? display_digits : field_digits);
 

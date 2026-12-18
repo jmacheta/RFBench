@@ -1,5 +1,5 @@
-// The real Soapy interface over SoapySDR::Device: the only file of the plugin that includes the
-// SoapySDR headers. Receive only — it never sets up a TX stream, never writes, and never passes soapysdr_tx.
+// The real Soapy interface over SoapySDR::Device: the only file of the plugin that includes the SoapySDR headers.
+// Receive only — it never sets up a TX stream, never writes, and never passes soapysdr_tx.
 
 #include <SoapySDR/Constants.h>
 #include <SoapySDR/Device.hpp>
@@ -145,8 +145,8 @@ public:
     return call([&] { device->setAntenna(direction, channel, name); }, "setAntenna");
   }
 
-  // The frontend corrections and the gain mode: each behind the device's has_* answer, so a driver that lacks
-  // one says so and the plugin offers no parameter for it.
+  // The frontend corrections and the gain mode: each behind the device's has_* answer, so a driver that lacks one says
+  // so and the plugin offers no parameter for it.
   bool has_dc_offset_mode(int direction, std::size_t channel) override {
     return guarded([&] { return device->hasDCOffsetMode(direction, channel); }, false);
   }
@@ -296,7 +296,7 @@ public:
     return {};
   }
 
-  // skipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback.
+  // SkipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback.
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
     try {
@@ -345,7 +345,7 @@ public:
     size_t chan_mask = 0;
     int flags = 0;
     long long time_ns = 0;
-    // readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0.
+    // The readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0.
     try {
       device->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
     } catch (std::exception const &) {
@@ -369,8 +369,8 @@ private:
 device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
                                                       std::optional<std::string> const &uri) {
   bool const pluto = driver == "plutosdr";
-  // The module holds one libiio context per process; take the slot atomically before the make so two concurrent plutosdr
-  // opens cannot both pass the check and dangle the first context.
+  // The module holds one libiio context per process; take the slot atomically before the make so two concurrent
+  // plutosdr opens cannot both pass the check and dangle the first context.
   if (pluto && plutosdr_sessions().fetch_add(1) > 0) {
     --plutosdr_sessions();
     return std::unexpected{Error{.code = Code::busy,

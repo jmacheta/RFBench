@@ -1,5 +1,5 @@
-// read, write and run: the device reports nothing but its status, so the answers
-// come from the plugin's copies and a write clamps exactly where the GUI's setter clamps.
+// Read, write and run: the device reports nothing but its status, so the answers come from the plugin's copies and a
+// write clamps exactly where the GUI's setter clamps.
 
 #include "librevna_internal.hpp"
 
@@ -81,8 +81,8 @@ std::string describe_mode(Mode mode) {
 
 double clamped(double wanted, double low, double high) { return std::clamp(wanted, low, high); }
 
-// The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB
-// from the 0.01 dB steps (FW Cal.cpp:15).
+// The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB from
+// the 0.01 dB steps (FW Cal.cpp:15).
 device::Table cal_table(std::span<CalPoint const> rows) {
   constexpr double hz_per_step = 10.0;
   constexpr double db_per_step = 0.01;
@@ -568,8 +568,8 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   if (auto const done = apply_entries(state); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  // `continuous` and `acquisition.limit` are copy only and follow the entries; either
-  // write starts the acquisition limit's count over.
+  // `continuous` and `acquisition.limit` are copy only and follow the entries; either write starts the acquisition
+  // limit's count over.
   if (auto const index = state.find("continuous"); index.has_value()) {
     continuous = std::get<bool>(changes.at(index.value()).second);
     frames_delivered = 0;

@@ -1,5 +1,5 @@
-// The write and the action of the tinySA device: the entries with
-// their coercion, clamping and read-back, the report's changed values, and the single_sweep action.
+// The write and the action of the tinySA device: the entries with their coercion, clamping and read-back, the report's
+// changed values, and the single_sweep action.
 
 #include "tinysa_internal.hpp"
 
@@ -60,8 +60,8 @@ Result<bool> TinySaDevice::send_command(std::string const &command, std::size_t 
 // Reads back what the changes can affect; the device's answer is the value.
 Result<void> TinySaDevice::read_back_entries(WriteState &state, bool window_applied, Progress &progress) {
   if (window_applied) {
-    // The window lets the device recompute the auto RBW from the span and the sweep time from the span and RBW:
-    // both read back once per write, whether or not the batch carried their own entry.
+    // The window lets the device recompute the auto RBW from the span and the sweep time from the span and RBW: both
+    // read back once per write, whether or not the batch carried their own entry.
     state.read_back_rbw = true;
     state.read_back_sweep_time = true;
   }
@@ -635,8 +635,8 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   }
 
   // The window: all start/stop/center/span entries set one candidate, applied in request order; a written edge outside
-  // the model range is clamped to the nearest limit first. A negative span has no edge to keep and
-  // rejects every window entry.
+  // the model range is clamped to the nearest limit first. A negative span has no edge to keep and rejects every window
+  // entry.
   WindowPlan const window = plan_window(changes);
   bool window_applied = false;
   if (!window.indices.empty()) {

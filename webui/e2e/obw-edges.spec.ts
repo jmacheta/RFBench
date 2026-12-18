@@ -1,8 +1,8 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// The OBW's edges reach the canvas as vertical lines: two columns of axis colour across
-// the plot's height, where no other drawing leaves one.
+// The OBW's edges reach the canvas as vertical lines: two columns of axis colour across the plot's height, where no
+// other drawing leaves one.
 const server = new OwnServer(18559);
 const address = "sim:analyzer";
 

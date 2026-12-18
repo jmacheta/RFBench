@@ -15,8 +15,8 @@
 
 #include "rfbench/plugins/rsa/rsa_api.hpp"
 
-// The Tektronix RSA507A: a spectrum analyzer with a tracking generator behind the vendor library. The device is
-// private to the plugin's sources; tests reach it through open_rsa with a scripted Api.
+// The Tektronix RSA507A: a spectrum analyzer with a tracking generator behind the vendor library. The device is private
+// to the plugin's sources; tests reach it through open_rsa with a scripted Api.
 
 namespace rfbench::plugins::rsa {
 

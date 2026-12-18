@@ -2,10 +2,10 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import * as fs from "node:fs";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// The memory sections of the Traces chip: storing a trace into a memory with "→ MEM", the
-// section with its slot, time and source trace, the show switch drawing the memory beside the live trace, saving and
-// loading a slot back, the refusal of a file that is not a frame, and the reason of a trace math whose memory does not
-// match the frame. The spec runs its own server; every test fails on a console error, a page error or an error banner.
+// The memory sections of the Traces chip: storing a trace into a memory with "→ MEM", the section with its slot, time
+// and source trace, the show switch drawing the memory beside the live trace, saving and loading a slot back, the
+// refusal of a file that is not a frame, and the reason of a trace math whose memory does not match the frame. The spec
+// runs its own server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18750);
 const address = "sim:analyzer";

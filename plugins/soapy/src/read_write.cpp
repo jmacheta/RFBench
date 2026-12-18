@@ -1,5 +1,5 @@
-// The read and the write of the soapy plugin: the values a read reports, and the write whose
-// entries act on the plugin's state in request order before the derivation runs once over them.
+// The read and the write of the soapy plugin: the values a read reports, and the write whose entries act on the
+// plugin's state in request order before the derivation runs once over them.
 
 #include "soapy_internal.hpp"
 
@@ -18,11 +18,12 @@ using namespace rfbench::device;
 
 namespace {
 
-// Numbers are equal when |lhs - rhs| <= value_tolerance_abs + value_tolerance_rel * |lhs| (the FSH's rule).
+// Numbers are equal when |lhs - rhs| <= value_tolerance_abs + value_tolerance_rel * |lhs|
+// (the same tolerance as the fsh plugin).
 constexpr double value_tolerance_abs = 1e-6;
 constexpr double value_tolerance_rel = 1e-9;
 
-// The equality of two values for an applied-or-coerced decision (the FSH's rule).
+// The equality of two values for an applied-or-coerced decision (the same tolerance as the fsh plugin).
 bool values_equal(double lhs, double rhs) {
   return std::abs(lhs - rhs) <= value_tolerance_abs + (value_tolerance_rel * std::abs(lhs));
 }
@@ -75,8 +76,8 @@ WindowEdge window_edge_of(Id const &id) {
 // ---- read ----
 
 Result<Values> SoapyDevice::read(std::span<const Id> ids, [[maybe_unused]] Progress &progress) {
-  // Read from the device what it reports; fft_size, window and channel are plugin copies. The receive controls and
-  // the sensors are refreshed with it.
+  // Read from the device what it reports; fft_size, window and channel are plugin copies. The receive controls and the
+  // sensors are refreshed with it.
   read_settings();
   refresh_sensors();
 
@@ -112,8 +113,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   for (Parameter const &param : built_schema.parameters) {
     before.emplace_back(param.id, value_of(param.id));
   }
-  // The window, RBW and sweep.points entries act on the plugin's state in request order; the
-  // derivation runs once after the loop, and their results are filled in with what the plugin holds afterwards.
+  // The window, RBW and sweep.points entries act on the plugin's state in request order; the derivation runs once after
+  // the loop, and their results are filled in with what the plugin holds afterwards.
   WriteState state;
   state.center = center_hz;
   state.span = span_hz;
@@ -145,8 +146,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
   }
-  // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the stream
-  // time now. A rate write needs none of this — the driver restarts its own stream (Settings.cpp setSampleRate).
+  // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the
+  // stream time now. A rate write needs none of this — the driver restarts its own stream (Settings.cpp setSampleRate).
   if (state.settings_moved && stream != nullptr) {
     stale_before_ns = sdr->stream_time_ns(stream);
   }
@@ -155,8 +156,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   return report;
 }
 
-// The write of one entry: the unknown and the read-only ids
-// are rejected here, every other id goes to the write of what it is.
+// The write of one entry: the unknown and the read-only ids are rejected here, every other id goes to the write of what
+// it is.
 Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, Value const &value, WriteState &state) { // NOLINT(readability-function-cognitive-complexity): a flat id-to-handler dispatch, one branch per parameter; splitting it would only scatter the table
   WriteResult result;
   result.id = id;
@@ -275,8 +276,8 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
     result.message = "the window must end above its start";
     return result;
   }
-  // A written edge outside the device's frequency range is coerced to the nearest limit; the
-  // request stays as written in the entry, so the result comparison below reports the coercion.
+  // A written edge outside the device's frequency range is coerced to the nearest limit; the request stays as written
+  // in the entry, so the result comparison below reports the coercion.
   double const edge =
       kind != WindowEdge::span && freq_bounds.has_value() ? std::clamp(*number, freq_bounds->min, freq_bounds->max) : *number;
   state.window_entries.push_back(WindowEntry{.index = index, .wanted = *number, .kind = kind});
@@ -347,8 +348,8 @@ WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   return result;
 }
 
-// The write of the overall gain: clamped into the device's range, set, and read back — the
-// read-back decides applied or coerced.
+// The write of the overall gain: clamped into the device's range, set, and read back — the read-back decides applied or
+// coerced.
 WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "gain";
@@ -394,7 +395,7 @@ WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, Wr
   }
   if (auto const set = sdr->set_gain(soapysdr_rx, channel, *element, std::clamp(*number, bounds.min, bounds.max));
       !set.has_value()) {
-    // a gain outside the element's range is coerced to the nearest limit
+    // A gain outside the element's range is coerced to the nearest limit
     result.outcome = Outcome::rejected;
     result.message = set.error().message;
     return result;
@@ -430,8 +431,8 @@ WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
   return result;
 }
 
-// The write of the channel: clamped into the device's channels, and the stream is rebuilt here, so
-// the entries after it in the same write reach the new channel (in order).
+// The write of the channel: clamped into the device's channels, and the stream is rebuilt here, so the entries after it
+// in the same write reach the new channel (in order).
 Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "channel";
@@ -477,9 +478,9 @@ WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &stat
   return result;
 }
 
-// The write of sweep.points: clamped into its range; the request is then capped by the window's bin
-// count — one bin per point above it — and the cap is filled in after the derivation, with the window and RBW entries,
-// so a combined write reports the window it ends on.
+// The write of sweep.points: clamped into its range; the request is then capped by the window's bin count — one bin per
+// point above it — and the cap is filled in after the derivation, with the window and RBW entries, so a combined write
+// reports the window it ends on.
 WriteResult SoapyDevice::write_points(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "sweep.points";
@@ -527,8 +528,7 @@ WriteResult SoapyDevice::write_trace_mode(Value const &value) {
   return result;
 }
 
-// The write of the average count: clamped into its range; the average mode combines that many
-// frames' power.
+// The write of the average count: clamped into its range; the average mode combines that many frames' power.
 WriteResult SoapyDevice::write_average_count(Value const &value) {
   WriteResult result;
   result.id = "trace[1].average_count";
@@ -545,8 +545,8 @@ WriteResult SoapyDevice::write_average_count(Value const &value) {
   return result;
 }
 
-// The write of the zero-span sweep time: clamped into its range; it shapes the zero-span frame's
-// x axis and its block count.
+// The write of the zero-span sweep time: clamped into its range; it shapes the zero-span frame's x axis and its block
+// count.
 WriteResult SoapyDevice::write_sweep_time(Value const &value) {
   WriteResult result;
   result.id = "sweep_time";
@@ -563,8 +563,8 @@ WriteResult SoapyDevice::write_sweep_time(Value const &value) {
   return result;
 }
 
-// The write of rf.sample_rate: clamped into the device's rate bounds, the auto turns off and the
-// value becomes the fixed rate; the derivation writes it and the read-back fills the result.
+// The write of rf.sample_rate: clamped into the device's rate bounds, the auto turns off and the value becomes the
+// fixed rate; the derivation writes it and the read-back fills the result.
 WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "rf.sample_rate";
@@ -601,8 +601,8 @@ WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, 
   return result;
 }
 
-// The write of one auto flag: off freezes the value it controls at the value it reads; the derivation runs
-// on the write, and the flag itself reads back as written.
+// The write of one auto flag: off freezes the value it controls at the value it reads; the derivation runs on the
+// write, and the flag itself reads back as written.
 WriteResult SoapyDevice::write_auto(std::size_t index, Id const &flag_id, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = flag_id;
@@ -645,8 +645,7 @@ WriteResult SoapyDevice::write_oversampling(std::size_t index, Value const &valu
   return result;
 }
 
-// The write of rf.gfir: on or off; the device write follows the derivation and apply_receive_chain fills the
-// result.
+// The write of rf.gfir: on or off; the device write follows the derivation and apply_receive_chain fills the result.
 WriteResult SoapyDevice::write_gfir(std::size_t index, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "rf.gfir";
@@ -778,8 +777,8 @@ WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state
   return result;
 }
 
-// The write of agc.mode: over ip: the libiio gain_control_mode attribute carries all four choices, over usb the module's
-// gain mode its two.
+// The write of agc.mode: over ip: the libiio gain_control_mode attribute carries all four choices, over usb the
+// module's gain mode its two.
 WriteResult SoapyDevice::write_agc_mode(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "agc.mode";
@@ -895,9 +894,9 @@ WriteResult SoapyDevice::write_clock_reference_rate(Value const &value) {
   return result;
 }
 
-// The derivation runs once per write that touched the window, the RBW or a rate, bandwidth or auto entry; a
-// rejected window with an RBW entry still derives, on the window the plugin holds. True when the device took the
-// derivation's settings.
+// The derivation runs once per write that touched the window, the RBW or a rate, bandwidth or auto entry; a rejected
+// window with an RBW entry still derives, on the window the plugin holds. True when the device took the derivation's
+// settings.
 bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   bool const derives = state.rbw_touched || !state.rate_entries.empty() || !state.bandwidth_entries.empty() ||
                        !state.auto_entries.empty() || (!state.window_rejected && state.window_touched);
@@ -911,7 +910,7 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
     return false;
   }
   if (!apply_derivation(derived, derive_error)) {
-    // a failed Set rejects the entries; the settings are re-read, so a read shows what the device holds
+    // A failed Set rejects the entries; the settings are re-read, so a read shows what the device holds
     frequency = sdr->get_frequency(soapysdr_rx, channel);
     sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
     bandwidth = sdr->get_bandwidth(soapysdr_rx, channel);
@@ -970,7 +969,8 @@ void SoapyDevice::fill_window_results(WriteState const &state, std::vector<Write
   }
 }
 
-// The RBW results: the entry applies when the resolved RBW is the request, and is coerced to the resolved one otherwise.
+// The RBW results: the entry applies when the resolved RBW is the request,
+// and is coerced to the resolved one otherwise.
 void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                    std::string const &derive_error) {
   double const resolved_rbw = sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0;
@@ -1037,8 +1037,8 @@ void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteRe
   }
 }
 
-// The receive-chain writes that follow the derivation: the oversampling ratio and the GFIR LPF, each written and
-// read back; the read-back decides applied or coerced and stamps the stale samples.
+// The receive-chain writes that follow the derivation: the oversampling ratio and the GFIR LPF, each written and read
+// back; the read-back decides applied or coerced and stamps the stale samples.
 void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult> &results) {
   for (auto const &[index, ratio] : state.oversampling_entries) {
     WriteResult &result = results[index];

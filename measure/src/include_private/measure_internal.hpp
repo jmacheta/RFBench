@@ -16,8 +16,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/measure.hpp"
 
-// The level scales of the trace processing and the provenance tag lookups of the noise marker, shared by
-// the processing and the markers.
+// The level scales of the trace processing and the provenance tag lookups of the noise marker, shared by the processing
+// and the markers.
 
 namespace rfbench::measure {
 
@@ -443,8 +443,8 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
   return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) && falls(iota(peak.last + 1, levels.size()));
 }
 
-// The log-averaging correction: the mean of the logarithm of an
-// exponentially distributed power sits 2.51 dB below the logarithm of its mean.
+// The log-averaging correction: the mean of the logarithm of an exponentially distributed power sits 2.51 dB below the
+// logarithm of its mean.
 inline constexpr double log_average_correction = 2.51;
 
 /**

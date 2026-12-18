@@ -13,6 +13,13 @@ it fixes a real problem; the reviewer checks its effect on later steps before th
 architecture goes through review rounds with a separate agent until the change plan scores at least 95/100, then the
 documents are updated.
 
+## P5t — Repository quality reviews (repeated)
+
+A standing rule, not a step: the whole repository is reviewed for quality several times over the plan — one review of the
+code (quality, agreement with plan.md and the documents, good practice) and a separate one of the documentation. Each is a
+fix loop with a fresh reviewer every round. Important defects that the loop confirms (not refutes) are not fixed on the
+spot: they go to the reviewer for a decision. Runs between larger steps.
+
 ## Steps
 
 Only the steps that are not done are listed; each stands alone: what is to be built, its dependencies on other open steps
@@ -52,17 +59,24 @@ against the FSH's own transducer. Research: [EMI](research/emi.md) and [measurem
 Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search with
 margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; Q11 for the export.
 Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
-`.rellim`, Keysight `.lim`/CSV) — is undecided.
+`.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC 15
+conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the owner
+must have or accept from memory (unverified in the research).
 
 ### Q9g — EMI final measurement from IQ
 
 Qp, CISPR-AV, RMS-AV from IQ in the server (CISPR filters, charge/discharge/meter model), parallel channels from one IQ
-capture; checked against the FSH K43. Depends on Q10 (the IQ stream) and Q9e.
+capture; checked against the FSH K43. Depends on Q10 (the IQ stream) and Q9e. Open question: EMI depth — is a
+pre-compliance scan (peak preview, suspects, final values with the QP/AV of the FSH K43, or computed by us) enough, or
+must the server compute CISPR QP and RMS-average itself from IQ (needs a pulse-generator calibration and still gives no
+compliance claim)? The step runs only if a QP result from SDR or RSA data is wanted.
 
 ### Q9h — FSH receiver mode (K43)
 
 The FSH receiver mode as the final-measurement source: dwell, Qp and Av from the device; plus an FSH-vs-server comparison
-table. Depends on Q9e.
+table. Depends on Q9e and Q7l (FSH other modes). Open question: whether the final measurement runs in the FSH (K43) or in
+the server — should the server drive the FSH in receiver mode (native QP, needs plugin control during a scan) as the
+reference, with the SDR/RSA path later as the cross-check?
 
 ### Q9l — LISN control and EMI hardware
 
@@ -81,13 +95,14 @@ devices that can sweep several ranges.
 
 ### Q10 — IQ mode, views and recording
 
-Research what a real-time analyzer offers, then views (I/Q vs time, constellation, spectrogram, demodulation), IQ recording
-and playback, and the RSA's DPX spectrum and spectrogram — one design for the spectrogram and persistence views — and the
-RSA when it can be attached.
+IQ mode for the SDRs: research what a real-time analyzer offers, then views (I/Q vs time, constellation, spectrogram,
+demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectrogram — one design for the spectrogram and
+persistence views — and the RSA when it can be attached. The RSA probe sources are in
+`~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
 ### Q11 — Export and screenshots
 
-Export (CSV, Touchstone, recordings) and screenshots.
+Export (CSV, Touchstone, recordings) and screenshots. Last.
 
 ### Q8 — VNA calibration with the LibreCAL
 
@@ -95,19 +110,19 @@ A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SO
 LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a ratio,
 so the FSH's network-analyzer mode needs no server correction on the bench unit. Depends on Q11.
 
-### tinySA generator
+### Q7b — tinySA generator
 
 `modulation` (AM, NFM, WFM, Ultra FM/burst), generator frequency sweep, `levelchange` (the level sweep delta), high
 output, calibration output (`caloutput`, an owner decision); scripted tests only, the bench rules of
 [hardware bench](development/hardware_bench.md) (generator levels, output off at the end).
 
-### tinySA measurement results
+### Q7c — tinySA measurement results
 
 The `measure` family and `channel`: results as read-only values (harmonics, OIP3, phase noise, SNR, −3 dB width, OBW,
 AM/FM depth, THD, channel power, noise figure); an advanced test against layer 2. The tinySA `direct` mode (an Ultra
 spur/high-band mode) stays unimplemented, its purpose unverified.
 
-### SDR transmit
+### Q7g — SDR transmit
 
 A CW and modulated generator with full control on the LimeSDR and the LibreSDR; tests transmit only under a cabled setup
 name of `RFBENCH_RF_SETUP`. Blocked by the receive-only bench rule until the owner decides.
@@ -131,7 +146,7 @@ The VNA's `trace[n].mode` stays unimplemented, and the device's average progress
 
 The `IFSTREAM_*` API (a rare use); no step yet.
 
-### FSH other modes
+### Q7l — FSH other modes
 
 Cable and antenna measurement / distance to fault (`CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*`), the interference
 analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM).
@@ -144,7 +159,9 @@ outside the span). Deferred.
 ### P8 — Spectrum from IQ in layer 2
 
 The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the IQ streams and computes its trace
-plugin-side.
+plugin-side. The step also delivers the `all` delivery mode (until then the server treats `all` as `latest`) and the IQ
+and sample-rate tags: the IQ stream's center frequency and sample rate, and the SDR receiver controls, carry no tags
+until then.
 
 ### P10b — Process host
 
@@ -174,6 +191,8 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - The LimeSDR wide-window seam hardware test is flaky on the bench.
 - Two RSA hardware-test deadlines set by a review are not yet run on the device.
+- The `device.max_input_level` of the real devices (the RSA and the FSH follow the attenuation) is not yet seen on the
+  hardware.
 - Keeping the measure settings across reloads is deferred.
 - The waterfall draws the first channel only.
 - tinySA presets and FSH channel tables are deferred.

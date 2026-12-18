@@ -1,5 +1,5 @@
-// acquire: one frame per acquisition cycle. The settings packet starts the device's sweep, the
-// points accumulate by their point number, and the cycle ends after average_count passes with SetIdle and the frame.
+// Acquire: one frame per acquisition cycle. The settings packet starts the device's sweep, the points accumulate by
+// their point number, and the cycle ends after average_count passes with SetIdle and the frame.
 
 #include "compute.hpp"
 #include "librevna_internal.hpp"
@@ -117,8 +117,8 @@ bool LibreVnaDevice::acquisition_limit_reached() const {
 Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
   if ((!continuous && !armed) || acquisition_limit_reached()) {
     // Nothing starts a cycle: no arm, or the limit is reached — the device is idle by then (the cycle ended with
-    // SetIdle) and acquire does its read passes; a write of the limit or `continuous`, a mode
-    // switch or an arm starts the count over.
+    // SetIdle) and acquire does its read passes; a write of the limit or `continuous`, a mode switch or an arm starts
+    // the count over.
     if (auto const done = read_pass(sink); !done.has_value()) {
       return std::unexpected{done.error()};
     }
@@ -142,8 +142,8 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
     pending.reset();
     sweeping = false;
   }
-  // The armed single sweep runs on the flow every sweep uses: the settings packet starts the sweep and the cycle
-  // ends with SetIdle. The bench rejected the firmware's standby flow.
+  // The armed single sweep runs on the flow every sweep uses: the settings packet starts the sweep and the cycle ends
+  // with SetIdle. The bench rejected the firmware's standby flow.
   Cycle cycle;
   cycle.started = steady_now();
   cycle.wall_started = std::chrono::system_clock::now();
@@ -157,8 +157,8 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   } else {
     cycle.channels = cycle.settings.port2_trace ? std::vector<std::string>{"trace[1]", "trace[2]"} : std::vector<std::string>{"trace[1]"};
   }
-  // The firmware's zero-span rule: the edges equal and the two excitations equal (FW VNA.cpp:217); in a power sweep
-  // the edges always are, so the rule is the power endpoints' equality.
+  // The firmware's zero-span rule: the edges equal and the two excitations equal (FW VNA.cpp:217); in a power sweep the
+  // edges always are, so the rule is the power endpoints' equality.
   cycle.zero_span = cycle.settings.power_sweep ? cycle.settings.power_start_dbm == cycle.settings.power_stop_dbm
                                                : cycle.settings.start_hz == cycle.settings.stop_hz;
   cycle.points = cycle.settings.points;
@@ -262,8 +262,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
   times.resize(size, nan());
   std::vector<double> powers = cycle.power_dbm;
   powers.resize(size, nan());
-  // A power sweep's axis is the per-point excitation in dBm; a log sweep's frequencies do not lie
-  // on a grid, so frequency_axis carries them as the device's list.
+  // A power sweep's axis is the per-point excitation in dBm; a log sweep's frequencies do not lie on a grid, so
+  // frequency_axis carries them as the device's list.
   if (cycle.zero_span) {
     frame.x = time_axis(times);
   } else if (cycle.settings.power_sweep) {
@@ -300,7 +300,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
     if (cycle.settings.port2_trace) {
-      // trace[2] is written fresh: the plugin's hold modes apply to trace[1] only.
+      // The trace[2] is written fresh: the plugin's hold modes apply to trace[1] only.
       std::vector<double> level2_sums = cycle.level2_sums;
       level2_sums.resize(size, 0);
       auto const means2 = mean_per_point(level2_sums, counts);
@@ -313,8 +313,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
     }
   }
   frame.provenance = cycle.provenance;
-  // There is no error correction anywhere in the plugin; in the analyzer mode the frame is uncalibrated
-  // while the receiver correction is off, because the device applies its stored table only with the bit.
+  // There is no error correction anywhere in the plugin; in the analyzer mode the frame is uncalibrated while the
+  // receiver correction is off, because the device applies its stored table only with the bit.
   frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
   frame.overload = adc_overload;
   frame.complete = !cycle.lost;

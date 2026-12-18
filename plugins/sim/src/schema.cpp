@@ -1,5 +1,4 @@
-// The schema of the simulated device: the groups, parameters, actions and streams of the
-// current mode.
+// The schema of the simulated device: the groups, parameters, actions and streams of the current mode.
 
 #include "sim_internal.hpp"
 

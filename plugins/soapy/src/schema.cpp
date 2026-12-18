@@ -1,5 +1,5 @@
-// The schema and the values of the soapy plugin: the parameters, the streams the device shows,
-// and the value of one id from the settings the plugin and the device hold.
+// The schema and the values of the soapy plugin: the parameters, the streams the device shows, and the value of one id
+// from the settings the plugin and the device hold.
 
 #include "soapy_internal.hpp"
 
@@ -19,8 +19,8 @@ namespace {
 // The FFT sizes the trace parameter takes, powers of two; the derived size stays inside them.
 constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8192, 16384};
 
-// The maximum safe RX input levels of the two drivers' SDRs: the LimeSDR-USB's and the AD9361 data sheet's peak
-// rating, which the AD9363 shares.
+// The maximum safe RX input levels of the two drivers' SDRs: the LimeSDR-USB's and the AD9361 data sheet's peak rating,
+// which the AD9363 shares.
 constexpr double lime_max_input_dbm = 10.0;
 constexpr double plutosdr_max_input_dbm = 2.5;
 
@@ -226,8 +226,8 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     }
   }
   for (Sensor const &sensor : sensors) {
-    // The shared status.temperature carries the fixed label; the device-specific
-    // sensors carry the name the device reports, or its id when it reports none.
+    // The shared status.temperature carries the fixed label; the device-specific sensors carry the name the device
+    // reports, or its id when it reports none.
     std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
     if (sensor.id == "status.temperature") {
       label = "Temperature";
@@ -264,8 +264,8 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    // Untagged: the points per trace carry the spectrum.points tag (sweep.points), and the frame is
-    // cropped to the window, so the FFT size is not the points per trace.
+    // Untagged: the points per trace carry the spectrum.points tag (sweep.points), and the frame is cropped to the
+    // window, so the FFT size is not the points per trace.
     auto param = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets.", Type::integer, "", true, "");
     for (std::int64_t size : fft_sizes) {
       param.allowed.push_back(static_cast<double>(size));
@@ -346,7 +346,7 @@ Value SoapyDevice::value_of(Id const &id) const {
     return Value{span_hz};
   }
   if (id == "rbw") {
-    // the resolved RBW: ENBW × rate / FFT size, always the number
+    // The resolved RBW: ENBW × rate / FFT size, always the number
     return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0};
   }
   if (id == "ref_level") {
@@ -356,7 +356,7 @@ Value SoapyDevice::value_of(Id const &id) const {
     return Value{display_range};
   }
   if (id == "sweep.points") {
-    // the frame's point count: the request capped by the window's bin count
+    // The frame's point count: the request capped by the window's bin count
     return Value{static_cast<std::int64_t>(std::min<std::int64_t>(points, static_cast<std::int64_t>(frame_bin_count())))};
   }
   if (id == "detector") {

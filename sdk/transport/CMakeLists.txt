@@ -1,7 +1,6 @@
-# The transport SDK: byte streams for drivers — serial ports, TCP, SCPI over a stream, USB
-# enumeration, child processes, and the recording and replay of sessions. Plugins may link it. The sources are split by
-# concern: the POSIX seam the streams share, each stream, the SCPI layer, and the
-# recording and tracing.
+# The transport SDK: byte streams for drivers — serial ports, TCP, SCPI over a stream, USB enumeration, child processes,
+# and the recording and replay of sessions. Plugins may link it. The sources are split by concern: the POSIX seam the
+# streams share, each stream, the SCPI layer, and the recording and tracing.
 project(rfbench_transport LANGUAGES CXX)
 
 add_library(rfbench_transport STATIC

@@ -25,9 +25,9 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { isSParameterStream } from "./lib/vna";
 
-  // The Measure chip of a device card: the measurements layer 2 computes as a select, the
-  // chosen one's settings in the chip grid, the newest frame's result as a compact table, and the stream's limit
-  // lines with their verdicts. Nothing mock: a measurement the server does not compute is not listed.
+  // The Measure chip of a device card: the measurements layer 2 computes as a select, the chosen one's settings in the
+  // chip grid, the newest frame's result as a compact table, and the stream's limit lines with their verdicts. Nothing
+  // mock: a measurement the server does not compute is not listed.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -232,7 +232,10 @@
     measure.addLimitLine(stream, from, to, unit);
   }
 
-  /** A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit until a frame carries one. */
+  /**
+   * A band's max unit column: the unit the server reports for the table in
+   * `ripple.tables[].unit`, the format's unit until a frame carries one.
+   */
   function rippleUnit(table: RippleTableSetting): string {
     return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");
   }

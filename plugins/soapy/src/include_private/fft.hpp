@@ -6,8 +6,8 @@
 #include <span>
 #include <vector>
 
-// The trace stream's FFT: a small radix-2 FFT for power-of-two sizes, the window and the dBFS
-// conversion. No library dependency (the sizes are powers of two, so radix-2 is enough).
+// The trace stream's FFT: a small radix-2 FFT for power-of-two sizes, the window and the dBFS conversion. No library
+// dependency (the sizes are powers of two, so radix-2 is enough).
 
 namespace rfbench::plugins::soapy {
 

@@ -1,5 +1,5 @@
-// The measurements: the ten kinds the server computes from the processed
-// frame's first channel, and the layer-2 settings check.
+// The measurements: the ten kinds the server computes from the processed frame's first channel, and the layer-2
+// settings check.
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,5 @@
-// The values and the parameter table that read and write interpret: the Value conversions, the
-// id table, the log-scale coercion and the window plan of a write.
+// The values and the parameter table that read and write interpret: the Value conversions, the id table, the log-scale
+// coercion and the window plan of a write.
 
 #include "sim_internal.hpp"
 

@@ -1,6 +1,6 @@
-// Watch and the frame fan-out: device.watch adds a client to the watcher set and queues the cached
-// schema, values and busy state; the runner's data events update the cache and push schema, values, frames and the busy
-// and unresponsive state to the watchers.
+// Watch and the frame fan-out: device.watch adds a client to the watcher set and queues the cached schema, values and
+// busy state; the runner's data events update the cache and push schema, values, frames and the busy and unresponsive
+// state to the watchers.
 
 #include <algorithm>
 #include <chrono>

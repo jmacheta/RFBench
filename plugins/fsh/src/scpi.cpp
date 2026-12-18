@@ -1,5 +1,5 @@
-// The SCPI layer of the fsh plugin: the query, the command, the waits and the awaited reply, and the parsers of
-// the replies the FSH answers.
+// The SCPI layer of the fsh plugin: the query, the command, the waits and the awaited reply, and the parsers of the
+// replies the FSH answers.
 
 #include "fsh_internal.hpp"
 
@@ -24,8 +24,8 @@ using namespace rfbench::device;
 
 namespace {
 
-// The fields of the settings query's reply, in the order; the reply holds exactly settings_field_count
-// of them, the numbers span the positions center_field to display_range_field.
+// The fields of the settings query's reply, in the order; the reply holds exactly settings_field_count of them, the
+// numbers span the positions center_field to display_range_field.
 constexpr std::size_t settings_field_count = 27;
 constexpr std::size_t center_field = 0;
 constexpr std::size_t span_field = 1;
@@ -78,8 +78,8 @@ constexpr std::size_t status_number_count = 2;
 constexpr double seconds_per_minute = 60;
 constexpr double seconds_per_hour = 3600;
 
-// The fields of the network analyzer settings query's reply: eleven values, nine of them numbers —
-// fields 1–6, 9, 10 and 11 — and the poll holds the two status numbers before them.
+// The fields of the network analyzer settings query's reply: eleven values, nine of them numbers — fields 1–6, 9, 10
+// and 11 — and the poll holds the two status numbers before them.
 constexpr std::size_t nan_field_count = 11;
 constexpr std::size_t nan_poll_field_count = 13;
 constexpr std::array<std::size_t, 9> nan_number_fields{0, 1, 2, 3, 4, 5, 8, 9, 10};
@@ -110,8 +110,8 @@ constexpr std::size_t real32_float_bytes = 4; // one float32 level
 // The charge `SYST:POW:STAT?` answers when no battery is in the FSH (99.1e+36).
 constexpr double battery_absent_charge = 9.9e37;
 
-// The five quality names of the manual with the choice id each lands on; the reply matches a name
-// when it is a case-insensitive prefix of at least three letters of it.
+// The five quality names of the manual with the choice id each lands on; the reply matches a name when it is a
+// case-insensitive prefix of at least three letters of it.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> qualities{
     {{"INSufficient", "insufficient"}, {"LOW", "low"}, {"MEDium", "medium"}, {"HIGh", "high"}, {"EXCellent", "excellent"}}};
 
@@ -157,9 +157,10 @@ std::optional<double> parse_coordinate(std::string_view field) {
   return sign * (*degrees_value + (*minutes / seconds_per_minute) + (*seconds / seconds_per_hour));
 }
 
-// The flags of two questionable-status numbers; the status poll and the single measurement share it. A number
-// outside the 32-bit register range is a device error, not a value to convert.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the two numbers are the questionable and the power status; their names say which is which at both calls
+// The flags of two questionable-status numbers; the status poll and the single measurement share it. A number outside
+// the 32-bit register range is a device error, not a value to convert.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the two numbers are the questionable and the power status; their
+// names say which is which at both calls
 Result<FshFlags> flags_of(double questionable_number, double power_number) {
   constexpr double register_limit = 4294967295.0;
   auto const in_range = [](double number) { return number >= 0 && number <= register_limit; }; // false for NaN
@@ -232,9 +233,9 @@ Result<void> FshDevice::settle(Progress &progress) {
   return {};
 }
 
-// What an abandoned awaited reply leaves of the measurement: *ESR? may still be running, so the measurement is
-// lost and step_lost polls it to its end; once the flags or the trace were asked for, bit 0 is cleared and the next
-// acquire starts a new measurement.
+// What an abandoned awaited reply leaves of the measurement: *ESR? may still be running, so the measurement is lost and
+// step_lost polls it to its end; once the flags or the trace were asked for, bit 0 is cleared and the next acquire
+// starts a new measurement.
 void FshDevice::abandon_reply() {
   if (std::exchange(awaiting, Await::none) == Await::esr) {
     if (pending.has_value()) {
@@ -346,8 +347,8 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
     return std::unexpected(device_error("the status poll reply has " + std::to_string(parts.size()) +
                                         " fields, not 12: '" + std::string{reply} + "'"));
   }
-  // The reply holds eight numbers — the two status numbers, the reference level, the display range, the three GPS
-  // state values and the impedance — and the unit and the three names between them.
+  // The reply holds eight numbers — the two status numbers, the reference level, the display range, the three GPS state
+  // values and the impedance — and the unit and the three names between them.
   constexpr std::array<std::size_t, poll_number_count> number_fields{0, 1, 2, 3, 5, 6, 7, 10};
   std::array<double, poll_number_count> numbers{};
   for (std::size_t const index : iota(std::size_t{0}, poll_number_count)) {
@@ -391,8 +392,8 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
 
 namespace {
 
-// The eleven settings fields of a reply's parts, with the refusals; the status poll feeds them the parts
-// after its two status numbers, so the messages name the settings' fields.
+// The eleven settings fields of a reply's parts, with the refusals; the status poll feeds them the parts after its two
+// status numbers, so the messages name the settings' fields.
 Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::string_view const> parts) {
   auto const bad = [&](std::string const &why) {
     return std::unexpected{device_error(why + ": '" + std::string{reply} + "'")};

@@ -1,7 +1,7 @@
 # rfbench_add_fuzzer(<name> LIBRARY <target> [INCLUDE <dir>...] [DEPENDS <target>...] [DEFINITIONS <def>...]): the fuzz
 # target fuzz/fuzz_<name>.cpp of the current directory, linked to <target>. INCLUDE adds a library's private include
-# directories for its internal headers; DEPENDS and DEFINITIONS serve the targets that load a plugin module.
-# Every preset builds the replay executable rfbench_fuzz_replay_<name>, which runs fuzz/corpus/<name> and
+# directories for its internal headers; DEPENDS and DEFINITIONS serve the targets that load a plugin module. Every
+# preset builds the replay executable rfbench_fuzz_replay_<name>, which runs fuzz/corpus/<name> and
 # fuzz/regressions/<name> through the target (ctest label fuzz_replay). With RFBENCH_FUZZ (preset native-linux-fuzz) it
 # also builds the libFuzzer executable rfbench_fuzzer_<name>.
 function(rfbench_add_fuzzer name)

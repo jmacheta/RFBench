@@ -341,7 +341,7 @@ Every later row stays in this table until implemented.
   `attenuation.auto`, `preamp` and `spur_removal` hold no value (§3); `trigger.mode`, `trigger.level`,
   `lna2`, `agc`, `avoid` and `ultra` hold no value either (§3), while `ext_gain` and `trace[1].mode` — which the open
   reads neither (§2c) — hold what this read queried (§2).
-- `ATinySaWritesAndReadsBackTheQ7aSettings` (hardware, records its session) writes every setting — `ext_gain`
+- `ATinySaWritesAndReadsBackTheControlSettings` (hardware, records its session) writes every setting — `ext_gain`
   5, then 150 (coerced to 100 and read back), `lna2` 3 and `auto`, `agc` 2 and `auto`, `avoid` on and `auto`, `ultra`
   on and `off`, `trace[1].mode` `maxh` (read back) and `off`, `trigger.level` −30, `trigger.mode` `normal` and `auto` —
   and reads each back. It records every value it finds at its start and the fixture's `restore_settings` write them back
@@ -370,8 +370,8 @@ Every later row stays in this table until implemented.
   and `AParseScanrawIgnoresBytesBeforeTheDataBlock` (the pure function takes the block by its length; it needs no
   recording). Three more need no new recording: `ATinySaStripsTheFlushedEmptyBlockFromAReply` (a scripted
   stream whose version, info and sweep replies carry the `{}` ahead of a value or on its own line; the open parses them
-  all as usual), `ATinySaRejectsTheQ7aWritesWithoutSendingAnything` (a wrong type, an unknown choice and a non-finite
-  number are rejected client-side with their messages and send nothing) and `ATinySaTheQ7aParametersCarryTheirTags`
+  all as usual), `ATinySaRejectsTheControlWritesWithoutSendingAnything` (a wrong type, an unknown choice and a non-finite
+  number are rejected client-side with their messages and send nothing) and `ATinySaTheControlParametersCarryTheirTags`
   (the two trigger parameters carry `spectrum.trigger`, the trace mode `spectrum.trace_mode`, the other five no tag).
   The advanced `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` (below) replays nothing: it measures.
 - Hardware tests open `<address>?record=$RFBENCH_RECORD_DIR/<test>.jsonl` when `RFBENCH_RECORD_DIR` is set; the unit-test
@@ -426,6 +426,6 @@ names it ([bench rules](../development/hardware_bench.md)).
 | `ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime` | basic |
 | `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | basic |
 | `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | basic |
-| `ATinySaWritesAndReadsBackTheQ7aSettings` | basic |
+| `ATinySaWritesAndReadsBackTheControlSettings` | basic |
 | `ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait` | basic |
 | `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |

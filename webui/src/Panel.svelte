@@ -4,8 +4,8 @@
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The fields of one open chip of a device card: its parameters in the chip grid and its
-  // actions as buttons; the Transducers parameters of the Amplitude chip carry their own sub-heading.
+  // The fields of one open chip of a device card: its parameters in the chip grid and its actions as buttons; the
+  // Transducers parameters of the Amplitude chip carry their own sub-heading.
   let {
     client,
     deviceId,
@@ -28,8 +28,8 @@
 
   const model = $derived(schema === null ? null : buildPanel(schema));
 
-  // The open chip and the id → model lookups of the panel model; a closed chip renders nothing, so the DOM
-  // holds one set of controls.
+  // The open chip and the id → model lookups of the panel model; a closed chip renders nothing, so the DOM holds one
+  // set of controls.
   const chipList = $derived(schema === null ? [] : chips(schema));
   const open = $derived(openGroup === null ? null : (chipList.find((chip) => chip.id === openGroup) ?? null));
 

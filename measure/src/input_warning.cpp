@@ -1,5 +1,5 @@
-// The input level warning: the frame's highest `dBm` level against the device's
-// maximum safe input, the server's per-frame check that carries the `input_warning` header field.
+// The input level warning: the frame's highest `dBm` level against the device's maximum safe input, the server's
+// per-frame check that carries the `input_warning` header field.
 
 #include <algorithm>
 #include <cmath>
@@ -48,8 +48,8 @@ std::optional<InputWarning> input_warning(device::Frame const &frame, device::Sc
   if (!maximum.has_value()) {
     return std::nullopt;
   }
-  // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them;
-  // a complex or another-unit channel takes no part.
+  // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them; a complex or
+  // another-unit channel takes no part.
   std::optional<double> level;
   for (auto const &channel : frame.channels) {
     if (channel.unit != "dBm") {

@@ -1,8 +1,8 @@
 # The soapy plugin: SDRs over SoapySDR, receive only. Built only where find_package(SoapySDR) found it
 # (plugins/CMakeLists.txt); CI has no SoapySDR and builds the rest without it. The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern:
-# the device and discovery seam, the derivation, the schema and the values, the
-# read and the write, the acquire loop and the frames, the FFT, and the SoapySDR seam.
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern: the
+# device and discovery seam, the derivation, the schema and the values, the read and the write, the acquire loop and the
+# frames, the FFT, and the SoapySDR seam.
 project(soapy LANGUAGES CXX)
 
 add_library(rfbench_soapy STATIC
@@ -38,17 +38,16 @@ if (RFBENCH_TESTS)
   # The module-load test runs a real discovery, whose first plutosdr enumeration scans USB and the network (~1.6 s).
   gtest_discover_tests(rfbench_ut_soapy PROPERTIES TIMEOUT 60)
 
-  # the conformance suite on the offline fake, label conformance
+  # The conformance suite on the offline fake, label conformance
   add_executable(rfbench_conformance_soapy tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_soapy PRIVATE rfbench_soapy rfbench_conformance GTest::gtest_main)
   target_compile_definitions(rfbench_conformance_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")
   add_dependencies(rfbench_conformance_soapy rfbench_plugin_soapy)
   gtest_discover_tests(rfbench_conformance_soapy PROPERTIES LABELS conformance TIMEOUT 60)
 
-  # the hardware rules: the label, a time limit, and hw_long on the rate-stepping
-  # tests — the plutosdr ladder runs CF32 and CS16, 10 s a step; the advanced tier
-  # carries hardware_rf and is registered separately below. The filters are suite-scoped (a "-" pattern is
-  # excluded, no positive pattern means all) so no test is registered twice.
+  # The hardware rules: the label, a time limit, and hw_long on the rate-stepping tests — the plutosdr ladder runs CF32
+  # and CS16, 10 s a step; the advanced tier carries hardware_rf and is registered separately below. The filters are
+  # suite-scoped (a "-" pattern is excluded, no positive pattern means all) so no test is registered twice.
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_hw_soapy
@@ -58,7 +57,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
-  # the advanced tier: the FM band measurements need the setup lime_fm_antenna and skip without it
+  # The advanced tier: the FM band measurements need the setup lime_fm_antenna and skip without it
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture:SoapyHardware.ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:SoapyHardware.ALimeSdrDcOffsetModeChangesTheCentreBin"
     PROPERTIES LABELS hardware_rf TIMEOUT 180)
@@ -68,7 +67,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
-  # the advanced tier: the seam and zero-span checks need the setup libresdr_antenna
+  # The advanced tier: the seam and zero-span checks need the setup libresdr_antenna
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*:Pluto/PlutoHardware.APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis*:Pluto/PlutoHardware.APlutoSdrRssiAgainstTheFftLevel*"
     PROPERTIES LABELS hardware_rf TIMEOUT 180)

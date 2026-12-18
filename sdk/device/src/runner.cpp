@@ -1,5 +1,5 @@
-// The DeviceRunner: one thread per open device, the command queue, the acquire loop and the
-// watchdog that reports an unresponsive device.
+// The DeviceRunner: one thread per open device, the command queue, the acquire loop and the watchdog that reports an
+// unresponsive device.
 
 #include <algorithm>
 #include <chrono>
@@ -547,8 +547,8 @@ private:
       }
       if (result.has_value()) {
         acquire_backoff = retry_first;
-        // A call that ran into a pause is taken up again at once; one that returned without a stop (a device that waits,
-        // or that saw idle) after 1 s.
+        // A call that ran into a pause is taken up again at once; one that returned without a stop (a device that
+        // waits, or that saw idle) after 1 s.
         acquire_deadline = clock.now() + (returned_on_pause ? std::chrono::nanoseconds::zero() : retry_first);
       } else if (result.error().code == Code::disconnected) {
         disconnected = true;
@@ -634,8 +634,8 @@ private:
     return !queue.empty() || pending_idle_acquire || (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline));
   }
 
-  // The watchdog thread: only it emits unresponsive. It polls on the 10 ms pass and never sleeps past it; the
-  // predicate stays false while it works, so an active call does not turn the poll into a spin.
+  // The watchdog thread: only it emits unresponsive. It polls on the 10 ms pass and never sleeps past it; the predicate
+  // stays false while it works, so an active call does not turn the poll into a spin.
   void watchdog_loop() {
     for (;;) {
       std::unique_lock lock{mutex};

@@ -1,5 +1,5 @@
-// The packet links: the USB link over libusb-1.0, the recorder and the replay of a recorded session
-// and the trace wrapper of a log at Level::trace.
+// The packet links: the USB link over libusb-1.0, the recorder and the replay of a recorded session and the trace
+// wrapper of a log at Level::trace.
 
 #include "link.hpp"
 #include "librevna_internal.hpp"
@@ -66,8 +66,8 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
   return data;
 }
 
-// A libusb failure as a device error: a claim another program holds is busy, a device that is gone during a transfer
-// is disconnected, any other failure an io_error with libusb_strerror in the message.
+// A libusb failure as a device error: a claim another program holds is busy, a device that is gone during a transfer is
+// disconnected, any other failure an io_error with libusb_strerror in the message.
 [[nodiscard]] Error usb_error(int code, std::string_view what) {
   Code device_code = Code::io_error;
   if (code == LIBUSB_ERROR_ACCESS) {
@@ -78,8 +78,8 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
   return Error{.code = device_code, .message = "librevna: " + std::string{what} + ": " + libusb_strerror(static_cast<libusb_error>(code)), .id = ""};
 }
 
-// The LibreVNA on USB: interface 0 claimed, the bulk endpoints talked to. The destructor sends nothing; it releases
-// the interface, closes the handle and ends the context.
+// The LibreVNA on USB: interface 0 claimed, the bulk endpoints talked to. The destructor sends nothing; it releases the
+// interface, closes the handle and ends the context.
 class UsbLink final : public PacketLink {
 public:
   UsbLink(libusb_context *context, libusb_device_handle *handle) : context{context}, handle{handle} {}

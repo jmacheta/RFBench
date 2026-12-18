@@ -9,7 +9,7 @@ Hardware tests may use them freely within the rules below.
 | --- | --- | --- | --- |
 | tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b` | USB serial | USB `1781:0a44`, product `tinySA4`, tty found in sysfs | an **antenna** is on its RF port |
 | R&S FSH20 (options K40, K42, K43, K15, K16) | LAN (VPN) | `192.168.11.117`, SCPI on TCP port 5555 | port 2 → attenuator → port 1; over USB it is a network device (RNDIS) at `172.16.10.10`, so LAN covers both |
-| Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | tracking generator → 30 dB attenuator → RF input |
+| Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | **not attached now**; when attached: tracking generator → 30 dB attenuator → RF input, and its advanced tests run with `rsa_loopback_30db` |
 | LibreCAL | USB serial (`1209:4122`, product `LibreCAL`) | | attached; its ports free until a calibration needs them |
 | LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | port 1 → 3 dB attenuator → port 2 (`librevna_thru`) |
 | LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; an FM antenna on `LNAW`. Nothing transmits; the plugin never sets up TX |

@@ -13,8 +13,8 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { gammaOf, impedance, nearestPoint, reactanceCircle, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
-  // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a
-  // canvas at the device's pixel ratio, with a cursor readout of the nearest point; the format is the view id.
+  // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a canvas at the device's pixel
+  // ratio, with a cursor readout of the nearest point; the format is the view id.
   let {
     session,
     stream,
@@ -54,9 +54,9 @@
   const frequencies = $derived(frame === null ? [] : axisValues(frame.header.x));
   const readout = $derived(readoutAt(cursor));
 
-  // The layer-2 markers of this stream: a dot at each marker's point on the Γ plane and the
-  // stream's markers in the chart's corner, Z on the Smith chart and |S| with its angle on the polar one; a click places
-  // the active marker at the nearest trace point.
+  // The layer-2 markers of this stream: a dot at each marker's point on the Γ plane and the stream's markers in the
+  // chart's corner, Z on the Smith chart and |S| with its angle on the polar one; a click places the active marker at
+  // the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
   const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? "smith" : "polar"));
@@ -86,8 +86,8 @@
   });
 
   $effect(() => {
-    // The shown memory drawn beside the live trace: a second dashed trace when its x axis equals
-    // the frame's; none under an applied math, which replaces the trace.
+    // The shown memory drawn beside the live trace: a second dashed trace when its x axis equals the frame's; none
+    // under an applied math, which replaces the trace.
     const header = measureOfFrame(frame);
     const applied = header?.memory_math != null && header.memory_math.reason === "";
     let memory: { values: Float32Array | null; slot: string } | null = null;

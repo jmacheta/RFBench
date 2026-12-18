@@ -1,5 +1,5 @@
-// The acquire loops of the simulated device: the sweep loop with its busy
-// states, the IQ block loop, and the frames the sweeps deliver.
+// The acquire loops of the simulated device: the sweep loop with its busy states, the IQ block loop, and the frames the
+// sweeps deliver.
 
 #include "sim_internal.hpp"
 
@@ -31,8 +31,8 @@ constexpr double sample_sigma_db = 5.6;
 constexpr double rms_offset_db = 0.0;
 constexpr double rms_sigma_db = 0.5;
 
-// The zero-span envelope of the simulated tone: the tone's amplitude is modulated so a zero-span frame carries
-// a visible envelope; the depth is a fraction of the carrier and the rate in Hz.
+// The zero-span envelope of the simulated tone: the tone's amplitude is modulated so a zero-span frame carries a
+// visible envelope; the depth is a fraction of the carrier and the rate in Hz.
 constexpr double zero_span_mod_depth = 0.5;
 constexpr double zero_span_mod_hz = 100.0;
 
@@ -68,7 +68,7 @@ void SimDevice::clear_busy(Progress &progress) {
 
 StopReason SimDevice::wait_until(SteadyTime deadline, Progress &progress) {
   for (;;) {
-    // the stop is asked first: a deadline the device has already passed must not hide a cancel
+    // The stop is asked first: a deadline the device has already passed must not hide a cancel
     if (StopReason const stop = progress.stop_requested(); stop != StopReason::none) {
       return stop;
     }
@@ -136,8 +136,8 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
   frame.stream = "spectrum";
   frame.settings_sequence = sweep.sequence;
   frame.device_sweep_count = sweeps_done;
-  // The simulated ADC overranges while the tone stands more than the margin above the reference level; the
-  // flag follows the frame, it is not sticky.
+  // The simulated ADC overranges while the tone stands more than the margin above the reference level; the flag follows
+  // the frame, it is not sticky.
   frame.overload = sweep.tone_dbm - sweep.ref_dbm > overload_margin_db;
   bool const zero_span = sweep.stop_hz == sweep.start_hz;
   auto const count = static_cast<std::uint32_t>(sweep.points);
@@ -319,8 +319,8 @@ bool SimDevice::deliver_sweep(Sink &sink) {
   ++sweeps_done;
   Frame frame = make_frame(pending);
   sink.frame(std::move(frame));
-  // not_busy when the sweep's output is delivered, unless the next sweep calls busy_until at once — so a
-  // continuous run of long sweeps announces its new end instead of flickering through not_busy every cycle.
+  // Not_busy when the sweep's output is delivered, unless the next sweep calls busy_until at once — so a continuous run
+  // of long sweeps announces its new end instead of flickering through not_busy every cycle.
   bool const will_arm = continuous || armed_once;
   recompute_derived(); // the next arm's sweep time is what it will announce
   if (!will_arm || std::max(sweep_time_s / options.speed, min_sweep_s) <= busy_report_s) {

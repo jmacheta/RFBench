@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
 
-// The device rail and the chips: the rail is hidden by default and the one ☰ brings it as
-// an overlay over the plots; a chip's fields open inside its card, one chip at a time, and the card scrolls instead of
-// the page. The viewport is the 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
+// The device rail and the chips: the rail is hidden by default and the one ☰ brings it as an overlay over the plots; a
+// chip's fields open inside its card, one chip at a time, and the card scrolls instead of the page. The viewport is the
+// 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -91,8 +91,8 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
     const canvas = document.querySelector('[data-stream="spectrum"] canvas') as HTMLCanvasElement | null;
     return canvas !== null && canvas.width > 0;
   });
-  // The page never scrolls and nothing is clipped: the document, the screen and the plot zone all fit their box
-  // (the rail is the one region allowed to scroll).
+  // The page never scrolls and nothing is clipped: the document, the screen and the plot zone all fit their box (the
+  // rail is the one region allowed to scroll).
   const overflow = await page.evaluate(() => {
     const screen = document.querySelector(".device-screen") as HTMLElement;
     const plot = document.querySelector(".plot-zone") as HTMLElement;

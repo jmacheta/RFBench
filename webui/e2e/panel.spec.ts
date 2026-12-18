@@ -10,8 +10,7 @@ test("snaps an RBW outside the ladder to the nearest step and the auto switch ma
   await openGroup(page, "Bandwidth");
   const auto = page.getByLabel("RBW auto");
   const rbw = page.getByLabel("RBW", { exact: true });
-  // With its auto switch on the box is read-only (focusable and copyable) and shows the device's
-  // value.
+  // With its auto switch on the box is read-only (focusable and copyable) and shows the device's value.
   await expect(auto).toBeChecked();
   await expect(rbw).toHaveAttribute("readonly", "");
   const autoBox = await boxOf(page, "RBW");
@@ -39,8 +38,8 @@ test("a span write with RBW auto on shows the recomputed RBW in the field", asyn
   if (!(await rbwAuto.isChecked())) {
     await rbwAuto.click();
   }
-  // Span lives in the Frequency chip and the chips replace each other, so the field is read after
-  // the chip is opened again: the write's changed values carry the recomputed RBW.
+  // Span lives in the Frequency chip and the chips replace each other, so the field is read after the chip is opened
+  // again: the write's changed values carry the recomputed RBW.
   await openGroup(page, "Frequency");
   const span = page.getByLabel("Span", { exact: true });
   await span.fill("2M");

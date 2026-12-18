@@ -1,5 +1,5 @@
-// The device protocol's codec: the framing and the CRC, the pure encode and decode, and the typed
-// packets exactly as the firmware v1.6.5 lays them out.
+// The device protocol's codec: the framing and the CRC, the pure encode and decode, and the typed packets exactly as
+// the firmware v1.6.5 lays them out.
 
 #include "librevna_internal.hpp"
 
@@ -176,9 +176,9 @@ Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::
   put<std::uint16_t>(out, static_cast<std::uint16_t>(total));
   out.push_back(static_cast<std::uint8_t>(type));
   out.insert(out.end(), payload.begin(), payload.end());
-  // The datapoints carry a zero checksum field: the firmware skips the calculation for them (FW Protocol.cpp:147).
-  // The checksum covers everything before the field itself: header, length, type and payload (the vendor device
-  // protocol document §3).
+  // The datapoints carry a zero checksum field: the firmware skips the calculation for them (FW Protocol.cpp:147). The
+  // checksum covers everything before the field itself: header, length, type and payload (the vendor device protocol
+  // document §3).
   put<std::uint32_t>(out, type == PacketType::VNADatapoint ? 0U : crc32(out));
   return out;
 }

@@ -1,5 +1,5 @@
-// The rfb command line: `rfb devices` lists one discovery round, `rfb serve` runs the
-// server; SIGINT and SIGTERM end serve through the shutdown order.
+// The rfb command line: `rfb devices` lists one discovery round, `rfb serve` runs the server; SIGINT and SIGTERM end
+// serve through the shutdown order.
 
 #include <poll.h>
 #include <unistd.h>

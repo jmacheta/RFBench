@@ -10,11 +10,10 @@
   import { stateChips } from "./lib/rail";
   import type { SessionPool } from "./lib/session.svelte";
 
-  // One card of the device rail: the device's name and colour, its control, Run/Stop and
-  // Single, its state chips, and the schema's chips — the groups the mapping fills plus the layer-2 Traces and
-  // Measure — as keys that open their fields inside the card. It holds a share of its device's session while it lives.
-  // `timeTile` is the device's first Time domain tile, whose Distance switch and channel the Traces chip's time boxes
-  // follow.
+  // One card of the device rail: the device's name and colour, its control, Run/Stop and Single, its state chips, and
+  // the schema's chips — the groups the mapping fills plus the layer-2 Traces and Measure — as keys that open their
+  // fields inside the card. It holds a share of its device's session while it lives. `timeTile` is the device's first
+  // Time domain tile, whose Distance switch and channel the Traces chip's time boxes follow.
   let {
     deviceId,
     address,

@@ -115,8 +115,8 @@ export class DeviceSession {
   // Assigned in the constructor, after the ids they read.
   readonly hasControl: boolean;
   readonly deviceName: string;
-  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the Run/Stop
-  // and Single buttons exist only for a schema that has them.
+  // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the
+  // Run/Stop and Single buttons exist only for a schema that has them.
   readonly runParameter = $derived(
     (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous" && candidate.type === "boolean" && candidate.access !== "read") ?? null,
   );

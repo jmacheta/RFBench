@@ -1,8 +1,8 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 #define RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 
-// The fake of the Soapy interface for the unit tests: script, state and an ordered call log (with
-// the direction of every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
+// The fake of the Soapy interface for the unit tests: script, state and an ordered call log (with the direction of
+// every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
 
 #include <cmath>
 #include <complex>
@@ -50,7 +50,7 @@ struct Fake {
   std::vector<std::string> gain_elements{"LNA", "TIA"};
   std::map<std::string, s::SoapyRange> gain_element_ranges{{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
   std::vector<std::string> antennas{"LNAP", "LNAW", "BX"};
-  // what a channel other than 0 reports, so a test can check the schema follows the channel
+  // What a channel other than 0 reports, so a test can check the schema follows the channel
   std::vector<std::string> other_gain_elements{"LNA", "TIA", "VGA"};
   std::vector<std::string> other_antennas{"LNAP", "LNAW", "BX", "LNAH"};
   double full_scale = 32767;
@@ -62,7 +62,7 @@ struct Fake {
   double gain = 20;
   std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
   std::string antenna = "LNAP";
-  // every set_frequency value in order, so a test can check the LOs a stepped sweep wrote
+  // Every set_frequency value in order, so a test can check the LOs a stepped sweep wrote
   std::vector<double> frequency_writes;
 
   // ---- the receive controls: the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
@@ -91,11 +91,11 @@ struct Fake {
   std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{
       {"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
   std::map<std::string, std::string> channel_sensor_values{{"lo_locked", "true"}};
-  // the libiio context: present when iio_present, the attributes in iio_attrs keyed "device.attr" or
+  // The libiio context: present when iio_present, the attributes in iio_attrs keyed "device.attr" or
   // "device.channel.attr"; a test fills it for the Pluto over ip: and leaves it empty over usb
   bool iio_present = false;
   std::map<std::string, std::string> iio_attrs;
-  // every write_setting/write_device_setting call, so a test can check what reached the device
+  // Every write_setting/write_device_setting call, so a test can check what reached the device
   std::vector<std::pair<std::string, std::string>> setting_writes;
 
   // ---- read script ----
@@ -186,8 +186,8 @@ struct Fake {
     stream_time_ns = 1000000000;
   }
 
-  // The Pluto-like script of the bench LibreSDR: one channel, the PGA element, the A_BALANCED
-  // antenna, the module's ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
+  // The Pluto-like script of the bench LibreSDR: one channel, the PGA element, the A_BALANCED antenna, the module's
+  // ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
   void set_pluto() {
     std::scoped_lock const lock{mutex};
     driver_key = "PlutoSDR";
@@ -210,8 +210,8 @@ struct Fake {
     gain = 20;
     element_gains = {{"PGA", 20}};
     antenna = "A_BALANCED";
-    // The module's answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings,
-    // the 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
+    // The module's answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings, the
+    // 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
     has_dc_offset_mode = false;
     has_gain_mode = true;
     gain_mode_auto = false; // the module's constructor sets the RX gain mode manual (PlutoSDR_Settings.cpp:45)

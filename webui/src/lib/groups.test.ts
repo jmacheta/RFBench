@@ -65,7 +65,7 @@ describe("chips", () => {
   });
 
   it("lets the device's own group place a parameter, ahead of its tag", () => {
-    // tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency.
+    // The tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency.
     const list = chips({ parameters: [{ id: "sweep.points", tag: "spectrum.points", group: "sweep" }, { id: "rbw", tag: "spectrum.rbw" }] });
     expect(chipOf(list, "sweep.points")).toBe("sweep");
     expect(chipOf(list, "rbw")).toBe("bandwidth");
@@ -109,8 +109,8 @@ describe("chips", () => {
 });
 
 describe("the chips of every plugin's schema", () => {
-  // The fixtures are the plugins' own schemas, as `device.schema` carries them, dumped from the
-  // offline devices of the plugin tests; every parameter and action must land in exactly one chip.
+  // The fixtures are the plugins' own schemas, as `device.schema` carries them, dumped from the offline devices of the
+  // plugin tests; every parameter and action must land in exactly one chip.
   const fixtures = ["sim_analyzer", "sim_generator", "sim_iq", "sim_vna", "tinysa", "fsh", "rsa", "soapy_lime", "soapy_pluto", "librevna"];
   for (const name of fixtures) {
     it(`places every parameter of ${name} in exactly one chip`, () => {

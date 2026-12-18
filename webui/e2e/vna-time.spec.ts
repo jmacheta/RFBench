@@ -1,10 +1,9 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, openGroup, OwnServer, showRail } from "./helpers";
 
-// The VNA time domain of the UI: a harmonic grid's
-// band-pass transform peaking at the DUT's delay, a gate around that peak leaving the pass band in the Log mag view,
-// and the cable loss on S11. The spec runs its own server on 19120. Every test fails on a console error, a page error
-// or an error banner.
+// The VNA time domain of the UI: a harmonic grid's band-pass transform peaking at the DUT's delay, a gate around that
+// peak leaving the pass band in the Log mag view, and the cable loss on S11. The spec runs its own server on 19120.
+// Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(19120);
 const address = "sim:vna?speed=5";

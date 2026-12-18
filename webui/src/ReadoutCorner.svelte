@@ -2,10 +2,9 @@
   import { cornerNumber } from "./lib/measure";
   import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
-  // The plot's top-right corner: every marker of the stream, one line each — name, x, y, the
-  // Δ of a delta marker — in aligned columns; the active marker's line stands out. The measurement's headline and
-  // the limit lines' smallest worst margin sit under them, in red while any line fails,
-  // and the time domain's warnings under all of it.
+  // The plot's top-right corner: every marker of the stream, one line each — name, x, y, the Δ of a delta marker — in
+  // aligned columns; the active marker's line stands out. The measurement's headline and the limit lines' smallest
+  // worst margin sit under them, in red while any line fails, and the time domain's warnings under all of it.
   let { rows, limits = null, measurement = null, warnings = [] }: {
     rows: CornerRow[];
     limits?: LimitCorner | null;

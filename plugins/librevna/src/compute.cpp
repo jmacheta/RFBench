@@ -1,5 +1,5 @@
-// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters
-// from the receiver values, the dBm levels, the axes and the trace hold.
+// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters from the receiver
+// values, the dBm levels, the axes and the trace hold.
 
 #include "compute.hpp"
 #include "librevna_internal.hpp"

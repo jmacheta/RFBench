@@ -471,6 +471,13 @@ Rules of the rows:
 - **`info.serial` is empty on the LimeSDR-USB**, which does not report its serial through `getHardwareInfo`; the discovery
   finds the serial by enumeration (§1), so the address and the `Found` carry it even though `info.serial` does not.
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
+- **Consciously not offered.** LimeSDR: test signals (the SoapyLMS7 settings `RXTSP_CONST`, `TSP_CONST`, `RXTSG_NCO`,
+  `TXTSG_NCO` — factory/test tones, unverified), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the host),
+  register access (`writeRegister`, `readRegister` — debug), GPIO (board hardware-specific), MIMO (both RX channels at
+  once — the plugin runs one channel at a time through `channel`). LibreSDR: RX FIR decimation filters (set inside
+  libad9361 by `setSampleRate`), antenna/port select (the module offers the single `A_BALANCED` choice; the AD9363's other
+  inputs are unreachable through it), external clock (hardware only, not in the module), second RX channel (the module
+  reports one channel).
 
 ## 5. Tests
 
@@ -872,10 +879,10 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrRssiAgainstTheFftLevel` | `hardware_rf`, `libresdr_antenna` | over `ip:` only — the `usb` variant skips naming §6f (`rf.rssi` needs the libiio context): with the antenna on RX1A and a clear station in the band (else the test skips, as `APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis` does), it compares `rf.rssi` against the `trace` frame's level at the station and at the noise floor and prints the offsets; the bench (2026-12-14) found no fixed relation holds and §7 records why — the RSSI's unit is the device's own (§6f) |
 
 Manual bench checks: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the
-web UI — Playwright script `webui/e2e/manual/p5q.ts`. The fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at
-RBW 10 kHz) and the LibreSDR's 2 MHz window — are `webui/e2e/manual/p5s1.ts`; the LimeSDR's wide swept window
-(70–1000 MHz at RBW 100 kHz) is `webui/e2e/manual/p5s2.ts`; and the LimeSDR in max hold (the FM window 88–108 MHz at
-RBW 10 kHz, `trace[1].mode` max hold, set through the panel's Trace mode select) is `webui/e2e/manual/p5s3.ts`.
+web UI — Playwright script `webui/e2e/manual/libresdr-trace.ts`. The fixed-axis plots — the LimeSDR's FM band window (96–104 MHz at
+RBW 10 kHz) and the LibreSDR's 2 MHz window — are `webui/e2e/manual/sdr-windows.ts`; the LimeSDR's wide swept window
+(70–1000 MHz at RBW 100 kHz) is `webui/e2e/manual/lime-wide-sweep.ts`; and the LimeSDR in max hold (the FM window 88–108 MHz at
+RBW 10 kHz, `trace[1].mode` max hold, set through the panel's Trace mode select) is `webui/e2e/manual/lime-max-hold.ts`.
 
 ### 6f. libiio attribute access
 

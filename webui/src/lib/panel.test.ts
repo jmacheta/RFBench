@@ -14,8 +14,7 @@ import {
 } from "./panel";
 
 // The sim's analyzer schema, built by hand from schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with every
-// field the server's codec writes and one action with a prompt, which
-// the sim has none of.
+// field the server's codec writes and one action with a prompt, which the sim has none of.
 const simAnalyzer: SchemaJson = {
   device_label: "Simulated analyzer (sim)",
   groups: [

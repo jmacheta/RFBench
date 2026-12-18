@@ -160,7 +160,7 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   }
   auto values = session.read({"unit.power"});
   if (!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
-    // a replay holds no read of unit.power: the fixture's level unit stands in
+    // A replay holds no read of unit.power: the fixture's level unit stands in
     return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
   }
   auto const &current = std::get<std::string>(values->front().second);

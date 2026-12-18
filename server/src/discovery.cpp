@@ -1,6 +1,6 @@
-// Discovery and the device list: devices.discover runs one task per driver on the worker pool
-// with one shared deadline, and the list a client sees is sorted by plugin, then label, then address; devices.list lists
-// the open devices the same way.
+// Discovery and the device list: devices.discover runs one task per driver on the worker pool with one shared deadline,
+// and the list a client sees is sorted by plugin, then label, then address; devices.list lists the open devices the
+// same way.
 
 #include <algorithm>
 #include <atomic>

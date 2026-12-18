@@ -1,6 +1,6 @@
-// The requests that reach the device: device.read, device.write, device.run and
-// operation.cancel. The controller's reads, writes, actions and cancels are enqueued on the runner under the manager
-// mutex; their done callbacks build the answer and put it in the client's queue.
+// The requests that reach the device: device.read, device.write, device.run and operation.cancel. The controller's
+// reads, writes, actions and cancels are enqueued on the runner under the manager mutex; their done callbacks build the
+// answer and put it in the client's queue.
 
 #include <algorithm>
 #include <memory>

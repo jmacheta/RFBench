@@ -3,8 +3,8 @@
   import type { TileOps } from "./tile_ops";
   import { errorMessage } from "./lib/format";
 
-  // A tile whose device is not open in this server run: the layout names it by address, so the
-  // tile keeps its place and offers to open it; there is nothing to watch, hence no error.
+  // A tile whose device is not open in this server run: the layout names it by address, so the tile keeps its place and
+  // offers to open it; there is nothing to watch, hence no error.
   let { tile, ops }: { tile: Tile; ops: TileOps } = $props();
 
   let opening = $state(false);

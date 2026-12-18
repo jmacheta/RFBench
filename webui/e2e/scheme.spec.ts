@@ -1,9 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { openAndTakeControl, showRail } from "./helpers";
 
-// The colour scheme switch: the General card of the rail holds the Auto/Light/Dark choice,
-// Auto follows the system preference and a choice is kept in localStorage. Every wait stays within 10 s
-// (playwright.config.ts).
+// The colour scheme switch: the General card of the rail holds the Auto/Light/Dark choice, Auto follows the system
+// preference and a choice is kept in localStorage. Every wait stays within 10 s (playwright.config.ts).
 
 test("the General card switches the scheme and the choice survives a reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });

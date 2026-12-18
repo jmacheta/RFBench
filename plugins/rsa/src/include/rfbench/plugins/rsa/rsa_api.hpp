@@ -1,8 +1,9 @@
 #ifndef RFBENCH_PLUGIN_RSA_API_HPP
 #define RFBENCH_PLUGIN_RSA_API_HPP
 
-// The part of the Tektronix RSA API the plugin calls (RSA_API.h 1.0.0014), written with the header's names, enum values and C layout,
-// and the struct Api of function pointers that production fills with dlsym and the unit tests with a scripted fake.
+// The part of the Tektronix RSA API the plugin calls (RSA_API.h 1.0.0014), written with the header's names, enum values
+// and C layout, and the struct Api of function pointers that production fills with dlsym and the unit tests with a
+// scripted fake.
 
 #include <cstddef>
 #include <cstdint>

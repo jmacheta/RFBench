@@ -1,8 +1,8 @@
-// The plugin replayed against sessions recorded on the bench LibreVNA: the recordings are
-// real sessions of the hardware tests, copied from the files they recorded, and replay strictly — a send that differs
-// from the recording fails the test. The steps of each test are the steps of the hardware test of the same name. The
-// replay tests use the recordings, not the fake device; the last one scripts a failing fake to check the error lines the
-// recorder writes. No hardware is touched.
+// The plugin replayed against sessions recorded on the bench LibreVNA: the recordings are real sessions of the hardware
+// tests, copied from the files they recorded, and replay strictly — a send that differs from the recording fails the
+// test. The steps of each test are the steps of the hardware test of the same name. The replay tests use the
+// recordings, not the fake device; the last one scripts a failing fake to check the error lines the recorder writes. No
+// hardware is touched.
 
 #include <filesystem>
 #include <fstream>

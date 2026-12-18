@@ -1,5 +1,5 @@
-// The schema and the value table of the tinySA plugin: the parameters, the action and
-// the stream the device reports, and the value of each id.
+// The schema and the value table of the tinySA plugin: the parameters, the action and the stream the device reports,
+// and the value of each id.
 
 #include "tinysa_internal.hpp"
 

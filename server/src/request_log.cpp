@@ -1,6 +1,6 @@
-// The answering and the logging of requests: one answer queued under the manager mutex carries
-// its log line, which the caller writes after it released the mutex; and the frame statistics thread, one line per
-// watched device every stats_period.
+// The answering and the logging of requests: one answer queued under the manager mutex carries its log line, which the
+// caller writes after it released the mutex; and the frame statistics thread, one line per watched device every
+// stats_period.
 
 #include <chrono>
 #include <cmath>

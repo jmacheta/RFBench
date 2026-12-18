@@ -1,10 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset, boxOf, card, openGroup, openSim, pickTileDevice, showRail, rpc } from "./helpers";
 
-// Control per device session: the device rail holds one card per device of the tab, and its
-// control button, Run/Stop and Single act on that card's device, whatever the focus is. The rail is hidden by default
-// and a tile press hides it again, so the specs show it (☰) before they touch a card.
-// Every wait stays within 10 s (playwright.config.ts).
+// Control per device session: the device rail holds one card per device of the tab, and its control button, Run/Stop
+// and Single act on that card's device, whatever the focus is. The rail is hidden by default and a tile press hides it
+// again, so the specs show it (☰) before they touch a card. Every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1920, height: 1080 } });
 test.setTimeout(30_000);

@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset as preset, openAndTakeControl, openGroup, pickTileDevice, showRail } from "./helpers";
 
-// The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus,
-// persistence and the layout file. The presets and the layout actions live in the General card of the rail, which the
-// specs show first. Every wait stays within 10 s (playwright.config.ts).
+// The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus, persistence and the
+// layout file. The presets and the layout actions live in the General card of the rail, which the specs show first.
+// Every wait stays within 10 s (playwright.config.ts).
 
 const tiles = (page: Page) => page.locator("section.tile");
 

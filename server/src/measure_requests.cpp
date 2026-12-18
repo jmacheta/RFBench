@@ -1,5 +1,5 @@
-// Layer 2 in the server: measure.set and measure.reset keep one
-// measure::Processor per client and stream, and the frame fan-out sends a client with settings its own processed frame.
+// Layer 2 in the server: measure.set and measure.reset keep one measure::Processor per client and stream, and the frame
+// fan-out sends a client with settings its own processed frame.
 
 #include <algorithm>
 #include <array>
@@ -186,7 +186,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
       !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
       !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) ||
       !read_bool(json, "track", marker.track) || !read_bool(json, "enabled", marker.enabled)) {
-    why = "a marker is not an object of the layer-2 fields";
+    why = "a marker must be an object with the marker fields";
     return std::nullopt;
   }
   auto const found = lookup(marker_kinds, kind);
@@ -228,7 +228,7 @@ std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::s
       !read_string(json, "name", line.name) || !read_string(json, "unit", line.unit) ||
       !read_string(json, "channel", line.channel) || !read_string(json, "reference", line.reference) ||
       !read_bool(json, "relative", line.relative)) {
-    why = "a limit is not an object of the layer-2 fields";
+    why = "a limit must be an object with the limit fields";
     return std::nullopt;
   }
   auto const kind_found = lookup(limit_kinds, kind);
@@ -478,7 +478,7 @@ std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json,
   std::string format = "logmag"; // the absent field reads as its default
   if (!json.is_object() || !read_string(json, "id", table.id) || !read_string(json, "name", table.name) ||
       !read_string(json, "format", format)) {
-    why = "a ripple table is not an object of the layer-2 fields";
+    why = "a ripple table must be an object with the ripple table fields";
     return std::nullopt;
   }
   auto const format_found = measure::s_format(format);
@@ -1169,7 +1169,7 @@ std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &j
     if (!read_bool(*gate, "on", parsed_gate.on) || !read_number(*gate, "start", parsed_gate.start) ||
         !read_number(*gate, "stop", parsed_gate.stop) || !read_string(*gate, "shape", parsed_gate.shape) ||
         !read_string(*gate, "type", parsed_gate.type)) {
-      why = "time_domain gate is not an object of the layer-2 fields";
+      why = "a time_domain gate must be an object with the gate fields";
       return std::nullopt;
     }
     spec.gate = parsed_gate;

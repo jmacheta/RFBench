@@ -1,5 +1,5 @@
-// The settings of the three modes and the packets they build: the copies the device cannot report
-// and the status flags the device does report.
+// The settings of the three modes and the packets they build: the copies the device cannot report and the status flags
+// the device does report.
 
 #include "librevna_internal.hpp"
 
@@ -95,12 +95,12 @@ Packet LibreVnaDevice::sweep_packet() const {
     settings.if_bandwidth = static_cast<std::uint32_t>(std::llround(held.if_bandwidth_hz));
     settings.log_sweep = held.log_spacing; // the standby bit stays 0: the bench rejected the firmware's standby flow
     // The GUI derives the fixed power bit as its adjust setting or unequal excitation levels (GUI
-    // librevnadriver.cpp:513); the plugin derives it as the parameter and the two levels' equality, the same bit at
-    // the GUI's defaults.
+    // librevnadriver.cpp:513); the plugin derives it as the parameter and the two levels' equality, the same bit at the
+    // GUI's defaults.
     settings.fixed_power = held.fixed_power && settings.cdbm_excitation_start == settings.cdbm_excitation_stop;
     settings.suppress_peaks = held.suppress_peaks;
-    // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159), so the plugin
-    // clamps the packet's to the device's limit.
+    // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159), so the plugin clamps the packet's
+    // to the device's limit.
     settings.dwell_time_us =
         static_cast<std::uint16_t>(std::llround(std::min(held.dwell_time_s * 1e6, static_cast<double>(info.max_dwell_time_us))));
     settings.stages_word = stages_word();
@@ -135,7 +135,7 @@ Packet LibreVnaDevice::reference_packet() const {
   } else if (reference_output == "10") {
     settings.output_freq_hz = output_10_mhz;
   }
-  // internal sets both bits to 0, external forces the external input, auto sets the automatic switch.
+  // Internal sets both bits to 0, external forces the external input, auto sets the automatic switch.
   settings.automatic_switch = clock_source == "auto";
   settings.use_external_ref = clock_source == "external";
   return Packet{.type = PacketType::Reference, .payload = build_reference(settings)};

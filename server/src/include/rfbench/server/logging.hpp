@@ -6,8 +6,8 @@
 
 #include "rfbench/device/device.hpp"
 
-// The log of the server and of its plugins: one spdlog logger named "server" and one per plugin,
-// a colour sink on stderr and, with --log-file, a file sink.
+// The log of the server and of its plugins: one spdlog logger named "server" and one per plugin, a colour sink on
+// stderr and, with --log-file, a file sink.
 
 namespace rfbench::server::logging {
 

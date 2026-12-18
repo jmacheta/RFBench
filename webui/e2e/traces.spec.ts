@@ -1,10 +1,10 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// The Traces chip: the device's own trace sections from the schema's trace parameters,
-// "+ Add trace" for the server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored
-// memory, the memory sections under the traces with their show switch and trash, and the split layout with a drag zoom.
-// The spec runs its own server; every test fails on a console error, a page error or an error banner.
+// The Traces chip: the device's own trace sections from the schema's trace parameters, "+ Add trace" for the
+// server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored memory, the memory sections
+// under the traces with their show switch and trash, and the split layout with a drag zoom. The spec runs its own
+// server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18850);
 const address = "sim:analyzer";

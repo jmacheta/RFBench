@@ -1,11 +1,10 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// Layer 2 on the sim analyzer: the power average narrows the noise, max hold
-// stays at or above every frame it held, the Measure chip computes the channel power with its value visible, a marker
-// finds the sim's tone (100 MHz, −40 dBm), a marker that does not track stays put, a window change
-// restarts a hold, and two tiles show the markers. The spec runs its own server; every test fails on a console error,
-// a page error or an error banner.
+// Layer 2 on the sim analyzer: the power average narrows the noise, max hold stays at or above every frame it held, the
+// Measure chip computes the channel power with its value visible, a marker finds the sim's tone (100 MHz, −40 dBm), a
+// marker that does not track stays put, a window change restarts a hold, and two tiles show the markers. The spec runs
+// its own server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18550);
 const address = "sim:analyzer";

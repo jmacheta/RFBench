@@ -1,5 +1,5 @@
-// The vendor library seam of the rsa plugin: loading the library and resolving its
-// functions, and mapping its return codes to errors. Nothing here runs at module load or in discovery.
+// The vendor library seam of the rsa plugin: loading the library and resolving its functions, and mapping its return
+// codes to errors. Nothing here runs at module load or in discovery.
 
 #include "rsa_internal.hpp"
 

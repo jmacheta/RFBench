@@ -1,6 +1,5 @@
-// Trace processing: the settings check, the
-// per-trace restart rules, the sweep counter, the power average, the max/min hold, the view freeze, the places of
-// markers that do not track, the memory slots and the trace math.
+// Trace processing: the settings check, the per-trace restart rules, the sweep counter, the power average, the max/min
+// hold, the view freeze, the places of markers that do not track, the memory slots and the trace math.
 
 #include <algorithm>
 #include <array>
@@ -802,10 +801,9 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     }
     result.frame = std::move(processed);
   }
-  // The time domain transform and gate: the transform's result for the header's
-  // `time_domain`, and — with the gate on — the gated response back in frequency, replacing each complex channel's S
-  // before the smoothing, the measurement, the math, the markers, the limit lines, the ripple tables and the memory read
-  // them, as the ZNB's gate does.
+  // The time domain transform and gate: the transform's result for the header's `time_domain`, and — with the gate on —
+  // the gated response back in frequency, replacing each complex channel's S before the smoothing, the measurement, the
+  // math, the markers, the limit lines, the ripple tables and the memory read them, as the ZNB's gate does.
   if (current.time_domain.has_value() && current.time_domain->mode != "off") {
     std::vector<std::optional<std::vector<std::complex<float>>>> gated;
     TimeDomainResult const time_domain_result = time_domain_of(*result.frame, *current.time_domain, gated);
@@ -928,8 +926,8 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
       rule.x = pin.value();
     }
   }
-  // A live marker sits on its trace's delivered channel; one whose trace is blank or whose source left reads the
-  // first delivered channel with its source id.
+  // A live marker sits on its trace's delivered channel; one whose trace is blank or whose source left reads the first
+  // delivered channel with its source id.
   std::vector<MarkerPlace> places(rules.size());
   for (auto [index, rule] : enumerate(rules)) {
     std::size_t const trace = rule.trace_no - 1; // check() refuses a trace_no outside 1-6
@@ -961,8 +959,8 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     result.ripple = evaluate_ripple(*result.frame, current.ripple, ripple_places, current.delay_aperture);
   }
   // The group delay and the unwrapped phase of every complex channel id of the result, for the header's `delay` and
-  // `unwrap` and the Group delay and Phase views. The frequency axis
-  // gives the coords; a channel whose size differs from it gets no delay (group_delay refuses it).
+  // `unwrap` and the Group delay and Phase views. The frequency axis gives the coords; a channel whose size differs
+  // from it gets no delay (group_delay refuses it).
   if (std::ranges::any_of(result.frame->channels, [](device::Channel const &channel) {
         return std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
       })) {

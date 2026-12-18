@@ -73,9 +73,9 @@ inline constexpr std::array<Option, 3> trace_modes{
 
 [[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
 
-// What the device holds in one mode: the plugin's copy of what it sent last and the answer of every read but the status.
-// The three modes keep their copies apart, as the GUI's settings do; a fresh open fills them with what
-// a fresh GUI held (recorded 2026-12-12).
+// What the device holds in one mode: the plugin's copy of what it sent last and the answer of every read but the
+// status. The three modes keep their copies apart, as the GUI's settings do; a fresh open fills them with what a fresh
+// GUI held (recorded 2026-12-12).
 struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
@@ -94,8 +94,8 @@ struct ModeSettings {
   double level_dbm = 0;           // generator mode: generator.level
   std::int64_t port = 1;          // analyzer and generator mode: generator.port
   bool output = false;            // analyzer and generator mode: generator.output
-  // The network analyzer's settings: the log spacing, the power sweep, the dwell time and
-  // the two GUI-derived bits; the defaults are the GUI's startup ones.
+  // The network analyzer's settings: the log spacing, the power sweep, the dwell time and the two GUI-derived bits; the
+  // defaults are the GUI's startup ones.
   bool log_spacing = false;              // sweep.spacing: linear false, log true
   bool power_sweep = false;             // sweep.type: frequency false, power true
   double stimulus_freq_hz = 1e9;        // sweep.stimulus_frequency, the power sweep's fixed frequency
@@ -104,8 +104,8 @@ struct ModeSettings {
   bool fixed_power = true;              // sweep.fixed_power
   bool suppress_peaks = true;           // sweep.suppress_peaks
   double dwell_time_s = 0;              // dwell_time, seconds
-  // The analyzer's settings: the signal ID and DFT defaults are the GUI's, the receiver correction the GUI's
-  // ARC, the source correction the GUI never sets, and the PORT2 trace off until asked.
+  // The analyzer's settings: the signal ID and DFT defaults are the GUI's, the receiver correction the GUI's ARC, the
+  // source correction the GUI never sets, and the PORT2 trace off until asked.
   bool signal_id = true;                // signal_id
   bool dft_mode = true;                 // dft_mode, the GUI's SAUseDFT
   bool arc = true;                      // apply_receiver_correction
@@ -113,8 +113,8 @@ struct ModeSettings {
   bool port2_trace = false;             // trace[2].enabled
 };
 
-// One acquire cycle: the settings packet went out and the frame has not been delivered. The points
-// accumulate by their point number; the frame carries the mean of the cycle's passes.
+// One acquire cycle: the settings packet went out and the frame has not been delivered. The points accumulate by their
+// point number; the frame carries the mean of the cycle's passes.
 struct Cycle {
   SteadyTime started{};
   WallTime wall_started{};

@@ -21,8 +21,8 @@
     windowKey,
   } from "./lib/waterfall";
 
-  // The waterfall view: a spectrogram of a trace stream, drawn from the frames of its own
-  // subscription to the session; the display settings belong to the tile.
+  // The waterfall view: a spectrogram of a trace stream, drawn from the frames of its own subscription to the session;
+  // the display settings belong to the tile.
   let {
     session,
     stream,

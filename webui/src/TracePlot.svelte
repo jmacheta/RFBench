@@ -11,8 +11,8 @@
   import type { PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and
-  // the pointer and keyboard interaction; the view computes the units and applies what a click or a key asks for.
+  // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and the pointer and keyboard
+  // interaction; the view computes the units and applies what a click or a key asks for.
   let {
     session,
     unit,
@@ -59,8 +59,8 @@
   let plot: uPlot | null = null;
   let plotKey = "";
   let plotXUnit = "";
-  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the
-  // zoom; between two such changes a drag-zoomed window survives the frames that follow.
+  // The data's x extent the plot was last fitted to. A change of it (a span or centre write) refits and drops the zoom;
+  // between two such changes a drag-zoomed window survives the frames that follow.
   let fittedX: [number, number] | null = null;
   let dragId = "";
   let downClientX = 0;

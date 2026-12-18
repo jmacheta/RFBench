@@ -1,5 +1,5 @@
-// The device and discovery seam of the rsa plugin: the process-wide claim, the open that
-// reads the connected unit, and the driver.
+// The device and discovery seam of the rsa plugin: the process-wide claim, the open that reads the connected unit, and
+// the driver.
 
 #include "rsa_internal.hpp"
 
@@ -92,8 +92,8 @@ RsaDevice::~RsaDevice() {
   }
 }
 
-// The open reads every value with the library's getters and changes nothing
-// — no preset, no default, no output switched off.
+// The open reads every value with the library's getters and changes nothing — no preset, no default, no output switched
+// off.
 Result<void> RsaDevice::initialize() {
   if (auto const checked = check("DEVICE_GetInfo", api.DEVICE_GetInfo(&info)); !checked.has_value()) {
     return std::unexpected{checked.error()};

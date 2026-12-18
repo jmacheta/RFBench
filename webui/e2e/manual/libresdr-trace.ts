@@ -1,7 +1,8 @@
-// The screenshot and trace-rate watch on the bench: the LibreSDR's trace in the web UI, in
-// build/p5q/. Not part of CTest: run it with `node webui/e2e/manual/p5q.ts` from the repository root. The script starts
-// `rfb serve --log-level info` on 18093 itself, watches the device for 30 s — the server logs its frame statistics every
-// 10 s, and the Device screen watches the trace stream only (iq is "none") — then stops the server by its PID. Receive only.
+// The screenshot and trace-rate watch on the bench: the LibreSDR's trace in the web UI, in build/libresdr-trace/. Not
+// part of CTest: run it with `node webui/e2e/manual/libresdr-trace.ts` from the repository root. The script starts `rfb
+// serve --log-level info` on 18093 itself, watches the device for 30 s — the server logs its frame statistics every 10
+// s, and the Device screen watches the trace stream only (iq is "none") — then stops the server by its PID. Receive
+// only.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -9,9 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18093";
-const shots = fileURLToPath(new URL("../../../build/p5q/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/libresdr-trace/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5q_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/libresdr-trace_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Release/rfb`,
@@ -79,7 +80,7 @@ try {
   await page.screenshot({ path: `${shots}libresdr.png`, fullPage: true });
   await browser.close();
   console.log(`watched ${elapsedS.toFixed(1)} s: ${traceFrames} trace frames (${(traceFrames / elapsedS).toFixed(1)} frames/s client-side)`);
-  console.log(`screenshot in ${shots}libresdr.png; server statistics in build/p5q_serve.log`);
+  console.log(`screenshot in ${shots}libresdr.png; server statistics in build/libresdr-trace_serve.log`);
 } catch (error) {
   await debugPage?.screenshot({ path: `${shots}debug.png`, fullPage: true }).catch(() => {});
   throw error;

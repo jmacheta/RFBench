@@ -11,9 +11,9 @@ import { spawn, type ChildProcess } from "node:child_process";
  */
 export async function openSim(page: Page): Promise<void> {
   await page.goto("/");
-  // Discovery runs on its own while the list is shown, so the specs never click a button.
-  // The discovered devices table only: an earlier spec may leave the sim open, and its "Open devices" row would
-  // otherwise match the same filter and break the strict mode.
+  // Discovery runs on its own while the list is shown, so the specs never click a button. The discovered devices table
+  // only: an earlier spec may leave the sim open, and its "Open devices" row would otherwise match the same filter and
+  // break the strict mode.
   const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
   const row = discovered.getByRole("row").filter({ hasText: "sim:analyzer" });
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();

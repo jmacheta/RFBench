@@ -1,5 +1,5 @@
-// The sim plugin, driven through a DeviceRunner with a ManualClock: coerced values, long sweeps and
-// their busy states, mode and schema changes, frames with provenance, pauses, aborts, cancel, disconnect and close.
+// The sim plugin, driven through a DeviceRunner with a ManualClock: coerced values, long sweeps and their busy states,
+// mode and schema changes, frames with provenance, pauses, aborts, cancel, disconnect and close.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -538,7 +538,7 @@ TEST_F(Sim, ASimZeroSpanFrameCarriesATimeAxis) {
   EXPECT_DOUBLE_EQ(grid.stop, 0.1);
   EXPECT_EQ(grid.count, 1001U);
   EXPECT_EQ(real_channel(frame, 0).size(), 1001U);
-  // the provenance carries the zero-span settings of the sweep
+  // The provenance carries the zero-span settings of the sweep
   EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep.span").value()), 0.0);
   EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep_time").value()), 0.1);
   EXPECT_DOUBLE_EQ(real_value(value_of(frame.provenance, "sweep.center").value()), 100e6);
@@ -572,8 +572,8 @@ TEST_F(Sim, ASimWriteAbortsAPendingSweep) {
   EXPECT_EQ((*result)->results[0].outcome, Outcome::applied);
   EXPECT_DOUBLE_EQ(real_value(value_of((*result)->changed, "sweep.start").value()), 100e6);
   EXPECT_EQ(recorder.count("frame"), 0U); // the aborted sweep delivers nothing
-  // The write that dropped the sweep must itself clear the busy state: a not_busy event, not just a re-arm.
-  // One snapshot taken after the write's done: the clear is emitted before done runs.
+  // The write that dropped the sweep must itself clear the busy state: a not_busy event, not just a re-arm. One
+  // snapshot taken after the write's done: the clear is emitted before done runs.
   auto const busy_events = recorder.of("busy");
   bool const cleared =
       std::ranges::any_of(busy_events, [](Entry const &busy) { return !busy.time.has_value(); });
@@ -791,8 +791,8 @@ TEST_F(Sim, ASimWindowWithStartAboveStopIsCoerced) {
     EXPECT_EQ(res.outcome, Outcome::applied) << res.id;
   }
 
-  // start 200 MHz with stop 100 MHz: both entries are coerced and the window collapses onto the edge written last
-  // (the written edge wins, the other edge moves to it, the sim's smallest span is 0).
+  // Start 200 MHz with stop 100 MHz: both entries are coerced and the window collapses onto the edge written last (the
+  // written edge wins, the other edge moves to it, the sim's smallest span is 0).
   auto write = post_write(*runner, {{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{100e6}}});
   auto const result = write.finish();
   ASSERT_TRUE(post_ok(result, "the start-above-stop window"));
@@ -830,8 +830,8 @@ TEST_F(Sim, ASimWindowWithStartAboveStopIsCoerced) {
 }
 
 TEST_F(Sim, ASimNegativeSpanRejectsEveryWindowEntry) {
-  // A negative sweep.span inverts the window without a written edge entry to keep: every window entry of the write
-  // is rejected and the window stands.
+  // A negative sweep.span inverts the window without a written edge entry to keep: every window entry of the write is
+  // rejected and the window stands.
   auto alone = post_write(*runner, {{Id{"sweep.span"}, Value{-2e6}}});
   auto const alone_result = alone.finish();
   ASSERT_TRUE(post_ok(alone_result, "the negative span"));
@@ -893,8 +893,8 @@ TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
 }
 
 TEST_F(Sim, ASimCoercesNumbersOutsideTheirRanges) {
-  // A number outside a parameter's range is coerced to the nearest limit, and the result carries
-  // the value applied; the device then holds that value.
+  // A number outside a parameter's range is coerced to the nearest limit, and the result carries the value applied; the
+  // device then holds that value.
   auto sweep_time = post_write(*runner, {{Id{"sweep_time"}, Value{700.0}}});
   auto const st_result = sweep_time.finish();
   ASSERT_TRUE(post_ok(st_result, "the sweep_time outside the range"));
@@ -996,7 +996,7 @@ TEST_F(Sim, ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep) {
         return busy.has_value() && busy->time.has_value();
       }));
   clock.advance(1s); // the sweep is halfway through
-  // detector is shapes_data; writing the value it already has changes nothing, so it does not abort the sweep.
+  // Detector is shapes_data; writing the value it already has changes nothing, so it does not abort the sweep.
   auto noop = post_write(*runner, {{Id{"detector"}, Value{std::string{"peak"}}}});
   EXPECT_FALSE(noop.finish(200ms).has_value()) << "the no-op write returned before the pending sweep ended";
   EXPECT_EQ(recorder.count("frame"), 0U); // the sweep survived the write (it was not aborted)
@@ -1293,9 +1293,9 @@ TEST_F(Sim, ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame) {
   ASSERT_TRUE(collect_frames(1));
   EXPECT_FALSE(frames()[0].frame->overload);
 
-  // The writes are not `shapes_data`: they wait the pending sweep out, and the sweep ends only with the
-  // clock — the wait turns it; a sweep armed before a write can still deliver after it, so the frame waits below are
-  // on the newest frame.
+  // The writes are not `shapes_data`: they wait the pending sweep out, and the sweep ends only with the clock — the
+  // wait turns it; a sweep armed before a write can still deliver after it, so the frame waits below are on the newest
+  // frame.
   auto write = [&](double tone_dbm, double ref_dbm) {
     auto call = post_write(*runner, {{Id{"tone.level"}, Value{tone_dbm}}, {Id{"ref_level"}, Value{ref_dbm}}});
     for (auto pass = 0; pass < 100; ++pass) {
@@ -1331,7 +1331,7 @@ TEST_F(Sim, ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame) {
 }
 
 TEST_F(Sim, ASimMaxInputLevelIsAReadOnlyConstant) {
-  // max_input_level reads back the plugin-side constant and refuses a write.
+  // The max_input_level reads back the plugin-side constant and refuses a write.
   auto read = post_read(*runner, {Id{"max_input_level"}});
   auto const values = read.finish();
   ASSERT_TRUE(post_ok(values, "read the maximum input level"));

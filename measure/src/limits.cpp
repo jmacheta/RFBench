@@ -1,5 +1,5 @@
-// The limit lines: the settings check and the per-frame evaluation — the
-// interpolation at the trace points, the margins, the failing ranges and the relative references.
+// The limit lines: the settings check and the per-frame evaluation — the interpolation at the trace points, the
+// margins, the failing ranges and the relative references.
 
 #include <algorithm>
 #include <cmath>

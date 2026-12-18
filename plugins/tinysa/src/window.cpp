@@ -1,5 +1,5 @@
-// The sweep window of a write: the start/stop/center/span entries
-// plan one candidate window, the two edges go to the device in a safe order, and the entries report what landed.
+// The sweep window of a write: the start/stop/center/span entries plan one candidate window, the two edges go to the
+// device in a safe order, and the entries report what landed.
 
 #include "tinysa_internal.hpp"
 
@@ -70,9 +70,9 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   return Result<void>{};
 }
 
-// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center
-// keeps the span; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry
-// that would invert the window collapses it onto the written edge — the device's own rule.
+// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center keeps
+// the span; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry that
+// would invert the window collapses it onto the written edge — the device's own rule.
 void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t index, WindowPlan &plan) const {
   ModelInfo const model = info();
   if (id == "sweep.span") {
@@ -149,8 +149,8 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
   return plan;
 }
 
-// The entries of an applied window report the window the device holds; an entry clamped into the model range is
-// coerced with the value applied.
+// The entries of an applied window report the window the device holds; an entry clamped into the model range is coerced
+// with the value applied.
 void TinySaDevice::report_window_entry(Id const &id, std::size_t index, WindowPlan const &window, WriteState &state) {
   bool const collapsed = window.coerced;
   bool const clamped = std::ranges::find(window.clamped, index) != window.clamped.end();

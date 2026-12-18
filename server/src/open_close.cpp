@@ -1,6 +1,6 @@
-// Open, close and control: device.open creates the entry and runs Driver::open on the
-// worker pool under one mutex per driver, device.close takes the entry out and closes the runner on the pool, control
-// is taken and released, and a device that closed itself is removed and answered.
+// Open, close and control: device.open creates the entry and runs Driver::open on the worker pool under one mutex per
+// driver, device.close takes the entry out and closes the runner on the pool, control is taken and released, and a
+// device that closed itself is removed and answered.
 
 #include <functional>
 #include <memory>

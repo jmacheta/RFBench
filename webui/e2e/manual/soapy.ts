@@ -1,6 +1,6 @@
-// The screenshot on the bench: the LimeSDR's trace in the web UI, in build/soapy/. Not part of
-// CTest: run it with `node webui/e2e/manual/soapy.ts` from the repository root. The script starts `rfb serve` on 18092
-// itself and stops it by its PID, because one shell command cannot reach a server started by another. Receive only.
+// The screenshot on the bench: the LimeSDR's trace in the web UI, in build/soapy/. Not part of CTest: run it with `node
+// webui/e2e/manual/soapy.ts` from the repository root. The script starts `rfb serve` on 18092 itself and stops it by
+// its PID, because one shell command cannot reach a server started by another. Receive only.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";

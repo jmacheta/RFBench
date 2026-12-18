@@ -1,5 +1,5 @@
-// The read, write and run of the simulated device: the values as read, the
-// writes with their coercion and clamping, and the actions.
+// The read, write and run of the simulated device: the values as read, the writes with their coercion and clamping, and
+// the actions.
 
 #include "sim_internal.hpp"
 

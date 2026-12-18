@@ -1,5 +1,5 @@
-// The schema and the values of the rsa plugin: the parameters, the action and the stream the
-// device shows, and the value of one id from the last read-back.
+// The schema and the values of the rsa plugin: the parameters, the action and the stream the device shows, and the
+// value of one id from the last read-back.
 
 #include "rsa_internal.hpp"
 
@@ -65,7 +65,7 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{zero_span ? 0.0 : settings.actualStopFreq - settings.actualStartFreq};
   }
   if (id == "sweep_time") {
-    // zero span: the block the sweep ran under, whole samples at the IQ rate
+    // Zero span: the block the sweep ran under, whole samples at the IQ rate
     return Value{zero_span && read_back.iq_rate_hz > 0 ? read_back.iq_length / read_back.iq_rate_hz : sweep_time_s};
   }
   if (id == "sweep.points") {
@@ -184,8 +184,8 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
   return reference_value_of(id);
 }
 
-// The values of the reference rows: the reference, the GNSS receiver and its position, the reference time,
-// the power status and the flags of the last frame.
+// The values of the reference rows: the reference, the GNSS receiver and its position, the reference time, the power
+// status and the flags of the last frame.
 Value RsaDevice::reference_value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table like value_of
   if (id == "clock.source") {
     return Value{name_of(clock_sources, read_back.ref_source)};
@@ -298,8 +298,8 @@ Values RsaDevice::provenance_now() const {
   return out;
 }
 
-// The reference rows: the reference, the GNSS receiver with its position and corrections, the reference time, the
-// power status of a unit that answers it and the flags of the acquisition.
+// The reference rows: the reference, the GNSS receiver with its position and corrections, the reference time, the power
+// status of a unit that answers it and the flags of the acquisition.
 void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   auto source = make_parameter("clock.source", "Clock source", "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
                                Type::choice, Access::read_write, "", false, "");
@@ -377,8 +377,8 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   }
 }
 
-// The IQ mode's schema: the spectrum parameters and stream give way to the center, the sample rate and
-// the bandwidth of the IQ stream; the shared receiver, trigger, generator, reference and status parameters stay.
+// The IQ mode's schema: the spectrum parameters and stream give way to the center, the sample rate and the bandwidth of
+// the IQ stream; the shared receiver, trigger, generator, reference and status parameters stay.
 Schema RsaDevice::build_iq_schema(Schema schema) const {
   std::erase_if(schema.parameters, [](Parameter const &parameter) {
     Id const &id = parameter.id;

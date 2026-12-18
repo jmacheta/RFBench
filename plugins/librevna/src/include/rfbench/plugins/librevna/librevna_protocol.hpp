@@ -13,8 +13,8 @@
 
 #include "rfbench/device/device.hpp"
 
-// The LibreVNA device protocol over USB: the packet types and payloads exactly as the firmware v1.6.5
-// lays them out, the pure encode and decode, and the link the device talks over. LibreVNA-GUI takes no part.
+// The LibreVNA device protocol over USB: the packet types and payloads exactly as the firmware v1.6.5 lays them out,
+// the pure encode and decode, and the link the device talks over. LibreVNA-GUI takes no part.
 
 namespace rfbench::plugins::librevna {
 
@@ -130,8 +130,8 @@ private:
   std::vector<std::uint8_t> buffer_;
 };
 
-// The length bounds of the plugin's decoder: every field but the payload is 8 bytes, and the bound is
-// the plugin's own generous one — the firmware rejects above sizeof(PacketInfo) * 2, about 522.
+// The length bounds of the plugin's decoder: every field but the payload is 8 bytes, and the bound is the plugin's own
+// generous one — the firmware rejects above sizeof(PacketInfo) * 2, about 522.
 inline constexpr std::size_t minimum_packet_length = 8;
 inline constexpr std::size_t maximum_packet_length = 1024;
 
@@ -257,9 +257,9 @@ struct SweepSettings {
 
 [[nodiscard]] std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings);
 
-// The fields of a SpectrumAnalyzerSettings packet (13, 34 bytes), as the firmware struct lays them out
-// (FW Protocol.hpp:470). The signal ID and the DFT bit follow the GUI's defaults and derivation, the receiver and
-// source corrections the plugin's copies; the sync mode and the sync master stay 0.
+// The fields of a SpectrumAnalyzerSettings packet (13, 34 bytes), as the firmware struct lays them out (FW
+// Protocol.hpp:470). The signal ID and the DFT bit follow the GUI's defaults and derivation, the receiver and source
+// corrections the plugin's copies; the sync mode and the sync master stay 0.
 struct SpectrumAnalyzerSettings {
   std::uint64_t f_start = 0;
   std::uint64_t f_stop = 0;

@@ -79,8 +79,8 @@ struct MarkerSpec {
   bool operator==(MarkerSpec const &other) const = default;
 };
 
-// One adjacent channel of an ACLR setting: the distance in Hz from the main
-// channel's centre to the adjacent channel's centre, and the adjacent channel's bandwidth.
+// One adjacent channel of an ACLR setting: the distance in Hz from the main channel's centre to the adjacent channel's
+// centre, and the adjacent channel's bandwidth.
 struct AclrBandSpec {
   double offset = 0;
   double bandwidth = 0;
@@ -196,8 +196,7 @@ struct PeakEntry {
   bool operator==(PeakEntry const &other) const = default;
 };
 
-// One on-period of a burst measurement: the x range where the level stands at or
-// above the on/off threshold.
+// One on-period of a burst measurement: the x range where the level stands at or above the on/off threshold.
 struct BurstPeriod {
   double start = 0; // the first on-point's x, in the frame's x unit (s)
   double end = 0;   // the last on-point's x
@@ -282,12 +281,12 @@ struct MeasurementResult {
   bool operator==(MeasurementResult const &other) const = default;
 };
 
-// The display formats a complex S point or a line can be evaluated in; the names are
-// the protocol's. `unwrap` is the phase unwrapped over the trace, `phase` the wrapped one.
+// The display formats a complex S point or a line can be evaluated in; the names are the protocol's. `unwrap` is the
+// phase unwrapped over the trace, `phase` the wrapped one.
 enum class SFormat : std::uint8_t { logmag, phase, delay, swr, mag, re, im, unwrap };
 
-// Every format of one complex point: with Γ the point's value and Z0 the reference
-// impedance in ohms. The non-finite values are the formats' own (−inf at Γ = 0, inf in SWR at |Γ| ≥ 1).
+// Every format of one complex point: with Γ the point's value and Z0 the reference impedance in ohms. The non-finite
+// values are the formats' own (−inf at Γ = 0, inf in SWR at |Γ| ≥ 1).
 struct PointFormats {
   double logmag = 0;  // 20·log10|Γ|, dB
   double mag = 0;     // |Γ|
@@ -315,8 +314,7 @@ struct PointFormats {
   bool operator==(PointFormats const &other) const = default;
 };
 
-// The group delay aperture of a stream: points either side of each point, or a
-// frequency span in Hz centered on it.
+// The group delay aperture of a stream: points either side of each point, or a frequency span in Hz centered on it.
 struct DelayAperture {
   double value = 2; // above 0
   bool hz = false;  // false: `value` points either side; true: `value` Hz of span
@@ -331,8 +329,7 @@ struct DelayAperture {
   bool operator==(DelayAperture const &other) const = default;
 };
 
-// One band of a ripple table: the edges in the frame's x unit and the limit in the
-// format's unit.
+// One band of a ripple table: the edges in the frame's x unit and the limit in the format's unit.
 struct RippleBandSpec {
   double f1 = 0;
   double f2 = 0;
@@ -420,8 +417,8 @@ struct RippleReport {
   bool operator==(RippleReport const &other) const = default;
 };
 
-// The time gate of a stream's time domain: a window in the time domain on the
-// transformed response; `type` `bandpass` keeps the interval, `notch` removes it.
+// The time gate of a stream's time domain: a window in the time domain on the transformed response; `type` `bandpass`
+// keeps the interval, `notch` removes it.
 struct TimeGateSpec {
   bool on = false;                  // false: the gate does not apply
   double start = 0;                 // the gate's low edge, s
@@ -439,12 +436,11 @@ struct TimeGateSpec {
   bool operator==(TimeGateSpec const &other) const = default;
 };
 
-// The time grid's point count limit: the settings check and the server's parser both
-// refuse a count above it.
+// The time grid's point count limit: the settings check and the server's parser both refuse a count above it.
 constexpr std::uint32_t max_time_domain_points = 10001;
 
-// The time domain of a stream: the low-pass or band-pass transform of the S-parameter
-// channels, with its window, time grid, velocity factor, distance-to-fault threshold and gate.
+// The time domain of a stream: the low-pass or band-pass transform of the S-parameter channels, with its window, time
+// grid, velocity factor, distance-to-fault threshold and gate.
 struct TimeDomainSpec {
   std::string mode = "off";              // `off`, `lowpass_impulse`, `lowpass_step` or `bandpass`
   std::string window = "rect";           // `rect`, `hamming`, `hann` or `kaiser`
@@ -481,8 +477,8 @@ struct TimeDomainFault {
   bool operator==(TimeDomainFault const &other) const = default;
 };
 
-// The time domain's result of one frame: the time grid, the distance grid per channel
-// kind, one response array per complex channel id and the distance-to-fault list per reflection channel.
+// The time domain's result of one frame: the time grid, the distance grid per channel kind, one response array per
+// complex channel id and the distance-to-fault list per reflection channel.
 struct TimeDomainResult {
   std::string mode;                                      // the mode that produced it
   std::string reason = {};                               // why the transform refused, "" when it computed
@@ -658,9 +654,8 @@ struct MarkerPlace {
   TraceMode mode = TraceMode::clear_write;
 };
 
-// The memory of one client and trace stream: the slots MEM1–MEM4 and the last
-// frame layer 2 processed for the client. The server holds one per (client, stream) and drops it with the client's
-// processors on unwatch or disconnect.
+// The memory of one client and trace stream: the slots MEM1–MEM4 and the last frame layer 2 processed for the client.
+// The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
 struct Memory {
   static constexpr std::size_t slot_count = 4;
 

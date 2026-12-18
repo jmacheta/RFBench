@@ -19,8 +19,8 @@
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
-// The contract between a device plugin and the rest of RFBench. The core knows no parameter
-// meanings; semantic tags let layer 2 find what it needs.
+// The contract between a device plugin and the rest of RFBench. The core knows no parameter meanings; semantic tags let
+// layer 2 find what it needs.
 
 namespace rfbench::device {
 
@@ -45,8 +45,8 @@ enum class Level { trace, debug, info, warning, error };
 // What the device did with one requested change. coerced: the device took a nearby value (RBW 4 kHz → 3 kHz).
 enum class Outcome { applied, coerced, rejected };
 
-// Why a Device call should return: pause: a command is queued; idle: nobody watches; cancel: the running
-// action was cancelled; close: the device is closing.
+// Why a Device call should return: pause: a command is queued; idle: nobody watches; cancel: the running action was
+// cancelled; close: the device is closing.
 enum class StopReason { none, pause, idle, cancel, close };
 
 // A device address <plugin>:<locator>[?<key>=<value>[&...]], split; the option keys and values are decoded.

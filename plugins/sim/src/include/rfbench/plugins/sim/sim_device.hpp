@@ -9,9 +9,10 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 
-// The simulated analyzer, generator and IQ receiver, and the simulated network analyzer. It stands in for hardware in the tests of the
-// server and the web UI: long sweeps, busy periods, mode changes and coerced values all behave as an instrument's would.
-// The device itself is private to the plugin's sources; tests reach it through make_sim_analyzer and the Device interface.
+// The simulated analyzer, generator and IQ receiver, and the simulated network analyzer. It stands in for hardware in
+// the tests of the server and the web UI: long sweeps, busy periods, mode changes and coerced values all behave as an
+// instrument's would. The device itself is private to the plugin's sources; tests reach it through make_sim_analyzer
+// and the Device interface.
 
 namespace rfbench::plugins::sim {
 

@@ -591,8 +591,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
   follows its Start/Stop fields, each measurement selected shows a value, the channel power in a narrow window is
-  within 0.5 dB of the sim's tone level, and the screenshots `test-results/q9c-aclr-*.png`, `q9c-obw-*.png` and
-  `q9c-harmonics-*.png` are made at 1920×1080 and 1366×768 with the Measure chip open, a marker that does not track
+  within 0.5 dB of the sim's tone level, and the screenshots `test-results/aclr-*.png`, `obw-*.png` and
+  `harmonics-*.png` are made at 1920×1080 and 1366×768 with the Measure chip open, a marker that does not track
   stays at its frequency, a window change restarts the
   layer-2 hold and the 2×2 preset shows the readout corner in both trace tiles;
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — three added markers chain onto
@@ -621,8 +621,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   100 Hz ± 2 %, and the burst measurement shows a value on the same signal;
   `badges.spec.ts`, on its own server (port 18950) — the sim's overloaded frames show the `OVLD` badge and it clears
   when clean again, and the input warning shows the amber `INPUT` and the red `INPUT MAX` badges with the level and
-  the maximum in their tooltips, with the screenshots `test-results/q17-ovld.png`, `q17-input-near.png` and
-  `q17-input-over.png`;
+  the maximum in their tooltips, with the screenshots `test-results/ovld.png`, `input-near.png` and
+  `input-over.png`;
   `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
   line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
   imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
@@ -634,7 +634,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.
-- `webui/e2e/manual/p5l.ts` makes the design screenshots by hand; it is not part of CTest.
+- `webui/e2e/manual/device-panel.ts` makes the design screenshots by hand; it is not part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
   they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
   redraw rate.

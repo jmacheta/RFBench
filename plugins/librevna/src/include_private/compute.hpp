@@ -10,8 +10,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters
-// from the receiver values, the dBm levels, the axes and the trace hold.
+// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters from the receiver
+// values, the dBm levels, the axes and the trace hold.
 
 namespace rfbench::plugins::librevna {
 

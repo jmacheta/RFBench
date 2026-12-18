@@ -13,13 +13,13 @@
 
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 
-// The SDR plugin: a receive-only SoapySDR device. The device itself is private to the plugin's
-// sources; tests reach it through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
+// The SDR plugin: a receive-only SoapySDR device. The device itself is private to the plugin's sources; tests reach it
+// through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
 
 namespace rfbench::plugins::soapy {
 
-// The enumeration of one driver: the real one is enumerate_soapy, the unit tests inject a fake
-// list (fake_soapy.hpp), so a test can check discovery without SoapySDR or hardware.
+// The enumeration of one driver: the real one is enumerate_soapy, the unit tests inject a fake list (fake_soapy.hpp),
+// so a test can check discovery without SoapySDR or hardware.
 using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::string const &);
 
 /**
@@ -55,7 +55,8 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
  * @param clock the time source of every interval of the plugin
  * @param stream_format the wire format of the RX stream the driver uses; "CF32" — the
  * measurements found no format that beats it on either driver
- * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input level,
+ * @param driver the SoapySDR driver the device was made with
+ * ("lime", "plutosdr"); it selects the maximum safe input level,
  * and a driver without a documented one carries none
  *
  * @return the open device, or why it could not be opened

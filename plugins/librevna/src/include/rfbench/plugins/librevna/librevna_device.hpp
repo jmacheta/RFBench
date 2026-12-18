@@ -10,8 +10,8 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// The LibreVNA over its device protocol on USB: one address form, the open seam a test injects
-// a link into, and the driver. LibreVNA-GUI takes no part at run time or in tests.
+// The LibreVNA over its device protocol on USB: one address form, the open seam a test injects a link into, and the
+// driver. LibreVNA-GUI takes no part at run time or in tests.
 
 namespace rfbench::plugins::librevna {
 

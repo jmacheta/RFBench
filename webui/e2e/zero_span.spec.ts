@@ -1,10 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, OwnServer } from "./helpers";
 
-// The sim analyzer in zero span shows a time axis and a marker reads seconds: the
-// zero-span frame's x is in s from 0 to the sweep time, the plot's axis follows it through the frame's unit only (no
-// per-device code), and the marker readouts format with the frame's x unit. The spec runs its own server; every test
-// fails on a console error, a page error or an error banner.
+// The sim analyzer in zero span shows a time axis and a marker reads seconds: the zero-span frame's x is in s from 0 to
+// the sweep time, the plot's axis follows it through the frame's unit only (no per-device code), and the marker
+// readouts format with the frame's x unit. The spec runs its own server; every test fails on a console error, a page
+// error or an error banner.
 
 const server = new OwnServer(18450);
 const address = "sim:analyzer";

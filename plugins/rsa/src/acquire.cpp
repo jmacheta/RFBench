@@ -1,5 +1,5 @@
-// The acquire loop and the frames of the rsa plugin: one acquisition per
-// SPECTRUM_AcquireTrace, the slice wait that a stop is seen within, and the frame the ready trace becomes.
+// The acquire loop and the frames of the rsa plugin: one acquisition per SPECTRUM_AcquireTrace, the slice wait that a
+// stop is seen within, and the frame the ready trace becomes.
 
 #include "rsa_internal.hpp"
 
@@ -33,8 +33,8 @@ constexpr auto status_every = 10s;       // the status poll of the stopped devic
 constexpr double busy_margin_s = 2.0;    // a wait expected to last longer announces busy
 constexpr auto align_busy = 5s;          // the busy window announced for ALIGN_RunAlignment, which takes about 2 s
 constexpr std::uint16_t acq_status_mask = 0x33; // the acqDataStatus bits the frame reports
-// The estimate of an acquisition: the first after a settings change expects the base plus the rate per GHz of
-// span; the later ones expect the last duration grown by the margin.
+// The estimate of an acquisition: the first after a settings change expects the base plus the rate per GHz of span; the
+// later ones expect the last duration grown by the margin.
 constexpr double first_estimate_base_s = 1.0;
 constexpr double first_estimate_per_ghz_s = 3.0;
 constexpr double estimate_span_hz = 1e9;
@@ -106,8 +106,8 @@ std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
 
 } // namespace
 
-// Waits for the pending acquisition in slices of acquire_slice_ms: acquire reports progress and returns
-// "stopped" on a stop request; read and run follow the busy rule and return Error{cancelled} on one.
+// Waits for the pending acquisition in slices of acquire_slice_ms: acquire reports progress and returns "stopped" on a
+// stop request; read and run follow the busy rule and return Error{cancelled} on one.
 Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
   if (!pending.has_value()) {
     return Wait::ready; // every caller waits only for an acquisition it armed or found pending
@@ -174,8 +174,7 @@ Result<void> RsaDevice::start_measurement() {
   return {};
 }
 
-// One acquisition is armed when none is pending, with the grid, the provenance and the estimate its frame
-// carries.
+// One acquisition is armed when none is pending, with the grid, the provenance and the estimate its frame carries.
 Result<void> RsaDevice::arm_acquisition() {
   if (pending.has_value()) {
     return {};
@@ -359,8 +358,8 @@ Result<void> RsaDevice::read_events() {
   return {};
 }
 
-// Reports the acquisition flags that differ from what the sink last heard; the settings sequence is not
-// raised, the flags are no shapes_data.
+// Reports the acquisition flags that differ from what the sink last heard; the settings sequence is not raised, the
+// flags are no shapes_data.
 void RsaDevice::report_acquisition_flags(Sink &sink) {
   Values now;
   Values changed;
@@ -644,8 +643,8 @@ Result<void> RsaDevice::acquire(Sink &sink) {
   }
 }
 
-// The align action: the acquisition ends first as a write ends it, the library aligns while the device is deaf, and
-// the status values are read again so status.alignment_needed follows.
+// The align action: the acquisition ends first as a write ends it, the library aligns while the device is deaf, and the
+// status values are read again so status.alignment_needed follows.
 Result<Values> RsaDevice::align(Progress &progress) {
   if (auto const stopped = stop_run(); !stopped.has_value()) {
     return std::unexpected{stopped.error()};

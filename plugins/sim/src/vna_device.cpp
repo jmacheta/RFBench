@@ -1,6 +1,5 @@
-// The simulated network analyzer `sim:vna`: the LibreVNA's network analyzer schema and its
-// `s_parameters` stream, measuring the band-pass filter of vna_model.cpp with noise that follows the IF bandwidth and the
-// stimulus level.
+// The simulated network analyzer `sim:vna`: the LibreVNA's network analyzer schema and its `s_parameters` stream,
+// measuring the band-pass filter of vna_model.cpp with noise that follows the IF bandwidth and the stimulus level.
 
 #include "sim_internal.hpp"
 

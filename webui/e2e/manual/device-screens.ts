@@ -1,7 +1,7 @@
-// The screenshots on the bench: the tinySA and the FSH device screens in the
-// web UI with the fixed level axis, in build/p5f/. Not part of CTest: run it with `node webui/e2e/manual/p5f.ts` from
-// the repository root. The script starts `rfb serve` on 18091 itself and stops it by its PID, because one shell
-// command cannot reach a server started by another.
+// The screenshots on the bench: the tinySA and the FSH device screens in the web UI with the fixed level axis, in
+// build/device-screens/. Not part of CTest: run it with `node webui/e2e/manual/device-screens.ts` from the repository
+// root. The script starts `rfb serve` on 18091 itself and stops it by its PID, because one shell command cannot reach a
+// server started by another.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18091";
-const shots = fileURLToPath(new URL("../../../build/p5f/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/device-screens/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5f_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/device-screens_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Release/rfb`,
@@ -109,8 +109,8 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in
-  // the device card.
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in the
+  // device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();

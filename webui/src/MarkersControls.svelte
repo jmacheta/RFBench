@@ -24,9 +24,9 @@
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Markers chip of a device card: "+ Add marker" with the chain rule the server applies,
-  // "Clear all", one collapsible section per marker, and the schema's marker actions (the FSH's frequency counter,
-  // noise marker and N dB down) inside their marker's section.
+  // The Markers chip of a device card: "+ Add marker" with the chain rule the server applies, "Clear all", one
+  // collapsible section per marker, and the schema's marker actions (the FSH's frequency counter, noise marker and N dB
+  // down) inside their marker's section.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));

@@ -1,9 +1,8 @@
-# The server core: the device manager, the protocol and the HTTP/WebSocket server, and the rfb command
-# line. The sources are split by concern: the device
-# manager and its clients, the send queue, discovery and the device list, open and close and control, watch and the frame
-# fan-out, the writes and actions, and the answering and logging of requests.
-# argparse: the rfb command line; spdlog: the server's logging, the
-# std::format backend keeps the project free of fmt; civetweb: the HTTP and WebSocket layer.
+# The server core: the device manager, the protocol and the HTTP/WebSocket server, and the rfb command line. The sources
+# are split by concern: the device manager and its clients, the send queue, discovery and the device list, open and
+# close and control, watch and the frame fan-out, the writes and actions, and the answering and logging of requests.
+# argparse: the rfb command line; spdlog: the server's logging, the std::format backend keeps the project free of fmt;
+# civetweb: the HTTP and WebSocket layer.
 project(server LANGUAGES CXX)
 
 CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYSTEM YES)
@@ -45,8 +44,8 @@ target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
 
 if (RFBENCH_TESTS)
-  # The test-only plugin of the event and id tests: it stays in this directory, so `rfb` never
-  # loads it and no normal discovery finds it.
+  # The test-only plugin of the event and id tests: it stays in this directory, so `rfb` never loads it and no normal
+  # discovery finds it.
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(rfbench_ut_server tests/ut_server.cpp tests/ut_rfb.cpp)
   target_link_libraries(rfbench_ut_server PRIVATE rfbench_server GTest::gtest_main civetweb-c-library)
@@ -96,10 +95,10 @@ if (RFBENCH_TESTS)
                        DEFINITIONS "RFBENCH_FUZZ_PLUGINS=\"${fuzz_plugins}\"")
   endif ()
 
-# The layer-2 hardware tests: the LibreVNA's thru division through the manager, over the librevna module
-  # (the advanced tier skips unless RFBENCH_RF_SETUP names librevna_thru), and the noise-marker comparison over
-  # the fsh module (skips unless RFBENCH_RF_SETUP names fsh_input_10db and RFBENCH_FSH_HOST is set). All plugin
-  # modules share the output directory, so the manager loads every one of them.
+# The layer-2 hardware tests: the LibreVNA's thru division through the manager, over the librevna module (the advanced
+# tier skips unless RFBENCH_RF_SETUP names librevna_thru), and the noise-marker comparison over the fsh module (skips
+# unless RFBENCH_RF_SETUP names fsh_input_10db and RFBENCH_FSH_HOST is set). All plugin modules share the output
+# directory, so the manager loads every one of them.
   add_executable(rfbench_hw_measure tests/hw_measure.cpp)
   target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_HW_MEASURE_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
