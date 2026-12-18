@@ -56,22 +56,22 @@ std::vector<Fixture> fixtures() {
     }
     return log;
   };
-  // device protocol requests only: the device answers them and changes nothing (librevna.md §2f)
+  // device protocol requests only: the device answers them and changes nothing
   fixture.read_only = {
-      {"RequestDeviceInfo", "librevna.md §2f"},
-      {"RequestDeviceStatus", "librevna.md §2f"},
-      {"RequestDeviceConfiguration", "librevna.md §2f"},
-      {"RequestSourceCal", "librevna.md §2f"},
-      {"RequestReceiverCal", "librevna.md §2f"},
-      {"RequestFrequencyCorrection", "librevna.md §2f"},
+      {"RequestDeviceInfo", "the device answers it and changes nothing"},
+      {"RequestDeviceStatus", "the device answers it and changes nothing"},
+      {"RequestDeviceConfiguration", "the device answers it and changes nothing"},
+      {"RequestSourceCal", "the device answers it and changes nothing"},
+      {"RequestReceiverCal", "the device answers it and changes nothing"},
+      {"RequestFrequencyCorrection", "the device answers it and changes nothing"},
   };
   fixture.x_units = {{"s_parameters", "Hz"}, {"spectrum", "Hz"}};
   fixture.safe_writes = {
-      {"sweep.points", Value{std::int64_t{51}}, Value{std::int64_t{0}}, "librevna.md §4"},
-      {"if_bandwidth", Value{2000.0}, std::nullopt, "librevna.md §4"},
-      {"reference.output", Value{std::string{"10"}}, std::nullopt, "librevna.md §4"},
+      {"sweep.points", Value{std::int64_t{51}}, Value{std::int64_t{0}}, "the device accepts it and coerces out-of-range values"},
+      {"if_bandwidth", Value{2000.0}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"reference.output", Value{std::string{"10"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
   };
-  fixture.opt_outs = {{Check::stop, "cancel", "its only action, single_sweep, arms a sweep and returns (device model §4.5)"}};
+  fixture.opt_outs = {{Check::stop, "cancel", "its only action, single_sweep, arms a sweep and returns"}};
   return {fixture};
 }
 

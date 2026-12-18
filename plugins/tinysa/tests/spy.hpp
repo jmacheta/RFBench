@@ -16,7 +16,7 @@ namespace rfbench::tinysa_spy {
 
 namespace transport = rfbench::transport;
 
-// A stream that logs every write and every reply around a replay, so a test can check what the plugin sent (§5: "sent"
+// A stream that logs every write and every reply around a replay, so a test can check what the plugin sent ("sent"
 // means the spy's log, as the FSH tests do). The replay itself refuses a write the recording does not hold.
 class SpyStream final : public transport::Stream {
 public:

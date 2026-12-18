@@ -1,5 +1,5 @@
 /**
- * The waterfall of doc/webui.md#screens: the pure parts of the spectrogram under a plot — the colour map, the row
+ * The waterfall: the pure parts of the spectrogram under a plot — the colour map, the row
  * resampling, the window key that clears the history, the palettes and the display settings of a waterfall tile. No Svelte.
  */
 

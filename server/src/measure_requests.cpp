@@ -1,4 +1,4 @@
-// Layer 2 in the server (doc/measurement.md, doc/protocol.md#layer-2): measure.set and measure.reset keep one
+// Layer 2 in the server: measure.set and measure.reset keep one
 // measure::Processor per client and stream, and the frame fan-out sends a client with settings its own processed frame.
 
 #include <algorithm>
@@ -26,7 +26,7 @@ namespace rfbench::server {
 namespace {
 
 constexpr double default_excursion = 6;
-// The protocol's six traces, numbered 1 to last_trace (doc/protocol.md#layer-2).
+// The protocol's six traces, numbered 1 to last_trace.
 constexpr std::int64_t last_trace = 6;
 constexpr std::int64_t max_average_count = 10000;
 // The largest value the protocol's uint32 count field carries.
@@ -41,7 +41,7 @@ constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 6> trace_m
     {"view", measure::TraceMode::view},
     {"blank", measure::TraceMode::blank},
 }};
-// The four modes the pre-Q7m trace_mode field takes (doc/protocol.md#layer-2).
+// The four modes the legacy trace_mode field takes.
 constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 4> legacy_trace_modes{{
     {"clear_write", measure::TraceMode::clear_write},
     {"average", measure::TraceMode::average},
@@ -58,7 +58,7 @@ constexpr std::array<std::pair<std::string_view, measure::MarkerKind>, 8> marker
     {"ndb", measure::MarkerKind::ndb},
     {"noise", measure::MarkerKind::noise},
 }};
-// The protocol names of the limit line kinds and interpolations, and the largest limit file (doc/protocol.md#limit-files).
+// The protocol names of the limit line kinds and interpolations, and the largest limit file.
 constexpr std::array<std::pair<std::string_view, measure::LimitKind>, 2> limit_kinds{{
     {"upper", measure::LimitKind::upper},
     {"lower", measure::LimitKind::lower},
@@ -186,7 +186,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
       !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
       !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) ||
       !read_bool(json, "track", marker.track) || !read_bool(json, "enabled", marker.enabled)) {
-    why = "a marker is not an object of the fields of doc/protocol.md#layer-2";
+    why = "a marker is not an object of the layer-2 fields";
     return std::nullopt;
   }
   auto const found = lookup(marker_kinds, kind);
@@ -228,7 +228,7 @@ std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::s
       !read_string(json, "name", line.name) || !read_string(json, "unit", line.unit) ||
       !read_string(json, "channel", line.channel) || !read_string(json, "reference", line.reference) ||
       !read_bool(json, "relative", line.relative)) {
-    why = "a limit is not an object of the fields of doc/protocol.md#layer-2";
+    why = "a limit is not an object of the layer-2 fields";
     return std::nullopt;
   }
   auto const kind_found = lookup(limit_kinds, kind);
@@ -300,7 +300,7 @@ std::vector<std::string> csv_rows(std::string const &text) {
 }
 
 /**
- * One CSV limit line (doc/protocol.md#limit-files): a `#` header row with the unit and the interpolation, the `x,y`
+ * One CSV limit line: a `#` header row with the unit and the interpolation, the `x,y`
  * row and one `x,y` row per point.
  *
  * @param text the file
@@ -389,7 +389,7 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
 
 /**
  * Gives every imported spec that carries no id the lowest free one among the stream's specs and the other imported
- * ones (doc/protocol.md#limit-files, #ripple-files).
+ * ones.
  *
  * @param imported the imported specs, given their ids in place
  * @param existing the stream's specs the ids must stay free of
@@ -417,7 +417,7 @@ void fill_free_ids(std::vector<Spec> &imported, std::vector<Spec> const &existin
 
 /**
  * The lines of a limit file, JSON or CSV by its first non-blank byte; a line without an id takes the lowest free
- * one among the stream's lines and the imported ones (doc/protocol.md#limit-files).
+ * one among the stream's lines and the imported ones.
  *
  * @param text the file
  * @param existing the stream's lines, for the free ids
@@ -478,7 +478,7 @@ std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json,
   std::string format = "logmag"; // the absent field reads as its default
   if (!json.is_object() || !read_string(json, "id", table.id) || !read_string(json, "name", table.name) ||
       !read_string(json, "format", format)) {
-    why = "a ripple table is not an object of the fields of doc/protocol.md#layer-2";
+    why = "a ripple table is not an object of the layer-2 fields";
     return std::nullopt;
   }
   auto const format_found = measure::s_format(format);
@@ -516,7 +516,7 @@ std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json,
 }
 
 /**
- * One CSV ripple table (doc/protocol.md#ripple-files): a `#` header row with the trace and the format, the `f1,f2,max`
+ * One CSV ripple table: a `#` header row with the trace and the format, the `f1,f2,max`
  * row and one row per band.
  *
  * @param text the file
@@ -600,7 +600,7 @@ std::optional<measure::RippleTableSpec> parse_ripple_csv(std::string const &text
 
 /**
  * The tables of a ripple file, JSON or CSV by its first non-blank byte; a table without an id takes the lowest free
- * one among the stream's tables and the imported ones (doc/protocol.md#ripple-files).
+ * one among the stream's tables and the imported ones.
  *
  * @param text the file
  * @param existing the stream's tables, for the free ids
@@ -650,7 +650,7 @@ std::optional<std::vector<measure::RippleTableSpec>> parse_ripple_file(std::stri
 
 /**
  * The JSON of one ripple table: its `measure.set` fields, as the `measure.ripple.import` answer and the JSON export
- * carry it (doc/protocol.md#ripple-files).
+ * carry it.
  *
  * @param table the table
  *
@@ -672,7 +672,7 @@ nlohmann::json ripple_answer_json(measure::RippleTableSpec const &table) {
 }
 
 /**
- * The CSV export of one ripple table (doc/protocol.md#ripple-files).
+ * The CSV export of one ripple table.
  *
  * @param table the table
  *
@@ -692,7 +692,7 @@ std::string ripple_csv(measure::RippleTableSpec const &table) {
 
 /**
  * The JSON of one limit line: its `measure.set` fields, as the `measure.limit.import` answer and the JSON export
- * carry it (doc/protocol.md#limit-files).
+ * carry it.
  *
  * @param line the line
  *
@@ -728,7 +728,7 @@ nlohmann::json limit_answer_json(measure::LimitSpec const &line) {
 }
 
 /**
- * The CSV export of one limit line (doc/protocol.md#limit-files).
+ * The CSV export of one limit line.
  *
  * @param line the line
  *
@@ -790,7 +790,7 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 }
 
 /**
- * One measurement of measure.set (doc/protocol.md#layer-2): the id and the fields of its kind; a field that is no
+ * One measurement of measure.set: the id and the fields of its kind; a field that is no
  * number reads as the whole measurement being no measurement, the value rules are the check's.
  *
  * @param json the measurement object
@@ -865,7 +865,7 @@ std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &
 }
 
 /**
- * The adjacent channels of an ACLR result as a JSON array (doc/protocol.md#layer-2).
+ * The adjacent channels of an ACLR result as a JSON array.
  *
  * @param measurement the result
  *
@@ -893,7 +893,7 @@ nlohmann::json aclr_adjacent_json(measure::MeasurementResult const &measurement)
 }
 
 /**
- * The harmonics of a harmonics result as a JSON array (doc/protocol.md#layer-2).
+ * The harmonics of a harmonics result as a JSON array.
  *
  * @param measurement the result
  *
@@ -915,7 +915,7 @@ nlohmann::json harmonics_json(measure::MeasurementResult const &measurement) {
 }
 
 /**
- * The two IM3 sides of a TOI result as JSON objects under their keys (doc/protocol.md#layer-2).
+ * The two IM3 sides of a TOI result as JSON objects under their keys.
  *
  * @param out the object to fill
  * @param measurement the result
@@ -938,7 +938,7 @@ void toi_sides_json(nlohmann::json &out, measure::MeasurementResult const &measu
 }
 
 /**
- * The 10 % and 90 % points of a burst's rise or fall as a JSON array (doc/protocol.md#layer-2).
+ * The 10 % and 90 % points of a burst's rise or fall as a JSON array.
  *
  * @param points the points
  *
@@ -953,7 +953,7 @@ nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points)
 }
 
 /**
- * The JSON of one measurement result (doc/protocol.md#layer-2): the id, the headline value, the unit and the warnings
+ * The JSON of one measurement result: the id, the headline value, the unit and the warnings
  * beside the fields of the result's kind.
  *
  * @param measurement the result
@@ -1033,8 +1033,7 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
 }
 
 /**
- * One number as the protocol's JSON writes it: NaN and infinities as the strings "nan", "inf" and "-inf"
- * (doc/protocol.md#json-encoding-of-model-types).
+ * One number as the protocol's JSON writes it: NaN and infinities as the strings "nan", "inf" and "-inf".
  *
  * @param value the number
  *
@@ -1052,7 +1051,7 @@ nlohmann::json json_number(double value) {
 
 /**
  * One group delay or unwrapped phase number as the protocol's JSON writes it, rounded to six significant digits so
- * the header's arrays stay small (doc/protocol.md#layer-2).
+ * the header's arrays stay small.
  *
  * @param value the number
  *
@@ -1069,7 +1068,7 @@ nlohmann::json limited_json(double value) {
 
 /**
  * One channel's array of group delays or unwrapped phases as the protocol's JSON writes it, every number limited to
- * six significant digits (doc/protocol.md#layer-2).
+ * six significant digits.
  *
  * @param values the channel's numbers
  *
@@ -1110,7 +1109,7 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
 }
 
 /**
- * The time domain of a measure.set request (doc/protocol.md#layer-2): its mode, window, time grid, velocity factor,
+ * The time domain of a measure.set request: its mode, window, time grid, velocity factor,
  * distance-to-fault threshold and gate. This reads the fields and their types; check_time_domain refuses the values.
  *
  * @param json the time_domain object
@@ -1170,7 +1169,7 @@ std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &j
     if (!read_bool(*gate, "on", parsed_gate.on) || !read_number(*gate, "start", parsed_gate.start) ||
         !read_number(*gate, "stop", parsed_gate.stop) || !read_string(*gate, "shape", parsed_gate.shape) ||
         !read_string(*gate, "type", parsed_gate.type)) {
-      why = "time_domain gate is not an object of the fields of doc/protocol.md#layer-2";
+      why = "time_domain gate is not an object of the layer-2 fields";
       return std::nullopt;
     }
     spec.gate = parsed_gate;
@@ -1196,7 +1195,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       why = "traces is not an array";
       return std::nullopt;
     }
-    // A trace the list does not name is blank (doc/protocol.md#layer-2).
+    // A trace the list does not name is blank.
     for (auto &spec : settings.traces) {
       spec.mode = measure::TraceMode::blank;
     }
@@ -1216,7 +1215,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       settings.traces[static_cast<std::size_t>(number - 1)] = spec.value();
     }
   }
-  // The pre-Q7m fields set trace 1 after the list, when the request carries them.
+  // The legacy fields set trace 1 after the list, when the request carries them.
   if (auto const field = params.find("trace_mode"); field != params.end()) {
     std::string mode = "clear_write";
     std::optional<measure::TraceMode> trace_mode;
@@ -1242,7 +1241,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     return std::nullopt;
   }
   if (auto const math = params.find("memory_math"); math != params.end() && !math->is_null()) {
-    // None is absent or null (doc/protocol.md#layer-2); an empty string is another value and is refused.
+    // None is absent or null; an empty string is another value and is refused.
     if (!math->is_string() || math->get<std::string>().empty()) {
       why = "memory_math is not MEM1, MEM2, MEM3, MEM4 or none";
       return std::nullopt;
@@ -1250,7 +1249,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     settings.memory_math = math->get<std::string>();
   }
   if (auto const measurement = params.find("measurement"); measurement != params.end() && !measurement->is_null()) {
-    // The measurement of the stream (doc/measurement.md#measurements); check() refuses the value rules.
+    // The measurement of the stream; check() refuses the value rules.
     auto const spec = parse_measurement(*measurement, why);
     if (!spec.has_value()) {
       return std::nullopt;
@@ -1258,7 +1257,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     settings.measurement = spec.value();
   }
   if (auto const limits = params.find("limits"); limits != params.end()) {
-    // The stream's limit lines (doc/measurement.md#limit-lines); check() refuses the lines' own rules.
+    // The stream's limit lines; check() refuses the lines' own rules.
     if (!limits->is_array()) {
       why = "limits is not an array";
       return std::nullopt;
@@ -1288,7 +1287,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     settings.delay_aperture.hz = unit == "hz";
   }
   if (auto const ripple = params.find("ripple"); ripple != params.end()) {
-    // The stream's ripple tables (doc/measurement.md#ripple-limits); check() refuses the tables' own rules.
+    // The stream's ripple tables; check() refuses the tables' own rules.
     if (!ripple->is_array()) {
       why = "ripple is not an array";
       return std::nullopt;
@@ -1331,7 +1330,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
 }
 
 /**
- * The JSON of one marker readout (doc/protocol.md#layer-2).
+ * The JSON of one marker readout.
  *
  * @param readout the readout
  *
@@ -1385,7 +1384,7 @@ nlohmann::json readout_json(measure::Readout const &readout) {
 
 /**
  * The JSON of one marker of the `measure.set` answer: the effective marker after the chain rule, with the request's
- * fields (doc/protocol.md#layer-2).
+ * fields.
  *
  * @param marker the marker
  *
@@ -1421,8 +1420,7 @@ nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
 }
 
 /**
- * The `limits` field of the `measure` header: one entry per line with its verdict, worst margin and failing ranges
- * (doc/protocol.md#layer-2).
+ * The `limits` field of the `measure` header: one entry per line with its verdict, worst margin and failing ranges.
  *
  * @param report the limit lines' result
  *
@@ -1451,8 +1449,7 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
 }
 
 /**
- * The `ripple` field of the `measure` header: one entry per table with its verdict and its bands' results
- * (doc/protocol.md#layer-2).
+ * The `ripple` field of the `measure` header: one entry per table with its verdict and its bands' results.
  *
  * @param report the ripple tables' result
  *
@@ -1482,7 +1479,7 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 }
 
 /**
- * The `time_domain` field of the `measure` header (doc/protocol.md#layer-2): the mode, the reason and warnings the
+ * The `time_domain` field of the `measure` header: the mode, the reason and warnings the
  * transform carried, the time grid, the distance grid per channel kind, one response array per complex channel id and
  * the distance-to-fault list per reflection channel, every number with six significant digits like `delay`.
  *
@@ -1516,7 +1513,7 @@ nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_res
 }
 
 /**
- * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header (doc/protocol.md#layer-2):
+ * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header:
  * the verdicts of the limit lines and of the ripple tables, the group delay and the unwrapped phase of every complex
  * channel, and the time domain's result with its gate.
  *
@@ -1538,7 +1535,7 @@ nlohmann::json vna_json(measure::Result const &result) {
     }
   }
   if (!result.delay.empty()) {
-    // The group delay of every complex channel id, in seconds (doc/measurement.md#group-delay).
+    // The group delay of every complex channel id, in seconds.
     nlohmann::json delay = nlohmann::json::object();
     for (auto const &[id, values] : result.delay) {
       delay[id] = limited_array(values);
@@ -1546,7 +1543,7 @@ nlohmann::json vna_json(measure::Result const &result) {
     out["delay"] = std::move(delay);
   }
   if (!result.unwrap.empty()) {
-    // The unwrapped phase of every complex channel id, in degrees (doc/measurement.md#vna-formats).
+    // The unwrapped phase of every complex channel id, in degrees.
     nlohmann::json unwrap = nlohmann::json::object();
     for (auto const &[id, values] : result.unwrap) {
       unwrap[id] = limited_array(values);
@@ -1561,7 +1558,7 @@ nlohmann::json vna_json(measure::Result const &result) {
 
 /**
  * The header field `measure` of a processed frame: one entry per non-blank trace, the top-level fields mirroring the
- * lowest-numbered one, the device trace mode, the trace math and the marker readouts (doc/protocol.md#layer-2).
+ * lowest-numbered one, the device trace mode, the trace math and the marker readouts.
  *
  * @param result the processor's result
  *
@@ -1716,7 +1713,7 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
   nlohmann::json measure{{"trace_mode", mode_name(slot.mode)}, {"trace", slot.trace}};
   if (!slot.delay.empty()) {
     // The server's group delay of the stored frame travels with it, so the memory's delay view keeps the server's
-    // values instead of the browser's ±2-point fallback (doc/measurement.md#memory-traces, #group-delay).
+    // values instead of the browser's ±2-point fallback.
     nlohmann::json delay = nlohmann::json::object();
     for (auto const &[id, values] : slot.delay) {
       delay[id] = limited_array(values);
@@ -1727,8 +1724,8 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
 }
 
 /**
- * The group delay arrays a memory file's measure header carries, keyed by channel id (doc/measurement.md#memory-traces):
- * every number a double or the "nan", "inf" and "-inf" texts of doc/protocol.md#json-encoding-of-model-types.
+ * The group delay arrays a memory file's measure header carries, keyed by channel id:
+ * every number a double or one of the "nan", "inf" and "-inf" texts.
  *
  * @param bytes the file
  * @param why the reason when the header's delay is malformed
@@ -1948,7 +1945,7 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
               } else if (memory.last.frame == nullptr) {
                 why = "no frame yet";
               } else {
-                // A device frame layer 2 did not process records under clear_write (doc/measurement.md#memories).
+                // A device frame layer 2 did not process records under clear_write.
                 auto const mode = memory.last.processed ? mode_of(trace_no) : measure::TraceMode::clear_write;
                 memory.slots[slot.value()] = measure::Memory::Slot{.frame = memory.last.frame,
                                                                    .mode = mode,
@@ -2102,11 +2099,11 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
           }
         }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
-        measure::chain_markers(settings.value()); // the peak chain rule of doc/measurement.md#markers
+        measure::chain_markers(settings.value()); // the peak chain rule
         if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
           why = std::move(refused.value());
         } else {
-          // The answer carries the effective marker list, the chain rule applied (doc/protocol.md#layer-2).
+          // The answer carries the effective marker list, the chain rule applied.
           nlohmann::json markers = nlohmann::json::array();
           for (auto const &marker : settings->markers) {
             markers.push_back(marker_answer_json(marker));
@@ -2135,7 +2132,7 @@ void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &clie
 
 namespace {
 /**
- * The reason of a failing limit report: the first failing line with its worst margin (doc/measurement.md#limit-lines).
+ * The reason of a failing limit report: the first failing line with its worst margin.
  *
  * @param report the frame's limit results
  *
@@ -2152,8 +2149,8 @@ std::string fail_reason(measure::LimitsReport const &report) {
 }
 
 /**
- * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values
- * (doc/webui.md#vna-views), so its frames are processed with the default settings too and carry the header's group
+ * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values,
+ * so its frames are processed with the default settings too and carry the header's group
  * delay.
  *
  * @param schema the device schema
@@ -2191,8 +2188,8 @@ bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> co
 
 // The client's own processed frame, or null when the frame is not used or the stream neither has a processor nor is
 // an S-parameter stream, which gets one at the default settings; the client's memory records the last frame layer 2
-// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field
-// (doc/measurement.md#input-warning), merged into the `measure` header.
+// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field,
+// merged into the `measure` header.
 //
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client,
@@ -2201,7 +2198,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   auto held = entry.measures.find(std::pair{client, frame->stream});
   if (held == entry.measures.end()) {
     // An S-parameter stream processes with the default settings too, so its frames carry the header's group delay
-    // (doc/measurement.md#group-delay) before the client changes a setting.
+    // before the client changes a setting.
     auto const stream = std::ranges::find_if(entry.cache.schema.streams,
                                              [&](auto const &one) { return one.id == frame->stream; });
     if (stream == entry.cache.schema.streams.end() ||
@@ -2217,14 +2214,13 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     memory.last = measure::Memory::Slot{.frame = frame};
     return nullptr;
   }
-  // The stop on fail: a failing frame of a stream that asks for it stops the device's continuous run
-  // (doc/measurement.md#limit-lines).
+  // The stop on fail: a failing frame of a stream that asks for it stops the device's continuous run.
   if (auto const &limits = result->limits; limits.has_value() && !limits->passed &&
                                          held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
   // A client whose settings are still the defaults keeps its memory unprocessed: the lazy default processor exists so
-  // the header carries the group delay, not to change what a store records (doc/measurement.md#memory-traces).
+  // the header carries the group delay, not to change what a store records.
   bool const configured = !(held->second.settings() == measure::Settings{});
   memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = configured,
                                       .delay = result->delay};

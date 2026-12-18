@@ -1,5 +1,5 @@
-// The measurements of doc/measurement.md#measurements: the ten kinds the server computes from the processed
-// frame's first channel, and the settings check of doc/protocol.md#layer-2.
+// The measurements: the ten kinds the server computes from the processed
+// frame's first channel, and the layer-2 settings check.
 
 #include <algorithm>
 #include <array>
@@ -25,19 +25,19 @@
 namespace rfbench::measure {
 namespace {
 
-// The bounds of the settings the protocol carries (doc/protocol.md#layer-2).
+// The bounds of the settings the protocol carries.
 constexpr std::size_t max_adjacent = 4;
 constexpr std::uint32_t min_harmonics = 2;
 constexpr std::uint32_t max_harmonics = 10;
 constexpr std::uint32_t min_peaks = 1;
 constexpr std::uint32_t max_peaks = 100;
 
-// The measurement ids (doc/measurement.md#measurements).
+// The measurement ids.
 constexpr std::array<std::string_view, 11> measurement_ids{"channel_power", "aclr",      "obw",      "cnr",
                                                            "harmonics",     "toi",       "peak_table", "burst",
                                                            "gate",          "am",        "cable_loss"};
 
-// The caveat a burst result carries when its rise or fall is faster than about 1/RBW (doc/measurement.md#measurements).
+// The caveat a burst result carries when its rise or fall is faster than about 1/RBW.
 constexpr std::string_view zero_span_caveat =
     "the envelope is the level filtered by the RBW and read by the channel's detector;"
     " rise and fall faster than about 1/RBW are not resolved";
@@ -106,7 +106,7 @@ bool in_span(Prepared const &prepared, double expected) {
 
 /**
  * The index of the highest point within ±window of an expected frequency, or the point nearest it when the window
- * holds none (doc/measurement.md#measurements).
+ * holds none.
  *
  * @param prepared the prepared channel
  * @param expected the frequency, in the frame's x unit
@@ -174,7 +174,7 @@ double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t
 }
 
 /**
- * The channel power (doc/measurement.md#measurements): the power of the window's points and the density per Hz.
+ * The channel power: the power of the window's points and the density per Hz.
  *
  * @param out the result to fill
  * @param prepared the prepared channel
@@ -193,7 +193,7 @@ void run_channel_power(MeasurementResult &out, Prepared const &prepared, Measure
 }
 
 /**
- * The ACLR (doc/measurement.md#measurements): the main channel's power and the power and ratio of every adjacent
+ * The ACLR: the main channel's power and the power and ratio of every adjacent
  * channel's two sides.
  *
  * @param out the result to fill
@@ -230,7 +230,7 @@ void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
 }
 
 /**
- * The OBW of the whole frame (doc/measurement.md#measurements): the x % power edges from the two running sums, or
+ * The OBW of the whole frame: the x % power edges from the two running sums, or
  * the x dB down edges interpolated from the highest point.
  *
  * @param out the result to fill
@@ -292,7 +292,7 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
 }
 
 /**
- * The CNR (doc/measurement.md#measurements): the carrier power, the noise band's power and density, and C/N and
+ * The CNR: the carrier power, the noise band's power and density, and C/N and
  * C/N0 in dB.
  *
  * @param out the result to fill
@@ -340,7 +340,7 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
 }
 
 /**
- * The harmonics and THD (doc/measurement.md#measurements): the fundamental by peak search or as given, every
+ * The harmonics and THD: the fundamental by peak search or as given, every
  * harmonic searched at n · f0, and the THD of the harmonics in the span.
  *
  * @param out the result to fill
@@ -391,7 +391,7 @@ void run_harmonics(MeasurementResult &out, Prepared const &prepared, Measurement
 }
 
 /**
- * One IM3 product of the TOI and its side's third-order intercept (doc/measurement.md#measurements).
+ * One IM3 product of the TOI and its side's third-order intercept.
  *
  * @param side the result's side to fill
  * @param prepared the prepared channel
@@ -413,7 +413,7 @@ void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const
 }
 
 /**
- * The TOI (doc/measurement.md#measurements): the two tones — given or the two highest peaks — the IM3 products at
+ * The TOI: the two tones — given or the two highest peaks — the IM3 products at
  * 2f1 − f2 and 2f2 − f1 and the TOI per side and their mean.
  *
  * @param out the result to fill
@@ -471,7 +471,7 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
 }
 
 /**
- * The peak table (doc/measurement.md#measurements): the local maxima that stand out by the excursion and reach the
+ * The peak table: the local maxima that stand out by the excursion and reach the
  * threshold, the first `peaks` of them, highest first.
  *
  * @param out the result to fill
@@ -547,7 +547,7 @@ std::optional<double> rise_ninety_x(Prepared const &prepared, std::size_t first,
 }
 
 /**
- * The first burst's rise and fall (doc/measurement.md#measurements): the 10 % and 90 % points of the linear power step
+ * The first burst's rise and fall: the 10 % and 90 % points of the linear power step
  * from the off level to the burst's mean on-level power, interpolated between the points, and the rise and fall times
  * between them; the fall is searched from the burst's end — backwards inside it when its last on-point is already
  * below the 90 % point — so ripple on the top is not taken as the fall.
@@ -626,7 +626,7 @@ void burst_edges(MeasurementResult &out, Prepared const &prepared, std::size_t f
 }
 
 /**
- * The mean of the linear power over the off-points outside the rise and fall ramp intervals (doc/measurement.md):
+ * The mean of the linear power over the off-points outside the rise and fall ramp intervals:
  * the points between the 10 % and 90 % crossings of each edge are ramp, not off level.
  *
  * @param prepared the prepared channel
@@ -656,7 +656,7 @@ std::optional<std::pair<double, std::size_t>> off_level_excluding_ramps(Prepared
 }
 
 // The frame split at the on/off threshold: the on-periods, the complete ones and their places, the off-points and the
-// power sums (doc/measurement.md#measurements).
+// power sums.
 struct ThresholdSplit {
   std::vector<std::pair<std::size_t, std::size_t>> periods;
   std::vector<std::pair<std::size_t, std::size_t>> complete;
@@ -720,7 +720,7 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
 }
 
 /**
- * The burst / power versus time measurement (doc/measurement.md#measurements): the on/off threshold, the burst power
+ * The burst / power versus time measurement: the on/off threshold, the burst power
  * over the on-periods, the off level, the first burst's rise and fall and width, and the period, repetition frequency
  * and duty cycle when at least two bursts are in the window.
  *
@@ -805,7 +805,7 @@ void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance cons
 }
 
 /**
- * The time gate (doc/measurement.md#measurements): the mean, peak and minimum power inside `gate_start`…`gate_stop`,
+ * The time gate: the mean, peak and minimum power inside `gate_start`…`gate_stop`,
  * a missing edge reading as the whole window.
  *
  * @param out the result to fill
@@ -843,7 +843,7 @@ void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
 }
 
 /**
- * The AM modulation depth (doc/measurement.md#measurements): m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope
+ * The AM modulation depth: m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope
  * in %, and the modulation frequency from the envelope's period.
  *
  * @param out the result to fill
@@ -891,7 +891,7 @@ void run_am(MeasurementResult &out, Prepared const &prepared) {
 }
 
 /**
- * The ACLR settings' checks (doc/protocol.md#layer-2).
+ * The ACLR settings' checks.
  *
  * @param spec the measurement
  *
@@ -913,7 +913,7 @@ std::optional<std::string> check_aclr(MeasurementSpec const &spec) {
 }
 
 /**
- * The OBW settings' checks (doc/protocol.md#layer-2).
+ * The OBW settings' checks.
  *
  * @param spec the measurement
  *
@@ -933,7 +933,7 @@ std::optional<std::string> check_obw(MeasurementSpec const &spec) {
 }
 
 /**
- * The CNR settings' checks (doc/protocol.md#layer-2).
+ * The CNR settings' checks.
  *
  * @param spec the measurement
  *
@@ -951,7 +951,7 @@ std::optional<std::string> check_cnr(MeasurementSpec const &spec) {
 }
 
 /**
- * The window check of harmonics and toi (doc/protocol.md#layer-2).
+ * The window check of harmonics and toi.
  *
  * @param spec the measurement
  *
@@ -965,7 +965,7 @@ std::optional<std::string> check_window(MeasurementSpec const &spec) {
 }
 
 /**
- * The harmonics' count check (doc/protocol.md#layer-2).
+ * The harmonics' count check.
  *
  * @param spec the measurement
  *
@@ -979,7 +979,7 @@ std::optional<std::string> check_count(MeasurementSpec const &spec) {
 }
 
 /**
- * The TOI settings' checks (doc/protocol.md#layer-2).
+ * The TOI settings' checks.
  *
  * @param spec the measurement
  *
@@ -993,7 +993,7 @@ std::optional<std::string> check_toi(MeasurementSpec const &spec) {
 }
 
 /**
- * The peak table's count check (doc/protocol.md#layer-2).
+ * The peak table's count check.
  *
  * @param spec the measurement
  *
@@ -1007,7 +1007,7 @@ std::optional<std::string> check_peaks(MeasurementSpec const &spec) {
 }
 
 /**
- * The burst settings' checks (doc/protocol.md#layer-2): the on/off threshold's drop below the peak.
+ * The burst settings' checks: the on/off threshold's drop below the peak.
  *
  * @param spec the measurement
  *
@@ -1021,7 +1021,7 @@ std::optional<std::string> check_burst(MeasurementSpec const &spec) {
 }
 
 /**
- * The cable_loss settings' check (doc/protocol.md#layer-2): the cable's length, above 0 when given.
+ * The cable_loss settings' check: the cable's length, above 0 when given.
  *
  * @param spec the measurement
  *
@@ -1035,7 +1035,7 @@ std::optional<std::string> check_cable_loss(MeasurementSpec const &spec) {
 }
 
 /**
- * The cable loss (doc/measurement.md#measurements): from the S11 (or S22) of a cable ended in a short or open, the
+ * The cable loss: from the S11 (or S22) of a cable ended in a short or open, the
  * one-way loss loss(f) = −10·log10|S11| dB — half the return loss RL = −20·log10|S11|, the round trip losing twice
  * the cable loss. The result is the mean loss over the window in dB, the loss at the window's first and last points,
  * and the loss per metre when `length` is given. A window of start and stop both 0 reads as the whole span.

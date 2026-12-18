@@ -45,7 +45,7 @@
         }
       ],
       "columns": [],
-      "description": "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered yet.",
+      "description": "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered.",
       "group": "",
       "id": "mode",
       "label": "Mode",

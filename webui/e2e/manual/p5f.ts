@@ -1,4 +1,4 @@
-// The P5f screenshots on the bench (doc/development/hardware_bench.md): the tinySA and the FSH device screens in the
+// The screenshots on the bench: the tinySA and the FSH device screens in the
 // web UI with the fixed level axis, in build/p5f/. Not part of CTest: run it with `node webui/e2e/manual/p5f.ts` from
 // the repository root. The script starts `rfb serve` on 18091 itself and stops it by its PID, because one shell
 // command cannot reach a server started by another.
@@ -89,7 +89,7 @@ try {
   }
 
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
 
   // The tinySA: open (a scan of a previous session can still be in its output, so the open is retried), take control,
@@ -110,7 +110,7 @@ try {
     throw new Error("the tinySA did not open within 90 s");
   }
   // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in
-  // the device card (doc/webui.md#workspace).
+  // the device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();
@@ -137,7 +137,7 @@ try {
 
   // The FSH: open and watch; the continuous watch streams frames on its own, no write is needed.
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const fshRow = page.getByRole("row").filter({ hasText: "fsh:" });
   await fshRow.getByRole("button", { name: /Open fsh:/ }).click();

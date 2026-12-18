@@ -1,4 +1,4 @@
-// The P5q screenshot and trace-rate watch on the bench (doc/plugins/soapy.md §6e): the LibreSDR's trace in the web UI, in
+// The screenshot and trace-rate watch on the bench: the LibreSDR's trace in the web UI, in
 // build/p5q/. Not part of CTest: run it with `node webui/e2e/manual/p5q.ts` from the repository root. The script starts
 // `rfb serve --log-level info` on 18093 itself, watches the device for 30 s — the server logs its frame statistics every
 // 10 s, and the Device screen watches the trace stream only (iq is "none") — then stops the server by its PID. Receive only.
@@ -62,7 +62,7 @@ try {
   });
 
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
   // The LibreSDR is listed twice (USB and Ethernet); the first plutosdr row is the one this script opens.
   const row = page.getByRole("row").filter({ hasText: "plutosdr" }).first();

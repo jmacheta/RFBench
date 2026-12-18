@@ -19,7 +19,7 @@
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
-// The contract between a device plugin and the rest of RFBench (doc/device_model.md §1-§7, §10). The core knows no parameter
+// The contract between a device plugin and the rest of RFBench. The core knows no parameter
 // meanings; semantic tags let layer 2 find what it needs.
 
 namespace rfbench::device {
@@ -45,7 +45,7 @@ enum class Level { trace, debug, info, warning, error };
 // What the device did with one requested change. coerced: the device took a nearby value (RBW 4 kHz → 3 kHz).
 enum class Outcome { applied, coerced, rejected };
 
-// Why a Device call should return (§4.4, §4.5): pause: a command is queued; idle: nobody watches; cancel: the running
+// Why a Device call should return: pause: a command is queued; idle: nobody watches; cancel: the running
 // action was cancelled; close: the device is closing.
 enum class StopReason { none, pause, idle, cancel, close };
 
@@ -107,7 +107,7 @@ struct Range {
   double step = 0;
 };
 
-// One option of a choice parameter; tag_value is the option's meaning under the parameter's tag (§5), "" when none.
+// One option of a choice parameter; tag_value is the option's meaning under the parameter's tag, "" when none.
 struct Choice {
   std::string id;
   std::string label;
@@ -127,7 +127,7 @@ struct Parameter {
   std::vector<Choice> choices;      // choice
   std::vector<std::string> columns; // table: column ids
   bool shapes_data = false;         // a change alters measured data: frames carry it as provenance
-  std::string tag;                  // semantic tag (§5), "" when none
+  std::string tag;                  // semantic tag, "" when none
   std::string group;                // id of the Group it is shown in, "" = top level
   std::string auto_of;              // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
   bool log_scale = false;           // UI hint for sliders and axes
@@ -196,18 +196,18 @@ struct Channel {
   std::variant<std::vector<float>, std::vector<std::complex<float>>> data;
 };
 
-// Everything one sweep or one block measured, with the settings it was taken under (§6).
+// Everything one sweep or one block measured, with the settings it was taken under.
 struct Frame {
   Id stream;
   std::uint64_t sequence = 0;                        // set by the DeviceRunner: 1, 2, ... per stream since open
-  std::uint64_t settings_sequence = 0;               // the settings sequence current when the sweep started (§6.1)
+  std::uint64_t settings_sequence = 0;               // the settings sequence current when the sweep started
   std::chrono::system_clock::time_point time_start;  // start of the sweep or block, host clock
   std::chrono::system_clock::time_point time;        // end of the sweep or block, host clock
   std::optional<std::uint64_t> device_sweep_count;   // the device's own sweep counter when it has one
   Axis x;
   std::optional<Axis> y;       // 2-D data (DPX, spectrogram): channels hold y.count rows of x.count
   std::vector<Channel> channels; // one per Stream::channels entry, same order
-  Values provenance;             // the value of every shapes_data parameter for this sweep (§6.2)
+  Values provenance;             // the value of every shapes_data parameter for this sweep
   Values info;                   // per-frame device readings that are not settings; ids documented by the plugin
   bool complete = true;          // false: a partial sweep
   bool gap = false;              // data was lost in the device or driver before this frame (overflow)
@@ -215,7 +215,7 @@ struct Frame {
   bool overload = false;
 };
 
-// What the plugin reports while a Device call runs. It is called only from inside that call, on the runner thread (§4.1).
+// What the plugin reports while a Device call runs. It is called only from inside that call, on the runner thread.
 class Progress {
 public:
   virtual ~Progress() = default;
@@ -229,7 +229,7 @@ public:
   virtual void report(double fraction, std::string_view note) = 0;
 
   /**
-   * Says the device accepts no commands until then; may be called again to extend it (§4.5).
+   * Says the device accepts no commands until then; may be called again to extend it.
    *
    * @param expected_end when it ends; time_point::max(): until an external event (a trigger)
    * @param note a short text for the user
@@ -282,24 +282,24 @@ struct WriteResult {
 struct WriteReport {
   std::vector<WriteResult> results;    // one per requested change, in request order
   Values changed;                      // every value that changed, side effects included (span -> sweep time)
-  std::uint64_t settings_sequence = 0; // the plugin's counter after the write (§6.1)
-  bool schema_changed = false;         // the write changed any field of the schema (§7)
+  std::uint64_t settings_sequence = 0; // the plugin's counter after the write
+  bool schema_changed = false;         // the write changed any field of the schema
 };
 
-// One open device. The DeviceRunner calls every method from one thread; no method throws out (§4.1).
+// One open device. The DeviceRunner calls every method from one thread; no method throws out.
 class Device {
 public:
   virtual ~Device() = default; // closes the connection; must not wait for a deaf device
 
   /**
-   * Returns the schema built from what open, read and write learned; it does no device I/O (§7).
+   * Returns the schema built from what open, read and write learned; it does no device I/O.
    *
    * @return the schema describing the device in its current state
    */
   virtual Schema schema() = 0;
 
   /**
-   * Reads current values, from the device what it reports and from the plugin's copy what it cannot report (§4.2).
+   * Reads current values, from the device what it reports and from the plugin's copy what it cannot report.
    *
    * @param ids the values to read; an empty span asks for every readable parameter
    * @param progress the caller's Progress; report is ignored here, busy_until covers waiting for a pending sweep
@@ -309,7 +309,7 @@ public:
   virtual Result<Values> read(std::span<const Id> ids, Progress &progress) = 0;
 
   /**
-   * Applies the changes in order and reads back what they can affect (§4.2); a rejected entry does not undo the applied ones.
+   * Applies the changes in order and reads back what they can affect; a rejected entry does not undo the applied ones.
    *
    * @param changes the values to set, in request order
    * @param progress the caller's Progress; report is ignored here, busy_until covers waiting for a pending sweep
@@ -319,7 +319,7 @@ public:
   virtual Result<WriteReport> write(Values const &changes, Progress &progress) = 0;
 
   /**
-   * Runs an action; a long_running one reports progress, a cancellable one returns Error{cancelled} on cancel (§4.4).
+   * Runs an action; a long_running one reports progress, a cancellable one returns Error{cancelled} on cancel.
    *
    * @param action the id of the action
    * @param arguments its argument values
@@ -330,7 +330,7 @@ public:
   virtual Result<Values> run(Id const &action, Values const &arguments, Progress &progress) = 0;
 
   /**
-   * Delivers frames and changed values until stop_requested() is not none; it never returns after one frame (§4.5).
+   * Delivers frames and changed values until stop_requested() is not none; it never returns after one frame.
    *
    * @param sink where to deliver frames, changed values and a schema change
    *
@@ -399,7 +399,7 @@ public:
 
   /**
    * Lists the devices of this family the context shows; it opens nothing that does not match, and never an address in
-   * context.open (§10).
+   * context.open.
    *
    * @param context what discovery may look at, and until when
    *
@@ -408,7 +408,7 @@ public:
   [[nodiscard]] virtual std::vector<Found> discover(DiscoveryContext const &context) = 0;
 
   /**
-   * Opens the device the address names and brings it into a known state, reading all values (§10).
+   * Opens the device the address names and brings it into a known state, reading all values.
    *
    * @param address the whole address, plugin prefix included
    * @param host where to log and to keep recordings

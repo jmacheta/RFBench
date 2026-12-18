@@ -1,4 +1,4 @@
-// The P5l final screenshots (doc/plan.md#p5l): the device list, the device panel with no group open and the panel
+// The screenshots: the device list, the device panel with no group open and the panel
 // with the Frequency group open, in both colour schemes and at both viewports of the requirement (1280×800 and
 // 1920×1080), in build/p5l/. The six names without a size suffix are the 1280×800 shots; the 1920×1080 shots carry
 // the `-1920x1080` suffix. Not part of CTest: run it with `node webui/e2e/manual/p5l.ts` from the repository root.
@@ -58,7 +58,7 @@ try {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       // The device list in this scheme and viewport.
       await page.goto(`${base}/?scheme=${scheme}`);
-      // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+      // Discovery runs on its own while the list is shown, so the script waits for the table.
       // The discovered devices table only: an earlier run may leave the sim open, and its row would match too.
       const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
       await discovered.waitFor({ timeout: 10_000 });
@@ -81,7 +81,7 @@ try {
       await page.mouse.move(2, 2);
       await page.screenshot({ path: `${shots}final-${scheme}-panel${viewport.suffix}.png` });
 
-      // The rail with the Frequency chip open: the card shows the chip's fields under its key (doc/webui.md#workspace).
+      // The rail with the Frequency chip open: the card shows the chip's fields under its key.
       // The rail is hidden by default; the one ☰ brings it as an overlay.
       const rail = page.getByRole("button", { name: "Show the device rail" });
       if (await rail.isVisible()) {

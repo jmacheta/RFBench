@@ -1,4 +1,4 @@
-// The device and discovery seam of the rsa plugin (doc/plugins/rsa.md): the process-wide claim of §2d, the open that
+// The device and discovery seam of the rsa plugin: the process-wide claim, the open that
 // reads the connected unit, and the driver.
 
 #include "rsa_internal.hpp"
@@ -25,18 +25,18 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr auto claim_slice = 50ms;     // the longest real-time wait without a stop check (§2d step 1)
-constexpr auto claim_deadline = 30s;   // the wait for a previous disconnect (§2d step 1)
-constexpr auto connect_busy = 10s;     // the busy window announced for a connect (§2d step 4)
+constexpr auto claim_slice = 50ms;     // the longest real-time wait without a stop check
+constexpr auto claim_deadline = 30s;   // the wait for a previous disconnect
+constexpr auto connect_busy = 10s;     // the busy window announced for a connect
 constexpr auto busy_refresh = 5s;      // the busy announcement of the wait is refreshed within it
-constexpr std::uint16_t tektronix_vendor_id = 0x0699; // §1: vendor 0699; the product ID is not matched
+constexpr std::uint16_t tektronix_vendor_id = 0x0699; // the Tektronix vendor id; the product ID is not matched
 
-// A USB device is an RSA when its vendor is Tektronix, its product starts "RSA" and its serial is not empty (§1).
+// A USB device is an RSA when its vendor is Tektronix, its product starts "RSA" and its serial is not empty.
 bool is_rsa(transport::UsbDevice const &usb) {
   return usb.vendor_id == tektronix_vendor_id && usb.product.starts_with("RSA") && !usb.serial.empty();
 }
 
-// ---- the process-wide claim (§2d) ----
+// ---- the process-wide claim ----
 
 enum class Phase : std::uint8_t { connecting, connected, disconnecting };
 
@@ -92,8 +92,8 @@ RsaDevice::~RsaDevice() {
   }
 }
 
-// §2d steps 5 to 11, after the connect: the open reads every value with the library's getters and changes nothing
-// (device model §4) — no preset, no default, no output switched off.
+// The open reads every value with the library's getters and changes nothing
+// — no preset, no default, no output switched off.
 Result<void> RsaDevice::initialize() {
   if (auto const checked = check("DEVICE_GetInfo", api.DEVICE_GetInfo(&info)); !checked.has_value()) {
     return std::unexpected{checked.error()};
@@ -133,7 +133,7 @@ Result<void> RsaDevice::initialize() {
   if (auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
-  // The power rows exist only on a unit that answers POWER_GetStatus (the RSA507A answers 3502, rsa.md §3).
+  // The power rows exist only on a unit that answers POWER_GetStatus (the RSA507A answers 3502).
   if (int const status = api.POWER_GetStatus(&read_back.power); status == v::noError) {
     power_installed = true;
   } else if (ends_write(classify(status))) {
@@ -149,7 +149,7 @@ Result<void> RsaDevice::initialize() {
 
 Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host &host, Progress &progress, Clock const &clock) {
   Claim &claim_state = claim();
-  // Step 1: take the claim; a disconnect still running is waited for.
+  // Take the claim; a disconnect still running is waited for.
   {
     std::unique_lock lock{claim_state.mutex};
     auto const deadline = clock.now() + claim_deadline;
@@ -202,7 +202,7 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
     Release &operator=(Release &&) = delete;
   } release;
 
-  // Steps 2 and 3.
+  // The API version and the device search.
   std::array<char, v::DEVINFO_MAX_STRLEN + 1> version{};
   if (int const status = api.DEVICE_GetAPIVersion(version.data()); status != v::noError) {
     return std::unexpected{status_error(api, "DEVICE_GetAPIVersion", status)};
@@ -235,7 +235,7 @@ Result<std::unique_ptr<Device>> open_rsa(Api api, std::string_view serial, Host 
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "no RSA with the serial number " + std::string{serial}, .id = {}}};
   }
 
-  // Step 4.
+  // Connect to the unit.
   progress.busy_until(clock.now() + connect_busy, "connecting to the analyzer");
   int const connected = api.DEVICE_Connect(*device_id);
   progress.not_busy();

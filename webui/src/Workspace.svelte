@@ -33,7 +33,7 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
 
-  // The workspace of doc/webui.md#workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep
+  // The workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep
   // the full width beside, and the focused tile's device the one its card rings.
   let {
     client,
@@ -51,7 +51,7 @@
     onScheme: (choice: SchemeChoice) => void;
   } = $props();
 
-  // The rail is hidden by default; one ☰ brings it as an overlay over the plots (doc/webui.md#workspace).
+  // The rail is hidden by default; one ☰ brings it as an overlay over the plots.
   let railOpen = $state(false);
 
   // The tiles find the pool in the context.
@@ -407,7 +407,7 @@
     }
   }
 
-  // The grid needs at least this much room; a smaller area scrolls (doc/webui.md#workspace).
+  // The grid needs at least this much room; a smaller area scrolls.
   const least = $derived(tab === undefined ? { width: 0, height: 0 } : minSize(shown ?? tab.root));
   onDestroy(() => {
     focusSession = null;

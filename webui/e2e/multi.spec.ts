@@ -1,7 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, OwnServer } from "./helpers";
 
-// Several simulated devices at once (doc/webui.md#workspace): the rail's one card per device of the tab, presets on
+// Several simulated devices at once: the rail's one card per device of the tab, presets on
 // each, mixed tabs, the ring that follows the focus, control per card, Run/Stop, stale layouts after a server restart,
 // the order of the lists and the "All devices" button. The rail is hidden by default and a tile press hides it again,
 // so the specs show it (☰) before they touch a card. The specs run their own server so that the device ids are known:
@@ -395,7 +395,7 @@ test("a server restart with no device open: the route says so, the list opens it
   await expect(page).toHaveURL(/#\/$/);
   const row = page.getByRole("table").filter({ hasText: "Discovered devices" }).getByRole("row").filter({ hasText: "sim:analyzer" }).first();
   await row.getByRole("button", { name: "Open sim:analyzer" }).click();
-  // The list ran a discovery, so the device's id carries its serial (doc/protocol.md).
+  // The list ran a discovery, so the device's id carries its serial.
   await expect(page).toHaveURL(/#\/device\/sim_sim-1/);
   // The stored tab shows the opened device; the second address is not open and says so, with Open.
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);

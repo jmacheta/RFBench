@@ -14,7 +14,7 @@ import {
 } from "./panel";
 
 // The sim's analyzer schema, built by hand from schema_for(Mode::analyzer) in plugins/sim/sim_device.cpp, with every
-// field the server's codec writes (doc/protocol.md#json-encoding-of-model-types) and one action with a prompt, which
+// field the server's codec writes and one action with a prompt, which
 // the sim has none of.
 const simAnalyzer: SchemaJson = {
   device_label: "Simulated analyzer (sim)",
@@ -738,7 +738,7 @@ describe("convertText", () => {
   });
 
   it("snaps a value of an allowed list to its nearest entry; a tie goes to the smaller one", () => {
-    // The RBW ladder of doc/plugins/sim.md: 4 kHz lands on 3 kHz, 20 kHz is between 10 and 30 (doc/webui.md#screens).
+    // The sim's RBW ladder: 4 kHz lands on 3 kHz, 20 kHz is between 10 and 30.
     expect(conv("rbw", "4000")).toBe(3000);
     expect(conv("rbw", "20 kHz")).toBe(10000);
     expect(conv("rbw", "0.01")).toBe(10);
@@ -754,7 +754,7 @@ describe("convertText", () => {
     expect(convertText(descending, "20 kHz")).toEqual({ ok: true, value: 10000 });
   });
 
-  it("converts prefixed and unit-carrying number text (doc/webui.md#screens)", () => {
+  it("converts prefixed and unit-carrying number text", () => {
     expect(conv("sweep.center", "100M")).toBe(100e6);
     expect(conv("sweep.center", "433.92 M")).toBe(433.92e6);
     expect(conv("rbw", "30 kHz")).toBe(30000);
@@ -782,7 +782,7 @@ describe("convertText", () => {
     expect(conv("noise_floor", "5")).toBeNull();
   });
 
-  it("carries the reason of text that is no value of the type (doc/webui.md#screens)", () => {
+  it("carries the reason of text that is no value of the type", () => {
     expect(convResult("rbw", "abc")).toEqual({ ok: false, reason: "not a number" });
     expect(convResult("rbw", "100 X")).toEqual({ ok: false, reason: "unknown unit `X`" });
     expect(convResult("sweep.points", "1.5")).toEqual({ ok: false, reason: "not a whole number" });

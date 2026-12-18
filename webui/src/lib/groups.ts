@@ -1,6 +1,6 @@
 /**
- * The chips of a device card (doc/webui.md#screens): the parameters and actions of a schema mapped by their tags and
- * their schema groups onto the common chips, in the chip order of the owner's review. Pure functions, no Svelte.
+ * The chips of a device card: the parameters and actions of a schema mapped by their tags and
+ * their schema groups onto the common chips, in a fixed chip order. Pure functions, no Svelte.
  */
 
 import type { SchemaJson } from "./panel";
@@ -82,6 +82,6 @@ export function chips(schema: SchemaJson): Chip[] {
   for (const action of schema.actions ?? []) {
     result.get(group_of(action.tag, action.group, action.id))?.actionIds.push(action.id);
   }
-  // A chip the schema leaves empty has no key: the row shows only the chips the device fills (doc/webui.md#screens).
+  // A chip the schema leaves empty has no key: the row shows only the chips the device fills.
   return [...result.values()].filter((chip) => chip.parameterIds.length > 0 || chip.actionIds.length > 0);
 }

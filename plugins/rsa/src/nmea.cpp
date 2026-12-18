@@ -1,4 +1,4 @@
-// The NMEA 0183 GGA sentence of the rsa plugin (doc/plugins/rsa.md §4 Position): the position the GNSS receiver reports in
+// The NMEA 0183 GGA sentence of the rsa plugin: the position the GNSS receiver reports in
 // the message buffer of GNSS_GetNavMessageData.
 
 #include "rsa_internal.hpp"

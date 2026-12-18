@@ -1,6 +1,6 @@
 # =============================================================================
 # clangd-only settings. The clang-tidy checks and their options live in .clang-tidy, which clangd reads too, so the editor and the
-# command line (see doc/development/building_and_testing.md) work from one configuration.
+# command line work from one configuration.
 # =============================================================================
 CompileFlags:
   Add:

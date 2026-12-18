@@ -1,6 +1,6 @@
-// The hardware tests of doc/plugins/rsa.md §5 and doc/development/hardware_bench.md: the RSA507A on this bench, through the vendor library
+// The hardware tests of the rsa plugin: the RSA507A on this bench, through the vendor library
 // wrapped in a bench guard. They skip unless RFBENCH_HARDWARE=1, and a test whose RSA is not found skips with a message naming it.
-// The advanced tests (label hardware_rf, plan P5h2) — the noise floor, the tracking response and the two tests that switch the
+// The advanced tests (label hardware_rf) — the noise floor, the tracking response and the two tests that switch the
 // generator on — skip unless RFBENCH_RF_SETUP names the setup rsa_loopback_<dB>db (the tracking generator through that
 // attenuation into the unit's own input, at least 20 dB). The generator stays at or below -20 dBm; the GNSS antenna power stays off;
 // every output is off at the end of a test, also on failure.
@@ -42,7 +42,7 @@ using namespace std::chrono_literals;
 using SteadyTime = std::chrono::steady_clock::time_point;
 namespace v = vendor;
 
-// ---- the bench guard (§5) ----
+// ---- the bench guard ----
 
 // Wraps and logs TRKGEN_SetEnable, TRKGEN_SetOutputLevel, GNSS_SetAntennaPower, DEVICE_Stop and DEVICE_Disconnect; refuses a generator level
 // above -20 dBm and the GNSS antenna power on.
@@ -240,7 +240,7 @@ protected:
     ready = true;
   }
 
-  // Every output off, the device closed and the disconnect finished, also when the test failed (hardware_bench.md rule 4).
+  // Every output off, the device closed and the disconnect finished, also when the test failed.
   void TearDown() override {
     if (!ready) {
       return;
@@ -414,7 +414,7 @@ TEST_F(RsaHardware, ARsaOpens) {
   ASSERT_TRUE(all.has_value()) << all.error().message;
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.model")), "RSA507A");
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.serial")), serial);
-  // P5z: the open reads the device's state and changes nothing (rsa.md §2d), so the generator and the GNSS power are
+  // The open reads the device's state and changes nothing, so the generator and the GNSS power are
   // what the device holds; the test prints them instead of expecting them off.
   std::println("[open] generator.output {}, gnss.antenna_power {}",
                std::get<bool>(*find(*all, "generator.output")) ? "true" : "false",
@@ -441,7 +441,7 @@ TEST_F(RsaHardware, ARsaOpens) {
                real_of(*all, "ref_level"));
 }
 
-// P5h2 advanced tier: the floor bounds are an assertion on what the RF input sees, so the test runs only with the setup
+// The advanced tier: the floor bounds are an assertion on what the RF input sees, so the test runs only with the setup
 // rsa_loopback_<dB>db (the tracking generator through that attenuation into the input; the generator stays off).
 TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
@@ -468,7 +468,7 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
   EXPECT_LT(stats.max - stats.median, 12.0);
 }
 
-// P5h2 advanced tier: the setup rsa_loopback_<dB>db names the tracking generator's attenuation into the RF input (plan P5h).
+// The advanced tier: the setup rsa_loopback_<dB>db names the tracking generator's attenuation into the RF input.
 TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
   auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
   if (!loopback.has_value()) {
@@ -493,7 +493,7 @@ TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
   auto const at20 = stats_of(*frame);
   std::println("[tracking -20 dBm] max {:.2f} median {:.2f} peak(max-median) {:.2f} dB: {}; the maximum is at point {} of 801 (center is 400)",
                at20.max, at20.median, at20.max - at20.median, at20.max - at20.median > 10.0 ? "a peak" : "flat", at20.argmax);
-  EXPECT_NEAR(at20.max, -20.0 - loopback_db, 6.0); // the peak at the generator level minus the attenuator (plan P5h)
+  EXPECT_NEAR(at20.max, -20.0 - loopback_db, 6.0); // the peak at the generator level minus the attenuator
 
   report = write_ok({{Id{"generator.level"}, Value{-30.0}}}, "level -30");
   ASSERT_TRUE(report.has_value());
@@ -617,7 +617,7 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
     auto const found = std::ranges::find(watch, log.end(), entry);
     return found - log.begin();
   };
-  // P5z (device model §4, rsa.md §2d): the close ends the session only — it stops the plugin's own running
+  // The close ends the session only — it stops the plugin's own running
   // acquisition and disconnects, and switches no output off.
   auto const stop = index("DEVICE_Stop");
   auto const disconnect = index("DEVICE_Disconnect");
@@ -712,7 +712,7 @@ private:
   RunnerRecorder &recorder;
 };
 
-// P5h2 advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db (the attenuator
+// The advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db (the attenuator
 // cabling into the unit's own input) even though it measures nothing from it.
 TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
@@ -770,16 +770,16 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
   runner->close();
 }
 
-// P5z (device model §4, rsa.md §2d): the close ends the session only and sends no switch-off; the next open reads the
+// The close ends the session only and sends no switch-off; the next open reads the
 // generator as the device reports it; the fixture's teardown switches the output off through the plugin.
-// P5h2 advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db.
+// The advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on, which needs the attenuator cabling";
   }
   open();
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}).has_value());
-  device.reset(); // closed with the generator on: the close ends the session only (rsa.md §2d)
+  device.reset(); // closed with the generator on: the close ends the session only
   ASSERT_TRUE(wait_until_released(30s));
   auto const log = guard().entries();
   for (auto const &entry : log) {
@@ -787,10 +787,10 @@ TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
     EXPECT_NE(entry, "GNSS_SetAntennaPower(false)") << "the close switched the GNSS power off";
   }
 
-  open(); // the next open reads the device's state and changes nothing (rsa.md §2d)
+  open(); // the next open reads the device's state and changes nothing
   auto const all = device->read({}, sink);
   ASSERT_TRUE(all.has_value());
-  // A Disconnect and a new Connect leave the tracking generator off (bench 2026-12-14, rsa.md §2d): the open reads what
+  // A Disconnect and a new Connect leave the tracking generator off (bench 2026-12-14): the open reads what
   // the device reports.
   bool device_enable = true;
   ASSERT_EQ(api.TRKGEN_GetEnable(&device_enable), v::noError);
@@ -800,10 +800,10 @@ TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   double level = 0;
   auto const status = api.TRKGEN_GetOutputLevel(&level);
   std::println("[teardown] TRKGEN_GetOutputLevel after the reopen: status {}, {:.2f} dBm", static_cast<int>(status), level);
-  // device stays open: the fixture's teardown switches the generator off (hardware_bench.md rule 4) and checks the claim ends.
+  // device stays open: the fixture's teardown switches the generator off and checks the claim ends.
 }
 
-// Q7h on the bench (rsa.md §4): a video (IF power) trigger in normal mode holds the swept acquisition while the input
+// On the bench: a video (IF power) trigger in normal mode holds the swept acquisition while the input
 // stays below its level and releases it once the generator lifts the input above it. The level sits 5 dB above the
 // generator's input level: the IF power of the whole acquisition band reads higher than the tone (bench 2026-12-14:
 // noise alone fires up to −50 dBm, the −50 dBm tone up to −45 dBm). Needs rsa_loopback_<dB>db.
@@ -874,7 +874,7 @@ double channel_max(Frame const &frame, std::size_t channel) {
   return static_cast<double>(std::ranges::max(data));
 }
 
-// Q7h on the bench (rsa.md §4): the device's own V and dBmV traces of the generator tone match the plugin's conversion
+// On the bench: the device's own V and dBmV traces of the generator tone match the plugin's conversion
 // of its dBm trace (50 ohm), the reference level reads back in the unit, trace 2 joins the frame and the VBW reads back.
 // Needs rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
@@ -960,7 +960,7 @@ Values current_values(Device &device, std::vector<Id> const &ids) {
   return read.has_value() ? *read : Values{};
 }
 
-// Q7i (rsa.md §2i): the align action runs the internal alignment and clears status.alignment_needed (bench 2026-12-14: 1.88 s).
+// The align action runs the internal alignment and clears status.alignment_needed (bench 2026-12-14: 1.88 s).
 TEST_F(RsaHardware, ARsaRunsTheAlignmentAndClearsAlignmentNeeded) {
   open();
   auto const start = std::chrono::steady_clock::now();
@@ -975,7 +975,7 @@ TEST_F(RsaHardware, ARsaRunsTheAlignmentAndClearsAlignmentNeeded) {
   EXPECT_FALSE(std::get<bool>(*needed)) << "the alignment did not clear alignment_needed";
 }
 
-// Q7i (rsa.md §4, §3): clock.source gnss is accepted and reads back, internal restores; an external write finds no
+// clock.source gnss is accepted and reads back, internal restores; an external write finds no
 // reference at the bench input, so the report is not applied and the source reads internal. The source and the receiver
 // switch (the library may start the receiver for the GNSS source) come back as the test found them, also on failure.
 TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
@@ -1004,7 +1004,7 @@ TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
   EXPECT_EQ(source_after(), "internal");
 }
 
-// The frame-rate rows of rsa.md §5 "Frame rate": the settings of each row are written, the acquisition time of the frames of
+// The frame-rate rows: the settings of each row are written, the acquisition time of the frames of
 // up to 8 s is averaged (arm to trace read, `time - time_start`) and printed with the frames per second; spans up to 40 MHz must
 // keep 50 frames per second. The generator runs at -20 dBm through the loopback.
 struct RateRow {
@@ -1017,7 +1017,7 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
-  // The sweep entries come first: SPECTRUM_SetSettings is sent at the position of the first entry that shares it (rsa.md §2e), and a
+  // The sweep entries come first: SPECTRUM_SetSettings is sent at the position of the first entry that shares it, and a
   // span wider than twice the old center would fail with 1104 before the center write.
   std::vector<RateRow> rows;
   Values const clean{{Id{"trigger.mode"}, Value{"auto"}}, {Id{"preamp"}, Value{false}}, {Id{"trace[2].enabled"}, Value{false}},
@@ -1068,7 +1068,7 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
   }
 }
 
-// Overload on the bench (rsa.md §5 "Overload"): the tone at -50 dBm (generator -20 dBm through 30 dB, within the -10 dBm
+// Overload on the bench: the tone at -50 dBm (generator -20 dBm through 30 dB, within the -10 dBm
 // rule) overranges the ADC with the preamp on, the attenuator at 0 dB and the reference level at or below -65 dBm. The
 // frame's overload flag, the acquisition status bit and the event follow it; the event clears on a read and is set again
 // only by an overloaded acquisition.
@@ -1181,7 +1181,7 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   ASSERT_EQ(real.DEVICE_Stop(), v::noError);
 }
 
-// The IF power trigger on the bench (rsa.md §4 Trigger, §5): in `normal` mode it gates the swept SPECTRUM_AcquireTrace by its
+// The IF power trigger on the bench: in `normal` mode it gates the swept SPECTRUM_AcquireTrace by its
 // level, the position reads back, and DEVEVENT_TRIGGER is set by an acquisition in either mode. The tone is -50 dBm at the input.
 TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
@@ -1246,7 +1246,7 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
   EXPECT_TRUE(free_run) << "a free-run acquisition reports the trigger event as well: it does not tell the two modes apart";
 }
 
-// Zero span from the IQ block on the bench (rsa.md §4): the tracking generator's tone at the center reads as a flat line in
+// Zero span from the IQ block on the bench: the tracking generator's tone at the center reads as a flat line in
 // time at its level, the sweep time sets the window, and the level follows the generator.
 TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
@@ -1285,7 +1285,7 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   EXPECT_LT(high - low, 1.0) << "a steady tone is a flat line (bench: 0.5 dB)";
   EXPECT_FALSE(zero->overload);
 
-  // The level follows the generator (the spectrum step of the same tone is 9.7 dB, rsa.md §5), then the sweep time sets the window.
+  // The level follows the generator (the spectrum step of the same tone is 9.7 dB), then the sweep time sets the window.
   report = write_ok({{Id{"generator.level"}, Value{-30.0}}}, "level");
   ASSERT_TRUE(report.has_value());
   auto const lower = next_frame(report->settings_sequence);
@@ -1312,7 +1312,7 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
 }
 
 
-// ---- the IQ stream (rsa.md §4 IQ mode) ----
+// ---- the IQ stream ----
 
 // Counts the blocks an acquire delivers: the samples, the flagged blocks and where x ended; ends the acquire after a time.
 class CountSink final : public Sink {

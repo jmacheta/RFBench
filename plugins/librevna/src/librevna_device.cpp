@@ -1,4 +1,4 @@
-// The LibreVnaDevice: the packet layer over the link, the open sequence and close (librevna.md §2b).
+// The LibreVnaDevice: the packet layer over the link, the open sequence and close.
 
 #include "librevna_internal.hpp"
 
@@ -23,14 +23,14 @@ LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, L
 }
 
 LibreVnaDevice::~LibreVnaDevice() {
-  // Close sends nothing (librevna.md §2b): the buffered input goes and the link releases the device with it.
+  // Close sends nothing: the buffered input goes and the link releases the device with it.
   if (link != nullptr) {
     link->discard_input();
   }
 }
 
 bool LibreVnaDevice::stop_requested() const {
-  // Only close and cancel end a running call (device model §4.2); pause and idle belong to acquire, which handles them
+  // Only close and cancel end a running call; pause and idle belong to acquire, which handles them
   // itself, and a read or write passes them.
   auto const stop = current != nullptr ? current->stop_requested() : StopReason::none;
   return stop == StopReason::close || stop == StopReason::cancel;
@@ -234,7 +234,7 @@ Result<void> LibreVnaDevice::read_identity() {
 }
 
 Result<void> LibreVnaDevice::observe() {
-  // The passive look at what the device is doing (librevna.md §2b): no packet is sent, the window is 100 ms.
+  // The passive look at what the device is doing: no packet is sent, the window is 100 ms.
   auto const deadline = steady_now() + observation_window;
   while (steady_now() < deadline) {
     if (stop_requested()) {

@@ -1,4 +1,4 @@
-// The rfb command line's tests (doc/plan.md P4c): the built rfb binary as a child process — `devices` through popen,
+// The rfb command line's tests: the built rfb binary as a child process — `devices` through popen,
 // `serve` through posix_spawn, a WebSocket client and plain HTTP against it, on port 18081.
 
 #include <gtest/gtest.h>
@@ -197,7 +197,7 @@ TEST_F(Rfb, RfbHelpListsEveryOption) {
   for (char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
     EXPECT_NE(serve_help.find(option), std::string::npos) << "serve --help misses " << option << ":\n" << serve_help;
   }
-  // Every option's help line says its default (doc/server.md#command-line).
+  // Every option's help line says its default.
   for (char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
                            "(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
     EXPECT_NE(serve_help.find(text), std::string::npos) << "serve --help misses the default " << text << ":\n" << serve_help;
@@ -219,7 +219,7 @@ TEST_F(Rfb, RfbWithoutASubcommandEndsWithTheUsageAndTheCode) {
 }
 
 TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
-  // A socket of this test holds the port, so civetweb cannot listen on it (doc/server.md#command-line, exit code 1).
+  // A socket of this test holds the port, so civetweb cannot listen on it (exit code 1).
   int const sock = socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(sock, 0);
   struct sockaddr_in address {};

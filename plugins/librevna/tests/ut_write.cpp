@@ -1,4 +1,4 @@
-// The read, write and run of the plugin (doc/plugins/librevna.md §2c): the window as before, the coercions where the
+// The read, write and run of the plugin: the window as before, the coercions where the
 // GUI's setter clamps, the refusals, the mode switch, the one generator packet, the tracking generator as a copy and
 // the shapes_data write that drops the pending cycle. The fake device is scripted from the document, not recorded; no
 // hardware is touched here.
@@ -72,7 +72,7 @@ TEST(LibreVna, ALibreVnaRejectsANegativeSpanAndSendsNothing) {
 TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  // The coercions are the clamps of the GUI's setters (librevna.md §2a): IF bandwidth, points, the stimulus level.
+  // The coercions are the clamps of the GUI's setters: IF bandwidth, points, the stimulus level.
   auto const vna = session.write({{"if_bandwidth", 0.001}, {"sweep.points", std::int64_t{1}}, {"generator.level", -90.0}});
   ASSERT_TRUE(vna.has_value());
   for (auto const &result : vna.value().results) {
@@ -115,7 +115,7 @@ TEST(LibreVna, ALibreVnaWriteRefusesFaultyEntries) {
   EXPECT_EQ(report.value().results.at(3).outcome, Outcome::rejected); // not one of the choices
   EXPECT_EQ(report.value().results.at(4).outcome, Outcome::rejected); // "other" is gone with the GUI's traces
   EXPECT_EQ(report.value().results.at(5).outcome, Outcome::rejected); // the analyzer's id in the network analyzer mode
-  // The analyzer's point count is settable since Q7e: 500 applies, and a count outside the range coerces (librevna.md §2c).
+  // The analyzer's point count is settable: 500 applies, and a count outside the range coerces.
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
   auto const points = session.write({{"sweep.points", std::int64_t{500}}});
   ASSERT_TRUE(points.has_value());
@@ -278,7 +278,7 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   auto const overloaded = session.read({"status.adc_overload"});
   ASSERT_TRUE(overloaded.has_value());
   EXPECT_TRUE(std::get<bool>(overloaded.value().front().second));
-  // read({}) asks for the status, both stored tables and the frequency correction (librevna.md §2f), and an unknown
+  // read({}) asks for the status, both stored tables and the frequency correction, and an unknown
   // id is refused without a packet.
   auto const everything = session.read_all();
   ASSERT_TRUE(everything.has_value());
@@ -288,7 +288,7 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   EXPECT_EQ(unknown.error().code, Code::invalid_argument);
 }
 
-// The Q7d/Q7e settings: every entry applies and reads back, and the coercions are the clamps of librevna.md §2a.
+// The settings: every entry applies and reads back, and the coercions are the clamps of the device's limits.
 TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -317,7 +317,7 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "dwell_time")), 10239e-6);
   EXPECT_EQ(std::get<std::int64_t>(read_one(session, "acquisition.limit")), 65535);
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.power_start")), -40.0);
-  // The analyzer's Q7e settings, and the ids of the other mode are refused.
+  // The analyzer's settings, and the ids of the other mode are refused.
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
   write_ok(session, {{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false},
                      {"apply_source_correction", true}},
@@ -331,7 +331,7 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_EQ(find_parameter(session.device->schema(), "sweep.spacing"), nullptr);
 }
 
-// The bits the plugin derives go out as the GUI derives them (librevna.md §2e): the fixed power bit with the two
+// The bits the plugin derives go out as the GUI derives them: the fixed power bit with the two
 // excitation levels' equality, the DFT bit with the tracking generator off, a non-zero span and the RBW at most
 // 3 kHz, the signal ID, ARC and ASC bits with their copies.
 TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
@@ -369,7 +369,7 @@ TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
   EXPECT_TRUE(session.fake->sa_asc);
 }
 
-// The reference write sends one Reference packet with both values (librevna.md §2c).
+// The reference write sends one Reference packet with both values.
 TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -396,7 +396,7 @@ TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
   EXPECT_EQ(fake.reference_freq, 100000000U);
 }
 
-// trace[2].enabled is a schema change: the stream's channels follow, as the sim's does (librevna.md §2c).
+// trace[2].enabled is a schema change: the stream's channels follow, as the sim's does.
 TEST(LibreVna, ATrace2EnableChangesTheSchemaAndTheChannels) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -416,7 +416,7 @@ TEST(LibreVna, ATrace2EnableChangesTheSchemaAndTheChannels) {
   EXPECT_EQ(refused.value().results.front().outcome, Outcome::rejected);
 }
 
-// The reads fetch the stored tables and the frequency correction into the copies (librevna.md §2c).
+// The reads fetch the stored tables and the frequency correction into the copies.
 TEST(LibreVna, AReadFetchesTheStoredTablesAndTheCorrection) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

@@ -1,4 +1,4 @@
-/* The visual design of the UI (doc/plan.md#p5l): the colours, fonts and spacing of every screen come from the custom
+/* The visual design of the UI: the colours, fonts and spacing of every screen come from the custom
    properties below, the light scheme on :root and the dark one on the `data-scheme` attribute of <html>
    (src/lib/theme.ts), which the scheme switch and the system preference set. */
 
@@ -85,7 +85,7 @@ body {
   line-height: 1.45;
 }
 
-/* The app fills the viewport: the device view fits one screen with no page scroll (doc/plan.md#p5l). */
+/* The app fills the viewport: the device view fits one screen with no page scroll. */
 #app {
   height: 100dvh;
   display: flex;

@@ -1,6 +1,6 @@
-# The rsa plugin: the Tektronix RSA507A behind its vendor library (doc/plugins/rsa.md). The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
-# (doc/architecture.md#project-layout): the vendor library and its status codes, the schema and the values, the read, the
+# The rsa plugin: the Tektronix RSA507A behind its vendor library. The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern:
+# the vendor library and its status codes, the schema and the values, the read, the
 # write, the acquire loop and the frames, and the device and discovery seam.
 project(rsa LANGUAGES CXX)
 
@@ -36,7 +36,7 @@ if (RFBENCH_TESTS)
                              RFBENCH_RSA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   gtest_discover_tests(rfbench_ut_rsa)
 
-  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the offline fake, label conformance
+  # the conformance suite on the offline fake, label conformance
   add_executable(rfbench_conformance_rsa tests/conformance.cpp)
   target_link_libraries(rfbench_conformance_rsa PRIVATE rfbench_rsa rfbench_conformance GTest::gtest_main)
   target_compile_definitions(rfbench_conformance_rsa PRIVATE RFBENCH_UT_MODULE_RSA="$<TARGET_FILE:rfbench_plugin_rsa>")
@@ -45,8 +45,8 @@ if (RFBENCH_TESTS)
 
   add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
   target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
-  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
-  # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
+  # the hardware rules: the label, the time limit, and hw_long on the 60 s runner test;
+  # the advanced tier carries hardware_rf and is registered separately below
   gtest_discover_tests(rfbench_hw_rsa
     TEST_FILTER "-RsaHardware.ARsaRunsInARunnerForSixtySeconds:RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock"
     PROPERTIES LABELS hardware TIMEOUT 120)
@@ -57,7 +57,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_rsa
     TEST_FILTER "RsaHardware.ARsaMeasuresTheFrameRate:RsaHardware.ARsaIqStreamSustainsEveryRateWithoutADroppedBlock"
     PROPERTIES LABELS "hardware_rf\;hw_long" TIMEOUT 300)
-  # the advanced tier (plan P5h2): the noise floor and tracking measurements and the generator-switching teardown test
+  # the advanced tier: the noise floor and tracking measurements and the generator-switching teardown test
   # need the setup rsa_loopback_<dB>db and skip without it
   gtest_discover_tests(rfbench_hw_rsa
     TEST_FILTER "RsaHardware.ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor:RsaHardware.ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel:RsaHardware.ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack:RsaHardware.ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached:RsaHardware.ARsaUnitsTracesAndVbwMatchTheDevice:RsaHardware.ARsaOverrangeShowsInTheStatus:RsaHardware.ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent:RsaHardware.ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel:RsaHardware.ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc"

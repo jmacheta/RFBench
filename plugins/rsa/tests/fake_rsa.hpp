@@ -1,7 +1,7 @@
 #ifndef RFBENCH_PLUGIN_RSA_FAKE_RSA_HPP
 #define RFBENCH_PLUGIN_RSA_FAKE_RSA_HPP
 
-// The scripted fake of the vendor library for the unit tests (doc/plugins/rsa.md §2b): script, state and an ordered call log in one
+// The scripted fake of the vendor library for the unit tests: script, state and an ordered call log in one
 // mutex-protected global that each test resets. Each Get/Set pair is one state field.
 
 #include <algorithm>
@@ -849,7 +849,7 @@ struct Calls {
     out->actualStartFreq = fake().center - out->span / 2;
     out->actualStopFreq = fake().center + out->span / 2;
     out->actualRBW = fake().coerced_rbw(out->rbw);
-    out->actualVBW = 0; // the bench reads 0 even with the VBW on (rsa.md §3)
+    out->actualVBW = 0; // the bench reads 0 even with the VBW on
     out->actualFreqStepSize = out->span / (out->traceLength - 1);
     return v::noError;
   }

@@ -1315,7 +1315,7 @@
         }
       ],
       "columns": [],
-      "description": "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+      "description": "the factor the FSH applies; the choices are the FSH's catalog.",
       "group": "",
       "id": "correction.transducer[1].select",
       "label": "Primary factor",
@@ -1387,7 +1387,7 @@
         }
       ],
       "columns": [],
-      "description": "the factor the FSH applies; the choices are the FSH's catalog (fsh.md §3).",
+      "description": "the factor the FSH applies; the choices are the FSH's catalog.",
       "group": "",
       "id": "correction.transducer[2].select",
       "label": "Secondary factor",

@@ -100,7 +100,7 @@ TEST(DeviceAddress, ParseAddressRejectsAnAddressWithoutPlugin) {
   }
 }
 
-// Parts the grammar of §1 demands: a locator, and a key=value after every '?' or '&'.
+// Parts the address grammar demands: a locator, and a key=value after every '?' or '&'.
 TEST(DeviceAddress, ParseAddressRejectsAnIncompleteAddress) {
   for (auto const &address : {"sim:x?a=1&", "sim:x?a=1&&b=2", "sim:x?=1", "sim:x?noequals", "sim:", "sim:x?"}) {
     auto const parsed = parse_address(address);
@@ -109,7 +109,7 @@ TEST(DeviceAddress, ParseAddressRejectsAnIncompleteAddress) {
   }
 }
 
-// One row of the mapping table of §4.6; PrintTo names the instance in the test output.
+// One row of the mapping table; PrintTo names the instance in the test output.
 struct StatusMapCase {
   Status status;
   Code code;

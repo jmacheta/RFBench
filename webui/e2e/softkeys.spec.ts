@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
 
-// The device rail and the chips of doc/webui.md#workspace: the rail is hidden by default and the one ☰ brings it as
+// The device rail and the chips: the rail is hidden by default and the one ☰ brings it as
 // an overlay over the plots; a chip's fields open inside its card, one chip at a time, and the card scrolls instead of
 // the page. The viewport is the 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
@@ -35,7 +35,7 @@ test("a chip opens its fields and another chip replaces them with its own", asyn
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
-  // The fields of the closed chips are not rendered (doc/plan.md#p5l).
+  // The fields of the closed chips are not rendered.
   await expect(page.getByLabel("RBW", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
@@ -92,7 +92,7 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
     return canvas !== null && canvas.width > 0;
   });
   // The page never scrolls and nothing is clipped: the document, the screen and the plot zone all fit their box
-  // (the rail is the one region allowed to scroll, doc/webui.md#workspace).
+  // (the rail is the one region allowed to scroll).
   const overflow = await page.evaluate(() => {
     const screen = document.querySelector(".device-screen") as HTMLElement;
     const plot = document.querySelector(".plot-zone") as HTMLElement;
@@ -109,10 +109,10 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
 
 test("the status strip shows a running operation with every chip closed", async ({ page }) => {
   await openAndTakeControl(page);
-  // Self test carries no tag, so the Setup chip holds it (doc/webui.md#screens).
+  // Self test carries no tag, so the Setup chip holds it.
   await openGroup(page, "Setup");
   await page.getByRole("button", { name: "Self test" }).click();
-  // The chip closes again, and the strip in the card keeps showing the operation (doc/plan.md#p5l).
+  // The chip closes again, and the strip in the card keeps showing the operation.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Self test", exact: true })).toHaveCount(0);
   const strip = page.getByRole("status", { name: "Operation status" });

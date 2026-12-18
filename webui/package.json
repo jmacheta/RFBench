@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
-  "description": "The RFBench web UI (doc/webui.md)",
+  "description": "The RFBench web UI",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

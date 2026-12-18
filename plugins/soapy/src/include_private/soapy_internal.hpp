@@ -33,59 +33,59 @@ namespace rfbench::plugins::soapy {
 using std::views::enumerate;
 using std::views::iota;
 
-// The usable band of one capture: this fraction of the sample rate, below the anti-alias roll-off (§3b step 2).
+// The usable band of one capture: this fraction of the sample rate, below the anti-alias roll-off.
 constexpr double usable_band_fraction = 0.8;
 // The LO guard in resolution bins of the requested RBW: at least twice the widest main-lobe half-width of the supported
-// windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size between (§3b step 2).
+// windows (Blackman-Harris, 4 bins), with the power-of-two rounding of the FFT size between.
 constexpr int lo_guard_bins = 8;
 // The LO guard's fixed part, in Hz, whatever the RBW: the DC spike's skirt of the LimeSDR stays above the noise floor this
-// far from the LO (measured 2026-12-12, doc/plugins/soapy.md §3b step 2).
+// far from the LO (measured 2026-12-12).
 constexpr double lo_guard_hz = 150e3;
-// The near-LO strip of a stepped sweep (§3b step 8): the LimeSDR's measured noise floor within about 5 MHz of the LO is
+// The near-LO strip of a stepped sweep: the LimeSDR's measured noise floor within about 5 MHz of the LO is
 // biased by up to ~10 dB against the floor farther away, and it moves with the LO, so a step whose LO sits inside the
-// strip prints a floor step at the seam (measured 2026-12-12, doc/plugins/soapy.md §3b step 8). Each step's LO is
+// strip prints a floor step at the seam (measured 2026-12-12). Each step's LO is
 // therefore placed at least this far below its sub-window — but never so far that the sub-window would vanish, so a low
 // step rate (the plutosdr's 8 MS/s) keeps the ordinary guard.
 constexpr double near_lo_strip_hz = 6e6;
-// The cap on the points of one trace frame (§3b step 8): an RBW that would give more is coerced up to the smallest that
+// The cap on the points of one trace frame: an RBW that would give more is coerced up to the smallest that
 // fits, so a very wide window at a fine RBW cannot flood a consumer with points.
 constexpr std::int64_t max_trace_points = 32768;
-// The sweep window and the RBW the open starts at (§2c step 4): the device's frequency as the center, span 2 MHz, RBW
-// 10 kHz. The display defaults of §4.
+// The sweep window and the RBW the open starts at: the device's frequency as the center, span 2 MHz, RBW
+// 10 kHz. The display defaults are plugin-side.
 constexpr double default_span_hz = 2e6;
 constexpr double default_rbw_hz = 10e3;
 constexpr double default_ref_level_dbfs = 0.0;
 constexpr double default_display_range_db = 100.0;
-// The zero-span sweep time the open starts at and the range of sweep_time (§4): one sweep of the power envelope.
+// The zero-span sweep time the open starts at and the range of sweep_time: one sweep of the power envelope.
 constexpr double default_sweep_time_s = 0.1;
 constexpr double min_sweep_time_s = 0.01;
 constexpr double max_sweep_time_s = 600.0;
 // The 100 MHz the plugin falls back to: the center the window starts at before the open places it around the LO it
-// reads, and the value an out-of-range frequency read is replaced with (§2c step 4).
+// reads, and the value an out-of-range frequency read is replaced with.
 constexpr double default_frequency_hz = 100e6;
-// The sweep-points range of sweep.points (soapy.md §3): a request outside it is coerced to the nearest limit, and the
+// The sweep-points range of sweep.points: a request outside it is coerced to the nearest limit, and the
 // default is the point count a fresh device shows.
 constexpr std::int64_t min_sweep_points = 101;
 constexpr std::int64_t default_sweep_points = 1001;
-// The slowest trace rate: one trace frame per 1/30 s of stream time, so a fast iq rate does not flood the trace consumers
-// (§3). The iq frames stay complete.
+// The slowest trace rate: one trace frame per 1/30 s of stream time, so a fast iq rate does not flood the trace consumers.
+// The iq frames stay complete.
 constexpr double trace_min_interval_s = 1.0 / 30.0;
-// The sensor poll interval of §3a: at most one read of every sensor per second of host clock; the values that differ go
+// The sensor poll interval: at most one read of every sensor per second of host clock; the values that differ go
 // to Sink::changed, and no settings sequence rises.
 constexpr double sensor_poll_interval_s = 1.0;
-// The sample-rate ratios the Lime's OVERSAMPLING setting takes (§4); the value 0 is the chip's auto choice.
+// The sample-rate ratios the Lime's OVERSAMPLING setting takes; the value 0 is the chip's auto choice.
 constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 32};
-// The CALIBRATE_RX bandwidth bounds of §2b: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
+// The CALIBRATE_RX bandwidth bounds: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
 // activateStream itself uses (Streaming.cpp:249).
 constexpr double calibrate_rx_min_hz = 2.5e6;
 constexpr double calibrate_rx_max_hz = 120e6;
 
-// The equivalent noise bandwidth of the supported windows in bins (§3b step 5).
+// The equivalent noise bandwidth of the supported windows in bins.
 constexpr double enbw_rectangle = 1.0;
 constexpr double enbw_hann = 1.5;
 constexpr double enbw_blackman_harris = 2.0;
 
-// The equivalent noise bandwidth of a window in bins (§3b step 5).
+// The equivalent noise bandwidth of a window in bins.
 [[nodiscard]] inline double enbw_of(Window window) {
   switch (window) {
   case Window::rectangle:
@@ -98,7 +98,7 @@ constexpr double enbw_blackman_harris = 2.0;
   return enbw_rectangle;
 }
 
-// A number out of a device answer (§4, §6f): the value, or nothing when the text is not a number. The libstdc++
+// A number out of a device answer: the value, or nothing when the text is not a number. The libstdc++
 // floating-point from_chars takes const char*, so the text's own pointer pair is passed.
 [[nodiscard]] inline std::optional<double> parse_number(std::string const &text) {
   double value = 0;
@@ -106,7 +106,7 @@ constexpr double enbw_blackman_harris = 2.0;
   return result.ec == std::errc{} ? std::optional<double>{value} : std::nullopt;
 }
 
-// An integer out of a device answer (§4): the value, or nothing when the text is not an integer.
+// An integer out of a device answer: the value, or nothing when the text is not an integer.
 [[nodiscard]] inline std::optional<std::int64_t> parse_int(std::string const &text) {
   std::int64_t value = 0;
   auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -120,28 +120,28 @@ struct Bounds {
 };
 [[nodiscard]] std::optional<Bounds> bounds_of(SoapyRangeList const &list);
 
-// The LO, sample rate, bandwidth and FFT size one window and RBW derive (doc/plugins/soapy.md §3b).
+// The LO, sample rate, bandwidth and FFT size one window and RBW derive.
 struct Derivation {
   bool ok = false;
   std::string rejection;     // why the window entries are rejected, when the derivation cannot place the window
   double center = 0;         // the window the derivation ran on
   double span = 0;
-  double lo = 0;             // the LO frequency (§3b step 3); the first step's LO when the window is stepped
-  double rate = 0;           // the sample rate (§3b step 4); the step rate when the window is stepped
-  double bandwidth = 0;      // the analogue bandwidth that follows the rate (§3b step 4)
-  std::int64_t fft_size = 0; // the FFT size the RBW sets (§3b step 5)
-  bool stepped = false;      // the window is wider than one capture and is swept in LO steps (§3b step 8)
-  bool span_coerced = false; // the fixed rate (Q7f) shrank the span to one capture (§3b step 4)
+  double lo = 0;             // the LO frequency; the first step's LO when the window is stepped
+  double rate = 0;           // the sample rate; the step rate when the window is stepped
+  double bandwidth = 0;      // the analogue bandwidth that follows the rate
+  std::int64_t fft_size = 0; // the FFT size the RBW sets
+  bool stepped = false;      // the window is wider than one capture and is swept in LO steps
+  bool span_coerced = false; // the fixed rate shrank the span to one capture
 };
 
-// The FFT bin indices of one crop (§3b step 7): `first` and `last` (inclusive) are the indices whose centres lie inside
+// The FFT bin indices of one crop: `first` and `last` (inclusive) are the indices whose centres lie inside
 // the window edges; a window that holds no bin centre delivers the single index nearest its start.
 struct CropIndices {
   std::size_t first = 0;
   std::size_t last = 0;
 };
 
-// The geometry one stepped sweep runs with (§3b step 8): the window's edges, its span, the LO step count and the distance
+// The geometry one stepped sweep runs with: the window's edges, its span, the LO step count and the distance
 // the LO sits below each sub-window — the near-LO strip when the step rate holds it, else the guard.
 struct SweepPlan {
   double start = 0;
@@ -151,10 +151,10 @@ struct SweepPlan {
   double lo_dist = 0;
 };
 
-// Which edge of the sweep window a write entry names (soapy.md §3b step 1).
+// Which edge of the sweep window a write entry names.
 enum class WindowEdge { start, stop, center, span };
 
-// One sensor the device lists (§4): its schema id, its device name and info, and its last value.
+// One sensor the device lists: its schema id, its device name and info, and its last value.
 struct Sensor {
   std::string id;          // the schema id: a mapped one or "status.<the device's name sanitized>"
   std::string name;        // the device's sensor key
@@ -170,14 +170,14 @@ struct WindowEntry {
   WindowEdge kind = WindowEdge::start;
 };
 
-// The state one write accumulates while its entries are applied in request order (soapy.md §3b step 1): the window and
+// The state one write accumulates while its entries are applied in request order: the window and
 // RBW entries the derivation runs on, the channel and trace flags, and the entries whose results the derivation fills in.
 struct WriteState {
   std::vector<WindowEntry> window_entries;
   std::vector<std::size_t> rbw_entries;
   std::vector<std::pair<std::size_t, std::int64_t>> points_entries; // the accepted sweep.points entries: index, the request
-  // Q7f: the rate, bandwidth and auto entries the derivation applies (§3b step 4), and the receive-chain entries applied
-  // after it (§3a): index, the request.
+  // the rate, bandwidth and auto entries the derivation applies, and the receive-chain entries applied
+  // after it: index, the request.
   std::vector<std::pair<std::size_t, double>> rate_entries;
   std::vector<std::pair<std::size_t, double>> bandwidth_entries;
   std::vector<std::pair<std::size_t, bool>> auto_entries;
@@ -185,7 +185,7 @@ struct WriteState {
   std::vector<std::pair<std::size_t, bool>> gfir_entries;
   double center = 0;   // the window the entries have moved it to
   double span = 0;
-  double rbw_target = 0; // the requested RBW; the resolved one reads back (§3b step 5)
+  double rbw_target = 0; // the requested RBW; the resolved one reads back
   bool window_coerced = false;   // an inversion or a clamp: every window entry reads back coerced
   bool window_rejected = false; // a negative span: every window entry is rejected and nothing is sent
   bool window_touched = false;
@@ -193,11 +193,11 @@ struct WriteState {
   std::size_t new_channel = 0;
   bool channel_changed = false;
   bool trace_changed = false;
-  bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale (§3)
+  bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
 
-// The device: one SoapySDR RX stream delivered as an iq and a trace stream (§3). Every method runs on the runner's one
-// thread; no locks inside (§4.1).
+// The device: one SoapySDR RX stream delivered as an iq and a trace stream. Every method runs on the runner's one
+// thread; no locks inside.
 class SoapyDevice final : public device::Device {
 public:
   SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *clock);
@@ -207,7 +207,7 @@ public:
 
   device::Result<void> initialize(device::Progress &progress);
 
-  // The maximum safe input level of the driver's SDR in dBm (§4); nothing for a driver without a documented one.
+  // The maximum safe input level of the driver's SDR in dBm; nothing for a driver without a documented one.
   [[nodiscard]] std::optional<double> max_input_level_dbm() const;
 
   device::Schema schema() override { return built_schema; }
@@ -218,7 +218,7 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // The §3b derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
+  // The derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
@@ -227,17 +227,17 @@ private:
   [[nodiscard]] bool apply_derivation(Derivation const &derived, std::string &error_message);
   [[nodiscard]] CropIndices crop_indices(double lo, double edge_start, double edge_stop) const;
   [[nodiscard]] std::size_t frame_bin_count() const;
-  // The stream and its buffers (§2c, §3).
+  // The stream and its buffers.
   [[nodiscard]] device::Result<void> apply_stream_settings();
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
   void prepare_trace();
-  // One block's delivery of the iq run (§3): the cs16 conversion, the driver clock's jump, the stale drop, the frames.
+  // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump, the stale drop, the frames.
   void deliver_block(device::Sink &sink, StreamRead const &read);
   // The device state read back from the device (soapy_device.cpp).
   void read_ranges();
   void read_settings();
-  // The Q7f receive controls: the reads at open and by read, the sensor refresh and poll, the action (§2c, §3a, §4).
+  // The receive controls: the reads at open and by read, the sensor refresh and poll, the action.
   void read_sensors();
   void read_receive_controls();
   void refresh_sensors();
@@ -246,11 +246,11 @@ private:
   // The schema and the values (schema.cpp).
   void build_schema();
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  // The values the device reports or the derivation shows (§4): the rf.*, the gain and its elements, the antenna, the
+  // The values the device reports or the derivation shows: the rf.*, the gain and its elements, the antenna, the
   // channel, the FFT size and window, and the info values read at open.
   [[nodiscard]] device::Value value_of_reported(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now();
-  // The write of one entry, dispatched by what the entry is (soapy.md §3b step 1, device model §4.2); each returns what
+  // The write of one entry, dispatched by what the entry is; each returns what
   // the device did with it, and the channel write propagates the failure of its rebuild (read_write.cpp).
   [[nodiscard]] device::Result<device::WriteResult> apply_change(std::size_t index, device::Id const &id,
                                                                  device::Value const &value, WriteState &state);
@@ -268,8 +268,8 @@ private:
   [[nodiscard]] device::WriteResult write_trace_mode(device::Value const &value);
   [[nodiscard]] device::WriteResult write_average_count(device::Value const &value);
   [[nodiscard]] device::WriteResult write_sweep_time(device::Value const &value);
-  // The Q7f receive-control writes (§3b step 4, §3a, §4): the rate, bandwidth and auto entries run through the
-  // derivation; the receive-chain entries stamp the stale samples (§3); the oversampling and GFIR entries are applied
+  // The receive-control writes: the rate, bandwidth and auto entries run through the
+  // derivation; the receive-chain entries stamp the stale samples; the oversampling and GFIR entries are applied
   // after the derivation in the same write.
   [[nodiscard]] device::WriteResult write_sample_rate(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_bandwidth(std::size_t index, device::Value const &value, WriteState &state);
@@ -285,14 +285,15 @@ private:
   [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_clock_source(device::Value const &value);
   [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
-  // The result filling of the Q7f entries after the derivation and the receive-chain writes (read_write.cpp).
+  // The result filling of the rate, bandwidth and auto entries after the derivation and the receive-chain writes
+  // (read_write.cpp).
   void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                          std::string const &derive_error) const;
   void fill_bandwidth_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                               std::string const &derive_error) const;
   void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
   void apply_receive_chain(WriteState &state, std::vector<device::WriteResult> &results);
-  // The derivation of §3b and the result filling that follows the entries (read_write.cpp).
+  // The derivation and the result filling that follows the entries (read_write.cpp).
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                            std::string const &derive_error) const;
@@ -306,23 +307,23 @@ private:
   void average_frame(std::vector<float> &values);
   [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap);
   [[nodiscard]] device::Frame make_trace_frame(std::size_t count, bool gap);
-  // The block's FFT magnitude in dBFS (§3): window, radix-2, fft-shift — the front half of the trace frame, shared with
+  // The block's FFT magnitude in dBFS: window, radix-2, fft-shift — the front half of the trace frame, shared with
   // the zero-span sweep's envelope.
   [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count);
-  // The blocks one zero-span sweep accumulates: the sweep time in blocks of the current rate and FFT size (§3).
+  // The blocks one zero-span sweep accumulates: the sweep time in blocks of the current rate and FFT size.
   [[nodiscard]] std::size_t zero_span_blocks() const;
-  // One fresh block's delivery of the zero-span run (§3): its level at the center feeds the sweep's envelope, and at the
+  // One fresh block's delivery of the zero-span run: its level at the center feeds the sweep's envelope, and at the
   // sweep's end the frame goes out and the accumulation restarts.
   void accumulate_zero_span(device::Sink &sink, std::size_t count, bool gap);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
-  // One stepped sweep's block read (§3): the stop is seen between the reads, the stale samples dropped. The sample count
+  // One stepped sweep's block read: the stop is seen between the reads, the stale samples dropped. The sample count
   // on success; `dropped` says a stop ended the read; the error carries readStream's failure.
   [[nodiscard]] device::Result<std::size_t> read_step_block(device::Sink &sink, bool &dropped);
-  // The stop's end of a run (§4.5): close ends it with the cancellation, idle stops the hardware stream, pause keeps it
+  // The stop's end of a run: close ends it with the cancellation, idle stops the hardware stream, pause keeps it
   // running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
   [[nodiscard]] SweepPlan sweep_plan() const;
-  // One step of the sweep (§3b step 8): its LO placed outside the sub-window, the block read and its FFT cropped to the
+  // One step of the sweep: its LO placed outside the sub-window, the block read and its FFT cropped to the
   // sub-window, appended to the frame's bins, the step's progress to the sink. `dropped` says a stop ended the step; the
   // error carries set_frequency's or the read's failure.
   [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink,
@@ -331,12 +332,12 @@ private:
 
   std::unique_ptr<Soapy> sdr;
 
-  // The RX wire format this device sets up (§6d); the CS16 path converts the module's int16 blocks by cs16_full_scale.
+  // The RX wire format this device sets up; the CS16 path converts the module's int16 blocks by cs16_full_scale.
   std::string stream_format;
   bool cs16 = false;
-  std::string driver; // the SoapySDR driver the device was made with; it selects max_input_level (§4)
+  std::string driver; // the SoapySDR driver the device was made with; it selects max_input_level
 
-  // identity and ranges, read at open (§2c)
+  // identity and ranges, read at open
   std::string driver_key;
   std::string hardware_key;
   std::string serial;
@@ -364,7 +365,7 @@ private:
   std::map<std::string, double> element_gains; // by device element name
   std::string antenna;
 
-  // Q7f: the receive controls the device carries (§4), read back at open and by read (§2c step 5)
+  // the receive controls the device carries, read back at open and by read
   bool has_dc_offset_mode = false;   // the device's DC offset mode (Lime, through SoapySDR)
   bool dc_offset_mode_auto = false;  // its value: true = automatic
   bool has_dc_offset = false;        // the device's manual DC offset (Lime)
@@ -373,96 +374,96 @@ private:
   std::complex<double> iq_balance{}; // its value
   bool has_gain_mode = false;        // the Pluto's gain mode (AGC) through the module
   bool gain_mode_auto = false;       // its value
-  bool has_clocking = false;         // the Lime's clocking parameters (§4)
+  bool has_clocking = false;         // the Lime's clocking parameters
   std::vector<std::string> clock_sources;
   std::string clock_source;
   double reference_clock_rate_hz = 0;
-  double master_clock_rate_hz = 0;   // the device's master clock rate, read-only (§4)
+  double master_clock_rate_hz = 0;   // the device's master clock rate, read-only
   bool has_oversampling = false;     // the Lime's OVERSAMPLING setting
   std::int64_t oversampling = 0;     // its value, 0 = auto
   bool has_gfir = false;             // the Lime's GFIR settings
   bool gfir_on = false;              // the current ENABLE_GFIR_LPF state
-  bool has_calibrate_rx = false;     // the device carries the CALIBRATE setting (the Lime; §2b)
-  // the libiio rows (Pluto over ip:, §6f): each present when its attribute reads at open
+  bool has_calibrate_rx = false;     // the device carries the CALIBRATE setting (the Lime)
+  // the libiio rows (Pluto over ip:): each present when its attribute reads at open
   bool pluto_dc_offset_mode = false;  // the Pluto's DC offset tracking, through bb_dc_offset_tracking_en
   bool bb_dc_offset_tracking = false; // its value
-  std::optional<bool> iq_tracking;    // the libiio quadrature_tracking_en value; nothing when the attribute is absent (§6f)
+  std::optional<bool> iq_tracking;    // the libiio quadrature_tracking_en value; nothing when the attribute is absent
   bool freq_correction_present = false; // the libiio xo_correction exists
-  double freq_correction_value = 0;     // its value, in the attribute's own unit (§7)
-  bool rssi_present = false;          // the libiio rssi of ad9361-phy voltage0 exists (§7)
+  double freq_correction_value = 0;     // its value, in the attribute's own unit
+  bool rssi_present = false;          // the libiio rssi of ad9361-phy voltage0 exists
   std::optional<double> rssi;          // its value, none until read
-  bool agc_libiio = false;             // the libiio gain_control_mode exists (ip:): all four choices (§6f)
+  bool agc_libiio = false;             // the libiio gain_control_mode exists (ip:): all four choices
   std::string agc_mode = "manual";     // the libiio gain_control_mode value, over ip:
-  // the autos (§3b step 4): on, the derivation picks the rate and the bandwidth; off, the fixed values are the settings
+  // the autos: on, the derivation picks the rate and the bandwidth; off, the fixed values are the settings
   bool sample_rate_auto = true;
   bool bandwidth_auto = true;
   double fixed_sample_rate = 0; // the fixed rate while the auto is off
   double fixed_bandwidth = 0;   // the fixed bandwidth while the auto is off
-  // the libiio context info the module's getHardwareInfo carries (§6a)
+  // the libiio context info the module's getHardwareInfo carries
   std::optional<std::string> hw_serial;
   std::optional<std::string> fw_version;
-  // the sensors (§4) and their poll (§3a)
+  // the sensors and their poll
   std::vector<Sensor> sensors;
   // the last poll's host time; the minimum marks "never polled", so the first acquire's poll is due whatever the clock
   std::chrono::steady_clock::time_point last_sensor_poll = std::chrono::steady_clock::time_point::min();
-  device::Clock const *clock = nullptr; // the host clock of the sensor poll (§4.3)
+  device::Clock const *clock = nullptr; // the host clock of the sensor poll
 
-  // the sweep window and the RBW, plugin-side; the LO, the rate and the FFT size derive from them (§3b)
+  // the sweep window and the RBW, plugin-side; the LO, the rate and the FFT size derive from them
   double center_hz = default_frequency_hz;
   double span_hz = default_span_hz;
-  double rbw_target_hz = default_rbw_hz; // the requested RBW; the value reads back as the resolved one (§3b step 5)
-  double sweep_time_s = default_sweep_time_s; // the zero-span sweep's length (§4); it shapes the zero-span frame only
+  double rbw_target_hz = default_rbw_hz; // the requested RBW; the value reads back as the resolved one
+  double sweep_time_s = default_sweep_time_s; // the zero-span sweep's length; it shapes the zero-span frame only
 
-  // the display values, plugin-side (§4)
+  // the display values, plugin-side
   double ref_level = default_ref_level_dbfs;
   double display_range = default_display_range_db;
 
-  // the derived FFT size and the trace window (§4)
+  // the derived FFT size and the trace window
   std::int64_t fft_size = 0;
   Window window = Window::rectangle;
-  bool stepped = false; // the window is wider than one capture and is swept in LO steps (§3b step 8)
+  bool stepped = false; // the window is wider than one capture and is swept in LO steps
 
-  // the trace settings, plugin-side (§3): the point count, the detector, the trace mode and the average count
+  // the trace settings, plugin-side: the point count, the detector, the trace mode and the average count
   std::int64_t points = default_sweep_points;
   std::string detector = "peak";
   std::string trace_mode = "clear_write";
   std::int64_t average_count = 10;
 
-  // the hold and average state, restarted with the settings sequence or a mode write (§3)
+  // the hold and average state, restarted with the settings sequence or a mode write
   std::uint64_t held_sequence = 0;
   std::vector<double> max_hold;
   std::vector<double> min_hold;
   std::deque<std::vector<double>> power_ring; // the last average_count frames' power, for the average mode
 
-  // the zero-span sweep's accumulated block levels and the gap seen in them (§3); both restart with the settings sequence
+  // the zero-span sweep's accumulated block levels and the gap seen in them; both restart with the settings sequence
   std::vector<float> zero_span_levels;
   bool zero_span_gap = false;
 
-  // the clipping flags of §3: the last read block's, and the ones the zero-span and the stepped sweeps accumulate over
+  // the clipping flags: the last read block's, and the ones the zero-span and the stepped sweeps accumulate over
   // their blocks; a frame made from a clipped block carries `overload`.
   bool block_clipped = false;
   bool zero_span_clipped = false;
   bool step_clipped = false;
 
-  // the stream and its buffers, reused across frames (§3)
+  // the stream and its buffers, reused across frames
   void *stream = nullptr;
   bool stream_active = false;
   std::size_t read_block = 0; // samples read per read_stream call, == fft_size
   std::vector<std::complex<float>> read_buffer;
-  std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16 (§6d)
+  std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16
   std::vector<std::complex<float>> fft_buffer;
-  std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once (§3)
+  std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once
   double window_gain = 1.0;               // the sum of window_coefficients, the trace's normalisation
 
   std::uint64_t settings_sequence = 1;
   std::uint64_t stream_sequence = 0; // the settings sequence the current iq run started under
   double iq_time_s = 0;              // x position of the next iq block, in s from the stream start
   bool gap_pending = false;
-  double last_trace_s = -trace_min_interval_s; // stream time of the last trace frame (§3)
+  double last_trace_s = -trace_min_interval_s; // stream time of the last trace frame
   long long expected_time_ns = 0;              // the stream time the next block should start at
   bool have_stream_time = false;               // the driver reports a stream time
-  long long stale_before_ns = 0;               // drop the blocks before this stream time (after a settings write, §3)
-  device::Values provenance;                   // the shapes_data values of the current settings sequence, built once (§3)
+  long long stale_before_ns = 0;               // drop the blocks before this stream time (after a settings write)
+  device::Values provenance;                   // the shapes_data values of the current settings sequence, built once
   bool provenance_valid = false;
 
   device::Schema built_schema;

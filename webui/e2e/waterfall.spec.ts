@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { hideWaterfall, openAndTakeControl, openGroup, showWaterfall } from "./helpers";
 
-// The waterfall of doc/webui.md#screens on the sim's spectrum stream. Every wait stays within 10 s.
+// The waterfall on the sim's spectrum stream. Every wait stays within 10 s.
 
 test("the waterfall switch shows the canvas, fills it with rows, hides it and is remembered", async ({ page }) => {
   await openAndTakeControl(page);

@@ -4,7 +4,7 @@ import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
 /**
- * Builds a decoded frame as the sim's spectrum frames carry it (doc/plugins/sim.md): one channel, a grid x axis.
+ * Builds a decoded frame as the sim's spectrum frames carry it: one channel, a grid x axis.
  *
  * @param header the header fields that differ from the defaults below
  * @param channels the channels of the frame
@@ -171,7 +171,7 @@ describe("levelAxis", () => {
 });
 
 describe("stableLevelAxis", () => {
-  /** One frame's plot data: the series values of doc/webui.md#screens' fallback axis. */
+  /** One frame's plot data: the series values of the fallback axis. */
   function data(values: number[]): PlotData {
     return {
       x: Float64Array.from(values.map((_, index) => 96e6 + index)),

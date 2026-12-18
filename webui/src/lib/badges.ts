@@ -1,8 +1,8 @@
 /**
- * The badge state machine of doc/webui.md#screens: one stream's frames feed it, and it shows the `OVLD` badge while
+ * The badge state machine: one stream's frames feed it, and it shows the `OVLD` badge while
  * the newest frame carries `overload` and for 1 s after, and the `input_warning` badge the same way, so a flickering
  * flag is still seen. The state is emitted only when it changes. The `limits` and `ripple` verdicts of the newest
- * frame's `measure` header show without a hold (doc/measurement.md#limit-lines).
+ * frame's `measure` header show without a hold.
  */
 
 import type { LimitsReport, RippleReport } from "./measure";
@@ -15,7 +15,7 @@ export interface InputBadge {
   max: number;
 }
 
-/** What a plot shows in its top-left corner (doc/webui.md#screens). */
+/** What a plot shows in its top-left corner. */
 export interface BadgeState {
   overload: boolean;
   input: InputBadge | null;
@@ -27,7 +27,7 @@ export interface BadgeState {
 /** No badges at all. */
 export const no_badges: BadgeState = { overload: false, input: null, limits: null, ripple: null, gated: null };
 
-/** The hold of doc/webui.md#screens: a badge stays this long after the last frame that carried its flag. */
+/** The hold of a badge: it stays this long after the last frame that carried its flag. */
 export const badge_hold_ms = 1000;
 
 // Two input badges are the same when their state, level and max are equal.

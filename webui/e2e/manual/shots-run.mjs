@@ -1,12 +1,15 @@
-// The W4b design screenshots, run by hand (not part of CTest, like manual/p5l.ts): starts `rfb serve` on its own port,
-// drives headless Chromium through the four scenes at both resolutions and writes the PNGs into the task's scratch dir.
+// The design screenshots, run by hand (not part of CTest): starts `rfb serve` on its own port,
+// drives headless Chromium through the four scenes at both resolutions and writes the PNGs into the shot directory
+// (SHOT_DIR, build/webui-shots under the repository root by default).
+import { mkdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { chromium } from "@playwright/test";
 
 const rfb = process.env.RFBENCH_RFB ?? new URL("../../../build/native-linux/Debug/rfb", import.meta.url).pathname;
 const webui = process.env.RFBENCH_WEBUI_DIR ?? new URL("../../../build/native-linux/Debug/webui", import.meta.url).pathname;
 const port = Number(process.env.SHOTS_PORT ?? 18950);
-const out = "/home/jmacheta/Dokumenty/strata/agents/w4b/shots";
+const out = process.env.SHOT_DIR ?? new URL("../../../build/webui-shots", import.meta.url).pathname;
+mkdirSync(out, { recursive: true });
 const base = `http://127.0.0.1:${port}`;
 
 const server = spawn(rfb, ["serve", "--port", String(port), "--webui", webui], { stdio: "ignore" });

@@ -31,36 +31,36 @@ using std::views::iota;
 using SteadyTime = std::chrono::steady_clock::time_point;
 
 constexpr double two_pi = 6.283185307179586; // 2 * pi, M_PI is not standard
-// One timed-wait slice: every wait checks stop_requested() at least this often, in real time (§4.1).
+// One timed-wait slice: every wait checks stop_requested() at least this often, in real time.
 constexpr auto wait_slice = std::chrono::milliseconds(10);
-// A sweep longer than this on the clock is deaf and reports busy (sim.md).
+// A sweep longer than this on the clock is deaf and reports busy.
 constexpr double busy_report_s = 2.0;
 // A sweep is never shorter than this on the clock.
 constexpr double min_sweep_s = 0.010;
 // The shortest real-time slice an IQ block waits in.
 constexpr auto iq_slice = std::chrono::milliseconds(2);
-// The IQ block size in samples (sim.md).
+// The IQ block size in samples.
 constexpr std::uint32_t iq_block_samples = 4096;
-// The top of the tuning range every frequency is clamped to (sim.md, device model §4.2).
+// The top of the tuning range every frequency is clamped to.
 constexpr double max_frequency_hz = 6e9;
-// The sweep-points range of sweep.points (sim.md).
+// The sweep-points range of sweep.points.
 constexpr std::int64_t min_sweep_points = 11;
 constexpr std::int64_t max_sweep_points = 10001;
-// The sweep-time range of sweep_time (sim.md).
+// The sweep-time range of sweep_time.
 constexpr double min_sweep_time_s = 0.01;
 constexpr double max_sweep_time_s = 600.0;
-// The display-range range of display.range (sim.md).
+// The display-range range of display.range.
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
-// The ENBW ratio the noise floor uses and enbw_ratio reports (sim.md).
+// The ENBW ratio the noise floor uses and enbw_ratio reports.
 constexpr double enbw_ratio = 1.065;
-// The maximum safe input level max_input_level reports (sim.md): a plugin-side constant, so that the server and e2e
-// tests reach the input warning of measurement.md#input-warning.
+// The maximum safe input level max_input_level reports: a plugin-side constant, so that the server and e2e
+// tests reach the input warning.
 constexpr double max_input_level_dbm = 20.0;
-// A frame carries overload while the tone's level stands more than this above the reference level in dBm (sim.md).
+// A frame carries overload while the tone's level stands more than this above the reference level in dBm.
 constexpr double overload_margin_db = 10.0;
 
-// The device mode; a change of it changes the schema (sim.md).
+// The device mode; a change of it changes the schema.
 enum class Mode { analyzer, generator, iq };
 
 inline std::string mode_name(Mode mode) {
@@ -85,7 +85,7 @@ inline Mode mode_from(std::string_view name) {
   return Mode::analyzer;
 }
 
-// The RBW ladder of the simulator: 1-3-10 steps from 10 Hz to 3 MHz (sim.md).
+// The RBW ladder of the simulator: 1-3-10 steps from 10 Hz to 3 MHz.
 inline std::vector<double> const &rbw_ladder() {
   static std::vector<double> const values = [] {
     std::vector<double> ladder;
@@ -98,10 +98,10 @@ inline std::vector<double> const &rbw_ladder() {
   return values;
 }
 
-// The sample-rate choices of iq mode (sim.md).
+// The sample-rate choices of iq mode.
 inline const std::vector<double> iq_sample_rates = {1e6, 2e6, 4e6};
 
-// A level in the sim's unit back to dBm and a dBm level into the unit (sim.md): 0 dBm is 223.6 mV at 50 Ω, so
+// A level in the sim's unit back to dBm and a dBm level into the unit: 0 dBm is 223.6 mV at 50 Ω, so
 // dBµV = dBm + 106.99, dBmV = dBm + 46.99, V and W linear.
 inline double to_dbm(std::string_view unit, double value) {
   if (unit == "dBµV") {
@@ -135,7 +135,7 @@ inline double from_dbm(double dbm, std::string_view unit) {
   return dbm;
 }
 
-// The noise floor in dBm: -174 + 10 log10(RBW * ENBW) + 10 dB noise figure (sim.md).
+// The noise floor in dBm: -174 + 10 log10(RBW * ENBW) + 10 dB noise figure.
 inline double noise_floor_dbm(double rbw_hz) {
   return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0;
 }
@@ -155,7 +155,7 @@ struct WindowPlan {
   bool rejected = false;
 };
 
-// What a read or a write must know about an id in the current mode (the sim.md parameter table, values.cpp).
+// What a read or a write must know about an id in the current mode (the parameter table, values.cpp).
 struct IdInfo {
   device::Type type = device::Type::real;
   bool exists = false;
@@ -175,7 +175,7 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
 [[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop);
 
 /**
- * The S-parameters of the simulated network analyzer's device under test, a band-pass filter at 2.45 GHz (sim.md).
+ * The S-parameters of the simulated network analyzer's device under test, a band-pass filter at 2.45 GHz.
  *
  * @param frequency_hz the stimulus frequency
  *
@@ -183,7 +183,7 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
  */
 [[nodiscard]] std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz);
 
-// One simulated device. Every method runs on the runner's one thread; no locks inside (§4.1).
+// One simulated device. Every method runs on the runner's one thread; no locks inside.
 class SimDevice final : public device::Device {
 public:
   /**
@@ -202,7 +202,7 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // The values a running sweep was taken under; its frame reports them as provenance (§6.2).
+  // The values a running sweep was taken under; its frame reports them as provenance.
   struct Sweep {
     bool running = false;
     SteadyTime end{};
@@ -215,7 +215,7 @@ private:
     bool rbw_auto = true;
     std::string detector;
     std::string trace_mode;
-    std::string unit; // the level symbol the frame's numbers come in (sim.md)
+    std::string unit; // the level symbol the frame's numbers come in
     bool trace2 = false;
     double tone_hz = 0;
     double tone_dbm = 0;
@@ -226,7 +226,7 @@ private:
   };
 
   /**
-   * Builds the schema for one mode; it reads no device state beyond the current settings (§7).
+   * Builds the schema for one mode; it reads no device state beyond the current settings.
    *
    * @param mode the mode whose parameters, actions and stream the device has now
    *
@@ -249,7 +249,7 @@ private:
   [[nodiscard]] device::Frame make_frame(Sweep const &sweep);
 
   /**
-   * Delivers the finished sweep's frame and announces the busy state of the next one (sim.md, §4.5).
+   * Delivers the finished sweep's frame and announces the busy state of the next one.
    *
    * @param sink where the frame and the busy states go
    *
@@ -258,7 +258,7 @@ private:
   bool deliver_sweep(device::Sink &sink);
 
   /**
-   * One channel's raw trace as the frame carries it: the device's trace mode applied (sim.md).
+   * One channel's raw trace as the frame carries it: the device's trace mode applied.
    *
    * @param sweep the settings the trace was taken under
    * @param channel_index the channel's slot in the hold buffers
@@ -270,7 +270,7 @@ private:
   [[nodiscard]] std::vector<double> processed_trace(Sweep const &sweep, std::size_t channel_index,
                                                     std::size_t channel_count, std::vector<double> raw);
 
-  /** Delivers IQ blocks at the real sample rate until a stop is requested; the analyzer loop's counterpart (§4.5). */
+  /** Delivers IQ blocks at the real sample rate until a stop is requested; the analyzer loop's counterpart. */
   [[nodiscard]] device::Result<void> acquire_iq(device::Sink &sink);
 
   /**
@@ -300,7 +300,7 @@ private:
 
   /**
    * Applies one change entry with the dispatch write runs: the mode switch, a real with its coercion and clamping, a
-   * window entry, an integer, a boolean, a choice (sim.md, device model §4.2).
+   * window entry, an integer, a boolean, a choice.
    *
    * @param id the parameter the entry names
    * @param value the value the entry requests
@@ -311,12 +311,12 @@ private:
   [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value,
                                                  WindowPlan const &window);
 
-  // The write of one entry, dispatched by what the entry is (sim.md, device model §4.2): the mode switch, a real with
+  // The write of one entry, dispatched by what the entry is: the mode switch, a real with
   // its coercion and clamping, a window entry, an integer, a boolean, a choice. Each returns what the device did.
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value,
                                                WindowPlan const &window);
-  // The write of one of the three frequencies: outside 0-6 GHz it clamps to the nearest limit (device model §4.2).
+  // The write of one of the three frequencies: outside 0-6 GHz it clamps to the nearest limit.
   [[nodiscard]] device::WriteResult write_frequency(device::Id const &id, device::Value const &value, double wanted);
   [[nodiscard]] device::WriteResult write_window(device::Id const &id, double wanted, WindowPlan const &window);
   [[nodiscard]] device::WriteResult write_integer(device::Id const &id, std::int64_t wanted);
@@ -338,8 +338,8 @@ private:
   std::string trace_mode = "clear_write";
   double sweep_time_s = 0; // resolved by recompute_derived() from span and RBW when sweep_time_auto
   bool sweep_time_auto = true;
-  double ref_level = -20;        // top of the display's level axis, in unit; plugin-side, shapes no data (sim.md)
-  std::string unit = "dBm";      // the level unit (sim.md); a write of it is a schema change
+  double ref_level = -20;        // top of the display's level axis, in unit; plugin-side, shapes no data
+  std::string unit = "dBm";      // the level unit; a write of it is a schema change
   double display_range_db = 100; // level span from the reference level down; plugin-side
   bool trace2 = false;
   bool continuous = true;
@@ -354,7 +354,7 @@ private:
   double iq_sample_rate_hz = 1e6;
   std::int64_t iq_overflow_every = 0;
   // bookkeeping
-  std::uint64_t settings_sequence = 1; // increments on every shapes_data change (§6.1)
+  std::uint64_t settings_sequence = 1; // increments on every shapes_data change
   std::uint64_t sweeps_done = 0;       // device_sweep_count
   Sweep pending;                       // the sweep in progress or finished and not yet delivered
   bool armed_once = false;             // single_sweep armed one sweep

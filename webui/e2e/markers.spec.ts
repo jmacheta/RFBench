@@ -1,7 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// W4b: the Markers chip and the plot's markers (doc/webui.md#layer-2): "+ Add marker" with the server's chain rule —
+// The Markers chip and the plot's markers: "+ Add marker" with the server's chain rule —
 // three markers landing on three different peaks —, a marker's section with its kind, trace, delta reference, track and
 // peak functions, "Clear all", the drag (an 8 px hit area, the cursor showing it, a dragged tracking marker turning
 // fixed), the keyboard, the noise marker, the Marker → Center write, and the corner's empty state without a marker.
@@ -42,7 +42,7 @@ const markers = (page: Page): Locator => page.getByRole("group", { name: "Marker
 const tile = (page: Page, index = 1): Locator => page.locator("section.tile").nth(index - 1);
 const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-/** One marker's line in the plot's readout corner (doc/webui.md#layer-2). */
+/** One marker's line in the plot's readout corner. */
 const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 /** One marker section of the chip. */
 const sect = (page: Page, id: string): Locator => markers(page).locator(`.sect[data-marker="${id}"]`);
@@ -208,7 +208,7 @@ test("a drag grabs a tracking marker within 8 px and turns its tracking off", as
 
 test("the corner lists every marker, one aligned line each, and shows nothing without one", async ({ page }) => {
   await openMarkers(page);
-  // W4a leftover: the corner shows nothing while no marker is on — no "no marker" box.
+  // The corner shows nothing while no marker is on — no "no marker" box.
   await expect(page.getByTestId("readout-corner")).toHaveCount(0);
   await clickPlot(page, plot(page), 0.35);
   await plot(page).focus();
@@ -216,7 +216,7 @@ test("the corner lists every marker, one aligned line each, and shows nothing wi
   await page.keyboard.press("n"); // M3 at the active marker
   const corner = page.getByTestId("readout-corner").first();
   await expect(corner.locator("[data-marker]")).toHaveCount(3);
-  // Each line carries the name, the x with its unit and the level with its unit (doc/webui.md#layer-2).
+  // Each line carries the name, the x with its unit and the level with its unit.
   await expect(corner.locator('[data-marker="M1"]')).toContainText("MHz");
   await expect(corner.locator('[data-marker="M1"]')).toContainText("dBm");
   // The active marker's line stands out.
@@ -260,7 +260,7 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   const device = await openMarkers(page);
   await controlWrite(server, device, [["detector", "sample"]]);
   // A server trace averaging the device's channel: the layer-2 average narrows the noise, and averaging in power needs
-  // no averaging domain in the provenance, which the device's own average lacks (doc/measurement.md#noise-marker).
+  // no averaging domain in the provenance, which the device's own average lacks.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
   await tracesSection(page, 2).locator(".shexpand").click();
@@ -293,7 +293,7 @@ test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survi
   await expect(corner.locator('[data-marker="M1"] .u').nth(1)).toContainText("∠"); // the complex value as magnitude and phase
 
   // A drag from the marker's own drawn point moves it and keeps the x window, and a drag zoom of the VNA plot survives
-  // the frames that follow, as on the trace view (doc/webui.md#vna-views).
+  // the frames that follow, as on the trace view.
   const before = (await plot.getAttribute("data-x-min")) ?? "";
   const beforeMax = (await plot.getAttribute("data-x-max")) ?? "";
   const box = (await plot.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };

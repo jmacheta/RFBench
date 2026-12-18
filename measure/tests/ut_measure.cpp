@@ -1,4 +1,4 @@
-// Unit tests of layer 2 (doc/measurement.md): the power average, the max/min hold with its restart and sweep counter, the
+// Unit tests of layer 2: the power average, the max/min hold with its restart and sweep counter, the
 // markers on synthetic traces, and the settings check.
 
 #include <algorithm>
@@ -868,7 +868,7 @@ TEST(Measure, AMarkerOnAnEmptyMemoryIsNotFound) {
 
 TEST(Measure, TheMemoryFieldsAreCheckedAndTheOldSettingsStillLoad) {
   std::vector<device::Id> const channels{"trace[1]"};
-  Settings const old = mode(TraceMode::clear_write); // no memory_math, no marker trace: a settings object saved before Q6
+  Settings const old = mode(TraceMode::clear_write); // no memory_math, no marker trace: a settings object from before those fields
   EXPECT_FALSE(rfbench::measure::check(old, channels).has_value());
   Settings bad_math = mode(TraceMode::clear_write);
   bad_math.memory_math = "M1";
@@ -902,7 +902,7 @@ std::shared_ptr<Frame const> two_channel_frame(std::vector<float> first, std::ve
 }
 
 TEST(Measure, TwoTracesOnOneSourceDeliverClearWriteAndMaxHold) {
-  // The cheap way of doc/measurement.md#traces: the device delivers trace[1] once, layer 2 computes both results.
+  // The cheap way: the device delivers trace[1] once, layer 2 computes both results.
   Settings settings;
   settings.traces[1].mode = TraceMode::max_hold;
   Processor processor{settings};
@@ -1087,7 +1087,7 @@ TEST(Measure, ATraceSettingThatBreaksARuleIsRefused) {
 }
 
 TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
-  // The frozen result cannot ride a frame of another point count: every channel holds x.count values (protocol.md).
+  // The frozen result cannot ride a frame of another point count: every channel holds x.count values.
   Processor processor{mode(TraceMode::average, 2)};
   std::ignore = processor.process(frame({-10}, "dBm", 1), schema(), 1);
   ASSERT_TRUE(processor.process(frame({-20}, "dBm", 2), schema(), 1).has_value());
@@ -1103,7 +1103,7 @@ TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
 }
 
 TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
-  // trace[2] carries its own `detector` parameter (rsa.md §4): the noise marker on it reads that channel's detector,
+  // trace[2] carries its own `detector` parameter: the noise marker on it reads that channel's detector,
   // and the stream's `detector` stays trace[1]'s.
   device::Schema schema;
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
@@ -1135,7 +1135,7 @@ TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
 }
 
 TEST(Measure, AReferenceThatNamesNoEarlierMarkerIsRefused) {
-  // doc/protocol.md#layer-2: `reference` is the id of an earlier marker.
+  // `reference` is the id of an earlier marker.
   std::vector<device::Id> const channels{"trace[1]"};
   Settings reference = mode(TraceMode::clear_write);
   reference.markers = {marker("m1", MarkerKind::peak, "", 3, "m9")};
@@ -1143,7 +1143,7 @@ TEST(Measure, AReferenceThatNamesNoEarlierMarkerIsRefused) {
 }
 
 TEST(Measure, AnXMarkerWithANonFiniteXIsRefused) {
-  // doc/protocol.md#layer-2: `x` is a number, needed by the x and noise markers.
+  // `x` is a number, needed by the x and noise markers.
   std::vector<device::Id> const channels{"trace[1]"};
   Settings infinite = mode(TraceMode::clear_write);
   MarkerSpec x_marker = marker("m1", MarkerKind::x);
@@ -1153,7 +1153,7 @@ TEST(Measure, AnXMarkerWithANonFiniteXIsRefused) {
 }
 
 TEST(Measure, APeakRightOfTheHighestPeakAndPeakLeftOfTheLowestEdgeAreNotFound) {
-  // doc/measurement.md#markers: peak_right and peak_left are not found when no peak is left on their side.
+  // peak_right and peak_left are not found when no peak is left on their side.
   auto const falling = markers(frame({-10, -20, -30}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_right, "m1")});
   EXPECT_TRUE(falling[0].found);
   EXPECT_FALSE(falling[1].found);
@@ -1163,7 +1163,7 @@ TEST(Measure, APeakRightOfTheHighestPeakAndPeakLeftOfTheLowestEdgeAreNotFound) {
 }
 
 TEST(Measure, AMarkerOfAMarkerThatIsNotFoundIsNotFound) {
-  // doc/measurement.md#markers: a marker whose of is not found is not found either.
+  // a marker whose of is not found is not found either.
   MarkerSpec outside = marker("m1", MarkerKind::x);
   outside.x = 1e9; // beyond the frame's x range of 0..2 Hz
   // The frame rises to the right, so a search from x = 0 would find its peak at x = 2.
@@ -1173,7 +1173,7 @@ TEST(Measure, AMarkerOfAMarkerThatIsNotFoundIsNotFound) {
 }
 
 TEST(Measure, AMarkerOfAnotherChannelIsNotFound) {
-  // doc/measurement.md#markers: an of that resolves to another channel is not found.
+  // an of that resolves to another channel is not found.
   auto both = std::make_shared<Frame>(*frame({-10, -20, -30}));
   both->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm", .data = std::vector<float>{-30, -20, -10}});
   MarkerSpec first = marker("m1", MarkerKind::peak);
@@ -1186,7 +1186,7 @@ TEST(Measure, AMarkerOfAnotherChannelIsNotFound) {
 }
 
 TEST(Measure, AVoltChannelSearchesInDecibels) {
-  // doc/measurement.md#markers: a V unit compares as 20·log10; a drop of 6 dB from 0.45 V is 0.1 V, below 0.25 V.
+  // a V unit compares as 20·log10; a drop of 6 dB from 0.45 V is 0.1 V, below 0.25 V.
   auto const readouts = markers(frame({0.5F, 0.1F, 0.45F}, "V"),
                                 {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")}, std::nullopt, 6);
   ASSERT_TRUE(readouts[0].found);
@@ -1197,7 +1197,7 @@ TEST(Measure, AVoltChannelSearchesInDecibels) {
 }
 
 TEST(Measure, AnIntegerProvenanceValueIsANumber) {
-  // doc/measurement.md#markers: the RBW of the provenance is read as a number whether the device sent it as an integer or a real.
+  // the RBW of the provenance is read as a number whether the device sent it as an integer or a real.
   auto input = std::make_shared<Frame>(*frame({-10, -20, -30}));
   device::Schema tags;
   device::Parameter rbw;
@@ -1213,7 +1213,7 @@ TEST(Measure, AnIntegerProvenanceValueIsANumber) {
 }
 
 TEST(Measure, ANextPeakOfAMarkerOffAPeakSearchesBelowItsLevel) {
-  // doc/measurement.md#markers: when of is not a peak, next_peak takes the first peak below its level.
+  // when of is not a peak, next_peak takes the first peak below its level.
   MarkerSpec at_one = marker("m1", MarkerKind::x);
   at_one.x = 1;
   auto const readouts = markers(frame({-5, -20, -10, -30, -25}), {at_one, marker("m2", MarkerKind::next_peak, "m1")});
@@ -1222,7 +1222,7 @@ TEST(Measure, ANextPeakOfAMarkerOffAPeakSearchesBelowItsLevel) {
 }
 
 TEST(Measure, ANextPeakDoesNotCountAPeakThatRisesAboveItBeforeItFalls) {
-  // doc/measurement.md#markers: a side counts only when the level falls E below the peak before it rises above the peak.
+  // a side counts only when the level falls E below the peak before it rises above the peak.
   auto const readouts = markers(frame({-40, -5, -12, -10, -30}),
                                 {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")}, std::nullopt, 6);
   ASSERT_TRUE(readouts[0].found);
@@ -1230,7 +1230,7 @@ TEST(Measure, ANextPeakDoesNotCountAPeakThatRisesAboveItBeforeItFalls) {
 }
 
 TEST(Measure, APeakRightIsTheNearestPeakThatStandsOut) {
-  // doc/measurement.md#markers: peak_right is the local maximum nearest to the right of of's x that stands out.
+  // peak_right is the local maximum nearest to the right of of's x that stands out.
   MarkerSpec at_zero = marker("m1", MarkerKind::x);
   at_zero.x = 0;
   auto const readouts = markers(frame({-30, -10, -30, -5, -30}), {at_zero, marker("m2", MarkerKind::peak_right, "m1")}, std::nullopt, 6);
@@ -1239,7 +1239,7 @@ TEST(Measure, APeakRightIsTheNearestPeakThatStandsOut) {
 }
 
 TEST(Measure, AMarkerNamingAChannelReadsTheFirstDeliveredChannelWithThatId) {
-  // doc/measurement.md#markers: a channel given on a marker selects the first delivered channel with that id.
+  // a channel given on a marker selects the first delivered channel with that id.
   Settings settings;
   settings.traces[1].mode = TraceMode::average;
   settings.traces[1].count = 2;
@@ -1261,7 +1261,7 @@ TEST(Measure, AMarkerNamingAChannelReadsTheFirstDeliveredChannelWithThatId) {
 }
 
 TEST(Measure, ASecondTrackingPeakOnOneTraceChainsToTheFirst) {
-  // doc/measurement.md#markers: the first tracking peak stays, each further one becomes a next_peak of the one before
+  // the first tracking peak stays, each further one becomes a next_peak of the one before
   // it in the chain; the chain never touches the delta reference.
   Settings settings;
   settings.markers = {marker("M1", MarkerKind::peak), marker("M2", MarkerKind::peak), marker("M3", MarkerKind::peak)};
@@ -1394,7 +1394,7 @@ TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
 }
 
 TEST(Measure, AnOffMarkerCarriesNoReadout) {
-  // doc/measurement.md#markers: an off marker is not evaluated; the on one beside it still reads.
+  // an off marker is not evaluated; the on one beside it still reads.
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec off = marker("M1", MarkerKind::peak);
   off.enabled = false;
@@ -1409,7 +1409,7 @@ TEST(Measure, AnOffMarkerCarriesNoReadout) {
 }
 
 TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
-  // doc/measurement.md#markers: an off marker carries no readout, but a marker that places relative to it still
+  // an off marker carries no readout, but a marker that places relative to it still
   // resolves it on the frame — the on marker keeps its place below the off one's peak.
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec off = marker("M1", MarkerKind::peak);
@@ -1428,7 +1428,7 @@ TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
   EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
 }
 
-// A frame of one dBm channel whose provenance carries the RBW the measurements need (doc/measurement.md#measurements).
+// A frame of one dBm channel whose provenance carries the RBW the measurements need.
 std::shared_ptr<Frame const> measured(std::vector<float> values, double start = 0, double stop = 0) {
   return frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1000.0}});
 }
@@ -1440,13 +1440,12 @@ Settings measured_settings(rfbench::measure::MeasurementSpec spec) {
   return settings;
 }
 
-// The RBW caveat every zero-span result carries (doc/measurement.md#measurements).
+// The RBW caveat every zero-span result carries.
 constexpr char const *zero_span_caveat =
     "the envelope is the level filtered by the RBW and read by the channel's detector;"
     " rise and fall faster than about 1/RBW are not resolved";
 
-// A zero-span frame: one real channel on the time axis from 0 to stop in s, with the RBW in the provenance
-// (doc/device_model.md §6 "Zero span").
+// A zero-span frame: one real channel on the time axis from 0 to stop in s, with the RBW in the provenance.
 std::shared_ptr<Frame const> zero_span(std::vector<float> values, double stop = 0, std::string unit = "dBm",
                                        device::Values provenance = {{"rbw", 1000.0}}) {
   auto out = std::make_shared<Frame>();
@@ -1511,7 +1510,7 @@ TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
 }
 
 TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
-  // doc/protocol.md#layer-2: the math names, the trace's own number and the measurement's fields are refused.
+  // the math names, the trace's own number and the measurement's fields are refused.
   Settings settings = mode(TraceMode::clear_write);
   settings.traces[0].math = "T7";
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
@@ -1534,7 +1533,7 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
 }
 
 TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
-  // doc/protocol.md#layer-2: each kind refuses the fields it does not hold within their rules.
+  // each kind refuses the fields it does not hold within their rules.
   Settings settings = mode(TraceMode::clear_write);
   auto const refused = [&settings](rfbench::measure::MeasurementSpec spec) {
     settings.measurement = std::move(spec);
@@ -1587,7 +1586,7 @@ std::pair<device::Schema, std::shared_ptr<Frame const>> cnr_case(std::vector<flo
 
 TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   // Ten points of −100 dBm over 0…9 sum to 10·10⁻¹⁰ = −90 dBm exactly, and the density is it over the 9 Hz wide
-  // window (doc/measurement.md#measurements).
+  // window.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 9})};
   auto const result = processor.process(measured(std::vector<float>(10, -100.0F), 0, 9), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -1600,7 +1599,7 @@ TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
 
 TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   // The main channel 9…11 at −20 dBm and the adjacent bands 5…7 and 13…15 at −40 dBm: three points each side, so
-  // every side's ratio is 10·log10(3·10⁻⁴ / 3·10⁻²) = −20 dBc (doc/measurement.md#measurements).
+  // every side's ratio is 10·log10(3·10⁻⁴ / 3·10⁻²) = −20 dBc.
   std::vector<float> levels(21, -100.0F);
   for (std::size_t const index : {5U, 6U, 7U, 13U, 14U, 15U}) {
     levels[index] = -40.0F;
@@ -1630,7 +1629,7 @@ TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
 
 TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
   // An adjacent channel whose band lies outside the frame's x range carries no power or ratio, and the warning names
-  // its offset (doc/measurement.md#measurements).
+  // its offset.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
       .id = "aclr", .start = 4, .stop = 6, .adjacent = {rfbench::measure::AclrBandSpec{.offset = 20, .bandwidth = 2}}})};
   auto const result = processor.process(measured(std::vector<float>(11, -20.0F), 0, 10), schema(), 1);
@@ -1644,7 +1643,7 @@ TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
 
 TEST(Measure, AnObwInPercentModeFindsTheRectanglesEdges) {
   // The rectangle 4…6 at −10 dBm over a −100 dBm floor: the running sums from both ends reach the 99 % share at the
-  // rectangle's first and last point, so the OBW is 2 Hz wide around x = 5, the span's centre (doc/measurement.md#measurements).
+  // rectangle's first and last point, so the OBW is 2 Hz wide around x = 5, the span's centre.
   std::vector<float> levels(11, -100.0F);
   levels[4] = levels[5] = levels[6] = -10.0F;
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "obw"})};
@@ -1661,7 +1660,7 @@ TEST(Measure, AnObwInPercentModeFindsTheRectanglesEdges) {
 
 TEST(Measure, AnObwInDbDownModeFindsTheRectanglesEdges) {
   // The rectangle 4…6 at −10 dBm with the points 3 and 7 exactly at the 3 dB down threshold: the interpolated edges
-  // are x = 3 and x = 7, the bandwidth 4 Hz (doc/measurement.md#measurements).
+  // are x = 3 and x = 7, the bandwidth 4 Hz.
   std::vector<float> levels(11, -100.0F);
   levels[3] = levels[7] = -13.0F;
   levels[4] = levels[5] = levels[6] = -10.0F;
@@ -1678,7 +1677,7 @@ TEST(Measure, AnObwInDbDownModeFindsTheRectanglesEdges) {
 
 TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
   // The highest point of a falling ramp sits at its first point, so the level never falls 3 dB below it on the left
-  // side: no result and the warning names the side (doc/measurement.md#measurements).
+  // side: no result and the warning names the side.
   std::vector<float> levels;
   levels.reserve(10);
   for (std::size_t index = 0; index < 10; ++index) {
@@ -1694,7 +1693,7 @@ TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
 TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   // A flat −50 dBm floor: the carrier 0…4 sums to 5·10⁻⁵ = −43.01 dBm, the noise band's mean level is −50 dBm and
   // its density with the 1 kHz RBW and no ENBW ratio −80 dBm/Hz; C/N0 = −43.01 + 80 and C/N drops the 4 Hz carrier
-  // bandwidth (doc/measurement.md#measurements).
+  // bandwidth.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
       .id = "cnr", .start = 0, .stop = 4, .noise_offset = 10, .noise_bandwidth = 4})};
@@ -1716,7 +1715,7 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
 
 TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
   // The peak detector has no noise correction: the carrier and the band's power stay, the density, C/N and C/N0 do
-  // not, and the warning names the detector (doc/measurement.md#noise-marker).
+  // not, and the warning names the detector.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "peak");
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
       .id = "cnr", .start = 0, .stop = 4, .noise_offset = 10, .noise_bandwidth = 4})};
@@ -1732,7 +1731,7 @@ TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
 
 TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
   // The noise band centred at x = 102 over the 0…14 span holds no point: the result carries no carrier nor band power,
-  // density, C/N or C/N0, and the warning names the band (doc/measurement.md#measurements).
+  // density, C/N or C/N0, and the warning names the band.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
       .id = "cnr", .start = 0, .stop = 4, .noise_offset = 100, .noise_bandwidth = 4})};
@@ -1747,7 +1746,7 @@ TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
 
 TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
   // The fundamental at x = 10 (−20 dBm) and the harmonics at 20, 30, 40 and 50 at −30, −40, −100 and −100 dBm:
-  // −10, −20, −80 and −80 dBc, and the THD of 10⁻¹ + 10⁻² + 2·10⁻⁸ is 33.166 % or −9.586 dB (doc/measurement.md#measurements).
+  // −10, −20, −80 and −80 dBc, and the THD of 10⁻¹ + 10⁻² + 2·10⁻⁸ is 33.166 % or −9.586 dB.
   std::vector<float> levels(51, -100.0F);
   levels[10] = -20.0F;
   levels[20] = -30.0F;
@@ -1775,7 +1774,7 @@ TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
 
 TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
   // With the span to x = 25 the harmonics at 30, 40 and 50 lie outside it: they are reported as `outside span` with
-  // no level, and the THD sums the one harmonic in the span (doc/measurement.md#measurements).
+  // no level, and the THD sums the one harmonic in the span.
   std::vector<float> levels(26, -100.0F);
   levels[10] = -20.0F;
   levels[20] = -30.0F;
@@ -1792,7 +1791,7 @@ TEST(Measure, AHarmonicOutsideTheSpanIsReportedAndNotGuessed) {
 
 TEST(Measure, NoHarmonicInTheSpanCarriesTheWarning) {
   // The fundamental given at x = 40 over the span to 50: the harmonics 2…5 sit at 80…200, all outside it, so no level
-  // is read, the THD stays out and the warning names the span (doc/measurement.md#measurements).
+  // is read, the THD stays out and the warning names the span.
   std::vector<float> levels(51, -100.0F);
   levels[40] = -20.0F;
   Processor processor{
@@ -1811,7 +1810,7 @@ TEST(Measure, NoHarmonicInTheSpanCarriesTheWarning) {
 
 TEST(Measure, AGivenFundamentalOutsideTheSpanCarriesNoValue) {
   // The fundamental given at x = 40 over the span to 25: the warning names it, the result carries no value and no
-  // harmonic is searched (doc/measurement.md#measurements).
+  // harmonic is searched.
   Processor processor{measured_settings(
       rfbench::measure::MeasurementSpec{.id = "harmonics", .fundamental = 40})};
   auto const result = processor.process(measured(std::vector<float>(26, -100.0F), 0, 25), schema(), 1);
@@ -1825,8 +1824,7 @@ TEST(Measure, AGivenFundamentalOutsideTheSpanCarriesNoValue) {
 
 TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
   // The two highest peaks at x = 10 (−20 dBm) and x = 20 (−25 dBm) over the products at 0 (−50) and 30 (−45): the
-  // lower TOI is −20 + (−20 + 50)/2 = −5 dBm, the upper −25 + (−25 + 45)/2 = −15 dBm and the value their mean
-  // (doc/measurement.md#measurements).
+  // lower TOI is −20 + (−20 + 50)/2 = −5 dBm, the upper −25 + (−25 + 45)/2 = −15 dBm and the value their mean.
   std::vector<float> levels(31, -100.0F);
   levels[0] = -50.0F;
   levels[10] = -20.0F;
@@ -1853,7 +1851,7 @@ TEST(Measure, AtOiFindsTheTwoHighestTonesAndTheProducts) {
 
 TEST(Measure, AGivenTonesReadTheProductsAtTwiceMinusThemselves) {
   // The tones given at 20 and 40: the products are searched at 0 and 60, and the sides follow the tone on their own
-  // frequency (doc/measurement.md#measurements).
+  // frequency.
   std::vector<float> levels(101, -100.0F);
   levels[0] = -50.0F;
   levels[20] = -20.0F;
@@ -1875,7 +1873,7 @@ TEST(Measure, AGivenTonesReadTheProductsAtTwiceMinusThemselves) {
 
 TEST(Measure, AtOiWithBothProductsOutsideTheSpanCarriesNoValue) {
   // The tones at 10 and 90 over the span to 100 put both products at −70 and 170, outside it: the sides are reported
-  // and the value is absent (doc/measurement.md#measurements).
+  // and the value is absent.
   std::vector<float> levels(101, -100.0F);
   levels[10] = -20.0F;
   levels[90] = -25.0F;
@@ -1889,8 +1887,7 @@ TEST(Measure, AtOiWithBothProductsOutsideTheSpanCarriesNoValue) {
 }
 
 TEST(Measure, AToneOutsideTheSpanCarriesNoValue) {
-  // The tone given at 150 over the span to 100: the warning names it and the result carries no value
-  // (doc/measurement.md#measurements).
+  // The tone given at 150 over the span to 100: the warning names it and the result carries no value.
   Processor processor{measured_settings(
       rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 150, .tone2 = 20})};
   auto const result = processor.process(measured(std::vector<float>(101, -20.0F), 0, 100), schema(), 1);
@@ -1900,7 +1897,7 @@ TEST(Measure, AToneOutsideTheSpanCarriesNoValue) {
 }
 
 TEST(Measure, AtOiOnAChannelWithFewerThanTwoPeaksCarriesNoValue) {
-  // One peak only: the two tones cannot be found and the warning says so (doc/measurement.md#measurements).
+  // One peak only: the two tones cannot be found and the warning says so.
   std::vector<float> levels(5, -100.0F);
   levels[1] = -10.0F;
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "toi"})};
@@ -1912,7 +1909,7 @@ TEST(Measure, AtOiOnAChannelWithFewerThanTwoPeaksCarriesNoValue) {
 
 TEST(Measure, APeakTableListsTheHighestPeaksByTheExcursion) {
   // The three peaks of the trace at −10, −20 and −30 dBm, each over a −100 dBm floor, stand out by the 6 dB
-  // excursion; the table keeps the two highest, at the runs' middles (doc/measurement.md#measurements).
+  // excursion; the table keeps the two highest, at the runs' middles.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 2})};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}),
                                         schema(), 1);
@@ -1927,8 +1924,7 @@ TEST(Measure, APeakTableListsTheHighestPeaksByTheExcursion) {
 }
 
 TEST(Measure, APeakTableThresholdLeavesThePeaksAtOrAboveIt) {
-  // The −15 dBm threshold leaves the −10 dBm peak of the trace alone: the other two runs fall below it
-  // (doc/measurement.md#measurements).
+  // The −15 dBm threshold leaves the −10 dBm peak of the trace alone: the other two runs fall below it.
   Processor processor{measured_settings(
       rfbench::measure::MeasurementSpec{.id = "peak_table", .threshold = -15})};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}),
@@ -1941,7 +1937,7 @@ TEST(Measure, APeakTableThresholdLeavesThePeaksAtOrAboveIt) {
 
 TEST(Measure, AThresholdAboveEveryPeakCarriesTheWarning) {
   // The 0 dBm threshold over the −10, −20 and −30 dBm peaks: nothing reaches it, the table stays empty and the
-  // warning names the threshold (doc/measurement.md#measurements).
+  // warning names the threshold.
   Processor processor{
       measured_settings(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 2, .threshold = 0.0})};
   auto const result = processor.process(measured({-100.0F, -10.0F, -10.0F, -100.0F, -20.0F, -20.0F, -100.0F, -30.0F, -100.0F}),
@@ -1953,7 +1949,7 @@ TEST(Measure, AThresholdAboveEveryPeakCarriesTheWarning) {
 }
 
 TEST(Measure, APlainUnitCarriesNotAPowerUnit) {
-  // A channel in no power scale carries the reason and no result, whatever the measurement (doc/measurement.md#measurements).
+  // A channel in no power scale carries the reason and no result, whatever the measurement.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1})};
   auto const result = processor.process(frame({-1.0F, -2.0F}, "A", 1, 0, 1, {{"rbw", 1000.0}}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -1962,8 +1958,7 @@ TEST(Measure, APlainUnitCarriesNotAPowerUnit) {
 }
 
 TEST(Measure, WithoutRbwTheMeasurementsCarryNoResult) {
-  // Every measurement needs the RBW of the provenance: a frame without it carries the reason and no value
-  // (doc/measurement.md#measurements).
+  // Every measurement needs the RBW of the provenance: a frame without it carries the reason and no value.
   for (char const *const id : {"channel_power", "aclr", "obw", "harmonics", "toi", "peak_table"}) {
     rfbench::measure::MeasurementSpec spec{.id = id};
     if (std::string_view{id} == "aclr") {
@@ -1978,10 +1973,10 @@ TEST(Measure, WithoutRbwTheMeasurementsCarryNoResult) {
   }
 }
 
-// The zero-span measurements of doc/measurement.md#measurements: burst, gate and AM depth on synthetic frames.
+// The zero-span measurements: burst, gate and AM depth on synthetic frames.
 
 TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDutyCycle) {
-  // Three rectangular bursts of −20 dBm over −60 dBm, ten points on and ten off, x spacing 1 (doc/measurement.md):
+  // Three rectangular bursts of −20 dBm over −60 dBm, ten points on and ten off, x spacing 1:
   // the burst power is the mean on power, the off level the mean off power, the width the first complete on-period's
   // extent, the period the distance between the complete bursts' first on-points, the duty cycle the width over the
   // period.
@@ -2020,7 +2015,7 @@ TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDuty
 }
 
 TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
-  // One burst with linear power ramps of ten intervals each between flat −60 dBm regions (doc/measurement.md): the
+  // One burst with linear power ramps of ten intervals each between flat −60 dBm regions: the
   // 10–90 % points of the linear power step span eight intervals, so rise and fall time read within one point of 8.
   constexpr double off_power = 1e-6;
   constexpr double on_power = 1e-2;
@@ -2050,7 +2045,7 @@ TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
 
 TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
   // One rectangular burst in the window: the burst power, off level and width read, but the period, repetition
-  // frequency and duty cycle need two bursts and are not guessed (doc/measurement.md#measurements).
+  // frequency and duty cycle need two bursts and are not guessed.
   std::vector<float> levels(10, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
   levels.insert(levels.end(), 10, dbm_of(1e-6));
@@ -2071,8 +2066,7 @@ TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
 
 TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) {
   // The first burst is cut by the window's left edge: the width and the edges read from the first complete burst and
-  // the period from the complete bursts' spacing, while the burst power still averages every on-point
-  // (doc/measurement.md#measurements).
+  // the period from the complete bursts' spacing, while the burst power still averages every on-point.
   std::vector<float> levels(5, dbm_of(1e-2)); // the cut burst, from the window's first point
   levels.insert(levels.end(), 5, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
@@ -2097,7 +2091,7 @@ TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) 
 
 TEST(Measure, AWindowWhoseBurstsTouchTheEdgesCarriesNoWidth) {
   // One burst at each end of the window with an off gap between: both bursts touch an edge, so their width and
-  // period are not observable and the reason says so (doc/measurement.md#measurements).
+  // period are not observable and the reason says so.
   std::vector<float> levels(10, dbm_of(1e-2));
   levels.insert(levels.end(), 5, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
@@ -2115,8 +2109,7 @@ TEST(Measure, AWindowWhoseBurstsTouchTheEdgesCarriesNoWidth) {
 
 TEST(Measure, AGateOverAKnownIntervalGivesItsMeanPeakAndMinimum) {
   // A zero-span frame whose level steps −40, −20, 0 dBm at x = 0…1, 2…3, 4…5; the gate 2.5…4.5 holds the x = 3 (−20)
-  // and x = 4 (0) points, so the mean power is their mean in linear power and the peak and minimum are their levels
-  // (doc/measurement.md#measurements).
+  // and x = 4 (0) points, so the mean power is their mean in linear power and the peak and minimum are their levels.
   std::vector<float> const levels{-40.0F, -40.0F, -20.0F, -20.0F, 0.0F, 0.0F};
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2.5, .gate_stop = 4.5})};
   auto const result = processor.process(zero_span(levels, 5), schema(), 1);
@@ -2136,7 +2129,7 @@ TEST(Measure, AGateOverAKnownIntervalGivesItsMeanPeakAndMinimum) {
 }
 
 TEST(Measure, AGateOutsideTheWindowCarriesNoResult) {
-  // A gate that holds no point carries the reason and no value (doc/measurement.md#measurements).
+  // A gate that holds no point carries the reason and no value.
   std::vector<float> const levels{-40.0F, -20.0F, 0.0F};
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 10, .gate_stop = 20})};
   auto const result = processor.process(zero_span(levels, 2), schema(), 1);
@@ -2146,7 +2139,7 @@ TEST(Measure, AGateOutsideTheWindowCarriesNoResult) {
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no points in the gate"}));
 }
 
-// The AM modulation depth of a zero-span envelope of a known depth and frequency (doc/measurement.md#measurements).
+// The AM modulation depth of a zero-span envelope of a known depth and frequency.
 TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
   // The envelope 1 + m·cos(2π·f·t) over 0…0.1 s at 1001 points: Vmax = 1 + m and Vmin = 1 − m, so the depth reads
   // 100·m % and the rising crossings of the mid level give the modulation frequency.
@@ -2179,7 +2172,7 @@ TEST(Measure, AnAMEnvelopeOfKnownDepthGivesItsModulationDepthAndFrequency) {
 }
 
 TEST(Measure, AnAMEnvelopeWithFewerThanTwoPeaksCarriesNoFrequency) {
-  // A flat envelope has no two peaks, so the modulation frequency is not reported (doc/measurement.md#measurements).
+  // A flat envelope has no two peaks, so the modulation frequency is not reported.
   std::vector<float> const levels(50, -40.0F);
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
   auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
@@ -2193,7 +2186,7 @@ TEST(Measure, AnAMEnvelopeWithFewerThanTwoPeaksCarriesNoFrequency) {
 }
 
 TEST(Measure, AnAMEnvelopeOfNoLevelCarriesNoDepth) {
-  // A channel of −inf dBm has no level, so the depth is not computed (doc/measurement.md#measurements).
+  // A channel of −inf dBm has no level, so the depth is not computed.
   std::vector<float> const levels(50, -std::numeric_limits<float>::infinity());
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
   auto const result = processor.process(zero_span(levels, 0.1), schema(), 1);
@@ -2203,7 +2196,7 @@ TEST(Measure, AnAMEnvelopeOfNoLevelCarriesNoDepth) {
   EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"the envelope is zero"}));
 }
 
-// A noisy or quantised AM envelope of a known depth (doc/measurement.md#measurements): the frequency comes from the
+// A noisy or quantised AM envelope of a known depth: the frequency comes from the
 // rising crossings of the mid level, which noise and flat tops do not multiply.
 TEST(Measure, ANoiseyAMEnvelopeOfKnownDepthGivesItsModulationFrequency) {
   auto const check = [](double depth) {
@@ -2232,7 +2225,7 @@ TEST(Measure, ANoiseyAMEnvelopeOfKnownDepthGivesItsModulationFrequency) {
   check(0.8);
 }
 
-// A pulse train with ripple on its top (doc/measurement.md#measurements): the threshold crossings give the width and
+// A pulse train with ripple on its top: the threshold crossings give the width and
 // the duty cycle of every pulse, and the rise and fall read at the pulse's true edges.
 TEST(Measure, APulseTrainWithRippleOnItsTopGivesTheWidthAndDutyCycleOfEveryPulse) {
   // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's ripple reproducible
@@ -2265,7 +2258,7 @@ TEST(Measure, APulseTrainWithRippleOnItsTopGivesTheWidthAndDutyCycleOfEveryPulse
   EXPECT_LT(measurement.rise_points[0].x, 10.0);
 }
 
-// Ripple near the threshold does not split one burst (doc/measurement.md#measurements): a point leaves the on state
+// Ripple near the threshold does not split one burst: a point leaves the on state
 // only below threshold minus 1 dB.
 TEST(Measure, ARippleNearTheThresholdDoesNotSplitOneBurst) {
   // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): the fixed seed keeps the test's ripple reproducible
@@ -2288,7 +2281,7 @@ TEST(Measure, ARippleNearTheThresholdDoesNotSplitOneBurst) {
   EXPECT_TRUE(measurement.value.has_value());
 }
 
-// Noise or a CW signal carries the reason and no number (doc/measurement.md#measurements): every point on leaves no
+// Noise or a CW signal carries the reason and no number: every point on leaves no
 // off-point, and a flat window has no burst above the threshold.
 TEST(Measure, ANoiseOrACWWindowCarriesNoBurst) {
   auto const check = [](std::vector<float> const &levels) {
@@ -2311,7 +2304,7 @@ TEST(Measure, ANoiseOrACWWindowCarriesNoBurst) {
   check(std::vector<float>(200, dbm_of(1e-4)));
 }
 
-// A burst whose rise is faster than about 1/RBW carries the caveat after the reasons (doc/measurement.md).
+// A burst whose rise is faster than about 1/RBW carries the caveat after the reasons.
 TEST(Measure, ABurstWithAFastRiseCarriesTheCaveatAfterTheReasons) {
   std::vector<float> levels(10, dbm_of(1e-6));
   levels.insert(levels.end(), 10, dbm_of(1e-2));
@@ -2326,7 +2319,7 @@ TEST(Measure, ABurstWithAFastRiseCarriesTheCaveatAfterTheReasons) {
 }
 
 // A burst whose last on-point already sits below the 90 % point searches the fall backwards inside it, so the 90 %
-// point never leaves the burst (doc/measurement.md#measurements).
+// point never leaves the burst.
 TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFallBackwards) {
   std::vector<float> levels(10, dbm_of(1e-6));
   levels.push_back(dbm_of(1e-2 * 0.5)); // the ramp up's first interval, below the threshold
@@ -2349,8 +2342,7 @@ TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFal
 }
 
 TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
-  // The burst measurement reads a zero-span frame; an Hz frame carries the reason and no result
-  // (doc/measurement.md#measurements).
+  // The burst measurement reads a zero-span frame; an Hz frame carries the reason and no result.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};
   auto const result = processor.process(measured({-10.0F, -20.0F, -30.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -2360,8 +2352,7 @@ TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
 }
 
 TEST(Measure, AZeroSpanMeasurementOnAPlainUnitCarriesNotAPowerUnit) {
-  // The AM measurement needs a power unit; a plain one carries the reason and no result
-  // (doc/measurement.md#measurements).
+  // The AM measurement needs a power unit; a plain one carries the reason and no result.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "am"})};
   auto const result = processor.process(zero_span({-10.0F, -20.0F, -30.0F}, 2, ""), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -2371,8 +2362,7 @@ TEST(Measure, AZeroSpanMeasurementOnAPlainUnitCarriesNotAPowerUnit) {
 }
 
 TEST(Measure, ABurstWithNoPointAboveTheThresholdCarriesNoValue) {
-  // An absolute threshold above every point leaves no on-period, so the burst carries the reason and no value
-  // (doc/measurement.md#measurements).
+  // An absolute threshold above every point leaves no on-period, so the burst carries the reason and no value.
   std::vector<float> const levels(20, dbm_of(1e-6)); // −60 dBm flat
   Processor processor{measured_settings(
       rfbench::measure::MeasurementSpec{.id = "burst", .threshold = dbm_of(1e-2)})}; // −20 dBm absolute
@@ -2384,7 +2374,7 @@ TEST(Measure, ABurstWithNoPointAboveTheThresholdCarriesNoValue) {
 }
 
 TEST(Measure, TheBurstSettingsAreChecked) {
-  // doc/protocol.md#layer-2: the burst's db is a number of at least 0.
+  // the burst's db is a number of at least 0.
   Settings settings = mode(TraceMode::clear_write);
   auto const refused = [&settings](rfbench::measure::MeasurementSpec spec) {
     settings.measurement = std::move(spec);
@@ -2402,7 +2392,7 @@ TEST(Measure, TheBurstSettingsAreChecked) {
 }
 
 TEST(Measure, AChannelWindowWithOnlyAStartIsRefused) {
-  // doc/protocol.md#layer-2: a missing edge reads as 0 for the channel kinds, so a start without a stop inverts the
+  // a missing edge reads as 0 for the channel kinds, so a start without a stop inverts the
   // window and the measurement answers the reason.
   Settings settings = mode(TraceMode::clear_write);
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2};
@@ -2411,7 +2401,7 @@ TEST(Measure, AChannelWindowWithOnlyAStartIsRefused) {
 }
 
 TEST(Measure, AGateWithOnlyAStartCoversTheRestOfTheWindow) {
-  // The gate's missing edge reads as the whole window (doc/measurement.md#measurements): the gate from 2 s to the
+  // The gate's missing edge reads as the whole window: the gate from 2 s to the
   // end holds the three last points of the 0…4 s frame.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "gate", .gate_start = 2})};
   auto const result = processor.process(
@@ -2425,7 +2415,7 @@ TEST(Measure, AGateWithOnlyAStartCoversTheRestOfTheWindow) {
 
 TEST(Measure, ABurstWhoseFirstOnPointSitsBelowTheTenPercentPointReadsTheLaterCrossing) {
   // A rise whose first two on-points stay below the 10 % point: the crossing sits between the second and the third,
-  // not between the first on-points (doc/measurement.md#measurements).
+  // not between the first on-points.
   std::vector<float> const levels{dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6), dbm_of(1e-6),
                                   dbm_of(6e-4), dbm_of(8e-4), dbm_of(1.2e-3), dbm_of(1e-2), dbm_of(1e-2),
                                   dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2), dbm_of(1e-2),
@@ -2444,7 +2434,7 @@ TEST(Measure, ABurstWhoseFirstOnPointSitsBelowTheTenPercentPointReadsTheLaterCro
 
 TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
   // The envelope rises into the window's end, so it holds a single rising crossing of the mid level: with fewer than
-  // two crossings the frequency is not guessed (doc/measurement.md#measurements).
+  // two crossings the frequency is not guessed.
   std::vector<float> levels;
   for (int k = 0; k <= 100; ++k) {
     double const time = 0.00012 * k;
@@ -2461,7 +2451,7 @@ TEST(Measure, AnAMEnvelopeWithOneInteriorPeakCarriesNoFrequency) {
 
 TEST(Measure, AnAMFrequencyIgnoresAMonotonicWindowEdge) {
   // The envelope's peak sits before the window, so its falling first point is not a crossing: the period reads the
-  // three rising crossings of the mid level (doc/measurement.md#measurements).
+  // three rising crossings of the mid level.
   std::vector<float> levels;
   for (int k = 0; k <= 300; ++k) {
     double const time = 0.0001 * k;
@@ -2476,7 +2466,7 @@ TEST(Measure, AnAMFrequencyIgnoresAMonotonicWindowEdge) {
   EXPECT_NEAR(result->measurement->frequency.value(), 100.0, 1.0);
 }
 
-// The schema of a device that carries the maximum safe input (device model §5) and the value of `max_input_level`.
+// The schema of a device that carries the maximum safe input and the value of `max_input_level`.
 device::Schema max_schema(bool tagged = true) {
   device::Schema out;
   if (tagged) {
@@ -2498,7 +2488,7 @@ device::Values max_values(std::optional<double> max = 20.0) {
 }
 
 TEST(Measure, TheInputWarningIsNearWithinTenDbAndOverAtOrAboveTheMaximum) {
-  // doc/measurement.md#input-warning: `over` at or above the maximum, `near` within 10 dB below it, none below.
+  // `over` at or above the maximum, `near` within 10 dB below it, none below.
   struct Case {
     double level;
     std::optional<rfbench::measure::InputState> state;
@@ -2524,7 +2514,7 @@ TEST(Measure, TheInputWarningIsNearWithinTenDbAndOverAtOrAboveTheMaximum) {
 }
 
 TEST(Measure, TheInputWarningReadsTheHighestOfEveryDbmChannel) {
-  // The comparison takes the frame's highest `dBm` level whatever channel it stands on (doc/measurement.md).
+  // The comparison takes the frame's highest `dBm` level whatever channel it stands on.
   auto wide = std::make_shared<Frame>(*frame({-40.0F, 25.0F}));
   wide->channels.push_back(device::Channel{.id = "trace[2]", .unit = "dBm",
                                            .data = std::vector<float>{-30.0F, -35.0F}});
@@ -2536,7 +2526,7 @@ TEST(Measure, TheInputWarningReadsTheHighestOfEveryDbmChannel) {
 
 TEST(Measure, TheInputWarningIsNoneWithoutAMaximumOrADbmChannel) {
   // No maximum known: the schema carries no tag, or the value has not arrived or is no number; and the level is
-  // compared only in `dBm` — another unit is skipped, not converted (doc/measurement.md#input-warning).
+  // compared only in `dBm` — another unit is skipped, not converted.
   auto const high = frame({25.0F});
   EXPECT_FALSE(rfbench::measure::input_warning(*high, max_schema(false), max_values()).has_value());
   EXPECT_FALSE(rfbench::measure::input_warning(*high, max_schema(), device::Values{}).has_value());
@@ -2551,7 +2541,7 @@ TEST(Measure, TheInputWarningIsNoneWithoutAMaximumOrADbmChannel) {
   EXPECT_DOUBLE_EQ(warning->level, 15.0);
 }
 
-// The limit lines of doc/measurement.md#limit-lines: the evaluation runs on the processor's frames.
+// The limit lines: the evaluation runs on the processor's frames.
 
 rfbench::measure::LimitSpec limit_line(std::string id, std::vector<rfbench::measure::LimitPoint> points,
                                        std::string unit = "dBm") {
@@ -2731,7 +2721,7 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
 }
 
 TEST(Measure, ARelativeLineIgnoresItsFormat) {
-  // A relative line compares in log mag dB whatever its format field says (doc/measurement.md#limit-lines): the −10 dB
+  // A relative line compares in log mag dB whatever its format field says: the −10 dB
   // offsets over the −30 reference level stand at −40, and the phase format changes neither the margins nor the unit.
   device::Schema tags;
   device::Parameter ref;
@@ -2835,7 +2825,7 @@ TEST(Measure, ARelativeLineSkipsAMarkerOnAnotherChannel) {
 }
 
 TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
-  // The line's unit is not the trace's unit: skipped with a reason, never compared (doc/measurement.md#limit-lines).
+  // The line's unit is not the trace's unit: skipped with a reason, never compared.
   Processor processor{with_limits({limit_line("L1", {{0, -50}, {4, -50}}, "dBµV")})};
   auto const result = processor.process(frame({-40, -40}), schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -2893,7 +2883,7 @@ TEST(Measure, PointsOutsideTheLineAreNotEvaluatedAndALineOutsideTheTraceCarriesN
 }
 
 TEST(Measure, TheLimitLinesAreChecked) {
-  // doc/protocol.md#layer-2: the limit lines' own rules are refused with their reasons.
+  // the limit lines' own rules are refused with their reasons.
   std::vector<device::Id> const channels{"trace[1]"};
   EXPECT_FALSE(rfbench::measure::check(with_limits({limit_line("L1", {{0, 0}, {1, 0}})}), channels).has_value());
   Settings many = with_limits({});
@@ -2949,8 +2939,7 @@ TEST(Measure, TheLimitLinesAreChecked) {
   EXPECT_TRUE(rfbench::measure::active(with_limits({limit_line("L1", {{0, 0}, {1, 0}})})));
 }
 
-// The VNA formats, the group delay, the smoothing, the limit lines in their formats and the ripple tables of
-// doc/measurement.md#vna-formats and #ripple-limits.
+// The VNA formats, the group delay, the smoothing, the limit lines in their formats and the ripple tables.
 
 TEST(Measure, AFormatOfAGammaIsTheTextbookValue) {
   // Γ = 0, the 50 Ω match: log mag −inf, SWR 1, Z 50 Ω, Y 0.02 S.
@@ -3234,7 +3223,7 @@ TEST(Measure, AVelocityFactorScalesTheDistanceGrid) {
 
 TEST(Measure, ALowpassImpulseOfAnOpenLinePeaksAtTheRoundTripDelay) {
   // S11 = e^(−j2ωτ), τ = 1 ns: the low-pass impulse peaks at the round trip 2τ = 2 ns (output index 20) with
-  // height 1, the doc's normalisation.
+  // height 1, the normalisation the transform applies.
   auto const delta_f = 1e7;
   auto const tau = 1e-9;
   rfbench::measure::TimeDomainSpec spec;
@@ -3427,7 +3416,7 @@ TEST(Measure, ACableLossLengthIsRefusedWhenNotAboveZero) {
 }
 
 TEST(Measure, TheTimeDomainFieldsAreChecked) {
-  // doc/protocol.md#layer-2: the settings check's refusal for each time_domain field; a band-pass with the default
+  // the settings check's refusal for each time_domain field; a band-pass with the default
   // fields is valid.
   Settings settings;
   auto const refuse = [&](rfbench::measure::TimeDomainSpec const &time_domain) {
@@ -3565,7 +3554,7 @@ TEST(Measure, ALowpassStepOfAnOpenAndAShortHoldsAtTheReflectionForEveryWindow) {
   // The low-pass step of an open (+1) and a short (−1) whose round trip is 20.3 ns — between two points of the
   // transform's grid — holds the reflection for every window: within 5 % of ±1 from one point after the edge to the
   // end of the range, and near 0 before it. Reading only the last sample cannot fail for a wrong window or DC
-  // extrapolation, so the whole trace is read (doc/measurement.md#time-domain).
+  // extrapolation, so the whole trace is read.
   auto const delta_f = 1e7;
   for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
     for (auto [rho, expected] : {std::pair{1.0, 1.0}, {-1.0, -1.0}}) {
@@ -3589,8 +3578,8 @@ TEST(Measure, ALowpassStepOfAnOpenAndAShortHoldsAtTheReflectionForEveryWindow) {
 TEST(Measure, ALowpassImpulseBetweenTwoBinsReadsItsLevel) {
   // A low-pass impulse whose round trip 2.0125 ns falls between two points of the transform's grid reads its level
   // within 2 % for every window: the mirrored spectrum is zero-padded to four times its bins, as the band-pass is,
-  // so the quadratic interpolation reads a between-bin peak (doc/measurement.md#time-domain). The two-times padding
-  // the low-pass had read a half-bin reflection up to 26 % low.
+  // so the quadratic interpolation reads a between-bin peak. With two-times padding
+  // the low-pass read a half-bin reflection up to 26 % low.
   auto const delta_f = 1e7;
   for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
@@ -3608,7 +3597,7 @@ TEST(Measure, ALowpassImpulseBetweenTwoBinsReadsItsLevel) {
 TEST(Measure, ABandpassGateKeepsOneReflectionForEveryWindowAndShape) {
   // The gate acts on the unwindowed response, so a band-pass gate around one reflection leaves, back in frequency,
   // the S of that reflection alone for every window and every gate shape, within 0.2 dB over the middle 80 % of the
-  // band (doc/measurement.md#time-domain). With the transform window left in the gated S, a Hann or Kaiser window
+  // band. With the transform window left in the gated S, a Hann or Kaiser window
   // distorted it down to −32 dB at the band edges.
   auto const delta_f = 1e7;
   auto const first_reflection = delay_line(delta_f, 2.0, 10e-9, 1.0, 2000); // the round trip 20 ns, |S| = 1
@@ -3639,8 +3628,7 @@ TEST(Measure, ABandpassGateKeepsOneReflectionForEveryWindowAndShape) {
 
 TEST(Measure, ANormalGateKeepsAReflectionOneNsOffCentre) {
   // The `normal` gate shape is flat over its interval with Kaiser half-window edges beyond it, so a reflection 1 ns
-  // off-centre inside a 4 ns gate loses under 0.1 dB; the full Kaiser bell the shape was attenuated it 6.3 dB
-  // (doc/measurement.md#time-domain).
+  // off-centre inside a 4 ns gate loses under 0.1 dB; a full Kaiser bell attenuated it 6.3 dB.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
   spec.mode = "bandpass";
@@ -3655,9 +3643,9 @@ TEST(Measure, ANormalGateKeepsAReflectionOneNsOffCentre) {
 }
 
 TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
-  // Decision 5: the distance-to-fault list shows real reflections only — no window sidelobe of a stronger peak and
+  // The distance-to-fault list shows real reflections only — no window sidelobe of a stronger peak and
   // nothing from the wrapped t < 0 response. One reflection at the default -30 dB threshold lists one fault for
-  // every window (doc/measurement.md#time-domain).
+  // every window.
   auto const delta_f = 1e7;
   auto const speed_of_light = 299792458.0;
   for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
@@ -3677,7 +3665,7 @@ TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
 
 TEST(Measure, ATimeDomainListsBothFaultsTwentyDbApart) {
   // Two reflections 20 dB apart and 1 m apart at the default threshold: both are listed (the second sits above the
-  // first's sidelobe floor plus the 0.5 dB tolerance), highest level first (doc/measurement.md#time-domain).
+  // first's sidelobe floor plus the 0.5 dB tolerance), highest level first.
   auto const delta_f = 1e7;
   auto const speed_of_light = 299792458.0;
   auto first = delay_line(delta_f, 2.0, 10e-9, 0.5, 2000); // the round trip 20 ns
@@ -3703,8 +3691,7 @@ TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
   // The band-pass impulse of a reflection at t ≈ 0 — a connector, the sim's stopband — rings across the band edges,
   // and its negative-time side wraps to the cells before 1/Δf. The skirt rule measures the distance across the grid's
   // wrap, so those wrapped sidelobes stay masked by the t ≈ 0 peak: the list holds the reflection and nothing from
-  // its wrap (doc/measurement.md#time-domain). Before the wrap distance the same input listed six wrapped faults
-  // at 99.6–99.8 ns, −23…−29.5 dB.
+  // its wrap.
   auto const delta_f = 1e7;
   auto const speed_of_light = 299792458.0;
   rfbench::measure::TimeDomainSpec spec;
@@ -3721,9 +3708,7 @@ TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
 TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
   // A reflection at exactly t = 0 — an open at the port plane, |S| = 1 over the band — peaks at the transform's
   // first grid point. The candidate search admits it with the grid's wrap as its left neighbour, so the skirt rule
-  // masks the lobe's sidelobes, positive side and wrapped, and the list holds the reflection alone for every window
-  // (doc/measurement.md#time-domain). Before the fix the rectangular window listed ten faults and the other windows
-  // listed none, missing the reflection.
+  // masks the lobe's sidelobes, positive side and wrapped, and the list holds the reflection alone for every window.
   auto const delta_f = 1e7;
   for (const auto *const window : {"rect", "hamming", "hann", "kaiser"}) {
     rfbench::measure::TimeDomainSpec spec;
@@ -3740,8 +3725,8 @@ TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
 }
 
 TEST(Measure, AGateAcrossZeroKeepsAReflectionAtZeroWhole) {
-  // Decision 3: the gate may start below 0, down to -1/(2 Δf), and the bins past the middle of the transform map to
-  // negative time, so a gate from -1 ns to +1 ns keeps a reflection at t = 0 whole (doc/measurement.md#time-domain).
+  // The gate may start below 0, down to -1/(2 Δf), and the bins past the middle of the transform map to
+  // negative time, so a gate from -1 ns to +1 ns keeps a reflection at t = 0 whole.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
   spec.mode = "bandpass";
@@ -3760,8 +3745,7 @@ TEST(Measure, AGateAcrossZeroKeepsAReflectionAtZeroWhole) {
 TEST(Measure, ATimeDomainMasksTheWrappedSkirtWhenTheSearchStartsPastTheTZeroLobe) {
   // The skirt rule masks a candidate against every stronger local maximum of the grid, in range or not: with the
   // search starting at 1 ns the t≈0 lobe's own peak — the grid's first point — is out of range, yet its wrapped
-  // skirt, the cells before 1/Δf, stays masked by it (doc/measurement.md#time-domain). Before the fix the same
-  // input listed eight faults: the 20 ns reflection plus seven phantom skirt peaks at −20.8…−29.4 dB.
+  // skirt, the cells before 1/Δf, stays masked by it.
   auto const delta_f = 1e7;
   auto const speed_of_light = 299792458.0;
   auto values = delay_line(delta_f, 1.0, 0.0, 1.0, 2000); // a full reflection at t = 0, the port plane
@@ -3785,9 +3769,9 @@ TEST(Measure, ATimeDomainMasksTheWrappedSkirtWhenTheSearchStartsPastTheTZeroLobe
 TEST(Measure, ATaperedGateWithANegativeStartKeepsTheNegativeTimeRepresentative) {
   // A gate that starts below 0 keeps the bins past the middle of the grid at their negative times, and the weight is
   // the max of both windows: a wide gate's taper reaches past the middle with a small non-zero positive-time weight,
-  // and that weight alone would lose the negative-time representative inside the gate (doc/measurement.md#time-domain).
+  // and that weight alone would lose the negative-time representative inside the gate.
   // A reflection at the 52 ns round trip — its negative-time representative −48 ns sits inside the wide gate
-  // [−49, +2] ns — comes back whole; before the max the same input lost it to −68.9…−38.9 dB.
+  // [−49, +2] ns — comes back whole.
   auto const delta_f = 1e7;
   rfbench::measure::TimeDomainSpec spec;
   spec.mode = "bandpass";
@@ -4066,7 +4050,7 @@ TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
 
 TEST(Measure, TheVnaSettingsAreChecked) {
   std::vector<device::Id> const channels{"s21"};
-  Settings const base; // the pre-Q9d settings: smoothing 0, the ±2-point aperture, no ripple
+  Settings const base; // the default settings: smoothing 0, the ±2-point aperture, no ripple
   EXPECT_FALSE(rfbench::measure::check(base, channels).has_value());
   Settings smoothing = base;
   smoothing.smoothing = 101;

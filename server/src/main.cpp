@@ -1,5 +1,5 @@
-// The rfb command line (doc/server.md#command-line): `rfb devices` lists one discovery round, `rfb serve` runs the
-// server; SIGINT and SIGTERM end serve through the shutdown order of doc/server.md#threads.
+// The rfb command line: `rfb devices` lists one discovery round, `rfb serve` runs the
+// server; SIGINT and SIGTERM end serve through the shutdown order.
 
 #include <poll.h>
 #include <unistd.h>
@@ -37,7 +37,7 @@ using rfbench::server::SendQueue;
 // The exit codes: 1 for a run that failed, 2 for a command line the usage does not cover.
 constexpr int exit_error = 1;
 constexpr int exit_usage = 2;
-// The port serve listens on when --port does not name one (doc/server.md#command-line).
+// The port serve listens on when --port does not name one.
 constexpr std::uint16_t default_port = 8080;
 
 // The self-pipe the signal handlers write to; poll on it is what ends serve.
@@ -45,8 +45,7 @@ constexpr std::uint16_t default_port = 8080;
 std::array<int, 2> signal_pipe{{-1, -1}};
 
 /**
- * The directory of the running executable; the default plugin and web UI directories hang next to it
- * (doc/server.md#files-at-run-time).
+ * The directory of the running executable; the default plugin and web UI directories hang next to it.
  *
  * @param argv0 argv[0], the fallback when /proc/self/exe cannot be read
  *
@@ -60,7 +59,7 @@ std::filesystem::path executable_dir(std::string const &argv0) {
   return std::filesystem::path{argv0}.parent_path();
 }
 
-// One parsed command line: the subcommand and its options, with the defaults of doc/server.md#command-line.
+// One parsed command line: the subcommand and its options, with their defaults.
 struct CommandLine {
   std::string subcommand;
   std::uint16_t port = default_port;
@@ -253,7 +252,7 @@ int run_devices(CommandLine const &cmd) {
 
 /**
  * `rfb serve`: the HttpServer over the DeviceManager; a SIGINT or SIGTERM wakes the main thread, which ends the
- * server and then the manager, the shutdown order of doc/server.md#threads.
+ * server and then the manager.
  *
  * @param cmd the parsed command line
  *

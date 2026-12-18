@@ -1,4 +1,4 @@
-// The input level warning of doc/measurement.md#input-warning: the frame's highest `dBm` level against the device's
+// The input level warning: the frame's highest `dBm` level against the device's
 // maximum safe input, the server's per-frame check that carries the `input_warning` header field.
 
 #include <algorithm>
@@ -14,10 +14,10 @@
 namespace rfbench::measure {
 namespace {
 
-// The near band of doc/measurement.md#input-warning: a level this many dB below the maximum still warns `near`.
+// The near band: a level this many dB below the maximum still warns `near`.
 constexpr double near_band_db = 10.0;
 
-// The tag of the schema parameter that carries the device's maximum safe input (device model §5).
+// The tag of the schema parameter that carries the device's maximum safe input.
 constexpr std::string_view max_input_tag = "device.max_input_level";
 
 // A Value as a finite double, when it carries one.
@@ -48,8 +48,8 @@ std::optional<InputWarning> input_warning(device::Frame const &frame, device::Sc
   if (!maximum.has_value()) {
     return std::nullopt;
   }
-  // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them
-  // (doc/measurement.md#input-warning); a complex or another-unit channel takes no part.
+  // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them;
+  // a complex or another-unit channel takes no part.
   std::optional<double> level;
   for (auto const &channel : frame.channels) {
     if (channel.unit != "dBm") {

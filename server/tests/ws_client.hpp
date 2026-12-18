@@ -1,7 +1,7 @@
 #ifndef RFBENCH_SERVER_TESTS_WS_CLIENT_HPP
 #define RFBENCH_SERVER_TESTS_WS_CLIENT_HPP
 
-// The WebSocket and plain-HTTP test clients of the server tests (doc/server.md#tests), shared by ut_http.cpp and
+// The WebSocket and plain-HTTP test clients of the server tests, shared by ut_http.cpp and
 // ut_rfb.cpp; every wait ends at the class's limit, the server answers far inside it.
 
 #include <algorithm>

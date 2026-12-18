@@ -169,7 +169,7 @@ public:
     return found;
   }
 
-  // Waits until the predicate holds; predicates touch only this recorder and atomics (§8: tests wait with a real-time limit).
+  // Waits until the predicate holds; predicates touch only this recorder and atomics (tests wait with a real-time limit).
   template <class Predicate> bool wait_for(Predicate &&predicate, std::chrono::milliseconds timeout = 5000ms) {
     std::unique_lock lock{mutex};
     return condition.wait_for(lock, timeout, [&] { return predicate(); });

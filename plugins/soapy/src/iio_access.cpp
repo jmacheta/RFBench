@@ -1,4 +1,4 @@
-// The libiio attribute access of the soapy plugin (doc/plugins/soapy.md §6f): the plugin's own libiio context for a
+// The libiio attribute access of the soapy plugin: the plugin's own libiio context for a
 // plutosdr device over the Ethernet transport, reached over dlopen/dlsym because the build machine carries no libiio
 // development package — only the runtime library the SoapyPlutoSDR module already loads. The prototypes below are the
 // libiio 0.26 public API (iio.h); a symbol that is missing makes the attributes unavailable, never the open fail.
@@ -69,7 +69,7 @@ struct IioAccess::Impl {
   Impl &operator=(Impl &&) = delete;
 
   // The channel `channel` (input) of the device `device_name`, or nullptr when either is absent. The libiio functions
-  // take and answer const pointers (§6f), so the wrapper holds them as const throughout.
+  // take and answer const pointers, so the wrapper holds them as const throughout.
   [[nodiscard]] const struct iio_channel *channel(std::string const &device_name, std::string const &channel) const {
     const struct iio_device *const device = find_device == nullptr ? nullptr : find_device(context, device_name.c_str());
     if (device == nullptr || find_channel == nullptr) {
@@ -84,7 +84,7 @@ struct IioAccess::Impl {
 
 std::optional<IioAccess> IioAccess::open(std::string const &uri) {
   // The module already loaded libiio.so.0 as a dependency, so this dlopen resolves the same library; the exact
-  // versioned soname is the file the runtime carries (§6f).
+  // versioned soname is the file the runtime carries.
   void *library = dlopen("libiio.so.0", RTLD_NOW | RTLD_LOCAL);
   if (library == nullptr) {
     return std::nullopt;
@@ -115,7 +115,7 @@ IioAccess::~IioAccess() = default;
 IioAccess::IioAccess(IioAccess &&) = default;
 IioAccess &IioAccess::operator=(IioAccess &&) = default;
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers (§6f)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers
 std::optional<std::string> IioAccess::device_attr_read(std::string const &device_name, std::string const &attr) const {
   if (!impl || impl->context == nullptr) {
     return std::nullopt;
@@ -133,7 +133,7 @@ std::optional<std::string> IioAccess::device_attr_read(std::string const &device
   return std::string(buffer.data());
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers (§6f)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers
 std::optional<std::string> IioAccess::channel_attr_read(std::string const &device_name, std::string const &channel,
                                                         std::string const &attr) const {
   if (!impl || impl->context == nullptr) {
@@ -152,7 +152,7 @@ std::optional<std::string> IioAccess::channel_attr_read(std::string const &devic
   return std::string(buffer.data());
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers (§6f)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device and attribute names are distinct libiio identifiers
 bool IioAccess::device_attr_write(std::string const &device_name, std::string const &attr,
                                   std::string const &value) const {
   if (!impl || impl->context == nullptr) {
@@ -165,7 +165,7 @@ bool IioAccess::device_attr_write(std::string const &device_name, std::string co
   return impl->device_attr_write(device, attr.c_str(), value.c_str()) >= 0;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers (§6f)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the device, channel and attribute names are distinct libiio identifiers
 bool IioAccess::channel_attr_write(std::string const &device_name, std::string const &channel,
                                    std::string const &attr, std::string const &value) const {
   if (!impl || impl->context == nullptr) {

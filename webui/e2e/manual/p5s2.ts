@@ -1,4 +1,4 @@
-// The P5s2 screenshot on the bench (doc/plugins/soapy.md §5): the LimeSDR's wide sweep — the 70–1000 MHz window at
+// The screenshot on the bench: the LimeSDR's wide sweep — the 70–1000 MHz window at
 // RBW 100 kHz, antenna on LNAW, swept in LO steps and stitched into one trace frame — in the web UI, showing the fixed
 // level axis, in build/p5s2/. Not part of CTest: run it with `node webui/e2e/manual/p5s2.ts` from the repository root.
 // The script starts `rfb serve` on 18095 itself, sets the window through the panel's fields, waits for trace frames
@@ -39,7 +39,7 @@ async function waitServer(seconds: number): Promise<void> {
 
 /**
  * Opens a chip if it is not open (a chip that is open stays open; pressing its key again would close it). The rail is
- * hidden by default; the one ☰ brings it as an overlay (doc/webui.md#workspace).
+ * hidden by default; the one ☰ brings it as an overlay.
  *
  * @param page the page to drive
  * @param name the chip's label, e.g. "Frequency" or "Bandwidth"
@@ -69,8 +69,8 @@ async function write(page: Page, label: string, value: string): Promise<void> {
 }
 
 /**
- * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis
- * (doc/webui.md#screens), with fresh frames, and then a few more frames redraw on it.
+ * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis,
+ * with fresh frames, and then a few more frames redraw on it.
  *
  * @param page the page to drive
  * @param stream the stream's plot, e.g. "trace"
@@ -103,12 +103,12 @@ try {
   const page = await browser.newPage();
   debugPage = page;
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
   // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 70–1000 MHz window at RBW 100 kHz.
-  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it
-  // (§3b step 1). The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
+  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it.
+  // The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
@@ -123,10 +123,8 @@ try {
   await write(page, "Stop", "1G");
   await openGroup(page, "Bandwidth");
   await write(page, "RBW", "100k");
-  // The 1 GHz window scales the x axis to GHz (doc/webui.md#screens), so the plot shows 0.07…1.
+  // The 1 GHz window scales the x axis to GHz, so the plot shows 0.07…1.
   await waitFixedAxis(page, "trace", "0.07", "1", "-100");
-  // P5s2-r1: the sweep after the near-LO strip fix (doc/plugins/soapy.md §3b step 8). The pre-fix screenshot with the
-  // seam steps stays as lime-wide-sweep.png; this fixed one is lime-wide-sweep-fixed.png.
   await page.keyboard.press("Escape"); // the open chip closes first…
   await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots
   await page.screenshot({ path: `${shots}lime-wide-sweep-fixed.png`, fullPage: true });

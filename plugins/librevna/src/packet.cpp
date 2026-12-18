@@ -1,4 +1,4 @@
-// The device protocol's codec (librevna.md §2): the framing and the CRC, the pure encode and decode, and the typed
+// The device protocol's codec: the framing and the CRC, the pure encode and decode, and the typed
 // packets exactly as the firmware v1.6.5 lays them out.
 
 #include "librevna_internal.hpp"
@@ -54,7 +54,8 @@ template <class T> [[nodiscard]] Result<T> read_at(std::span<std::uint8_t const>
   return value;
 }
 
-// Appends a little-endian integer; the object representation of a trivially copyable type is its bytes (DP §3).
+// Appends a little-endian integer; the object representation of a trivially copyable type is its bytes (the vendor
+// device protocol document §3).
 template <class T> void put(std::vector<std::uint8_t> &out, T value) {
   auto const bytes = std::bit_cast<std::array<std::uint8_t, sizeof(T)>>(value);
   out.insert(out.end(), bytes.begin(), bytes.end());
@@ -138,7 +139,7 @@ std::string_view packet_name(PacketType type) {
 
 bool is_never_sent(PacketType type) {
   // The firmware update packets, the writes of the stored calibration and correction tables and the manual hardware
-  // control (librevna.md §5); the read directions of the table packets are not sends of the plugin at all.
+  // control; the read directions of the table packets are not sends of the plugin at all.
   switch (type) {
   case PacketType::ManualControl:
   case PacketType::FirmwarePacket:
@@ -176,7 +177,8 @@ Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::
   out.push_back(static_cast<std::uint8_t>(type));
   out.insert(out.end(), payload.begin(), payload.end());
   // The datapoints carry a zero checksum field: the firmware skips the calculation for them (FW Protocol.cpp:147).
-  // The checksum covers everything before the field itself: header, length, type and payload (DP §3).
+  // The checksum covers everything before the field itself: header, length, type and payload (the vendor device
+  // protocol document §3).
   put<std::uint32_t>(out, type == PacketType::VNADatapoint ? 0U : crc32(out));
   return out;
 }
@@ -234,7 +236,7 @@ Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
     return std::unexpected{version.error()};
   }
   info.protocol_version = version.value();
-  // The identity bytes go through read_at like the rest: a payload too short for them is a device error, never a throw (device model §4.1).
+  // The identity bytes go through read_at like the rest: a payload too short for them is a device error, never a throw.
   auto const fw_major = read_at<std::uint8_t>(payload, 2, "DeviceInfo");
   auto const fw_minor = read_at<std::uint8_t>(payload, 3, "DeviceInfo");
   auto const fw_patch = read_at<std::uint8_t>(payload, 4, "DeviceInfo");
@@ -380,7 +382,8 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint16_t>(out, settings.points);
   put<std::uint32_t>(out, settings.if_bandwidth);
   put<std::int16_t>(out, settings.cdbm_excitation_start);
-  // The configuration byte (FW Protocol.hpp:161): the sync master and the sync mode stay 0 until the compound step.
+  // The configuration byte (FW Protocol.hpp:161): the sync master and the sync mode stay 0: the plugin sends no
+  // compound-device commands.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.standby ? 0x01U : 0U) | (settings.suppress_peaks ? 0x04U : 0U) |
                                                     (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);

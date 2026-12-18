@@ -1,4 +1,4 @@
-// What the plugin computes from the raw packets, exactly as the GUI computes it (librevna.md §2e): the S-parameters
+// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters
 // from the receiver values, the dBm levels, the axes and the trace hold.
 
 #include "compute.hpp"
@@ -20,7 +20,7 @@ constexpr std::uint8_t source_port1 = 0x01; // PacketConstants.h:42
 constexpr std::uint8_t source_port2 = 0x02;
 constexpr std::uint8_t source_reference = 0x10;
 constexpr double uniform_tolerance_hz = 1.0;   // a frequency list this close to a grid is one
-constexpr double uniform_tolerance_db = 0.02;  // a power list this close to a grid is one (librevna.md §2d)
+constexpr double uniform_tolerance_db = 0.02;  // a power list this close to a grid is one
 constexpr double seconds_from_us = 1e-6;       // the device's zero-span times are in µs, the frame's axis is in s
 
 [[nodiscard]] std::complex<double> nan_value() {

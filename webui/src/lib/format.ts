@@ -4,7 +4,7 @@ export function errorMessage(reason: unknown): string {
 }
 
 /**
- * The SI prefixes of doc/webui.md#screens as a lookup for input, case-insensitive where that is unambiguous; in a field
+ * The SI prefixes as a lookup for input, case-insensitive where that is unambiguous; in a field
  * whose unit is `Hz` `m` and `M` both mean mega, in any other unit `m` is milli (the caller applies that rule).
  */
 const input_prefixes: Record<string, number> = {
@@ -37,12 +37,12 @@ const display_prefixes: { symbol: string; factor: number }[] = [
 ];
 
 /**
- * The significant digits a read-only display shows, after the SI prefix choice (doc/webui.md#screens): the settings line
+ * The significant digits a read-only display shows, after the SI prefix choice: the settings line
  * and the read-only value fields round to 4.
  */
 export const display_digits = 4;
 
-/** The significant digits the field's own text shows, after the SI prefix choice (doc/webui.md#screens). */
+/** The significant digits the field's own text shows, after the SI prefix choice. */
 export const field_digits = 6;
 
 /** The number part of a quantity: a sign, digits, at most one point and an optional exponent. */
@@ -52,7 +52,7 @@ const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 export type QuantityResult = { ok: true; value: number } | { ok: false; reason: string };
 
 /**
- * Parses the text of a number field into the value it stands for (doc/webui.md#screens): a number with a decimal comma
+ * Parses the text of a number field into the value it stands for: a number with a decimal comma
  * or point, optional spaces, an optional SI prefix, and an optional unit equal to the parameter's unit,
  * case-insensitive. The prefixes are case-insensitive where that is unambiguous (`k`/`K`, `g`/`G`, `t`/`T`); `M` is
  * mega and `m` is mega in a field whose unit is `Hz` but milli in any other unit; `u`/`µ` are micro. A unit with `dB`
@@ -110,7 +110,7 @@ function significant(value: number, digits = 9): string {
 }
 
 /**
- * Shows a number the way doc/webui.md#screens does: a `dB` unit, an integer of an empty unit and 0 stay plain; every
+ * Shows a number: a `dB` unit, an integer of an empty unit and 0 stay plain; every
  * other number takes the prefix chosen so 1 ≤ |mantissa| < 1000, then the unit (the prefix symbol in front of it).
  *
  * @param value the number
@@ -163,7 +163,7 @@ export interface ValueParts {
 
 /**
  * The text of a number with a decimal comma and U+2212 for a minus sign, as the chip grid and the readout corner show
- * it (the owner's review); an already-formatted text passes through the same two replacements.
+ * it; an already-formatted text passes through the same two replacements.
  *
  * @param value the number, or its text
  *
@@ -189,7 +189,7 @@ const si_s: { unit: string; factor: number }[] = [
 ];
 
 /**
- * Shows a value of an `Hz` or `s` field as doc/webui.md#screens fixes for them: the unit with the shortest exact
+ * Shows a value of an `Hz` or `s` field: the unit with the shortest exact
  * representation, a mantissa of at least 1 preferred, the larger unit on a tie, and a decimal comma
  * (`868` Hz, `8,68` kHz, `1101` MHz, `1,1` GHz, `120` ms). A value no unit represents exactly stays plain.
  *
@@ -246,7 +246,7 @@ export function formatParts(value: number, unit: string, digits = field_digits):
 }
 
 /**
- * The text of a write outcome beside its field (doc/webui.md#screens): a `coerced` outcome shows the value the device
+ * The text of a write outcome beside its field: a `coerced` outcome shows the value the device
  * applied in the settings line's form, a `rejected` one the plugin's message.
  *
  * @param outcome the outcome name, `coerced` or `rejected`
@@ -264,7 +264,7 @@ export function outcomeText(outcome: string, value: unknown, message: string, un
 }
 
 /**
- * One device value as doc/protocol.md#json-encoding-of-model-types encodes it, for the plain list.
+ * One device value as its JSON encoding shows it, for the plain list.
  *
  * @param value the JSON value of one parameter
  *

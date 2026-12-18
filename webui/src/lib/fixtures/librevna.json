@@ -727,7 +727,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "The active error correction; the plugin applies none, so it reads None until Q8.",
+      "description": "The active error correction; the plugin applies none, so it reads None.",
       "group": "",
       "id": "calibration.active",
       "label": "Calibration",

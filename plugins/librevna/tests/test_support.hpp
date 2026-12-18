@@ -96,7 +96,7 @@ private:
   std::vector<std::pair<Values, std::uint64_t>> changes;
 };
 
-// The options of a test: the stall limit as the test needs it (librevna.md §2b, the only knob).
+// The options of a test: the stall limit as the test needs it; the only knob.
 inline LibreVnaOptions test_options(std::chrono::milliseconds stall_limit = 60s) {
   LibreVnaOptions options;
   options.stall_limit = stall_limit;

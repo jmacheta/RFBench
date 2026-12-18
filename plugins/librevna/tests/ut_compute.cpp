@@ -1,4 +1,4 @@
-// The computations the plugin makes from the raw packets (doc/plugins/librevna.md §2e), against hand-computed numbers
+// The computations the plugin makes from the raw packets, against hand-computed numbers
 // from the GUI's formulas. The fake device the other unit tests use is scripted from the document, not recorded; no
 // hardware is touched here.
 
@@ -89,14 +89,14 @@ TEST(LibreVna, ASaLevelsAreDbmOfTheLinearLevel) {
   EXPECT_FLOAT_EQ(to_dbm(0.5F), -6.0205999F);
   EXPECT_FLOAT_EQ(to_dbm(0.01F), -40.0F);
   EXPECT_FLOAT_EQ(to_dbm(2.0F), 6.0205999F);
-  // Zero and less: −∞ and NaN, as the GUI's formula gives; not clamped (librevna.md §3).
+  // Zero and less: −∞ and NaN, as the GUI's formula gives; not clamped.
   EXPECT_TRUE(std::isinf(to_dbm(0.0F)));
   EXPECT_LT(to_dbm(0.0F), 0.0F);
   EXPECT_TRUE(std::isnan(to_dbm(-1.0F)));
 }
 
 TEST(LibreVna, AAveragingMeansThePasses) {
-  // The mean of the passes that arrived per point; a point no pass carried is NaN (librevna.md §2e).
+  // The mean of the passes that arrived per point; a point no pass carried is NaN.
   std::vector<double> const sums{3.0, 0.0, 8.0};
   std::vector<std::uint32_t> const counts{3, 0, 2};
   auto const means = mean_per_point(sums, counts);
@@ -162,7 +162,7 @@ TEST(LibreVna, ATraceModeHoldsMaxAndMinAcrossCyclesAndClearsOnWrite) {
 }
 
 TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
-  // The zero-span axis is the device's own times in seconds as explicit points (librevna.md §2d).
+  // The zero-span axis is the device's own times in seconds as explicit points.
   auto const times = time_axis({0.0, 1000.0, 2500.0});
   EXPECT_EQ(times.unit, "s");
   auto const *points = std::get_if<std::vector<double>>(&times.points);
@@ -172,7 +172,7 @@ TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
   EXPECT_DOUBLE_EQ(points->at(1), 0.001);
   EXPECT_DOUBLE_EQ(points->at(2), 0.0025);
 
-  // The frequency axis: a uniform list becomes the Grid from the first to the last, within 1 Hz (§2d).
+  // The frequency axis: a uniform list becomes the Grid from the first to the last, within 1 Hz.
   auto const grid = frequency_axis({400000000.0, 450000000.0, 500000000.0});
   EXPECT_EQ(grid.unit, "Hz");
   auto const *uniform = std::get_if<Grid>(&grid.points);
@@ -185,13 +185,13 @@ TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
   auto const ragged = frequency_axis({400000000.0, 460000000.0, 500000001.5});
   EXPECT_TRUE(std::holds_alternative<std::vector<double>>(ragged.points));
 
-  // A log sweep's frequencies do not lie on a grid: the axis carries the device's list (librevna.md §2d).
+  // A log sweep's frequencies do not lie on a grid: the axis carries the device's list.
   auto const log_spaced = frequency_axis({1000000.0, 3162277.0, 10000000.0, 31622776.0, 100000000.0});
   EXPECT_TRUE(std::holds_alternative<std::vector<double>>(log_spaced.points));
 }
 
 // The power sweep's axis: the per-point excitation in dBm, a Grid while the points lie on one within 0.02 dB
-// (librevna.md §2d, FW VNA.cpp:226).
+// (FW VNA.cpp:226).
 TEST(LibreVna, APowerAxisCarriesTheExcitationInDbm) {
   auto const uniform = power_axis({-30.0, -25.0, -20.0});
   EXPECT_EQ(uniform.unit, "dBm");

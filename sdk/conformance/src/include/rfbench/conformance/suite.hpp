@@ -1,7 +1,7 @@
 #ifndef RFBENCH_CONFORMANCE_SUITE_HPP
 #define RFBENCH_CONFORMANCE_SUITE_HPP
 
-// The plugin conformance suite (doc/plugin_guide.md#conformance-suite): the fixture a plugin describes for its offline
+// The plugin conformance suite: the fixture a plugin describes for its offline
 // device, and the macro that expands the eight checks over the fixtures.
 
 #include <chrono>
@@ -19,10 +19,10 @@
 
 namespace rfbench::conformance {
 
-/** The checks of the suite, in the order of the plugin guide's table. */
+/** The checks of the suite, in run order. */
 enum class Check { schema = 1, open_close, read, write, acquire, stop, errors, module_abi };
 
-/** A command that only reads or changes no state the user sees; doc names the plugin-document section that says so. */
+/** A command that only reads or changes no state the user sees; doc notes why. */
 struct ReadOnlyCommand {
   std::string command;
   std::string doc;
@@ -43,7 +43,7 @@ struct RejectedAfterSend {
   std::string doc;
 };
 
-/** The values that put the device into the run state of device model §4.5, and the action to run after them. */
+/** The values that put the device into its run state, and the action to run after them. */
 struct Running {
   device::Values values;
   std::optional<device::Id> action;
@@ -74,7 +74,7 @@ struct Tolerance {
   std::string doc = "suite default; the device model states none";
 };
 
-/** A shapes_data value that differs from the device model §5 default for its tag. */
+/** A shapes_data value that differs from the default for its tag. */
 struct ShapesOverride {
   device::Id id;
   bool shapes_data = false;

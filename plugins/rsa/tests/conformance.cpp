@@ -28,13 +28,13 @@ using rfbench::device::Value;
 using rfbench::plugins::rsa::fake::fake;
 using rfbench::plugins::rsa::fake::make_api;
 
-// The getters of the vendor library and the connection calls: they read, or change nothing the user sees (rsa.md §2d, §2e).
+// The getters of the vendor library and the connection calls: they read, or change nothing the user sees.
 std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   std::vector<rfbench::conformance::ReadOnlyCommand> commands;
-  commands.push_back({"DEVICE_Connect(1)", "rsa.md §2d"});
-  commands.push_back({"SPECTRUM_GetTraceType(0)", "rsa.md §2e"});
-  commands.push_back({"SPECTRUM_GetTraceType(1)", "rsa.md §2e"});
-  commands.push_back({"SPECTRUM_GetTraceType(2)", "rsa.md §2e"});
+  commands.push_back({"DEVICE_Connect(1)", "the connection call; it changes no parameter"});
+  commands.push_back({"SPECTRUM_GetTraceType(0)", "a getter of the vendor library"});
+  commands.push_back({"SPECTRUM_GetTraceType(1)", "a getter of the vendor library"});
+  commands.push_back({"SPECTRUM_GetTraceType(2)", "a getter of the vendor library"});
   for (char const *name : {"DEVICE_Disconnect", "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_GetErrorString",
                            "DEVICE_GetEventStatus", "DEVICE_GetInfo", "DEVICE_GetOverTemperatureStatus", "POWER_GetStatus",
                            "REFTIME_GetReferenceTimeSource", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "IQSTREAM_GetMinAcqBandwidth", "IQSTREAM_GetMaxAcqBandwidth", "SPECTRUM_GetSettings", "SPECTRUM_GetTraceInfo", "ALIGN_GetAlignmentNeeded", "ALIGN_GetWarmupStatus", "CONFIG_GetAutoAttenuationEnable",
@@ -45,7 +45,7 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
                            "GNSS_GetAntennaPower", "GNSS_GetEnable", "GNSS_GetHwInstalled", "GNSS_GetNavMessageData", "GNSS_GetSatSystem",
                            "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerMode", "TRIG_GetTriggerPositionPercent", "TRIG_GetTriggerSource",
                            "TRIG_GetTriggerTransition", "TRKGEN_GetEnable", "TRKGEN_GetHwInstalled", "TRKGEN_GetOutputLevel"}) {
-    commands.push_back({name, "rsa.md §2e"});
+    commands.push_back({name, "a getter of the vendor library"});
   }
   return commands;
 }
@@ -64,7 +64,7 @@ std::vector<Fixture> fixtures() {
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     settle();
     fake().reset();
-    fake().settings.vbw = 1000.0; // the fake starts with VBW 0, outside the range the library reports (rsa.md §4)
+    fake().settings.vbw = 1000.0; // the fake starts with VBW 0, outside the range the library reports
     return rfbench::plugins::rsa::open_rsa(make_api(), "B010676", host, progress, clock);
   };
   fixture.sent = [] {
@@ -73,14 +73,14 @@ std::vector<Fixture> fixtures() {
   };
   fixture.read_only = read_only_commands();
   fixture.x_units = {{"spectrum", "Hz"}};
-  fixture.shapes_data_deviations = {{"ref_level", true, "rsa.md §4: ref_level sets the input range"}};
+  fixture.shapes_data_deviations = {{"ref_level", true, "ref_level sets the input range"}};
   fixture.safe_writes = {
-      {"attenuation.auto", Value{false}, std::nullopt, "rsa.md §4"},
-      {"attenuation", Value{10.0}, std::nullopt, "rsa.md §4"},
-      {"rbw", Value{100.0e3}, Value{1.0e12}, "rsa.md §4"},
-      {"ref_level", Value{-30.0}, std::nullopt, "rsa.md §4"},
+      {"attenuation.auto", Value{false}, std::nullopt, "an in-range write the device accepts"},
+      {"attenuation", Value{10.0}, std::nullopt, "an in-range write the device accepts"},
+      {"rbw", Value{100.0e3}, Value{1.0e12}, "an in-range write the device accepts"},
+      {"ref_level", Value{-30.0}, std::nullopt, "an in-range write the device accepts"},
   };
-  fixture.opt_outs = {{Check::stop, "cancel", "no long-running action: single_sweep arms and returns (device model §4.5), align is not long-running (rsa.md §2i)"}};
+  fixture.opt_outs = {{Check::stop, "cancel", "no long-running action: single_sweep arms and returns, align is not long-running"}};
   return {fixture};
 }
 

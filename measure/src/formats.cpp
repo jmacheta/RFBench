@@ -1,4 +1,4 @@
-// The VNA formats of doc/measurement.md#vna-formats: the protocol names, the formats of one complex point, the
+// The VNA formats: the protocol names, the formats of one complex point, the
 // unwrapped phase and the group delay over an aperture.
 
 #include <algorithm>
@@ -20,7 +20,7 @@
 namespace rfbench::measure {
 namespace {
 
-// The protocol names of the formats (doc/protocol.md#layer-2).
+// The protocol names of the formats.
 constexpr std::array<std::pair<std::string_view, SFormat>, 8> format_names{{
     {"logmag", SFormat::logmag},
     {"phase", SFormat::phase},
@@ -32,7 +32,7 @@ constexpr std::array<std::pair<std::string_view, SFormat>, 8> format_names{{
     {"unwrap", SFormat::unwrap},
 }};
 
-// The unit each format's values carry (doc/measurement.md#vna-formats).
+// The unit each format's values carry.
 constexpr std::array<std::pair<SFormat, std::string_view>, 8> format_units{{
     {SFormat::logmag, "dB"},
     {SFormat::phase, "°"},
@@ -46,7 +46,7 @@ constexpr std::array<std::pair<SFormat, std::string_view>, 8> format_units{{
 
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
-// A full circle in degrees and the radian-to-degree factor (doc/measurement.md#vna-formats).
+// A full circle in degrees and the radian-to-degree factor.
 constexpr double degrees_per_cycle = 360.0;
 constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
 
@@ -79,7 +79,7 @@ std::vector<double> unwrapped_phase(device::Channel const &channel) {
   for (auto [index, value] : enumerate(*values)) {
     if (!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
       // A non-finite point is NaN at that point only; the unwrap continues from the last finite one, so the phases
-      // and the delays after it stay finite (doc/measurement.md#group-delay).
+      // and the delays after it stay finite.
       out[static_cast<std::size_t>(index)] = NAN;
       continue;
     }
@@ -122,8 +122,8 @@ std::optional<double> format_level(std::complex<double> const &value, SFormat fo
     // A single point holds neither an unwrapped phase nor a group delay; the callers read the trace's arrays.
     return std::nullopt;
   }
-  // SWR at |Γ| ≥ 1 is +∞, a level that takes part and fails every upper limit and ripple max
-  // (doc/measurement.md#limit-lines, #ripple-limits); every other non-finite value stays out.
+  // SWR at |Γ| ≥ 1 is +∞, a level that takes part and fails every upper limit and ripple max; every other
+  // non-finite value stays out.
   if (format == SFormat::swr && out == infinity) {
     return std::optional<double>{infinity};
   }
@@ -175,13 +175,13 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
     return {};
   }
   std::size_t const count = values->size();
-  // A channel whose size differs from the frequency axis holds no window to slope (doc/measurement.md#group-delay).
+  // A channel whose size differs from the frequency axis holds no window to slope.
   if (freqs.size() != count) {
     return {};
   }
   std::vector<double> const phase = unwrapped_phase(channel);
   std::vector<double> out(count);
-  // An axis that does not ascend has no slope: every delay is NaN (doc/measurement.md#group-delay).
+  // An axis that does not ascend has no slope: every delay is NaN.
   if (std::ranges::adjacent_find(freqs, [](double const left, double const right) { return right < left; }) != freqs.end()) {
     std::ranges::fill(out, NAN);
     return out;
@@ -200,7 +200,7 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
       }
       if (high == low) {
         // An aperture narrower than one point step holds a single point: clamp it to ±1 point, so the delay stays
-        // finite instead of NaN everywhere (doc/measurement.md#group-delay).
+        // finite instead of NaN everywhere.
         low = index >= 1 ? index - 1 : 0;
         high = high + 1 < count ? high + 1 : count - 1;
       }

@@ -1,11 +1,11 @@
 /**
- * Repeated discovery of the device list (doc/plan.md#p5n): one `devices.discover` at a time, the next one a fixed
+ * Repeated discovery of the device list: one `devices.discover` at a time, the next one a fixed
  * interval after the previous ended, and none once the list page is left.
  */
 
 /**
  * The interval between two discoveries, in milliseconds: 25 times the measured `devices.discover` of the slowest plugin
- * on the bench, so a page never asks while the server is still answering (doc/webui.md#screens).
+ * on the bench, so a page never asks while the server is still answering.
  */
 export const discover_interval_ms = 2000;
 

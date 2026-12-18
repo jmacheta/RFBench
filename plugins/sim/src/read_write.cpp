@@ -1,4 +1,4 @@
-// The read, write and run of the simulated device (doc/plugins/sim.md, device model §4.2): the values as read, the
+// The read, write and run of the simulated device: the values as read, the
 // writes with their coercion and clamping, and the actions.
 
 #include "sim_internal.hpp"
@@ -17,7 +17,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The auto RBW: the span divided by this, coerced to the ladder (sim.md).
+// The auto RBW: the span divided by this, coerced to the ladder.
 constexpr double auto_rbw_divisor = 500.0;
 
 } // namespace
@@ -63,7 +63,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   for (Id const &id :
        {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"rbw.auto"},
         Id{"sweep_time"}, Id{"sweep_time.auto"}, Id{"ref_level"}, Id{"noise_floor"}}) {
-    touch(id); // the side effects of a change land on these (sim.md): the autos follow the span and RBW, the noise floor
+    touch(id); // the side effects of a change land on these: the autos follow the span and RBW, the noise floor
                // the RBW, a unit write converts ref_level
   }
 
@@ -93,10 +93,10 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     }
   }
   if (mode_changed) {
-    armed_once = false; // an arm belongs to the mode that armed it; it does not carry across a mode change (sim.md)
+    armed_once = false; // an arm belongs to the mode that armed it; it does not carry across a mode change
   }
   // A write that actually changes a shapes_data value aborts a pending sweep (the simulator can); one that changes no
-  // shaping value is deaf to it and waits the sweep out, keeping its frame for the next acquire (sim.md, §4.2).
+  // shaping value is deaf to it and waits the sweep out, keeping its frame for the next acquire.
   if (shapes_changed) {
     if (pending.running) {
       pending.running = false;
@@ -107,12 +107,12 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   }
 
   if (shapes_changed) {
-    ++settings_sequence; // the plugin's counter moves with every shaping change (§6.1)
+    ++settings_sequence; // the plugin's counter moves with every shaping change
     power_history.clear();
     max_hold_dbm.clear();
     held_sequence = 0;
     iq_blocks = 0;
-    iq_time_s = 0; // the iq stream restarts and x starts again at 0 (§6.3)
+    iq_time_s = 0; // the iq stream restarts and x starts again at 0
   }
   report.schema_changed = schema_changed;
   report.settings_sequence = settings_sequence;
@@ -241,7 +241,7 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
 
 WriteResult SimDevice::write_frequency(Id const &id, Value const &value, double wanted) {
   if (wanted < 0 || wanted > max_frequency_hz) {
-    double const clamped = std::clamp(wanted, 0.0, max_frequency_hz); // device model §4.2: coerced to the nearest limit
+    double const clamped = std::clamp(wanted, 0.0, max_frequency_hz); // coerced to the nearest limit
     if (id == "tone.frequency") {
       tone_hz = clamped;
     } else if (id == "generator.frequency") {
@@ -266,7 +266,7 @@ WriteResult SimDevice::write_frequency(Id const &id, Value const &value, double 
 
 WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan const &window) {
   if (window.coerced) {
-    // The window entries of a coerced write report the window the device holds, not their own value (§4.2).
+    // The window entries of a coerced write report the window the device holds, not their own value.
     double ends_with = 0;
     if (id == "sweep.start") {
       ends_with = window.start;
@@ -308,7 +308,7 @@ WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan cons
     auto const raw_stop = wanted + (span / 2);
     start_hz = std::clamp(raw_start, 0.0, max_frequency_hz);
     stop_hz = std::clamp(raw_stop, 0.0, max_frequency_hz);
-    bool const moved = start_hz != raw_start || stop_hz != raw_stop; // §4.2: report the value as read back
+    bool const moved = start_hz != raw_start || stop_hz != raw_stop; // report the value as read back
     return WriteResult{.id = id,
                        .outcome = moved ? Outcome::coerced : Outcome::applied,
                        .value = Value{(start_hz + stop_hz) / 2},
@@ -328,7 +328,7 @@ WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan cons
 
 WriteResult SimDevice::write_integer(Id const &id, std::int64_t wanted) {
   if (id == "sweep.points") {
-    std::int64_t const clamped = std::clamp<std::int64_t>(wanted, min_sweep_points, max_sweep_points); // device model §4.2
+    std::int64_t const clamped = std::clamp<std::int64_t>(wanted, min_sweep_points, max_sweep_points);
     points = clamped;
     return clamped == wanted
                ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
@@ -388,7 +388,7 @@ WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
   } else if (id == "trace[1].mode") {
     trace_mode = wanted;
   } else {
-    // The reference-level number converts with the unit, as the FSH does (sim.md), so the axis stays on the trace.
+    // The reference-level number converts with the unit, as the FSH does, so the axis stays on the trace.
     ref_level = from_dbm(to_dbm(unit, ref_level), wanted);
     unit = wanted;
   }
@@ -401,11 +401,11 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
     return std::unexpected(*error);
   }
   if (action == "single_sweep") {
-    if (mode != Mode::analyzer) { // an analyzer action; it is absent from the other modes' schemas (sim.md)
+    if (mode != Mode::analyzer) { // an analyzer action; it is absent from the other modes' schemas
       return std::unexpected(
           Error{.code = Code::unsupported, .message = "sim: single_sweep belongs to the analyzer", .id = action});
     }
-    armed_once = true; // acquire delivers the armed sweep (§4.5)
+    armed_once = true; // acquire delivers the armed sweep
     return Values{};
   }
   if (action == "self_test") {
@@ -485,7 +485,7 @@ Value SimDevice::value_of(Id const &id) const {
     return Value{noise_floor_dbm(rbw_hz)};
   }
   if (id == "max_input_level") {
-    return Value{max_input_level_dbm}; // the plugin-side constant of sim.md
+    return Value{max_input_level_dbm}; // the plugin-side constant
   }
   if (id == "enbw_ratio") {
     return Value{enbw_ratio};

@@ -3,7 +3,7 @@
 # directories for its internal headers; DEPENDS and DEFINITIONS serve the targets that load a plugin module.
 # Every preset builds the replay executable rfbench_fuzz_replay_<name>, which runs fuzz/corpus/<name> and
 # fuzz/regressions/<name> through the target (ctest label fuzz_replay). With RFBENCH_FUZZ (preset native-linux-fuzz) it
-# also builds the libFuzzer executable rfbench_fuzzer_<name> (doc/development/building_and_testing.md#fuzzing).
+# also builds the libFuzzer executable rfbench_fuzzer_<name>.
 function(rfbench_add_fuzzer name)
   cmake_parse_arguments(ARG "" "LIBRARY" "INCLUDE;DEPENDS;DEFINITIONS" ${ARGN})
   if (ARG_UNPARSED_ARGUMENTS OR NOT ARG_LIBRARY)

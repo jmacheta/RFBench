@@ -1,6 +1,6 @@
 # ThreadSanitizer suppressions for races inside third-party code we cannot patch.
 #
-# civetweb v1.16 (pinned by doc/server.md, added by CPM) signals shutdown with plain
+# civetweb v1.16 (added by CPM) signals shutdown with plain
 # non-atomic flags that ThreadSanitizer reports as races. mg_close_connection writes the
 # WebSocket client's stop_flag and must_close, and mg_stop writes the server context's
 # stop_flag, each while civetweb's own reader threads read them in read_websocket. They are

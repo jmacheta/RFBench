@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { boxOf, openAndTakeControl, openGroup } from "./helpers";
 
-// Step P5j: the UI stays responsive while a fast stream runs (doc/webui.md#screens). The sim's sweeps reach their
+// The UI stays responsive while a fast stream runs. The sim's sweeps reach their
 // 10 ms floor at sweep time 0.01, so the spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
 
 /** The page globals the tests read: the app's debug marks and the test's own rAF counter. */
@@ -17,7 +17,7 @@ interface MarkedWindow {
  * @param page the page to drive
  */
 async function makeStreamFast(page: Page): Promise<void> {
-  // The sweep time controls live in the Sweep group (doc/plan.md#p5l).
+  // The sweep time controls live in the Sweep group.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   if (await auto.isChecked()) {
@@ -26,7 +26,7 @@ async function makeStreamFast(page: Page): Promise<void> {
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
   await sweepTime.fill("0.01");
   await sweepTime.press("Enter");
-  // The field splits into mantissa and unit column: 0.01 s reads back as 10 ms (doc/webui.md#screens).
+  // The field splits into mantissa and unit column: 0.01 s reads back as 10 ms.
   await expect
     .poll(async () => boxOf(page, "Sweep time"), { timeout: 10_000 })
     .toEqual({ value: "10", unit: "ms" });
@@ -38,7 +38,7 @@ async function makeStreamFast(page: Page): Promise<void> {
  * @param page the page to drive
  */
 async function restoreAuto(page: Page): Promise<void> {
-  // The other test may have left another group open; openGroup keeps the open one open (doc/plan.md#p5l).
+  // The other test may have left another group open; openGroup keeps the open one open.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
   if (!(await auto.isChecked())) {
@@ -61,7 +61,7 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
   await makeStreamFast(page);
   await page.waitForTimeout(300);
   // A setup write to a known value: the measured write must differ from what the field shows; Center lives in
-  // Frequency (doc/plan.md#p5l).
+  // Frequency.
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("98M");
@@ -74,14 +74,14 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
   await center.press("Enter");
   let shownMs = -1;
   while (Date.now() - begin < 5_000) {
-    // The read-back shows in the box: the mantissa "101", the unit column "MHz" (doc/webui.md#screens).
+    // The read-back shows in the box: the mantissa "101", the unit column "MHz".
     if ((await center.inputValue()) === "101" && (await boxOf(page, "Center")).unit === "MHz") {
       shownMs = Date.now() - begin;
       break;
     }
   }
   expect(shownMs).toBeGreaterThanOrEqual(0); // the value showed at all
-  expect(shownMs).toBeLessThan(200); // ... and within the target of doc/webui.md#screens
+  expect(shownMs).toBeLessThan(200); // ... and within the 200 ms target
   // The stream kept running at its fast rate while and after the write.
   await page.waitForTimeout(200);
   expect(frames).toBeGreaterThanOrEqual(5);

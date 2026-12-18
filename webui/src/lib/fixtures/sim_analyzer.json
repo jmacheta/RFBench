@@ -447,7 +447,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "The maximum safe input level of the device, a plugin-side constant (sim.md).",
+      "description": "The maximum safe input level of the device, a plugin-side constant.",
       "group": "",
       "id": "max_input_level",
       "label": "Max input level",

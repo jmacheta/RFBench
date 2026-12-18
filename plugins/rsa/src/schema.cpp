@@ -1,4 +1,4 @@
-// The schema and the values of the rsa plugin (doc/plugins/rsa.md §4): the parameters, the action and the stream the
+// The schema and the values of the rsa plugin: the parameters, the action and the stream the
 // device shows, and the value of one id from the last read-back.
 
 #include "rsa_internal.hpp"
@@ -65,7 +65,7 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{zero_span ? 0.0 : settings.actualStopFreq - settings.actualStartFreq};
   }
   if (id == "sweep_time") {
-    // zero span: the block the sweep ran under, whole samples at the IQ rate (device model §4.2, §6)
+    // zero span: the block the sweep ran under, whole samples at the IQ rate
     return Value{zero_span && read_back.iq_rate_hz > 0 ? read_back.iq_length / read_back.iq_rate_hz : sweep_time_s};
   }
   if (id == "sweep.points") {
@@ -75,7 +75,7 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{settings.actualRBW};
   }
   if (id == "vbw") {
-    return Value{settings.vbw}; // not actualVBW: it reads 0 with the VBW on (rsa.md §3)
+    return Value{settings.vbw}; // not actualVBW: it reads 0 with the VBW on
   }
   if (id == "vbw.enabled") {
     return Value{settings.enableVBW};
@@ -99,7 +99,7 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{read_back.attenuation_db};
   }
   if (id == "max_input_level") {
-    // rsa.md §3: the data sheet's rule follows the attenuation the device holds (auto included) and the center
+    // The data sheet's rule follows the attenuation the device holds (auto included) and the center
     if (read_back.center_hz < safe_input_min_center_hz) {
       return Value{safe_input_low_frequency_dbm};
     }
@@ -139,14 +139,14 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{read_back.generator_on};
   }
   if (id == "generator.level") {
-    // The library cannot report the level while the output is off; the plugin's copy stands in (§4).
+    // The library cannot report the level while the output is off; the plugin's copy stands in.
     if (generator_level_copy.has_value()) {
       return Value{generator_level_copy.value()};
     }
     return Value{};
   }
   if (id == "generator.frequency") {
-    return Value{read_back.center_hz}; // the generator follows the center; the API has no generator frequency (§4)
+    return Value{read_back.center_hz}; // the generator follows the center; the API has no generator frequency
   }
   if (id == "continuous") {
     return Value{continuous};
@@ -184,8 +184,8 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
   return reference_value_of(id);
 }
 
-// The values of Q7i (rsa.md §4): the reference, the GNSS receiver and its position, the reference time, the power status
-// and the flags of the last frame.
+// The values of the reference rows: the reference, the GNSS receiver and its position, the reference time,
+// the power status and the flags of the last frame.
 Value RsaDevice::reference_value_of(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table like value_of
   if (id == "clock.source") {
     return Value{name_of(clock_sources, read_back.ref_source)};
@@ -298,7 +298,7 @@ Values RsaDevice::provenance_now() const {
   return out;
 }
 
-// The rows of Q7i (rsa.md §4): the reference, the GNSS receiver with its position and corrections, the reference time, the
+// The reference rows: the reference, the GNSS receiver with its position and corrections, the reference time, the
 // power status of a unit that answers it and the flags of the acquisition.
 void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   auto source = make_parameter("clock.source", "Clock source", "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
@@ -377,7 +377,7 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   }
 }
 
-// The IQ mode's schema (rsa.md §4 IQ mode): the spectrum parameters and stream give way to the center, the sample rate and
+// The IQ mode's schema: the spectrum parameters and stream give way to the center, the sample rate and
 // the bandwidth of the IQ stream; the shared receiver, trigger, generator, reference and status parameters stay.
 Schema RsaDevice::build_iq_schema(Schema schema) const {
   std::erase_if(schema.parameters, [](Parameter const &parameter) {
@@ -423,7 +423,7 @@ Schema RsaDevice::build_schema() const {
   auto const make = make_parameter;
   auto &list = schema.parameters;
 
-  auto mode = make("mode", "Mode", "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered yet.", Type::choice,
+  auto mode = make("mode", "Mode", "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered.", Type::choice,
                    Access::read_write, "", true, "device.mode");
   mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
   list.push_back(std::move(mode));
@@ -511,7 +511,7 @@ Schema RsaDevice::build_schema() const {
     }
     list.push_back(std::move(trace_detector));
   }
-  // The trigger of Q7h (rsa.md §4), the shared ids of device model §5 Trigger; unverified on the bench.
+  // The trigger parameters and their shared ids; unverified on the bench.
   auto trigger_mode = make("trigger.mode", "Trigger mode", "free-running acquisition or one that waits for its trigger.", Type::choice,
                            Access::read_write, "", true, "spectrum.trigger");
   auto trigger_source = make("trigger.source", "Trigger source", "what the trigger waits for: the external input, the IF power level or a scheduled time.",
@@ -534,7 +534,7 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(trigger_level));
   auto trigger_position = make("trigger.position", "Trigger position", "where in the acquired record the trigger point sits, in percent.",
                                Type::real, Access::read_write, "%", true, "spectrum.trigger");
-  trigger_position.ranges = {Range{.min = 0, .max = 100, .step = 0}}; // the plugin's range (rsa.md §4)
+  trigger_position.ranges = {Range{.min = 0, .max = 100, .step = 0}}; // the plugin's range
   list.push_back(std::move(trigger_position));
   if (generator_installed) {
     list.push_back(make("generator.output", "Output", "the tracking generator output.", Type::boolean, Access::read_write, "",
