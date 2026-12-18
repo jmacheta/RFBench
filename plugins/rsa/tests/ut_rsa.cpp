@@ -1013,7 +1013,7 @@ TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
 }
 
 // §2e: an edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it,
-// the span is minSpan; the sweep call is sent. The library's own rule is unmeasured (the RSA was not attached).
+// the span is minSpan; the sweep call is sent. The library holds exactly this window (bench 2026-12-18, rsa.md §4).
 TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   open();
   // A start above the stop collapses the window onto the written start, span minSpan (the fake's 1000 Hz).
@@ -1106,7 +1106,7 @@ TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWri
   EXPECT_DOUBLE_EQ(fake().attenuator, -10.0);
 }
 
-// Q17b (rsa.md §3): max_input_level is the data sheet's rule of the attenuation and the center the device holds; a write
+// Q17b (rsa.md §2j): max_input_level is the data sheet's rule of the attenuation and the center the device holds; a write
 // that moves the rule's inputs reports the new value.
 TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
   open();
@@ -1119,6 +1119,10 @@ TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
   report = written({{Id{"attenuation"}, Value{10.0}}});
   ASSERT_NE(find(report.changed, "max_input_level"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "max_input_level")), 20.0);
+  report = written({{Id{"attenuation"}, Value{20.0}}});
+  EXPECT_DOUBLE_EQ(maximum(), 33.0) << "20 dB or more: the boundary itself reads 33";
+  report = written({{Id{"sweep.center"}, Value{10e6}}});
+  EXPECT_DOUBLE_EQ(maximum(), 33.0) << "a center of 10 MHz or more: the boundary itself reads 33";
   report = written({{Id{"sweep.center"}, Value{5e6}}, {Id{"attenuation"}, Value{30.0}}});
   ASSERT_NE(find(report.changed, "max_input_level"), nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(report.changed, "max_input_level")), 13.0) << "below 10 MHz the lowest rating applies";

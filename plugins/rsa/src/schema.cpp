@@ -99,7 +99,7 @@ Value RsaDevice::value_of(Id const &id) const { // NOLINT(readability-function-c
     return Value{read_back.attenuation_db};
   }
   if (id == "max_input_level") {
-    // rsa.md §3: the data sheet's rule follows the attenuation the device holds (auto included) and the center
+    // rsa.md §2j: the data sheet's rule follows the attenuation the device holds (auto included) and the center
     if (read_back.center_hz < safe_input_min_center_hz) {
       return Value{safe_input_low_frequency_dbm};
     }

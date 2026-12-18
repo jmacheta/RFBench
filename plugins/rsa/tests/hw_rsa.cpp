@@ -1068,6 +1068,49 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
   }
 }
 
+// Q17b on the bench (rsa.md §2j Maximum safe input): the reported maximum follows the attenuation and the center the
+// library holds, by the data sheet's rule, and the writes report the new value in `changed`.
+TEST_F(RsaHardware, ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter) {
+  open();
+  GeneratorOff const off{*device};
+  RestoreOnExit const restore{*device, {{Id{"attenuation.auto"}, Value{true}}, {Id{"sweep.center"}, Value{1e9}}}};
+  auto const maximum = [&] {
+    BenchSink quiet;
+    auto const read = device->read(std::vector<Id>{"max_input_level"}, quiet);
+    EXPECT_TRUE(read.has_value()) << (read.has_value() ? "" : read.error().message);
+    return read.has_value() ? real_of(*read, "max_input_level") : std::nan("");
+  };
+  // the window the rule reads is set first: center 1 GHz, span and RBW fixed so the writes below are deterministic
+  auto report = write_ok({{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{0.0}}, {Id{"sweep.center"}, Value{1e9}},
+                          {Id{"sweep.span"}, Value{1e6}}, {Id{"rbw"}, Value{10e3}}}, "the window");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 20.0) << "0 dB attenuation and a 1 GHz center: the data sheet's +20 dBm";
+  report = write_ok({{Id{"attenuation"}, Value{30.0}}}, "attenuation 30 dB");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 33.0) << "20 dB or more of attenuation and a center of 10 MHz or more: +33 dBm";
+  ASSERT_NE(find(report->changed, "max_input_level"), nullptr) << "the write reports the new value";
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report->changed, "max_input_level")), 33.0);
+  report = write_ok({{Id{"attenuation"}, Value{20.0}}}, "attenuation at the 20 dB boundary");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 33.0) << "20 dB or more: the boundary itself reads 33";
+  report = write_ok({{Id{"sweep.center"}, Value{10e6}}}, "center at the 10 MHz boundary");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 33.0) << "a center of 10 MHz or more: the boundary itself reads 33";
+  report = write_ok({{Id{"sweep.center"}, Value{5e6}}}, "center 5 MHz");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 13.0) << "below 10 MHz the lowest rating applies, whatever the attenuation";
+  ASSERT_NE(find(report->changed, "max_input_level"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report->changed, "max_input_level")), 13.0);
+  report = write_ok({{Id{"attenuation"}, Value{0.0}}}, "attenuation 0 dB below 10 MHz");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 13.0) << "the lowest rating that applies, whatever the attenuation";
+  report = write_ok({{Id{"sweep.center"}, Value{1e9}}}, "center 1 GHz again");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_DOUBLE_EQ(maximum(), 20.0);
+  ASSERT_NE(find(report->changed, "max_input_level"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(report->changed, "max_input_level")), 20.0);
+}
+
 // Overload on the bench (rsa.md §5 "Overload"): the tone at -50 dBm (generator -20 dBm through 30 dB, within the -10 dBm
 // rule) overranges the ADC with the preamp on, the attenuator at 0 dB and the reference level at or below -65 dBm. The
 // frame's overload flag, the acquisition status bit and the event follow it; the event clears on a read and is set again
@@ -1142,11 +1185,14 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
     for (int index = 0; index < count; ++index) {
       ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
-      auto const deadline = std::chrono::steady_clock::now() + 5s; // the generator stays on until TearDown if this fails
+      auto const began = std::chrono::steady_clock::now();
+      auto const deadline = began + 5s; // the generator stays on until TearDown if this fails
       while (!ready) {
         ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
         ASSERT_TRUE(ready || std::chrono::steady_clock::now() < deadline) << "no trace within 5 s";
       }
+      std::println("[overload] acquisition {}: trace ready after {:.0} ms of the 5 s deadline", index + 1,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
       std::vector<float> data(801);
       int out = 0;
       ASSERT_EQ(real.SPECTRUM_GetTrace(v::SpectrumTrace1, 801, data.data(), &out), v::noError);
@@ -1221,7 +1267,8 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
     for (int index = 0; index < 3; ++index) {
       EXPECT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
-      auto const deadline = std::chrono::steady_clock::now() + 5s; // the generator stays on until TearDown if this fails
+      auto const began = std::chrono::steady_clock::now();
+      auto const deadline = began + 5s; // the generator stays on until TearDown if this fails
       while (!ready) {
         EXPECT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
         if (!ready && std::chrono::steady_clock::now() >= deadline) {
@@ -1230,6 +1277,8 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
           return false;
         }
       }
+      std::println("[trigger] acquisition {}: trace ready after {:.0} ms of the 5 s deadline", index + 1,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
       std::vector<float> data(801);
       int out = 0;
       EXPECT_EQ(real.SPECTRUM_GetTrace(v::SpectrumTrace1, 801, data.data(), &out), v::noError);

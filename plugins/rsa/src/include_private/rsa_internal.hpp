@@ -40,7 +40,7 @@ using WallTime = std::chrono::system_clock::time_point;
 constexpr double min_ref_level_dbm = -130.0;
 constexpr double max_ref_level_dbm = 30.0;
 constexpr double max_attenuation_db = 51.0;
-// The maximum safe input power of the RSA500A data sheet (rsa.md §3): +33 dBm from 20 dB attenuation up, +20 dBm below it,
+// The maximum safe input power of the RSA500A data sheet (rsa.md §2j): +33 dBm from 20 dB attenuation up, +20 dBm below it,
 // and +13 dBm below 10 MHz whatever the attenuation.
 constexpr double safe_input_high_dbm = 33.0;
 constexpr double safe_input_low_attenuation_dbm = 20.0;

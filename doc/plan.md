@@ -190,7 +190,8 @@ Verification: Vitest for the protocol client (encode, decode frames); Playwright
 
 - [x] Done: 0b57660. Bench runs (RSA not attached): without level-2 variables 7 pass, 21 skip; with them 18 pass
   (tinySA 8, FSH 10), 10 RSA skip as not found. Deviations: tinysa.md gained a hardware test table; the rsa.md and fsh.md §5
-  bullets now say a missing instrument skips. The RSA `FAIL()` on a bad `RFBENCH_RSA_LOOPBACK_DB` is not yet run on hardware.
+  bullets now say a missing instrument skips. The RSA `FAIL()` on a loopback setup under 20 dB ran on hardware 2026-12-18
+  (`rsa_loopback_5db`); `RFBENCH_RSA_LOOPBACK_DB` became `RFBENCH_RF_SETUP` in P5h2.
 
 Scope: the hardware tests of `tinysa`, `rsa` and `fsh` in two levels.
 - Level 1 needs only the instrument attached; a test whose instrument is not found skips with a message naming it, instead of
@@ -867,13 +868,13 @@ Extensions:
 - Q17: overload and dangerous input level shown on the plots (owner 2026-12-15): the device's own overload flag where
   it has one (RSA overrange event, FSH status, LibreVNA, SDR clipping computed in the server from IQ) and a warning when
   the level nears the device's maximum safe input; one shared tag in device_model.md first, then plugins and the web UI. 13548d0 (2026-12-16); the real devices' maximum levels in Q17b. [x]
-- Q17b: `device.max_input_level` of the real devices from their data sheets (rsa and fsh follow the attenuation). 019ccde (2026-12-16); not yet seen on the hardware. [x]
+- Q17b: `device.max_input_level` of the real devices from their data sheets (rsa and fsh follow the attenuation). 019ccde (2026-12-16); rsa seen on the hardware 2026-12-18 (`ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter`), fsh not yet. [x]
   Backlog (owner 2026-12-15, not now): an "internal distortion check" action that steps the input attenuation by
   10 dB and flags spectrum lines that move (products of a strong signal outside the span).
 - QR: everything that needs the RSA507A before it is detached (owner 2026-12-15): baseline, frame rate (F2/F3),
   the unverified trigger and events, zero span from IQ, the `iq` stream, IQ and DPX recordings for Q10/Q9. [x]
   2b437bc..9a32e2c (2026-12-15); RSA hardware 21/21 before the RSA was detached; the review fixes' two hardware-test
-  deadlines are not yet run on the device.
+  deadlines run on the device 2026-12-18 (trace ready in 0.6–6 ms against the 5 s).
 - P7b: FSH network analyzer mode and tracking generator. [x] 9518e8c 2e693fe (2026-12-15)
   Per the owner's goals (fsh.md §2–§5): `mode` becomes writable to `network_analyzer` (`INST NAN`; the mode switch of
   fsh.md §2b, 12–16 s in the recordings, 3.7–11.6 s on the 2026-12-15 bench, M31; the limit stays 18 s); the NAN schema
