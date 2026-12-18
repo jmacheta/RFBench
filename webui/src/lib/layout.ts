@@ -1,7 +1,7 @@
 /**
- * The layout model: a split tree of tiles (a tile shows one view of one stream of one device),
- * tabs of layouts, the presets, the pure tree operations and the versioned JSON form kept in localStorage and in the
- * export file. No Svelte; every operation returns a new tree and leaves its input alone.
+ * The layout model: a split tree of tiles (a tile shows one view of one stream of one device), tabs of layouts, the
+ * presets, the pure tree operations and the versioned JSON form kept in localStorage and in the export file. No Svelte;
+ * every operation returns a new tree and leaves its input alone.
  */
 
 import type { JsonValue } from "./panel";

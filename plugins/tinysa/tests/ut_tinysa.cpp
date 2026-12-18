@@ -432,8 +432,8 @@ TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
   EXPECT_TRUE(plain[0].serial.empty());
   EXPECT_FALSE(plain[0].in_use);
 
-  // A symlink under a fresh directory
-  // in testing::TempDir() stands for /dev/serial/by-id/...; the target need not exist.
+  // A symlink under a fresh directory in testing::TempDir() stands for /dev/serial/by-id/...; the target need not
+  // exist.
   std::error_code ec;
   auto const dir = std::filesystem::path{testing::TempDir()} / ("tinysa-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(dir, ec);
@@ -1280,7 +1280,7 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
   EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
 }
 
-// The max_input_level reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
+// `max_input_level` reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
 TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
   for (auto const &[version, info, expected_dbm] :
        {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {

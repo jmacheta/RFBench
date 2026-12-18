@@ -1,6 +1,6 @@
 /**
- * The open devices as the screens know them: a layout names a device by its address, which
- * outlives a server run, and the session id of the current run is looked up here. Pure functions, no Svelte.
+ * The open devices as the screens know them: a layout names a device by its address, which outlives a server run, and
+ * the session id of the current run is looked up here. Pure functions, no Svelte.
  */
 
 import { displayName } from "./name";

@@ -1032,7 +1032,7 @@ TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
 }
 
 TEST_F(Server, ACancelByAClientThatIsNotTheControllerIsRefused) {
-  // The operation.cancel needs control.
+  // `operation.cancel` needs control.
   ClientId const controller = hello();
   ClientId const watcher = hello();
   std::string const device = open_device(controller, "sim:analyzer?speed=1"); // the self test takes 5 s
@@ -1922,6 +1922,8 @@ TEST_F(Server, MeasureSetRefusesTracesSettings) {
        "trace 1: mode is not clear_write, average, max_hold, min_hold, view or blank"},
       {traces(nlohmann::json::array({{{"id", 1}, {"count", 1}}})), "trace 1: count is not within 2-10000"},
       {traces(nlohmann::json::array({{{"id", 1}, {"count", 2.5}}})), "trace 1: count is not within 2-10000"},
+      {markers(nlohmann::json::array({nlohmann::json::array({1, 2})})),
+       "a marker must be an object with the marker fields"},
       {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", 7}}})),
        "marker m1: trace_no is not within 1-6"},
       {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", "x"}}})),
@@ -2237,7 +2239,7 @@ TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
 }
 
 TEST_F(Server, ARunByAWatcherOrOnAnUnknownDeviceIsRefused) {
-  // The device.run needs control; a device that does not exist answers no_such_device.
+  // `device.run` needs control; a device that does not exist answers no_such_device.
   ClientId const controller = hello();
   ClientId const watcher = hello();
   std::string const device = open_device(controller, "sim:analyzer?speed=1000");
@@ -2398,7 +2400,7 @@ TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
 }
 
 TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
-  // The device_trace_mode is present when the device's trace mode is not clear_write and a trace processes.
+  // `device_trace_mode` is present when the device's trace mode is not clear_write and a trace processes.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2731,8 +2733,8 @@ TEST_F(Server, DeviceRunRefusesAnArgumentThatDoesNotConvert) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   take_control(client, device);
-  // The self_test takes no arguments, so an object argument has no typed parameter and fails the untyped conversion;
-  // the error's id is empty, so the refusal carries no target.
+  // `self_test` takes no arguments, so an object argument has no typed parameter and fails the untyped conversion; the
+  // error's id is empty, so the refusal carries no target.
   nlohmann::json const params{{"device", device}, {"action", "self_test"}, {"arguments", {{"x", {{"foo", 1}}}}}};
   manager->request(client, request(3, "device.run", params));
   auto const answer = wait_answer(*manager, client, 3);

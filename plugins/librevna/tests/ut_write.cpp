@@ -277,7 +277,7 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
   auto const overloaded = session.read({"status.adc_overload"});
   ASSERT_TRUE(overloaded.has_value());
   EXPECT_TRUE(std::get<bool>(overloaded.value().front().second));
-  // The read({}) asks for the status, both stored tables and the frequency correction, and an unknown id is refused
+  // `read({})` asks for the status, both stored tables and the frequency correction, and an unknown id is refused
   // without a packet.
   auto const everything = session.read_all();
   ASSERT_TRUE(everything.has_value());
@@ -395,7 +395,7 @@ TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
   EXPECT_EQ(fake.reference_freq, 100000000U);
 }
 
-// The trace[2].enabled is a schema change: the stream's channels follow, as the sim's does.
+// `trace[2].enabled` is a schema change: the stream's channels follow, as the sim's does.
 TEST(LibreVna, ATrace2EnableChangesTheSchemaAndTheChannels) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

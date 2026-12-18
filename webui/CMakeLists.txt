@@ -33,8 +33,7 @@ if (RFBENCH_WEBUI AND npm AND webui_node_ok)
   add_custom_target(
     rfbench_webui ALL
     COMMAND
-      sh -c "if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json
-        ]; then '${npm}' ci; fi"
+      sh -c "if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then '${npm}' ci; fi"
     COMMAND ${CMAKE_COMMAND} -E env "RFBENCH_WEBUI_OUT_DIR=${RFBENCH_WEBUI_OUT}" "${npm}" run build
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     VERBATIM

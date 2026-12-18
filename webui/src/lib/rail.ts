@@ -1,6 +1,6 @@
 /**
- * The device rail: which device gets a card in the active tab, and the state chips of a card
- * (the correction or calibration state and the run state). Pure functions, no Svelte.
+ * The device rail: which device gets a card in the active tab, and the state chips of a card (the correction or
+ * calibration state and the run state). Pure functions, no Svelte.
  */
 
 import type { OpenDevice } from "./devices";

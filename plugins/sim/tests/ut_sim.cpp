@@ -1331,7 +1331,7 @@ TEST_F(Sim, ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame) {
 }
 
 TEST_F(Sim, ASimMaxInputLevelIsAReadOnlyConstant) {
-  // The max_input_level reads back the plugin-side constant and refuses a write.
+  // `max_input_level` reads back the plugin-side constant and refuses a write.
   auto read = post_read(*runner, {Id{"max_input_level"}});
   auto const values = read.finish();
   ASSERT_TRUE(post_ok(values, "read the maximum input level"));

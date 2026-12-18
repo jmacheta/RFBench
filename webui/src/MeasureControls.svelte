@@ -233,8 +233,8 @@
   }
 
   /**
-   * A band's max unit column: the unit the server reports for the table in
-   * `ripple.tables[].unit`, the format's unit until a frame carries one.
+   * A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit
+   * until a frame carries one.
    */
   function rippleUnit(table: RippleTableSetting): string {
     return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");

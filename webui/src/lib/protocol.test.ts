@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { decodeFrame, perf, perfDone, ProtocolClient, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
 
 /**
- * Builds one frame message exactly as the server lays it out: a little-endian uint32 header
- * length, the header JSON, zero padding to 4 bytes and the channels back to back as float32 little endian.
+ * Builds one frame message exactly as the server lays it out: a little-endian uint32 header length, the header JSON,
+ * zero padding to 4 bytes and the channels back to back as float32 little endian.
  *
  * @param header the header object of the frame
  * @param channelData the float32 values of each channel, in header order

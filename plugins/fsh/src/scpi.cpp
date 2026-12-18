@@ -159,8 +159,7 @@ std::optional<double> parse_coordinate(std::string_view field) {
 
 // The flags of two questionable-status numbers; the status poll and the single measurement share it. A number outside
 // the 32-bit register range is a device error, not a value to convert.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the two numbers are the questionable and the power status; their
-// names say which is which at both calls
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two numbers are the questionable and the power status; their names say which is which
 Result<FshFlags> flags_of(double questionable_number, double power_number) {
   constexpr double register_limit = 4294967295.0;
   auto const in_range = [](double number) { return number >= 0 && number <= register_limit; }; // false for NaN

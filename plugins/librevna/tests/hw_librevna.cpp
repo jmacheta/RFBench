@@ -332,8 +332,8 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   settle();
 }
 
-// The bench rules allow the generator on; its level stays at −30 dBm,
-// within the −20 dBm limit; the fixture switches it off.
+// The bench rules allow the generator on; its level stays at −30 dBm, within the −20 dBm limit; the fixture switches it
+// off.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheGeneratorAndLeavesItOff) {
   ASSERT_TRUE(open());
   write_ok({{"mode", Value{std::string{"generator"}}}, {"generator.frequency", 433.92e6}, {"generator.level", stimulus_dbm},

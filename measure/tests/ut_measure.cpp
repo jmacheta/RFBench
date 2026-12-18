@@ -1103,7 +1103,7 @@ TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
 }
 
 TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
-  // The trace[2] carries its own `detector` parameter: the noise marker on it reads that channel's detector, and the
+  // `trace[2]` carries its own `detector` parameter: the noise marker on it reads that channel's detector, and the
   // stream's `detector` stays trace[1]'s.
   device::Schema schema;
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
@@ -1153,7 +1153,7 @@ TEST(Measure, AnXMarkerWithANonFiniteXIsRefused) {
 }
 
 TEST(Measure, APeakRightOfTheHighestPeakAndPeakLeftOfTheLowestEdgeAreNotFound) {
-  // The peak_right and peak_left are not found when no peak is left on their side.
+  // `peak_right` and `peak_left` are not found when no peak is left on their side.
   auto const falling = markers(frame({-10, -20, -30}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::peak_right, "m1")});
   EXPECT_TRUE(falling[0].found);
   EXPECT_FALSE(falling[1].found);
@@ -1230,7 +1230,7 @@ TEST(Measure, ANextPeakDoesNotCountAPeakThatRisesAboveItBeforeItFalls) {
 }
 
 TEST(Measure, APeakRightIsTheNearestPeakThatStandsOut) {
-  // The peak_right is the local maximum nearest to the right of of's x that stands out.
+  // `peak_right` is the local maximum nearest to the right of of's x that stands out.
   MarkerSpec at_zero = marker("m1", MarkerKind::x);
   at_zero.x = 0;
   auto const readouts = markers(frame({-30, -10, -30, -5, -30}), {at_zero, marker("m2", MarkerKind::peak_right, "m1")}, std::nullopt, 6);

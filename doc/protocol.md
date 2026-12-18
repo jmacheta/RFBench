@@ -236,8 +236,8 @@ object carries its line's refusal too. The VNA refusals read `smoothing is not w
 above 0`, `delay_aperture is not an integer of at least 1`, `delay_aperture_unit is not pts or hz`, `delay aperture is
 wider than the span` (a `hz` aperture wider than
 the device's last frame's x range, when that frame is known), `limit L1: format is not logmag, phase, delay, swr, mag,
-re, im or unwrap`, `more than 8 ripple tables`, `a ripple id is empty or used twice`, `a ripple table must be an object with the
-ripple table fields`, `ripple R1: trace_no is not within 1-6`, `ripple R1: format is not logmag, phase,
+re, im or unwrap`, `more than 8 ripple tables`, `a ripple id is empty or used twice`, `a ripple table must be an object
+with the ripple table fields`, `ripple R1: trace_no is not within 1-6`, `ripple R1: format is not logmag, phase,
 delay, swr, mag, re, im or unwrap`, `ripple R1: a table needs at least one band`, `ripple R1: a table holds more than 64 bands`,
 `ripple R1: bands are not {f1, f2, max} numbers`, `ripple R1: a band needs f1 below f2`, `ripple R1: the max ripple is
 not a number of at least 0` and `ripple R1: band 1 is outside the span` (a band that does not overlap the device's last

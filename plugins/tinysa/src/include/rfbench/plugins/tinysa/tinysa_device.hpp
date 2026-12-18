@@ -26,9 +26,8 @@ namespace rfbench::plugins::tinysa {
 [[nodiscard]] std::optional<std::array<double, 2>> parse_trace(std::string_view text);
 
 /**
- * Takes the `scanraw` reply apart: the data block located by its length — the `{` exactly `points`·3 + 1
- * bytes before the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is
- * ignored.
+ * Takes the `scanraw` reply apart: the data block located by its length — the `{` exactly `points`·3 + 1 bytes before
+ * the last `}` — and its `points` levels in dBm. Whatever precedes the block (the aborted-scan flush) is ignored.
  *
  * @param output the reply the device printed for one `scanraw`
  * @param points the points the scan asked for

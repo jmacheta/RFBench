@@ -1,8 +1,8 @@
 /**
- * The layer-2 settings of one device session: per trace stream, held in the browser and sent whole
- * with `measure.set` on every change, and the marker the user picked. One state per session, so a session the pool
- * starts again starts with none. The stored settings hold the server's traces; the device's own traces are derived
- * from the schema and merged into every send.
+ * The layer-2 settings of one device session: per trace stream, held in the browser and sent whole with `measure.set`
+ * on every change, and the marker the user picked. One state per session, so a session the pool starts again starts
+ * with none. The stored settings hold the server's traces; the device's own traces are derived from the schema and
+ * merged into every send.
  */
 
 import { downloadBlob } from "./download";
@@ -287,8 +287,8 @@ export class MeasureState {
   }
 
   /**
-   * Adds an upper limit line across `from`…`to` (the window's ends, in the frame's x unit) in `unit`;
-   * the server refuses more than eight lines and the refusal shows on the card.
+   * Adds an upper limit line across `from`…`to` (the window's ends, in the frame's x unit) in `unit`; the server
+   * refuses more than eight lines and the refusal shows on the card.
    *
    * @param stream the stream id
    * @param from the window's first x

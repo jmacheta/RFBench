@@ -1,6 +1,6 @@
 /**
- * The workspace in localStorage: one key holds the JSON form of `layout.ts`. A missing,
- * unreadable or newer-versioned entry gives an empty workspace, so a broken entry never stops the page.
+ * The workspace in localStorage: one key holds the JSON form of `layout.ts`. A missing, unreadable or newer-versioned
+ * entry gives an empty workspace, so a broken entry never stops the page.
  */
 
 import { emptyWorkspace, parseWorkspace, serialiseWorkspace, type Workspace } from "./layout";

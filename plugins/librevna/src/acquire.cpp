@@ -300,7 +300,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
     if (cycle.settings.port2_trace) {
-      // The trace[2] is written fresh: the plugin's hold modes apply to trace[1] only.
+      // `trace[2]` is written fresh: the plugin's hold modes apply to trace[1] only.
       std::vector<double> level2_sums = cycle.level2_sums;
       level2_sums.resize(size, 0);
       auto const means2 = mean_per_point(level2_sums, counts);

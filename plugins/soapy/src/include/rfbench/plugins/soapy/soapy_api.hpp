@@ -127,9 +127,8 @@ public:
   virtual std::optional<std::string> read_sensor(std::string const &key) = 0;
   virtual std::optional<std::string> read_sensor(int direction, std::size_t channel, std::string const &key) = 0;
 
-  // The libiio attributes: the plugin's own context, present for a plutosdr device over the Ethernet transport only. A
-  // read answers std::nullopt and a write an Error{Code::unsupported} when there is no context or the attribute is
-  // absent.
+  // libiio attributes: the plugin's own context, present for a plutosdr device over the Ethernet transport only. A read
+  // answers std::nullopt and a write an Error{Code::unsupported} when there is no context or the attribute is absent.
   virtual std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) = 0;
   virtual device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
                                                      std::string const &value) = 0;

@@ -77,9 +77,9 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
 }
 
 /**
- * The id a device that opens gets: the plugin and the discovery entry's serial, every character
- * outside [A-Za-z0-9_-] of the serial as '-', or, when the serial is empty, the id the address got before or a per-plugin
- * counter from 1; an id another device of the table holds gets _2, _3. The manager mutex must be held.
+ * The id a device that opens gets: the plugin and the discovery entry's serial, every character outside [A-Za-z0-9_-]
+ * of the serial as '-', or, when the serial is empty, the id the address got before or a per-plugin counter from 1; an
+ * id another device of the table holds gets _2, _3. The manager mutex must be held.
  *
  * @param plugin the driver's name
  * @param serial the device's serial, empty when discovery gave none

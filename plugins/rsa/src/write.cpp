@@ -218,8 +218,8 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
 }
 
 /**
- * Validates one `iq.*` entry: the center joins the shared center call, the sample rate and the
- * bandwidth set one working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
+ * Validates one `iq.*` entry: the center joins the shared center call, the sample rate and the bandwidth set one
+ * working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
  *
  * @param id the entry's parameter id
  * @param value the requested value
@@ -543,8 +543,8 @@ void RsaDevice::reject_sweep_entries(WriteState &state) const {
 }
 
 /**
- * Configures the IQ block of the zero span: the spectrum measurement is disabled first (the library aborts the
- * process on an IQ block with it enabled, also when the plugin never enabled it), the bandwidth is the RBW clamped to the
+ * Configures the IQ block of the zero span: the spectrum measurement is disabled first (the library aborts the process
+ * on an IQ block with it enabled, also when the plugin never enabled it), the bandwidth is the RBW clamped to the
  * library's range, and the record holds the sweep time at the rate that bandwidth gives, up to the longest record.
  *
  * @param state the working values of the write
@@ -975,8 +975,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     zero_span = state.zero_span;
   }
 
-  // Read back the groups the write touched; a write that made no call reads nothing,
-  // so a pending acquisition sees no Get.
+  // Read back the groups the write touched; a write that made no call reads nothing, so a pending acquisition sees no
+  // Get.
   if (needs_call) {
     GroupFlags groups = iq_mode ? (write_groups | stream_group) : write_groups;
     for (auto const &entry : changes) {

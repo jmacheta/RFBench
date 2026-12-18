@@ -1,7 +1,7 @@
 /**
- * Plot data: a decoded frame becomes the x values, the axis units and one series per channel,
- * the provenance becomes one line, and a frame is stale while its settings sequence is older than the last write's.
- * Pure functions, no Svelte and no uPlot.
+ * Plot data: a decoded frame becomes the x values, the axis units and one series per channel, the provenance becomes
+ * one line, and a frame is stale while its settings sequence is older than the last write's. Pure functions, no Svelte
+ * and no uPlot.
  */
 
 import { formatQuantity, formatValue } from "./format";
@@ -284,8 +284,8 @@ function levelNumber(value: JsonValue | undefined): number | null {
 }
 
 /**
- * The fixed level axis of a plot: `ref_level − display_range … ref_level`, from the device
- * values whose parameters carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
+ * The fixed level axis of a plot: `ref_level − display_range … ref_level`, from the device values whose parameters
+ * carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
  *
  * @param values the device values by id
  * @param schema the device schema
@@ -309,8 +309,8 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
 }
 
 /**
- * The stable level axis of a plot on a device without the level tags: the range of the
- * frame's values, rounded out to whole 10 dB steps, so the axis does not rescale on every frame.
+ * The stable level axis of a plot on a device without the level tags: the range of the frame's values, rounded out to
+ * whole 10 dB steps, so the axis does not rescale on every frame.
  *
  * @param data the plot data of the frame the axis is taken from
  *

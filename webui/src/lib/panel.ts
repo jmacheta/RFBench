@@ -1,6 +1,6 @@
 /**
- * The panel model: a schema as `device.schema` carries it becomes the sections, controls and
- * actions the panel renders, plus the text → value conversion of an edited field. Pure functions, no Svelte.
+ * The panel model: a schema as `device.schema` carries it becomes the sections, controls and actions the panel renders,
+ * plus the text → value conversion of an edited field. Pure functions, no Svelte.
  */
 
 import { formatQuantity, parseQuantity } from "./format";

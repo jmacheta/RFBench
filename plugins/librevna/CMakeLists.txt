@@ -5,9 +5,8 @@
 # and driver seam.
 project(librevna LANGUAGES CXX)
 
-# The libusb-1.0: a package one component uses is declared in that component's CMakeLists.txt;
-# libusb has no CMake build of
-# its own, so CPM does not fit. The CI installs libusb-1.0-0-dev.
+# A package one component uses is declared in that component's CMakeLists.txt: libusb-1.0 has no CMake build of its own,
+# so CPM does not fit, and the CI installs libusb-1.0-0-dev.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 

@@ -489,8 +489,8 @@ TEST_F(FshHardware, AFshOpens) {
 }
 
 TEST_F(FshHardware, AFshInNetworkModeOpensInTheNetworkAnalyzerMode) {
-  // The generator runs for under a second at its kept level
-  // (at most 0 dBm, -10 dBm at port 1) until the probe lowers it.
+  // The generator runs for under a second at its kept level (at most 0 dBm, -10 dBm at port 1) until the probe lowers
+  // it.
   {
     auto socket = transport::TcpSocket::connect(*host_name, 5555, 3s);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;

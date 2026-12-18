@@ -1,7 +1,7 @@
 /**
- * The view registry: which views exist and which of them a stream offers, decided from the
- * stream's shape and the schema's tags, never from a device name. The Svelte component of each view is bound to its id
- * in `src/view_components.ts`, so these pure parts load without the browser.
+ * The view registry: which views exist and which of them a stream offers, decided from the stream's shape and the
+ * schema's tags, never from a device name. The Svelte component of each view is bound to its id in
+ * `src/view_components.ts`, so these pure parts load without the browser.
  */
 
 import type { Offer } from "./layout";

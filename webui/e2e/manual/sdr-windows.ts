@@ -179,7 +179,7 @@ try {
   await openGroup(page, "Frequency");
   await write(page, "Center", "100M");
   await page.waitForTimeout(1500);
-  // the span goes too: the device may hold any span from its last session, and the window is 2 MHz wide
+  // The span goes too: the device may hold any span from its last session, and the window is 2 MHz wide
   await write(page, "Span", "2M");
   await waitFieldValue(page, "Span", "2 MHz");
   await waitFixedAxis(page, "trace", "99", "101", "-100");

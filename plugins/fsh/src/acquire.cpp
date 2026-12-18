@@ -825,15 +825,14 @@ constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 // The network analyzer's continuous watch: the FSH sweeps with INIT:CONT ON and every pass reads its newest
 // magnitudes and phases; the mode check ran in acquire.
 /**
- * The frame's two traces, asked until both are complete: an empty or short reply is the trace register
- * not filled yet after INIT:CONT ON or a settings change,
- * and when TRACE2 comes back short the magnitudes go too, so one frame's two traces come from one fill of the
- * register, within the one 5 s limit of the pair.
+ * The frame's two traces, asked until both are complete: an empty or short reply is the trace register not filled yet
+ * after INIT:CONT ON or a settings change, and when TRACE2 comes back short the magnitudes go too, so one frame's two
+ * traces come from one fill of the register, within the one 5 s limit of the pair.
  *
  * @param sink the pass's sink; its stop reasons end the call, and nothing ends the pass with an error
  *
- * @return nullopt when a stop ended the pass, the TRACE1 and TRACE2 replies when both are complete, otherwise
- * the error of the query or the timeout of the pair's 5 s limit
+ * @return nullopt when a stop ended the pass, the TRACE1 and TRACE2 replies when both are complete, otherwise the error
+ * of the query or the timeout of the pair's 5 s limit
  */
 std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_trace_pair(Sink &sink) {
   auto const start = std::chrono::steady_clock::now();
@@ -866,8 +865,8 @@ std::optional<Result<std::pair<std::string, std::string>>> FshDevice::ask_nan_tr
     if (nan_trace_complete(*reply)) {
       return std::pair<std::string, std::string>{std::move(*magnitudes), std::move(*reply)};
     }
-    // The register was cleared after the magnitudes were read:
-    // the pair must come from one fill, so both are asked again.
+    // The register was cleared after the magnitudes were read: the pair must come from one fill, so both are asked
+    // again.
     magnitudes.reset();
     if (std::chrono::steady_clock::now() - start >= reply_limit) {
       return std::unexpected(Error{.code = Code::timeout, .message = "fsh: no trace within 5 s", .id = ""});

@@ -332,9 +332,9 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
 }
 
 /**
- * The moving average: it rewrites a complex channel's points as the mean of the `h`
- * points either side of it, clipped to the trace, with h = round(percent / 100 · (count − 1) / 2); a window of no
- * width changes nothing. A running sum slides the window over the trace, so one pass does the work (O(n)).
+ * The moving average: it rewrites a complex channel's points as the mean of the `h` points either side of it, clipped
+ * to the trace, with h = round(percent / 100 · (count − 1) / 2); a window of no width changes nothing. A running sum
+ * slides the window over the trace, so one pass does the work (O(n)).
  *
  * @param channel the channel of the processed frame
  * @param percent the aperture in % of the span, above 0
@@ -476,9 +476,9 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
 }
 
 /**
- * The checks of the time domain settings: the mode, the window, the time grid's point
- * count, the velocity factor and the gate's shape and type. The harmonic grid and the alias-free range depend on the
- * frame and the transform refuses them per frame, not here.
+ * The checks of the time domain settings: the mode, the window, the time grid's point count, the velocity factor and
+ * the gate's shape and type. The harmonic grid and the alias-free range depend on the frame and the transform refuses
+ * them per frame, not here.
  *
  * @param spec the time domain settings
  *
@@ -527,8 +527,8 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
 }
 
 /**
- * The checks of the VNA settings: the
- * smoothing share, the delay aperture with its span rule, the ripple tables and the time domain.
+ * The checks of the VNA settings: the smoothing share, the delay aperture with its span rule, the ripple tables and the
+ * time domain.
  *
  * @param settings the settings to check
  * @param window the device's last frame window, nullopt when none is known

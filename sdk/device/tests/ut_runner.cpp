@@ -74,7 +74,7 @@ TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   auto const stop = harness.rec->last("stop");
   ASSERT_TRUE(stop.has_value());
   EXPECT_EQ(stop->text, "pause"); // the acquire stopped for the command
-  // The values(report.changed, seq) comes before done; the watch's own read produced the first values event.
+  // `values(report.changed, seq)` comes before done; the watch's own read produced the first values event.
   auto const values_at = harness.rec->index_of("values", 1);
   auto const done_at = harness.rec->index_of("done_write", 0);
   ASSERT_LT(values_at, done_at);

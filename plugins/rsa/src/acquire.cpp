@@ -53,8 +53,8 @@ constexpr double watt_to_dbm_offset = 30.0;
 constexpr double iq_power_divisor = 2.0 * iq_load_ohm; // W = (I^2 + Q^2) / (2 R) for peak-amplitude I and Q
 
 /**
- * Reduces one group of a zero-span block to a level in the vertical unit; the power of each sample
- * is computed here from the group's interleaved I, Q pairs.
+ * Reduces one group of a zero-span block to a level in the vertical unit; the power of each sample is computed here
+ * from the group's interleaved I, Q pairs.
  *
  * @param group the interleaved I, Q samples of the group, at least one pair
  * @param detector how the powers of the group become one level
@@ -254,8 +254,8 @@ Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &ac
 }
 
 /**
- * Reads the ready IQ block of a zero-span acquisition: the samples are grouped into the grid's points and each
- * enabled trace reduces a group with its own detector. The block's status bits map onto the flags of a spectrum frame.
+ * Reads the ready IQ block of a zero-span acquisition: the samples are grouped into the grid's points and each enabled
+ * trace reduces a group with its own detector. The block's status bits map onto the flags of a spectrum frame.
  *
  * @param acquisition the pending acquisition: block length, grid, detectors, unit
  * @param status receives the acqDataStatus bits the block maps to
@@ -455,9 +455,9 @@ Result<void> RsaDevice::stop_run() {
 }
 
 /**
- * Starts the IQ stream: the spectrum measurement is switched off (once after open even when the plugin
- * believes it is off, the library aborts the process on IQ with it on), the device runs, and the library delivers blocks of
- * CF32 samples to the client until IQSTREAM_Stop.
+ * Starts the IQ stream: the spectrum measurement is switched off (once after open even when the plugin believes it is
+ * off, the library aborts the process on IQ with it on), the device runs, and the library delivers blocks of CF32
+ * samples to the client until IQSTREAM_Stop.
  *
  * @return nothing, or the Error of the first failing vendor call
  */
@@ -506,8 +506,8 @@ Result<void> RsaDevice::stop_stream() {
 }
 
 /**
- * The end of an IQ run on a stop request: close ends it with the cancellation, idle stops the hardware
- * stream, pause leaves the stream running so the next block carries the gap of the samples lost meanwhile.
+ * The end of an IQ run on a stop request: close ends it with the cancellation, idle stops the hardware stream, pause
+ * leaves the stream running so the next block carries the gap of the samples lost meanwhile.
  *
  * @param stop the stop request, not none
  *
@@ -524,8 +524,8 @@ Result<void> RsaDevice::finish_stream(StopReason stop) {
 }
 
 /**
- * The IQ mode's acquire: one frame per block the library delivers, `x` in s from the first block of the
- * settings sequence by the blocks' timestamps, until a stop request ends the run.
+ * The IQ mode's acquire: one frame per block the library delivers, `x` in s from the first block of the settings
+ * sequence by the blocks' timestamps, until a stop request ends the run.
  *
  * @param sink receives the frames and the changed values, and tells the stop request
  *

@@ -345,7 +345,7 @@ public:
     size_t chan_mask = 0;
     int flags = 0;
     long long time_ns = 0;
-    // The readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0.
+    // `readStreamStatus` reports the stream's own clock; a driver that answers nothing leaves time at 0.
     try {
       device->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
     } catch (std::exception const &) {

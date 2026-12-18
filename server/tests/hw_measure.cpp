@@ -1,8 +1,8 @@
 // The server's layer-2 hardware tests: the LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its
-// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the memory_math setting;
-// and the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db. They skip
-// unless RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also
-// on failure.
+// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the memory_math setting; and
+// the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db. They skip unless
+// RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on
+// failure.
 
 #include <gtest/gtest.h>
 

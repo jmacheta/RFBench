@@ -1,7 +1,7 @@
 # Plan
 
-Each step delivers one component or one part of it, ends with a commit, and passes its verification before the next step that
-depends on it starts. Steps without a dependency between them may run in parallel. How a step is worked on:
+Each step delivers one component or one part of it, ends with a commit, and passes its verification before the next step
+that depends on it starts. Steps without a dependency between them may run in parallel. How a step is worked on:
 [working on a step](development/working_on_a_step.md).
 
 The reviewer reviews every step against its documents and verification, then commits it: one commit per step,
@@ -15,29 +15,45 @@ documents are updated.
 
 ## P5t — Repository quality reviews (repeated)
 
-A standing rule, not a step: the whole repository is reviewed for quality several times over the plan — one review of the
-code (quality, agreement with plan.md and the documents, good practice) and a separate one of the documentation. Each is a
-fix loop with a fresh reviewer every round. Important defects that the loop confirms (not refutes) are not fixed on the
-spot: they go to the reviewer for a decision. Runs between larger steps.
+A standing rule, not a step: the whole repository is reviewed for quality several times over the plan — one review of
+the code (quality, agreement with plan.md and the documents, good practice) and a separate one of the documentation.
+Each is a fix loop with a fresh reviewer every round. Important defects that the loop confirms (not refutes) are not
+fixed on the spot: they go to the reviewer for a decision. Runs between larger steps.
 
 ## Steps
 
-Only the steps that are not done are listed; each stands alone: what is to be built, its dependencies on other open steps
-and its open questions.
+Only the steps that are not done are listed; each stands alone: what is to be built, its dependencies on other open
+steps and its open questions.
+
+### Waterfall for several channels
+
+The waterfall draws every channel of a multi-channel stream (today the first channel only), with the channel shown in
+its legend and readout. No hardware needed (the sim).
+
+### FSH network analyzer: scalar formats and trace mathematics
+
+The FSH's scalar transmission and reflection measurements and its trace mathematics (`CALC:MATH`, memory) in the
+network analyzer mode, beside the vector `s_parameters` stream; the device's calibration is still never run or written.
+Needs the FSH.
+
+### LimeSDR MIMO
+
+Both LimeSDR receive channels at once as one stream with two channels. A first implementation with unit tests on the
+fake; verified on the LimeSDR when it is attached again.
 
 ### P5g — Data path throughput
 
 A benchmark executable (`bench/`, not in CTest by default) drives the sim's `iq` stream, the LimeSDR's and a large trace
-stream through `DeviceRunner`, the server's frame encoder, `SendQueue` and one WebSocket client, and reports MB/s, frames/s,
-CPU time and allocations per frame at each stage. Targets: the path from `acquire` to the in-process consumer sustains
-≥ 112 MS/s complex float32 (~900 MB/s, twice the RSA507A's 56 MS/s) on this PC without a dropped block; the WebSocket path
-sends `latest` frames without blocking the device thread, whatever the browser's speed. Means, decided from the
-measurements: frame data in shared, immutable buffers (no copy between runner, server and queues), the binary frame header
-and data written once per frame and shared by every client, no per-sample work in JSON, buffers reused across frames, `iq`
-blocks delivered in place. The step report lists each stage's numbers before and after; [architecture](architecture.md) and
-[server internals](server.md) state the buffer ownership rules.
-Verification: the benchmark numbers in the step report; unit tests that a frame's data is not copied between the runner and
-two clients (same buffer address); ASan/TSan.
+stream through `DeviceRunner`, the server's frame encoder, `SendQueue` and one WebSocket client, and reports MB/s,
+frames/s, CPU time and allocations per frame at each stage. Targets: the path from `acquire` to the in-process consumer
+sustains ≥ 112 MS/s complex float32 (~900 MB/s, twice the RSA507A's 56 MS/s) on this PC without a dropped block; the
+WebSocket path sends `latest` frames without blocking the device thread, whatever the browser's speed. Means, decided
+from the measurements: frame data in shared, immutable buffers (no copy between runner, server and queues), the binary
+frame header and data written once per frame and shared by every client, no per-sample work in JSON, buffers reused
+across frames, `iq` blocks delivered in place. The step report lists each stage's numbers before and after;
+[architecture](architecture.md) and [server internals](server.md) state the buffer ownership rules. Verification: the
+benchmark numbers in the step report; unit tests that a frame's data is not copied between the runner and two clients
+(same buffer address); ASan/TSan.
 
 ### P5p5 — FSH front-panel remainder
 
@@ -51,17 +67,17 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 ### Q9b — Transducer chain in layer 2
 
-Tables (antenna, cable, LISN, preamp) summed on a common grid, unit change dBµV to dBµV/m, applied to a raw trace, checked
-against the FSH's own transducer. Research: [EMI](research/emi.md) and [measurements](research/measurements.md).
+Tables (antenna, cable, LISN, preamp) summed on a common grid, unit change dBµV to dBµV/m, applied to a raw trace,
+checked against the FSH's own transducer. Research: [EMI](research/emi.md) and [measurements](research/measurements.md).
 
 ### Q9e — EMI scan on peak
 
-Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search with
-margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; Q11 for the export.
-Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
-`.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC 15
-conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the owner
-must have or accept from memory (unverified in the research).
+Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search
+with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; Q11 for the
+export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
+`.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC
+15 conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the
+owner must have or accept from memory (unverified in the research).
 
 ### Q9g — EMI final measurement from IQ
 
@@ -73,16 +89,16 @@ compliance claim)? The step runs only if a QP result from SDR or RSA data is wan
 
 ### Q9h — FSH receiver mode (K43)
 
-The FSH receiver mode as the final-measurement source: dwell, Qp and Av from the device; plus an FSH-vs-server comparison
-table. Depends on Q9e and Q7l (FSH other modes). Open question: whether the final measurement runs in the FSH (K43) or in
-the server — should the server drive the FSH in receiver mode (native QP, needs plugin control during a scan) as the
-reference, with the SDR/RSA path later as the cross-check?
+The FSH receiver mode as the final-measurement source: dwell, Qp and Av from the device; plus an FSH-vs-server
+comparison table. Depends on Q9e and Q7l (FSH other modes). Open question: whether the final measurement runs in the FSH
+(K43) or in the server — should the server drive the FSH in receiver mode (native QP, needs plugin control during a
+scan) as the reference, with the SDR/RSA path later as the cross-check?
 
 ### Q9l — LISN control and EMI hardware
 
-LISN control plugin (phase switch), ambient subtraction as memory trace compare, overload flag per device. Depends on the
-owner's choice of hardware. The bench has no other equipment (no LISN, pulse generator, antenna factor file): a function
-that needs it is built and marked unverified in its document.
+LISN control plugin (phase switch), ambient subtraction as memory trace compare, overload flag per device. Depends on
+the owner's choice of hardware. The bench has no other equipment (no LISN, pulse generator, antenna factor file): a
+function that needs it is built and marked unverified in its document.
 
 ### Q9j — Port extension and de-embedding
 
@@ -90,8 +106,8 @@ Port extension, de-embedding/embedding with Touchstone, auto extension. Depends 
 
 ### Q9k — Phase noise, SEM and spurious
 
-Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. Depends on Q10; it needs
-devices that can sweep several ranges.
+Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. Depends on Q10; it
+needs devices that can sweep several ranges.
 
 ### Q10 — IQ mode, views and recording
 
@@ -101,18 +117,11 @@ persistence views — and the RSA when it can be attached. The export step deliv
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
-### Q11 — Export and screenshots
-
-Export (CSV, Touchstone) and screenshots. Last. Recordings are not part of it: there is no recording yet (it comes
-with Q10).
-
-- [x] commit: Q11: export and screenshots (the reviewer commits this step with the verification results)
-
 ### Q8 — VNA calibration with the LibreCAL
 
 A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
-LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a ratio,
-so the FSH's network-analyzer mode needs no server correction on the bench unit. Depends on Q11.
+LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a
+ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit. Depends on Q11.
 
 ### Q7b — tinySA generator
 
@@ -134,7 +143,8 @@ name of `RFBENCH_RF_SETUP`. Blocked by the receive-only bench rule until the own
 ### SDR absolute level
 
 A measured gain table per frequency and gain for the LimeSDR and the LibreSDR, so a front panel reads dBm; an owner
-decision. The LibreSDR's `calib_mode`/`ensm_mode` attributes are unverified (no source on this machine) — an open question.
+decision. The LibreSDR's `calib_mode`/`ensm_mode` attributes are unverified (no source on this machine) — an open
+question.
 
 ### LibreVNA sync and compound devices
 
@@ -155,11 +165,6 @@ The `IFSTREAM_*` API (a rare use); no step yet.
 Cable and antenna measurement / distance to fault (`CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*`), the interference
 analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM).
 
-### Internal distortion check
-
-An action that steps the input attenuation by 10 dB and flags spectrum lines that move (products of a strong signal
-outside the span). Deferred.
-
 ### P8 — Spectrum from IQ in layer 2
 
 The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the IQ streams and computes its trace
@@ -170,8 +175,8 @@ until then.
 ### P10b — Process host
 
 `rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open and device there,
-and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow one connection per
-process. Plugin code does not change; the `rsa` plugin moves into it unchanged.
+and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow one connection
+per process. Plugin code does not change; the `rsa` plugin moves into it unchanged.
 
 ### P11 — Relay
 
@@ -197,7 +202,4 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - Two RSA hardware-test deadlines set by a review are not yet run on the device.
 - The `device.max_input_level` of the real devices (the RSA and the FSH follow the attenuation) is not yet seen on the
   hardware.
-- Keeping the measure settings across reloads is deferred.
-- The waterfall draws the first channel only.
-- tinySA presets and FSH channel tables are deferred.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.

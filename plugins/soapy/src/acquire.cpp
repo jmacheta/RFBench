@@ -67,9 +67,9 @@ Code error_code_of(long result) {
 }
 
 /**
- * Combines the frame's bins into `points` points by the detector. The bins are split into
- * `points` groups as evenly as possible by index; peak takes the group's maximum, neg_peak its minimum, rms the power
- * mean of its bins, and sample the group's middle bin — the bin nearest the point's centre.
+ * Combines the frame's bins into `points` points by the detector. The bins are split into `points` groups as evenly as
+ * possible by index; peak takes the group's maximum, neg_peak its minimum, rms the power mean of its bins, and sample
+ * the group's middle bin — the bin nearest the point's centre.
  *
  * @param bins the cropped (or stitched) frame's bins, in frequency order
  * @param detector the detector's choice id: peak, neg_peak, sample or rms

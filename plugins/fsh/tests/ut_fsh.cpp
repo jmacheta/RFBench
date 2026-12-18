@@ -1252,8 +1252,8 @@ ReadBack replay_read_back() {
   return out;
 }
 
-// The max_input_level is +30 dBm from 10 dB attenuation up and +20 dBm below it; the recorded writes cross the
-// threshold downward (10 to 5 dB) and upward again (auto, then 10 dB).
+// `max_input_level` is +30 dBm from 10 dB attenuation up and +20 dBm below it; the recorded writes cross the threshold
+// downward (10 to 5 dB) and upward again (auto, then 10 dB).
 TEST(Fsh, AnFshMaximumInputFollowsTheAttenuation) {
   auto const run = replay_read_back();
   ASSERT_EQ(run.reports.size(), run.steps.size());

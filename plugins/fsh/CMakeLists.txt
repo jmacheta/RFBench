@@ -1,6 +1,6 @@
 # The fsh plugin: the R&S FSH4, FSH8, FSH13 and FSH20 in spectrum mode over SCPI. The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern: the
-# SCPI layer and the reply parsers, the schema, the read, the write, the acquire loops and frames, and the device and
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern: the SCPI
+# layer and the reply parsers, the schema, the read, the write, the acquire loops and frames, and the device and
 # discovery seam.
 project(fsh LANGUAGES CXX)
 
@@ -62,8 +62,8 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
-  # The advanced tier: the noise floor and the tracking generator's
-  # thru need the setup fsh_input_10db and skip without it
+  # The advanced tier: the noise floor and the tracking generator's thru need the setup fsh_input_10db and skip without
+  # it
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
     PROPERTIES LABELS hardware_rf TIMEOUT 120)

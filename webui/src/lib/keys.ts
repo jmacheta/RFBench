@@ -1,6 +1,6 @@
 /**
- * The keyboard on a focused plot: what one key press does to the markers of one stream. Pure
- * functions, no Svelte; the caller sends the marker list with `measure.set` and the centre write as a device write.
+ * The keyboard on a focused plot: what one key press does to the markers of one stream. Pure functions, no Svelte; the
+ * caller sends the marker list with `measure.set` and the centre write as a device write.
  */
 
 import { addMarker, deleteMarker, nextMarkerId, placeMarker, type MarkerSetting } from "./measure";

@@ -365,7 +365,7 @@ TEST(LibreVna, ALogSweepFrameCarriesTheDeviceFrequencies) {
   EXPECT_TRUE(session.fake->log_sweep);
 }
 
-// The trace[2] carries the port 2 level of the same results, written fresh.
+// `trace[2]` carries the port 2 level of the same results, written fresh.
 TEST(LibreVna, APort2TraceCarriesTheSecondChannel) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

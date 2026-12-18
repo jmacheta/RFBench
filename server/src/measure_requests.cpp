@@ -300,8 +300,7 @@ std::vector<std::string> csv_rows(std::string const &text) {
 }
 
 /**
- * One CSV limit line: a `#` header row with the unit and the interpolation, the `x,y`
- * row and one `x,y` row per point.
+ * One CSV limit line: a `#` header row with the unit and the interpolation, the `x,y` row and one `x,y` row per point.
  *
  * @param text the file
  * @param why the reason when it is refused
@@ -516,8 +515,7 @@ std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json,
 }
 
 /**
- * One CSV ripple table: a `#` header row with the trace and the format, the `f1,f2,max`
- * row and one row per band.
+ * One CSV ripple table: a `#` header row with the trace and the format, the `f1,f2,max` row and one row per band.
  *
  * @param text the file
  * @param why the reason when it is refused
@@ -790,8 +788,8 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
 }
 
 /**
- * One measurement of measure.set: the id and the fields of its kind; a field that is no
- * number reads as the whole measurement being no measurement, the value rules are the check's.
+ * One measurement of measure.set: the id and the fields of its kind; a field that is no number reads as the whole
+ * measurement being no measurement, the value rules are the check's.
  *
  * @param json the measurement object
  * @param why the reason when it is refused
@@ -953,8 +951,8 @@ nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points)
 }
 
 /**
- * The JSON of one measurement result: the id, the headline value, the unit and the warnings
- * beside the fields of the result's kind.
+ * The JSON of one measurement result: the id, the headline value, the unit and the warnings beside the fields of the
+ * result's kind.
  *
  * @param measurement the result
  *
@@ -1109,8 +1107,8 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
 }
 
 /**
- * The time domain of a measure.set request: its mode, window, time grid, velocity factor,
- * distance-to-fault threshold and gate. This reads the fields and their types; check_time_domain refuses the values.
+ * The time domain of a measure.set request: its mode, window, time grid, velocity factor, distance-to-fault threshold
+ * and gate. This reads the fields and their types; check_time_domain refuses the values.
  *
  * @param json the time_domain object
  * @param why the reason when it is refused
@@ -1479,9 +1477,9 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 }
 
 /**
- * The `time_domain` field of the `measure` header: the mode, the reason and warnings the
- * transform carried, the time grid, the distance grid per channel kind, one response array per complex channel id and
- * the distance-to-fault list per reflection channel, every number with six significant digits like `delay`.
+ * The `time_domain` field of the `measure` header: the mode, the reason and warnings the transform carried, the time
+ * grid, the distance grid per channel kind, one response array per complex channel id and the distance-to-fault list
+ * per reflection channel, every number with six significant digits like `delay`.
  *
  * @param time_domain_result the time domain's result
  *
@@ -1513,9 +1511,9 @@ nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_res
 }
 
 /**
- * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header:
- * the verdicts of the limit lines and of the ripple tables, the group delay and the unwrapped phase of every complex
- * channel, and the time domain's result with its gate.
+ * The `limits`, `ripple`, `delay`, `unwrap` and `time_domain` fields of the `measure` header: the verdicts of the limit
+ * lines and of the ripple tables, the group delay and the unwrapped phase of every complex channel, and the time
+ * domain's result with its gate.
  *
  * @param result the processor's result
  *
@@ -1724,8 +1722,8 @@ std::optional<std::string> memory_file(measure::Memory::Slot const &slot, std::s
 }
 
 /**
- * The group delay arrays a memory file's measure header carries, keyed by channel id:
- * every number a double or one of the "nan", "inf" and "-inf" texts.
+ * The group delay arrays a memory file's measure header carries, keyed by channel id: every number a double or one of
+ * the "nan", "inf" and "-inf" texts.
  *
  * @param bytes the file
  * @param why the reason when the header's delay is malformed
@@ -2149,9 +2147,8 @@ std::string fail_reason(measure::LimitsReport const &report) {
 }
 
 /**
- * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values,
- * so its frames are processed with the default settings too and carry the header's group
- * delay.
+ * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values, so its
+ * frames are processed with the default settings too and carry the header's group delay.
  *
  * @param schema the device schema
  * @param channels the stream's channel ids
@@ -2186,10 +2183,10 @@ bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> co
 }
 } // namespace
 
-// The client's own processed frame, or null when the frame is not used or the stream neither has a processor nor is
-// an S-parameter stream, which gets one at the default settings; the client's memory records the last frame layer 2
-// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field,
-// merged into the `measure` header.
+// The client's own processed frame, or null when the frame is not used or the stream neither has a processor nor is an
+// S-parameter stream, which gets one at the default settings; the client's memory records the last frame layer 2
+// processed for it, before the trace math. `input_extra` carries the frame's `input_warning` header field, merged into
+// the `measure` header.
 //
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
 EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client,

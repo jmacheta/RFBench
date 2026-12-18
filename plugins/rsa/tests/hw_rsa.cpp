@@ -975,9 +975,9 @@ TEST_F(RsaHardware, ARsaRunsTheAlignmentAndClearsAlignmentNeeded) {
   EXPECT_FALSE(std::get<bool>(*needed)) << "the alignment did not clear alignment_needed";
 }
 
-// The clock.source gnss is accepted and reads back, internal restores; an external write finds no reference at the
-// bench input, so the report is not applied and the source reads internal. The source and the receiver switch (the
-// library may start the receiver for the GNSS source) come back as the test found them, also on failure.
+// `clock.source` gnss is accepted and reads back, internal restores; an external write finds no reference at the bench
+// input, so the report is not applied and the source reads internal. The source and the receiver switch (the library
+// may start the receiver for the GNSS source) come back as the test found them, also on failure.
 TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
   open();
   auto const gnss_installed = find(current_values(*device, {"gps.receiver"}), "gps.receiver") != nullptr;
@@ -1285,8 +1285,8 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   EXPECT_LT(high - low, 1.0) << "a steady tone is a flat line (bench: 0.5 dB)";
   EXPECT_FALSE(zero->overload);
 
-  // The level follows the generator
-  // (the spectrum step of the same tone is 9.7 dB), then the sweep time sets the window.
+  // The level follows the generator (the spectrum step of the same tone is 9.7 dB), then the sweep time sets the
+  // window.
   report = write_ok({{Id{"generator.level"}, Value{-30.0}}}, "level");
   ASSERT_TRUE(report.has_value());
   auto const lower = next_frame(report->settings_sequence);

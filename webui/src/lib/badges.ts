@@ -1,8 +1,8 @@
 /**
- * The badge state machine: one stream's frames feed it, and it shows the `OVLD` badge while
- * the newest frame carries `overload` and for 1 s after, and the `input_warning` badge the same way, so a flickering
- * flag is still seen. The state is emitted only when it changes. The `limits` and `ripple` verdicts of the newest
- * frame's `measure` header show without a hold.
+ * The badge state machine: one stream's frames feed it, and it shows the `OVLD` badge while the newest frame carries
+ * `overload` and for 1 s after, and the `input_warning` badge the same way, so a flickering flag is still seen. The
+ * state is emitted only when it changes. The `limits` and `ripple` verdicts of the newest frame's `measure` header show
+ * without a hold.
  */
 
 import type { LimitsReport, RippleReport } from "./measure";
