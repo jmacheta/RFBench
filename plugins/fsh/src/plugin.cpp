@@ -1,4 +1,4 @@
-// The module entry of the fsh plugin (doc/device_model.md §9).
+// The module entry of the fsh plugin.
 
 #include "rfbench/device/plugin.hpp"
 

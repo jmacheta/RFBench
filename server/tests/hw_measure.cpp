@@ -1,7 +1,7 @@
 // The server's layer-2 hardware tests (doc/server.md#tests, doc/development/hardware_bench.md#setup-names): the
 // LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its stored memory reads ≈ 0 dB / 0° over the
 // sweep, through the manager's measure.store and the memory_math setting; and the FSH's own noise marker agrees with
-// the layer-2 noise marker over the quiet band fsh_input_10db (Q7k, doc/plugins/fsh.md §5). They skip unless
+// the layer-2 noise marker over the quiet band fsh_input_10db. They skip unless
 // RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on failure.
 
 #include <gtest/gtest.h>
@@ -270,7 +270,7 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   EXPECT_NEAR(phases.at(phases.size() / 2), 0.0, 15.0) << "the median phase of the thru divided by its memory";
 }
 
-// The Q7k advanced tier (doc/plugins/fsh.md §5, doc/measurement.md): the FSH's own noise marker against the
+// The advanced tier: the FSH's own noise marker against the
 // layer-2 noise marker over the quiet band fsh_input_10db, 16 pairs per detector. It skips unless
 // RFBENCH_HARDWARE=1, RFBENCH_FSH_HOST names the unit and RFBENCH_RF_SETUP names the setup; the fixture closes the
 // device at its end, also on failure.
@@ -419,8 +419,7 @@ protected:
 };
 
 TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
-  // The standard write of the plugin's tests plus the unit the comparison needs (P5h2 rule 1: the test writes the
-  // unit its assertions need).
+  // The standard write of the plugin's tests plus the unit the comparison needs.
   write_ok(nlohmann::json::array({nlohmann::json::array({"sweep.center", 433.92e6}),
                                   nlohmann::json::array({"sweep.span", 2e6}),
                                   nlohmann::json::array({"rbw.auto", false}),
@@ -449,7 +448,7 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
                                                           {"x", 433.92e6}})})}}));
   ASSERT_TRUE(wait_answer(*manager, client, markers_id).has_value());
 
-  // 16 pairs per detector; the tolerances are the ones fsh.md §5 fixes from the 2026-12-14 probe's spreads.
+  // 16 pairs per detector; the tolerances are the ones the 2026-12-14 bench probe's spreads fix.
   for (auto const &[detector, tolerance] : {std::pair<std::string, double>{"sample", 3.0}, {"rms", 1.5}}) {
     write_ok(nlohmann::json::array({nlohmann::json::array({"detector", detector})}), "the detector " + detector);
     std::vector<double> diffs;

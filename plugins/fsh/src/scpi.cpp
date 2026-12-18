@@ -1,5 +1,5 @@
-// The SCPI layer of the fsh plugin (doc/plugins/fsh.md): the query, the command, the waits and the awaited reply of
-// §2d, and the parsers of the replies the FSH answers (§1, §2, §3).
+// The SCPI layer of the fsh plugin: the query, the command, the waits and the awaited reply, and the parsers of
+// the replies the FSH answers.
 
 #include "fsh_internal.hpp"
 
@@ -24,7 +24,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// The fields of the settings query's reply, in the order of fsh.md §2; the reply holds exactly settings_field_count
+// The fields of the settings query's reply, in the order; the reply holds exactly settings_field_count
 // of them, the numbers span the positions center_field to display_range_field.
 constexpr std::size_t settings_field_count = 27;
 constexpr std::size_t center_field = 0;
@@ -57,7 +57,7 @@ constexpr std::size_t center_step_field = 26;
 
 // The fields of the continuous status poll's reply: the two status numbers, the reference level and the display range
 // in the selected unit, the unit itself, the three GPS state values, and the trigger source, slope, impedance and
-// reference source (fsh.md §2d step 1).
+// reference source.
 constexpr std::size_t poll_field_count = 12;
 constexpr std::size_t poll_number_count = 8;
 // The poll's reply fields by name: the unit, the trigger source, the slope and the reference.
@@ -71,14 +71,14 @@ constexpr std::size_t poll_gps_connected_number = 5;
 constexpr std::size_t poll_gps_correction_number = 6;
 // The numbers array's index of the impedance.
 constexpr std::size_t poll_impedance_number = 7;
-// The two numbers of a `STAT:QUES?;:STAT:QUES:POW?` reply (fsh.md §2d).
+// The two numbers of a `STAT:QUES?;:STAT:QUES:POW?` reply.
 constexpr std::size_t status_number_count = 2;
 
-// The degrees-minutes-seconds conversion of a coordinate (fsh.md §2b step 7).
+// The degrees-minutes-seconds conversion of a coordinate.
 constexpr double seconds_per_minute = 60;
 constexpr double seconds_per_hour = 3600;
 
-// The fields of the network analyzer settings query's reply (fsh.md §2): eleven values, nine of them numbers —
+// The fields of the network analyzer settings query's reply: eleven values, nine of them numbers —
 // fields 1–6, 9, 10 and 11 — and the poll holds the two status numbers before them.
 constexpr std::size_t nan_field_count = 11;
 constexpr std::size_t nan_poll_field_count = 13;
@@ -91,13 +91,13 @@ constexpr std::size_t nan_s_parameter_field = 7;
 constexpr std::size_t nan_sweep_count_number = 5;
 constexpr std::size_t nan_tg_level_number = 6;
 constexpr std::size_t nan_user_calibration_number = 7;
-// The four S-parameter names field 8 answers on an instrument whose port allows them (fsh.md §2, M35).
+// The four S-parameter names field 8 answers on an instrument whose port allows them.
 constexpr std::array<std::string_view, 4> nan_s_parameters{"S11", "S21", "S12", "S22"};
 
-// The fields of the position line's reply (fsh.md §2b step 7).
+// The fields of the position line's reply.
 constexpr std::size_t gps_position_field_count = 6;
 
-// The `MMEM:CAT?` reply: the two disk numbers, then nine fields per file (fsh.md §3).
+// The `MMEM:CAT?` reply: the two disk numbers, then nine fields per file.
 constexpr std::size_t disk_number_fields = 2;
 constexpr std::size_t catalog_file_fields = 9;
 
@@ -107,10 +107,10 @@ constexpr std::size_t real32_data_bytes = 2524;
 constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 constexpr std::size_t real32_float_bytes = 4; // one float32 level
 
-// The charge `SYST:POW:STAT?` answers when no battery is in the FSH (99.1e+36, v1).
+// The charge `SYST:POW:STAT?` answers when no battery is in the FSH (99.1e+36).
 constexpr double battery_absent_charge = 9.9e37;
 
-// The five quality names of the manual with the choice id each lands on (fsh.md §3, §4); the reply matches a name
+// The five quality names of the manual with the choice id each lands on; the reply matches a name
 // when it is a case-insensitive prefix of at least three letters of it.
 constexpr std::array<std::pair<std::string_view, std::string_view>, 5> qualities{
     {{"INSufficient", "insufficient"}, {"LOW", "low"}, {"MEDium", "medium"}, {"HIGh", "high"}, {"EXCellent", "excellent"}}};
@@ -121,7 +121,7 @@ std::string lower(std::string_view text) {
   return out;
 }
 
-// The choice id a quality reply lands on, nullopt when it matches none of the manual's names (fsh.md §3).
+// The choice id a quality reply lands on, nullopt when it matches none of the manual's names.
 std::optional<std::string_view> match_quality(std::string_view reply) {
   auto const given = lower(trim(reply));
   if (given.size() < 3) {
@@ -136,7 +136,7 @@ std::optional<std::string_view> match_quality(std::string_view reply) {
 }
 
 // One coordinate as the degrees-minutes-seconds the FSH answers: `<sign><degrees>,<minutes>,<seconds>`, the sign
-// optional, in decimal degrees (fsh.md §2b step 7).
+// optional, in decimal degrees.
 std::optional<double> parse_coordinate(std::string_view field) {
   auto const parts = split(field, ',');
   if (parts.size() != 3) {
@@ -157,7 +157,7 @@ std::optional<double> parse_coordinate(std::string_view field) {
   return sign * (*degrees_value + (*minutes / seconds_per_minute) + (*seconds / seconds_per_hour));
 }
 
-// The flags of two questionable-status numbers (§2d); the status poll and the single measurement share it. A number
+// The flags of two questionable-status numbers; the status poll and the single measurement share it. A number
 // outside the 32-bit register range is a device error, not a value to convert.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the two numbers are the questionable and the power status; their names say which is which at both calls
 Result<FshFlags> flags_of(double questionable_number, double power_number) {
@@ -196,7 +196,7 @@ Result<void> FshDevice::stopped(Progress &progress) {
   return {};
 }
 
-// Waits in slices of at most 50 ms, checking for a stop between them (§2b).
+// Waits in slices of at most 50 ms, checking for a stop between them.
 Result<void> FshDevice::wait_for(Progress &progress, std::chrono::steady_clock::duration duration) {
   auto const end = std::chrono::steady_clock::now() + duration;
   for (;;) {
@@ -211,7 +211,7 @@ Result<void> FshDevice::wait_for(Progress &progress, std::chrono::steady_clock::
   }
 }
 
-// Reads the reply of an awaited query and keeps it for acquire (§2c).
+// Reads the reply of an awaited query and keeps it for acquire.
 Result<void> FshDevice::settle(Progress &progress) {
   while (awaiting != Await::none && !reply.has_value()) {
     if (auto const ok = stopped(progress); !ok.has_value()) {
@@ -232,7 +232,7 @@ Result<void> FshDevice::settle(Progress &progress) {
   return {};
 }
 
-// What an abandoned awaited reply leaves of the measurement (§2d): *ESR? may still be running, so the measurement is
+// What an abandoned awaited reply leaves of the measurement: *ESR? may still be running, so the measurement is
 // lost and step_lost polls it to its end; once the flags or the trace were asked for, bit 0 is cleared and the next
 // acquire starts a new measurement.
 void FshDevice::abandon_reply() {
@@ -347,7 +347,7 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
                                         " fields, not 12: '" + std::string{reply} + "'"));
   }
   // The reply holds eight numbers — the two status numbers, the reference level, the display range, the three GPS
-  // state values and the impedance — and the unit and the three names between them (fsh.md §2d step 1).
+  // state values and the impedance — and the unit and the three names between them.
   constexpr std::array<std::size_t, poll_number_count> number_fields{0, 1, 2, 3, 5, 6, 7, 10};
   std::array<double, poll_number_count> numbers{};
   for (std::size_t const index : iota(std::size_t{0}, poll_number_count)) {
@@ -391,7 +391,7 @@ Result<FshPoll> parse_fsh_poll(std::string_view reply) {
 
 namespace {
 
-// The eleven settings fields of a reply's parts, with the refusals of fsh.md §2; the status poll feeds them the parts
+// The eleven settings fields of a reply's parts, with the refusals; the status poll feeds them the parts
 // after its two status numbers, so the messages name the settings' fields.
 Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::string_view const> parts) {
   auto const bad = [&](std::string const &why) {
@@ -535,7 +535,7 @@ Result<FshGpsPosition> parse_fsh_gps_position(std::string_view reply) {
   FshGpsPosition position;
   position.valid = *valid != 0;
   if (!position.valid) {
-    return position; // the zeros of the placeholder reply are no position; `fix` stays the default `none` (fsh.md §3)
+    return position; // the zeros of the placeholder reply are no position; `fix` stays the default `none`
   }
   position.fix = std::string{*quality};
   position.latitude = latitude;

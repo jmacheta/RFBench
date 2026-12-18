@@ -1,4 +1,4 @@
-// The device and the driver seam of the fsh plugin (doc/plugins/fsh.md): the open that brings an FSH into the analyzer
+// The device and the driver seam of the fsh plugin: the open that brings an FSH into the analyzer
 // mode and reads every value, and the driver's discovery over configured addresses and USB.
 
 #include "fsh_internal.hpp"
@@ -27,7 +27,7 @@ namespace {
 
 constexpr std::uint16_t usb_vendor_id = 0x0aad;
 constexpr std::string_view usb_host = "172.16.10.10";
-constexpr auto connect_time = std::chrono::milliseconds(3000); // TcpSocket::connect (v1)
+constexpr auto connect_time = std::chrono::milliseconds(3000); // TcpSocket::connect
 
 std::string lower(std::string_view text) {
   std::string out{text};
@@ -37,7 +37,7 @@ std::string lower(std::string_view text) {
 
 std::string canonical_key(FshLocator const &locator) { return lower(locator.host) + ":" + std::to_string(locator.port); }
 
-// The top of the tuning range of one model (fsh.md §1).
+// The top of the tuning range of one model.
 double top_frequency_hz(std::string_view model) {
   if (model == "FSH4") {
     return fsh4_max_frequency_hz;
@@ -86,13 +86,13 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
   if (!mode.has_value()) {
     return std::unexpected(mode.error());
   }
-  // The open changes no state, the mode included (fsh.md §2b): the plugin works in both modes and reads the one it finds.
+  // The open changes no state, the mode included: the plugin works in both modes and reads the one it finds.
   if (*mode != "SAN" && *mode != "NAN") {
     return std::unexpected(device_error(mode_message(*mode), "mode"));
   }
   if (*mode == "NAN") {
     opened->mode = "network_analyzer";
-    opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query (fsh.md §3, M39)
+    opened->spectrum_unread = true; // the network analyzer mode answers no transducer or GPS query
     if (auto const ok = opened->read_nan_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
@@ -100,8 +100,8 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
       return std::unexpected(ok.error());
     }
   } else {
-    // The open sends no state-changing command besides the transducer catalog's directory writes, which step 6
-    // restores (fsh.md §2b): INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the
+    // The open sends no state-changing command besides the transducer catalog's directory writes, which are
+    // restored: INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the
     // instrument keeps the settings it holds.
     if (auto const ok = opened->read_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
@@ -109,10 +109,10 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
     if (auto const ok = opened->read_power(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
-    if (auto const ok = opened->read_transducers(); !ok.has_value()) { // §2b step 6: the catalog, the selections, the states
+    if (auto const ok = opened->read_transducers(); !ok.has_value()) { // the catalog, the selections, the states
       return std::unexpected(ok.error());
     }
-    if (auto const ok = opened->read_gps(); !ok.has_value()) { // §2b step 7: the state, and the position when connected
+    if (auto const ok = opened->read_gps(); !ok.has_value()) { // the state, and the position when connected
       return std::unexpected(ok.error());
     }
   }

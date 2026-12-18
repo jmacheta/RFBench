@@ -12,7 +12,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/stream.hpp"
 
-// The R&S FSH4, FSH8, FSH13 and FSH20 of doc/plugins/fsh.md in the spectrum analyzer and the network analyzer mode, over
+// The R&S FSH4, FSH8, FSH13 and FSH20 in the spectrum analyzer and the network analyzer mode, over
 // SCPI on a TCP socket. The device is private to the plugin's sources; tests reach it through open_fsh with a replay stream.
 
 namespace rfbench::plugins::fsh {
@@ -23,7 +23,7 @@ struct FshLocator {
   std::uint16_t port = 5555;
 };
 
-// The 27 values of the settings query, in the order of fsh.md §2.
+// The 27 values of the settings query, in the order.
 struct FshSettings {
   double center_hz = 0;
   double span_hz = 0;
@@ -46,21 +46,21 @@ struct FshSettings {
   std::string trigger_slope;  // POS or NEG
   double impedance_ohm = 0;
   std::string reference; // INT or EXT
-  std::string unit;      // the level unit, the manual's spelling (fsh.md §4)
-  double freq_offset_hz = 0;    // field 23, the frequency offset the window replies carry (fsh.md §3)
-  double ref_position_pct = 0;  // field 24, the display reference position in %, whole numbers (fsh.md §3)
-  std::string y_scale;          // field 25, LOG or LIN (fsh.md §3)
-  double trigger_level_pct = 0; // field 26, the video trigger level in % of the reference level (fsh.md §3)
-  double center_step_hz = 0;    // field 27, the center step in Hz (fsh.md §3)
+  std::string unit;      // the level unit, the manual's spelling
+  double freq_offset_hz = 0;    // field 23, the frequency offset the window replies carry
+  double ref_position_pct = 0;  // field 24, the display reference position in %, whole numbers
+  std::string y_scale;          // field 25, LOG or LIN
+  double trigger_level_pct = 0; // field 26, the video trigger level in % of the reference level
+  double center_step_hz = 0;    // field 27, the center step in Hz
 };
 
-// What the questionable-status replies of a sweep say (fsh.md §2d).
+// What the questionable-status replies of a sweep say.
 struct FshFlags {
   bool uncalibrated = false;
   bool overload = false;
 };
 
-// What the continuous status poll reads in one line (fsh.md §2d step 1).
+// What the continuous status poll reads in one line.
 struct FshPoll {
   FshFlags flags;
   double ref_level = 0;     // in the selected unit
@@ -75,7 +75,7 @@ struct FshPoll {
   std::string reference;      // INT or EXT (field 12)
 };
 
-// The 11 values of the network analyzer settings query, in the order of fsh.md §2 (P7b).
+// The 11 values of the network analyzer settings query, in the order.
 struct FshNanSettings {
   double center_hz = 0;         // field 1
   double span_hz = 0;           // field 2
@@ -90,20 +90,20 @@ struct FshNanSettings {
   bool continuous = false;      // field 11
 };
 
-// What the network analyzer's status poll reads in one line: the two flags and the eleven settings fields (fsh.md §2).
+// What the network analyzer's status poll reads in one line: the two flags and the eleven settings fields.
 struct FshNanPoll {
   FshFlags flags;
   FshNanSettings settings;
 };
 
-// The GPS state line of fsh.md §2b step 7: the receiver, the connection and the frequency correction.
+// The GPS state line: the receiver, the connection and the frequency correction.
 struct FshGpsState {
   bool receiver = false;
   bool connected = false;
   double correction = 0;
 };
 
-// The position line of fsh.md §2b step 7: the fix and what it carries. While no fix is valid the coordinates and
+// The position line: the fix and what it carries. While no fix is valid the coordinates and
 // the satellite count hold nothing and `fix` is `none`; the coordinates are in decimal degrees.
 struct FshGpsPosition {
   bool valid = false;
@@ -114,7 +114,7 @@ struct FshGpsPosition {
   std::string fix = "none";
 };
 
-// One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers` (fsh.md §3): the name and the
+// One file of the transducer catalog of `MMEM:CAT?` in `\Public\Transducers`: the name and the
 // extension, `pritrd` for a primary factor, `sectrd` for a secondary, `isotrd` for an isotropic one.
 struct FshTransducerFile {
   std::string name;
@@ -238,7 +238,7 @@ struct FshOptions {
 
 /**
  * Takes the reply of `MMEM:CAT?` in the transducer directory apart: the two disk numbers, then name, extension,
- * size, date and time per file (fsh.md §3).
+ * size, date and time per file.
  *
  * @param reply one line, the fields separated by `,`
  *
@@ -248,7 +248,7 @@ struct FshOptions {
 
 /**
  * Opens an FSH over a stream the caller chose: the real device through Driver::open, a test through transport::replay. Checks the
- * identity, enters the spectrum analyzer mode, reads all values (fsh.md §2b).
+ * identity, enters the spectrum analyzer mode, reads all values.
  *
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log

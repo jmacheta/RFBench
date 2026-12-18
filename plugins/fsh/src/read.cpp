@@ -1,6 +1,5 @@
-// The read, the single_sweep action and the marker result actions of the fsh plugin (doc/plugins/fsh.md §2b, §2c,
-// device model §4.2, §5): the values as read, the re-queries a read triggers, the mode switch out of another
-// instrument mode, and the three device marker results.
+// The read, the single_sweep action and the marker result actions of the fsh plugin: the values as read, the
+// re-queries a read triggers, the mode switch out of another instrument mode, and the three device marker results.
 
 #include "fsh_internal.hpp"
 
@@ -23,24 +22,24 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr auto late_reply_time = std::chrono::milliseconds(300); // an INST? reply to an abandoned poll arrives within it (v1)
+constexpr auto late_reply_time = std::chrono::milliseconds(300); // an INST? reply to an abandoned poll arrives within it
 constexpr std::string_view settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:"
     "Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:"
     "Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?";
-// The five marker values a marker result action saves before it changes anything and puts back after it (§2c).
+// The five marker values a marker result action saves before it changes anything and puts back after it.
 constexpr std::string_view marker_save_query =
     "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
-// The no-value sentinel the marker result queries answer when the FSH finds no value (99.1e+36, §3), as the battery query does.
+// The no-value sentinel the marker result queries answer when the FSH finds no value (99.1e+36), as the battery query does.
 constexpr double marker_no_value = 9.9e37;
-constexpr auto counter_reask_delay = std::chrono::milliseconds(500); // the count lands about 0.5 s after the sweep (§3)
-constexpr std::string_view transducer_dir = "\\Public\\Transducers"; // the factor directory of §2b step 6 (fsh.md §3)
+constexpr auto counter_reask_delay = std::chrono::milliseconds(500); // the count lands about 0.5 s after the sweep
+constexpr std::string_view transducer_dir = "\\Public\\Transducers"; // the factor directory
 constexpr std::string_view gps_state_query =
-    "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the state line of §2b step 7, one round trip
+    "SYST:POS:GPS?;:SYST:POS:GPS:CONN?;:SYST:POS:GPS:CORR:FREQ?"; // the state line, one round trip
 constexpr std::string_view gps_position_query =
     "SYST:POS:VAL?;:SYST:POS:LAT?;:SYST:POS:LONG?;:SYST:POS:ALT?;:SYST:POS:GPS:SAT?;:SYST:POS:GPS:QUAL?"; // the position line, sent only while on and connected
 
-// A string reply without its surrounding quotes and whitespace: `""` for no factor selected, `"label"` for one (fsh.md §3).
+// A string reply without its surrounding quotes and whitespace: `""` for no factor selected, `"label"` for one.
 std::string_view unquote(std::string_view text) {
   text = trim(text);
   if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
@@ -50,17 +49,17 @@ std::string_view unquote(std::string_view text) {
 }
 
 // The ids whose value shapes the measured data: everything but the mode, the watch state, the readings and the GPS
-// ids (§5).
+// ids.
 bool is_spectrum_id(std::string_view id) {
   return id != "mode" && id != "continuous" && id != "options" && id != "power_source" && id != "battery_percent" &&
          id != "sweep.points" && !id.starts_with("correction.transducer") && !id.starts_with("gps.") &&
          !id.starts_with("position.");
 }
 
-// The values of the save line of §2c: the marker and the three function states and the N dB distance.
+// The values of the save line: the marker and the three function states and the N dB distance.
 constexpr std::size_t marker_save_fields = 5;
 
-// The number a marker result query answers: nothing inside a Result for the no-value sentinel (§3), an error for
+// The number a marker result query answers: nothing inside a Result for the no-value sentinel, an error for
 // text that is no number.
 Result<std::optional<double>> parse_marker_number(std::string_view text) {
   auto const value = parse_number(text);
@@ -73,13 +72,13 @@ Result<std::optional<double>> parse_marker_number(std::string_view text) {
   return value;
 }
 
-// The two numbers of a marker result action (§2c): the frequency the marker goes to and, for ndb_down, the distance.
+// The two numbers of a marker result action: the frequency the marker goes to and, for ndb_down, the distance.
 struct MarkerNumbers {
   double frequency_hz = 0;
   double distance_db = 0;
 };
 
-// The arguments of a marker result action (§2c): `frequency` a finite number, `db` (only `ndb_down`) a finite
+// The arguments of a marker result action: `frequency` a finite number, `db` (only `ndb_down`) a finite
 // number; the error names the argument.
 Result<void> parse_marker_arguments(Id const &action, Values const &arguments, MarkerNumbers &numbers) {
   auto const argument = [&](char const *name) -> Result<double> {
@@ -108,7 +107,7 @@ Result<void> parse_marker_arguments(Id const &action, Values const &arguments, M
   return {};
 }
 
-// One parsed number as the action's result value: the no-value sentinel becomes a Value without a value (§2c).
+// One parsed number as the action's result value: the no-value sentinel becomes a Value without a value.
 Result<Value> one_value(Result<std::optional<double>> parsed) {
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
@@ -116,7 +115,7 @@ Result<Value> one_value(Result<std::optional<double>> parsed) {
   return parsed->has_value() ? Result<Value>{Value{**parsed}} : Result<Value>{Value{}};
 }
 
-// The three N dB down results of §2c: the two crossings from one reply and the bandwidth from the other.
+// The three N dB down results: the two crossings from one reply and the bandwidth from the other.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two views are different replies; every caller names them
 Result<Values> parse_ndb_results(std::string_view crossings, std::string_view width) {
   auto const parts = split(crossings, ',');
@@ -143,7 +142,7 @@ Result<Values> parse_ndb_results(std::string_view crossings, std::string_view wi
 } // namespace
 
 // What a read must re-query on the device for the ids it was asked for; an id the mode's schema does not carry ends
-// the read (§4.2).
+// the read.
 Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   ReadPlan plan;
   for (Id const &id : wanted) {
@@ -164,9 +163,9 @@ Result<ReadPlan> FshDevice::plan_read(std::vector<Id> const &wanted) const {
   return plan;
 }
 
-// The mode read of §2c: the `INST?` reply; a third mode ends the read, and a mode that differs from the copy updates
+// The mode read: the `INST?` reply; a third mode ends the read, and a mode that differs from the copy updates
 // it, rebuilds the schema and re-plans the read for the new mode's values. The change goes unreported — the next
-// acquire's mode check reports it (§2d) — so the read does not raise the sequence for it.
+// acquire's mode check reports it — so the read does not raise the sequence for it.
 Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   auto const reply = read_mode();
   if (!reply.has_value()) {
@@ -193,7 +192,7 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
   return true;
 }
 
-// The queries a read plan asks the device for (§2c): the mode's settings, the power, and in the analyzer mode the
+// The queries a read plan asks the device for: the mode's settings, the power, and in the analyzer mode the
 // transducers — the catalog on the read of every id, the state on a targeted read — and the GPS state line.
 Result<void> FshDevice::query_values(ReadPlan const &plan, bool full) {
   if (plan.nan_settings) {
@@ -226,7 +225,7 @@ Result<void> FshDevice::query_values(ReadPlan const &plan, bool full) {
 
 Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
   Current const current{*this, progress};
-  if (trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
+  if (trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken
     if (auto const ok = hold_trace(progress); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
@@ -254,15 +253,15 @@ Result<Values> FshDevice::read(std::span<const Id> ids, Progress &progress) {
     }
     synced = *did_sync;
   }
-  if (auto const ok = query_values(active, ids.empty() || synced); !ok.has_value()) { // a synced read is the read of every id: the full transducer path (§2c)
+  if (auto const ok = query_values(active, ids.empty() || synced); !ok.has_value()) { // a synced read is the read of every id: the full transducer path
     return std::unexpected(ok.error());
   }
   if (synced) {
-    built_schema = build_schema(); // the schema is mode-dependent; it follows the values the new mode's read holds (§2c)
+    built_schema = build_schema(); // the schema is mode-dependent; it follows the values the new mode's read holds
   }
   if (!synced && !std::ranges::equal(before, shapes_now(),
                           [](auto const &first, auto const &second) { return value_equals(first.second, second.second); })) {
-    ++sequence; // a shaping value changed on the device (§6.1); the position values are no shapes_data
+    ++sequence; // a shaping value changed on the device; the position values are no shapes_data
   }
   Values out;
   for (Id const &id : wanted) {
@@ -298,7 +297,7 @@ Result<void> FshDevice::read_nan_settings() {
 }
 
 // The values of the mode the copy holds: its settings, and on the first entry into the analyzer mode after an open in the
-// network analyzer mode the transducers and the GPS state, which the network analyzer mode does not answer (§2b).
+// network analyzer mode the transducers and the GPS state, which the network analyzer mode does not answer.
 Result<void> FshDevice::read_mode_values() {
   if (mode == "network_analyzer") {
     return read_nan_settings();
@@ -344,9 +343,9 @@ Result<void> FshDevice::read_power() {
 
 Result<std::string> FshDevice::read_mode() { return ask("INST?"); }
 
-// The state half of the transducer read (§2b step 6): the two selections, then the state and unit of the selected
+// The state half of the transducer read: the two selections, then the state and unit of the selected
 // factors in one line. The state queries go only for a selected transducer: they get no reply while no factor is
-// selected and hang the connection (fsh.md §3).
+// selected and hang the connection.
 Result<void> FshDevice::read_transducer_state() {
   std::size_t selected = 0;
   for (std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
@@ -370,7 +369,7 @@ Result<void> FshDevice::read_transducer_state() {
     if (!transducers[slot].state) {
       continue;
     }
-    // The `;:` separator as in the settings query: the FSH drops a query that follows a bare `;` (fsh.md §3).
+    // The `;:` separator as in the settings query: the FSH drops a query that follows a bare `;`.
     if (!line.empty()) {
       line += ";:";
     }
@@ -406,7 +405,7 @@ Result<void> FshDevice::read_transducer_state() {
   return {};
 }
 
-// The transducer read of §2b step 6: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR` back, in the
+// The transducer read: the catalog (`MMEM:CDIR?`, `MMEM:CDIR`, `MMEM:CAT?`, `MMEM:CDIR` back, in the
 // same round trip as the catalog query), then the state.
 Result<void> FshDevice::read_transducers() {
   auto const dir = ask("MMEM:CDIR?");
@@ -432,8 +431,8 @@ Result<void> FshDevice::read_transducers() {
   return read_transducer_state();
 }
 
-// The GPS read of §2b step 7: the state line in every receiver state, then — while the receiver is on and
-// connected — the position line; the position copy resets while the receiver is off or not connected (§3).
+// The GPS read: the state line in every receiver state, then — while the receiver is on and
+// connected — the position line; the position copy resets while the receiver is off or not connected.
 Result<void> FshDevice::read_gps() {
   auto const reply = ask(gps_state_query);
   if (!reply.has_value()) {
@@ -450,8 +449,8 @@ Result<void> FshDevice::read_gps() {
   return read_gps_position();
 }
 
-// The position line of §2b step 7: sent only while the receiver is on and connected; a reply with `VAL?` `0`
-// resets the copy to the state `none` without coordinates (§3).
+// The position line: sent only while the receiver is on and connected; a reply with `VAL?` `0`
+// resets the copy to the state `none` without coordinates.
 Result<void> FshDevice::read_gps_position() {
   auto const reply = ask(gps_position_query);
   if (!reply.has_value()) {
@@ -466,7 +465,7 @@ Result<void> FshDevice::read_gps_position() {
 }
 
 // The state line into the copy: the receiver, the connection and the correction; the position copy resets while
-// the receiver is off or the connection lost (§3).
+// the receiver is off or the connection lost.
 void FshDevice::apply_gps_state(FshGpsState const &state) {
   gps_state = state;
   if (!gps_state.receiver || !gps_state.connected) {
@@ -474,7 +473,7 @@ void FshDevice::apply_gps_state(FshGpsState const &state) {
   }
 }
 
-// The mode switch of §2b: the FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the
+// The mode switch: the FSH is deaf for 12-16 s after INST SAN or INST NAN, so INST? is repeated until the
 // target mode answers.
 Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target) {
   auto const end = std::chrono::steady_clock::now() + options.mode_switch_limit;
@@ -524,9 +523,9 @@ Result<void> FshDevice::mode_switch(Progress &progress, std::string_view target)
 Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   Current const current{*this, progress};
   if (mode == "network_analyzer" && (action == "frequency_counter" || action == "noise_marker" || action == "ndb_down")) {
-    return std::unexpected(invalid("the device marker results need the analyzer mode")); // §2c: the actions are the spectrum analyzer's
+    return std::unexpected(invalid("the device marker results need the analyzer mode")); // the actions are the spectrum analyzer's
   }
-  if (trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken (§2d)
+  if (trace.has_value()) { // a trace read in progress is finished first: its block would otherwise be overtaken
     if (auto const ok = hold_trace(progress); !ok.has_value()) {
       return std::unexpected(ok.error());
     }
@@ -544,7 +543,7 @@ Result<Values> FshDevice::run(Id const &action, Values const &arguments, Progres
   return std::unexpected(Error{.code = Code::invalid_argument, .message = "fsh: no such action", .id = action});
 }
 
-// The five marker values of the save line (§2c); a field that is no 0 or 1, or no five values, is a device error.
+// The five marker values of the save line; a field that is no 0 or 1, or no five values, is a device error.
 Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
   auto const bad = [&](std::string const &why) {
     return std::unexpected(device_error(why + ": '" + std::string{reply} + "'"));
@@ -569,9 +568,9 @@ Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
                      .ndb_distance_db = *distance};
 }
 
-// The device back as the action found it (§2c): the marker, the three function states and the N dB distance, then the
+// The device back as the action found it: the marker, the three function states and the N dB distance, then the
 // sweep state — all unchecked, the action's own writes are the only ones the device keeps. The N dB distance goes
-// before its state, as the switch-on does: the distance write leaves `STAT?` at 0 (§3, M27), so the state write last
+// before its state, as the switch-on does: the distance write leaves `STAT?` at 0, so the state write last
 // restores the found state whatever the distance write does to it.
 void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_before) {
   std::ignore = scpi.write(std::string{"CALC:MARK1 "} + (found.marker ? "ON" : "OFF"));
@@ -584,7 +583,7 @@ void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_b
   }
 }
 
-// The sweep of a marker action synchronised to its end (§2c): *ESR? polled in slices with the stop checked between
+// The sweep of a marker action synchronised to its end: *ESR? polled in slices with the stop checked between
 // them, the progress reported every 200 ms, the wait for a signal trigger bounded only by the user, and the limit
 // max(floor, 2 × T) otherwise.
 Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
@@ -630,7 +629,7 @@ Result<void> FshDevice::wait_marker_sweep(Progress &progress) {
   }
 }
 
-// The result queries of a marker action, each one safe in the state the sweep just left the device in (§3): the
+// The result queries of a marker action, each one safe in the state the sweep just left the device in: the
 // counter's count asked once more after 500 ms when the first answer is the sentinel, the two N dB crossings from
 // one reply and the bandwidth from the other.
 Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progress) {
@@ -640,7 +639,7 @@ Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progre
       return std::unexpected(count.error());
     }
     auto number = parse_marker_number(*count);
-    if (number.has_value() && !number->has_value()) { // the sentinel: the count lands about 0.5 s later (§3), asked once more
+    if (number.has_value() && !number->has_value()) { // the sentinel: the count lands about 0.5 s later, asked once more
       if (auto const ok = wait_for(progress, counter_reask_delay); !ok.has_value()) {
         return std::unexpected(ok.error());
       }
@@ -677,17 +676,17 @@ Result<Values> FshDevice::read_marker_results(Id const &action, Progress &progre
   return parse_ndb_results(*crossings, *width);
 }
 
-// One marker result action (§2c): the arguments checked, the marker state saved, the function on, one sweep
+// One marker result action: the arguments checked, the marker state saved, the function on, one sweep
 // synchronised to its end under marker 1, the result read and the device put back as the action found it.
 Result<Values> FshDevice::run_marker_action(Id const &action, Values const &arguments, Progress &progress) {
   MarkerNumbers numbers;
   if (auto const parsed = parse_marker_arguments(action, arguments, numbers); !parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
-  if (settings.span_hz == 0) { // in zero span CALC:MARK1:X takes seconds, not Hz, and the plugin does not convert (§3)
+  if (settings.span_hz == 0) { // in zero span CALC:MARK1:X takes seconds, not Hz, and the plugin does not convert
     return std::unexpected(invalid("the marker actions need a frequency window"));
   }
-  if (pending.has_value()) { // a pending single measurement is dropped, as a shapes_data write drops it (§2c)
+  if (pending.has_value()) { // a pending single measurement is dropped, as a shapes_data write drops it
     if (auto const aborted = send("ABOR"); !aborted.has_value()) {
       return std::unexpected(aborted.error());
     }
@@ -717,7 +716,7 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
   }
   Result<void> turned_on;
   if (action == "ndb_down") {
-    // The distance write alone leaves the state at 0 (§3): the distance first, then the switch on.
+    // The distance write alone leaves the state at 0: the distance first, then the switch on.
     turned_on = send("CALC:MARK1:FUNC:NDBD " + format("%g", numbers.distance_db));
     if (turned_on.has_value()) {
       turned_on = send("CALC:MARK1:FUNC:NDBD:STAT ON");
@@ -729,12 +728,12 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
     return restore_and_fail(turned_on.error());
   }
   if (continuous_before) {
-    std::ignore = scpi.write("INIT:CONT OFF"); // the sweep of the action is a single measurement (§2c)
+    std::ignore = scpi.write("INIT:CONT OFF"); // the sweep of the action is a single measurement
   }
   std::ignore = scpi.write("*CLS;:INIT;*OPC");
   if (auto const swept = wait_marker_sweep(progress); !swept.has_value()) {
     if (swept.error().code == Code::cancelled || swept.error().code == Code::timeout) {
-      std::ignore = scpi.write("ABOR"); // the running sweep ends with the call (§2c)
+      std::ignore = scpi.write("ABOR"); // the running sweep ends with the call
     }
     return restore_and_fail(swept.error());
   }
