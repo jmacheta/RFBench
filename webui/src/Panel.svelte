@@ -4,7 +4,7 @@
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The fields of one open chip of a device card (doc/webui.md#screens): its parameters in the chip grid and its
+  // The fields of one open chip of a device card: its parameters in the chip grid and its
   // actions as buttons; the Transducers parameters of the Amplitude chip carry their own sub-heading.
   let {
     client,
@@ -29,7 +29,7 @@
   const model = $derived(schema === null ? null : buildPanel(schema));
 
   // The open chip and the id → model lookups of the panel model; a closed chip renders nothing, so the DOM
-  // holds one set of controls (doc/plan.md#p5l).
+  // holds one set of controls.
   const chipList = $derived(schema === null ? [] : chips(schema));
   const open = $derived(openGroup === null ? null : (chipList.find((chip) => chip.id === openGroup) ?? null));
 
@@ -57,7 +57,7 @@
 
   // The schema parameter of one id, for the transducer sub-heading.
   const schemaParams = $derived(new Map((schema?.parameters ?? []).map((parameter) => [parameter.id, parameter])));
-  // The Transducers parameters sit in the Amplitude chip under their own sub-heading (doc/webui.md#screens).
+  // The Transducers parameters sit in the Amplitude chip under their own sub-heading.
   const transducerSubhead = $derived(
     open?.parameterIds.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
   );
@@ -83,7 +83,7 @@
 {#if open !== null}
   <div class="chip-panel">
     {#each open.parameterIds as id (id)}
-      <!-- An auto switch has no model of its own: its target draws it (doc/webui.md#screens). -->
+      <!-- An auto switch has no model of its own: its target draws it. -->
       {@const parameter = models.parameters.get(id)}
       {#if parameter !== undefined}
         {#if id === transducerSubhead}

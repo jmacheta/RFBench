@@ -1,4 +1,4 @@
-// The schema codec of doc/protocol.md (doc/device_model.md §11): a Schema with its groups, parameters, actions and
+// The schema codec: a Schema with its groups, parameters, actions and
 // streams, every field written and decoded, a missing field taking its default.
 #include <string>
 #include <string_view>

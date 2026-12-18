@@ -1,4 +1,4 @@
-// Markers of doc/measurement.md#markers: x, peak, next peak and N dB down on one channel, with the delta to a reference.
+// Markers: x, peak, next peak and N dB down on one channel, with the delta to a reference.
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +17,7 @@
 namespace rfbench::measure {
 namespace {
 
-// The point spacing warning of doc/measurement.md#rules-that-are-fixed.
+// The point spacing warning.
 constexpr std::string_view spacing_warning = "point spacing above RBW / 2";
 // The warning of an x marker outside the frame's x range.
 constexpr std::string_view window_warning = "out of window";
@@ -145,7 +145,7 @@ Peak lowest_run(Trace const &trace) {
 
 /**
  * The next peak to the left (`to_left`) or right of a placed marker that stands out by the excursion: the local maxima
- * on that side of its x, nearest first, the first that stands out (doc/measurement.md#markers).
+ * on that side of its x, nearest first, the first that stands out.
  *
  * @param trace the trace
  * @param relative the marker the search is relative to
@@ -214,7 +214,7 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
 }
 
 /**
- * The noise power density at a point of a trace (doc/measurement.md#noise-marker): N = P − 10·log10(RBW · ENBW ratio)
+ * The noise power density at a point of a trace: N = P − 10·log10(RBW · ENBW ratio)
  * + C, P the level in the channel's dB scale. Where the provenance lacks a term the rule fixes, it returns nullopt and
  * names the reason in `warnings`; the ENBW ratio falls back to 1 with a warning.
  *
@@ -438,7 +438,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     Trace const &trace = *slot;
     readout.channel = channel.id;
     readout.unit = channel.unit;
-    // The noise density reads the detector of the channel the marker reads (doc/measurement.md#noise-marker).
+    // The noise density reads the detector of the channel the marker reads.
     prov.detector = detector_of(frame, schema, channel.id);
     Placed const where = place(spec, trace, placed_of(spec.of), excursion, readout);
     if (where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
@@ -448,13 +448,13 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     if (where.found && spec.kind == MarkerKind::noise) {
       readout.noise = noise_density(trace, where.index, prov, spot.mode, readout.warnings);
     }
-    // A reference on another channel is found, without dx and dy (doc/measurement.md#markers).
+    // A reference on another channel is found, without dx and dy.
     if (Placed const *reference = placed_of(spec.reference);
         where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
     }
-    // A complex readout carries every format of its point (doc/measurement.md#vna-formats).
+    // A complex readout carries every format of its point.
     if (where.found && readout.value.has_value()) {
       auto &delayed = delays[static_cast<std::size_t>(channel_index)];
       if (!delayed.has_value()) {

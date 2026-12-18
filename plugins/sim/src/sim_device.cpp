@@ -1,4 +1,4 @@
-// The device and the driver seam of the sim plugin (doc/plugins/sim.md): the constructor, Driver::open with the address
+// The device and the driver seam of the sim plugin: the constructor, Driver::open with the address
 // options, and the factory the tests use.
 
 #include "sim_internal.hpp"
@@ -40,7 +40,7 @@ std::optional<std::uint64_t> parse_count(std::string_view text) {
 
 SimDevice::SimDevice(device::Clock const &clock, SimOptions const &options)
   : clock(clock), options(options), rng(static_cast<std::uint64_t>(options.seed)) {
-  recompute_derived(); // the auto RBW and sweep time follow the default window (sim.md)
+  recompute_derived(); // the auto RBW and sweep time follow the default window
 }
 
 std::string_view SimDriver::name() const { return "sim"; }

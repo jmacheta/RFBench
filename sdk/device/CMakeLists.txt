@@ -1,6 +1,6 @@
-# The device SDK: types, interfaces, addresses, the plugin module loader and the DeviceRunner (doc/device_model.md). The
-# server and every plugin link it. The sources are split by concern (doc/architecture.md#project-layout): the device types
-# and the address parser, the clock, the runner, the module loader, and the codec of doc/protocol.md in its three parts
+# The device SDK: types, interfaces, addresses, the plugin module loader and the DeviceRunner. The
+# server and every plugin link it. The sources are split by concern: the device types
+# and the address parser, the clock, the runner, the module loader, and the protocol codec in its three parts
 # (values, schema, frames).
 project(rfbench_device LANGUAGES CXX)
 

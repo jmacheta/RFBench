@@ -1,6 +1,6 @@
-# The tinysa plugin: the tinySA Basic and Ultra behind their serial shell (doc/plugins/tinysa.md). The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
-# (doc/architecture.md#project-layout): the shell protocol, the schema and value table, the read, the window, the
+# The tinysa plugin: the tinySA Basic and Ultra behind their serial shell. The device is a static library so the
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern:
+# the shell protocol, the schema and value table, the read, the window, the
 # write and action, the scan and acquire loop, and the device and discovery seam.
 project(tinysa LANGUAGES CXX)
 
@@ -38,7 +38,7 @@ if (RFBENCH_TESTS)
     RFBENCH_UT_MODULE_TINYSA="$<TARGET_FILE:rfbench_plugin_tinysa>")
   gtest_discover_tests(rfbench_ut_tinysa)
 
-  # the conformance suite (doc/plugin_guide.md#conformance-suite) on the replayed sessions, label conformance
+  # the conformance suite on the replayed sessions, label conformance
   add_executable(rfbench_conformance_tinysa tests/conformance.cpp)
   target_include_directories(rfbench_conformance_tinysa PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(rfbench_conformance_tinysa PRIVATE rfbench_tinysa rfbench_conformance GTest::gtest_main)
@@ -50,8 +50,8 @@ if (RFBENCH_TESTS)
 
   add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
   target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
-  # hardware rules of doc/development/hardware_bench.md: the label, the time limit, and hw_long on the 60 s runner test;
-  # the advanced tier (plan P5h2) carries hardware_rf and is registered separately below
+  # the hardware rules: the label, the time limit, and hw_long on the 60 s runner test;
+  # the advanced tier carries hardware_rf and is registered separately below
   # gtest splits the filter at the first '-': everything after it is the negative list, its patterns separated by ':'
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
@@ -60,15 +60,15 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaRunsInARunnerForSixtySeconds"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
-  # the P5x coupled read-back test stays well inside a minute: three writes and their read-backs, no scan
+  # the coupled read-back test stays well inside a minute: three writes and their read-backs, no scan
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime"
     PROPERTIES LABELS hardware TIMEOUT 60)
-  # the P5y keep-settings test stays well inside a minute: two writes, a close and an open, no scan
+  # the keep-settings test stays well inside a minute: two writes, a close and an open, no scan
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
-  # the advanced tier (plan P5h2): the FM band measurements need the setup tinysa_antenna and skips without it
+  # the advanced tier: the FM band measurements need the setup tinysa_antenna and skips without it
   gtest_discover_tests(rfbench_hw_tinysa
     TEST_FILTER "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
     PROPERTIES LABELS hardware_rf TIMEOUT 120)

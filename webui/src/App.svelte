@@ -8,14 +8,14 @@
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
   import "./styles.css";
 
-  // One connection for the life of the page; the screens mount only after `hello` answered (doc/protocol.md).
+  // One connection for the life of the page; the screens mount only after `hello` answered.
   const client = new ProtocolClient();
   let hello = $state<HelloResult | null>(null);
   let error = $state<string | null>(null);
   // The device sessions of the page, created with the connection.
   let pool = $state<SessionPool | null>(null);
   let route = $state(window.location.hash);
-  // The colour scheme of the page (doc/plan.md#p5l); the theme module keeps it on <html>.
+  // The colour scheme of the page; the theme module keeps it on <html>.
   let schemeChoice = $state<SchemeChoice>("auto");
   let scheme = $state<"light" | "dark">("light");
 
@@ -46,7 +46,7 @@
     };
   });
 
-  // The hash `#/device/<id>` is the whole router (doc/webui.md#screens); the {#key} on the screen makes a hash
+  // The hash `#/device/<id>` is the whole router; the {#key} on the screen makes a hash
   // change from one device to another recreate it, so its watch follows the new id.
   const deviceId = $derived(
     route.startsWith("#/device/") ? decodeURIComponent(route.slice("#/device/".length)) : null,
@@ -80,7 +80,7 @@
 </main>
 
 <style>
-  /* The screen fills the page: the device view fits one screen with no page scroll (doc/plan.md#p5l);
+  /* The screen fills the page: the device view fits one screen with no page scroll;
      the device list scrolls inside when it is longer than the screen. */
   .app-main {
     flex: 1;

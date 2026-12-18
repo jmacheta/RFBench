@@ -1,4 +1,4 @@
-// Trace processing of doc/measurement.md#trace-processing and doc/measurement.md#traces: the settings check, the
+// Trace processing: the settings check, the
 // per-trace restart rules, the sweep counter, the power average, the max/min hold, the view freeze, the places of
 // markers that do not track, the memory slots and the trace math.
 
@@ -112,7 +112,7 @@ std::optional<std::size_t> first_channel(device::Frame const &frame, device::Id 
 
 /**
  * The frame channel a rule reads: its channel by id, else its trace's delivered channel, else the first delivered
- * channel with the trace's source id (doc/measurement.md#markers).
+ * channel with the trace's source id.
  *
  * @param frame the frame
  * @param channel the rule's channel id, "" for none
@@ -165,7 +165,7 @@ bool earlier(std::vector<MarkerSpec> const &markers, std::size_t index, std::str
 }
 
 /**
- * Checks one marker against the rules of doc/protocol.md#layer-2.
+ * Checks one marker against the layer-2 rules.
  *
  * @param markers every marker
  * @param index the position of the marker
@@ -197,7 +197,7 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
 }
 
 /**
- * Checks one trace's math against the rules of doc/protocol.md#layer-2.
+ * Checks one trace's math against the layer-2 rules.
  *
  * @param math the trace's math field
  * @param number the trace's number, 1–6, for the refusals
@@ -227,7 +227,7 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
 
 /**
  * Adds one frame's source channel to its trace's average or hold and writes the result into the channel; a complex
- * channel passes through (doc/measurement.md#trace-processing).
+ * channel passes through.
  *
  * @param spec the trace
  * @param count the frame's number since the restart, from 1
@@ -268,8 +268,7 @@ void apply(TraceSpec const &spec, std::uint64_t count, std::vector<double> &stat
 }
 
 /**
- * Applies the trace math to one channel: data − memory in dB on a real channel, data / memory on a complex one
- * (doc/measurement.md#trace-math).
+ * Applies the trace math to one channel: data − memory in dB on a real channel, data / memory on a complex one.
  *
  * @param channel the channel of the processed frame, replaced by the result
  * @param memory the memory's channel with the same id, unit and complex flag
@@ -307,8 +306,7 @@ void apply_math(device::Channel &channel, device::Channel const &memory) {
 }
 
 /**
- * Applies a trace's math to one real channel: the difference or the power sum against its target
- * (doc/measurement.md#trace-math).
+ * Applies a trace's math to one real channel: the difference or the power sum against its target.
  *
  * @param channel the channel of the processed frame, replaced by the result
  * @param target the target channel, with the same point count
@@ -335,7 +333,7 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
 }
 
 /**
- * The moving average of doc/measurement.md#smoothing: it rewrites a complex channel's points as the mean of the `h`
+ * The moving average: it rewrites a complex channel's points as the mean of the `h`
  * points either side of it, clipped to the trace, with h = round(percent / 100 · (count − 1) / 2); a window of no
  * width changes nothing. A running sum slides the window over the trace, so one pass does the work (O(n)).
  *
@@ -380,7 +378,7 @@ void smooth_channel(device::Channel &channel, double percent) {
 
 /**
  * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
- * on their slot's frame (doc/measurement.md#markers-on-a-memory).
+ * on their slot's frame.
  *
  * @param result the result whose frame the live markers read
  * @param rules the marker rules, already pinned
@@ -396,7 +394,7 @@ void smooth_channel(device::Channel &channel, double percent) {
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules,
                                         device::Schema const &schema, Memory const *memory, double excursion,
                                         std::vector<MarkerPlace> const &live_places, DelayAperture const &aperture) {
-  // An off marker carries no readout, but one an on marker places relative to still joins its group (doc/measurement.md#markers).
+  // An off marker carries no readout, but one an on marker places relative to still joins its group.
   std::vector<std::size_t> slot_of(rules.size()); // rule position → its readout's slot; read for the enabled ones only
   std::vector<std::size_t> enabled;
   for (auto [index, marker] : enumerate(rules)) {
@@ -451,7 +449,7 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
       }
       target = stored.frame.get();
       // A marker on a memory reads its `channel` on the memory's frame, the memory's first channel when none is given,
-      // under the mode the memory was stored under (doc/measurement.md#markers-on-a-memory).
+      // under the mode the memory was stored under.
       for (auto index : indices) {
         std::optional<std::size_t> channel;
         if (!rules[index].channel.empty()) {
@@ -479,7 +477,7 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
 }
 
 /**
- * The checks of the time domain settings (doc/measurement.md#time-domain): the mode, the window, the time grid's point
+ * The checks of the time domain settings: the mode, the window, the time grid's point
  * count, the velocity factor and the gate's shape and type. The harmonic grid and the alias-free range depend on the
  * frame and the transform refuses them per frame, not here.
  *
@@ -530,7 +528,7 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
 }
 
 /**
- * The checks of the VNA settings (doc/measurement.md#smoothing, #group-delay, #ripple-limits, #time-domain): the
+ * The checks of the VNA settings: the
  * smoothing share, the delay aperture with its span rule, the ripple tables and the time domain.
  *
  * @param settings the settings to check
@@ -661,7 +659,7 @@ void Processor::configure(Settings settings) {
     TraceSpec const &old = current.traces[static_cast<std::size_t>(index)];
     TraceState &state = states[static_cast<std::size_t>(index)];
     if (spec.mode == TraceMode::view && old.mode != TraceMode::view) {
-      // The switch to view freezes the last result instead of restarting it (doc/measurement.md#traces).
+      // The switch to view freezes the last result instead of restarting it.
       state.frozen = state.last_delivered;
       state.frozen_count = state.count > 0 ? state.count : 1;
       state.frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1;
@@ -726,7 +724,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   result.frame = frame;
   std::string const provenance = device::to_json(frame->provenance).dump();
   // One channel per non-blank trace whose source the frame carries, in trace-number order, then the raw channels no
-  // non-blank trace sources (doc/measurement.md#traces).
+  // non-blank trace sources.
   std::vector<device::Channel> delivered;
   std::array<std::optional<std::size_t>, trace_count> positions;
   positions.fill(std::nullopt);
@@ -804,7 +802,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     }
     result.frame = std::move(processed);
   }
-  // The time domain transform and gate (doc/measurement.md#time-domain): the transform's result for the header's
+  // The time domain transform and gate: the transform's result for the header's
   // `time_domain`, and — with the gate on — the gated response back in frequency, replacing each complex channel's S
   // before the smoothing, the measurement, the math, the markers, the limit lines, the ripple tables and the memory read
   // them, as the ZNB's gate does.
@@ -823,8 +821,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
         }
         ++complex_index;
       }
-      // The frame's provenance says the gate is on: a `time_gate` entry carrying the gate's two edges in seconds,
-      // as the task and doc/measurement.md#time-domain ask (doc/protocol.md#layer-2).
+      // The frame's provenance says the gate is on: a `time_gate` entry carrying the gate's two edges in seconds.
       TimeGateSpec const &gate = time_domain_result.gate.value();
       gated_frame->provenance.emplace_back("time_gate",
                                            device::Table{.columns = {"start", "stop"}, .rows = {{gate.start, gate.stop}}});
@@ -833,7 +830,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     result.time_domain = time_domain_result;
   }
   // The smoothing rewrites every complex channel before the measurement, the math, the markers, the limit lines, the
-  // ripple tables and the delay arrays read them (doc/measurement.md#smoothing).
+  // ripple tables and the delay arrays read them.
   if (current.smoothing > 0 &&
       std::ranges::any_of(result.frame->channels, [](device::Channel const &channel) {
         return std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
@@ -852,13 +849,13 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   // The last frame layer 2 delivered for the client, before the trace math.
   processed = result.frame;
-  // The measurement reads the processed frame's first channel, before the trace math (doc/measurement.md#measurements).
+  // The measurement reads the processed frame's first channel, before the trace math.
   if (current.measurement.has_value()) {
     TraceMode const mode = result.traces.empty() ? TraceMode::clear_write : result.traces.front().mode;
     result.measurement = evaluate_measurement(*result.frame, schema, *current.measurement, mode, current.excursion);
   }
   // A trace's math replaces its channel with the difference, the power sum or the ratio to another trace's delivered
-  // channel or to a memory slot (doc/measurement.md#trace-math).
+  // channel or to a memory slot.
   if (std::ranges::any_of(current.traces, [](TraceSpec const &spec) { return !spec.math.empty(); })) {
     std::vector<device::Channel> const premath = result.frame->channels;
     auto mathed = std::make_shared<device::Frame>(*result.frame);
@@ -932,7 +929,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     }
   }
   // A live marker sits on its trace's delivered channel; one whose trace is blank or whose source left reads the
-  // first delivered channel with its source id (doc/measurement.md#markers).
+  // first delivered channel with its source id.
   std::vector<MarkerPlace> places(rules.size());
   for (auto [index, rule] : enumerate(rules)) {
     std::size_t const trace = rule.trace_no - 1; // check() refuses a trace_no outside 1-6
@@ -942,8 +939,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     places[static_cast<std::size_t>(index)] = place;
   }
   result.markers = evaluate_on_traces(result, rules, schema, memory, current.excursion, places, current.delay_aperture);
-  // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame
-  // (doc/measurement.md#limit-lines).
+  // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame.
   if (!current.limits.empty()) {
     std::vector<std::optional<std::size_t>> limit_places(current.limits.size());
     for (auto [index, line] : enumerate(current.limits)) {
@@ -954,8 +950,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     result.limits = evaluate_limits(*result.frame, schema, current.limits, limit_places, result.markers,
                                     current.delay_aperture);
   }
-  // The ripple tables evaluate beside the limit lines, on the same delivered channels
-  // (doc/measurement.md#ripple-limits).
+  // The ripple tables evaluate beside the limit lines, on the same delivered channels.
   if (!current.ripple.empty()) {
     std::vector<std::optional<std::size_t>> ripple_places(current.ripple.size());
     for (auto [index, table] : enumerate(current.ripple)) {
@@ -966,7 +961,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     result.ripple = evaluate_ripple(*result.frame, current.ripple, ripple_places, current.delay_aperture);
   }
   // The group delay and the unwrapped phase of every complex channel id of the result, for the header's `delay` and
-  // `unwrap` and the Group delay and Phase views (doc/measurement.md#group-delay, #vna-formats). The frequency axis
+  // `unwrap` and the Group delay and Phase views. The frequency axis
   // gives the coords; a channel whose size differs from it gets no delay (group_delay refuses it).
   if (std::ranges::any_of(result.frame->channels, [](device::Channel const &channel) {
         return std::holds_alternative<std::vector<std::complex<float>>>(channel.data);

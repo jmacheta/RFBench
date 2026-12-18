@@ -24,7 +24,7 @@
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The Markers chip of a device card (doc/webui.md#layer-2): "+ Add marker" with the chain rule the server applies,
+  // The Markers chip of a device card: "+ Add marker" with the chain rule the server applies,
   // "Clear all", one collapsible section per marker, and the schema's marker actions (the FSH's frequency counter,
   // noise marker and N dB down) inside their marker's section.
   let { session }: { session: DeviceSession } = $props();
@@ -35,7 +35,7 @@
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const active = $derived(measure.active(stream));
-  // The marker actions of the schema's `markers` group, run with the marker's position (device model §5).
+  // The marker actions of the schema's `markers` group, run with the marker's position.
   const markerActions = $derived((schema?.actions ?? []).filter((action) => action.group === "markers"));
   let openSects = $state<Record<string, boolean>>({});
 
@@ -72,10 +72,10 @@
     }
   }
 
-  /** The marker kinds the section's kind select offers (doc/webui.md#layer-2). */
+  /** The marker kinds the section's kind select offers. */
   const kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
 
-  /** The searching kinds: the ones a track switch applies to (doc/measurement.md#markers). */
+  /** The searching kinds: the ones a track switch applies to. */
   function tracks(marker: MarkerSetting): boolean {
     return marker.kind === "peak" || marker.kind === "min" || marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right";
   }
@@ -103,7 +103,7 @@
     }
   }
 
-  /** Adds a marker of the chain: the server places it at the next free peak of the trace (doc/measurement.md#markers). */
+  /** Adds a marker of the chain: the server places it at the next free peak of the trace. */
   function add(): void {
     const markers = settings.markers;
     const held = markers.find((marker) => marker.id === active);

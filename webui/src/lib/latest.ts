@@ -3,7 +3,7 @@ import type { DecodedFrame } from "./protocol";
 
 /**
  * Hands a view the newest frame of a stream at most once per animation frame: frames that arrive between two draws are
- * dropped, so a stream faster than the display costs the main thread no more than the display's rate (doc/webui.md#screens).
+ * dropped, so a stream faster than the display costs the main thread no more than the display's rate.
  *
  * @param session the device session
  * @param stream the stream id

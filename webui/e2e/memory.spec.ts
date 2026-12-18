@@ -2,7 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import * as fs from "node:fs";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// W4b: the memory sections of the Traces chip (doc/webui.md#layer-2): storing a trace into a memory with "→ MEM", the
+// The memory sections of the Traces chip: storing a trace into a memory with "→ MEM", the
 // section with its slot, time and source trace, the show switch drawing the memory beside the live trace, saving and
 // loading a slot back, the refusal of a file that is not a frame, and the reason of a trace math whose memory does not
 // match the frame. The spec runs its own server; every test fails on a console error, a page error or an error banner.
@@ -107,7 +107,7 @@ test("a load of a file that is not a frame shows the refusal", async ({ page }) 
 test("a trace math whose memory does not match the frame shows its reason under the Math select", async ({ page }) => {
   const device = await openTraces(page);
   // A server trace averaging on the device's channel, then the memory stored from it: both frames carry the same
-  // channels, so the math's channel rule fits and only the x axis can break it (doc/measurement.md#trace-math).
+  // channels, so the math's channel rule fits and only the x axis can break it.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await sect(page, 2).locator(".shexpand").click();
   await page.getByLabel("Mode of trace 2").selectOption("average");

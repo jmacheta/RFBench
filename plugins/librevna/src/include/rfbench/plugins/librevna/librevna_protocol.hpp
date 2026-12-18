@@ -13,7 +13,7 @@
 
 #include "rfbench/device/device.hpp"
 
-// The LibreVNA device protocol over USB (doc/plugins/librevna.md §2): the packet types and payloads exactly as the firmware v1.6.5
+// The LibreVNA device protocol over USB: the packet types and payloads exactly as the firmware v1.6.5
 // lays them out, the pure encode and decode, and the link the device talks over. LibreVNA-GUI takes no part.
 
 namespace rfbench::plugins::librevna {
@@ -62,7 +62,7 @@ enum class PacketType : std::uint8_t {
 [[nodiscard]] std::string_view packet_name(PacketType type);
 
 /**
- * Tells whether a packet type is on the never-send list (librevna.md §5): the firmware update packets, the writes of the
+ * Tells whether a packet type is on the never-send list: the firmware update packets, the writes of the
  * stored calibration and correction tables, and the manual hardware control. Every send passes the guard.
  *
  * @param type the packet type
@@ -130,7 +130,7 @@ private:
   std::vector<std::uint8_t> buffer_;
 };
 
-// The length bounds of the plugin's decoder (librevna.md §2): every field but the payload is 8 bytes, and the bound is
+// The length bounds of the plugin's decoder: every field but the payload is 8 bytes, and the bound is
 // the plugin's own generous one — the firmware rejects above sizeof(PacketInfo) * 2, about 522.
 inline constexpr std::size_t minimum_packet_length = 8;
 inline constexpr std::size_t maximum_packet_length = 1024;
@@ -236,10 +236,9 @@ struct SpectrumAnalyzerPoint {
 [[nodiscard]] std::optional<std::complex<double>> receiver_value(VnaDatapoint const &point, std::uint8_t stage, std::uint8_t mask);
 
 // The fields of a SweepSettings packet (2, 31 bytes), as the firmware struct lays them out (FW Protocol.hpp:155). The
-// sync master and the sync mode stay 0 until the compound-device step (librevna.md §7); the standby bit stays 0 — the
-// firmware's standby flow was measured on the bench and not adopted (librevna.md §2d) — the log bit and the dwell time
-// follow `sweep.spacing` and `dwell_time`, and the fixed power and suppress peaks bits follow the GUI's derivation
-// (librevna.md §2e).
+// sync master and sync mode stay 0 because the plugin sends no compound-device commands, and the standby bit stays 0
+// because the bench rejected the firmware's standby flow; the log bit and the dwell time follow `sweep.spacing` and
+// `dwell_time`, and the fixed power and suppress peaks bits follow the GUI's derivation.
 struct SweepSettings {
   std::uint64_t f_start = 0;
   std::uint64_t f_stop = 0;
@@ -260,7 +259,7 @@ struct SweepSettings {
 
 // The fields of a SpectrumAnalyzerSettings packet (13, 34 bytes), as the firmware struct lays them out
 // (FW Protocol.hpp:470). The signal ID and the DFT bit follow the GUI's defaults and derivation, the receiver and
-// source corrections the plugin's copies (librevna.md §2e); the sync mode and the sync master stay 0.
+// source corrections the plugin's copies; the sync mode and the sync master stay 0.
 struct SpectrumAnalyzerSettings {
   std::uint64_t f_start = 0;
   std::uint64_t f_stop = 0;
@@ -333,8 +332,8 @@ struct GeneratorSettings {
 [[nodiscard]] std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings);
 
 /**
- * The link a device talks over: send one packet, receive packets with a timeout. The USB link implements it (librevna.md
- * §2); the recorder and the replay of a session wrap or replace it; the tests' scripted device stands in for it.
+ * The link a device talks over: send one packet, receive packets with a timeout. The USB link implements it; the
+ * recorder and the replay of a session wrap or replace it; the tests' scripted device stands in for it.
  */
 class PacketLink {
 public:

@@ -1,4 +1,4 @@
-// The conformance suite on the tinySA's replayed sessions (doc/plugins/tinysa.md §5). A replay refuses any command the recording
+// The conformance suite on the tinySA's replayed sessions. A replay refuses any command the recording
 // does not hold next, so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
 
 #include <filesystem>
@@ -30,7 +30,7 @@ std::filesystem::path recording(char const *name) {
   return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl");
 }
 
-// The recording a check replays: the one of its own sequence (tinysa.md §5), or nothing when there is none.
+// The recording a check replays: the one of its own sequence, or nothing when there is none.
 char const *recording_of(Check check) {
   switch (check) {
   case Check::acquire:
@@ -77,20 +77,20 @@ std::vector<Fixture> fixtures() {
     return rfbench::plugins::tinysa::open_tinysa(std::move(spy), host, progress);
   };
   fixture.sent = [harness] { return commands_of(*harness->writes); };
-  // the open's commands: every one a read, and the bare line end that syncs the shell (tinysa.md §2b)
+  // the open's commands: every one a read, and the bare line end that syncs the shell
   fixture.read_only = {
-      {"", "tinysa.md §2b"},
-      {"version", "tinysa.md §2b"},
-      {"info", "tinysa.md §2b"},
-      {"sweep", "tinysa.md §2b"},
-      {"rbw", "tinysa.md §2b"},
-      {"attenuate", "tinysa.md §2b"},
-      {"sweeptime", "tinysa.md §2b"},
-      {"trace", "tinysa.md §2b"},
-      {"vbat", "tinysa.md §2b"},
-      {"status", "tinysa.md §2b"},
-      {"calc 1", "tinysa.md §2b"},
-      {"ext_gain", "tinysa.md §2b"},
+      {"", ""},
+      {"version", ""},
+      {"info", ""},
+      {"sweep", ""},
+      {"rbw", ""},
+      {"attenuate", ""},
+      {"sweeptime", ""},
+      {"trace", ""},
+      {"vbat", ""},
+      {"status", ""},
+      {"calc 1", ""},
+      {"ext_gain", ""},
   };
   // the scan's write: the recording holds it between the open and the scan (the values of ut_tinysa.cpp's short_window)
   fixture.running = rfbench::conformance::Running{
@@ -98,13 +98,13 @@ std::vector<Fixture> fixtures() {
                  {"rbw.auto", Value{true}}, {"sweep_time", Value{0.1}}},
       .action = std::nullopt};
   fixture.x_units = {{"spectrum", "Hz"}};
-  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "device model §5 (analyzers: dBm)"};
-  fixture.shapes_data_deviations = {{"ref_level", false, "device model §5: the tinySA's ref_level is a display value"}};
+  fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "the device reports levels in dBm"};
+  fixture.shapes_data_deviations = {{"ref_level", false, "the tinySA's ref_level is a display value"}};
   fixture.opt_outs = {
-      {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open (tinysa.md §5)"},
-      {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes (tinysa.md §5)"},
-      {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one scan (tinysa.md §5)"},
-      {Check::stop, "cancel", "its only action, single_sweep, arms one scan and returns; it has no long-running, cancellable action (tinysa.md §4)"},
+      {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
+      {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes"},
+      {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one scan"},
+      {Check::stop, "cancel", "its only action, single_sweep, arms one scan and returns; it has no long-running, cancellable action"},
   };
   return {fixture};
 }

@@ -1,5 +1,5 @@
 /**
- * The workspace in localStorage (doc/webui.md#workspace): one key holds the JSON form of `layout.ts`. A missing,
+ * The workspace in localStorage: one key holds the JSON form of `layout.ts`. A missing,
  * unreadable or newer-versioned entry gives an empty workspace, so a broken entry never stops the page.
  */
 

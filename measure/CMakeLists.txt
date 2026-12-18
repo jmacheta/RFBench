@@ -1,5 +1,5 @@
-# Layer 2 (doc/measurement.md): trace processing and markers on the frames of a trace stream, linked into the server. The
-# sources are split by concern (doc/architecture.md#project-layout): the processing with its settings check, the markers,
+# Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The
+# sources are split by concern: the processing with its settings check, the markers,
 # the measurements, the limit lines, the ripple tables, the VNA formats, the time domain and the input warning.
 project(measure LANGUAGES CXX)
 
@@ -21,7 +21,7 @@ target_include_directories(
 target_compile_features(rfbench_measure PUBLIC cxx_std_26)
 target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
 # pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false
-# positive in a header we do not control, so only this source file relaxes it (the attic did the same for its server).
+# positive in a header we do not control, so only this source file relaxes it.
 set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 
 if (RFBENCH_TESTS)

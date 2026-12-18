@@ -1,4 +1,4 @@
-// The P5s3 screenshot on the bench (doc/plugins/soapy.md §6e): the LimeSDR in max hold — the FM window 88–108 MHz at
+// The screenshot on the bench: the LimeSDR in max hold — the FM window 88–108 MHz at
 // RBW 10 kHz, antenna on LNAW, trace[1].mode set through the panel's Trace mode select — in the web UI, showing the fixed
 // level axis, in build/p5s3/. Not part of CTest: run it with `node webui/e2e/manual/p5s3.ts` from the repository root.
 // The script starts `rfb serve` on 18096 itself, sets the window through the panel's fields, waits for trace frames
@@ -39,7 +39,7 @@ async function waitServer(seconds: number): Promise<void> {
 
 /**
  * Opens a chip if it is not open (a chip that is open stays open; pressing its key again would close it). The rail is
- * hidden by default; the one ☰ brings it as an overlay (doc/webui.md#workspace).
+ * hidden by default; the one ☰ brings it as an overlay.
  *
  * @param page the page to drive
  * @param name the chip's label, e.g. "Frequency" or "Bandwidth"
@@ -69,8 +69,8 @@ async function write(page: Page, label: string, value: string): Promise<void> {
 }
 
 /**
- * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis
- * (doc/webui.md#screens), with fresh frames, and then a few more frames redraw on it.
+ * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis,
+ * with fresh frames, and then a few more frames redraw on it.
  *
  * @param page the page to drive
  * @param stream the stream's plot, e.g. "trace"
@@ -103,12 +103,12 @@ try {
   const page = await browser.newPage();
   debugPage = page;
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
   // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 88–108 MHz window at RBW 10 kHz.
-  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it
-  // (§3b step 1). The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
+  // The center goes first: a single edge written onto whatever window the device happens to hold would collapse it.
+  // The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
@@ -123,11 +123,11 @@ try {
   await write(page, "Stop", "108M");
   await openGroup(page, "Bandwidth");
   await write(page, "RBW", "10k");
-  // The trace mode through the Traces chip's select (tag spectrum.trace_mode, doc/plugins/soapy.md §4): the
+  // The trace mode through the Traces chip's select (tag spectrum.trace_mode): the
   // screenshot shows the max hold, which keeps the FM stations' peaks across frames while the floor averages down.
   await openGroup(page, "Traces");
   await page.getByLabel("Trace mode", { exact: true }).selectOption({ label: "Max hold" });
-  // The 20 MHz window scales the x axis to MHz (doc/webui.md#screens), so the plot shows 88…108.
+  // The 20 MHz window scales the x axis to MHz, so the plot shows 88…108.
   await waitFixedAxis(page, "trace", "88", "108", "-100");
   await page.keyboard.press("Escape"); // the open chip closes first…
   await page.keyboard.press("Escape"); // …then the rail stands aside: the screenshot shows the plots

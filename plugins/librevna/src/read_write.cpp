@@ -1,4 +1,4 @@
-// read, write and run (librevna.md §2c, device model §4.2): the device reports nothing but its status, so the answers
+// read, write and run: the device reports nothing but its status, so the answers
 // come from the plugin's copies and a write clamps exactly where the GUI's setter clamps.
 
 #include "librevna_internal.hpp"
@@ -14,8 +14,8 @@ using namespace rfbench::device;
 
 namespace {
 
-// The order the entries of a write are applied in, after the mode, the S-parameter set, trace[2] and the window
-// (librevna.md §2c). `continuous` and `acquisition.limit` are copy only and follow the entries (§2c, order 12).
+// The order the entries of a write are applied in, after the mode, the S-parameter set, trace[2] and the window.
+// `continuous` and `acquisition.limit` are copy only and follow the entries.
 constexpr std::array<std::string_view, 26> entry_order{"sweep.points",
                                                        "dwell_time",
                                                        "sweep.spacing",
@@ -68,7 +68,7 @@ bool same_value(Value const &left, Value const &right) {
   return true;
 }
 
-// The tolerance of a read-back comparison (§2c).
+// The tolerance of a read-back comparison.
 constexpr double absolute_tolerance = 1e-6;
 constexpr double relative_tolerance = 1e-9;
 bool close_enough(double wanted, double held) { return std::abs(wanted - held) <= absolute_tolerance + (relative_tolerance * std::abs(wanted)); }
@@ -82,7 +82,7 @@ std::string describe_mode(Mode mode) {
 double clamped(double wanted, double low, double high) { return std::clamp(wanted, low, high); }
 
 // The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB
-// from the 0.01 dB steps (librevna.md §2, FW Cal.cpp:15).
+// from the 0.01 dB steps (FW Cal.cpp:15).
 device::Table cal_table(std::span<CalPoint const> rows) {
   constexpr double hz_per_step = 10.0;
   constexpr double db_per_step = 0.01;
@@ -177,7 +177,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
                            std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status.") || id.starts_with("temperature."); });
   if (asks_status) {
     // status.*, temperature.* and read({}) send RequestDeviceStatus and update the copies first; a pending sweep stays
-    // pending and datapoints that arrive during the read join its accumulator (librevna.md §2c).
+    // pending and datapoints that arrive during the read join its accumulator.
     auto const answer = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
     if (!answer.has_value()) {
       return std::unexpected{answer.error()};
@@ -188,7 +188,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
     apply_status(status.value(), nullptr);
   }
-  // The stored tables and the frequency correction: the reads fetch them into the copies (librevna.md §2c).
+  // The stored tables and the frequency correction: the reads fetch them into the copies.
   if (everything || std::ranges::contains(wanted, Id{"calibration.source"})) {
     auto const rows = read_cal_points(PacketType::RequestSourceCal, PacketType::SourceCalPoint, nullptr);
     if (!rows.has_value()) {
@@ -257,23 +257,23 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   }
   pending.reset();
   sweeping = false;
-  frames_delivered = 0; // the acquisition limit's count starts over with the mode (librevna.md §2c)
+  frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
-  active().output = false; // the tracking generator's enable and the generator output reset with the mode (§2c)
+  active().output = false; // the tracking generator's enable and the generator output reset with the mode
   state.schema_changed = true;
   state.shaping_sent = true;
   return {};
 }
 
 Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
-  // The two entries that change the stream's channels: s_parameters.select and trace[2].enabled (librevna.md §2c).
+  // The two entries that change the stream's channels: s_parameters.select and trace[2].enabled.
   if (auto const index = state.find("s_parameters.select"); index.has_value()) {
     state.final.at(index.value()) = true;
     auto const before = active().sparameters;
     active().sparameters = std::get<std::string>(state.changes.at(index.value()).second);
     state.results.at(index.value()).outcome = Outcome::applied;
     if (active().sparameters != before) {
-      state.schema_changed = true; // the stream's channels change (§2c)
+      state.schema_changed = true; // the stream's channels change
     }
   }
   if (auto const index = state.find("trace[2].enabled"); index.has_value()) {
@@ -282,7 +282,7 @@ Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
     active().port2_trace = std::get<bool>(state.changes.at(index.value()).second);
     state.results.at(index.value()).outcome = Outcome::applied;
     if (active().port2_trace != before) {
-      state.schema_changed = true; // the stream's channels change, as the sim's trace[2].enabled does (sim.md §4)
+      state.schema_changed = true; // the stream's channels change, as the sim's trace[2].enabled does
     }
   }
   return {};
@@ -298,7 +298,7 @@ Result<void> LibreVnaDevice::apply_window(WriteState &state) {
     }
     return {};
   }
-  // No command: the plugin computes the window and sends the edges in the next settings packet (§2c).
+  // No command: the plugin computes the window and sends the edges in the next settings packet.
   active().start_hz = state.window.start_hz;
   active().stop_hz = state.window.stop_hz;
   return {};
@@ -320,7 +320,7 @@ Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteStat
 }
 
 Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
-  std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them (librevna.md §2c)
+  std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them
   std::vector<std::size_t> reference_indices; // the entries the Reference packet sets
   for (std::string_view const id : entry_order) {
     auto const found = state.find(id);
@@ -337,10 +337,10 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     state.final.at(found.value()) = true;
     state.results.at(found.value()).outcome = Outcome::applied;
     if (mode == Mode::gen && id.starts_with("generator.")) {
-      generator_indices.push_back(found.value()); // the packet is the setter: one with all four values (§2c)
+      generator_indices.push_back(found.value()); // the packet is the setter: one with all four values
     }
     if (id == "clock.source" || id == "reference.output") {
-      reference_indices.push_back(found.value()); // one Reference packet carries both (§2c)
+      reference_indices.push_back(found.value()); // one Reference packet carries both
     }
   }
   if (!generator_indices.empty()) {
@@ -411,7 +411,7 @@ bool LibreVnaDevice::apply_choice(std::string_view id, Value const &value) {
     return true;
   }
   if (id == "clock.source") {
-    clock_source = std::get<std::string>(value); // the device's reference is not per mode (librevna.md §4)
+    clock_source = std::get<std::string>(value); // the device's reference is not per mode
     return true;
   }
   if (id == "reference.output") {
@@ -421,7 +421,7 @@ bool LibreVnaDevice::apply_choice(std::string_view id, Value const &value) {
   return false;
 }
 
-// The numeric entries of a write, clamped into the device's range (librevna.md §2c).
+// The numeric entries of a write, clamped into the device's range.
 void LibreVnaDevice::apply_number(std::string_view id, double number) {
   if (id == "sweep.points") {
     active().points = static_cast<std::int64_t>(
@@ -505,7 +505,7 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
       continue;
     }
     state.valid.at(index) = true;
-    // A shapes_data entry drops a pending cycle (librevna.md §2c); `continuous` and `acquisition.limit` are copy only.
+    // A shapes_data entry drops a pending cycle; `continuous` and `acquisition.limit` are copy only.
     auto const known = std::ranges::find(target_schema.parameters, id, &Parameter::id);
     shaping = shaping || (known != target_schema.parameters.end() && known->shapes_data);
   }
@@ -568,8 +568,8 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   if (auto const done = apply_entries(state); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  // `continuous` and `acquisition.limit` are copy only and follow the entries (librevna.md §2c, order 12); either
-  // write starts the acquisition limit's count over (§2d).
+  // `continuous` and `acquisition.limit` are copy only and follow the entries; either
+  // write starts the acquisition limit's count over.
   if (auto const index = state.find("continuous"); index.has_value()) {
     continuous = std::get<bool>(changes.at(index.value()).second);
     frames_delivered = 0;
@@ -580,7 +580,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
     frames_delivered = 0;
   }
   if (shaping) {
-    trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does (§2e)
+    trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does
   }
   conclude(state);
   if (state.schema_changed) {
@@ -595,7 +595,7 @@ Result<Values> LibreVnaDevice::run(Id const &action, [[maybe_unused]] Values con
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown action " + action, .id = action}};
   }
   armed = true;
-  frames_delivered = 0; // an arm starts the acquisition limit's count over (librevna.md §2d)
+  frames_delivered = 0; // an arm starts the acquisition limit's count over
   return Values{};
 }
 

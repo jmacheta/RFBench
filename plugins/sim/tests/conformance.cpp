@@ -1,4 +1,4 @@
-// The conformance suite on the sim plugin's two offline devices, the analyzer and the network analyzer (doc/plugins/sim.md).
+// The conformance suite on the sim plugin's two offline devices, the analyzer and the network analyzer.
 // Both are in-process: no command goes to a device, so there is no call log and check 2 is opted out.
 
 #include <memory>
@@ -36,14 +36,14 @@ std::vector<Fixture> fixtures() {
   analyzer.x_units = {{"spectrum", "Hz"}};
   analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
   analyzer.safe_writes = {
-      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "sim.md §3"},
-      {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "sim.md §3"},
-      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "sim.md §3"},
-      {"continuous", rfbench::device::Value{false}, std::nullopt, "sim.md §3"},
-      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "sim.md §3"},
-      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "sim.md §3"},
+      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "the device accepts it and coerces out-of-range values"},
+      {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
+      {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"continuous", rfbench::device::Value{false}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"unit.power", rfbench::device::Value{std::string{"dBmV"}}, std::nullopt, "the device accepts it and coerces out-of-range values"},
+      {"ref_level", rfbench::device::Value{-30.0}, std::nullopt, "the device accepts it and coerces out-of-range values"},
   };
-  analyzer.shapes_data_deviations = {{"ref_level", false, "sim.md §3: ref_level is a display value, shapes_data no"}};
+  analyzer.shapes_data_deviations = {{"ref_level", false, "ref_level is a display value, shapes_data no"}};
   analyzer.cancel_action = rfbench::conformance::CancelAction{.id = "self_test", .arguments = {}};
   analyzer.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"}};
 
@@ -54,7 +54,7 @@ std::vector<Fixture> fixtures() {
   vna.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_vna(clock(), options); };
   vna.x_units = {{"s_parameters", "Hz"}};
   vna.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
-                  {Check::stop, "cancel", "sim:vna has no cancellable action (sim.md)"}};
+                  {Check::stop, "cancel", "sim:vna has no cancellable action"}};
 
   return {analyzer, vna};
 }

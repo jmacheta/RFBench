@@ -71,7 +71,7 @@ Result<Address> parse_address(std::string_view address) {
       if (option.empty() || equals == std::string_view::npos || equals == 0) {
         return std::unexpected(invalid("an option is <key>=<value>: " + std::string(option)));
       }
-      // §1 encodes the locator and the values; decoding the key as well is a harmless superset.
+      // The address encodes the locator and the values; decoding the key as well is a harmless superset.
       auto const key = percent_decode(option.substr(0, equals));
       auto const value = percent_decode(option.substr(equals + 1));
       if (!key || !value) {

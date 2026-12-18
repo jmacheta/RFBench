@@ -1,4 +1,4 @@
-// Open, close and control (doc/server.md#open, #closed): device.open creates the entry and runs Driver::open on the
+// Open, close and control: device.open creates the entry and runs Driver::open on the
 // worker pool under one mutex per driver, device.close takes the entry out and closes the runner on the pool, control
 // is taken and released, and a device that closed itself is removed and answered.
 
@@ -50,7 +50,7 @@ void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
-// One mutex per plugin, so that the opens of one driver run one at a time (device model §4.1).
+// One mutex per plugin, so that the opens of one driver run one at a time.
 std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &plugin) {
   std::scoped_lock const lock{mutex};
   auto const found = open_mutexes.find(plugin);
@@ -77,7 +77,7 @@ QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, 
 }
 
 /**
- * The id a device that opens gets (doc/protocol.md): the plugin and the discovery entry's serial, every character
+ * The id a device that opens gets: the plugin and the discovery entry's serial, every character
  * outside [A-Za-z0-9_-] of the serial as '-', or, when the serial is empty, the id the address got before or a per-plugin
  * counter from 1; an id another device of the table holds gets _2, _3. The manager mutex must be held.
  *
@@ -304,7 +304,7 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
   write_answer(answered);
   if (closes) {
     // The task holds the entry until close() has returned, so the runner cannot outlive it. The pool is still running
-    // here: shutdown stops accepting and civetweb before ~DeviceManager stops the pool (doc/server.md).
+    // here: shutdown stops accepting and civetweb before ~DeviceManager stops the pool.
     post([this, entry] {
       if (entry->runner != nullptr) {
         entry->runner->close(); // sends device.closed to the watchers
@@ -406,7 +406,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
     }
     entry.dead = true;
     closing = entry.closing;
-    // A close on request carries no error: protocol.md sends `"reason": null` there, so the null is spelled out.
+    // A close on request carries no error: the protocol sends `"reason": null` there, so the null is spelled out.
     push_to_watchers(entry, event("device.closed",
                                   {{"device", entry.id},
                                    {"reason", reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr)}}));

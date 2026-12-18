@@ -2,7 +2,7 @@
 #define RFBENCH_PLUGIN_RSA_API_HPP
 
 // The part of the Tektronix RSA API the plugin calls (RSA_API.h 1.0.0014), written with the header's names, enum values and C layout,
-// and the struct Api of function pointers that production fills with dlsym and the unit tests with a scripted fake (doc/plugins/rsa.md §2b).
+// and the struct Api of function pointers that production fills with dlsym and the unit tests with a scripted fake.
 
 #include <cstddef>
 #include <cstdint>
@@ -50,7 +50,7 @@ struct DEVICE_INFO {
 
 enum FREQREF_SOURCE : int { FRS_INTERNAL = 0, FRS_EXTREF = 1, FRS_GNSS = 2, FRS_USER = 3 };
 
-// The reference, GNSS, time and power types of Q7i, the header's names and values (RSA_API.h 1.0.0014).
+// The reference, GNSS, time and power types, the header's names and values (RSA_API.h 1.0.0014).
 enum GFR_MODE : int { GFRM_OFF = 0, GFRM_FREQTRACK = 2, GFRM_PHASETRACK = 3, GFRM_HOLD = 4 };
 enum GFR_STATE : int { GFRS_OFF = 0, GFRS_ACQUIRING = 1, GFRS_FREQTRACKING = 2, GFRS_PHASETRACKING = 3, GFRS_HOLDING = 4 };
 enum GFR_QUALITY : int { GFRQ_INVALID = 0, GFRQ_LOW = 1, GFRQ_MEDIUM = 2, GFRQ_HIGH = 3 };
@@ -89,7 +89,7 @@ enum SpectrumVerticalUnits : int {
   SpectrumVerticalUnit_dBmV = 4
 };
 
-// The trigger enums of Q7h, the header's names and values (RSA_API.h 1.0.0014, the trigger chapter).
+// The trigger enums, the header's names and values (RSA_API.h 1.0.0014, the trigger chapter).
 enum TriggerMode : int { freeRun = 0, triggered = 1 };
 enum TriggerSource : int {
   TriggerSourceExternal = 0,
@@ -139,7 +139,7 @@ enum {
   AcqDataStatus_ADC_DATA_LOST = 0x20,
 };
 
-// The IQ block of the zero span (rsa.md §4): the acquisition's status word bits and info.
+// The IQ block of the zero span: the acquisition's status word bits and info.
 constexpr std::uint32_t IQBLK_STATUS_INPUT_OVERRANGE = 1U << 0U;
 constexpr std::uint32_t IQBLK_STATUS_FREQREF_UNLOCKED = 1U << 1U;
 constexpr std::uint32_t IQBLK_STATUS_ACQ_SYS_ERROR = 1U << 2U;
@@ -153,7 +153,7 @@ struct IQBLK_ACQINFO {
 
 static_assert(sizeof(IQBLK_ACQINFO) == 32);
 
-// The IQ stream of the IQ mode (rsa.md §4 IQ mode): the output destination and type, the block info and the status bits.
+// The IQ stream of the IQ mode: the output destination and type, the block info and the status bits.
 enum IQSOUTDEST { IQSOD_CLIENT = 0 };
 enum IQSOUTDTYPE { IQSODT_SINGLE = 0 };
 constexpr std::uint32_t IQSTRM_STATUS_OVERRANGE = 1U << 0U;

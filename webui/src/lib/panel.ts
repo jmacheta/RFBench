@@ -1,11 +1,11 @@
 /**
- * The panel model of doc/webui.md#screens: a schema as `device.schema` carries it becomes the sections, controls and
+ * The panel model: a schema as `device.schema` carries it becomes the sections, controls and
  * actions the panel renders, plus the text → value conversion of an edited field. Pure functions, no Svelte.
  */
 
 import { formatQuantity, parseQuantity } from "./format";
 
-/** A JSON value as doc/protocol.md#json-encoding-of-model-types encodes a device value. */
+/** A JSON value as the protocol encodes a device value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 /** One entry of a parameter's `ranges`; step 0 means continuous. */
@@ -71,7 +71,7 @@ export interface SchemaStream {
   group?: string;
 }
 
-/** A schema as the `device.schema` event carries it (doc/protocol.md). */
+/** A schema as the `device.schema` event carries it. */
 export interface SchemaJson {
   device_label?: string;
   groups?: SchemaGroup[];
@@ -80,7 +80,7 @@ export interface SchemaJson {
   streams?: SchemaStream[];
 }
 
-/** The control a parameter gets (doc/webui.md#screens). */
+/** The control a parameter gets. */
 export type ControlKind = "switch" | "number" | "select" | "text" | "readonly";
 
 /**
@@ -175,7 +175,7 @@ export interface ParameterModel {
   readOnly: boolean;
 }
 
-/** Whether a unit is an SI one whose field shows the value in its shortest exact unit (doc/webui.md#screens). */
+/** Whether a unit is an SI one whose field shows the value in its shortest exact unit. */
 export function siUnit(unit: string): boolean {
   return unit === "Hz" || unit === "s";
 }
@@ -204,7 +204,7 @@ export interface PanelModel {
   sections: SectionModel[];
 }
 
-// The parameter types the panel shows read-only: it has no editor for them before M1 (doc/webui.md#screens).
+// The parameter types the panel shows read-only: it has no editor for them.
 const readonly_types = new Set(["table", "real_array", "integer_array", "bytes"]);
 
 /**
@@ -426,7 +426,7 @@ function nearest(allowed: number[], value: number): number {
 
 /**
  * Converts the text of an edited field to the value the protocol sends for the parameter's type. A number field takes
- * an SI prefix and an optional unit (doc/webui.md#screens) through {@link parseQuantity}.
+ * an SI prefix and an optional unit through {@link parseQuantity}.
  *
  * @param parameter the parameter whose field was edited
  * @param text the text of the field
@@ -446,7 +446,7 @@ export function convertText(parameter: ParameterModel, text: string): TextResult
       if (!parsed.ok) {
         return parsed;
       }
-      // A value of an `allowed` list snaps to its nearest entry (doc/webui.md#screens); the device's own rule stays.
+      // A value of an `allowed` list snaps to its nearest entry; the device's own rule stays.
       const value = parameter.allowed.length >= 2 ? nearest(parameter.allowed, parsed.value) : parsed.value;
       if (parameter.type === "integer") {
         // The protocol sends an integer as a JSON integer; a fraction, even after the prefix, is invalid text.

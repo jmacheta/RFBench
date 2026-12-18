@@ -57,7 +57,7 @@ function frameFile(extra: Record<string, unknown> = {}): string {
   const pad = (4 - (json.length % 4)) % 4;
   const bytes = new Uint8Array(4 + json.length + pad + 8);
   const view = new DataView(bytes.buffer);
-  view.setUint32(0, json.length, true); // the padding is not counted in the header length (doc/protocol.md)
+  view.setUint32(0, json.length, true); // the padding is not counted in the header length
   bytes.set(json, 4);
   view.setFloat32(4 + json.length + pad, -40, true);
   view.setFloat32(4 + json.length + pad + 4, -41, true);
@@ -584,7 +584,7 @@ describe("measure header", () => {
   });
 });
 
-// The results of doc/measurement.md#measurements: one readout of each kind, with the fields the tests read.
+// The measurement results: one readout of each kind, with the fields the tests read.
 function readout(over: Partial<MeasurementReadout>): MeasurementReadout {
   return { id: "channel_power", unit: "dBm", warnings: [], ...over };
 }
@@ -846,7 +846,7 @@ describe("zero-span measurements", () => {
       lines: [{ x: 0.002 }, { x: 0.004 }],
       marks: [],
     });
-    // A gate with one edge, or the default gate, draws the missing edge at the frame's extent (doc/webui.md#layer-2).
+    // A gate with one edge, or the default gate, draws the missing edge at the frame's extent.
     expect(measurementArt(readout({ id: "gate", value: -10 }), { id: "gate", gate_start: 0.002 }, 0, 0.1)).toEqual({
       bands: [{ from: 0.002, to: 0.1 }],
       lines: [{ x: 0.002 }, { x: 0.1 }],
@@ -982,7 +982,7 @@ describe("S-parameter formats and ripple", () => {
     expect(row(undefined, { logmag: "-inf" })).toEqual({ y: "−∞", yu: "dB ∠ 90,0°" });
   });
   it("shows a dash for a complex marker whose frame carries no formats", () => {
-    // The browser computes no format (doc/measurement.md#vna-formats): without the server's `formats` the corner shows a dash.
+    // The browser computes no format: without the server's `formats` the corner shows a dash.
     const bare = (format: string | undefined): { y: string; yu: string } => {
       const rows = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, warnings: [] }], "Hz", "", format);
       return { y: rows[0].y, yu: rows[0].yu };
@@ -1045,7 +1045,7 @@ describe("the time domain's distance and the cable loss", () => {
   });
   it("reads the time domain view's notice from the frame header", () => {
     // The reason reads as the view's empty-state text, the warnings in the readout corner; a header without a time
-    // domain result reads empty (doc/webui.md#vna-views).
+    // domain result reads empty.
     const readout: TimeDomainReadout = {
       mode: "bandpass",
       reason: "",

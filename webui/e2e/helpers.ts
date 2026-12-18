@@ -11,7 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process";
  */
 export async function openSim(page: Page): Promise<void> {
   await page.goto("/");
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the specs never click a button.
+  // Discovery runs on its own while the list is shown, so the specs never click a button.
   // The discovered devices table only: an earlier spec may leave the sim open, and its "Open devices" row would
   // otherwise match the same filter and break the strict mode.
   const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
@@ -87,7 +87,7 @@ export async function boxOf(page: Page, name: string, scope?: Locator): Promise<
 
 /**
  * Picks the device of a tile from its device list: the button opens the popup, the option names the device. The option
- * is found by its address: devices of one plugin can share a display name (doc/webui.md#workspace).
+ * is found by its address: devices of one plugin can share a display name.
  *
  * @param page the page to drive
  * @param index the tile's 1-based number

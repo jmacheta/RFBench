@@ -1,4 +1,4 @@
-// The P5s1 screenshots on the bench (doc/plugins/soapy.md §5 and §6e): the LimeSDR's FM band window (96–104 MHz at
+// The screenshots on the bench: the LimeSDR's FM band window (96–104 MHz at
 // RBW 10 kHz, antenna on LNAW) and the LibreSDR's 2 MHz window (99–101 MHz) in the web UI, each showing the fixed
 // level axis, in build/p5s1/. Not part of CTest: run it with `node webui/e2e/manual/p5s1.ts` from the repository root.
 // The script starts `rfb serve` on 18094 itself, sets the windows through the panel's fields, waits for trace frames
@@ -38,7 +38,7 @@ async function waitServer(seconds: number): Promise<void> {
 }
 
 /**
- * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay (doc/webui.md#workspace).
+ * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay.
  *
  * @param page the page to drive
  */
@@ -78,7 +78,7 @@ async function write(page: Page, label: string, value: string): Promise<void> {
 
 /**
  * Waits until a field shows the value the device read back (the write's response arrived). The field splits into the
- * mantissa in its box and the unit in its column (doc/webui.md#screens).
+ * mantissa in its box and the unit in its column.
  *
  * @param page the page to drive
  * @param label the field's label
@@ -99,8 +99,8 @@ async function waitFieldValue(page: Page, label: string, value: string): Promise
 }
 
 /**
- * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis
- * (doc/webui.md#screens), with fresh frames, and then a few more frames redraw on it.
+ * Waits until the plot of a stream shows the given window on its x axis and the given lower edge on its fixed y axis,
+ * with fresh frames, and then a few more frames redraw on it.
  *
  * @param page the page to drive
  * @param stream the stream's plot, e.g. "trace"
@@ -133,12 +133,12 @@ try {
   const page = await browser.newPage();
   debugPage = page;
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
   // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 96–104 MHz window at the default
   // RBW 10 kHz. The center goes first: a single edge written onto whatever window the device happens to hold would
-  // clamp or collapse (§3b step 1). The level axis is fixed by the schema's ref_level 0 dBFS and display.range
+  // clamp or collapse. The level axis is fixed by the schema's ref_level 0 dBFS and display.range
   // 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();

@@ -7,7 +7,7 @@
 
   let { client, clientId }: { client: ProtocolClient; clientId: string } = $props();
 
-  /** One entry of `devices.discover` (doc/protocol.md). */
+  /** One entry of `devices.discover`. */
   interface FoundDevice {
     address: string;
     label?: string;
@@ -16,7 +16,7 @@
     open: boolean;
   }
 
-  /** One open device of `devices.list` (doc/protocol.md). */
+  /** One open device of `devices.list`. */
   interface OpenDevice {
     device: string;
     address: string;
@@ -25,7 +25,7 @@
     controller?: string | null;
   }
 
-  /** The params of the `device.closed` event (doc/protocol.md). */
+  /** The params of the `device.closed` event. */
   interface ClosedEvent {
     device: string;
     reason?: { code: string; message: string } | null;
@@ -45,7 +45,7 @@
     openDevices = result.devices;
   };
 
-  /** One discovery round; the server gives it a 5 s deadline (doc/server.md#threads). */
+  /** One discovery round; the server gives it a 5 s deadline. */
   const discoverOnce = async (): Promise<void> => {
     busy = true;
     error = null;
@@ -57,7 +57,7 @@
     }
   };
 
-  /** Opens a device and goes to its screen; an address that is open returns its id (doc/protocol.md). */
+  /** Opens a device and goes to its screen; an address that is open returns its id. */
   const open = async (address: string): Promise<void> => {
     opening = true;
     error = null;
@@ -98,7 +98,7 @@
     listOpen().catch((reason: unknown) => {
       error = errorMessage(reason);
     });
-    // Discovery runs on its own while the list is shown (doc/plan.md#p5n); leaving the page stops it.
+    // Discovery runs on its own while the list is shown; leaving the page stops it.
     const stop = scheduleDiscovery(
       discoverOnce,
       () => {

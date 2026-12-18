@@ -3,7 +3,7 @@
   import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // One parameter row of a chip (doc/webui.md#screens): the grid `label | value box | unit column`, the auto switch
+  // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch
   // under its label, and the message under the box.
   let {
     client,
@@ -23,14 +23,14 @@
     onSettingsSequence?: (sequence: number) => void;
   } = $props();
 
-  /** The outcome of the last write to one id; only coerced and rejected are shown (doc/webui.md#screens). */
+  /** The outcome of the last write to one id; only coerced and rejected are shown. */
   interface Outcome {
     outcome: string;
     value: JsonValue | null;
     message: string;
   }
 
-  /** The result entries of one `device.write` response (doc/protocol.md). */
+  /** The result entries of one `device.write` response. */
   interface WriteResult {
     id: string;
     outcome: string;
@@ -38,7 +38,7 @@
     message: string;
   }
 
-  /** The whole `device.write` response (doc/protocol.md). */
+  /** The whole `device.write` response. */
   interface WriteResponse {
     results: WriteResult[];
     settings_sequence: number;
@@ -48,7 +48,7 @@
   let pending = $state<Record<string, boolean>>({});
   let outcomes = $state<Record<string, Outcome>>({});
   let invalid = $state<Record<string, boolean>>({});
-  // The reason a field's text is no value of the parameter, shown beside the field (doc/webui.md#screens).
+  // The reason a field's text is no value of the parameter, shown beside the field.
   let messages = $state<Record<string, string>>({});
   // The DOM controls (switch, select, slider) keep a local value: after a rejected write the prop does not change,
   // so the binding alone would not move the control back.
@@ -57,10 +57,10 @@
   const auto = $derived(parameter.auto);
   const autoOn = $derived(autoValue === true);
   // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
-  // stays focusable and copyable, read-only instead (doc/webui.md#screens).
+  // stays focusable and copyable, read-only instead.
   const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
   // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the
-  // prefix rule of doc/webui.md#screens. Either way the mantissa sits in the box and the unit in its column.
+  // display prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
   const digits = $derived(parameter.readOnly ? display_digits : field_digits);
 
@@ -95,7 +95,7 @@
     return si ? formatSI(current, parameter.unit, digits) : formatParts(current, parameter.unit, digits);
   }
 
-  /** The text of one id's field: what is typed, else the value's mantissa (doc/webui.md#screens). */
+  /** The text of one id's field: what is typed, else the value's mantissa. */
   function fieldText(id: string): string {
     if (drafts[id] !== undefined) {
       return drafts[id];
@@ -121,7 +121,7 @@
             outcomes[id] = { outcome: entry.outcome, value: entry.value, message: entry.message };
           }
         }
-        // The plots grey frames older than the last write, so the response's sequence goes up (doc/webui.md#screens).
+        // The plots grey frames older than the last write, so the response's sequence goes up.
         onSettingsSequence?.(result.settings_sequence);
       })
       .catch((reason: unknown) => {
@@ -144,7 +144,7 @@
     }
     const converted = convertText(target, drafts[id]);
     if (!converted.ok) {
-      invalid[id] = true; // no write; the field keeps the text and shows the reason (doc/webui.md#screens)
+      invalid[id] = true; // no write; the field keeps the text and shows the reason
       messages[id] = converted.reason;
       return;
     }
@@ -192,7 +192,7 @@
   const fieldId = $derived(`${deviceId}-param-${parameter.id}`);
 
   // The select's value and whether the catalog names it: a device value outside its choices gets an extra option, for
-  // the select would otherwise render blank (doc/webui.md#screens).
+  // the select would otherwise render blank.
   const choiceValue = $derived(String(mirror(parameter.id) ?? ""));
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
@@ -201,7 +201,7 @@
   <div class="lab">
     <label for={parameter.kind === "switch" ? undefined : fieldId} title={parameter.description}>{parameter.label}</label>
     {#if auto !== null}
-      <!-- The auto caption sits under its label, indented, above the switch (the owner's layout). -->
+      <!-- The auto caption sits under its label, indented, above the switch. -->
       <span class="autocap">
         <span class="caption">auto</span>
         <input
@@ -340,7 +340,7 @@
 
 <style>
   /* The chip grid: label | value box | unit column; every box in a chip shares one left edge and width, and the unit
-     column has a fixed width so a `%`, a `dBm` or a changed SI unit never shifts a box (doc/webui.md#screens). */
+     column has a fixed width so a `%`, a `dBm` or a changed SI unit never shifts a box. */
   .prow {
     display: grid;
     grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;

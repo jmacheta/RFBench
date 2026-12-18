@@ -1,5 +1,5 @@
 /**
- * The view registry of doc/webui.md#workspace: which views exist and which of them a stream offers, decided from the
+ * The view registry: which views exist and which of them a stream offers, decided from the
  * stream's shape and the schema's tags, never from a device name. The Svelte component of each view is bound to its id
  * in `src/view_components.ts`, so these pure parts load without the browser.
  */
@@ -33,7 +33,7 @@ const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean => isTrac
 
 /**
  * The views, in the order a preset fills its tiles with them; for an S-parameter stream the 2×2 preset gives S11 log
- * magnitude, S11 Smith, S21 magnitude and phase and S11 VSWR (doc/webui.md#vna-views).
+ * magnitude, S11 Smith, S21 magnitude and phase and S11 VSWR.
  */
 export const views: ViewDef[] = [
   { id: "trace", label: "Trace", accepts: isSpectrum },

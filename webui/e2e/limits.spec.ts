@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// Limit lines on the sim analyzer (doc/measurement.md#limit-lines, doc/webui.md#layer-2): a line drawn on the plot with
+// Limit lines on the sim analyzer: a line drawn on the plot with
 // the PASS/FAIL badge of the server's verdict, the worst margin in the readout corner, a CSV file imported through the
 // Measure chip, and "stop on fail" stopping the device's continuous run the way the Stop key does. The spec runs its
 // own server; every test fails on a console error, a page error or an error banner.
@@ -76,7 +76,7 @@ test("an added line fails under the tone, passes above it, and is drawn on the p
   await expect(badge(page)).toHaveAttribute("data-passed", "true");
   await expect.poll(() => seriesCount(page)).toBe(before + 1); // the line is drawn beside the trace
   await expect(page.getByTestId("limits-corner").first()).toContainText("Limits");
-  // The tone (100 MHz, −40 dBm, doc/plugins/sim.md) sits above a −50 dBm line: FAIL, and the corner shows the margin.
+  // The tone (100 MHz, −40 dBm) sits above a −50 dBm line: FAIL, and the corner shows the margin.
   await sect(page, "L1").locator(".shexpand").click();
   await setPoint(page, "L1", 1, "y", "-50");
   await setPoint(page, "L1", 2, "y", "-50");

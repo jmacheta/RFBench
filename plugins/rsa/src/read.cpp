@@ -1,4 +1,4 @@
-// The read of the rsa plugin (doc/plugins/rsa.md §2e): the read-back list the Gets run in, and read(ids), which reads
+// The read of the rsa plugin: the read-back list the Gets run in, and read(ids), which reads
 // the groups its ids need after finishing a pending acquisition.
 
 #include "rsa_internal.hpp"
@@ -14,7 +14,7 @@ namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-// Calls the Gets of the groups in the order of the read-back list (§2e): the settings first, then the trigger, then
+// Calls the Gets of the groups in the order of the read-back list: the settings first, then the trigger, then
 // the generator, then the status readings.
 Result<void> RsaDevice::refresh(GroupFlags groups) {
   if (auto const settings = refresh_settings(groups); !settings.has_value()) {
@@ -41,7 +41,7 @@ Result<void> RsaDevice::refresh(GroupFlags groups) {
   return refresh_platform(groups);
 }
 
-// The IQ stream's bandwidth and rate (rsa.md §4 IQ mode); read only in the mode that has them.
+// The IQ stream's bandwidth and rate; read only in the mode that has them.
 Result<void> RsaDevice::refresh_stream(GroupFlags groups) {
   if ((groups & stream_group) == 0 || !iq_mode) {
     return {};
@@ -102,7 +102,7 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
   return {};
 }
 
-// The trigger Gets of Q7h (rsa.md §2e), between the settings and the generator Gets of the read-back list.
+// The trigger Gets, between the settings and the generator Gets of the read-back list.
 Result<void> RsaDevice::refresh_trigger(GroupFlags groups) {
   if ((groups & trigger_group) == 0) {
     return {};
@@ -166,7 +166,7 @@ Result<void> RsaDevice::refresh_status(GroupFlags groups) {
     }
   }
   if ((groups & gnss_group) != 0 && gnss_installed) {
-    // An unavailable status of the GNSS Get reads as "not on" (§2e).
+    // An unavailable status of the GNSS Get reads as "not on".
     int const status = api.GNSS_GetAntennaPower(&read_back.gnss_power);
     if (classify(status) == Kind::unavailable) {
       read_back.gnss_power = false;
@@ -183,7 +183,7 @@ constexpr std::size_t max_pending_nmea_bytes = 4096; // a stream without a line 
 
 } // namespace
 
-// The frequency reference of Q7i (§2e): the source and, while the library says the external reference is not enabled
+// The frequency reference: the source and, while the library says the external reference is not enabled
 // (3010), no rate.
 Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   if ((groups & clock_group) == 0) {
@@ -205,7 +205,7 @@ Result<void> RsaDevice::refresh_reference(GroupFlags groups) {
   return {};
 }
 
-// The GNSS receiver of Q7i (§2e): the switch, the satellite system and the position while it is on, then the two
+// The GNSS receiver: the switch, the satellite system and the position while it is on, then the two
 // corrections. The Gets of a unit without GNSS are never called.
 Result<void> RsaDevice::refresh_gnss(GroupFlags groups) {
   if (!gnss_installed) {
@@ -276,7 +276,7 @@ Result<void> RsaDevice::refresh_corrections() {
 }
 
 // Reads the receiver's message buffer (the bytes since the last call) and takes the position from the last complete GGA
-// sentence in it (§4 Position); a status of the unavailable set is no data.
+// sentence in it; a status of the unavailable set is no data.
 Result<void> RsaDevice::read_nav_messages() {
   int length = 0;
   char const *message = nullptr;
@@ -313,7 +313,7 @@ Result<void> RsaDevice::read_nav_messages() {
   return {};
 }
 
-// The reference time source and the power status (§2e); the power Get is made only on a unit that answered it at open.
+// The reference time source and the power status; the power Get is made only on a unit that answered it at open.
 Result<void> RsaDevice::refresh_platform(GroupFlags groups) {
   if ((groups & reference_time_group) != 0) {
     if (auto const checked = check("REFTIME_GetReferenceTimeSource", api.REFTIME_GetReferenceTimeSource(&read_back.reference_time),

@@ -1,4 +1,4 @@
-// The frame codec of doc/protocol.md (doc/device_model.md §11): one Frame as a binary message — a uint32 length, the
+// The frame codec: one Frame as a binary message — a uint32 length, the
 // compact JSON header and the channels' float32 data — with its axes, its ISO 8601 UTC times, and the error object the
 // protocol answers with.
 #include <array>

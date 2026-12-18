@@ -10,7 +10,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
 
-// What the plugin computes from the raw packets, exactly as the GUI computes it (librevna.md §2e): the S-parameters
+// What the plugin computes from the raw packets, exactly as the GUI computes it: the S-parameters
 // from the receiver values, the dBm levels, the axes and the trace hold.
 
 namespace rfbench::plugins::librevna {
@@ -28,7 +28,7 @@ struct ExcitedPort {
 /**
  * Assembles the S-parameters of one datapoint the way the GUI does it (GUI librevnadriver.cpp:764): for every excited
  * port j, S_ij = receiver(i, stage of j) / reference(j, stage of j), both found by `receiver_value`; no calibration is
- * applied (Q8), so the ratio is what the frame carries.
+ * applied, so the ratio is what the frame carries.
  *
  * @param point the datapoint
  * @param ports the excited ports and their stages
@@ -40,7 +40,7 @@ struct ExcitedPort {
 
 /**
  * The dBm of a linear level, 20·log10 of it as the GUI displays it (GUI util.h:30); a level of zero or less becomes
- * −∞ or NaN, as the GUI's does, and is not clamped (librevna.md §3).
+ * −∞ or NaN, as the GUI's does, and is not clamped.
  *
  * @param linear the device's float, where 1.0 = 0 dBm
  *
@@ -80,8 +80,8 @@ struct ExcitedPort {
 void apply_trace_hold(std::string_view mode, std::span<double const> current, std::vector<float> &held);
 
 /**
- * The axis of a frame: a uniform grid from the first to the last frequency when the points lie on one within 1 Hz
- * (librevna.md §2d), the explicit list otherwise.
+ * The axis of a frame: a uniform grid from the first to the last frequency when the points lie on one within 1 Hz,
+ * the explicit list otherwise.
  *
  * @param frequencies the point frequencies in Hz
  *
@@ -91,7 +91,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
 
 /**
  * The axis of a power sweep's frame: a uniform grid from the first to the last excitation when the points lie on one
- * within 0.02 dB (librevna.md §2d), the explicit list otherwise.
+ * within 0.02 dB, the explicit list otherwise.
  *
  * @param powers_dbm the point excitations in dBm
  *
@@ -100,7 +100,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
 [[nodiscard]] device::Axis power_axis(std::span<double const> powers_dbm);
 
 /**
- * The zero-span axis: the device's own times in seconds as explicit points (librevna.md §2d).
+ * The zero-span axis: the device's own times in seconds as explicit points.
  *
  * @param times_us the device's µs per point
  *

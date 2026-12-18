@@ -1,5 +1,5 @@
-// The real Soapy interface over SoapySDR::Device (doc/plugins/soapy.md §2a): the only file of the plugin that includes the
-// SoapySDR headers. Receive only — it never sets up a TX stream, never writes, and never passes soapysdr_tx (§2b).
+// The real Soapy interface over SoapySDR::Device: the only file of the plugin that includes the
+// SoapySDR headers. Receive only — it never sets up a TX stream, never writes, and never passes soapysdr_tx.
 
 #include <SoapySDR/Constants.h>
 #include <SoapySDR/Device.hpp>
@@ -27,7 +27,7 @@ using namespace rfbench::device;
 
 // The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
 // destroys (PlutoSDR_Settings.cpp:6, 17-28, 63-67), so two plutosdr devices at once would dangle; this counts the open
-// plutosdr sessions and make_soapy_sdr refuses a second one (doc/plugins/soapy.md §6a).
+// plutosdr sessions and make_soapy_sdr refuses a second one.
 std::atomic<int> &plutosdr_sessions() {
   static std::atomic<int> sessions{0};
   return sessions;
@@ -42,7 +42,7 @@ SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   return out;
 }
 
-// Runs a SoapySDR call that returns nothing and maps a thrown driver exception to a device error, so none escapes (§2a).
+// Runs a SoapySDR call that returns nothing and maps a thrown driver exception to a device error, so none escapes.
 template <class Call> device::Result<void> call(Call &&action, char const *what) {
   try {
     std::forward<Call>(action)();
@@ -54,7 +54,7 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
   }
 }
 
-// Runs a SoapySDR call that returns a value and answers `fallback` when the driver throws, so no exception escapes (§2a).
+// Runs a SoapySDR call that returns a value and answers `fallback` when the driver throws, so no exception escapes.
 template <class Value, class Call> Value guarded(Call &&action, Value fallback) {
   try {
     return std::forward<Call>(action)();
@@ -67,9 +67,9 @@ template <class Value, class Call> Value guarded(Call &&action, Value fallback) 
 class SoapySdr final : public Soapy {
 public:
   SoapySdr(SoapySDR::Device *device, bool plutosdr, std::optional<std::string> const &uri) : device(device), plutosdr(plutosdr) {
-    // The libiio rows exist over the Ethernet transport only (§6f): a second context on a USB device resets the module's
+    // The libiio rows exist over the Ethernet transport only: a second context on a USB device resets the module's
     // pipes when it is created, so the plugin's own context is opened for `ip:` uris only. A failed open leaves the
-    // libiio attributes absent, not the device unusable (§6f).
+    // libiio attributes absent, not the device unusable.
     if (plutosdr && uri.has_value() && uri->starts_with("ip:")) {
       iio = IioAccess::open(*uri);
     }
@@ -83,7 +83,7 @@ public:
       device = nullptr;
     }
     if (plutosdr) {
-      --plutosdr_sessions(); // the module's single context is free again (§6a)
+      --plutosdr_sessions(); // the module's single context is free again
     }
   }
   SoapySdr(SoapySdr const &) = delete;
@@ -145,7 +145,7 @@ public:
     return call([&] { device->setAntenna(direction, channel, name); }, "setAntenna");
   }
 
-  // The frontend corrections and the gain mode (Q7f, §2a): each behind the device's has_* answer, so a driver that lacks
+  // The frontend corrections and the gain mode: each behind the device's has_* answer, so a driver that lacks
   // one says so and the plugin offers no parameter for it.
   bool has_dc_offset_mode(int direction, std::size_t channel) override {
     return guarded([&] { return device->hasDCOffsetMode(direction, channel); }, false);
@@ -184,7 +184,7 @@ public:
     return call([&] { device->setGainMode(direction, channel, automatic); }, "setGainMode");
   }
 
-  // The clocking (Q7f, §2a).
+  // The clocking.
   std::vector<std::string> list_clock_sources() override {
     return guarded([&] { return device->listClockSources(); }, std::vector<std::string>{});
   }
@@ -200,7 +200,7 @@ public:
   }
   double get_master_clock_rate() override { return guarded([&] { return device->getMasterClockRate(); }, 0.0); }
 
-  // The settings (Q7f, §2a): a read answers nullopt when the driver throws or carries no such setting (an empty string).
+  // The settings: a read answers nullopt when the driver throws or carries no such setting (an empty string).
   std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
     return guarded(
         [&]() -> std::optional<std::string> {
@@ -225,7 +225,7 @@ public:
     return call([&] { device->writeSetting(key, value); }, "writeSetting");
   }
 
-  // The sensors (Q7f, §2a): the lists, their info and their values; a throw reads as no such sensor.
+  // The sensors: the lists, their info and their values; a throw reads as no such sensor.
   std::vector<std::string> list_sensors() override {
     return guarded([&] { return device->listSensors(); }, std::vector<std::string>{});
   }
@@ -263,7 +263,7 @@ public:
         std::optional<std::string>{});
   }
 
-  // The libiio attributes (Q7f, §6f): the plugin's own context, present for the Ethernet transport only.
+  // The libiio attributes: the plugin's own context, present for the Ethernet transport only.
   std::optional<std::string> iio_device_attr_read(std::string const &device_name, std::string const &attr) override {
     return iio.has_value() ? iio->device_attr_read(device_name, attr) : std::nullopt;
   }
@@ -296,7 +296,7 @@ public:
     return {};
   }
 
-  // skipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback (soapy.md §2b).
+  // skipCal: SoapyLMS7 otherwise runs a calibration in activateStream, which uses the chip's internal TX loopback.
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
     try {
@@ -310,7 +310,7 @@ public:
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: setupStream failed: "} + failure.what(), .id = ""}};
     }
   }
-  // Both map a thrown driver exception and a negative code, so none escapes the plugin boundary (§2a); the destructor
+  // Both map a thrown driver exception and a negative code, so none escapes the plugin boundary; the destructor
   // deactivates, and a throw there would end the process.
   device::Result<void> activate_stream(void *stream) override {
     try {
@@ -345,7 +345,7 @@ public:
     size_t chan_mask = 0;
     int flags = 0;
     long long time_ns = 0;
-    // readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0 (soapy.md §3).
+    // readStreamStatus reports the stream's own clock; a driver that answers nothing leaves time at 0.
     try {
       device->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
     } catch (std::exception const &) {
@@ -361,7 +361,7 @@ public:
 private:
   SoapySDR::Device *device;
   bool plutosdr;
-  std::optional<IioAccess> iio; // the plugin's libiio context, §6f; empty over USB and for the LimeSDR
+  std::optional<IioAccess> iio; // the plugin's libiio context; empty over USB and for the LimeSDR
 };
 
 } // namespace
@@ -370,7 +370,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
                                                       std::optional<std::string> const &uri) {
   bool const pluto = driver == "plutosdr";
   // The module holds one libiio context per process; take the slot atomically before the make so two concurrent plutosdr
-  // opens cannot both pass the check and dangle the first context (§6a).
+  // opens cannot both pass the check and dangle the first context.
   if (pluto && plutosdr_sessions().fetch_add(1) > 0) {
     --plutosdr_sessions();
     return std::unexpected{Error{.code = Code::busy,
@@ -406,7 +406,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {
   std::vector<std::map<std::string, std::string>> out;
   try {
-    // Only this driver is enumerated, so no other module's device is opened (doc/plugins/soapy.md §1).
+    // Only this driver is enumerated, so no other module's device is opened.
     SoapySDR::KwargsList const list = SoapySDR::Device::enumerate("driver=" + driver);
     for (SoapySDR::Kwargs const &kwargs : list) {
       out.push_back(kwargs);

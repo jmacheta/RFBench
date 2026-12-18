@@ -1,4 +1,4 @@
-// The vendor library seam of the rsa plugin (doc/plugins/rsa.md §2a, §2g): loading the library and resolving its
+// The vendor library seam of the rsa plugin: loading the library and resolving its
 // functions, and mapping its return codes to errors. Nothing here runs at module load or in discovery.
 
 #include "rsa_internal.hpp"
@@ -66,7 +66,7 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
 } // namespace
 
 std::expected<Api, std::string>
-resolve_api(std::function<void *(char const *)> find_symbol) { // NOLINT(performance-unnecessary-value-param): the signature is the public one of rsa.md §2b
+resolve_api(std::function<void *(char const *)> find_symbol) { // NOLINT(performance-unnecessary-value-param): the signature is the public one
   Api api;
   Resolver resolver{.find_symbol = std::move(find_symbol), .missing = {}};
 #define X(name) resolver.resolve(api.name, #name);
@@ -96,7 +96,7 @@ device::Result<Api> load_vendor_library(std::vector<std::string> const &candidat
                                        .id = {}}};
 }
 
-// ---- vendor statuses (§2g) ----
+// ---- vendor statuses ----
 
 Kind classify(int status) {
   switch (status) {
@@ -128,7 +128,7 @@ Kind classify(int status) {
   }
 }
 
-// A status that ends a write with an Error instead of rejecting entries (§2e step 4).
+// A status that ends a write with an Error instead of rejecting entries.
 bool ends_write(Kind kind) {
   return kind == Kind::disconnected || kind == Kind::unsupported || kind == Kind::timeout || kind == Kind::transfer;
 }
@@ -159,7 +159,7 @@ Error status_error(Api const &api, std::string_view function, int status, Id id)
   return Error{.code = code_of(classify(status)), .message = status_text(api, function, status), .id = std::move(id)};
 }
 
-// The error of one vendor call: nothing when the status was noError (§2g).
+// The error of one vendor call: nothing when the status was noError.
 Result<void> RsaDevice::check(std::string_view function, int status, Id const &id) const {
   if (status == v::noError) {
     return {};

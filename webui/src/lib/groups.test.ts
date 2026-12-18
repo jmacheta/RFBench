@@ -4,8 +4,8 @@ import { chip_order, chips } from "./groups";
 import type { SchemaJson } from "./panel";
 
 /**
- * A schema with the tags of the analyzer mode of the sim and a few untagged parameters (doc/plugins/sim.md), and the
- * transducer parameters of doc/plugins/fsh.md.
+ * A schema with the tags of the analyzer mode of the sim and a few untagged parameters, and the
+ * transducer parameters of the FSH.
  *
  * @return the schema
  */
@@ -65,7 +65,7 @@ describe("chips", () => {
   });
 
   it("lets the device's own group place a parameter, ahead of its tag", () => {
-    // tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency (notes.md, the chips).
+    // tinySA's Points sits in the Sweep chip while the FSH's sits in Frequency.
     const list = chips({ parameters: [{ id: "sweep.points", tag: "spectrum.points", group: "sweep" }, { id: "rbw", tag: "spectrum.rbw" }] });
     expect(chipOf(list, "sweep.points")).toBe("sweep");
     expect(chipOf(list, "rbw")).toBe("bandwidth");
@@ -81,7 +81,7 @@ describe("chips", () => {
     expect(chips({})).toEqual([]);
   });
 
-  it("keeps the chip order of the owner's review", () => {
+  it("keeps the chip order", () => {
     const order = chip_order.map((entry) => entry.id);
     expect(order).toEqual(["frequency", "bandwidth", "amplitude", "sweep", "trigger", "position", "setup", "traces", "markers", "measure", "generator"]);
     const list = chips({
@@ -109,7 +109,7 @@ describe("chips", () => {
 });
 
 describe("the chips of every plugin's schema", () => {
-  // The fixtures are the plugins' own schemas, as `device.schema` carries them (doc/protocol.md), dumped from the
+  // The fixtures are the plugins' own schemas, as `device.schema` carries them, dumped from the
   // offline devices of the plugin tests; every parameter and action must land in exactly one chip.
   const fixtures = ["sim_analyzer", "sim_generator", "sim_iq", "sim_vna", "tinysa", "fsh", "rsa", "soapy_lime", "soapy_pluto", "librevna"];
   for (const name of fixtures) {
@@ -132,7 +132,7 @@ describe("the chips of every plugin's schema", () => {
     });
   }
 
-  it("places the FSH's menu items where the owner's review puts them", () => {
+  it("places the FSH's menu items in the expected chips", () => {
     const schema = JSON.parse(readFileSync(new URL("./fixtures/fsh.json", import.meta.url), "utf8")) as SchemaJson;
     const list = chips(schema);
     const chip = (id: string) => list.find((entry) => entry.id === id);
@@ -161,7 +161,7 @@ describe("the chips of every plugin's schema", () => {
       "correction.transducer[2].select",
       "correction.transducer[2].unit",
     ]);
-    // Sweep, Trigger, Setup and Position in the menu's order, the GPS receiver first (doc/webui.md#screens).
+    // Sweep, Trigger, Setup and Position in the menu's order, the GPS receiver first.
     expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto", "continuous"]);
     expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);

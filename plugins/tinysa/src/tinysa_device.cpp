@@ -1,4 +1,4 @@
-// The device and the discovery seam of the tinySA plugin (doc/plugins/tinysa.md §1, §2b): the open sequence that reads
+// The device and the discovery seam of the tinySA plugin: the open sequence that reads
 // the device's settings and changes nothing, and the driver that finds and opens the ports.
 
 #include "tinysa_internal.hpp"
@@ -24,19 +24,19 @@ using transport::Stream;
 
 namespace {
 
-// The USB identities of §1: the generic STM32 virtual COM port, shared with other boards, and the tinysa.org firmware's.
+// The USB identities: the generic STM32 virtual COM port, shared with other boards, and the tinysa.org firmware's.
 constexpr std::uint16_t stm32_vid = 0x0483;
 constexpr std::uint16_t stm32_pid = 0x5740;
 constexpr std::uint16_t tinysa_org_vid = 0x1781;
 constexpr std::uint16_t tinysa_org_pid = 0x0a44;
 
-constexpr unsigned baud_rate = 115200; // the value is ignored by USB CDC (§1)
+constexpr unsigned baud_rate = 115200; // the value is ignored by USB CDC
 
-// The tty path the locator names with symlinks resolved; "" when the path cannot be resolved (tinysa.md §1).
+// The tty path the locator names with symlinks resolved; "" when the path cannot be resolved.
 std::string canonical_port_path(std::string_view locator) {
   std::error_code ec;
   std::filesystem::path path{locator};
-  // One link is read by hand: weakly_canonical leaves a link whose target is missing unresolved (§1).
+  // One link is read by hand: weakly_canonical leaves a link whose target is missing unresolved.
   if (std::filesystem::is_symlink(path, ec)) {
     auto const target = std::filesystem::read_symlink(path, ec);
     path = target.is_absolute() ? target : path.parent_path() / target;
@@ -46,7 +46,7 @@ std::string canonical_port_path(std::string_view locator) {
 }
 
 /**
- * Tells whether a USB serial port is a tinySA (§1).
+ * Tells whether a USB serial port is a tinySA.
  *
  * @param port the port as sysfs describes it
  *
@@ -57,7 +57,7 @@ bool is_tinysa(transport::UsbSerialPort const &port) {
 }
 
 /**
- * The serial number discovery reports (§1).
+ * The serial number discovery reports.
  *
  * @param port a tinySA port
  *
@@ -80,7 +80,7 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
     return std::unexpected(synced.error());
   }
 
-  auto const version = device->ask("version", progress); // §2b: version and info pick the model (§2a)
+  auto const version = device->ask("version", progress); // version and info pick the model
   if (!version.has_value()) {
     return std::unexpected(version.error());
   }
@@ -99,13 +99,13 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
     model = Model::ultra_zs407;
   }
   device->model = model;
-  device->device_label = info_first + " (" + version_first + ")"; // §2b: info line and firmware version
+  device->device_label = info_first + " (" + version_first + ")"; // info line and firmware version
   device->current_schema = device->build_schema();
 
-  // The open sends no state-changing command (tinysa.md §2b): it reads the window and the values and leaves the
-  // device's mode, output and settings as the device holds them; the acquisition sends the mode it needs (§2b).
+  // The open sends no state-changing command: it reads the window and the values and leaves the
+  // device's mode, output and settings as the device holds them; the acquisition sends the mode it needs.
 
-  auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window (§2b)
+  auto const sweep = device->ask("sweep", progress); // `<start> <stop> <points>` for the window
   if (!sweep.has_value()) {
     return std::unexpected(sweep.error());
   }
@@ -118,11 +118,11 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   device->stop_hz = (*window)[1];
   device->points = static_cast<std::int64_t>((*window)[2]);
 
-  auto const rbw = device->ask("rbw", progress); // the values of §2b's open sequence
+  auto const rbw = device->ask("rbw", progress); // the values of the open sequence
   if (!rbw.has_value()) {
     return std::unexpected(rbw.error());
   }
-  device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0); // the resolved RBW; the auto state is no copy's value (§3)
+  device->rbw_hz = parse_with_unit(value_line(*rbw)).value_or(0); // the resolved RBW; the auto state is no copy's value
 
   auto const attenuate = device->ask("attenuate", progress);
   if (!attenuate.has_value()) {
@@ -136,11 +136,11 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   }
   device->sweep_time_s = parse_with_unit(value_line(*sweeptime)).value_or(0);
 
-  auto const trace = device->ask("trace", progress); // the reference level and the display range (§2b)
+  auto const trace = device->ask("trace", progress); // the reference level and the display range
   if (!trace.has_value()) {
     return std::unexpected(trace.error());
   }
-  auto const display = parse_trace(first_line(*trace)); // trace 1's line, the first (§2)
+  auto const display = parse_trace(first_line(*trace)); // trace 1's line, the first
   if (!display.has_value()) {
     return std::unexpected(device_error("the trace reply is not '<n>: dBm <reflevel> <scale>': '" +
                                         first_line(*trace) + "'"));
@@ -186,7 +186,7 @@ std::vector<Found> TinySaDriver::discover(DiscoveryContext const &context) {
   };
   std::vector<bool> listed(ports.size(), false);
   std::vector<Found> found;
-  for (auto const &address : context.configured) { // a configured address is listed under itself, the port not again under its path (§1)
+  for (auto const &address : context.configured) { // a configured address is listed under itself, the port not again under its path
     auto const parsed = parse_address(address);
     if (!parsed.has_value() || parsed->plugin != "tinysa") {
       continue;
@@ -221,11 +221,11 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
     if (key != "record") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "tinysa: unknown option " + key, .id = ""});
     }
-    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value; // §10
+    record_path = value.empty() ? (host.data_directory() / "session.jsonl").string() : value;
   }
 
-  auto ports = transport::list_usb_serial_ports(); // §2b: open checks the tty against §1 before it opens anything
-  auto const path = canonical_port_path(parsed->locator); // the locator may be a symlink to the port (§1)
+  auto ports = transport::list_usb_serial_ports(); // open checks the tty against the known USB identities before it opens anything
+  auto const path = canonical_port_path(parsed->locator); // the locator may be a symlink to the port
   const auto port = std::ranges::find(ports, path, &transport::UsbSerialPort::path);
   if (port == ports.end()) {
     return std::unexpected(Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " is no USB serial port", .id = ""});
@@ -235,7 +235,7 @@ Result<std::unique_ptr<Device>> TinySaDriver::open(std::string_view address, Hos
         Error{.code = Code::unsupported, .message = "tinysa: " + parsed->locator + " answers '" + port->product + "', no tinySA", .id = ""});
   }
 
-  auto serial = transport::SerialPort::open(port->path, baud_rate); // 115200 is ignored by USB CDC (§1)
+  auto serial = transport::SerialPort::open(port->path, baud_rate); // 115200 is ignored by USB CDC
   if (!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }

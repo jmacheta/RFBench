@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <mutex>
 
-// The time source of the DeviceRunner (doc/device_model.md §8): injectable so that tests advance a ManualClock instead of
+// The time source of the DeviceRunner: injectable so that tests advance a ManualClock instead of
 // waiting in real time.
 
 namespace rfbench::device {

@@ -1,4 +1,4 @@
-// The tracing stream (doc/plugin_guide.md#transport): one line per write and per successful read, for the log at the
+// The tracing stream: one line per write and per successful read, for the log at the
 // trace level. The bytes pass through unchanged, so a recording of the wrapped stream stays byte-identical.
 #include <algorithm>
 #include <chrono>

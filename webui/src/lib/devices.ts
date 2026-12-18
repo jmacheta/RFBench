@@ -1,11 +1,11 @@
 /**
- * The open devices as the screens know them (doc/webui.md#workspace): a layout names a device by its address, which
+ * The open devices as the screens know them: a layout names a device by its address, which
  * outlives a server run, and the session id of the current run is looked up here. Pure functions, no Svelte.
  */
 
 import { displayName } from "./name";
 
-/** One entry of `devices.list` (doc/protocol.md). */
+/** One entry of `devices.list`. */
 export interface ListedDevice {
   device: string;
   address: string;

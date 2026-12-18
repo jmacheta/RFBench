@@ -13,31 +13,31 @@
 
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 
-// The SDR plugin of doc/plugins/soapy.md: a receive-only SoapySDR device. The device itself is private to the plugin's
+// The SDR plugin: a receive-only SoapySDR device. The device itself is private to the plugin's
 // sources; tests reach it through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
 
 namespace rfbench::plugins::soapy {
 
-// The enumeration of one driver (doc/plugins/soapy.md §1): the real one is enumerate_soapy, the unit tests inject a fake
+// The enumeration of one driver: the real one is enumerate_soapy, the unit tests inject a fake
 // list (fake_soapy.hpp), so a test can check discovery without SoapySDR or hardware.
 using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::string const &);
 
 /**
- * Builds the real SoapySDR-backed Soapy for a driver, an optional serial and an optional uri (doc/plugins/soapy.md §1, §6a).
+ * Builds the real SoapySDR-backed Soapy for a driver, an optional serial and an optional uri.
  *
  * @param driver the SoapySDR driver, e.g. "lime" or "plutosdr"
  * @param serial the unit's serial, when the address names one
- * @param uri the unit's libiio context URI, when the address names one (the plutosdr locator, §6a)
+ * @param uri the unit's libiio context URI, when the address names one (the plutosdr locator)
  *
  * @return the interface, or why the device could not be made; a second plutosdr device while one is open is `busy`, the
- * module holds one libiio context per process (§6a)
+ * module holds one libiio context per process
  */
 [[nodiscard]] device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver, std::optional<std::string> const &serial,
                                                                     std::optional<std::string> const &uri = std::nullopt);
 
 /**
  * Lists the SoapySDR devices of one driver with `SoapySDR::Device::enumerate("driver=<driver>")`, never an unfiltered
- * enumerate (doc/plugins/soapy.md §1), so no other module's device is touched.
+ * enumerate, so no other module's device is touched.
  *
  * @param driver the SoapySDR driver, e.g. "lime"
  *
@@ -46,17 +46,17 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
 [[nodiscard]] std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver);
 
 /**
- * Opens an SDR through an already built Soapy interface (doc/plugins/soapy.md §2c). The unit tests pass the fake; the driver
+ * Opens an SDR through an already built Soapy interface. The unit tests pass the fake; the driver
  * passes a SoapySdr.
  *
  * @param sdr the device's Soapy interface; the device owns it
  * @param host where to log
  * @param progress reports the busy states of the open
  * @param clock the time source of every interval of the plugin
- * @param stream_format the wire format of the RX stream the driver uses (doc/plugins/soapy.md §6d); "CF32" — the
- * measurements of §5 and §6d found no format that beats it on either driver
- * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input level
- * (doc/plugins/soapy.md §4), and a driver without a documented one carries none
+ * @param stream_format the wire format of the RX stream the driver uses; "CF32" — the
+ * measurements found no format that beats it on either driver
+ * @param driver the SoapySDR driver the device was made with ("lime", "plutosdr"); it selects the maximum safe input level,
+ * and a driver without a documented one carries none
  *
  * @return the open device, or why it could not be opened
  */
@@ -81,9 +81,9 @@ public:
                                                                     device::Progress &progress) override;
 
 private:
-  // The drivers discovery enumerates and opens (doc/plugins/soapy.md §1); LimeSDR first, the LibreSDR with P5q.
+  // The drivers discovery enumerates and opens; LimeSDR first, the LibreSDR (plutosdr) after it.
   std::vector<std::string> drivers = {"lime", "plutosdr"};
-  // The RX wire format each driver keeps, decided by the measurements of soapy.md §5 and §6d.
+  // The RX wire format each driver keeps, decided by the measurements.
   std::map<std::string, std::string> stream_formats = {{"lime", "CF32"}, {"plutosdr", "CF32"}};
   EnumerateFn enumeration;
   device::SteadyClock clock; // the driver outlives its devices

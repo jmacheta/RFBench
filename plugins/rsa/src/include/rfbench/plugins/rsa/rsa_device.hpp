@@ -15,13 +15,13 @@
 
 #include "rfbench/plugins/rsa/rsa_api.hpp"
 
-// The Tektronix RSA507A of doc/plugins/rsa.md: a spectrum analyzer with a tracking generator behind the vendor library. The device is
+// The Tektronix RSA507A: a spectrum analyzer with a tracking generator behind the vendor library. The device is
 // private to the plugin's sources; tests reach it through open_rsa with a scripted Api.
 
 namespace rfbench::plugins::rsa {
 
 /**
- * Lists where the vendor library is looked for (rsa.md §2a).
+ * Lists where the vendor library is looked for.
  *
  * @return the loader's search name, then the vendor's install path
  */
@@ -37,7 +37,7 @@ namespace rfbench::plugins::rsa {
 [[nodiscard]] std::expected<Api, std::string> resolve_api(std::function<void *(char const *)> find_symbol);
 
 /**
- * Loads the first candidate that opens and has every function (rsa.md §2a).
+ * Loads the first candidate that opens and has every function.
  *
  * @param candidates library files or names, tried in order
  *
@@ -62,7 +62,7 @@ namespace rfbench::plugins::rsa {
 [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout);
 
 /**
- * Opens the analyzer with the given serial through an already loaded library (rsa.md §2d).
+ * Opens the analyzer with the given serial through an already loaded library.
  *
  * @param api the library; kept for the life of the claim, the disconnect thread uses it
  * @param serial the unit to open

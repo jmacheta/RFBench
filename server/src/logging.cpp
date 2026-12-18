@@ -1,4 +1,4 @@
-// The log of the server and of its plugins (doc/server.md#logging): spdlog loggers named "server" and after each plugin,
+// The log of the server and of its plugins: spdlog loggers named "server" and after each plugin,
 // one colour sink on stderr and one file sink when --log-file names a file.
 #include <atomic>
 #include <chrono>

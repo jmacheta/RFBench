@@ -13,7 +13,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { gammaOf, impedance, nearestPoint, reactanceCircle, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
-  // The Smith chart and the polar view of doc/webui.md#vna-views: one complex channel on the Γ plane, drawn on a
+  // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a
   // canvas at the device's pixel ratio, with a cursor readout of the nearest point; the format is the view id.
   let {
     session,
@@ -42,7 +42,7 @@
   let cursor = $state(-1); // the point under the cursor, −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
-  // The marker drag (doc/webui.md#vna-views): the marker grabbed at the pointer down, moved while it travels.
+  // The marker drag: the marker grabbed at the pointer down, moved while it travels.
   let dragId = "";
   let downX = 0;
   let downY = 0;
@@ -54,13 +54,13 @@
   const frequencies = $derived(frame === null ? [] : axisValues(frame.header.x));
   const readout = $derived(readoutAt(cursor));
 
-  // The layer-2 markers of this stream (doc/webui.md#vna-views): a dot at each marker's point on the Γ plane and the
+  // The layer-2 markers of this stream: a dot at each marker's point on the Γ plane and the
   // stream's markers in the chart's corner, Z on the Smith chart and |S| with its angle on the polar one; a click places
   // the active marker at the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
   const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? "smith" : "polar"));
-  // The full provenance of the shown frame behind its own toggle in the caption (doc/webui.md#vna-views).
+  // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
 
@@ -86,7 +86,7 @@
   });
 
   $effect(() => {
-    // The shown memory drawn beside the live trace (doc/webui.md#vna-views): a second dashed trace when its x axis equals
+    // The shown memory drawn beside the live trace: a second dashed trace when its x axis equals
     // the frame's; none under an applied math, which replaces the trace.
     const header = measureOfFrame(frame);
     const applied = header?.memory_math != null && header.memory_math.reason === "";
@@ -102,13 +102,13 @@
         break;
       }
     }
-    // The chart draws the markers of its channel (doc/webui.md#vna-views); the table lists all of the stream's.
+    // The chart draws the markers of its channel; the table lists all of the stream's.
     markerDots = (header?.markers ?? []).flatMap((readout) => {
       const y = readout.y;
       if (readout.channel !== channel || y === undefined || typeof y !== "object") {
         return [];
       }
-      // A marker on a memory is drawn on that memory's trace when the memory is drawn (doc/webui.md#vna-views).
+      // A marker on a memory is drawn on that memory's trace when the memory is drawn.
       if (readout.trace !== undefined && readout.trace !== memory?.slot) {
         return [];
       }
@@ -249,7 +249,7 @@
     ctx.beginPath();
     ctx.arc(cx + trace[0] * radius, cy - trace[1] * radius, 3, 0, 2 * Math.PI);
     ctx.fill(); // the first point of the sweep, so the direction of the trace is visible
-    // The shown memory as a second dashed trace, in its own colour with its name (doc/webui.md#vna-views).
+    // The shown memory as a second dashed trace, in its own colour with its name.
     if (memory !== null && memory.values !== null && memory.values.length >= 2) {
       const memory_color = cssColor("--uplot-trace-2", "#0057b8");
       ctx.strokeStyle = memory_color;
@@ -390,7 +390,7 @@
     }
   }
 
-  /** The keyboard moves of doc/webui.md#layer-2, on the frequency axis of the shown channel. */
+  /** The keyboard moves on the frequency axis of the shown channel. */
   function onKeyDown(event: KeyboardEvent): void {
     const xs = frequencies;
     if (xs.length < 2) {
@@ -474,11 +474,11 @@
       }}
       onkeydown={onKeyDown}
     ></canvas>
-    <!-- The overload and input badges sit in the chart's top-left corner (doc/webui.md#screens). -->
+    <!-- The overload and input badges sit in the chart's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} />
     <ReadoutCorner rows={corner} />
   </div>
-  <!-- The cursor readout of the point under the cursor (doc/webui.md#vna-views). -->
+  <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

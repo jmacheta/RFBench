@@ -1,4 +1,4 @@
-// The P5i screenshot on the bench (doc/plugins/soapy.md §5): the LimeSDR's trace in the web UI, in build/p5i/. Not part of
+// The screenshot on the bench: the LimeSDR's trace in the web UI, in build/soapy/. Not part of
 // CTest: run it with `node webui/e2e/manual/soapy.ts` from the repository root. The script starts `rfb serve` on 18092
 // itself and stops it by its PID, because one shell command cannot reach a server started by another. Receive only.
 import { chromium } from "playwright";
@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18092";
-const shots = fileURLToPath(new URL("../../../build/p5i/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/soapy/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5i_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/soapy_serve.log", import.meta.url)), "w");
 
 const server = spawn(`${repoRoot}build/native-linux/Release/rfb`, ["serve", "--port", "18092", "--webui", `${repoRoot}build/native-linux/Release/webui`], {
   cwd: repoRoot,
@@ -60,13 +60,12 @@ try {
   });
 
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const row = page.getByRole("row").filter({ hasText: "soapy:" });
   await row.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20000 });
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button lives in the device card
-  // (doc/webui.md#workspace).
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button lives in the device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();

@@ -1,5 +1,5 @@
 // Replays every regular file of the directories given on the command line through LLVMFuzzerTestOneInput, so the fuzz
-// targets' corpora and regressions run without libFuzzer (doc/development/building_and_testing.md#fuzzing).
+// targets' corpora and regressions run without libFuzzer.
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>

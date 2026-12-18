@@ -104,7 +104,7 @@ void check_value(Parameter const &parameter, Value const &value, Tolerance const
     break;
   }
   if (std::holds_alternative<std::monostate>(value)) {
-    return; // no value: the device reports none now (device model §2)
+    return; // no value: the device reports none
   }
   EXPECT_TRUE(type_ok) << parameter.id << " does not hold a value of its type";
   if (!type_ok) {
@@ -323,7 +323,7 @@ void check_read(Fixture const &fixture) {
   }
 }
 
-void check_write(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per write rule of device model §4.2 and §6.1, sharing one session
+void check_write(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per write rule of the device model, sharing one session
   Session session{fixture, Check::write};
   if (!session.opened()) {
     return;
