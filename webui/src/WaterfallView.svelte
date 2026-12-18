@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotData } from "./lib/plot";
+  import { frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
@@ -9,20 +9,26 @@
   import { formatQuantity } from "./lib/format";
   import {
     colorRow,
+    cursorCell,
+    cursorFrequency,
+    cursorText,
     palettes,
     palette_labels,
     paletteCss,
     plot_axis_size,
     plot_label_size,
     plot_padding_right,
+    pushRow,
     resampleMax,
     rows_limits,
+    waterfall_min_height,
     waterfallSettings,
     windowKey,
+    type WaterfallRow,
   } from "./lib/waterfall";
 
-  // The waterfall view: a spectrogram of a trace stream, drawn from the frames of its own subscription to the session;
-  // the display settings belong to the tile.
+  // The waterfall view: a spectrogram of a trace stream, one waterfall per channel stacked in the tile, drawn from the
+  // frames of its own subscription to the session; the display settings and the colour scale belong to the tile.
   let {
     session,
     stream,
@@ -35,31 +41,46 @@
     onSettings: (patch: Record<string, JsonValue>) => void;
   } = $props();
 
+  /** One channel's waterfall: its canvas and the drawing state of its rows. */
+  interface CanvasState {
+    el: HTMLCanvasElement | null;
+    ctx: CanvasRenderingContext2D | null;
+    rowImage: ImageData | null;
+    rowPixels: Uint32Array;
+    levels: Float64Array;
+    history: WaterfallRow[]; // the drawn rows, newest first
+    lastDrawn: DecodedFrame | null;
+    windowId: string;
+    clears: number;
+  }
+
   const display = $derived(waterfallSettings(settings));
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
-  let canvas = $state<HTMLCanvasElement | null>(null);
-  let box = $state<HTMLDivElement | null>(null);
-  let context: CanvasRenderingContext2D | null = null;
-  let rowImage: ImageData | null = null;
-  let rowPixels = new Uint32Array(0);
-  let levels = new Float64Array(0);
-  let lastDrawn: DecodedFrame | null = null;
-  let drawnCanvas: HTMLCanvasElement | null = null;
+  let stack = $state<HTMLDivElement | null>(null);
+  let states: CanvasState[] = [];
+  let channelIdKey = "";
   let windowId = "";
-  let rows = 0;
-  let clears = 0;
   let observer: ResizeObserver | null = null;
   // The stable fallback axis of a device without the level tags: the first frame's range per x window, as in the trace.
   let fallbackAxis: { min: number; max: number } | null = null;
   let fallbackKey = "";
   let open = $state(false);
-  // The scale of the newest row and the x window, for the colour bar and the axis labels.
+  // The scale of the newest row and the x window, for the colour bar and the axis labels, shared by all channels.
   let barMin = $state(0);
   let barMax = $state(0);
   let xLeft = $state("");
   let xRight = $state("");
+  // The cursor's readout: the waterfall it stands on and the pointer's position within its canvas, in CSS pixels.
+  let hover = $state<{ index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string } | null>(null);
+  // The pointer's last position, so the readout can follow the rows that scroll under it.
+  let lastPointer: { index: number; clientX: number; clientY: number } | null = null;
+
+  const plot = $derived(frame === null ? null : frameToPlotData(frame));
+  // The stream's channels in the schema, or the newest frame's when the schema names none.
+  const channels = $derived(stream.channels ?? plot?.series.map((series) => series.id) ?? []);
+  const multi = $derived(channels.length > 1);
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const deviceLevel = $derived(levelAxis(session.values, schema));
@@ -68,9 +89,12 @@
     const off = latestFrames(session, stream.id, (next) => {
       frame = next;
     });
-    observer = new ResizeObserver(() => layout());
-    if (box !== null) {
-      observer.observe(box);
+    observer = new ResizeObserver(() => {
+      layoutAll();
+      updateReadout();
+    });
+    if (stack !== null) {
+      observer.observe(stack);
     }
     return () => {
       off();
@@ -78,75 +102,46 @@
     };
   });
 
+  // One drawing state per channel, in the channels' order; a channel whose canvas is new or gone starts with a fresh
+  // state, so its history never carries over to another canvas. A changed channel list clears the cursor's readout:
+  // the pointer's place belongs to another waterfall now.
+  $effect(() => {
+    const holder = stack;
+    const list = channels;
+    if (holder === null) {
+      return;
+    }
+    const key = list.join(",");
+    if (key !== channelIdKey) {
+      channelIdKey = key;
+      lastPointer = null;
+      hover = null;
+    }
+    const els = Array.from(holder.querySelectorAll<HTMLCanvasElement>("canvas[data-waterfall]"));
+    states = list.map((id, index) => {
+      const el = els[index] ?? null;
+      const old = states[index];
+      if (old !== undefined && old.el === el) {
+        return old;
+      }
+      return { el, ctx: null, rowImage: null, rowPixels: new Uint32Array(0), levels: new Float64Array(0), history: [], lastDrawn: null, windowId: "", clears: 0 };
+    });
+  });
+
   $effect(() => {
     const current = frame;
     const shown = display;
     const level = deviceLevel;
-    if (canvas === null || current === null) {
+    const data = plot;
+    const list = channels;
+    if (current === null || data === null || data.series.length === 0 || list.length === 0) {
+      updateReadout();
       return;
     }
-    const data = frameToPlotData(current);
-    if (data === null || data.series.length === 0) {
-      return;
-    }
-    draw(data, current, shown, level);
-  });
-
-  /**
-   * Sizes the canvas: one canvas pixel per device pixel across, one canvas row per waterfall row; a change clears it.
-   */
-  function layout(): void {
-    const el = canvas;
-    const holder = box;
-    if (el === null || holder === null) {
-      return;
-    }
-    const pixels = Math.max(1, Math.round(holder.clientWidth * window.devicePixelRatio));
-    if (el.width !== pixels || el.height !== display.rows) {
-      el.width = pixels;
-      el.height = display.rows;
-      context = el.getContext("2d");
-      rowImage = new ImageData(pixels, 1);
-      rowPixels = new Uint32Array(rowImage.data.buffer);
-      levels = new Float64Array(pixels);
-      rows = 0;
-      lastDrawn = null;
-    }
-  }
-
-  /**
-   * Draws the frame as the newest row: the history moves down one row by copying the canvas onto itself, the row is
-   * resampled to the canvas width and coloured by the scale, and written at the top. A changed x window clears first.
-   *
-   * @param data the plot data of the frame
-   * @param current the frame the data comes from
-   * @param shown the display settings
-   * @param level the device's level axis, or null
-   */
-  function draw(data: PlotData, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, level: { min: number; max: number } | null): void {
-    const el = canvas;
-    if (el === null) {
-      return;
-    }
-    if (el !== drawnCanvas) {
-      drawnCanvas = el;
-      windowId = "";
-      lastDrawn = null;
-    }
-    layout();
-    const ctx = context;
-    if (ctx === null || rowImage === null || lastDrawn === current) {
-      return;
-    }
-    const counter = perf("waterfall");
-    const begin = counter === null ? 0 : performance.now();
-    lastDrawn = current;
+    layoutAll();
     const key = windowKey(data.xUnit, data.x);
     if (key !== windowId) {
       windowId = key;
-      ctx.clearRect(0, 0, el.width, el.height);
-      rows = 0;
-      el.dataset.clears = String(++clears);
       xLeft = formatQuantity(data.x[0], data.xUnit);
       xRight = formatQuantity(data.x[data.x.length - 1], data.xUnit);
     }
@@ -154,17 +149,162 @@
       fallbackKey = key;
       fallbackAxis = stableLevelAxis(data);
     }
+    // One scale for every channel of the tile: the device's level axis, the stable fallback or the fixed range.
     const scale = shown.follow ? (level ?? fallbackAxis ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
-    resampleMax(data.series[0].values, levels);
-    colorRow(levels, rowPixels, scale.min, scale.max, palettes[shown.palette]);
-    ctx.drawImage(el, 0, 0, el.width, el.height - 1, 0, 1, el.width, el.height - 1);
-    ctx.putImageData(rowImage, 0, 0);
-    el.dataset.rows = String(Math.min(++rows, el.height));
     if (scale.min !== barMin || scale.max !== barMax) {
       barMin = scale.min;
       barMax = scale.max;
     }
+    for (const [index, id] of list.entries()) {
+      const series = data.series.find((candidate) => candidate.id === id);
+      const state = states[index];
+      if (series !== undefined && state !== undefined) {
+        drawChannel(state, series, current, shown, scale, key);
+      }
+    }
+    // The rows moved under the pointer: the readout names the row that is under it now.
+    updateReadout();
+  });
+
+  /**
+   * Sizes every canvas: one canvas pixel per device pixel across, one canvas row per waterfall row; a change clears
+   * that canvas's history.
+   */
+  function layoutAll(): void {
+    const holder = stack;
+    if (holder === null) {
+      return;
+    }
+    const pixels = Math.max(1, Math.round(holder.clientWidth * window.devicePixelRatio));
+    for (const state of states) {
+      const el = state.el;
+      if (el === null) {
+        continue;
+      }
+      // A canvas the sync effect created fresh has no context yet: it takes the sizing branch even when its default
+      // size already matches, so it never stays unsized.
+      if (el.width !== pixels || el.height !== display.rows || state.ctx === null) {
+        el.width = pixels;
+        el.height = display.rows;
+        state.ctx = el.getContext("2d");
+        state.rowImage = new ImageData(pixels, 1);
+        state.rowPixels = new Uint32Array(state.rowImage.data.buffer);
+        state.levels = new Float64Array(pixels);
+        state.history = [];
+        state.lastDrawn = null;
+      }
+    }
+  }
+
+  /**
+   * Draws the frame's channel as the newest row of its canvas: the history moves down one row by copying the canvas
+   * onto itself, the channel is resampled to the canvas width and coloured by the scale, and the row is written at the
+   * top with its time, unit and resampled levels recorded for the cursor's readout. A changed x window clears the
+   * canvas first.
+   *
+   * @param state the channel's drawing state
+   * @param series the channel's series of the frame
+   * @param current the frame the data comes from
+   * @param shown the display settings
+   * @param scale the level scale every channel of the tile draws with
+   * @param key the frame's x window key
+   */
+  function drawChannel(state: CanvasState, series: PlotSeries, current: DecodedFrame, shown: ReturnType<typeof waterfallSettings>, scale: { min: number; max: number }, key: string): void {
+    const el = state.el;
+    const ctx = state.ctx;
+    if (el === null || ctx === null || state.rowImage === null || state.lastDrawn === current) {
+      return;
+    }
+    const counter = perf("waterfall");
+    const begin = counter === null ? 0 : performance.now();
+    state.lastDrawn = current;
+    if (key !== state.windowId) {
+      state.windowId = key;
+      ctx.clearRect(0, 0, el.width, el.height);
+      state.history = [];
+      el.dataset.clears = String(++state.clears);
+    }
+    resampleMax(series.values, state.levels);
+    colorRow(state.levels, state.rowPixels, scale.min, scale.max, palettes[shown.palette]);
+    ctx.drawImage(el, 0, 0, el.width, el.height - 1, 0, 1, el.width, el.height - 1);
+    ctx.putImageData(state.rowImage, 0, 0);
+    // The row keeps the levels the pixels were coloured from, so the readout names the true level outside the scale.
+    pushRow(state.history, { time: current.header.time, unit: series.unit, levels: Float32Array.from(state.levels) }, el.height);
+    el.dataset.rows = String(state.history.length);
     perfDone(counter, begin);
+  }
+
+  /**
+   * The pointer's move over the stack: the pointer's last position is kept, so the readout follows the rows that
+   * scroll under it.
+   *
+   * @param event the pointer event on the stack
+   */
+  function onCursorMove(event: PointerEvent): void {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      lastPointer = null;
+      hover = null;
+      return;
+    }
+    const box = target.closest<HTMLElement>(".canvas-box");
+    const canvas = box === null ? null : box.querySelector<HTMLCanvasElement>("canvas");
+    const index = channels.indexOf(canvas?.dataset.channel ?? "");
+    if (index < 0) {
+      lastPointer = null;
+      hover = null;
+      return;
+    }
+    lastPointer = { index, clientX: event.clientX, clientY: event.clientY };
+    updateReadout();
+  }
+
+  /**
+   * The cursor's readout at the pointer's last position: the channel, the frequency of the bin the column's maximum
+   * came from, the row's time and the row's own level. Nothing shows where no drawn row is or the column holds no
+   * number.
+   */
+  function updateReadout(): void {
+    const data = plot;
+    const pointer = lastPointer;
+    if (pointer === null || data === null) {
+      hover = null;
+      return;
+    }
+    const state = states[pointer.index];
+    const el = state?.el ?? null;
+    if (state === undefined || el === null || state.history.length === 0) {
+      hover = null;
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const px = pointer.clientX - rect.left;
+    const py = pointer.clientY - rect.top;
+    const cell = cursorCell(px, py, rect.width, rect.height, el.width, el.height, state.history.length);
+    if (cell === null) {
+      hover = null;
+      return;
+    }
+    const row = state.history[cell.row];
+    const level = row.levels[cell.col];
+    if (!Number.isFinite(level)) {
+      hover = null;
+      return;
+    }
+    const series = data.series.find((candidate) => candidate.id === channels[pointer.index]);
+    if (series === undefined) {
+      hover = null;
+      return;
+    }
+    const freq = cursorFrequency(cell.col, el.width, series.values.length, data.x, series.values);
+    hover = {
+      index: pointer.index,
+      x: px,
+      y: py,
+      flipX: px * 2 > rect.width,
+      flipY: py * 2 > rect.height,
+      text: cursorText(channels[pointer.index], freq, data.xUnit, row.time, level, row.unit),
+    };
   }
 
   /** Reads a number field and passes it on; a field that is not a number is ignored. */
@@ -209,10 +349,44 @@
       </label>
     </div>
   {/if}
-  <div class="canvas-box" bind:this={box}>
-    <canvas bind:this={canvas} data-waterfall={stream.id}></canvas>
-    <!-- The overload and input badges sit in the canvas box's top-left corner. -->
-    <PlotBadges {session} streamId={stream.id} />
+  <div
+    class="stack"
+    class:multi
+    role="group"
+    bind:this={stack}
+    style:--wf-min="{waterfall_min_height}px"
+    onpointermove={onCursorMove}
+    onpointerleave={() => {
+      lastPointer = null;
+      hover = null;
+    }}
+  >
+    {#each channels as channel, index (channel)}
+      <div class="wf-block">
+        {#if multi}
+          <div class="wf-label">{channel}</div>
+        {/if}
+        <div class="canvas-box">
+          <canvas data-waterfall={stream.id} data-channel={channel}></canvas>
+          {#if index === 0}
+            <!-- The overload and input badges sit in the first canvas box's top-left corner. -->
+            <PlotBadges {session} streamId={stream.id} />
+          {/if}
+          {#if hover !== null && hover.index === index}
+            <div
+              class="wf-readout"
+              class:flipx={hover.flipX}
+              class:flipy={hover.flipY}
+              data-testid="waterfall-cursor"
+              style:left="{hover.x}px"
+              style:top="{hover.y}px"
+            >
+              {hover.text}
+            </div>
+          {/if}
+        </div>
+      </div>
+    {/each}
   </div>
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar">
@@ -272,11 +446,36 @@
   .popup input[type="number"] {
     width: 6rem;
   }
+  /* The stack of the tile's waterfalls: one per channel, equal heights, scrolling when the tile is too short for all
+     of them at the minimum height. */
+  .stack {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-left: var(--left);
+    margin-right: var(--right);
+    overflow-y: auto;
+  }
+  .stack.multi .wf-block {
+    min-height: var(--wf-min);
+  }
+  .wf-block {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .wf-label {
+    flex: none;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .canvas-box {
     flex: 1;
     min-height: 0;
-    margin-left: var(--left);
-    margin-right: var(--right);
     outline: 1px solid var(--uplot-axis);
     position: relative;
   }
@@ -284,6 +483,30 @@
     display: block;
     width: 100%;
     height: 100%;
+  }
+  /* The cursor's readout, at the pointer and turned aside near the canvas's edges so it stays inside. */
+  .wf-readout {
+    position: absolute;
+    z-index: 4;
+    transform: translate(10px, 12px);
+    padding: 0.1rem 0.4rem;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    font-family: var(--font-readout);
+    font-size: 0.78em;
+    color: var(--text);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .wf-readout.flipx {
+    transform: translate(calc(-100% - 10px), 12px);
+  }
+  .wf-readout.flipy {
+    transform: translate(10px, calc(-100% - 12px));
+  }
+  .wf-readout.flipx.flipy {
+    transform: translate(calc(-100% - 10px), calc(-100% - 12px));
   }
   .axis {
     display: flex;

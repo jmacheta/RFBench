@@ -6,6 +6,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstddef>
 #include <cstdint>
@@ -237,6 +238,21 @@ inline bool value_equals(device::Value const &left, device::Value const &right) 
         }
       },
       left);
+}
+
+// Numbers are equal when |a - b| <= 1e-6 + 1e-9 |a|.
+constexpr double value_tolerance_abs = 1e-6;
+constexpr double value_tolerance_rel = 1e-9;
+
+// Whether the requested and the read-back value are the same: numbers within their tolerance, others equal.
+inline bool same_value(device::Value const &requested, device::Value const &read_back) {
+  auto const requested_number = real_of(requested);
+  auto const read_back_number = real_of(read_back);
+  if (requested_number.has_value() && read_back_number.has_value() && requested.index() == read_back.index()) {
+    return std::abs(*requested_number - *read_back_number) <=
+           value_tolerance_abs + (value_tolerance_rel * std::abs(*requested_number));
+  }
+  return value_equals(requested, read_back);
 }
 
 // The message of a mode that is neither the analyzer's nor the network analyzer's.
@@ -584,6 +600,7 @@ private:
   device::Result<void> acquire_nan_single(device::Sink &sink);
   device::Result<bool> start_next_nan_measurement(device::Sink &sink, bool mode_checked);
   device::Result<void> start_nan_measurement(device::Sink &sink);
+  device::Result<void> ensure_tg_auto(device::Sink &sink);
   device::Result<void> poll_nan_continuous(device::Sink &sink);
   device::Result<void> poll_nan_status(device::Sink &sink);
   std::optional<device::Result<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);

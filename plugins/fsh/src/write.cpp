@@ -20,20 +20,6 @@ using namespace rfbench::device;
 namespace {
 
 constexpr double min_span_hz = 10; // the smallest span the FSH accepts (bench 2026-12-11)
-// Numbers are equal when |a - b| <= 1e-6 + 1e-9 |a|.
-constexpr double value_tolerance_abs = 1e-6;
-constexpr double value_tolerance_rel = 1e-9;
-
-// Whether the requested and the read-back value are the same: numbers within their tolerance, others equal.
-bool same_value(Value const &requested, Value const &read_back) {
-  auto const requested_number = real_of(requested);
-  auto const read_back_number = real_of(read_back);
-  if (requested_number.has_value() && read_back_number.has_value() && requested.index() == read_back.index()) {
-    return std::abs(*requested_number - *read_back_number) <=
-           value_tolerance_abs + (value_tolerance_rel * std::abs(*requested_number));
-  }
-  return value_equals(requested, read_back);
-}
 
 // The empty message when `text` is one of the table's ids, else `id` with the message.
 template <class Table>

@@ -149,16 +149,23 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
-  (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). Its canvas has one canvas pixel per device pixel across and as many
-  rows as the tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto
-  itself. A row is the first channel resampled to the width (the maximum of the bins in a pixel), coloured by the palette
-  between two levels, with a colour bar and the x window's two ends under it. A change of the x window (unit, first or last
-  value, point count) or of the canvas size clears it. It greys while the shown frame is stale. The canvas keeps the trace
-  view's left margin and right margin (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of
-  equal width lines up with its plot area. The Display button of the tile opens a popup with the tile's settings: follow the
-  level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the row count
-  (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level axis item
-  below when the device has no level tags.
+  (`webui/src/WaterfallView.svelte`, `lib/waterfall.ts`). It draws one waterfall per channel of the stream, stacked
+  vertically in the tile at equal heights, each labelled with the channel's name as the trace legend names it; a
+  single-channel stream shows no label strip. A tile too short for all of them keeps a minimum height of 120 px per
+  waterfall and the stack scrolls. Every canvas has one canvas pixel per device pixel across and as many rows as the
+  tile's `rows` setting; the newest frame is the top row and the history moves down by copying the canvas onto itself.
+  A row is that channel resampled to the width (the maximum of the bins in a pixel), coloured by the palette between two
+  levels; every channel of the tile draws with one shared level scale and palette, with the colour bar and the x window's
+  two ends under the stack. A change of the x window (unit, first or last value, point count) or of the canvas size
+  clears it. It greys while the shown frame is stale. The canvases keep the trace view's left margin and right margin
+  (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of equal width lines up with its
+  plot area. The Display button of the tile opens a popup with the tile's settings, which every channel draws with:
+  follow the level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the
+  row count (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level
+  axis item below when the device has no level tags. Under the cursor a readout names the channel, the frequency of the
+  bin the column's maximum came from, the time of the row's frame and the row's own level — the resampled value its
+  pixels were coloured from, so a level outside the scale reads back its true one; it follows the rows that scroll under
+  the pointer and shows only where a drawn row is.
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
@@ -405,11 +412,42 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
 - **Tiles**: every tile is a view only. It has a header: the device list — a button showing the readable display name
   (ellipsized when long, the full name on hover) with a ▾ arrow; pressing it opens a popup that lists the open devices
   by their display names and points the tile at the chosen one, and a press outside it or Escape closes the popup again,
-  Escape returning the focus to the button — then the view select, split side by side, split stacked,
-  maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
+  Escape returning the focus to the button — then the view select, the export actions (below), split side by side, split
+  stacked, maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
   Alt+1 … 9 focuses a tile; the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
   its card rings — the ring, with a scroll into view, is the only mark of the active device. Pointing a tile at another
   device keeps its view when that device offers it. A maximized tile is the only one mounted, so the others do not draw.
+- **Tile exports** (`lib/export.ts`, `lib/screenshot.ts`): the header's export actions are all client-side — the
+  browser holds each frame's decoded data, so no server method is involved and every file downloads through a Blob.
+  Their name is `<device>_<stream>_<yyyymmdd-hhmmss>` with the extension, filesystem-safe: every run of characters
+  outside `[A-Za-z0-9._-]` in the device's display name reads as one `_`, and the time is the frame's UTC time.
+  **Export CSV** — a tile showing a trace view, a spectrum or an S-parameter stream; disabled with its reason until a
+  frame arrives, or when the frame has no data columns (2-D channels, or a time-domain view without the server's
+  transform) — writes the frame on screen: a `# ` comment block naming the device, the stream, the frame's UTC time and
+  the settings its provenance carries (`sweep.center`, `sweep.span`, `rbw`, …), then one row per point. The x column
+  heads `frequency_Hz`, or `time_s` in zero span and on a time-domain view (`distance_m` when it shows metres), and
+  then one column per trace the plot draws and each shown memory trace heads `<name>_<unit>` in the unit the plot
+  shows: a layer-2 trace by the trace number the UI shows (`T1_dBm`, `T2_dBm` — two traces can share one source
+  channel, and their columns are named by their numbers), an unprocessed frame's channels by their ids, a memory
+  trace by its slot (`MEM1_dBm`), a VNA tile's channels in the format shown (`S11_dB`, `S11_deg`, `S11_ns`; the Smith
+  and polar charts, whose plane carries no scalar unit, the raw `S11_re`/`S11_im`), a memory line prefixed with its
+  slot (`MEM1 S11_dB`). Numbers are comma-separated with a `.` decimal point, no thousands separator: a raw float32
+  value writes as the shortest text that reads back as the same float32 (`toPrecision` from one to nine significant
+  digits until `Math.fround` of it equals the value), a computed value as its plain `String`. **Export Touchstone** —
+  an S-parameter tile — writes the frame's raw complex data as layer 2 delivered it, not the display format, as
+  Touchstone 1.1: the browser holds the frame after smoothing, a time gate, memory math and averaging may have
+  changed it, so behind the `!` comment naming the device and the time, `!` lines name the processing that is active —
+  `! smoothing <n> %`, `! time gate <start>..<stop> s`, `! memory math <slot>`, `! averaging <n>` — then the option
+  line `# Hz S RI R 50`, one line per frequency with the re and im of every parameter. The file is `.s2p` in the
+  spec's column order S11 S21 S12 S22 when the frame holds all four S-parameters, `.s1p` with the one reflection
+  channel when the frame holds one on a Hz x axis (a one-port file holds one column; the transmissions of such a
+  frame are left out, and the tooltip names them), and otherwise — or when the x axis is not Hz — the action is
+  disabled with the reason in its tooltip and its accessible label: the channels the frame lacks, or the axis's unit.
+  **Save PNG** — every tile — composes the tile's plot canvases onto one canvas at their on-screen sizes with a
+  header line, the device name, the stream and the UTC time, and under the plot the tile's DOM texts as lines — the
+  provenance line, the waterfall's frequency-axis end labels and colour-bar range, the badges (the plot's and the
+  `uncalibrated` one), the readout corner's lines — the markers, the measurement headline, the Limits line and the
+  warnings — in the current theme's colours.
 - **Control per device**: control belongs to the device's session, so every tile of a device shares it. Each card
   carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
   card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
@@ -540,7 +578,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   window with Shift, peak right and left with up and down, `p` and `n`, `Delete` and `c`, nothing without an active
   marker, and the help line), `plot.test.ts` the level-axis helpers (the two tags → the range, or null when a tag is missing; the stable fallback axis
   rounds a frame's range out to whole 10 dB steps and is null for an empty frame), `badges.test.ts` the badge state machine (OVLD and the input badge hold for 1 s after the last flagged frame, a flickering overload keeps the badge on, the state is emitted only on change, the `limits` and `ripple` verdicts show without a hold), `waterfall.test.ts` the waterfall helpers (the colour index with clamping below and above the axis, the max resampling,
-  the window key, the tile settings with their defaults and limits, the palettes), `groups.test.ts` the
+  the window key, the tile settings with their defaults and limits, the palettes, the row ring of the cursor's readout,
+  the canvas cell under a pointer, the frequency a column marks — the x of the bin its maximum came from — and the
+  readout's text),
+  `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
   Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
   `lib/fixtures/`, that every parameter and action lands in exactly one chip; `name.test.ts` the display name (label with the
@@ -551,7 +592,17 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   switches, sliders (allowed and 1-3-10 stops, whole numbers for an integer), an action's prompt and flags, text
   conversion with the snapping of a value into its `allowed` list) and `protocol.test.ts` the protocol client (hello
   first, answers matched with their request, an error answer rejects the request's promise, events reach the subscribers
-  of their name even when one handler throws, binary frames, the perf counters behind the flag).
+  of their name even when one handler throws, binary frames, the perf counters behind the flag), `export.test.ts` the
+  tile exports (the CSV text — the comment block, newline-safe, the x header per unit, one column per shown trace named
+  by its trace number and each shown memory, two traces on one source getting columns of their own, the hidden trace
+  and the applied math's memories left out, the VNA formats in dB, degrees, ns, the
+  unitless VSWR and the raw re and im of a Γ-plane chart with its first-memory rule, the cartesian memory columns and
+  their suppression under an applied math, the time domain view against the
+  server's grid in seconds, metres and linear, the raw values' shortest round-trip text —, the CSV plan's columns and
+  its no-data reason, the Touchstone
+  plan and text — s1p with the transmissions it leaves out, s2p in the spec's column order whatever the frame's
+  channels order is, the refusal naming the missing channels or a non-Hz x axis, the processing lines appearing exactly
+  when each processing is on and standing in the header — and the file name, filesystem-safe).
 - Playwright, in `webui/e2e/`: `panel.spec.ts`, on `sim:analyzer` — typing `100M` into Center shows `100` MHz in the
   field's box and unit column and sends 100000000; typing `1,1g` reads back `1,1` GHz; typing `1g` into Stop sets the
   window's stop to 1 GHz; typing `abc` shows the message
@@ -566,7 +617,11 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   group moves the reference-level field to its converted value in `dBµV` and the y axis label (`data-y-unit`, the shown
   frame's channel unit) to `dBµV`, and `dBm` moves them back. `waterfall.spec.ts` — the "2 stacked" preset shows the canvas aligned to the plot area, rows fill it with more than one colour, a
   reload keeps it, the "1" preset hides it, a span write clears it, the Display popup sets rows, palette and scale and a
-  reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made;
+  reload keeps them, and the screenshots `test-results/waterfall-light.png` and `-dark.png` are made; on the sim with its
+  second trace enabled, one labelled waterfall per channel at equal heights, a tile too short for them keeping the
+  minimum height per waterfall and scrolling, both filling with colours, the cursor readout naming the channel it stands
+  on, naming the true level of a pixel clamped outside the scale and keeping the same level over a stopped row when the
+  palette changes, and the screenshots `test-results/waterfall-channels-light.png` and `-dark.png`;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
   two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
@@ -633,7 +688,15 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   at 1920×1080 and 1366×768;
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
-  the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.
+  the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out;
+  `export.spec.ts`, on its own server (`RFBENCH_PORT` + 100) — the analyzer tile's CSV download: the comment block, one
+  column per drawn trace named by its trace number, the x range against the plot's up to its display prefix and one
+  value against the marker
+  readout; the VNA tile's CSV in the format shown and its Touchstone — `.s1p` from the forward channels, `.s2p` once
+  all four S-parameters are measured, the raw re and im against the marker's magnitude and phase — with the sweep
+  stopped first, so the readout and the files hold one frozen frame; and the PNG
+  screenshots of the trace and the waterfall tiles, at the canvases' on-screen sizes and with ink inside the plot
+  rectangles and in the text band under them: the decoded PNG's pixels against its background.
 - `webui/e2e/manual/device-panel.ts` makes the design screenshots by hand; it is not part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
   they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
