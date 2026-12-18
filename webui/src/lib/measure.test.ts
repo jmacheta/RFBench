@@ -971,6 +971,7 @@ describe("S-parameter formats and ripple", () => {
     expect(row("magphase")).toEqual({ y: "−6,0", yu: "dB ∠ 90,0°" });
     expect(row("phase")).toEqual({ y: "90,0", yu: "°" });
     expect(row("vswr")).toEqual({ y: "3,00", yu: "" });
+    expect(row("returnloss")).toEqual({ y: "6,0", yu: "dB" });
     expect(row("delay")).toEqual({ y: "1", yu: "ns" });
     expect(row("smith")).toEqual({ y: "30,00 + j40,00", yu: "Ω" });
     expect(row("polar")).toEqual({ y: "0,5000", yu: "∠ 90,0°" });
@@ -989,6 +990,7 @@ describe("S-parameter formats and ripple", () => {
     };
     expect(bare("smith")).toEqual({ y: "—", yu: "" });
     expect(bare("vswr")).toEqual({ y: "—", yu: "" });
+    expect(bare("returnloss")).toEqual({ y: "—", yu: "" });
     expect(bare("phase")).toEqual({ y: "—", yu: "" });
     expect(bare("delay")).toEqual({ y: "—", yu: "" });
     expect(bare(undefined)).toEqual({ y: "—", yu: "" });

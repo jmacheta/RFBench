@@ -41,13 +41,14 @@ describe("S-parameter views", () => {
       "vna_smith",
       "vna_magphase",
       "vna_vswr",
+      "vna_returnloss",
       "vna_phase",
       "vna_polar",
       "vna_delay",
       "vna_time",
     ]);
     expect(viewsFor(analyzer, analyzer.streams![0]).some((view) => view.id.startsWith("vna_"))).toBe(false);
-    expect(views.length).toBe(10);
+    expect(views.length).toBe(11);
   });
   it("starts a kind with an S-parameter stream from the 2×2 preset and every other kind from one tile", () => {
     expect(startPreset(vna)).toBe("2x2");

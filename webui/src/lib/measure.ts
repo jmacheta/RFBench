@@ -2067,7 +2067,7 @@ export function cornerNumber(value: number, digits = 2): string {
  * no format; an em dash when the frame carries none.
  *
  * @param formats the readout's formats, or null or undefined
- * @param format the tile's format — logmag, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
+ * @param format the tile's format — logmag, returnloss, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
  *
  * @return the mantissa text and the unit text
  */
@@ -2081,6 +2081,8 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
       return { y: cornerNumber(num("phase"), 1), yu: "°" };
     case "vswr":
       return { y: cornerNumber(num("swr")), yu: "" };
+    case "returnloss":
+      return { y: cornerNumber(num("rl"), 1), yu: "dB" };
     case "delay": {
       const seconds = num("delay");
       if (!Number.isFinite(seconds)) {

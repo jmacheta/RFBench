@@ -42,6 +42,7 @@ export const views: ViewDef[] = [
   { id: "vna_smith", label: "Smith", accepts: isSParameterStream },
   { id: "vna_magphase", label: "Mag + phase", accepts: isSParameterStream },
   { id: "vna_vswr", label: "VSWR", accepts: isSParameterStream },
+  { id: "vna_returnloss", label: "Return loss", accepts: isSParameterStream },
   { id: "vna_phase", label: "Phase", accepts: isSParameterStream },
   { id: "vna_polar", label: "Polar", accepts: isSParameterStream },
   { id: "vna_delay", label: "Group delay", accepts: isSParameterStream },

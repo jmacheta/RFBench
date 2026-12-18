@@ -16,8 +16,8 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
-  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, group delay and
-  // the time domain of the tile's channel(s); the format is the view id.
+  // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, return loss,
+  // group delay and the time domain of the tile's channel(s); the format is the view id.
   let {
     session,
     stream,
@@ -506,6 +506,7 @@
     const phaseRange = (values: Float64Array[]) => (unwrapped ? roundedRange(values, 90) : { min: -180, max: 180 });
     switch (shownFormat) {
       case "logmag":
+      case "returnloss":
         return { y: roundedRange(on("y"), 10), y2: null };
       case "magphase":
         return { y: roundedRange(on("y"), 10), y2: phaseRange(on("y2")) };

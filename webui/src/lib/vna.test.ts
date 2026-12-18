@@ -12,6 +12,7 @@ import {
   phaseDeg,
   reactanceCircle,
   resistanceCircle,
+  returnLossDb,
   roundedRange,
   sParameterChannels,
   shownChannels,
@@ -91,6 +92,14 @@ describe("formats", () => {
   });
   it("gives the VSWR of |Γ|", () => {
     expect(Array.from(vswr([0, 0, 0.5, 0, 0, -0.5, 1, 0]))).toEqual([1, 3, 3, Infinity]);
+  });
+  it("gives the return loss of |Γ| as the magnitude in dB flipped", () => {
+    expect(Array.from(returnLossDb([0.1, 0, 0, 1, 0.5, 0.5]))).toEqual([
+      20,
+      expect.closeTo(0, 4),
+      expect.closeTo(3.0103, 4),
+    ]);
+    expect(Array.from(returnLossDb([0, 0]))).toEqual([Infinity]);
   });
 });
 

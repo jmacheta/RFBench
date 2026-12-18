@@ -27,9 +27,12 @@ steps and its open questions.
 
 ### FSH network analyzer: scalar formats and trace mathematics
 
-The FSH's scalar transmission and reflection measurements and its trace mathematics (`CALC:MATH`, memory) in the
-network analyzer mode, beside the vector `s_parameters` stream; the device's calibration is still never run or written.
-Needs the FSH.
+The scalar mode is refused on the bench and the device's measurement formats are computed by layer 2 from the complex
+stream, so neither is offered; the web UI's VNA views cover every format the FSH's NAN offers, the return loss view
+added. What remains: the probe of whether `TRAC:DATA?` returns the trace math result — cut short when the FSH's port
+died (2026-12-18) — and, if it returns it, the `trace.math` setting and the `trace.copy_to_memory` action for the
+device's math; then the FSH hardware suite run after that change. The device's calibration is still never run or
+written. Needs the FSH.
 
 ### LimeSDR MIMO
 

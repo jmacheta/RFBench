@@ -74,7 +74,7 @@ test("a fresh VNA opens in the 2×2 preset of S11 log mag, S11 Smith, S21 mag an
   }
   await expect(tile(page, 2).locator("canvas[data-vna-view]")).toHaveAttribute("data-points", "501");
   // The remaining views draw too.
-  for (const view of ["vna_phase", "vna_polar", "vna_delay"]) {
+  for (const view of ["vna_phase", "vna_polar", "vna_delay", "vna_returnloss"]) {
     await page.getByLabel("View of tile 4").selectOption(`s_parameters|${view}`);
     await expect(tile(page, 4).locator(`[data-vna-view="${view}"]`)).toBeVisible();
     await expect.poll(() => inkOf(tile(page, 4))).toBeGreaterThan(2000);

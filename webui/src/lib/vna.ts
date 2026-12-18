@@ -185,6 +185,23 @@ export function vswr(values: ArrayLike<number>): Float64Array {
 }
 
 /**
+ * The return loss of each point, −20·log10|S| in dB — the magnitude in dB with its sign flipped.
+ *
+ * @param values re and im back to back
+ *
+ * @return one value per point
+ */
+export function returnLossDb(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length / 2);
+  for (let index = 0; index < out.length; ++index) {
+    const re = values[2 * index];
+    const im = values[2 * index + 1];
+    out[index] = -10 * Math.log10(re * re + im * im);
+  }
+  return out;
+}
+
+/**
  * The impedance a reflection coefficient means, Z = Z0·(1 + Γ) / (1 − Γ).
  *
  * @param re the real part of Γ
@@ -346,7 +363,7 @@ export function timeResponse(readout: TimeDomainReadout, id: string, db: boolean
 }
 
 /** The cartesian S-parameter formats a view draws: the view id without its `vna_` prefix. */
-export type Format = "logmag" | "phase" | "magphase" | "vswr" | "delay" | "time";
+export type Format = "logmag" | "phase" | "magphase" | "vswr" | "returnloss" | "delay" | "time";
 
 /** One drawn line: its name and label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
 export interface Line {
@@ -406,6 +423,9 @@ export function buildLines(
     }
     if (shownFormat === "vswr") {
       result.push({ name, label: name, scale: "y", unit: "", values: vswr(channel.values) });
+    }
+    if (shownFormat === "returnloss") {
+      result.push({ name, label: name, scale: "y", unit: "dB", values: returnLossDb(channel.values) });
     }
     if (shownFormat === "delay" && browserPhase !== null) {
       const server = delays?.[id];

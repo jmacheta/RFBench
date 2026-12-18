@@ -471,6 +471,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
 
 - The views, in preset order: `vna_logmag` Log mag (20·log10|S|, dB), `vna_smith` Smith, `vna_magphase` Mag + phase
   (magnitude on the left axis, phase on the right), `vna_vswr` VSWR ((1 + |Γ|) / (1 − |Γ|), axis 1 to at most 10),
+  `vna_returnloss` Return loss (−20·log10|S|, dB),
   `vna_phase` Phase (degrees, wrapped to ±180°, or unwrapped with the Unwrap checkbox — which then draws the server's
   unwrapped phase from the frame's `unwrap` header, doc/measurement.md#group-delay), `vna_polar` Polar (|S| and
   angle), `vna_delay` Group delay (the server's group delay from the frame's `delay` header — the slope of the unwrapped
@@ -489,8 +490,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   of a network analyzer is S11 log mag, S11 Smith, S21 mag + phase, S11 VSWR, and a kind with an S-parameter stream and
   no saved default starts from it (`startPreset` in `lib/views.ts`).
 - Each tile has a Channel select, kept in the tile's settings (`channel`, and `unwrap`): one channel, or All on log mag,
-  phase, VSWR and group delay. Without a setting a tile shows the first reflection (S11), and Mag + phase and Group
-  delay the first transmission (S21). A tile draws the first delivered channel of its id, also when a processed frame
+  return loss, phase, VSWR, group delay and the time domain. Without a setting a tile shows the first reflection (S11),
+  and Mag + phase and Group delay the first transmission (S21). A tile draws the first delivered channel of its id, also when a processed frame
   delivers several of them — the positional trace tie and the overlay/split switch are the trace view's.
 - The cartesian views are uPlot plots with the trace view's axis sizes and colours; the dB axis rounds out to 10 dB,
   the unwrapped phase to 90°, so the axes do not move from frame to frame. A drag that starts away from a marker zooms
@@ -502,19 +503,21 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   point.
 - Under every view a readout line shows the point under the cursor: the frequency and the values on the cartesian
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
-  markers of the stream (doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
-  in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
+  markers of the stream (doc/measurement.md#markers) are drawn on the cartesian views as a vertical line at their
+  frequency with their name at its top and on the Smith and polar views as a dot at their point, can be placed and
+  dragged as on the trace view, and
   the readout corner lists them beside the cursor readout — a marker reads the server's point formats in its tile's
-  format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, degrees on phase, the ratio on VSWR, the
-  delay with its SI prefix on group delay, Z = R ± jX Ω on Smith and |S| ∠ angle on polar; the browser computes none of
+  format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, the return loss in dB on return loss,
+  degrees on phase, the ratio on VSWR, the delay with its SI prefix on group delay, Z = R ± jX Ω on Smith and |S| ∠
+  angle on polar; the browser computes none of
   these — a frame that carries no formats shows an em dash in the corner. A marker on a memory is drawn on that memory's line when the memory is
   drawn; the readout corner lists every marker either way. A shown memory is drawn beside the
   live trace in every view — a dashed line on the cartesian views at the tile's channel's format, a second trace on the
   Smith and polar views, in its own colour with its name — when its x axis equals the shown frame's, and is not drawn
   otherwise or under an applied math; the cartesian views draw the result (data / memory) like any complex channel.
 - The stream's limit lines draw as dashed strokes in the verdict's colour on the views whose format matches the line's
-  format — log mag, phase, SWR and group delay; mag + phase, Smith and polar draw none — and only on tiles that show the
-  channel the line reads; the ripple tables as filled brackets between their band edges with the table's name on the views
+  format — log mag, phase, SWR and group delay; mag + phase, Smith, polar and return loss draw none — and only on tiles
+  that show the channel the line reads; the ripple tables as filled brackets between their band edges with the table's name on the views
   whose format matches the table's, and only on tiles that show the table's trace channel. The drawn lines
   and bands join the axis ranges, and a line or band whose format no view shows still gives its verdict on the badge —
   and, for a line, in the readout corner (doc/measurement.md#limit-lines, #ripple-limits).
@@ -522,7 +525,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
 - Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
   header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
 - Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
-  either way, the group delay of a linear phase, VSWR, Γ to Z and back, every point of constant R or X on its circle,
+  either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
   response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the
   one-way delay from the shown channel's kind); `e2e/vna.spec.ts` on its own server (port 18400) with `sim:vna`: the 2×2 preset

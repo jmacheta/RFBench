@@ -14,6 +14,7 @@ export const viewComponents: Record<string, Component<any>> = {
   vna_logmag: VnaPlot,
   vna_magphase: VnaPlot,
   vna_vswr: VnaPlot,
+  vna_returnloss: VnaPlot,
   vna_phase: VnaPlot,
   vna_delay: VnaPlot,
   vna_time: VnaPlot,

@@ -276,6 +276,15 @@ describe("tileCsvText on a VNA tile", () => {
     expect(Number(rows[1][1])).toBeCloseTo(4, 6);
   });
 
+  it("writes the return loss view as a dB column", () => {
+    const text =
+      tileCsvText(vnaInput(makeFrame({ start: 1e9, stop: 2e9, count: 1, unit: "Hz" }, [complexChannel("s11", [0.6, 0])]), { view: "vna_returnloss", channels: ["s11"] }));
+    const rows = allRows(text);
+    expect(rows[0]).toEqual(["frequency_Hz", "S11_dB"]);
+    // −20·log10(0.6) = 4.437 dB, within the float32 rounding of 0.6.
+    expect(Number(rows[1][1])).toBeCloseTo(4.436975, 5);
+  });
+
   it("writes the group delay view in ns from the server's delay header", () => {
     const text = tileCsvText(
       vnaInput(
