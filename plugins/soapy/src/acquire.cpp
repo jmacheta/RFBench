@@ -109,29 +109,33 @@ std::vector<float> detect_points(std::span<float const> bins, std::string const 
 
 // The rate and the bandwidth the current window derives, written before the stream runs: the acquisition is their
 // moment — SoapyLMS7 needs the sample rate configured before activateStream — and the open writes neither. The LO is
-// not written: the window was placed around the LO the device holds.
+// not written: the window was placed around the LO the device holds. The rate and the bandwidth are shared: every
+// channel of the stream runs at the one derivation's values.
 Result<void> SoapyDevice::apply_stream_settings() {
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if (!derived.ok) {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
   }
-  if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel, derived.rate); !set.has_value()) {
-    return std::unexpected(set.error());
-  }
-  if (!bandwidth_range.empty()) {
-    if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel, derived.bandwidth); !set.has_value()) {
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       return std::unexpected(set.error());
     }
+    if (!bandwidth_range.empty()) {
+      if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, derived.bandwidth); !set.has_value()) {
+        return std::unexpected(set.error());
+      }
+    }
   }
-  sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
-  bandwidth = sdr->get_bandwidth(soapysdr_rx, channel);
+  sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
+  bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
   return {};
 }
 
-// Sets up the RX stream on the current channel and activates it when asked; a rebuild while idle does not activate, so
-// an idle device stays idle.
+// Sets up the RX stream on the channels it runs on and activates it when asked; a rebuild while idle does not activate,
+// so an idle device stays idle.
 Result<void> SoapyDevice::setup_and_activate(bool activate) {
-  auto const handle = sdr->setup_stream(soapysdr_rx, stream_format, std::vector<std::size_t>{channel}, {{"skipCal", "true"}});
+  auto const handle = sdr->setup_stream(soapysdr_rx, stream_format, stream_channels(), {{"skipCal", "true"}});
   if (!handle.has_value()) {
     return std::unexpected(handle.error());
   }
@@ -164,10 +168,19 @@ Result<void> SoapyDevice::teardown_stream() {
   return {};
 }
 
+// The read's buffer list: one entry per stream channel — the CS16 buffer on the module's int16 path, the second
+// channel's float buffer when rf.mimo is on, and no second entry otherwise.
+std::array<void *, 2> SoapyDevice::read_buffers() {
+  void *const first = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
+  void *const second = mimo ? static_cast<void *>(read_buffer2.data()) : nullptr;
+  return {first, second};
+}
+
 // Re-sizes the read and FFT buffers and recomputes the window table and its coherent gain: only when the FFT size or
 // the window changes, never per block.
 void SoapyDevice::prepare_trace() {
   read_buffer.assign(read_block, std::complex<float>{});
+  read_buffer2.assign(mimo ? read_block : 0, std::complex<float>{}); // the second channel's block, when the stream runs on both
   if (cs16) {
     cs16_buffer.assign(2 * read_block, 0); // the module's CS16 read fills interleaved I/Q int16 pairs
   }
@@ -180,17 +193,23 @@ void SoapyDevice::prepare_trace() {
   window_gain = coefficient_sum;
 }
 
-// Clears the held and averaged state.
+// Clears the held and averaged state of every channel.
 void SoapyDevice::clear_trace_hold() {
-  max_hold.clear();
-  min_hold.clear();
-  power_ring.clear();
+  for (std::vector<double> &held : max_hold) {
+    held.clear();
+  }
+  for (std::vector<double> &held : min_hold) {
+    held.clear();
+  }
+  for (std::deque<std::vector<double>> &ring : power_ring) {
+    ring.clear();
+  }
 }
 
-// Runs the trace mode over one frame's detected points: max/min hold keep the running per-point extreme, the average
+// Runs the trace mode over one channel's detected points: max/min hold keep the running per-point extreme, the average
 // mode delivers the mean of the power of the last average_count frames. Hold and average restart with the settings
-// sequence.
-void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
+// sequence; the state is per channel, so the channels' frames do not mix.
+void SoapyDevice::apply_trace_mode(std::vector<float> &values, std::size_t slot) {
   if (held_sequence != settings_sequence) {
     held_sequence = settings_sequence;
     clear_trace_hold();
@@ -199,7 +218,7 @@ void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
     return;
   }
   if (trace_mode == "max_hold" || trace_mode == "min_hold") {
-    std::vector<double> &held = trace_mode == "max_hold" ? max_hold : min_hold;
+    std::vector<double> &held = trace_mode == "max_hold" ? max_hold[slot] : min_hold[slot];
     if (held.size() != values.size()) {
       held.assign(values.begin(), values.end()); // a point-count change restarts the hold
     } else {
@@ -212,32 +231,33 @@ void SoapyDevice::apply_trace_mode(std::vector<float> &values) {
       values[index] = static_cast<float>(held[index]);
     }
   } else if (trace_mode == "average") {
-    average_frame(values);
+    average_frame(values, slot);
   }
   // clear_write: the frame passes through.
 }
 
-// The average mode's frame: the power of every point, the mean over the last average_count frames' power, back to dBFS;
-// a point-count change restarts the ring.
-void SoapyDevice::average_frame(std::vector<float> &values) {
-  if (!power_ring.empty() && power_ring.front().size() != values.size()) {
-    power_ring.clear();
+// The average mode's frame of one channel: the power of every point, the mean over the last average_count frames'
+// power, back to dBFS; a point-count change restarts the ring.
+void SoapyDevice::average_frame(std::vector<float> &values, std::size_t slot) {
+  std::deque<std::vector<double>> &ring = power_ring[slot];
+  if (!ring.empty() && ring.front().size() != values.size()) {
+    ring.clear();
   }
   std::vector<double> power(values.size());
   for (std::size_t const index : iota(std::size_t{0}, values.size())) {
     power[index] = std::pow(10.0, static_cast<double>(values[index]) / 10.0);
   }
-  power_ring.push_back(std::move(power));
-  if (power_ring.size() > static_cast<std::size_t>(average_count)) {
-    power_ring.pop_front();
+  ring.push_back(std::move(power));
+  if (ring.size() > static_cast<std::size_t>(average_count)) {
+    ring.pop_front();
   }
   std::vector<double> mean(values.size(), 0.0);
-  for (std::vector<double> const &frame_power : power_ring) {
+  for (std::vector<double> const &frame_power : ring) {
     for (std::size_t const index : iota(std::size_t{0}, values.size())) {
       mean[index] += frame_power[index];
     }
   }
-  auto const frame_count = static_cast<double>(power_ring.size());
+  auto const frame_count = static_cast<double>(ring.size());
   for (std::size_t const index : iota(std::size_t{0}, values.size())) {
     values[index] = static_cast<float>(10.0 * std::log10(mean[index] / frame_count));
   }
@@ -256,12 +276,16 @@ Frame SoapyDevice::make_iq_frame(std::size_t count, bool gap) {
   frame.provenance = provenance_now();
   std::vector<std::complex<float>> samples(read_buffer.begin(), read_buffer.begin() + static_cast<long>(count));
   frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
+  if (mimo) {
+    std::vector<std::complex<float>> second(read_buffer2.begin(), read_buffer2.begin() + static_cast<long>(count));
+    frame.channels.push_back(Channel{.id = "rx[2]", .unit = "", .data = std::move(second)});
+  }
   return frame;
 }
 
-std::vector<float> SoapyDevice::trace_magnitude(std::size_t count) {
+std::vector<float> SoapyDevice::trace_magnitude(std::size_t count, std::span<std::complex<float> const> samples) {
   // The FFT of the block: window, radix-2, fft-shift, magnitude in dBFS. No allocation but the result's own.
-  std::copy_n(read_buffer.begin(), static_cast<long>(count), fft_buffer.begin());
+  std::copy_n(samples.begin(), static_cast<long>(count), fft_buffer.begin());
   apply_window(fft_buffer, window_coefficients);
   radix2_fft(fft_buffer);
   fft_shift(fft_buffer);
@@ -274,28 +298,39 @@ Frame SoapyDevice::make_trace_frame(std::size_t count, bool gap) {
   frame.settings_sequence = settings_sequence;
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time;
-  std::vector<float> magnitude = trace_magnitude(count);
   // The FFT is cropped to the sweep window: the frame's x axis is exactly start…stop, the window itself; a window that
-  // holds no bin centre — one narrower than a bin — delivers the single bin centre nearest start.
+  // holds no bin centre — one narrower than a bin — delivers the single bin centre nearest start. The crop is the one
+  // of the shared LO, so every channel's frame carries the same axis.
   double const start = center_hz - (span_hz / 2);
   double const stop = center_hz + (span_hz / 2);
   std::size_t first = 0;
-  std::size_t last = magnitude.size() - 1;
+  std::size_t last = 0;
   if (sample_rate > 0 && fft_size > 0) {
     CropIndices const crop = crop_indices(frequency, start, stop);
     first = crop.first;
     last = crop.last;
   }
-  std::vector<float> cropped(magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(last) + 1);
-  // The detector combines the cropped bins into the frame's points, and the trace mode acts on the whole frame.
-  std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), cropped.size());
-  std::vector<float> detected = detect_points(cropped, detector, point_count);
-  apply_trace_mode(detected);
+  // The detector combines the cropped bins into the frame's points, and the trace mode acts on the whole frame of each
+  // channel; the hold and the average state are per channel.
+  auto points_of = [&](std::span<std::complex<float> const> samples) {
+    std::vector<float> magnitude = trace_magnitude(count, samples);
+    std::size_t const crop_last = sample_rate > 0 && fft_size > 0 ? last : magnitude.size() - 1;
+    std::vector<float> cropped(magnitude.begin() + static_cast<long>(first), magnitude.begin() + static_cast<long>(crop_last) + 1);
+    std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), cropped.size());
+    return detect_points(cropped, detector, point_count);
+  };
+  std::vector<float> detected = points_of(read_buffer);
+  apply_trace_mode(detected, 0);
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(detected.size())}, .unit = "Hz"};
   frame.gap = gap;
   frame.overload = block_clipped; // the block reached full scale
   frame.provenance = provenance_now();
   frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
+  if (mimo) {
+    std::vector<float> second = points_of(read_buffer2);
+    apply_trace_mode(second, 1);
+    frame.channels.push_back(Channel{.id = "trace[2]", .unit = "dBFS", .data = std::move(second)});
+  }
   return frame;
 }
 
@@ -307,15 +342,19 @@ std::size_t SoapyDevice::zero_span_blocks() const {
   return std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(blocks)));
 }
 
-// One fresh block's delivery of the zero-span run: the level of the block's bin at the center frequency feeds the
-// sweep's envelope, and at the sweep's end the frame goes out: the envelope decimated to the points by the detector,
-// the trace mode over it, `x` in s from 0 to the sweep time.
+// One fresh block's delivery of the zero-span run: the level of the block's bin at the center frequency feeds each
+// channel's envelope, and at the sweep's end the frame goes out: every envelope decimated to the points by the
+// detector, the trace mode over each, `x` in s from 0 to the sweep time.
 void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) {
-  std::vector<float> magnitude = trace_magnitude(count);
   CropIndices const crop = crop_indices(frequency, center_hz, center_hz);
-  zero_span_levels.push_back(magnitude[crop.first]);
+  std::vector<float> magnitude = trace_magnitude(count, read_buffer);
+  zero_span_levels[0].push_back(magnitude[crop.first]);
+  if (mimo) {
+    std::vector<float> second = trace_magnitude(count, read_buffer2);
+    zero_span_levels[1].push_back(second[crop.first]);
+  }
   zero_span_gap = zero_span_gap || gap;
-  if (zero_span_levels.size() < zero_span_blocks()) {
+  if (zero_span_levels[0].size() < zero_span_blocks()) {
     return; // the sweep is not over yet
   }
   Frame frame;
@@ -324,17 +363,25 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) 
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(
                                     std::chrono::duration<double>(sweep_time_s));
-  std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), zero_span_levels.size());
-  std::vector<float> detected = detect_points(zero_span_levels, detector, point_count);
-  apply_trace_mode(detected);
-  frame.x = Axis{.points = Grid{.start = 0, .stop = sweep_time_s, .count = static_cast<std::uint32_t>(detected.size())},
+  std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), zero_span_levels[0].size());
+  std::size_t const channel_count = mimo ? 2 : 1;
+  std::size_t frame_points = 0;
+  for (std::size_t const slot : iota(std::size_t{0}, channel_count)) {
+    std::vector<float> detected = detect_points(zero_span_levels[slot], detector, point_count);
+    apply_trace_mode(detected, slot);
+    frame_points = detected.size();
+    frame.channels.push_back(
+        Channel{.id = "trace[" + std::to_string(slot + 1) + "]", .unit = "dBFS", .data = std::move(detected)});
+  }
+  frame.x = Axis{.points = Grid{.start = 0, .stop = sweep_time_s, .count = static_cast<std::uint32_t>(frame_points)},
                  .unit = "s"};
   frame.gap = zero_span_gap;
   frame.overload = zero_span_clipped; // any block of the sweep reached full scale
   frame.provenance = provenance_now();
-  frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   sink.frame(std::move(frame));
-  zero_span_levels.clear();
+  for (std::vector<float> &levels : zero_span_levels) {
+    levels.clear();
+  }
   zero_span_gap = false;
   zero_span_clipped = false;
 }
@@ -349,8 +396,8 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       dropped = true;
       return 0;
     }
-    void *const target = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
-    StreamRead const read = sdr->read_stream(stream, target, read_block, read_timeout_us);
+    std::array const buffs = read_buffers();
+    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block, read_timeout_us);
     if (read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
       continue; // no data yet or samples were lost: retry within the stop slices
     }
@@ -372,6 +419,9 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       }
     }
     block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
+    if (mimo) {
+      block_clipped = block_clipped || block_clips({read_buffer2.data(), count});
+    }
     bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
     if (stale) {
       continue; // this block still carries the settings before the write
@@ -413,10 +463,11 @@ SweepPlan SoapyDevice::sweep_plan() const {
                    .lo_dist = lo_dist};
 }
 
-// One step of the sweep: the LO placed outside the sub-window, below it when that is inside the range, else above it;
-// then the step's block read and its FFT, cropped to the sub-window and appended to the frame's bins — a sub-window
-// that holds no bin centre delivers the single bin centre nearest its start.
-Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Sink &sink, std::vector<float> &bins,
+// One step of the sweep: the LO placed outside the sub-window, below it when that is inside the range, else above it —
+// shared by every channel of the stream; then the step's block read and each channel's FFT, cropped to the sub-window
+// and appended to the frame's bins — a sub-window that holds no bin centre delivers the single bin centre nearest its
+// start.
+Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Sink &sink, std::vector<std::vector<float>> &bins,
                                      bool &dropped) {
   StopReason const step_stop = sink.stop_requested(); // the stop is seen between the steps
   if (step_stop != StopReason::none) {
@@ -430,8 +481,10 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   double const lo_hz = freq_bounds.has_value() && sub_start - plan.lo_dist >= freq_bounds->min
                            ? sub_start - plan.lo_dist
                            : sub_stop + plan.lo_dist;
-  if (auto const set = sdr->set_frequency(soapysdr_rx, channel, lo_hz); !set.has_value()) {
-    return std::unexpected(set.error());
+  for (std::size_t const channel_index : stream_channels()) {
+    if (auto const set = sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); !set.has_value()) {
+      return std::unexpected(set.error());
+    }
   }
   stale_before_ns = sdr->stream_time_ns(stream); // the blocks before this stream time carry the previous LO
   // The step's one block, dropping the stale samples and seeing the stop within the read.
@@ -446,14 +499,12 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   }
   auto const count = block.value();
   step_clipped = step_clipped || block_clipped; // the sweep's frame carries overload when any step's block clipped
-  std::copy_n(read_buffer.begin(), static_cast<long>(count), fft_buffer.begin());
-  apply_window(fft_buffer, window_coefficients);
-  radix2_fft(fft_buffer);
-  fft_shift(fft_buffer);
-  std::vector<float> const magnitude = magnitude_dbfs(fft_buffer, window_gain);
   CropIndices const crop = crop_indices(lo_hz, sub_start, sub_stop);
-  bins.insert(bins.end(), magnitude.begin() + static_cast<long>(crop.first),
-             magnitude.begin() + static_cast<long>(crop.last) + 1);
+  for (std::size_t const slot : iota(std::size_t{0}, bins.size())) {
+    std::vector<float> const magnitude = trace_magnitude(count, slot == 0 ? read_buffer : read_buffer2);
+    bins[slot].insert(bins[slot].end(), magnitude.begin() + static_cast<long>(crop.first),
+                      magnitude.begin() + static_cast<long>(crop.last) + 1);
+  }
   sink.report(static_cast<double>(step + 1) / static_cast<double>(plan.n_steps), "sweep"); // the sweep's progress
   return {};
 }
@@ -474,7 +525,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
       stale_before_ns = 0;
     }
     SweepPlan const plan = sweep_plan();
-    std::vector<float> bins;
+    std::vector<std::vector<float>> bins(stream_channels().size()); // one stitched bin vector per channel
     bool dropped = false;
     step_clipped = false; // the new sweep's own clipping
     for (std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
@@ -493,21 +544,28 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
   }
 }
 
-Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vector<float> bins) {
+Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins) {
   Frame frame;
   frame.stream = "trace";
   frame.settings_sequence = settings_sequence;
   frame.time = std::chrono::system_clock::now();
   frame.time_start = frame.time;
-  // The detector combines the stitched bins into the frame's points, and the trace mode acts on the whole frame.
-  std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), bins.size());
-  std::vector<float> detected = detect_points(bins, detector, point_count);
-  apply_trace_mode(detected);
-  frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(detected.size())}, .unit = "Hz"};
+  // The detector combines each channel's stitched bins into the frame's points, and the trace mode acts on the whole
+  // frame of each channel; the hold and the average state are per channel.
+  std::size_t frame_points = 0;
+  for (auto const &[slot, slot_bins] : enumerate(bins)) {
+    auto const index = static_cast<std::size_t>(slot); // the enumerate index is signed; the slots are unsigned
+    std::size_t const point_count = std::min<std::size_t>(static_cast<std::size_t>(points), slot_bins.size());
+    std::vector<float> detected = detect_points(slot_bins, detector, point_count);
+    apply_trace_mode(detected, index);
+    frame_points = detected.size();
+    frame.channels.push_back(
+        Channel{.id = "trace[" + std::to_string(index + 1) + "]", .unit = "dBFS", .data = std::move(detected)});
+  }
+  frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(frame_points)}, .unit = "Hz"};
   frame.gap = false;
   frame.overload = step_clipped; // any step's block reached full scale
   frame.provenance = provenance_now();
-  frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBFS", .data = std::move(detected)});
   return frame;
 }
 
@@ -527,6 +585,9 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
     }
   }
   block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
+  if (mimo) {
+    block_clipped = block_clipped || block_clips({read_buffer2.data(), count});
+  }
   double const block_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
   long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
   bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
@@ -599,12 +660,14 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
       last_trace_s = -trace_min_interval_s;
       have_stream_time = false; // the restarted run has a clock of its own
       provenance_valid = false;
-      zero_span_levels.clear(); // the zero-span sweep restarts with the run
+      for (std::vector<float> &levels : zero_span_levels) {
+        levels.clear(); // the zero-span sweep restarts with the run
+      }
       zero_span_gap = false;
       zero_span_clipped = false;
     }
-    void *const read_target = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
-    StreamRead const read = sdr->read_stream(stream, read_target, read_block, read_timeout_us);
+    std::array const buffs = read_buffers();
+    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block, read_timeout_us);
     if (read.result == soapysdr_overflow) {
       // Samples were lost before the next block: mark it gap and skip one block of iq time; the stream clock is
       // re-baselined, so the jump check does not count the same loss a second time.

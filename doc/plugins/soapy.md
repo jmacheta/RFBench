@@ -60,8 +60,9 @@ The methods the plugin uses (all with `direction = SOAPY_SDR_RX`):
 - get/set: `get_frequency`/`set_frequency`, `get_sample_rate`/`set_sample_rate`, `get_bandwidth`/`set_bandwidth`,
   `get_gain`/`set_gain` (overall and per element), `get_antenna`/`set_antenna`; the setters return `device::Result<void>`
   so a SoapySDR exception never escapes (§2a);
-- stream: `setup_stream(direction, format, channels, kwargs)`, `activate_stream`, `deactivate_stream`, `read_stream` (its
-  `StreamRead` carries the SoapySDR result, `flags` and `time_ns`), `stream_time_ns`, `close_stream`;
+- stream: `setup_stream(direction, format, channels, kwargs)`, `activate_stream`, `deactivate_stream`, `read_stream` (a
+  buffer list — one buffer per stream channel, as SoapySDR's `readStream` takes; its `StreamRead` carries the SoapySDR
+  result, `flags` and `time_ns`), `stream_time_ns`, `close_stream`;
 - frontend corrections (§4): `has_dc_offset_mode`/`get_dc_offset_mode`/`set_dc_offset_mode`,
   `has_dc_offset`/`get_dc_offset`/`set_dc_offset` and `has_iq_balance`/`get_iq_balance`/`set_iq_balance` (the offsets
   and balances are `std::complex<double>`, as SoapySDR carries them);
@@ -102,8 +103,8 @@ triggers one and none drives the TX path (§6c).
 
 **The `calibrate_rx` action.** The streams keep `skipCal=true` — no calibration runs at open or at a stream
 activation — but the user can start one explicitly: the action `calibrate_rx` (Lime only, §4) writes the setting
-`CALIBRATE_RX` on the current RX channel (`writeSetting(SOAPY_SDR_RX, channel, "CALIBRATE_RX", bw)`,
-SoapyLMS7/Settings.cpp:1026-1034), which calls `lms7Device->Calibrate(false, channel, bw, 0)`; `bw` is the current
+`CALIBRATE_RX` on every channel of the stream — both when `rf.mimo` is on (§4) (`writeSetting(SOAPY_SDR_RX, channel,
+"CALIBRATE_RX", bw)`, SoapyLMS7/Settings.cpp:1026-1034), which calls `lms7Device->Calibrate(false, channel, bw, 0)`; `bw` is the current
 `rf.bandwidth` clamped into the `CALIBRATE` setting's range 2.5–120 MHz (SoapyLMS7/Settings.cpp:976-979; the floor is
 the one `activateStream` itself uses, Streaming.cpp:249).
 Whether the calibration emits on a TX port: the SoapyLMS7 sources only show the call into the LimeSuite core, whose
@@ -134,7 +135,8 @@ the wire format of the RX stream the driver uses (§6d); the default is the form
 5. Read every setting back (§4); the settings sequence starts at 1; `Schema::device_label` is `<name> <serial>`.
 
 The open sets up no stream: the first `acquire` writes the rate and the bandwidth the window derives and runs
-`setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})` + `activate_stream` (§2b, §3) — SoapyLMS7 needs
+`setup_stream(SOAPY_SDR_RX, stream_format, {channel}, {skipCal: "true"})` — the channel set `{0, 1}` when `rf.mimo` is on
+(§4) — + `activate_stream` (§2b, §3) — SoapyLMS7 needs
 the rate configured before `activateStream` — and the read block is the FFT size (§3); buffers are allocated there.
 
 `open` reports `busy_until` around the whole initialize and checks `progress.stop_requested()` at the start, so a hung open
@@ -171,6 +173,17 @@ The device measures one RX stream; the plugin delivers it as two streams from th
   combined by the detector into the P points of the frame, `P = min(sweep.points, M)` (§3, the trace settings). In zero span
   the frame is the sweep's envelope at the center instead: `x` = `Grid{0, sweep_time, P}` in `s` (§3b step 7).
 
+**`rf.mimo`: both RX channels as one stream.** On the Lime with two RX channels (§4), `rf.mimo` runs the RX stream on
+channels {0, 1} at once: every frame carries both channels — the `iq` stream `rx[1]` and `rx[2]`, the `trace` stream
+`trace[1]` and `trace[2]` — one FFT per channel on the same grid and window, with the same averaging settings and the
+hold and average state per channel. The LO, the rate and the bandwidth are shared: one derivation writes them to both
+channels and reads them back from the first. `gain`, `gain.<element>`, `antenna`, the DC/IQ corrections and
+`calibrate_rx` are written to both channels and read back from both; when the two read-backs differ, the result is
+`coerced` and carries the first channel's value. `channel` is ignored while it is on: a write is `rejected` with the
+reason. The wide window sweeps in steps as well: each step writes its LO to both channels and reads both (§3b step 8).
+Toggling it rebuilds the stream the way a `channel` write does (§2c step 4) and sets `schema_changed`. Not yet verified
+on the device.
+
 **Overload.** A block whose |I| or |Q| reaches 0.99 of full scale in the converted float buffer clips the ADC: the
 `iq` and `trace` frames made from that block, and — when any block of a zero-span sweep or of a stepped sweep clipped —
 that sweep's frame, carry `overload` (device model §6; the web UI's OVLD badge, webui.md). The check runs on the buffer
@@ -182,8 +195,8 @@ input, so the layer-2 input warning (device model §5) does not act on them; `ma
 ~50 ms); deliver the `iq` frame; when the stream time has moved on by at least 1/30 s since the last trace frame, window, FFT
 and deliver the `trace` frame. **The trace stream runs at most 30 frames per second of stream time** (`trace_min_interval_s`):
 a fast `iq` rate would otherwise deliver thousands of FFTs per second that no consumer reads; the `iq` frames stay complete.
-`read_stream` into a buffer the plugin reuses across frames; the frame carries its own copy (the runner keeps frames as
-`shared_ptr`). The window's coefficients and their coherent gain are computed when the FFT size or the window changes, never
+`read_stream` into the buffers the plugin reuses across frames — one per stream channel, two when `rf.mimo` is on (§3);
+the frame carries its own copy (the runner keeps frames as `shared_ptr`). The window's coefficients and their coherent gain are computed when the FFT size or the window changes, never
 per block, and the provenance is built once per settings sequence.
 
 **Wide windows are swept in steps.** A window wider than one capture (§3b step 8) is swept in LO steps and stitched
@@ -249,7 +262,7 @@ restarts (§3, the trace settings).
 
 | | Per open | Per write | Per frame (`acquire`) | Per poll (`acquire`, §4.3) |
 | --- | --- | --- | --- | --- |
-| Calls | identity, channels, the ranges and lists (§2c steps 1–3); the sensor lists and their info; the libiio attribute probes of §6f; the corrections, the clocking and the settings the schema carries (`getDCOffsetMode`, `getDCOffset`, `getIQBalance`, `getClockSource`, `getReferenceClockRate`, `getMasterClockRate`, `readSetting(OVERSAMPLING)`, `readSetting(ENABLE_GFIR_LPF)`, `getGainMode` or the libiio `gain_control_mode`, the libiio `xo_correction` and `rssi`); the current frequency, replacing one outside its range with 100 MHz, and the host-side placement of the default window (§2c step 4); the read-back of every setting (§2c step 5: gain, the gain elements, the rate, the bandwidth, the antenna, and the values read above). Open writes nothing (§2c). | one Set per entry that needs a device call: a `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth` or either `.auto` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `rf.oversampling` and `rf.gfir` are applied after that derivation in the same write (the ratio and the LPF follow the rate): `write_device_setting(OVERSAMPLING)` — the module re-applies the rate with the new ratio — and `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF`, each read back; `gain`, `gain.<element>` and `antenna` write one Set and read it back each; `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `rf.iq_tracking`, `agc.mode`, `rf.freq_correction` write their device call (SoapySDR or libiio, §4) and read the value back; `clock.source` and `clock.reference_rate` write one Set and read it back; one `readStreamStatus` when a derivation-triggering, gain, antenna or receive-chain write applied (the derivation moves the LO), to date the stale samples (§3) — a rate or oversampling write needs none, the module restarting its own stream; `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel changed and applied; the read-only results (`rf.frequency`, `trace.fft_size`, `clock.master_rate`, the sensors, `info.*`) are never written | the first `acquire` after open — and each re-activation after `idle` — also writes the rate and the bandwidth the window holds (the derived ones, or the fixed ones when an auto is off, §3b step 4); the first one also sets up and activates the stream (§2c); then one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`) per block; the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO (`setFrequency`), drops the stale samples and reads one block, and the whole sweep delivers one trace frame | at most one read of every sensor per second of host clock (`sensor_poll_interval_s`, §4): `readSensor` per global and per channel sensor; the values that differ from the plugin's cache go to `Sink::changed` (device model §4.3) — no settings sequence rises (the sensors are not `shapes_data`) |
+| Calls | identity, channels, the ranges and lists (§2c steps 1–3); the sensor lists and their info; the libiio attribute probes of §6f; the corrections, the clocking and the settings the schema carries (`getDCOffsetMode`, `getDCOffset`, `getIQBalance`, `getClockSource`, `getReferenceClockRate`, `getMasterClockRate`, `readSetting(OVERSAMPLING)`, `readSetting(ENABLE_GFIR_LPF)`, `getGainMode` or the libiio `gain_control_mode`, the libiio `xo_correction` and `rssi`); the current frequency, replacing one outside its range with 100 MHz, and the host-side placement of the default window (§2c step 4); the read-back of every setting (§2c step 5: gain, the gain elements, the rate, the bandwidth, the antenna, and the values read above). Open writes nothing (§2c). | one Set per entry that needs a device call: a `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth` or either `.auto` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `rf.oversampling` and `rf.gfir` are applied after that derivation in the same write (the ratio and the LPF follow the rate): `write_device_setting(OVERSAMPLING)` — the module re-applies the rate with the new ratio — and `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF`, each read back; `gain`, `gain.<element>` and `antenna` write one Set and read it back each — with `rf.mimo` on, to both channels and read back from both, as the Lime's DC/IQ corrections are (§4); `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `rf.iq_tracking`, `agc.mode`, `rf.freq_correction` write their device call (SoapySDR or libiio, §4) and read the value back; `clock.source` and `clock.reference_rate` write one Set and read it back; one `readStreamStatus` when a derivation-triggering, gain, antenna or receive-chain write applied (the derivation moves the LO), to date the stale samples (§3) — a rate or oversampling write needs none, the module restarting its own stream; `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel or `rf.mimo` changed and applied; the read-only results (`rf.frequency`, `trace.fft_size`, `clock.master_rate`, the sensors, `info.*`) are never written | the first `acquire` after open — and each re-activation after `idle` — also writes the rate and the bandwidth the window holds (the derived ones, or the fixed ones when an auto is off, §3b step 4); the first one also sets up and activates the stream (§2c); then one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`) per block; the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO to every channel of the stream (`setFrequency`), drops the stale samples and reads one block per channel, and the whole sweep delivers one trace frame | at most one read of every sensor per second of host clock (`sensor_poll_interval_s`, §4): `readSensor` per global and per channel sensor; the values that differ from the plugin's cache go to `Sink::changed` (device model §4.3) — no settings sequence rises (the sensors are not `shapes_data`) |
 | Audit | Every read answers a value the schema carries and the device holds; the libiio probes decide which parameters exist (§6f), so no parameter is offered that the device cannot answer. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. The libiio writes are the device's own attributes — the read-back is the attribute itself. | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side; in a stepped sweep each `setFrequency` moves the LO to the next sub-window, so it is needed too. | The sensors are the device's live status; the poll is the rate §4.3 leaves to the plugin, one second — fast enough to see a lock flag drop, slow enough that the SPI reads of the LMS7002M do not load the runner thread. |
 
 ### 3b. The sweep window: LO placement and derivation
@@ -354,8 +367,9 @@ open places the default window around the LO it reads and writes nothing):
    `sub_stop + lo_dist` when that is outside the device's frequency range — so no step's DC spike, images or near-LO biased
    floor land in its sub-window. The plutosdr's 8 MS/s step rate gives `0.8 · 8 MHz / 2 = 3.2 MHz < 6 MHz`, so it keeps the
    ordinary guard. Every step uses the same rate, bandwidth and FFT size, so every bin is equally wide.
-   Per step the plugin writes `setFrequency(lo)`, drops the stale samples as §3 does after a frequency write, reads one
-   block, windows, FFTs, crops it to the sub-window and places the bins into the frame. The frame is one trace frame per
+   Per step the plugin writes `setFrequency(lo)` to every channel of the stream, drops the stale samples as §3 does after
+   a frequency write, reads one block per channel, windows, FFTs, crops each to the sub-window and places its bins into
+   the frame — with `rf.mimo` on the stitched frame carries both channels (§3). The frame is one trace frame per
    full sweep, `x` = `Grid{start, stop, P}` as in step 7, unit dBFS. Its total points are capped by `max_trace_points` =
    32768: an `rbw` that would give more is `coerced` up to the smallest RBW that fits, read back as a number. The `iq`
    stream delivers no frames while the window is stepped (§3); `rf.frequency` reads back the first step's LO, and
@@ -386,6 +400,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `rf.sample_rate.auto` | boolean | | rw | no | | plugin copy / plugin copy; on (the default): the derivation picks the rate; a `rf.sample_rate` write turns it off (§3b step 4) | both |
 | `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` (the plutosdr's discrete list, one range per value) | rw | yes | | `getBandwidth` / `setBandwidth` while `rf.bandwidth.auto` is off; the rate-following value while it is on (§3b step 4) | both |
 | `rf.bandwidth.auto` | boolean | | rw | no | | plugin copy / plugin copy | both |
+| `rf.mimo` | boolean | | rw | yes | | plugin copy / the toggle rebuilds the stream on both channels or back to the one (§3, the rule below) | Lime only |
 | `rf.oversampling` | integer | allowed 0 (auto), 1, 2, 4, 8, 16, 32 | rw | yes | | `read_device_setting(OVERSAMPLING)` / `write_device_setting(OVERSAMPLING)`; the module re-applies the rate with the new ratio on channel 0 only (SoapyLMS7/Settings.cpp:942-949), so on another channel the new ratio shows in the next derivation's read-back | Lime only |
 | `rf.gfir` | boolean | | rw | yes | | `read_setting(RX, ch, ENABLE_GFIR_LPF)` (≥ 0 is on) / `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF` | Lime only |
 | `rf.dc_offset_mode` | boolean | | rw | yes | | Lime `getDCOffsetMode`/`setDCOffsetMode`; the LibreSDR would use the libiio `bb_dc_offset_tracking_en` + `rf_dc_offset_tracking_en`, but the bench (2026-12-14) found the firmware does not carry them, so the row is absent on it (§7) | Lime only |
@@ -405,17 +420,17 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `status.adm1177_current0`, `status.adm1177_voltage0` | real, A / V | | r | no | | the adm1177 sensors | LibreSDR |
 | `status.ad9361_phy_voltage2` | real, V | | r | no | | the AD9361's own voltage sensor the module lists | LibreSDR |
 | `info.hw_serial`, `info.fw_version` | text | | r | no | | the `hardware_info` keys the module's `getHardwareInfo` carries from the libiio context (PlutoSDR_Settings.cpp:102-107) | LibreSDR |
-| `gain` | real, dB | `getGainRange(RX)` (overall) | rw | yes | | `getGain` / `setGain` (overall) | both |
-| `gain.<element>` | real, dB | `getGainRange(RX, element)`, one per `listGains(RX)` | rw | yes | | `getGain(element)` / `setGain(element)` | both |
-| `antenna` | choice | `listAntennas(RX)` | rw | yes | | `getAntenna` / `setAntenna` | both |
-| `channel` | integer | 0 to `numChannels(RX)−1`, default 0 | rw | yes | | the channel in use / re-setup on it | both |
+| `gain` | real, dB | `getGainRange(RX)` (overall) | rw | yes | | `getGain` / `setGain` (overall; both channels with `rf.mimo` on, the rule below) | both |
+| `gain.<element>` | real, dB | `getGainRange(RX, element)`, one per `listGains(RX)` | rw | yes | | `getGain(element)` / `setGain(element)`; both channels with `rf.mimo` on | both |
+| `antenna` | choice | `listAntennas(RX)` | rw | yes | | `getAntenna` / `setAntenna`; both channels with `rf.mimo` on | both |
+| `channel` | integer | 0 to `numChannels(RX)−1`, default 0 | rw | yes | | the channel in use / re-setup on it; `rejected` while `rf.mimo` is on (the rule below) | both |
 | `trace.fft_size` | integer | powers of two 256–16384 | r | yes | | plugin copy / — (derived from the RBW, §3b step 5) | both |
 | `trace.window` | choice | `rectangle`, `hann`, `blackman_harris`, default `rectangle` | rw | yes | | plugin copy / plugin copy | both |
 | `max_input_level` | real, dBm | 10 for the `lime` driver, 2.5 for `plutosdr`; absent for any other driver | r | no | `device.max_input_level` | the driver the device was opened with: the LimeSDR-USB's "Max. Safe Rx Input Power: 10 dBm (absolute maximum)" (MyriadRF LimeSDR-USB docs); the AD9361 data sheet Rev. D, Absolute Maximum Ratings, "RF Inputs (Peak Power) 2.5 dBm" (the AD9363 shares the RX front end) | both |
 | `info.driver`, `info.hardware`, `info.serial`, `info.name` | text | | r | no | | `getDriverKey`, `getHardwareKey`, `hardware_info` at open | both |
-| stream `iq` | iq; channel `rx[1]`, complex vs s | | | | | `read_stream` | both |
-| stream `trace` | trace; channel `trace[1]`, dBFS vs Hz | | | | | FFT of `read_stream` | both |
-| action `calibrate_rx` | label "Calibrate RX", no arguments, not cancellable | | | | | `write_setting(RX, ch, CALIBRATE_RX, bw)`, `bw` the current `rf.bandwidth` clamped to 2.5–120 MHz (§2b) | Lime only |
+| stream `iq` | iq; channel `rx[1]` — `rx[1]`, `rx[2]` with `rf.mimo` on — complex vs s | | | | | `read_stream` | both |
+| stream `trace` | trace; channel `trace[1]` — `trace[1]`, `trace[2]` with `rf.mimo` on — dBFS vs Hz | | | | | FFT of `read_stream` | both |
+| action `calibrate_rx` | label "Calibrate RX", no arguments, not cancellable | | | | | `write_setting(RX, ch, CALIBRATE_RX, bw)` on every channel of the stream, `bw` the current `rf.bandwidth` clamped to 2.5–120 MHz (§2b) | Lime only |
 
 Rules of the rows:
 
@@ -439,7 +454,15 @@ Rules of the rows:
   up on the new channel (§2c step 4); the stream's channel set stays `rx[1]`, so no schema change. The new channel's ranges,
   gain elements and antennas are re-read and the schema rebuilt, so a multi-channel device with per-channel differences is
   correct on the new channel; the derivation of §3b runs again, so the window the plugin holds is placed on the new channel
-  too.
+  too. A write is `rejected` while `rf.mimo` is on: the channel is ignored.
+- **`rf.mimo`.** A boolean, offered on the Lime with two RX channels (`numChannels(RX) ≥ 2`) only — the LibreSDR reports
+  one channel and carries no such row. On, the RX stream runs on channels {0, 1} as one stream and every frame carries
+  both channels (§3). The LO, the rate and the bandwidth are shared: one derivation writes them to both channels and
+  reads them back from the first. A write toggles it: the stream is rebuilt the way a `channel` write rebuilds it
+  (§2c step 4), the schema's stream rows follow, and `schema_changed` is set. `gain`, `gain.<element>`, `antenna`, the
+  DC/IQ corrections and `calibrate_rx` are written to both channels and read back from both; when the two read-backs
+  differ, the result is `coerced` and carries the first channel's value. The row is `shapes_data`: a toggle rises the
+  settings sequence and restarts the `iq` run. Not yet verified on the device.
 - **Read-only.** A write to an `info.*` id, to a derived value (`rf.frequency`, `trace.fft_size`), to `clock.master_rate`,
   to `rf.rssi` or to any `status.*` sensor is `rejected` "read-only"; the schema marks them `access: read`.
 - **The autos (device model §5).** `rf.sample_rate.auto` and `rf.bandwidth.auto` are booleans with `auto_of` on
@@ -475,8 +498,7 @@ Rules of the rows:
 - **Consciously not offered.** LimeSDR: test signals (the SoapyLMS7 settings `RXTSP_CONST`, `TSP_CONST`, `RXTSG_NCO`,
   `TXTSG_NCO` — factory/test tones, unverified), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the
   host), register access (`writeRegister`, `readRegister` — debug), GPIO (board hardware-specific), hardware time
-  (`hasHardwareTime`, `getHardwareTime` — stream timestamps for sync), MIMO (both RX channels at once — the plugin runs
-  one channel at a time through `channel`). LibreSDR: RX FIR decimation filters (set inside libad9361 by
+  (`hasHardwareTime`, `getHardwareTime` — stream timestamps for sync). LibreSDR: RX FIR decimation filters (set inside libad9361 by
   `setSampleRate`), antenna/port select (the module offers the single `A_BALANCED` choice; the AD9363's other inputs are
   unreachable through it), loopback/BIST (`loopback`, `bist_*`, unverified — self test; the TX is open, so a safe
   self-check), external clock (hardware only, not in the module), second RX channel (the module reports one channel).
@@ -484,8 +506,8 @@ Rules of the rows:
 ## 5. Tests
 
 - Unit tests (`rfbench_ut_soapy`, suite `Soapy`) run on the fake of the `Soapy` interface (`tests/fake_soapy.hpp`) through
-  `open_soapy` with the fake injected: ranges, settings and stream samples are scripted and every call (with its direction) is
-  logged. No SoapySDR and no hardware, except `TheSoapyModuleLoads`, which loads the built module and lets its discovery
+  `open_soapy` with the fake injected: ranges, settings and stream samples are scripted and every call (with its direction
+  and, where it takes one, its channel) is logged. No SoapySDR and no hardware, except `TheSoapyModuleLoads`, which loads the built module and lets its discovery
   enumerate the drivers in the list (it only checks that enumeration does not fail). The plutosdr unit tests run on the
   fake's Pluto-like script and the driver's fake enumeration (§6e).
 - Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, `TIMEOUT` per test; skipped unless
@@ -664,6 +686,33 @@ The receive controls (§3b step 4, §4), on the fake:
   every stream with `skipCal=true`); `rf.sample_rate` and `rf.bandwidth` are settings, not in the read-only list (§4);
   `rf.frequency` and `trace.fft_size` are rejected.
 
+MIMO (§3, the `rf.mimo` rule of §4), on the Lime fake:
+
+- `ASoapyMimoIsOfferedOnlyOnATwoChannelLime` (the parameter is offered on the Lime with two RX channels and absent on a
+  one-channel fake and on the LibreSDR's; the offered one is a boolean reading back false).
+- `ASoapyMimoWriteSetsTheStreamUpOnBothChannels` (the toggle sets the stream up on {0, 1} in the wire format with
+  `skipCal=true`, the schema's streams carry `rx[1]`/`rx[2]` and `trace[1]`/`trace[2]` in order, and the write reports
+  `schema_changed`).
+- `ASoapyMimoFramesCarryBothChannelTones` (the `iq` frame's `rx[1]` and `rx[2]` hold each channel's tone sample for
+  sample, and the `trace` frame's `trace[1]` and `trace[2]` peak at each tone's bin at the level its amplitude gives).
+- `ASoapyMimoWritesGainAndAntennaToBothChannels` (the gain, its element and the antenna are written to both channels
+  and read back `applied` with the value).
+- `ASoapyMimoReportsCoercedWhenTheChannelReadBacksDiffer` (the second channel answering another gain or antenna makes
+  the write `coerced` and carries the first channel's read-back).
+- `ASoapyMimoWritesTheCorrectionsToBothChannels` (the DC offset mode, the DC offset and the IQ balance are written to
+  both channels and read back).
+- `ASoapyMimoRejectsChannelWrites` (a `channel` write while it is on is `rejected` with the reason and rebuilds nothing;
+  the channel reads back as the plugin holds it).
+- `ASoapyMimoToggleRebuildsTheStream` (the toggle deactivates, closes and sets the stream up again — activating when it
+  runs — and sets `schema_changed`; toggling back leaves the single channel).
+- `ASoapyMimoSteppedSweepDeliversBothChannels` (the wide window in MIMO: each step reads both channels and the stitched
+  frame carries `trace[1]` and `trace[2]`, each at its tone's bin).
+- `ASoapyMimoZeroSpanFrameCarriesBothChannels` (the zero-span frame carries both channels' envelopes on the same time
+  axis, each at the level its tone's amplitude gives).
+- `ASoapyMimoHoldsEachChannelSeparately` (with max hold on, each channel's frame keeps its own tone's peak and holds no
+  peak of the other channel's).
+- `ASoapyMimoCalibrateRxWritesBothChannels` (`calibrate_rx` writes `CALIBRATE_RX` on both channels while it is on).
+
 ### Hardware tests
 
 The basic tier (label `hardware`) needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message
@@ -692,6 +741,7 @@ assertions still hold but the measured throughput says nothing about the device.
 | `ALimeSdrReadsBackEveryReceiveControl` | basic | writes each writable receive-control setting — `rf.sample_rate.auto` off and a fixed `rf.sample_rate`, then a window wider than the fixed rate holds (the span coercion of §3b step 4, read back `coerced`), a fixed `rf.bandwidth`, the `rf.oversampling` ratios the chip accepts at the fixed rate (0–16; ratio 32 needs a 640 MHz master clock and is `rejected`, recorded and written back to 0 — §7), `rf.gfir` on and off, `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `clock.source`, `clock.reference_rate` — reads each back `applied` or `coerced`, never `rejected`, and restores the start state at the end and on failure (the fixture); after each change one `trace` frame arrives with the right shape (its x axis exactly the window, its levels finite dBFS); prints the coercions and the read-only `clock.master_rate` |
 | `ALimeSdrStatusSensorsAreRead` | basic | reads `status.clock_locked`, `status.temperature` (the `lms7_temp` sensor) and `status.lo_locked` and prints the values and their units; read-only, nothing to restore |
 | `ALimeSdrDcOffsetModeChangesTheCentreBin` | `hardware_rf`, `lime_fm_antenna` | the DC component of the `iq` stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured with `rf.dc_offset_mode` on and off over ~1 s each: the test asserts the mode-off bin is at least 5× the mode-on one, the tolerance below the 57× the bench measured (§7); the antenna on `LNAW` carries the bench's stations, the spike is the chip's own LO leakage |
+| `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on (the same gain and antenna port written to both channels): every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s), and the two channels' terminated-input noise floors agree within 6 dB — no external signal and no assertion on what the RF input sees; **not yet run on the device** |
 
 ### Bench measurements
 

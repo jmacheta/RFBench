@@ -152,7 +152,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     stale_before_ns = sdr->stream_time_ns(stream);
   }
 
-  report_changes(report, before, state.channel_changed);
+  report_changes(report, before, state.channel_changed || state.mimo_changed);
   return report;
 }
 
@@ -229,6 +229,9 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   }
   if (id == "antenna") {
     return write_antenna(value, state);
+  }
+  if (id == "rf.mimo") {
+    return write_mimo(value, state);
   }
   if (id == "channel") {
     return write_channel(value, state);
@@ -348,8 +351,9 @@ WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   return result;
 }
 
-// The write of the overall gain: clamped into the device's range, set, and read back — the read-back decides applied or
-// coerced.
+// The write of the overall gain: clamped into the device's range, set on every channel of the stream, and read back
+// from all of them — the first channel's read-back decides applied or coerced, and the channels that read back
+// differently make it coerced.
 WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "gain";
@@ -359,21 +363,30 @@ WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
     result.message = "not a number";
     return result;
   }
-  if (auto const set = sdr->set_gain(soapysdr_rx, channel, std::clamp(*number, gain_range.min, gain_range.max));
-      !set.has_value()) {
-    result.outcome = Outcome::rejected;
-    result.message = set.error().message;
-    return result;
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(*number, gain_range.min, gain_range.max)); !set.has_value()) {
+      result.outcome = Outcome::rejected;
+      result.message = set.error().message;
+      return result;
+    }
   }
-  gain = sdr->get_gain(soapysdr_rx, channel);
-  result.outcome = std::abs(gain - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
+  gain = sdr->get_gain(soapysdr_rx, channels.front());
+  bool channels_agree = true;
+  if (mimo) {
+    for (std::size_t const channel_index : channels) {
+      channels_agree = channels_agree && values_equal(sdr->get_gain(soapysdr_rx, channel_index), gain);
+    }
+  }
+  result.outcome = channels_agree && std::abs(gain - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
   result.value = Value{gain};
   state.settings_moved = true;
   return result;
 }
 
 // The write of one gain element: its id maps to the device's element name, the request is clamped into the element's
-// range, set, and read back — the read-back decides applied or coerced.
+// range, set on every channel of the stream, and read back from all of them — the first channel's read-back decides
+// applied or coerced, and the channels that read back differently make it coerced.
 WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = id;
@@ -393,22 +406,32 @@ WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, Wr
     result.message = "not a number";
     return result;
   }
-  if (auto const set = sdr->set_gain(soapysdr_rx, channel, *element, std::clamp(*number, bounds.min, bounds.max));
-      !set.has_value()) {
-    // A gain outside the element's range is coerced to the nearest limit
-    result.outcome = Outcome::rejected;
-    result.message = set.error().message;
-    return result;
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_gain(soapysdr_rx, channel_index, *element, std::clamp(*number, bounds.min, bounds.max)); !set.has_value()) {
+      // A gain outside the element's range is coerced to the nearest limit
+      result.outcome = Outcome::rejected;
+      result.message = set.error().message;
+      return result;
+    }
   }
-  element_gains[*element] = sdr->get_gain(soapysdr_rx, channel, *element);
-  result.outcome = std::abs(element_gains[*element] - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
+  element_gains[*element] = sdr->get_gain(soapysdr_rx, channels.front(), *element);
+  bool channels_agree = true;
+  if (mimo) {
+    for (std::size_t const channel_index : channels) {
+      channels_agree = channels_agree && values_equal(sdr->get_gain(soapysdr_rx, channel_index, *element), element_gains[*element]);
+    }
+  }
+  result.outcome =
+      channels_agree && std::abs(element_gains[*element] - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
   result.value = Value{element_gains[*element]};
   state.settings_moved = true;
   return result;
 }
 
-// The write of the antenna: the choice id maps to the device's antenna name, is set, and read back — the read-back
-// decides applied or coerced, not the request alone.
+// The write of the antenna: the choice id maps to the device's antenna name, is set on every channel of the stream, and
+// read back from all of them — the first channel's read-back decides applied or coerced, not the request alone, and
+// the channels that read back differently make it coerced.
 WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "antenna";
@@ -418,24 +441,64 @@ WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
     result.message = "not one of the antennas";
     return result;
   }
-  if (auto const set = sdr->set_antenna(soapysdr_rx, channel, antenna_id_to_name[*text]); !set.has_value()) {
-    result.outcome = Outcome::rejected;
-    result.message = set.error().message;
-    return result;
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_antenna(soapysdr_rx, channel_index, antenna_id_to_name[*text]); !set.has_value()) {
+      result.outcome = Outcome::rejected;
+      result.message = set.error().message;
+      return result;
+    }
   }
-  antenna = sdr->get_antenna(soapysdr_rx, channel);
+  antenna = sdr->get_antenna(soapysdr_rx, channels.front());
+  bool channels_agree = true;
+  if (mimo) {
+    for (std::size_t const channel_index : channels) {
+      channels_agree = channels_agree && sdr->get_antenna(soapysdr_rx, channel_index) == antenna;
+    }
+  }
   auto const found = antenna_name_to_id.find(antenna);
-  result.outcome = found != antenna_name_to_id.end() && found->second == *text ? Outcome::applied : Outcome::coerced;
+  result.outcome =
+      channels_agree && found != antenna_name_to_id.end() && found->second == *text ? Outcome::applied : Outcome::coerced;
   result.value = found != antenna_name_to_id.end() ? Value{found->second} : Value{}; // as value_of reports it
   state.settings_moved = true;
   return result;
 }
 
+// The write of rf.mimo: the toggle rebuilds the stream on both channels or back to the one, like a channel write; a
+// write of the value the stream already runs reads back applied and rebuilds nothing.
+Result<WriteResult> SoapyDevice::write_mimo(Value const &value, WriteState &state) {
+  WriteResult result;
+  result.id = "rf.mimo";
+  auto const *const boolean = std::get_if<bool>(&value);
+  if (boolean == nullptr) {
+    result.outcome = Outcome::rejected;
+    result.message = "not a boolean";
+    return result;
+  }
+  result.outcome = Outcome::applied;
+  result.value = Value{*boolean};
+  if (*boolean == mimo) {
+    return result;
+  }
+  mimo = *boolean;
+  if (auto const rebuilt = rebuild_stream(); !rebuilt.has_value()) {
+    return std::unexpected(rebuilt.error());
+  }
+  state.mimo_changed = true;
+  return result;
+}
+
 // The write of the channel: clamped into the device's channels, and the stream is rebuilt here, so the entries after it
-// in the same write reach the new channel (in order).
+// in the same write reach the new channel (in order). While rf.mimo is on the stream runs on both channels and the
+// write is rejected: the channel is ignored.
 Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "channel";
+  if (mimo) {
+    result.outcome = Outcome::rejected;
+    result.message = "the stream runs on both channels while rf.mimo is on";
+    return result;
+  }
   auto const *const integer = std::get_if<std::int64_t>(&value);
   if (integer == nullptr) {
     result.outcome = Outcome::rejected;
@@ -672,13 +735,22 @@ WriteResult SoapyDevice::write_dc_offset_mode(Value const &value, WriteState &st
     return result;
   }
   if (has_dc_offset_mode) {
-    if (auto const set = sdr->set_dc_offset_mode(soapysdr_rx, channel, *text); !set.has_value()) {
-      result.outcome = Outcome::rejected;
-      result.message = set.error().message;
-      return result;
+    std::vector<std::size_t> const channels = stream_channels();
+    for (std::size_t const channel_index : channels) {
+      if (auto const set = sdr->set_dc_offset_mode(soapysdr_rx, channel_index, *text); !set.has_value()) {
+        result.outcome = Outcome::rejected;
+        result.message = set.error().message;
+        return result;
+      }
     }
-    dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channel);
-    result.outcome = dc_offset_mode_auto == *text ? Outcome::applied : Outcome::coerced;
+    dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channels.front());
+    bool channels_agree = true;
+    if (mimo) {
+      for (std::size_t const channel_index : channels) {
+        channels_agree = channels_agree && sdr->get_dc_offset_mode(soapysdr_rx, channel_index) == dc_offset_mode_auto;
+      }
+    }
+    result.outcome = channels_agree && dc_offset_mode_auto == *text ? Outcome::applied : Outcome::coerced;
     result.value = Value{dc_offset_mode_auto};
   } else {
     char const *const on_text = *text ? "true" : "false";
@@ -712,14 +784,23 @@ WriteResult SoapyDevice::write_dc_offset_component(Id const &id, Value const &va
   } else {
     dc_offset.imag(*number);
   }
-  if (auto const set = sdr->set_dc_offset(soapysdr_rx, channel, dc_offset); !set.has_value()) {
-    result.outcome = Outcome::rejected;
-    result.message = set.error().message;
-    return result;
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, dc_offset); !set.has_value()) {
+      result.outcome = Outcome::rejected;
+      result.message = set.error().message;
+      return result;
+    }
   }
-  dc_offset = sdr->get_dc_offset(soapysdr_rx, channel);
+  dc_offset = sdr->get_dc_offset(soapysdr_rx, channels.front());
+  bool channels_agree = true;
+  if (mimo) {
+    for (std::size_t const channel_index : channels) {
+      channels_agree = channels_agree && sdr->get_dc_offset(soapysdr_rx, channel_index) == dc_offset;
+    }
+  }
   double const component = id == "rf.dc_offset.re" ? dc_offset.real() : dc_offset.imag();
-  result.outcome = values_equal(component, *number) ? Outcome::applied : Outcome::coerced;
+  result.outcome = channels_agree && values_equal(component, *number) ? Outcome::applied : Outcome::coerced;
   result.value = Value{component};
   state.settings_moved = true; // the receive chain moved: the buffered samples are stale
   return result;
@@ -740,14 +821,23 @@ WriteResult SoapyDevice::write_iq_balance_component(Id const &id, Value const &v
   } else {
     iq_balance.imag(*number);
   }
-  if (auto const set = sdr->set_iq_balance(soapysdr_rx, channel, iq_balance); !set.has_value()) {
-    result.outcome = Outcome::rejected;
-    result.message = set.error().message;
-    return result;
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, iq_balance); !set.has_value()) {
+      result.outcome = Outcome::rejected;
+      result.message = set.error().message;
+      return result;
+    }
   }
-  iq_balance = sdr->get_iq_balance(soapysdr_rx, channel);
+  iq_balance = sdr->get_iq_balance(soapysdr_rx, channels.front());
+  bool channels_agree = true;
+  if (mimo) {
+    for (std::size_t const channel_index : channels) {
+      channels_agree = channels_agree && sdr->get_iq_balance(soapysdr_rx, channel_index) == iq_balance;
+    }
+  }
   double const component = id == "rf.iq_balance.re" ? iq_balance.real() : iq_balance.imag();
-  result.outcome = values_equal(component, *number) ? Outcome::applied : Outcome::coerced;
+  result.outcome = channels_agree && values_equal(component, *number) ? Outcome::applied : Outcome::coerced;
   result.value = Value{component};
   state.settings_moved = true; // the receive chain moved: the buffered samples are stale
   return result;
@@ -911,9 +1001,10 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   }
   if (!apply_derivation(derived, derive_error)) {
     // A failed Set rejects the entries; the settings are re-read, so a read shows what the device holds
-    frequency = sdr->get_frequency(soapysdr_rx, channel);
-    sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
-    bandwidth = sdr->get_bandwidth(soapysdr_rx, channel);
+    std::size_t const channel_index = stream_channels().front();
+    frequency = sdr->get_frequency(soapysdr_rx, channel_index);
+    sample_rate = sdr->get_sample_rate(soapysdr_rx, channel_index);
+    bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
     return false;
   }
   if (derived.span_coerced) {
@@ -1076,8 +1167,8 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
   }
 }
 
-// Report what changed, by id: a channel write rebuilt the schema, so the old schema's order and size are not it.
-void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool channel_changed) {
+// Report what changed, by id: a stream rebuild changed the schema, so the old schema's order and size are not it.
+void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool stream_changed) {
   bool shapes_changed = false;
   for (Parameter const &param : built_schema.parameters) {
     Value const now = value_of(param.id);
@@ -1090,7 +1181,7 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
       shapes_changed = shapes_changed || param.shapes_data;
     }
   }
-  report.schema_changed = channel_changed; // the new channel's ranges, gain elements and antennas are in the schema
+  report.schema_changed = stream_changed; // the stream runs on another channel set: its rows and the new channels' ranges are in the schema
   if (shapes_changed) {
     ++settings_sequence;
     provenance_valid = false; // the frames of the new run carry the new values
@@ -1109,10 +1200,13 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
                                  .id = action}};
   }
   // The bandwidth is the current rf.bandwidth clamped into the CALIBRATE setting's range; the action returns no values.
+  // Every channel of the stream is calibrated: while rf.mimo is on, both of them.
   double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
-  if (auto const written = sdr->write_setting(soapysdr_rx, channel, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
-      !written.has_value()) {
-    return std::unexpected(written.error());
+  for (std::size_t const channel_index : stream_channels()) {
+    if (auto const written = sdr->write_setting(soapysdr_rx, channel_index, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
+        !written.has_value()) {
+      return std::unexpected(written.error());
+    }
   }
   return Values{};
 }

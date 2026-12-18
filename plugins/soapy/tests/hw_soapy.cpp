@@ -89,6 +89,9 @@ public:
       if (frame.gap) {
         ++gap_count;
       }
+      if (iq_channels != 0 && frame.channels.size() != iq_channels) {
+        ++iq_channel_violation_count;
+      }
       // the iq x axis must be consecutive: each block starts where the previous one ended
       if (auto const *grid = std::get_if<Grid>(&frame.x.points); grid != nullptr) {
         if (have_last_stop && std::abs(grid->start - last_stop) > 1e-9) {
@@ -128,6 +131,13 @@ public:
     hold_first_trace = true;
     hold_last_trace = true;
   }
+  // The channel count every iq frame must carry; a frame that differs counts as a violation (0: no check).
+  void expect_iq_channels(std::size_t wanted) {
+    iq_channels = wanted;
+  }
+  [[nodiscard]] std::size_t iq_channel_violations() const {
+    return iq_channel_violation_count;
+  }
   // Skips the first `delay` after the first frame when the rate is measured: the driver's buffers hold older blocks then.
   void skip_first(std::chrono::milliseconds delay) { skip = delay; }
   // The time between the first and the last counted frame, in seconds.
@@ -164,6 +174,8 @@ private:
   std::size_t iq_frame_count = 0;
   std::size_t trace_frame_count = 0;
   std::size_t gap_count = 0;
+  std::size_t iq_channels = 0;             // the channel count every iq frame must carry; 0: no check
+  std::size_t iq_channel_violation_count = 0; // iq frames that did not carry it
   std::size_t iq_sample_count = 0;
   std::complex<double> iq_sum;
   std::size_t discontinuity_count = 0;
@@ -415,7 +427,8 @@ protected:
   void open() {
     auto sdr = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
     ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
-    auto opened = open_soapy(std::move(*sdr), host, progress, clock);
+    // The driver name the production path passes: it selects the maximum safe input level and the rf.mimo offer.
+    auto opened = open_soapy(std::move(*sdr), host, progress, clock, "CF32", "lime");
     ASSERT_TRUE(opened.has_value()) << opened.error().message;
     device = std::move(*opened);
   }
@@ -1188,6 +1201,67 @@ TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
   EXPECT_TRUE(std::isfinite(off_mean.real()) && std::isfinite(off_mean.imag()));
   EXPECT_GT(std::abs(off_mean), 5.0 * std::abs(on_mean))
       << "the DC offset mode does not move the centre bin: on |" << std::abs(on_mean) << "|, off |" << std::abs(off_mean) << "|";
+}
+
+// Basic tier: both RX channels at once — rf.mimo on, every iq frame carries both channels, the stream delivers at the
+// configured rate, and the two channels' noise floors agree within a few dB. The inputs are terminated (no external
+// signal): both channels see the same bench environment, so their floors are comparable. Not yet verified on the
+// device.
+TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
+  open();
+  auto const schema = dev().schema();
+  ASSERT_NE(find_param(schema, "rf.mimo"), nullptr) << "rf.mimo is not offered on the LimeSDR";
+  StartState const guard{dev(), progress, {Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
+  // The same gain and antenna port on both channels, so the two noise floors are comparable
+  std::string const antenna = first_choice(schema, "antenna");
+  Values changes{{Id{"rf.mimo"}, Value{true}},
+                 {Id{"gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
+                 {Id{"sweep.center"}, Value{100e6}},
+                 {Id{"sweep.span"}, Value{span_for_rate(10e6)}}};
+  if (!antenna.empty()) {
+    changes.emplace_back(Id{"antenna"}, Value{antenna});
+  }
+  auto const report = written(changes);
+  ASSERT_EQ(report.results.size(), changes.size());
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_TRUE(report.schema_changed) << "the toggle changed the schema and did not say so";
+  auto const back = dev().read(std::vector<Id>{"rf.sample_rate", "trace.fft_size"}, progress);
+  ASSERT_TRUE(back.has_value());
+  double const rate = real(*back, "rf.sample_rate");
+  std::int64_t const fft_size = std::get<std::int64_t>(*find(*back, "trace.fft_size"));
+  CountingSink sink;
+  sink.keep_first_and_last();
+  sink.expect_iq_channels(2); // every iq frame carries both channels
+  sink.skip_first(500ms);     // the blocks the driver buffered before the rate write are not counted
+  sink.deadline(std::chrono::steady_clock::now() + 5s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  ASSERT_GT(sink.iq_frames(), 0U) << "no iq frame arrived";
+  EXPECT_EQ(sink.iq_channel_violations(), 0U) << "an iq frame did not carry both channels";
+  double const elapsed_s = sink.counted_seconds();
+  double const measured_msps = static_cast<double>(sink.iq_frames()) * static_cast<double>(fft_size) / elapsed_s / 1e6;
+  std::println("[mimo] {} iq frames in {:.2f} s: {:.2f} MS/s per channel (device {:.2f} MS/s), {} gaps", sink.iq_frames(),
+               elapsed_s, measured_msps, rate / 1e6, sink.gaps());
+  EXPECT_GE(measured_msps, 0.9 * rate / 1e6) << "the stream did not deliver at the configured rate";
+  auto const &trace = *sink.first_trace();
+  ASSERT_EQ(trace.channels.size(), 2U);
+  EXPECT_EQ(trace.channels[0].id, "trace[1]");
+  EXPECT_EQ(trace.channels[1].id, "trace[2]");
+  auto const *first = std::get_if<std::vector<float>>(&trace.channels[0].data);
+  auto const *second = std::get_if<std::vector<float>>(&trace.channels[1].data);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_FALSE(first->empty());
+  ASSERT_FALSE(second->empty());
+  // The terminated inputs: the two channels see the same environment, so their median floors agree within a few dB
+  std::vector<float> sorted(first->begin(), first->end());
+  std::ranges::sort(sorted);
+  double const floor_first = sorted[sorted.size() / 2];
+  std::vector<float> sorted2(second->begin(), second->end());
+  std::ranges::sort(sorted2);
+  double const floor_second = sorted2[sorted2.size() / 2];
+  std::println("[mimo] trace noise floors {:.1f} / {:.1f} dBFS", floor_first, floor_second);
+  EXPECT_LT(std::abs(floor_first - floor_second), 6.0) << "the two channels' noise floors differ by more than a few dB";
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {

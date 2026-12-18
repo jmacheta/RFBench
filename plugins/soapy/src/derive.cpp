@@ -184,26 +184,30 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
   }
 }
 
-// Writes the derivation's LO, sample rate and bandwidth to the device and reads them back; the FFT size and the buffers
-// are committed by the caller. False with the device's message when a Set fails.
+// Writes the derivation's LO, sample rate and bandwidth to every channel of the stream — the values are shared, one
+// derivation feeds them all — and reads them back from its first; the FFT size and the buffers are committed by the
+// caller. False with the device's message when a Set fails.
 bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error_message) {
-  if (auto const set = sdr->set_frequency(soapysdr_rx, channel, derived.lo); !set.has_value()) {
-    error_message = set.error().message;
-    return false;
-  }
-  if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel, derived.rate); !set.has_value()) {
-    error_message = set.error().message;
-    return false;
-  }
-  if (!bandwidth_range.empty()) {
-    if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel, derived.bandwidth); !set.has_value()) {
+  std::vector<std::size_t> const channels = stream_channels();
+  for (std::size_t const channel_index : channels) {
+    if (auto const set = sdr->set_frequency(soapysdr_rx, channel_index, derived.lo); !set.has_value()) {
       error_message = set.error().message;
       return false;
     }
+    if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
+      error_message = set.error().message;
+      return false;
+    }
+    if (!bandwidth_range.empty()) {
+      if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, derived.bandwidth); !set.has_value()) {
+        error_message = set.error().message;
+        return false;
+      }
+    }
   }
-  frequency = sdr->get_frequency(soapysdr_rx, channel);
-  sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
-  bandwidth = sdr->get_bandwidth(soapysdr_rx, channel);
+  frequency = sdr->get_frequency(soapysdr_rx, channels.front());
+  sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
+  bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
   return true;
 }
 

@@ -36,6 +36,12 @@ std::optional<double> SoapyDevice::max_input_level_dbm() const {
   return std::nullopt;
 }
 
+// rf.mimo is offered on the Lime with two RX channels: the driver gate max_input_level uses and the channel count the
+// feature needs. The LibreSDR reports one channel, so it never offers it.
+bool SoapyDevice::offers_mimo() const {
+  return driver == "lime" && num_channels >= 2;
+}
+
 void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
   Schema schema;
   schema.device_label = name.empty() ? hardware_key : name + (serial.empty() ? "" : " " + serial);
@@ -156,6 +162,10 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   {
     auto param = make("rf.bandwidth.auto", "Bandwidth auto", "on: the bandwidth follows the rate; a rf.bandwidth write turns it off.", Type::boolean, "", false, "");
     param.auto_of = "rf.bandwidth";
+    list.push_back(std::move(param));
+  }
+  if (offers_mimo()) {
+    auto param = make("rf.mimo", "MIMO", "the stream runs on both RX channels at once, sharing the LO, the rate and the bandwidth.", Type::boolean, "", true, "");
     list.push_back(std::move(param));
   }
   if (has_oversampling) {
@@ -309,12 +319,17 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   iq_stream.label = "IQ";
   iq_stream.kind = StreamKind::iq;
   iq_stream.channels = {Id{"rx[1]"}};
-  schema.streams.push_back(std::move(iq_stream));
   Stream trace;
   trace.id = "trace";
   trace.label = "Spectrum";
   trace.kind = StreamKind::trace;
   trace.channels = {Id{"trace[1]"}};
+  if (mimo) {
+    // The MIMO stream carries both channels in every frame, in order.
+    iq_stream.channels.emplace_back("rx[2]");
+    trace.channels.emplace_back("trace[2]");
+  }
+  schema.streams.push_back(std::move(iq_stream));
   schema.streams.push_back(std::move(trace));
 
   // The calibrate_rx action: the user starts it, on the devices that carry the CALIBRATE setting (the Lime), not
@@ -391,6 +406,9 @@ Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability
   }
   if (id == "rf.bandwidth.auto") {
     return Value{bandwidth_auto};
+  }
+  if (id == "rf.mimo") {
+    return offers_mimo() ? Value{mimo} : Value{};
   }
   if (id == "rf.oversampling") {
     return has_oversampling ? Value{oversampling} : Value{};

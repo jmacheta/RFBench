@@ -217,17 +217,19 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   return {};
 }
 
-// Reads every setting of the current channel back from the device.
+// Reads every setting of the stream's first channel back from the device: the settings rf.mimo shares report the
+// first channel's values.
 void SoapyDevice::read_settings() {
-  frequency = sdr->get_frequency(soapysdr_rx, channel);
-  sample_rate = sdr->get_sample_rate(soapysdr_rx, channel);
-  bandwidth = sdr->get_bandwidth(soapysdr_rx, channel);
-  gain = sdr->get_gain(soapysdr_rx, channel);
+  std::size_t const channel_index = stream_channels().front();
+  frequency = sdr->get_frequency(soapysdr_rx, channel_index);
+  sample_rate = sdr->get_sample_rate(soapysdr_rx, channel_index);
+  bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
+  gain = sdr->get_gain(soapysdr_rx, channel_index);
   element_gains.clear();
   for (std::string const &element : gain_elements) {
-    element_gains[element] = sdr->get_gain(soapysdr_rx, channel, element);
+    element_gains[element] = sdr->get_gain(soapysdr_rx, channel_index, element);
   }
-  antenna = sdr->get_antenna(soapysdr_rx, channel);
+  antenna = sdr->get_antenna(soapysdr_rx, channel_index);
   read_receive_controls();
   provenance_valid = false;
 }
@@ -255,18 +257,20 @@ void SoapyDevice::read_sensors() {
 // libiio attributes. Each parameter exists when the device answers its read, so an attribute the device does not carry
 // makes its parameter absent.
 void SoapyDevice::read_receive_controls() {
-  has_dc_offset_mode = sdr->has_dc_offset_mode(soapysdr_rx, channel);
+  std::size_t const channel_index = stream_channels().front(); // the reported values are the stream's first channel's
+  has_dc_offset_mode = sdr->has_dc_offset_mode(soapysdr_rx, channel_index);
   if (has_dc_offset_mode) {
-    dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channel);
+    dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channel_index);
   }
-  has_dc_offset = sdr->has_dc_offset(soapysdr_rx, channel);
+  has_dc_offset = sdr->has_dc_offset(soapysdr_rx, channel_index);
   if (has_dc_offset) {
-    dc_offset = sdr->get_dc_offset(soapysdr_rx, channel);
+    dc_offset = sdr->get_dc_offset(soapysdr_rx, channel_index);
   }
-  has_iq_balance = sdr->has_iq_balance(soapysdr_rx, channel);
+  has_iq_balance = sdr->has_iq_balance(soapysdr_rx, channel_index);
   if (has_iq_balance) {
-    iq_balance = sdr->get_iq_balance(soapysdr_rx, channel);
+    iq_balance = sdr->get_iq_balance(soapysdr_rx, channel_index);
   }
+  // The gain mode and the GFIR row are single-channel: they stay on the held channel, as their writes are.
   has_gain_mode = sdr->has_gain_mode(soapysdr_rx, channel);
   if (has_gain_mode) {
     gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel);
@@ -290,7 +294,7 @@ void SoapyDevice::read_receive_controls() {
   }
   // The calibrate_rx action: offered when the device carries the CALIBRATE setting. The Lime module answers it for
   // every channel; the plutosdr module's readSetting is empty, so the action stays absent there.
-  has_calibrate_rx = sdr->read_setting(soapysdr_rx, channel, "CALIBRATE").has_value();
+  has_calibrate_rx = sdr->read_setting(soapysdr_rx, channel_index, "CALIBRATE").has_value();
   // The libiio rows (Pluto over ip:): each parameter exists when its attribute reads.
   auto const bb_dc = sdr->iio_device_attr_read("ad9361-phy", "bb_dc_offset_tracking_en");
   pluto_dc_offset_mode = bb_dc.has_value();
@@ -355,22 +359,24 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
   }
 }
 
-// Reads the ranges and the gain and antenna lists of the current channel and maps the schema ids back.
+// Reads the ranges and the gain and antenna lists of the stream's first channel and maps the schema ids back: the
+// schema describes the channel the reported values come from.
 void SoapyDevice::read_ranges() {
-  frequency_range = sdr->frequency_range(soapysdr_rx, channel);
-  sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel);
-  bandwidth_range = sdr->bandwidth_range(soapysdr_rx, channel);
-  gain_range = sdr->gain_range(soapysdr_rx, channel);
-  gain_elements = sdr->list_gains(soapysdr_rx, channel);
+  std::size_t const channel_index = stream_channels().front();
+  frequency_range = sdr->frequency_range(soapysdr_rx, channel_index);
+  sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel_index);
+  bandwidth_range = sdr->bandwidth_range(soapysdr_rx, channel_index);
+  gain_range = sdr->gain_range(soapysdr_rx, channel_index);
+  gain_elements = sdr->list_gains(soapysdr_rx, channel_index);
   gain_ids = unique_ids(gain_elements);
   gain_element_ranges.assign(gain_elements.size(), SoapyRange{});
   gain_id_to_name.clear();
   for (auto const &[entry_index, element] : enumerate(gain_elements)) {
     auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    gain_element_ranges[index] = sdr->gain_range(soapysdr_rx, channel, element);
+    gain_element_ranges[index] = sdr->gain_range(soapysdr_rx, channel_index, element);
     gain_id_to_name["gain." + gain_ids[index]] = element;
   }
-  antennas = sdr->list_antennas(soapysdr_rx, channel);
+  antennas = sdr->list_antennas(soapysdr_rx, channel_index);
   antenna_ids = unique_ids(antennas);
   antenna_id_to_name.clear();
   antenna_name_to_id.clear();
@@ -384,19 +390,27 @@ void SoapyDevice::read_ranges() {
 // Rebuilds the stream on another channel and re-reads what that channel reports: the ranges, the gain elements, the
 // antennas and the settings, so the schema describes the new channel. An idle device stays idle across it.
 Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
+  channel = new_channel;
+  return rebuild_stream();
+}
+
+// The stream rebuild a channel write and the rf.mimo toggle run: the stream is deactivated and closed, set up again on
+// the channels it now runs on — activated when it was active, so an idle device stays idle — and everything the new
+// channel set reports is re-read: the ranges, the gain elements, the antennas and the settings, the derivation's
+// settings on them, and the schema.
+Result<void> SoapyDevice::rebuild_stream() {
   bool const was_active = stream_active;
   if (auto const torn = teardown_stream(); !torn.has_value()) {
     return std::unexpected(torn.error());
   }
-  channel = new_channel;
   if (auto const opened = setup_and_activate(was_active); !opened.has_value()) {
     return std::unexpected(opened.error());
   }
-  stream_sequence = 0; // the iq run restarts on the new channel
+  stream_sequence = 0; // the iq run restarts on the new stream
   read_ranges();
   read_sensors(); // the channel's sensor list can differ
   read_settings();
-  // The window the plugin holds is placed on the new channel too: the derivation runs again on the new ranges.
+  // The window the plugin holds is placed on the new channels too: the derivation runs again on the new ranges.
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if (!derived.ok) {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
