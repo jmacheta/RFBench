@@ -14,7 +14,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { all_channels, delayRange, groupDelay, isTransmission, magnitudeDb, phaseDeg, roundedRange, shownChannels, timeAxis, timeResponse, unwrapDeg, vswr } from "./lib/vna";
+  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
   // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, group delay and
   // the time domain of the tile's channel(s); the format is the view id.
@@ -34,15 +34,6 @@
     view: string;
   } = $props();
 
-  type Format = "logmag" | "phase" | "magphase" | "vswr" | "delay" | "time";
-  /** One drawn line: its label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
-  interface Line {
-    label: string;
-    scale: "y" | "y2";
-    unit: string;
-    values: Float64Array;
-    dashed?: boolean;
-  }
   /** The gate's drawn interval and the faults' marks of the time domain view. */
   interface GateArt {
     start: number;
@@ -300,7 +291,7 @@
       lines = shown.flatMap((id) =>
         time.channels[id] === undefined
           ? []
-          : [{ label: id.toUpperCase(), scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, id, timeDb) }],
+          : [{ name: id.toUpperCase(), label: id.toUpperCase(), scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, id, timeDb) }],
       );
       memoryLines = [];
       memoryNames = [];
@@ -363,7 +354,7 @@
     }
     const drawnLines = [...lines, ...memoryLines];
     // The drawn limit lines join the ranges, so a line above the trace still shows.
-    const ranged = [...lines, ...limitArt.map((line) => ({ label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
+    const ranged = [...lines, ...limitArt.map((line) => ({ name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
     ranges = rangesOf(ranged, format, unwrap);
     const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
     const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
@@ -481,66 +472,6 @@
     }
     const vf = timeDomain?.velocity_factor ?? 1;
     return (vf * speed_of_light) / (isTransmission(shown[0] ?? "") ? 1 : 2);
-  }
-
-  /**
-   * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one. The
-   * unwrapped phase and the group delay take the frame's server values when it carries them; a frame without them
-   * (a memory, an unprocessed frame) falls back to the browser's own unwrap and ±2-point slope.
-   *
-   * @param current the frame
-   * @param hz the frame's x values in Hz
-   * @param shownFormat the format
-   * @param ids the channels to draw
-   * @param unwrapped whether the phase is unwrapped
-   * @param delays the header's group delay of every complex channel, in seconds, or null
-   * @param unwraps the header's unwrapped phase of every complex channel, in °, or null
-   *
-   * @return the lines
-   */
-  function buildLines(
-    current: DecodedFrame,
-    hz: number[],
-    shownFormat: Format,
-    ids: string[],
-    unwrapped: boolean,
-    delays: Record<string, (number | string)[]> | null,
-    unwraps: Record<string, (number | string)[]> | null,
-  ): Line[] {
-    const result: Line[] = [];
-    for (const id of ids) {
-      const channel = current.channels.find((candidate) => candidate.id === id && candidate.complex);
-      if (channel === undefined) {
-        continue;
-      }
-      const name = id.toUpperCase();
-      const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
-      const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
-      // An unwrapping tile draws the server's unwrapped phase when the frame carries one.
-      const headerUnwrap = unwraps?.[id];
-      const phase =
-        unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
-          ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
-          : browserPhase;
-      if (shownFormat === "logmag" || shownFormat === "magphase") {
-        result.push({ label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
-      }
-      if ((shownFormat === "phase" || shownFormat === "magphase") && phase !== null) {
-        result.push({ label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
-      }
-      if (shownFormat === "vswr") {
-        result.push({ label: name, scale: "y", unit: "", values: vswr(channel.values) });
-      }
-      if (shownFormat === "delay" && browserPhase !== null) {
-        const server = delays?.[id];
-        const values =
-          server === undefined || server === null
-            ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
-            : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
-        result.push({ label: name, scale: "y", unit: "ns", values });
-      }
-    }
-    return result;
   }
 
   /**

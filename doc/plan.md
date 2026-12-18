@@ -68,8 +68,8 @@ checked against the FSH's own transducer. Research: [EMI](research/emi.md) and [
 ### Q9e — EMI scan on peak
 
 Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search
-with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; Q11 for the
-export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
+with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; uses the
+tile export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
 `.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC
 15 conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the
 owner must have or accept from memory (unverified in the research).
@@ -107,19 +107,16 @@ needs devices that can sweep several ranges.
 ### Q10 — IQ mode, views and recording
 
 IQ mode for the SDRs: research what a real-time analyzer offers, then views (I/Q vs time, constellation, spectrogram,
-demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectrogram (Q7j: one design for the
-spectrogram and persistence views) and the RSA when it can be attached. The RSA probe sources are in
+demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectrogram — one design for the spectrogram and
+persistence views — and the RSA when it can be attached. The export step delivers no recording: there is no
+recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
-
-### Q11 — Export and screenshots
-
-Export (CSV, Touchstone, recordings) and screenshots. Last.
 
 ### Q8 — VNA calibration with the LibreCAL
 
 A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
 LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a
-ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit. Depends on Q11.
+ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit.
 
 ### Q7b — tinySA generator
 

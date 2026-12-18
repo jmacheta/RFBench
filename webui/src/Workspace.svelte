@@ -3,6 +3,7 @@
   import Rail from "./Rail.svelte";
   import Tree from "./Tree.svelte";
   import { errorMessage } from "./lib/format";
+  import { downloadBlob } from "./lib/download";
   import {
     addTab,
     applyPreset,
@@ -348,11 +349,7 @@
 
   /** Downloads the workspace as a layout file. */
   function exportLayout(): void {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([serialiseWorkspace(workspace)], { type: "application/json" }));
-    link.download = "rfbench-layout.json";
-    link.click();
-    URL.revokeObjectURL(link.href);
+    downloadBlob(new Blob([serialiseWorkspace(workspace)], { type: "application/json" }), "rfbench-layout.json");
   }
 
   /** Reads a layout file the user chose and replaces the workspace by it. */

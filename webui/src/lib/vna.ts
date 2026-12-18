@@ -6,6 +6,7 @@
 
 import type { TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
+import type { DecodedFrame } from "./protocol";
 
 /** The reference impedance the Smith chart and the impedance readout are normalised to. */
 export const z0_ohm = 50;
@@ -342,4 +343,78 @@ export function timeResponse(readout: TimeDomainReadout, id: string, db: boolean
     }
     return db ? (value > 0 ? 20 * Math.log10(value) : Number.NEGATIVE_INFINITY) : value;
   });
+}
+
+/** The cartesian S-parameter formats a view draws: the view id without its `vna_` prefix. */
+export type Format = "logmag" | "phase" | "magphase" | "vswr" | "delay" | "time";
+
+/** One drawn line: its name and label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
+export interface Line {
+  name: string; // the channel's display name (S11), what an export heads its column with
+  label: string; // the plot's legend text
+  scale: "y" | "y2";
+  unit: string;
+  values: Float64Array;
+  dashed?: boolean;
+}
+
+/**
+ * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one. The
+ * unwrapped phase and the group delay take the frame's server values when it carries them; a frame without them
+ * (a memory, an unprocessed frame) falls back to the browser's own unwrap and ±2-point slope. The VNA views draw them
+ * and the CSV export heads its columns with their name and unit.
+ *
+ * @param current the frame
+ * @param hz the frame's x values in Hz
+ * @param shownFormat the format
+ * @param ids the channels to draw
+ * @param unwrapped whether the phase is unwrapped
+ * @param delays the header's group delay of every complex channel, in seconds, or null
+ * @param unwraps the header's unwrapped phase of every complex channel, in °, or null
+ *
+ * @return the lines
+ */
+export function buildLines(
+  current: DecodedFrame,
+  hz: number[],
+  shownFormat: Format,
+  ids: string[],
+  unwrapped: boolean,
+  delays: Record<string, (number | string)[]> | null,
+  unwraps: Record<string, (number | string)[]> | null,
+): Line[] {
+  const result: Line[] = [];
+  for (const id of ids) {
+    const channel = current.channels.find((candidate) => candidate.id === id && candidate.complex);
+    if (channel === undefined) {
+      continue;
+    }
+    const name = id.toUpperCase();
+    const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
+    const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
+    // An unwrapping tile draws the server's unwrapped phase when the frame carries one.
+    const headerUnwrap = unwraps?.[id];
+    const phase =
+      unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
+        ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
+        : browserPhase;
+    if (shownFormat === "logmag" || shownFormat === "magphase") {
+      result.push({ name, label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
+    }
+    if ((shownFormat === "phase" || shownFormat === "magphase") && phase !== null) {
+      result.push({ name, label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
+    }
+    if (shownFormat === "vswr") {
+      result.push({ name, label: name, scale: "y", unit: "", values: vswr(channel.values) });
+    }
+    if (shownFormat === "delay" && browserPhase !== null) {
+      const server = delays?.[id];
+      const values =
+        server === undefined || server === null
+          ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
+          : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
+      result.push({ name, label: name, scale: "y", unit: "ns", values });
+    }
+  }
+  return result;
 }
