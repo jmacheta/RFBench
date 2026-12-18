@@ -2045,6 +2045,16 @@ TEST_F(FshHardware, AFshMeasuresTheThruOfTheTrackingGenerator) {
                sorted.front(), sorted.back(), sorted.back() - sorted.front());
   EXPECT_NEAR(sorted[315], -10.0, 1.5) << "the thru's median is not at the 10 dB attenuator's loss; measured -9.92 dB on the bench";
   EXPECT_LT(sorted.back() - sorted.front(), 1.5) << "the thru is not flat over the window; measured spread 0.27 dB on the bench";
+  // The frame runs under the window the test wrote and the measurement leaves it unchanged.
+  auto const &grid = std::get<Grid>(frame.x.points);
+  EXPECT_DOUBLE_EQ(grid.start, 950e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 1.05e9);
+  auto const window_after = device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, progress);
+  ASSERT_TRUE(window_after.has_value()) << window_after.error().message;
+  ASSERT_NE(find(*window_after, "sweep.start"), nullptr);
+  ASSERT_NE(find(*window_after, "sweep.stop"), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*window_after, "sweep.start")), 950e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find(*window_after, "sweep.stop")), 1.05e9);
   auto const phase_at = [&](std::size_t index) {
     return std::atan2(data[index].imag(), data[index].real()) * 180.0 / std::numbers::pi;
   };

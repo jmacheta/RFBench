@@ -600,7 +600,7 @@ private:
   device::Result<void> acquire_nan_single(device::Sink &sink);
   device::Result<bool> start_next_nan_measurement(device::Sink &sink, bool mode_checked);
   device::Result<void> start_nan_measurement(device::Sink &sink);
-  device::Result<void> ensure_tg_auto();
+  device::Result<void> ensure_tg_auto(device::Sink &sink);
   device::Result<void> poll_nan_continuous(device::Sink &sink);
   device::Result<void> poll_nan_status(device::Sink &sink);
   std::optional<device::Result<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);
