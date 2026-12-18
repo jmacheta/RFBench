@@ -1,6 +1,0 @@
-{
-  global:
-    rfbench_plugin_*;
-  local:
-    *;
-};

@@ -1,7 +1,7 @@
-# EMI receivers and EMI options: survey (plan step Q9)
+# EMI receivers and EMI options: survey
 
-Documents only. Claims carry a source; anything not read in a manual or datasheet is marked "unverified". Searched 2026-12-13 with generic queries.
-Device short names: **FSH** = R&S FSH20 (bench unit has K40, K42, K43, K15, K16, [audit/fsh.md](../audit/fsh.md)), **tSA** = tinySA Ultra,
+Documents only. Claims carry a source; anything not read in a manual or datasheet is marked "unverified".
+Device short names: **FSH** = R&S FSH20 (bench unit has K40, K42, K43, K15, K16), **tSA** = tinySA Ultra,
 **SDR** = LimeSDR / LibreSDR from IQ, **RSA** = Tektronix RSA507A. None of our devices is a CISPR 16-1-1 compliant receiver: the target is
 pre-compliance, with the result checked against a device's own value where one exists (FSH QP, tinySA `calc quasi`).
 
@@ -33,7 +33,7 @@ ESL, FPH EMI options and ELEKTRA: the searches found no datasheet; those rows ar
 | R&S ESW8/26/44 | FFT time domain scan standard (wideband extension to 970 MHz, so bands C and D in one capture); no preview needed (half the time); 21 preselection filters; K55 real-time spectrum; EMC32 for automation | ESW-DS |
 | R&S ESL | EMI test receiver 9 kHz to 3/6 GHz, QP (unverified) | none read |
 | R&S FSW/FSV/FPL + K54 | EMI bandwidths (200 Hz, 9 kHz, 120 kHz, 1 MHz; MIL 10 Hz, 100 Hz, 1 kHz), CISPR detectors, limit lines, correction factors, Auto Peak Search then automatic final measurement with QP and CISPR-AV into a results table. On FPL1000 EMI detectors cannot combine with min peak, auto peak or sample | K54-DS |
-| R&S FSH | QP and average detectors with an option (K3 in old firmware, K43 in later manuals: which generation uses which is unconfirmed); with QP active the RBW is 200 Hz, 9 kHz, 120 kHz, 1 MHz at -6 dB, and selecting a 3 dB bandwidth turns QP off; absolute (.abslim) and relative (.rellim) limit lines made in FSH4View, checked after every sweep; transducers in dB, dBµV/m, dBµA/m; receiver mode K43: single frequency, frequency scan, EMI detectors, measurement time, transducers, limit lines | FSH-OM, [audit/fsh.md](../audit/fsh.md) |
+| R&S FSH | QP and average detectors with an option (K3 in old firmware, K43 in later manuals: which generation uses which is unconfirmed); with QP active the RBW is 200 Hz, 9 kHz, 120 kHz, 1 MHz at -6 dB, and selecting a 3 dB bandwidth turns QP off; absolute (.abslim) and relative (.rellim) limit lines made in FSH4View, checked after every sweep; transducers in dB, dBµV/m, dBµA/m; receiver mode K43: single frequency, frequency scan, EMI detectors, measurement time, transducers, limit lines | FSH-OM |
 | R&S FPH | EMI options: unverified (not in the K54 supported list; FSH and FPH are not listed there) | K54-DS |
 | R&S EMC32, ELEKTRA | PC software: automated EMI tests, scan tables, reports. EMC32 is named in the ESW data sheet; ELEKTRA unverified | ESW-DS |
 | Keysight N9038B MXE, N9048B PXE, N6141A/W6141A (N6141EM1E) | scan table of up to 10 ranges (RBW, step, points per RBW, attenuation, preamp per range); built-in limit-line library plus editor, limits import/export CSV and legacy .lim; limit test fills a signal list ("suspect list"), "delta to limit" column; separate pass/fail per limit line | N6141-MG, MXE-DS |
@@ -56,7 +56,7 @@ ESL, FPH EMI options and ELEKTRA: the searches found no datasheet; those rows ar
 - Detector chain: IF filter, envelope detector, then peak (charge fast, hold), QP (charge/discharge/meter above, weights by pulse repetition rate), CISPR-average (envelope low-pass with the meter time constant, 160 ms bands A/B, 100 ms C/D; unverified), RMS-average (RMS and average weighted by a corner frequency per band, unverified: values not read).
 - Measurement time per point: QP needs at least 1 s at a frequency to settle (EMCV FAQ; ESR-DS examples: a QP scan of 150 kHz-30 MHz at RBW 9 kHz with 1 s per point takes 2 s, and of 30-1000 MHz at 120 kHz with 1 s per point 80 s, which is far below points x 1 s, so the ESR does not dwell 1 s at every point (how it gets the time is unverified: probably preview-reduced or parallel evaluation)). Peak: 10 ms to 100 ms per point. Standard minimum dwell for stepped scans in CISPR 16-2-1: unverified.
 - Step size: half the RBW or less (N6141 default two points per RBW, 4.5 kHz at 9 kHz, N6141-MG; ESR time-domain scan 0.25 x RBW, ESR-DS).
-- Our existing layer 2: RBW and ENBW come from provenance (`spectrum.rbw`); the 6 dB EMI bandwidth is not the 3 dB RBW, so a plugin that offers EMI filters needs a distinct choice (device_model tag `spectrum.rbw_filter` was already floated, analyzer_features.md P5p-6).
+- Our existing layer 2: RBW and ENBW come from provenance (`spectrum.rbw`); the 6 dB EMI bandwidth is not the 3 dB RBW, so a plugin that offers EMI filters needs a distinct choice (a distinct tag `spectrum.rbw_filter` for it; analyzer_features.md §3 Bandwidth).
 
 ## 3. Scan flow
 
@@ -102,23 +102,23 @@ Items below are given for orientation, from memory: every value must be taken fr
 | --- | --- |
 | LISN phase control | ESH2-Z5 and ENV216 style LISNs switch line L1, L2, L3, N and PE by relay; ESR has a front panel connector (ESR-DS, unverified), ESRP, and R&S LISN options on FPL1-B5 (K54-DS). We would need a LISN-control plugin (serial or GPIO): unverified which interface. The scan repeats per phase and the report merges them |
 | Pulse limiter and attenuator | in-line 10 dB limiter protects the input; its response is a correction factor |
-| Overload detection | R&S shows an "OVLD" flag when the ADC or mixer overloads (ESR-DS, unverified wording); Keysight "IF overload", "ADC overload" (unverified); a final measurement with overload is invalid: the message is shown, attenuation is raised (or auto). For us: RSA flags overload in acquisition info (audit/rsa.md); SDR ADC clip counting from IQ; FSH reports "overload" status (unverified) |
-| Ambient / background subtraction | commonly done by measuring the ambient first and flagging suspects within a few dB of it: EMCview and R&S EMC32 "ambient" trace (unverified); a plain approach: store the ambient as a memory trace (Q6) and report suspects above memory + margin, no energy subtraction |
+| Overload detection | R&S shows an "OVLD" flag when the ADC or mixer overloads (ESR-DS, unverified wording); Keysight "IF overload", "ADC overload" (unverified); a final measurement with overload is invalid: the message is shown, attenuation is raised (or auto). For us: RSA flags overload in acquisition info; SDR ADC clip counting from IQ; FSH reports "overload" status (unverified) |
+| Ambient / background subtraction | commonly done by measuring the ambient first and flagging suspects within a few dB of it: EMCview and R&S EMC32 "ambient" trace (unverified); a plain approach: store the ambient as a memory trace and report suspects above memory + margin, no energy subtraction |
 | Preselector and preamp | ESW, ESRP; protects against broadband pulses, improves the dynamic range. None of our devices has an EMI-grade one; the RSA507A has none documented (unverified) |
 
 ## 7. Results and reports
 
 - Result tables: marker/peak list with frequency, level per detector, limit, margin, correction, polarisation (R&S, Keysight); suspect list ordered by margin; "final result" table.
-- Reports: EMC32 and Keysight generate PDF or HTML with the scan graph, limit lines, tables and configuration (unverified format); EMCview exports graphics and tables; Spike has a spur table. Our version: JSON of the scan plus a CSV and HTML report (Q11).
-- IF analysis / real-time view beside the scan: R&S ESW offers K55 real-time spectrum and an IF analysis display (ESW-DS; unverified detail), ESR has IF-analysis and spectrogram displays (unverified), Keysight MXE offers real-time and spectrogram beside the scan (unverified), Spike shows spectrogram and bar meters. For us: the spectrogram (P5m) and the IQ views (Q10).
+- Reports: EMC32 and Keysight generate PDF or HTML with the scan graph, limit lines, tables and configuration (unverified format); EMCview exports graphics and tables; Spike has a spur table. Our version: JSON of the scan plus a CSV and HTML report.
+- IF analysis / real-time view beside the scan: R&S ESW offers K55 real-time spectrum and an IF analysis display (ESW-DS; unverified detail), ESR has IF-analysis and spectrogram displays (unverified), Keysight MXE offers real-time and spectrogram beside the scan (unverified), Spike shows spectrogram and bar meters. For us: the spectrogram and the IQ views.
 
 ## 8. What our devices could do
 
 | Function | FSH20 | tinySA Ultra | SDR (Lime, LibreSDR) from IQ | RSA507A |
 | --- | --- | --- | --- | --- |
 | Peak preview scan | yes (detector peak, existing plugin) | yes (`scanraw`, no detector choice) | yes, FFT of IQ | yes |
-| QP, CISPR-AV (final measurement) | native with K43 receiver mode: check against our own computation | `calc quasi` (Ultra, unverified how it works over `scanraw`) | computed in the server from gap-free IQ | computed from the IQ block (up to 40 MHz, IQBLK, audit/rsa.md) |
-| QP from zero-span samples (any device with zero span, Q3) | zero span at the CISPR RBW: the envelope is a sweep of N points over the sweep time; needs envelope sample rate above ~10 kHz (charge time constant 1 ms in bands B to D) for an exact QP: samples per second = points / sweep time: unverified for the FSH, feasible only for a longer dwell | zero span through `scanraw` (accepted, no time axis today); the sample rate is low: unverified | not needed | not applicable (use IQ) |
+| QP, CISPR-AV (final measurement) | native with K43 receiver mode: check against our own computation | `calc quasi` (Ultra, unverified how it works over `scanraw`) | computed in the server from gap-free IQ | computed from the IQ block (up to 40 MHz, IQBLK) |
+| QP from zero-span samples (any device with zero span) | zero span at the CISPR RBW: the envelope is a sweep of N points over the sweep time; needs envelope sample rate above ~10 kHz (charge time constant 1 ms in bands B to D) for an exact QP: samples per second = points / sweep time: unverified for the FSH, feasible only for a longer dwell | zero span through `scanraw` (accepted, no time axis today); the sample rate is low: unverified | not needed | not applicable (use IQ) |
 | Computing QP from IQ | | | steps: (1) channel filter: 6 dB BW 200 Hz / 9 kHz / 120 kHz / 1 MHz, a Gaussian-like filter matched to CISPR 16-1-1 selectivity (the standard gives a limit mask, not a filter; use a 4 or 5 pole synchronous design: accuracy limit unverified), (2) envelope = |z|, scaled to the pulse calibration, (3) charge/discharge/meter with time constants of §2, run at the envelope sample rate (after decimation to > 5 x BW), (4) maximum of the meter over the dwell, reported as dBµV. Gap-free capture of the whole dwell is needed (1 s: 61.44 MS/s x 4 B is 245 MB; decimate in the server in blocks) | the same, at 40 MHz capture |
 | Parallel channels (ESW-style time domain scan) | no | no | yes: one capture of the full instantaneous bandwidth (up to about 56 MHz AD9363, about 61 MHz LimeSDR) gives every 120 kHz channel at once (FFT or polyphase), so one second covers the whole segment: scanning 30-1000 MHz takes about 18 captures | yes, 40 MHz segments |
 | Limit lines, margins, peak list, suspect list | layer 2 on every trace | | | |

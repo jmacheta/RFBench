@@ -5,7 +5,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 ## Stack
 
-- Svelte 5 with TypeScript, built by Vite into static files (owner decision, 2026-12-09).
+- Svelte 5 with TypeScript, built by Vite into static files.
 - Plots: uPlot (canvas, fast for traces of tens of thousands of points).
 - Tests: Vitest for units, Playwright with headless Chromium for end-to-end tests against `rfb serve` and the sim plugin.
 
@@ -28,7 +28,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 - The page has no title bar and no header controls: the colour scheme switch (auto, light, dark) sits in the General
   card of the device rail (Workspace below). Auto follows the system's `prefers-color-scheme` and is the default;
-  a choice the user made is kept in `localStorage` (doc/plan.md#p5l).
+  a choice the user made is kept in `localStorage`.
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
 - **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each as "this window" or "another client", never a client id.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
@@ -42,10 +42,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (doc/protocol.md); the page never reorders them, and rows are keyed by address.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
-  - Every row names its device by the display name of doc/plan.md#p5n (`label` plus the last six characters of the
+  - Every row names its device by the display name (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the workspace of doc/plan.md#p5l: the tile grid fills the page and the device rail stands hidden beside
+- **Device**: the workspace: the tile grid fills the page and the device rail stands hidden beside
   it — one ☰ at the top left brings it as an overlay over the plots (Workspace below); the tiles are views only and
   carry no device chrome.
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
@@ -65,7 +65,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot;
-  - the card is built from the schema (`lib/groups.ts`): the keys are the common chips of the owner's review —
+  - the card is built from the schema (`lib/groups.ts`): the keys are the common chips —
     Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
     order, and a chip appears only for a schema that fills it. A parameter's place is decided by its schema group when
     the group's id names a chip (the plugin declares the groups; the FSH's `frequency`, `amplitude`, `setup`, `position`
@@ -89,9 +89,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (logarithmic when `log_scale`; a continuous `log_scale` range steps through 1-3-10 with its ends, as an
     analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
     `integer` slider sends whole numbers; the field still takes any value, which the device may coerce — and a value
-    committed into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
+    entered into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
     staying; `choice` select; `text` field; `table`, arrays and bytes
-    read-only views (editors come after M1). An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
+    read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
     no allowed-list select, SI-prefixed text only. A parameter with `auto_of` draws its label on its own line with an
     indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
     and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
@@ -162,7 +162,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
   carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
   checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
-  stable level axis (P5s1): the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
+  stable level axis: the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
   on or the frame's x window changes — generic, no device-specific code.
   The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
@@ -354,7 +354,7 @@ Nothing is device-specific: it works on every trace stream.
   measurement's label, `value` and `unit` (`lib/measure.ts`, `measurementHeadline`) — a measurement without a value
   showing its warnings instead of a number; when the frame carries `limits`, one `Limits` line stands under the
   markers: the smallest worst margin of the evaluated lines with its unit (`−2,3 dB`), red while the verdict fails. The corner is
-  pointer-transparent, so markers stay draggable under it; the marker table under the plot is gone.
+  pointer-transparent, so markers stay draggable under it.
 - **Provenance line**: under every trace plot one compact line: the device's display name, the frame's time, its sweep
   (`device_sweep_count`, otherwise `sequence`), the layer-2 state — one segment per trace that processes, numbered:
   `T1 average 7/10`, `T2 max hold 12 of 14 sweeps`, `T3 view` (a view segment carries no count — its frozen count stays
@@ -464,7 +464,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   point.
 - Under every view a readout line shows the point under the cursor: the frequency and the values on the cartesian
   views, the frequency and Z = R ± jX Ω (Smith) or |S| ∠ angle (polar) of the trace point nearest to the cursor. The
-  markers of the stream (doc/plan.md#p6, doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
+  markers of the stream (doc/measurement.md#markers) are drawn on the cartesian views at their magnitude
   in dB and on the Smith and polar views as a dot at their point, can be placed and dragged as on the trace view, and
   the readout corner lists them beside the cursor readout — a marker reads the server's point formats in its tile's
   format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, degrees on phase, the ratio on VSWR, the
@@ -586,7 +586,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
   default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, a chip opens its
   fields and another chip replaces them with its own, the same chip and Escape close them (Escape closing the chip
-  first and leaving the rail standing), the Details chip is gone, the page has no vertical scroll at 1280×800,
+  first and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
   scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
@@ -634,8 +634,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `scheme.spec.ts` switches the colour scheme (auto, light, dark) in the General card of the rail and checks the choice
   survives a reload; `sim.spec.ts` checks the list: the sim row appears without a click, its row shows the display name,
   the card's heading is the display name with the session id as a tooltip, and Close on an open device takes its row out.
-- `webui/e2e/manual/p5l.ts` makes the design screenshots (`build/p5l/final-…png`) of doc/plan.md#p5l by hand; it is not
-  part of CTest.
+- `webui/e2e/manual/p5l.ts` makes the design screenshots by hand; it is not part of CTest.
 - The protocol client and the plots keep debug marks behind `window.__rfb_perf` (off by default: no flag, no measurement);
   they time the decode and the plot per frame and count the redraws, which the responsiveness test reads to assert the
   redraw rate.
