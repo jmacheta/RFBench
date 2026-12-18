@@ -1,7 +1,9 @@
 /**
  * The waterfall: the pure parts of the spectrogram under a plot — the colour map, the row resampling, the window key
- * that clears the history, the palettes and the display settings of a waterfall tile. No Svelte.
+ * that clears the history, the palettes, the display settings of a waterfall tile and the cursor's readout. No Svelte.
  */
+
+import { formatQuantity } from "./format";
 
 /**
  * The y axis width of the trace view (tick labels and the unit label) and the space right of its plot area, in CSS pixels; the waterfall view uses the
@@ -177,4 +179,129 @@ export function colorRow(levels: Float64Array, row: Uint32Array, min: number, ma
  */
 export function windowKey(xUnit: string, x: ArrayLike<number>): string {
   return `${xUnit}:${x[0]}:${x[x.length - 1]}:${x.length}`;
+}
+
+/** The smallest height of one waterfall of a stack, in CSS pixels; a stack too short for all of them scrolls. */
+export const waterfall_min_height = 120;
+
+/** One drawn row of a waterfall: the frame's time, the channel's unit and its resampled levels, for the cursor's readout. */
+export interface WaterfallRow {
+  time: string; // the frame's `time`, an ISO date
+  unit: string; // the channel's level unit the row was drawn with
+  levels: Float32Array; // the row's resampled levels, one per canvas column
+}
+
+/**
+ * Adds a drawn row to the front of the ring of rows and trims it to the canvas's height: the ring holds the rows the
+ * cursor's readout can name, newest first.
+ *
+ * @param ring the ring of drawn rows, written in place
+ * @param row the row just drawn
+ * @param limit the canvas's height, the most rows the ring keeps
+ */
+export function pushRow(ring: WaterfallRow[], row: WaterfallRow, limit: number): void {
+  ring.unshift(row);
+  if (ring.length > limit) {
+    ring.length = limit;
+  }
+}
+
+/**
+ * The canvas cell under a pointer position: the column and the row of the canvas's pixels the pointer stands on. Null
+ * when the canvas has no size or no drawn row is under the pointer.
+ *
+ * @param px the pointer's x in CSS pixels from the canvas's left edge
+ * @param py the pointer's y in CSS pixels from the canvas's top edge
+ * @param cssWidth the canvas's width in CSS pixels
+ * @param cssHeight the canvas's height in CSS pixels
+ * @param width the canvas's width in pixels
+ * @param height the canvas's height in pixels
+ * @param drawn the number of rows drawn into the canvas, newest first
+ *
+ * @return the cell, or null when no drawn row is under the pointer
+ */
+export function cursorCell(
+  px: number,
+  py: number,
+  cssWidth: number,
+  cssHeight: number,
+  width: number,
+  height: number,
+  drawn: number,
+): { col: number; row: number } | null {
+  if (cssWidth <= 0 || cssHeight <= 0 || width <= 0 || height <= 0 || drawn <= 0) {
+    return null;
+  }
+  const row = Math.floor((py / cssHeight) * height);
+  if (row < 0 || row >= drawn) {
+    return null;
+  }
+  const col = Math.min(width - 1, Math.max(0, Math.floor((px / cssWidth) * width)));
+  return { col, row };
+}
+
+/**
+ * The frequency the cursor's readout names for a canvas column: the x of the bin the column's maximum came from — the
+ * bin with the highest value in the column's bin range, taken with the same bin math `resampleMax` uses. A tie takes
+ * the first bin; a column without a number takes the first bin of its range.
+ *
+ * @param col the canvas column
+ * @param width the canvas's width in pixels
+ * @param count the number of bins of the frame's channel
+ * @param x the frame's x values
+ * @param values the frame's channel values, one per bin
+ *
+ * @return the frequency
+ */
+export function cursorFrequency(col: number, width: number, count: number, x: ArrayLike<number>, values: ArrayLike<number>): number {
+  if (count <= 0 || width <= 0) {
+    return Number.NaN;
+  }
+  const first = Math.min(count - 1, Math.max(0, Math.floor((col * count) / width)));
+  const last = Math.min(count, Math.max(first + 1, Math.floor(((col + 1) * count) / width)));
+  let best = first;
+  let max = -Infinity;
+  for (let bin = first; bin < last; ++bin) {
+    const value = values[bin];
+    if (value > max) {
+      max = value;
+      best = bin;
+    }
+  }
+  return x[best];
+}
+
+/**
+ * A row's frame time as `12:03:44`, or "" when the text is no valid date.
+ *
+ * @param time the frame's `time`, an ISO date
+ *
+ * @return the clock text
+ */
+export function rowClock(time: string): string {
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+/**
+ * The cursor readout's text: the channel, the frequency with its unit, the row's time and the level with its unit, in
+ * ` · ` parts; a row without a valid time leaves its part out.
+ *
+ * @param channel the channel's id
+ * @param freq the frequency at the cursor
+ * @param xUnit the x window's unit
+ * @param time the row's frame time
+ * @param level the level at the cursor
+ * @param unit the channel's level unit
+ *
+ * @return the text
+ */
+export function cursorText(channel: string, freq: number, xUnit: string, time: string, level: number, unit: string): string {
+  const parts = [channel, formatQuantity(freq, xUnit)];
+  const clock = rowClock(time);
+  if (clock !== "") {
+    parts.push(clock);
+  }
+  parts.push(formatQuantity(level, unit));
+  return parts.join(" · ");
 }
