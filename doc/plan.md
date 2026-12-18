@@ -73,8 +73,8 @@ checked against the FSH's own transducer. Research: [EMI](research/emi.md) and [
 ### Q9e — EMI scan on peak
 
 Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search
-with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; Q11 for the
-export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
+with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; uses the
+tile export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
 `.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC
 15 conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the
 owner must have or accept from memory (unverified in the research).
@@ -121,7 +121,7 @@ recording yet — IQ recording and playback are this step's. The RSA probe sourc
 
 A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
 LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a
-ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit. Depends on Q11.
+ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit.
 
 ### Q7b — tinySA generator
 
